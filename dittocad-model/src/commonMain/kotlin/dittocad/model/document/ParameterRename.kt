@@ -82,12 +82,23 @@ private class Rename(private val from: String, private val to: String, private v
         is CodeFeature -> definition.copy(source = script(name, definition.source), origin = all(definition.origin))
         is FaceMoveFeature -> definition.copy(distance = maths(definition.distance))
         is FaceConstraintFeature -> definition.copy(distance = maths(definition.distance))
+        is MoveFeature -> definition.copy(
+            by = all(definition.by),
+            pivot = all(definition.pivot),
+            angle = maths(definition.angle),
+            about = (definition.about as? TurnAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: definition.about,
+        )
         is FaceTurnFeature -> definition.copy(
             angle = maths(definition.angle),
             about = (definition.about as? TurnAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: definition.about,
         )
-        is PatternFeature -> definition.copy(count = maths(definition.count), placement = placement(definition.placement))
+        is PatternFeature -> definition.copy(
+            count = maths(definition.count),
+            placement = placement(definition.placement),
+            across = definition.across?.let { it.copy(spacing = maths(it.spacing), count = maths(it.count)) },
+        )
         is MirrorFeature -> definition.copy(plane = plane(definition.plane))
+        is InstanceFeature -> definition.copy(origin = all(definition.origin), angles = all(definition.angles))
         is RevolveFeature -> definition.copy(profile = profile(definition.profile), angle = maths(definition.angle))
         is SweepFeature -> definition.copy(profile = profile(definition.profile))
         is ShellFeature -> definition.copy(thickness = maths(definition.thickness))

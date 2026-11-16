@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -25,8 +26,12 @@ const val CREATE_BAR = "create-bar"
 fun RowScope.CreateActions(workspace: Workspace, session: Session) {
     CREATES.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }.forEach { command ->
         val lit = command.id == SketchCommands.NEW_SKETCH && session.view.sketch.placing
-        ToolButton(checkNotNull(command.icon), command.title + keysOf(workspace, command.id), lit, command.available(workspace)) {
-            workspace.runCommand(command.id)
+        val description = command.title + keysOf(workspace, command.id)
+        val tool = HoldTools.of(command.id)
+        if (tool == null) {
+            ToolButton(checkNotNull(command.icon), description, lit, command.available(workspace)) { workspace.runCommand(command.id) }
+        } else {
+            HoldToolButton(workspace, tool, checkNotNull(command.icon), description, command.available(workspace))
         }
     }
 }
@@ -34,7 +39,7 @@ fun RowScope.CreateActions(workspace: Workspace, session: Session) {
 /**
  * A bar of actions over the viewport: [content] in a row on the raised surface bars have. Wider than the room it has,
  * whatever the window and the edit context, it keeps to that room and its row scrolls along, the wheel moving it and
- * a faded arrow at each end with more beyond, so nothing is out of reach and nothing round it moves.
+ * an arrow at each end with more beyond, the row fading away under it, so nothing is out of reach and nothing round it moves.
  */
 @Composable
 fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
@@ -42,11 +47,12 @@ fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
         val along = rememberScrollState()
         Box {
             Row(
-                Modifier.horizontalScroll(along).wheelScrollsAlong(along).padding(horizontal = 4.dp),
+                Modifier.fadedEnds(along, Orientation.Horizontal).horizontalScroll(along).wheelScrollsAlong(along)
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 content = content,
             )
-            HorizontalScrollHints(along, fadeColor = floatingColour())
+            HorizontalScrollHints(along)
         }
     }
 }

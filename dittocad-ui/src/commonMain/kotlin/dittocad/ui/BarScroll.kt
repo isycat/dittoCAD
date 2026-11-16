@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollableState
@@ -32,8 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -46,18 +43,14 @@ import com.isycat.compose.components.ScrollHintDefaults
 import kotlinx.coroutines.launch
 
 /**
- * The faded ends of a horizontal scrollable, as [ScrollHints] has for a vertical one: place it after the scrolling content
- * in the same [Box], whose size should be the scrolling viewport's. Each end shows only while there's more that way, an
- * arrow over the fade; a click scrolls by [step], never more than the viewport less both ends. The wheel turned over
- * the row scrolls it along, as a toolbar's does.
+ * The arrows at the ends of a horizontal scrollable, as [HintedColumn] has for a vertical one: place it after the
+ * scrolling content in the same [Box], whose size should be the scrolling viewport's. Each end shows only while there's
+ * more that way; a click scrolls by [step], never more than the viewport less both ends. The wheel turned over the row
+ * scrolls it along, as a toolbar's does. Nothing is painted behind an arrow: the content fades by itself ([fadedEnds]),
+ * as a bar the model shows through has no colour of its own to fade into.
  */
 @Composable
-fun BoxScope.HorizontalScrollHints(
-    state: ScrollableState,
-    modifier: Modifier = Modifier,
-    fadeColor: Color = MaterialTheme.colorScheme.surface,
-    step: Dp = ScrollHintDefaults.Step,
-) {
+fun BoxScope.HorizontalScrollHints(state: ScrollableState, modifier: Modifier = Modifier, step: Dp = ScrollHintDefaults.Step) {
     val scope = rememberCoroutineScope()
     var viewport by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -76,12 +69,10 @@ fun BoxScope.HorizontalScrollHints(
         ) {
             val interaction = remember { MutableInteractionSource() }
             val hovered by interaction.collectIsHoveredAsState()
-            val fade = listOf(fadeColor.copy(alpha = 0f), fadeColor.copy(alpha = 0.85f), fadeColor)
             Box(
                 Modifier
                     .fillMaxHeight()
                     .width(ScrollHintDefaults.FadeHeight)
-                    .background(Brush.horizontalGradient(if (forward) fade else fade.reversed()))
                     .scrollable(state, Orientation.Horizontal, reverseDirection = true)
                     .hoverable(interaction)
                     .pointerHoverIcon(PointerIcon.Hand)

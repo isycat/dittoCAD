@@ -27,9 +27,12 @@ import kotlin.test.assertTrue
 class PlacementsTest {
     private val box = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
 
-    /** A box in an element, the element moved to (20, 0, 5); a box of the part's own at the origin. */
+    /**
+     * A box in an element, the element moved to (20, 0, 5); a box of the part's own at the origin. The element keeps
+     * its volumes apart, so each is measured on its own.
+     */
     private fun moved(origin: List<String> = listOf("20 mm", "0 mm", "5 mm")): Pair<Part, ElementId> {
-        val (withElement, element) = Part().addingElement("lug")
+        val (withElement, element) = Part().addingElement("lug", joined = false)
         val part = withElement.adding("inside", box, element = element).first.adding("outside", box).first
         return part.copy(elements = part.elements.map { if (it.id == element) it.copy(origin = origin) else it }) to element
     }
@@ -50,7 +53,7 @@ class PlacementsTest {
     @Test
     fun anElementInsideAnotherStandsFromWhereThatOneStands() {
         val (part, outer) = moved()
-        val (nested, inner) = part.addingElement("pin", outer)
+        val (nested, inner) = part.addingElement("pin", outer, joined = false)
         val placed = nested.copy(
             elements = nested.elements.map {
                 if (it.id ==

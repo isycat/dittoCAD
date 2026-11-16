@@ -1,0 +1,113 @@
+package dittocad.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.evaluation.DatumGeometry
+import dittocad.viewport.VertexKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+
+/**
+ * docs/ux-standards.md §3 and §5: a tap on a tool with a hold menu runs the one way the selection allows and pulses its
+ * name, opens the menu of those it allows where there are several, and places it its own way where nothing is picked; a
+ * held press opens the menu with every way the selection cannot use disabled in its place; the menu runs a row by its
+ * letter, by Enter on the lit row, and closes on Escape.
+ */
+@OptIn(ExperimentalTestApi::class)
+class HoldToolsTest {
+    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val workspace = Workspace(sample)
+    private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
+    private val corners get() = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
+
+    private fun pick(count: Int) = sample.view.select(Selection.Vertices(corners.take(count).map { VertexKey("F1", it, emptySet()) }))
+
+    private fun added(): Datum = (sample.part.features.last().definition as ConstructionFeature).datum
+
+    @Test
+    fun theOneWayTheSelectionAllowsRunsAtOnceAndSaysWhichItChose() {
+        val bottom = corners.filter { it.position.z == 0.0 }.take(3)
+        sample.view.select(Selection.Vertices(bottom.map { VertexKey("F1", it, emptySet()) }))
+        workspace.runCommand(Commands.ADD_PLANE)
+        assertIs<Datum.ThroughPoints>(added())
+        assertEquals("Plane from 3 points", sample.view.announced?.name)
+        assertNull(workspace.holdMenus.open, "no menu: there was one way")
+        pick(2)
+        workspace.runCommand(Commands.ADD_POINT)
+        val midpoint = sample.evaluation.datums[sample.part.features.last().id] as DatumGeometry.Point
+        assertEquals(0.0, midpoint.at.distanceTo((corners[0].position + corners[1].position) / 2.0), 1e-4)
+        assertEquals("Point at midpoint", sample.view.announced?.name)
+    }
+
+    @Test
+    fun withNothingPickedATapPlacesItItsOwnWayAndAnnouncesNothing() {
+        sample.view.select(Selection.Empty)
+        workspace.runCommand(Commands.ADD_PLANE)
+        assertEquals(Datum.Plane(), added())
+        assertNull(sample.view.announced)
+        assertNull(workspace.holdMenus.open)
+    }
+
+    @Test
+    fun severalWaysOpenTheMenuWhichRunsARowByItsLetterOrEnter() {
+        val midpoint = { session: Session -> ConstructionPicks.midpointOf(session)?.let(ConstructionPicks::pointAt) }
+        val tool = HoldTool(
+            Commands.ADD_POINT,
+            listOf(
+                Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", "point", midpoint),
+                Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", "point", midpoint),
+            ),
+        )
+        pick(2)
+        val before = sample.part.features.size
+        workspace.tapTool(tool) { error("the selection allows two ways") }
+        assertEquals(tool, workspace.holdMenus.open, "two ways: the menu opens")
+        assertEquals(before, sample.part.features.size, "and nothing is made yet")
+        assertEquals(false, workspace.holdMenus.keys(workspace, "Q"), "a letter no row has does nothing")
+        workspace.holdMenus.keys(workspace, "M")
+        assertNull(workspace.holdMenus.open, "a row's letter runs it and closes the menu")
+        assertEquals(before + 1, sample.part.features.size)
+        assertNull(sample.view.announced, "a way chosen by name is not announced")
+        pick(2)
+        workspace.tapTool(tool) { error("the selection allows two ways") }
+        workspace.holdMenus.keys(workspace, "Enter")
+        assertEquals(before + 2, sample.part.features.size, "Enter runs the lit row")
+    }
+
+    @Test
+    fun aHeldPressOpensTheMenuWithWhatCannotRunDisabledAndEscapeClosesIt() = uiTest {
+        sample.view.select(Selection.Empty)
+        setContent { App(workspace) }
+        assertEquals(HoldTools.ALL.size, onAllNodesWithTag(HOLD_MARK).fetchSemanticsNodes().size, "each construction tool has the mark")
+        val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
+        val before = sample.part.features.size
+        onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).performTouchInput { longClick() }
+        waitForIdle()
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "the held press opens it")
+        assertEquals(before, sample.part.features.size, "and makes nothing")
+        onNodeWithTag("Plane on face").assertIsNotEnabled()
+        onNodeWithTag("Plane from 3 points").assertIsNotEnabled()
+        workspace.popups.closeNewest()
+        waitForIdle()
+        assertNull(workspace.holdMenus.open, "Escape closes it")
+        onNodeWithTag(HOLD_MENU).assertDoesNotExist()
+        // Opened by keys with three corners picked, where the bar shows the selection's actions: at the heads-up place.
+        pick(3)
+        workspace.holdMenus.open(HoldTools.PLANE, workspace)
+        waitForIdle()
+        onNodeWithTag("Plane on face").assertIsNotEnabled()
+        onNodeWithTag("Plane from 3 points").assertIsEnabled()
+        assertEquals(1, workspace.holdMenus.lit, "the first row that can run is lit")
+    }
+}

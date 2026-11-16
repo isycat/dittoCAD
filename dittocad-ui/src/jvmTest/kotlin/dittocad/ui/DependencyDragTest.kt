@@ -72,6 +72,26 @@ class DependencyDragTest {
     }
 
     @Test
+    fun aSizeDraggedReadsWhatTheSelectedRowBuildsOnOnceAndAnotherOrderReadsItAgain() {
+        val session = session()
+        session.view.select(session.row("Fillet"))
+        val marked = mapOf<Selection, RowRelation>(session.row("block") to RowRelation.BUILT_ON)
+        assertEquals(marked, session.relations(null))
+        val worked = session.related.worked
+        val block = session.row("block").id
+        repeat(STEPS) { step ->
+            session.update(block) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${21 + step} mm")) }
+            assertEquals(marked, session.relations(null))
+        }
+        assertEquals(worked, session.related.worked, "the order stands while a size is dragged: nothing is read from it again")
+        // What decides the order changed, the order is another and is read again.
+        val (more, _) = session.part.adding("lid", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "2 mm"))
+        session.change(more)
+        assertEquals(marked, session.relations(null))
+        assertEquals(worked + 1, session.related.worked)
+    }
+
+    @Test
     fun aRowCannotGoToALevelWhereItCouldNotReachWhatItBuildsOn() {
         val session = session()
         val (grouped, group) = session.part.addingElement("group")

@@ -52,6 +52,40 @@ fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null
         else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going)
     }
 
+/**
+ * The curves along which two surfaces touch without crossing, within [region]. A plane touches a cone along a curve only
+ * where it holds the apex, and a torus only where it is square to the axis: both have closed forms, so such a pair is
+ * never traced for curves it could not touch along. Two cones about different axes touch only along a line through
+ * both apexes ([conesTouching]).
+ */
+fun touchingCurves(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, going: () -> Boolean = { true }): List<Curve> {
+    if (a is Cone && b is Cone && !sharesAxis(a.frame, b.frame, tolerance)) conesTouching(a, b, tolerance)?.let { return it }
+    val meeting = when {
+        a is Plane && (b is Cone || b is Torus) -> withPlane(a, b, tolerance, null, going)
+        b is Plane && (a is Cone || a is Torus) -> withPlane(b, a, tolerance, null, going)
+        else -> intersect(a, b, tolerance, region, going)
+    }
+    return (meeting as? SurfaceIntersection.Curves)?.touching.orEmpty()
+}
+
+/**
+ * The line two cones about different axes touch along, if any. A cone's normal stays the same along each of its lines,
+ * so along any other curve it turns round the axis; two cones whose normals agree along such a curve share their axis
+ * and their slope. Cones about different axes touch only along a line of both, which runs through both apexes, where
+ * their normals agree. Null where the apexes are one point, and lines of both through it are not told apart here.
+ */
+private fun conesTouching(a: Cone, b: Cone, tolerance: Tolerance): List<Curve>? {
+    val (from, to) = listOf(a, b).map { it.closings().singleOrNull()?.point ?: return null }
+    val between = to - from
+    if (between.length <= tolerance.linear) return null
+    // Past either apex, where the line may lie on both cones' sides rather than across one's apex from it.
+    val touches = listOf(to + between, from - between).any { p ->
+        abs(a.signedDistance(p)) <= tolerance.linear && abs(b.signedDistance(p)) <= tolerance.linear &&
+            (a.gradient(p).normalized() cross b.gradient(p).normalized()).length <= tolerance.angular
+    }
+    return if (touches) listOf(Line(from, between / between.length)) else emptyList()
+}
+
 /** Where a torus meets a cylinder, a cone or another torus about its own axis, in closed form; null for any other pair. */
 private fun aboutATorusAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
     a is Cylinder && b is Torus && sharesAxis(a, b, tolerance) -> cylinderTorus(a, b, tolerance)

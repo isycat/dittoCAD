@@ -17,10 +17,12 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.Scene
+import dittocad.viewport.Work
 import kotlin.math.abs
 
 /**
@@ -36,19 +38,39 @@ internal fun blendSizes(feature: Feature, parameters: Map<String, Quantity>, sce
     val blend = feature.definition as? BlendFeature ?: return emptyList()
     val value = evaluateExpression(blend.size, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH } ?: return emptyList()
     val label = sizeLabel(blend.size, value)
-    val made = MadeFaces.of(scene).of(feature.id).map { Made(it.body.body, it.mesh.face, it.mesh.positions) }
-    val places = when (blend.shape) {
-        BlendShape.FILLET -> made.flatMap { filletPlaces(it, "R $label") }
-        BlendShape.CHAMFER -> {
-            val sides = blend.edges.flatMap { listOf(it.first.value, it.second.value) }.toSet()
-            made.flatMap { chamferPlaces(it, sides, value.value, label, camera) }
-        }
+    // Where it could go, found once for the scene and the blend as they are; only which way a chamfer's arrows read is
+    // the view's, so a turn of the view ranks the places again and finds none.
+    val key = PlacesKey(scene, feature.id, blend, label, value.value)
+    val places = lastPlaces?.takeIf { it.first == key }?.second ?: placesOf(feature, blend, scene, label, value.value).also {
+        lastPlaces = key to it
     }
     val field = if (blend.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     return places.filter { view.onFace?.invoke(it.at) != false }.maxByOrNull { place ->
         view.over(place.beyond).rank * OVER_WEIGHT + (if (view.visible(place.at)) SEEN else 0.0) + (place.out dot -camera.facing) +
             (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE
-    }?.let { listOf(DrivenSize(field.label, blend.size, it.annotation)) }.orEmpty()
+    }?.let { listOf(DrivenSize(field.label, blend.size, it.seenBy(camera))) }.orEmpty()
+}
+
+/** What the places of a blend's size were found for: the scene, the blend, and its size as written and as a length. */
+private data class PlacesKey(val scene: Scene, val feature: FeatureId, val blend: BlendFeature, val label: String, val length: Double)
+
+// The places found last, with what they were found for: asked on every frame of a turn while the blend is selected.
+private var lastPlaces: Pair<PlacesKey, List<Place>>? = null
+
+/** How many times a blend's places were found, since the start: once a scene and blend, however the view turns. */
+internal val blendPlacesFound = Work()
+
+/** Where the size of [blend], [feature]'s, could go on what it made in [scene], written [label], [length] long. */
+private fun placesOf(feature: Feature, blend: BlendFeature, scene: Scene, label: String, length: Double): List<Place> {
+    blendPlacesFound.add()
+    val made = MadeFaces.of(scene).of(feature.id).map { Made(it.body.body, it.mesh.face, it.mesh.positions) }
+    return when (blend.shape) {
+        BlendShape.FILLET -> made.flatMap { filletPlaces(it, "R $label") }
+        BlendShape.CHAMFER -> {
+            val sides = blend.edges.flatMap { listOf(it.first.value, it.second.value) }.toSet()
+            made.flatMap { chamferPlaces(it, sides, length, label) }
+        }
+    }
 }
 
 /**
@@ -74,7 +96,22 @@ private class Made(val body: Body, val face: Face, val points: List<Vec3>) {
  * Where a blend's size can be drawn: [annotation], at the point [at] it marks, looking out of the face along [out], with
  * what lies [beyond] where its set-off goes, [offMiddle] the share of the face's reach it is from its middle.
  */
-private class Place(val annotation: Annotation, val at: Vec3, val out: Vec3, val beyond: Vec3, val offMiddle: Double)
+private class Place(
+    val annotation: Annotation,
+    val at: Vec3,
+    val out: Vec3,
+    val beyond: Vec3,
+    val offMiddle: Double,
+    // A chamfer's edge, along which its arrows read, whichever way along it faces the viewer less.
+    val along: Vec3? = null,
+) {
+    /** Its size as [camera] sees it: a chamfer's arrows reading the way along its edge that does not face the viewer. */
+    fun seenBy(camera: Camera): Annotation = when {
+        along == null || annotation !is Annotation.Span -> annotation
+        (along dot camera.facing) > 0 -> annotation.copy(normal = -along)
+        else -> annotation
+    }
+}
 
 /**
  * A fillet's radius on [made]: from the centre its ball rolls round out to the face, at points of the face's mesh, and
@@ -112,7 +149,7 @@ private fun centreOf(surface: Surface, on: Vec3): Vec3? = when (surface) {
  * names, from that edge square across the face, the way the chamfer leans, [distance] to where the bevelled edge was,
  * set off out of that face; written [text].
  */
-private fun chamferPlaces(made: Made, sides: Set<String>, distance: Double, text: String, camera: Camera): List<Place> =
+private fun chamferPlaces(made: Made, sides: Set<String>, distance: Double, text: String): List<Place> =
     made.face.edges.distinct().mapNotNull { edge ->
         val beside = made.body.faces.firstOrNull { face ->
             face !== made.face && face.name.value in sides && face.edges.any { it === edge }
@@ -124,13 +161,13 @@ private fun chamferPlaces(made: Made, sides: Set<String>, distance: Double, text
         // Over the face, the chamfer leans towards where the edge was.
         val back = if ((square dot (made.middle - middle)) > 0) square else -square
         val corner = middle + back * distance
-        val seen = if ((along dot camera.facing) > 0) -along else along
         Place(
-            Annotation.Span(middle, corner, out, text, normal = seen),
+            Annotation.Span(middle, corner, out, text, normal = along),
             middle,
             out,
             (middle + corner) * HALF + out * distance,
             middle.distanceTo(made.middle) / made.reach,
+            along,
         )
     }
 

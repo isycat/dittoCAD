@@ -49,8 +49,17 @@ internal val ModelSurface.warmed: Boolean get() = (this as? WindowSurface)?.warm
 /** How many frames the GPU has presented on the window's surface: what --window-check counts. */
 internal val ModelSurface.presented: Int get() = (this as? WindowSurface)?.presents ?: 0
 
+/**
+ * How many frames the window's surface gave nothing to draw into, as it does while the window changes size, and how
+ * many times the GPU refused something asked of it, with what it refused last: what --window-check's resizing counts.
+ */
+internal val ModelSurface.skipped: Int get() = (this as? WindowSurface)?.view?.skipped ?: 0
+internal val ModelSurface.refusals: Int get() = (this as? WindowSurface)?.view?.refusals ?: 0
+internal val ModelSurface.lastRefusal: String? get() = (this as? WindowSurface)?.view?.lastRefusal
+
 private class WindowSurface(private val window: () -> Window?) : ModelSurface {
-    private var view: SurfaceView? = null
+    var view: SurfaceView? = null
+        private set
 
     val presents: Int get() = view?.presents ?: 0
 

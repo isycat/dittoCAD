@@ -27,6 +27,7 @@ import dittocad.ui.DrawingCommands
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
+import dittocad.ui.ModelDrawing
 import dittocad.ui.ModelSurface
 import dittocad.ui.Session
 import dittocad.ui.Workspace
@@ -52,7 +53,8 @@ fun main(args: Array<String>) {
     launch.uiCheck?.let { uiCheck(it, launch.files) }
     if (launch.windowCheck) windowCheck(launch.files)
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }
-    val kept = Path.of(System.getProperty("user.home"), ".dittocad")
+    // What the app writes to its error stream, and what its native libraries do, is kept from here on.
+    val kept = Path.of(System.getProperty("user.home"), ".dittocad").also(::keepErrors)
     val timings = kept.resolve("opening-timings")
     // The run of a check shows nothing on the screen: no opening card, and its window far off it.
     val card = if (launch.orbitCheck == null) OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, timings) else null
@@ -61,7 +63,7 @@ fun main(args: Array<String>) {
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
-    val workspace = Workspace(null, preferences, DesktopFiles { frame }, engine, WindowsFileOpeners.here(), drawing, HidMotion.started())
+    val workspace = desktopWorkspace(preferences, DesktopFiles { frame }, engine, drawing)
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card?.step(OPENING_WINDOW)
@@ -171,3 +173,15 @@ internal object PictureWindow : TitleBarWindow {
 
     override fun close() = Unit
 }
+
+/** The window's workspace with what this machine offers it, serving MCP clients where the user turned that on. */
+private fun desktopWorkspace(preferences: FilePreferences, files: DesktopFiles, engine: EngineThread, drawing: ModelDrawing) = Workspace(
+    null,
+    preferences,
+    files,
+    engine,
+    WindowsFileOpeners.here(),
+    drawing,
+    HidMotion.started(),
+    McpServer(),
+).also { it.mcp.resume() }

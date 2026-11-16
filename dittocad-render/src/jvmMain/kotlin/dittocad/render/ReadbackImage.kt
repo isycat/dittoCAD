@@ -50,6 +50,9 @@ class ReadbackImage {
     /** How many times the faces' states have been given to the GPU since this was made. */
     val stateUploads: Int get() = view.stateUploads
 
+    /** How many faces' states have been written since this was made: those of faces whose colour, finish or mark changed. */
+    val faceStateWrites: Int get() = view.faceStateWrites
+
     /** The frame to draw next, where one waits for the frame being drawn; guarded by this. */
     private var waiting: Pair<ModelFrame, () -> Unit>? = null
 

@@ -64,6 +64,22 @@ class CutThroughTwoTest {
     }
 
     @Test
+    fun inTheCutsEditContextTheVolumesItCutsAreMarkedAndAClickKeepsOneOutOrLetsItIn() {
+        val session = blocks()
+        val cut = session.cutAcross()
+        session.view.enter(null, cut)
+        val marked = { session.contextFaces().map { BodyId(it.body) }.toSet() }
+        assertEquals(setOf(left, right), marked(), "both volumes it cuts, and not the one far away")
+        session.toggleInput(cut, Input.Target(right))
+        assertEquals(listOf(left), session.cutBy(cut), "kept out")
+        assertEquals(BLOCK, session.volumeOf(right), 1e-6)
+        assertEquals(setOf(left), marked())
+        session.toggleInput(cut, Input.Target(right))
+        assertEquals(listOf(left, right), session.cutBy(cut), "let in again")
+        assertEquals(setOf(left, right), marked())
+    }
+
+    @Test
     fun aCutsRowSaysWhenMovingAVolumeElsewhereChangesWhatItCuts() {
         val session = blocks()
         val cut = session.cutAcross()

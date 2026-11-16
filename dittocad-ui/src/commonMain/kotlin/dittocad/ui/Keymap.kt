@@ -230,9 +230,18 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.FRAME_SELECTION to "Shift+F",
             Commands.SHOW_ALL to "Shift+H",
             Commands.BACK to "Escape",
+            MoveCommands.MOVE to "M",
+            MoveCommands.ROTATE to "R",
+            MoveCommands.TOOL_APPLY to "Enter",
+            MoveCommands.TOOL_CANCEL to "Escape",
+            MoveCommands.TOOL_HANDLE to "Space",
             Commands.PREVIOUS to "Alt+Left",
             Commands.NEXT to "Alt+Right",
             SketchCommands.EXTRUDE to "E",
+            Commands.ADD_PLANE to "P",
+            Commands.ADD_LINE to "L",
+            Commands.ADD_RAY to "R",
+            Commands.ADD_POINT to "O",
             SketchCommands.toolCommand(SketchTool.SELECT) to "S",
             SketchCommands.toolCommand(SketchTool.LINE) to "L",
             SketchCommands.toolCommand(SketchTool.RECTANGLE) to "R",
@@ -249,14 +258,14 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.RENAME to "F2",
             Commands.HIDE to "H",
             Commands.ISOLATE to "I",
-            Commands.viewCommand(StandardView.FRONT) to "1",
-            Commands.viewCommand(StandardView.BACK) to "Ctrl+1",
-            Commands.viewCommand(StandardView.RIGHT) to "3",
-            Commands.viewCommand(StandardView.LEFT) to "Ctrl+3",
-            Commands.viewCommand(StandardView.TOP) to "7",
-            Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+7",
-            Commands.viewCommand(StandardView.ISOMETRIC) to "0",
-        )
+            Commands.viewCommand(StandardView.FRONT) to "Num 1",
+            Commands.viewCommand(StandardView.BACK) to "Ctrl+Num 1",
+            Commands.viewCommand(StandardView.RIGHT) to "Num 3",
+            Commands.viewCommand(StandardView.LEFT) to "Ctrl+Num 3",
+            Commands.viewCommand(StandardView.TOP) to "Num 7",
+            Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+Num 7",
+            Commands.viewCommand(StandardView.ISOMETRIC) to "Num 0",
+        ) + SelectionGroups.KEYS
     }
 }
 
@@ -278,11 +287,16 @@ fun Keymap.reset(command: String) {
     if (keys == null) unbind(command) else bind(command, keys)
 }
 
-/** Where [command]'s keys act unless a scheme says otherwise: a sketch's own commands in a sketch, any other everywhere. */
-fun defaultScopesOf(command: String): Set<KeyScope> = if (command in
-    SketchCommands.IN_SKETCH
-) {
-    setOf(KeyScope.SKETCH)
-} else {
-    setOf(KeyScope.ALL)
+/**
+ * Where [command]'s keys act unless a scheme says otherwise: a sketch's own commands in a sketch, the move tool's while
+ * it is open, Move and Rotate while something they move is picked, any other everywhere.
+ */
+fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
+    in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
+    in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
+    MoveCommands.MOVE, MoveCommands.ROTATE -> setOf(KeyScope.MOVABLE_PICKED)
+    else -> setOf(KeyScope.ALL)
 }
+
+/** The commands whose keys act only while the move tool is open, over the same keys' elsewhere: applying, cancelling, switching. */
+private val IN_MOVE_TOOL = setOf(MoveCommands.TOOL_APPLY, MoveCommands.TOOL_CANCEL, MoveCommands.TOOL_HANDLE)

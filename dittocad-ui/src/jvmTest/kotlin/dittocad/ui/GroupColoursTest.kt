@@ -9,6 +9,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Material
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.exchange.StepDocuments
@@ -36,8 +37,8 @@ class GroupColoursTest {
         val part = withPainted.copy(
             features = withPainted.features.map {
                 when (it.id) {
-                    painted -> it.copy(colour = "#ff0000")
-                    second -> it.copy(faceColours = mapOf(face.value to "#00ff00"))
+                    painted -> it.copy(material = Material(Colour(255, 0, 0)))
+                    second -> it.copy(faceMaterials = mapOf(face.value to Material(Colour(0, 255, 0))))
                     else -> it
                 }
             },
@@ -66,6 +67,6 @@ class GroupColoursTest {
         val colours = session.scene.bodies.map { it.color }.toSet()
         assertEquals(1, colours.size, "every solid of the group in one colour")
         assertNotEquals(Rgb(red.red, red.green, red.blue), colours.single(), "the group's colour, not the file's")
-        assertEquals(red, session.evaluation.colours.values.first().body, "the file's colour is kept underneath, as exported")
+        assertEquals(red, session.evaluation.materials.values.first().body?.base, "the file's colour is kept underneath, as exported")
     }
 }

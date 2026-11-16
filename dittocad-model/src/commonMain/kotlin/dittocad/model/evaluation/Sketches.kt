@@ -12,6 +12,7 @@ import dittocad.constraints.SketchSystem
 import dittocad.kernel.construct.Drawn
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Region
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.cut
@@ -46,8 +47,15 @@ class SketchGeometry(
 /** How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can. */
 class SketchFreedom(val count: Int, val points: Set<SketchPointId>, val curves: Set<SketchCurveId>)
 
-/** A region a sketch's curves bound, by its [name]: its corners' ids round its outside, or its circle's id. */
-class SketchRegion(val name: String, val profile: Profile)
+/**
+ * A region a sketch's curves bound, by its [name]: its corners' ids round its outside, or its circle's id. The sketch
+ * swept as a whole sweeps the regions it fills ([filled]): a loop's inside is a hole through the region round it, and a
+ * region to pick on its own.
+ */
+data class SketchRegion(val name: String, val profile: Profile, val filled: Boolean)
+
+/** The regions among these that a sweep of [picked] sweeps: those it names, or naming none (null), those the sketch fills. */
+fun List<SketchRegion>.swept(picked: List<String>?): List<SketchRegion> = filter { if (picked == null) it.filled else it.name in picked }
 
 /**
  * A sketch as solved: its plane's [frame], where everything is, how much can still move, the constraints, by index, that
@@ -548,11 +556,11 @@ private class RegionNames(
     }?.let { it.id.value + if (arc.counterclockwise) "+" else "-" }
 
     /** [regions] each with its name; one no other region shares stays as it was, and those that share tell their arcs. */
-    fun named(regions: List<Profile>): List<SketchRegion> {
-        val names = regions.map(::nameOf)
+    fun named(regions: List<Region>): List<SketchRegion> {
+        val names = regions.map { nameOf(it.profile) }
         return regions.mapIndexed { index, region ->
             val name = names[index]
-            SketchRegion(if (names.count { it == name } > 1) name + ARCS + arcsOf(region) else name, region)
+            SketchRegion(if (names.count { it == name } > 1) name + ARCS + arcsOf(region.profile) else name, region.profile, region.filled)
         }
     }
 }

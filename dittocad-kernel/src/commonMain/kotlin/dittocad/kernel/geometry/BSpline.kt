@@ -186,6 +186,42 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     }
 }
 
+/**
+ * An end of a piece moving this small a share of how it moves across the piece has all but stopped: its bend is no
+ * measure of the piece's, and its slope leads no search away from it.
+ */
+private const val RESTING = 1e-3
+
+/**
+ * [t], or where it is the end [from] or [to] of a spline's parameters at which the spline comes to rest ([rests], at
+ * each end), a step of [reach] in from it.
+ */
+private fun offRest(t: Double, from: Double, to: Double, reach: Double, rests: Pair<Boolean, Boolean>): Double = when {
+    t <= from && rests.first -> minOf(t + reach, to)
+    t >= to && rests.second -> maxOf(t - reach, from)
+    else -> t
+}
+
+/**
+ * Whether a spline comes to rest at each end of a row of control points, or of each of [rows] together: where the
+ * first two from that end all but meet, beside [size], the spline's extent, its slope there is all but nothing.
+ */
+private fun restingEnds(rows: List<List<Vec3>>, size: Double): Pair<Boolean, Boolean> {
+    val meet = { a: List<Vec3>, b: List<Vec3> -> a.indices.all { a[it].distanceTo(b[it]) <= RESTING * size } }
+    return meet(rows[0], rows[1]) to meet(rows.last(), rows[rows.size - 2])
+}
+
+/** The nearest to [p] of the straight line [from] one of the surface's points [to] another, with how far it is. */
+private fun onLine(from: Pair<Vec2, Vec3>, to: Pair<Vec2, Vec3>, p: Vec3): Pair<Vec2, Double> {
+    val line = to.second - from.second
+    val along = (line dot line).let { if (it > 0.0) (((p - from.second) dot line) / it).coerceIn(0.0, 1.0) else 0.0 }
+    return from.first + (to.first - from.first) * along to (from.second + line * along).distanceTo(p)
+}
+
+/** Where a step from [at] ends, no longer than [reach] and kept within [range], and whether the range's end held it. */
+private fun held(range: ClosedFloatingPointRange<Double>, at: Double, step: Double, reach: Double): Pair<Double, Boolean> =
+    (at + step.coerceIn(-reach, reach)).let { aimed -> aimed.coerceIn(range.start, range.endInclusive).let { it to (it != aimed) } }
+
 /** Whether a point at distance [gap] is nearer than one at [other] by more than rounding makes of one point found twice. */
 private fun nearer(gap: Double, other: Double): Boolean = gap < other * (1.0 - SAME_POINT)
 
@@ -412,8 +448,23 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
     }
 
     private fun refined(p: Vec3, start: Double): Double = basis.stretchesNear(start)
-        .map { (stretch, from) -> settled(p, stretch, within(stretch, p, from)) }
+        .map { (stretch, from) -> settled(p, stretch, offRest(stretch, p, within(stretch, p, from))) }
         .minBy { point(it).distanceTo(p) }
+
+    /**
+     * [t], where a search in [stretch] ended, or where it ended at an end the curve comes to rest at, two of its control
+     * points one or nanometres apart, the nearer of it and the end of a search begun a step of the spread in. At rest
+     * the curve has no slope to lead a search away, and one begun there stays: a point a twentieth of a millimetre in
+     * was found at the end.
+     */
+    private fun offRest(stretch: Int, p: Vec3, t: Double): Double {
+        val start = offRest(t, basis.from, basis.to, basis.reach, rests).coerceIn(basis.stretches[stretch])
+        if (start == t) return t
+        return within(stretch, p, start).takeIf { nearer(point(it).distanceTo(p), point(t).distanceTo(p)) } ?: t
+    }
+
+    /** Whether the curve comes to rest at its start, and at its end. */
+    private val rests: Pair<Boolean, Boolean> by lazy { restingEnds(points.map { listOf(it) }, Aabb.of(points).size.length) }
 
     /** How far each of the spread lies from the furthest of its neighbours: a point of the curve between lies within that of one of them. */
     private val covers: List<Double> by lazy {
@@ -686,12 +737,6 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
         /** A step this small a share of the spread between samples has settled. */
         const val SETTLED = 1e-12
 
-        /**
-         * An end of a piece moving this small a share of the piece's chord over the piece's spread of parameters has
-         * all but stopped: its bend is no measure of the piece's.
-         */
-        const val RESTING = 1e-3
-
         /** The share of a step that led away a search takes instead, and of a step it heads within. */
         const val HALF = 0.5
 
@@ -841,7 +886,7 @@ data class BSplineSurface(
     private class Bending(val point: Vec3, val du: Vec3, val dv: Vec3, val normal: Vec3, val metric: Matrix2, val turn: Matrix2)
 
     /** The point at parameters, its derivatives there and its second derivatives. */
-    private class Curved(val point: Vec3, val du: Vec3, val dv: Vec3, val duu: Vec3, val duv: Vec3, val dvv: Vec3)
+    internal class Curved(val point: Vec3, val du: Vec3, val dv: Vec3, val duu: Vec3, val duv: Vec3, val dvv: Vec3)
 
     /** The second derivatives by the quotient rule, at a knot as [sums] reads it. */
     private fun curved(uv: Vec2, beforeU: Boolean = false, beforeV: Boolean = false): Curved {
@@ -991,14 +1036,14 @@ data class BSplineSurface(
 
     /**
      * The unit normal, the derivatives crossed. Where a side of the net is one point they cross to nothing: the normal
-     * there is the one just inside, towards the middle of the parameters.
+     * there is the one the surface comes to from inside ([closingNormal]).
      */
     override fun normal(uv: Vec2): Vec3 {
         val cross = derivatives(uv).let { (du, dv) -> du cross dv }
-        if (cross.length > 0.0) return cross.normalized()
-        val middle = Vec2((basisU.from + basisU.to) / 2, (basisV.from + basisV.to) / 2)
-        return derivatives(uv + (middle - uv) * INSIDE_STEP).let { (du, dv) -> (du cross dv).normalized() }
+        return if (cross.length > crossFloor) cross.normalized() else closingNormal(uv, crossFloor) { curved(it) }
     }
+
+    private val crossFloor: Double by lazy { crossFloor() }
 
     /** The surface at each of a spread of its parameters, `[i * rows + j]`, evaluated the first time it is asked for. */
     private var spreadKnown: Array<Value?>? = null
@@ -1054,8 +1099,9 @@ data class BSplineSurface(
             .filter { (i, j) -> distance(i, j).let { d -> around(i, j).all { (k, l) -> distance(k, l) >= d } } }
             .sortedBy { (i, j) -> distance(i, j) }
             .take(OTHER_STARTS)
-        // The seed's neighbours too: a search from the seed held at the piece's side may have stopped short of a nearer point beside it.
-        val seedAt = rows.first { basisU.samples[it] == seed.uv.x } to columns.first { basisV.samples[it] == seed.uv.y }
+        // The seed's neighbours too: a search from the seed held at the piece's side may have stopped short of a nearer point beside
+        // it. Along a way the piece is straight its seed lies between two of the spread, on the line between them.
+        val seedAt = rows.minBy { abs(basisU.samples[it] - seed.uv.x) } to columns.minBy { abs(basisV.samples[it] - seed.uv.y) }
         return (lows + around(seedAt.first, seedAt.second))
             .distinct()
             .map { (i, j) -> Vec2(basisU.samples[i], basisV.samples[j]) }
@@ -1120,13 +1166,6 @@ data class BSplineSurface(
 
     /** The [i]-th of the spread of parameters along u and the [j]-th along v, with the surface's point there. */
     private fun seed(i: Int, j: Int): Pair<Vec2, Vec3> = Vec2(basisU.samples[i], basisV.samples[j]) to spreadAt(i, j).point
-
-    /** The nearest to [p] of the straight line [from] one of the surface's points [to] another, with how far it is. */
-    private fun onLine(from: Pair<Vec2, Vec3>, to: Pair<Vec2, Vec3>, p: Vec3): Pair<Vec2, Double> {
-        val line = to.second - from.second
-        val along = (line dot line).let { if (it > 0.0) (((p - from.second) dot line) / it).coerceIn(0.0, 1.0) else 0.0 }
-        return from.first + (to.first - from.first) * along to (from.second + line * along).distanceTo(p)
-    }
 
     /** A point whose nearest was found: the parameters of that, and a distance within which no point of the surface lies of it. */
     private class Found(val p: Vec3, val uv: Vec2, val clear: Double)
@@ -1307,8 +1346,23 @@ data class BSplineSurface(
         }
         return alongU
             .flatMap { (i, u) -> basisV.stretchesNear(start.y).map { (j, v) -> Piece(i, j) to Vec2(u, v) } }
-            .map { (piece, from) -> settled(p, piece, within(piece, p, from), MAX_HOPS) }
+            .map { (piece, from) -> settled(p, piece, within(piece, p, offRest(piece, from)), MAX_HOPS) }
             .minBy { point(it).distanceTo(p) }
+    }
+
+    /**
+     * Where a search of [piece] for a nearest starts instead of [start]: a step of the spread in from a side the surface
+     * rests along, as a curve rests at an end ([BSplineCurve.parameter]), its slope across the side nothing; a search
+     * begun on such a side has nothing to lead it off. A side closed to a point rests too, and is left the same way.
+     */
+    private fun offRest(piece: Piece, start: Vec2): Vec2 = Vec2(
+        offRest(start.x, basisU.from, basisU.to, basisU.reach, rests.first).coerceIn(basisU.stretches[piece.u]),
+        offRest(start.y, basisV.from, basisV.to, basisV.reach, rests.second).coerceIn(basisV.stretches[piece.v]),
+    )
+
+    /** Whether the surface comes to rest along its sides: where u is least, and most, then where v is. */
+    private val rests: Pair<Pair<Boolean, Boolean>, Pair<Boolean, Boolean>> by lazy {
+        restingEnds(net, hull.size.length) to restingEnds(net.first().indices.map { j -> net.map { it[j] } }, hull.size.length)
     }
 
     /** A smooth piece of the surface: a stretch between creases along u and one along v. */
@@ -1411,10 +1465,6 @@ data class BSplineSurface(
         val (v, heldV) = held(rangeV, uv.y, if (heldU) descent.alongV(u - uv.x) else free.y, basisV.reach)
         return Vec2(if (heldV) held(rangeU, uv.x, descent.alongU(v - uv.y), basisU.reach).first else u, v) to miss.length
     }
-
-    /** Where a step from [at] ends, no longer than [reach] and kept within [range], and whether the range's end held it. */
-    private fun held(range: ClosedFloatingPointRange<Double>, at: Double, step: Double, reach: Double): Pair<Double, Boolean> =
-        (at + step.coerceIn(-reach, reach)).let { aimed -> aimed.coerceIn(range.start, range.endInclusive).let { it to (it != aimed) } }
 
     // A point that is nowhere, as a search that ran away gives, is no distance from the surface, as from any other kind.
     override fun signedDistance(p: Vec3): Double = if (p.isFinite) parameters(p).let { (p - point(it)) dot normal(it) } else Double.NaN
@@ -1668,7 +1718,6 @@ data class BSplineSurface(
 
     private companion object {
         const val NEAREST_STEPS = 24
-        const val INSIDE_STEP = 1e-9
         const val BEND_MARGIN = 1.5
         const val HOMOGENEOUS = 4
         const val WEIGHT = 3

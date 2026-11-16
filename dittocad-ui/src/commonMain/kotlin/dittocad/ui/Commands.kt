@@ -86,8 +86,11 @@ class Command(
 /** What suppressing a feature is called: it stays defined, and the model is made as if it were not there. */
 const val SUPPRESS = "Suppress"
 
-/** What undoing a suppression is called: the feature acts on the model again. */
+/** What undoing a suppression is called: the feature acts on the model again. What makes an open tool's work one edit. */
 const val APPLY = "Apply"
+
+/** What takes back all an open tool did. */
+const val CANCEL = "Cancel"
 
 /** What a command is called and drawn as. */
 data class Look(val title: String, val icon: ImageVector?)
@@ -166,10 +169,16 @@ object Commands {
     const val ADD_POINT = "create.point"
     const val POINT_AT_CORNER = "create.point-at-corner"
     const val POINT_AT_CENTRE = "create.point-at-centre"
+    const val POINT_AT_MIDPOINT = "create.point-at-midpoint"
+    const val POINT_AT_CENTROID = "create.point-at-centroid"
     const val PLANE_ON_FACE = "create.plane-on-face"
     const val PLANE_THROUGH_POINTS = "create.plane-through-points"
     const val LINE_ALONG_EDGE = "create.line-along-edge"
     const val LINE_THROUGH_POINT = "create.line-through-point"
+    const val RAY_ALONG_EDGE = "create.ray-along-edge"
+    const val RAY_THROUGH_POINT = "create.ray-through-point"
+    const val LINE_WHERE_PLANES_MEET = "create.line-where-planes-meet"
+    const val RAY_WHERE_PLANES_MEET = "create.ray-where-planes-meet"
     const val UNLINK = "element.unlink"
     const val RELINK = "element.relink"
 
@@ -238,19 +247,6 @@ object Commands {
 
     /** The part selected, where the document has another: a document keeps at least one. */
     private fun Session.removablePart() = (view.selection as? Selection.Part)?.id?.takeIf { document.parts.size > 1 }
-
-    /**
-     * A command offered for the selection that adds the construction plane or line [datum] places from it, named after
-     * [base], and selects it; offered only where the selection places one.
-     */
-    private fun placing(id: String, title: String, icon: ImageVector, base: String, datum: (Session) -> Datum?) = Command(
-        id,
-        title,
-        CREATE,
-        icon,
-        forSelection = true,
-        available = { it.onPart { part -> part.view.sketch.feature == null && datum(part) != null } },
-    ) { it.session.add(base, ConstructionFeature(checkNotNull(datum(it.session)))) }
 
     /**
      * Whether what is selected holds a link that can be cut now: a feature that follows a sketch, a face or a plane that
@@ -719,47 +715,29 @@ object Commands {
         Command(id, title, CREATE, icon, forSelection = true, available = { it.onPart { session -> session.pickedVolume() != null } }) {
             repeat(it.session, checkNotNull(it.session.pickedVolume()))
         }
-    } + Primitive.entries.map { primitive ->
+    } + instanceCommand(CREATE) + Primitive.entries.map { primitive ->
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
             it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
         }
     } + listOf(
-        // Each placed from what is picked where that places one, else at the origin.
+        // A tap runs the one way the selection allows, or opens the menu of those it allows, else places it at the origin.
         Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
-            it.session.add("plane", ConstructionFeature(ConstructionPicks.planeFrom(it.session)))
+            it.tapTool(HoldTools.PLANE) { it.session.add("plane", ConstructionFeature(Datum.Plane())) }
         },
         Command(ADD_LINE, "Add construction line", CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
-            it.session.add("line", ConstructionFeature(ConstructionPicks.lineFrom(it.session, ray = false)))
+            it.tapTool(HoldTools.LINE) { it.session.add("line", ConstructionFeature(Datum.Line())) }
         },
         Command(ADD_RAY, "Add construction ray", CREATE, iconOf(Datum.Line(runs = Direction.ALONG)), available = { it.hasPart() }) {
-            it.session.add("ray", ConstructionFeature(ConstructionPicks.lineFrom(it.session, ray = true)))
+            it.tapTool(HoldTools.RAY) { it.session.add("ray", ConstructionFeature(Datum.Line(runs = Direction.ALONG))) }
         },
         Command(ADD_POINT, "Add construction point", CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
-            it.session.add("point", ConstructionFeature(ConstructionPicks.pointFrom(it.session)))
+            it.tapTool(HoldTools.POINT) { it.session.add("point", ConstructionFeature(Datum.Point())) }
         },
-        placing(PLANE_ON_FACE, "Construction plane on this face", iconOf(Datum.Plane()), "plane") { part ->
-            part.pickedFace()?.let(ConstructionPicks::planeOn)
-        },
-        placing(PLANE_THROUGH_POINTS, "Construction plane through these points", iconOf(Datum.Plane()), "plane") { part ->
-            ConstructionPicks.planeThrough(part.pickedPoints())
-        },
-        placing(LINE_ALONG_EDGE, "Construction line along this edge", iconOf(Datum.Line()), "line") { part ->
-            part.pickedEdge()?.let(ConstructionPicks::lineAlong)
-        },
-        placing(LINE_THROUGH_POINT, "Construction line through this point", iconOf(Datum.Line()), "line") { part ->
-            part.pickedPoints().singleOrNull()?.let(ConstructionPicks::lineThrough)
-        },
-        placing(POINT_AT_CORNER, "Construction point here", iconOf(Datum.Point()), "point") { part ->
-            part.pickedPoints().singleOrNull()?.let(ConstructionPicks::pointAt)
-        },
-        placing(POINT_AT_CENTRE, "Construction point at the centre", iconOf(Datum.Point()), "point") { part ->
-            ConstructionPicks.centreOf(part)?.let(ConstructionPicks::pointAt)
-        },
-    ) + StandardView.entries.map { view ->
+    ) + HoldTools.COMMANDS + StandardView.entries.map { view ->
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.session.view.turning = view.direction
         }
-    } + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL
+    } + SelectionGroups.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(

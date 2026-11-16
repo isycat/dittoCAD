@@ -20,7 +20,9 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.MoveFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneCutFeature
@@ -50,7 +52,7 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature -> Effect.ADDS
+                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature, is MoveFeature -> Effect.ADDS
                 is BlendFeature -> Effect.BLENDS
                 is ConstructionFeature -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is DraftFeature -> Effect.DRAFTS
@@ -119,6 +121,11 @@ private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> 
         listOf(Builds.MOVES to featuresIn(definition.held) + featuresIn(definition.moved) + listOfNotNull(definition.body?.creator))
     is FaceTurnFeature -> listOf(
         Builds.MOVES to featuresIn(definition.face) + listOfNotNull(definition.body?.creator),
+        Builds.TURNS_ABOUT to definition.about.faces.flatMap(::featuresIn) +
+            listOfNotNull((definition.about as? TurnAxis.Construction)?.feature),
+    )
+    is MoveFeature -> listOf(
+        Builds.MOVES_WHOLE to definition.bodies.map { it.creator },
         Builds.TURNS_ABOUT to definition.about.faces.flatMap(::featuresIn) +
             listOfNotNull((definition.about as? TurnAxis.Construction)?.feature),
     )
@@ -243,23 +250,16 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
         val within = active.filter { feature -> feature.element?.let(childOf::get) == child }
         node to within.flatMap { needs.getValue(it.id) }.mapNotNull(nodeOf).toSet() - node
     }
-    val features = compareBy<Feature>({ it.priority }, { it.effect }, { it.id })
     val elementPriority = part.elements.associate { it.id to it.priority }
-    val priorityOf = { step: OrderStep ->
+    // Each step's place where nothing else decides, worked out once a step: its priority, elements before features, then
+    // a feature's effect, then the id.
+    val keys = stepNeeds.keys.associateWith { step ->
         when (step) {
-            is OrderStep.Include -> elementPriority[step.element] ?: 0
-            is OrderStep.Apply -> byId.getValue(step.feature).priority
+            is OrderStep.Include -> Precedence(elementPriority[step.element] ?: 0, -1, element = step.element)
+            is OrderStep.Apply -> byId.getValue(step.feature).let { Precedence(it.priority, it.effect.ordinal, feature = it.id) }
         }
     }
-    val precedence = Comparator<OrderStep> { a, b ->
-        when {
-            priorityOf(a) != priorityOf(b) -> priorityOf(a).compareTo(priorityOf(b))
-            a is OrderStep.Include && b is OrderStep.Include -> a.element.compareTo(b.element)
-            a is OrderStep.Include -> -1
-            b is OrderStep.Include -> 1
-            else -> features.compare(byId.getValue((a as OrderStep.Apply).feature), byId.getValue((b as OrderStep.Apply).feature))
-        }
-    }
+    val precedence = compareBy<OrderStep> { keys.getValue(it) }
     val gates = StepGates(featureNeeds, nodeOf)
     val order = kahn(stepNeeds, precedence, gates)
     val placed = order.toSet()
@@ -271,6 +271,13 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
         gates.needs(stepNeeds),
         stepNeeds.values.sumOf { it.size },
     )
+}
+
+/** Where a step goes among those dependencies leave free: by [priority], then [effect], elements first, then by id. */
+private data class Precedence(val priority: Int, val effect: Int, val element: ElementId? = null, val feature: FeatureId? = null) :
+    Comparable<Precedence> {
+    override fun compareTo(other: Precedence): Int =
+        compareValuesBy(this, other, { it.priority }, { it.effect }, { it.element }, { it.feature })
 }
 
 /**
@@ -403,7 +410,9 @@ private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature)
     val ids = active.map { it.id }.toSet()
     val placing = placers(active)
     val base = active.associate { feature ->
-        feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature)).filter { it in ids && it != feature.id }.toSet()
+        val instanced = part.instancedBy(feature)
+        feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature) + instanced).filter { it in ids && it != feature.id }
+            .toSet()
     }
     val linked = active.filter { it.faceRead != null || it.definition.facesRead.isNotEmpty() || it.definition.bodiesRead.isNotEmpty() }
     if (linked.isEmpty()) return FeatureNeeds(base, emptyMap(), emptyList())
@@ -418,6 +427,7 @@ private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature)
     val heldTo = held.flatMap { other -> volumes.of(other).orEmpty().map { it to other } }.groupBy({ it.first }, { it.second })
     // Where which volume a face lies on is not known, every edit may reach every volume, as every cut may.
     val pool = if (volumes.known) free else changing
+    val pooled = pool.mapTo(HashSet()) { it.id }
     val gates = HashMap<FeatureId, Earlier>()
     val explicit = base + linked.mapNotNull { feature ->
         val creators = listOfNotNull(feature.faceRead?.body?.creator) + feature.definition.facesRead.flatMap(::featuresIn) +
@@ -435,7 +445,7 @@ private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature)
         // one of them builds on it, which it then must not wait for.
         val gated =
             feature.element == level &&
-                buildsOnIt.none { id -> byId[id]?.let { it in pool && earlier.takes(it, made.getValue(id)) } == true }
+                buildsOnIt.none { id -> id in pooled && earlier.takes(byId.getValue(id), made.getValue(id)) }
         if (gated) {
             gates[feature.id] = earlier
             feature.id to base.getValue(feature.id) + held.filter(qualifies).map { it.id }
@@ -502,7 +512,7 @@ private class Volumes(val known: Boolean, private val whole: Map<FeatureId, Feat
     /** The volumes [feature] is held to; null for one that may change any volume it meets. */
     fun of(feature: Feature): Set<FeatureId>? = when (val definition = feature.definition) {
         is BlendFeature, is ShellFeature, is DraftFeature, is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature,
-        is FaceDeleteFeature,
+        is FaceDeleteFeature, is MoveFeature,
         -> among(
             (definition.facesRead + definition.facesMoved).flatMap(::featuresIn) + definition.bodiesRead.map { it.creator },
         )
@@ -541,20 +551,21 @@ private fun reachable(start: List<FeatureId>, next: (FeatureId) -> List<FeatureI
  * [precedence] goes next.
  */
 private fun kahn(needs: Map<OrderStep, Set<OrderStep>>, precedence: Comparator<OrderStep>, gates: StepGates): List<OrderStep> {
-    val waiting = needs.mapValuesTo(HashMap()) { it.value.size }
-    val neededBy = needs.entries.flatMap { (step, needed) -> needed.map { it to step } }.groupBy({ it.first }, { it.second })
-    val ready = Heap(precedence)
-    needs.keys.filter { waiting.getValue(it) == 0 && gates.open(it) }.forEach(ready::push)
-    val order = ArrayList<OrderStep>(needs.size)
+    // Each step by its place in precedence, worked out once, so the steps ready are weighed as numbers.
+    val steps = needs.keys.sortedWith(precedence)
+    val rank = HashMap<OrderStep, Int>(steps.size * 2).also { ranks -> steps.forEachIndexed { at, step -> ranks[step] = at } }
+    val waiting = IntArray(steps.size) { needs.getValue(steps[it]).size }
+    val neededBy = Array(steps.size) { ArrayList<Int>(0) }
+    needs.forEach { (step, needed) -> needed.forEach { other -> rank[other]?.let { neededBy[it] += rank.getValue(step) } } }
+    val ready = Heap<Int>(naturalOrder())
+    val release = { at: Int -> if (gates.open(steps[at])) ready.push(at) }
+    steps.indices.filter { waiting[it] == 0 }.forEach(release)
+    val order = ArrayList<OrderStep>(steps.size)
     while (ready.isNotEmpty()) {
-        val next = ready.pop()
+        val next = steps[ready.pop()]
         order += next
-        neededBy[next].orEmpty().forEach { step ->
-            val left = waiting.getValue(step) - 1
-            waiting[step] = left
-            if (left == 0 && gates.open(step)) ready.push(step)
-        }
-        gates.placing(next).filter(gates::open).forEach(ready::push)
+        neededBy[rank.getValue(next)].forEach { at -> if (--waiting[at] == 0) release(at) }
+        gates.placing(next).filter(gates::open).forEach { ready.push(rank.getValue(it)) }
     }
     return order
 }
@@ -585,9 +596,12 @@ private class Heap<T>(private val comparator: Comparator<T>) {
             items[0] = last
             var parent = 0
             while (true) {
-                val smallest = listOf(2 * parent + 1, 2 * parent + 2).filter { it < items.size }
-                    .minWithOrNull { a, b -> comparator.compare(items[a], items[b]) }
-                    ?.takeIf { comparator.compare(items[it], items[parent]) < 0 } ?: break
+                val left = 2 * parent + 1
+                val right = left + 1
+                var smallest = parent
+                if (left < items.size && comparator.compare(items[left], items[smallest]) < 0) smallest = left
+                if (right < items.size && comparator.compare(items[right], items[smallest]) < 0) smallest = right
+                if (smallest == parent) break
                 swap(parent, smallest)
                 parent = smallest
             }
@@ -601,3 +615,9 @@ private class Heap<T>(private val comparator: Comparator<T>) {
         items[b] = held
     }
 }
+
+/** The features within the element [feature] is an instance of, which it waits for; none for any other feature. */
+internal fun Part.instancedBy(feature: Feature): List<FeatureId> = (feature.definition as? InstanceFeature)?.element
+    ?.takeIf { it in elementsById }
+    ?.let { element -> within(element).let { inside -> features.filter { it.element in inside }.map { it.id } } }
+    .orEmpty()

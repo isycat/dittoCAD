@@ -5,14 +5,17 @@ package dittocad.ui
  * never waits on the engine. A run started later supersedes every earlier one, whose result is then never handed over.
  */
 interface Evaluations {
-    /** Runs [work] and hands its result to [done] on the UI thread, unless a later run supersedes it first. */
-    fun <T : Any> run(work: () -> T, done: (T) -> Unit)
+    /**
+     * Runs [work] and hands its result to [done] on the UI thread, unless a later run supersedes it first. A fault that
+     * stops the work is handed over as its result is, so whoever waits on the run always hears its end.
+     */
+    fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit)
 
     /**
      * Runs [work] as [run] does, but the UI thread waits for none of it, however soon it might come: what a drag asks
      * for, frame after frame, while the drag goes on.
      */
-    fun <T : Any> runApart(work: () -> T, done: (T) -> Unit) = run(work, done)
+    fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = run(work, done)
 
     /**
      * Runs [work] beside the engine, never superseded and never holding up an evaluation, and hands its result to [done]
@@ -27,5 +30,8 @@ interface Evaluations {
  * until its engine runs in a Web Worker.
  */
 object EvaluateNow : Evaluations {
-    override fun <T : Any> run(work: () -> T, done: (T) -> Unit) = done(work())
+    override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = done(ended(work))
 }
+
+/** What [work] came to: its result, or the fault that stopped it. What is no exception, as memory running out, goes on up. */
+internal fun <T> ended(work: () -> T): Result<T> = runCatching(work).onFailure { if (it !is Exception) throw it }

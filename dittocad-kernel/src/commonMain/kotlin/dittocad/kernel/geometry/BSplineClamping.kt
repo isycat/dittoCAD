@@ -74,3 +74,48 @@ fun BSplineSurface.transposed(): BSplineSurface = BSplineSurface(
     net.first().indices.map { j -> net.map { it[j] } },
     weights?.let { w -> w.first().indices.map { j -> w.map { it[j] } } },
 )
+
+/**
+ * This surface parted along v at [t], inside its domain: the part before and the part after, the same points over the
+ * same parameters, each clamped where it was parted. The knot [t] is written as often as the degree along v first, so
+ * the column of control points there is the curve the two share (Piegl & Tiller, The NURBS Book, A5.3 and section 5.3).
+ */
+fun BSplineSurface.partedAlongV(t: Double): Pair<BSplineSurface, BSplineSurface> {
+    val rows = net.indices.map { i ->
+        var (k, p) = knotsV to net[i].indices.map { j ->
+            (weights?.get(i)?.get(j) ?: 1.0).let { w -> net[i][j].let { doubleArrayOf(it.x * w, it.y * w, it.z * w, w) } }
+        }
+        while (k.count { it == t } < degreeV) {
+            val shares = Basis(degreeV, k).inserting(t)
+            p = shares.indices.map { j ->
+                val share = shares[j]
+                DoubleArray(WEIGHTED) { c -> (if (j < p.size) p[j][c] * share else 0.0) + (if (j > 0) p[j - 1][c] * (1 - share) else 0.0) }
+            }
+            k = (k.filter { it <= t } + t + k.filter { it > t })
+        }
+        k to p
+    }
+    val knots = rows.first().first
+    // The column at t: the last of the part before and the first of the part after.
+    val shared = knots.indexOfFirst { it == t } - 1
+    val before = knots.filter { it < t } + List(degreeV + 1) { t }
+    val after = List(degreeV + 1) { t } + knots.filter { it > t }
+    val part = { columns: IntRange, partKnots: List<Double> ->
+        BSplineSurface(
+            degreeU,
+            degreeV,
+            knotsU,
+            partKnots,
+            rows.map { (_, p) -> columns.map { j -> p[j].let { Vec3(it[0] / it[3], it[1] / it[3], it[2] / it[3]) } } },
+            weights?.let { rows.map { (_, p) -> columns.map { j -> p[j][3] } } },
+        )
+    }
+    val count = rows.first().second.size
+    return part(0..shared, before) to part(shared until count, after)
+}
+
+/** The curve along u where v is [atStart] the start of the domain, else its end: the first or last column of the net. */
+fun BSplineSurface.sideAlongU(atStart: Boolean): BSplineCurve {
+    val j = if (atStart) 0 else net.first().lastIndex
+    return BSplineCurve(degreeU, knotsU, net.map { it[j] }, weights?.map { it[j] })
+}

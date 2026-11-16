@@ -9,6 +9,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.PlacedPast
+import dittocad.model.evaluation.inversions
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -48,5 +49,20 @@ class PlacedPastTest {
             evaluation.placed,
             "the post, after both by priority, meets neither",
         )
+    }
+
+    @Test
+    fun theStepsPutOtherWayRoundAreFoundAsEveryPairWouldFindThem() {
+        val random = kotlin.random.Random(SEED)
+        repeat(50) {
+            val ranks = (0 until random.nextInt(1, 40)).map { random.nextInt(20) }
+            val every = ranks.indices.flatMap { i -> (i + 1 until ranks.size).filter { j -> ranks[i] > ranks[j] }.map { i to it } }
+            assertEquals(every.toSet(), inversions(ranks).toSet(), "$ranks")
+            assertEquals(every.size, inversions(ranks).size)
+        }
+    }
+
+    private companion object {
+        const val SEED = 17
     }
 }

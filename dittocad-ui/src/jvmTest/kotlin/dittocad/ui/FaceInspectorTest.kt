@@ -9,12 +9,14 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -45,9 +47,10 @@ class FaceInspectorTest {
         session.view.select(Selection.Faces(listOf(round)))
         setContent { DittoTheme { InspectorContent(session) } }
         assertEquals(1, onAllNodes(hasTestTag("$NUMBER_FIELD:Radius")).fetchSemanticsNodes().size, "the fillet's radius, once")
-        listOf("Shape", "Pieces", "Face", "Area", "Perimeter", "Edit", SUPPRESS).forEach {
+        listOf("Shape", "Face", "Area", "Perimeter", "Edit", SUPPRESS).forEach {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown")
         }
+        assertTrue(onAllNodes(hasText("Pieces")).fetchSemanticsNodes().isEmpty(), "the fillet's pieces are its own, not its face's")
         onNode(hasText("Edit")).performClick()
         waitForIdle()
         assertEquals(fillet.id, session.view.operation, "Edit goes into the fillet's own context")
@@ -61,6 +64,23 @@ class FaceInspectorTest {
         listOf("Width", "Height", "Distance").forEach {
             assertEquals(1, onAllNodes(hasTestTag("$NUMBER_FIELD:$it")).fetchSemanticsNodes().size, "the extrusion's $it, once")
         }
+    }
+
+    @Test
+    fun anExtrusionsFaceShowsNoneOfWhatPlacesItAndOnlyItsFarEndHowFarItRuns() = uiTest {
+        val faces = session.evaluation.bodies.getValue(BodyId("F1")).faces
+        fun pick(name: String) = session.view.select(Selection.Faces(listOf(FaceKey("F1", faces.single { it.name == FaceName(name) }))))
+        pick("F1.side0")
+        setContent { DittoTheme { InspectorContent(session) } }
+        fun showing(label: String) = onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
+        listOf("Extent", "Distance", "Plane", "Origin", "Pieces").forEach { assertFalse(showing(it), "a side face shows no $it") }
+        pick("F1.top")
+        waitForIdle()
+        listOf("Extent", "Distance").forEach { assertTrue(showing(it), "the far end shows $it") }
+        listOf("Plane", "Origin", "Pieces").forEach { assertFalse(showing(it), "the far end shows no $it") }
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        waitForIdle()
+        listOf("Extent", "Distance", "Plane", "Origin", "Pieces").forEach { assertTrue(showing(it), "the extrusion itself shows $it") }
     }
 
     @Test

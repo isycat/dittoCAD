@@ -42,9 +42,31 @@ import kotlinx.coroutines.flow.conflate
 
 /** Whether the action bar has anything to offer in [session] now: a sketch's tools, what can be made, or the selection's actions. */
 fun actionBarShows(workspace: Workspace, session: Session): Boolean =
-    session.view.sketch.feature != null || session.view.inPart || selectionActions(workspace).isNotEmpty()
+    session.view.sketch.feature != null || session.view.inPart || workspace.offers.now(workspace).isNotEmpty()
 
-private fun selectionActions(workspace: Workspace) = workspace.commands.filter { it.forSelection && it.available(workspace) }
+/**
+ * What the selection offers in the action bar, each action as it is called and drawn now, as last asked. Asking every
+ * action whether it applies costs the more the more the part holds, and nothing is picked from the bar while a drag is
+ * held: the answer is kept while a drag that changes the document goes on with the selection it was asked of, and
+ * asked again when the drag ends.
+ */
+internal class Offers {
+    private var kept: Triple<Session, Selection, List<Pair<Command, Look>>>? = null
+
+    /** How many times every action was asked whether it applies, over this one's life: what the bar costs, counted. */
+    var asked = 0
+        private set
+
+    fun now(workspace: Workspace): List<Pair<Command, Look>> {
+        val session = workspace.front
+        val selection = session?.view?.selection
+        kept?.takeIf { session?.gesturing == true && it.first === session && it.second == selection }?.let { return it.third }
+        asked++
+        return workspace.commands.filter { it.forSelection && it.available(workspace) }.map { it to it.lookIn(workspace) }.also {
+            kept = if (session != null && selection != null) Triple(session, selection, it) else null
+        }
+    }
+}
 
 /**
  * The one action bar (owner report 169), only what fits what is being done: in a sketch, the sketch's tools; elsewhere,
@@ -83,8 +105,7 @@ private fun RowScope.PartActions(workspace: Workspace, session: Session) {
     val making = aFrameLater { session.view.inPart && session.view.selection == Selection.Empty }
     if (making) CreateActions(workspace, session)
     val actions = aFrameLater {
-        selectionActions(workspace).map { command ->
-            val look = command.lookIn(workspace)
+        workspace.offers.now(workspace).map { (command, look) ->
             Offered(command.id, checkNotNull(look.icon) { "${command.id} is offered by the selection without an icon" }, look.title)
         }
     }

@@ -76,6 +76,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -87,6 +88,7 @@ import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.components.SlimDialog
 import com.isycat.compose.ui.TitleBarWindow
 import dittocad.model.document.ElementId
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
@@ -114,6 +116,15 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
     var held by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (!held) home.requestFocus() }
     workspace.files?.let { files -> LaunchedEffect(files) { files.serve() } }
+    // A tool's key still down at the long-press time is a hold (docs/ux-standards.md §2).
+    val pressing = workspace.heldKeys.held
+    val longPress = LocalViewConfiguration.current.longPressTimeoutMillis
+    LaunchedEffect(pressing) {
+        pressing?.let {
+            delay(longPress)
+            workspace.heldKeys.recognise(workspace, it)
+        }
+    }
     // The code theme is made once, as the window opens, and again only when another is chosen.
     LaunchedEffect(workspace.codeThemes) { workspace.codeThemes.load() }
     LaunchedEffect(workspace.fileTypes) { workspace.fileTypes.look() }
@@ -212,15 +223,27 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
     // Ctrl held while a handle waits shows the planes through the origin, to reach one.
     val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
     if (ctrl) workspace.front?.view?.reaching?.planes = event.type == KeyEventType.KeyDown
-    return event.type == KeyEventType.KeyDown && keyDown(workspace, event)
+    return when (event.type) {
+        KeyEventType.KeyDown -> keyDown(workspace, event)
+        // A tool's key let go ends what its hold began, or acts as its tap (docs/ux-standards.md §2).
+        KeyEventType.KeyUp -> keyName(event.key)?.let { workspace.heldKeys.up(workspace, it) } == true
+        else -> false
+    }
 }
 
-/** A key pressed: Escape closes the newest popup first (report 328), then the keymap runs, as [handleKey] says. */
+/**
+ * A key pressed: Escape closes the newest popup first (report 328), then an open hold menu's keys run its rows, a
+ * heads-up question's keys answer it, then the keymap runs, as [handleKey] says.
+ */
 private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     if (event.key == Key.Escape && workspace.popups.closeNewest()) return true
     if (workspace.typing && !event.isCtrlPressed && !event.isAltPressed) return false
-    // A size typed while a sketch tool draws takes the keys it types first.
-    return workspace.front?.let { typedSize(it, event) } == true || keysOf(event)?.let(workspace::runKeys) == true
+    // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
+    return workspace.front?.let { typedSize(it, event) } == true ||
+        keysOf(event)?.let { keys ->
+            workspace.holdMenus.keys(workspace, keys) || workspace.answerQuestion(keys) || workspace.pressTool(keys, event) ||
+                workspace.runKeys(keys)
+        } == true
 }
 
 /**
@@ -345,7 +368,11 @@ private fun ColumnScope.PartArea(workspace: Workspace, session: Session, menuAt:
         // What stands at the top's middle stands under the view cube and the action bar where they are there.
         val top = Modifier.align(Alignment.TopCenter).padding(top = PANEL_GAP + anchoredAt(null, true))
         EditingPath(session, workspace.keymap.keysFor(Commands.BACK), top)
-        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true)))
+        HeadsUp(session, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true))) {
+            workspace.notices.notify(Tab.Part(session), it)
+        }
+        // A hold menu opened by keys whose tool's button is not on the bar opens at the heads-up place.
+        UnanchoredHoldMenu(workspace, Modifier.align(Alignment.TopCenter).padding(top = HEADS_UP_TOP + anchoredAt(null, true)))
         // Over the model at the bottom's middle, above what stands there and the status, so nothing moves for it.
         val foot = maxOf(anchoredAt(null, false), FLOATING_STATUS + PANEL_GAP)
         NoticeBanner(
@@ -495,7 +522,7 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
             workspace.panels,
             share,
             title = inspectorTitle(session, session.view.selection),
-            heading = faceHeading(session),
+            heading = pickHeading(session),
         ) {
             InspectorContent(session)
         }
@@ -554,6 +581,12 @@ private fun Status(session: Session, modifier: Modifier) {
             )
         }
     }
+}
+
+/** A tool's [keys] pressed, as [event] presses them, taken by [Workspace.heldKeys] where they are a tool's; returns whether they were. */
+private fun Workspace.pressTool(keys: String, event: KeyEvent): Boolean {
+    val name = keyName(event.key) ?: return false
+    return keymap.commandFor(keys, keyScopes())?.let { heldKeys.down(this, name, it) } == true
 }
 
 /** A short duration in whole milliseconds, which is as fine as the status line needs. */

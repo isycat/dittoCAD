@@ -9,9 +9,18 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 /**
  * One place a STEP file puts one of its solids: [name]d as the file names that use of it (or the solid itself, where no
  * assembly uses it), the solid alone as a STEP file of its own, [step], and the motion [placing] that puts it there,
- * inside the uses of sub-assemblies [within], from the outermost in.
+ * inside the uses of sub-assemblies [within], from the outermost in. Its [solid] is the file's number for the solid, the
+ * same wherever a product holding it is used again, and its [occurrence] tells the use of the product holding it from
+ * every other use, of it or another.
  */
-class SolidUse(val name: String, val step: String, val placing: Transform, val within: List<AssemblyUse> = emptyList())
+class SolidUse(
+    val name: String,
+    val step: String,
+    val placing: Transform,
+    val within: List<AssemblyUse> = emptyList(),
+    val solid: Int = 0,
+    val occurrence: String = "",
+)
 
 /** One use of an assembly in a file: its [name], and [key], which tells it from every other use, of it or another. */
 data class AssemblyUse(val key: String, val name: String)
@@ -51,7 +60,7 @@ object StepSplit {
                 val within = (0 until maxOf(assemblies, 0)).map { at ->
                     AssemblyUse(instance.uses.take(at + 1).joinToString("/"), instance.path[at])
                 }
-                SolidUse(unique(name, names), step, instance.placing, within)
+                SolidUse(unique(name, names), step, instance.placing, within, solid.id, instance.uses.joinToString("/"))
             }
         }
     }

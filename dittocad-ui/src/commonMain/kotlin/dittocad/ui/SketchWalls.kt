@@ -4,7 +4,6 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -21,6 +20,7 @@ import dittocad.model.evaluation.SketchSetupFailure
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.solveSketch
+import dittocad.model.evaluation.swept
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -104,7 +104,7 @@ internal class WallMove(val moves: Moves, val length: Double, val free: Boolean)
 
 /** The walls of [sketch]'s regions named [regions], all where null: each curve one of them is bounded by, outward. */
 private fun wallsOf(sketch: SketchDefinition, solved: SolvedSketch, regions: List<String>?): List<Wall> {
-    val swept = (solved.regions as? Outcome.Done)?.value.orEmpty().filter { regions == null || it.name in regions }
+    val swept = regionsOf(solved).swept(regions)
     val drawn = sketch.curves.filterNot { it.construction }
     val points = solved.geometry.points
     val radii = solved.geometry.radii

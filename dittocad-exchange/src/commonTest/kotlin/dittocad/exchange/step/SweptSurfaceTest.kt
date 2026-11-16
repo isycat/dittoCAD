@@ -246,4 +246,39 @@ END-ISO-10303-21;
                 )
         } * h / 3
     }
+
+    /**
+     * A ring of elliptic section: an ellipse off the axis turned a whole turn, a B-spline closed both ways round, bound
+     * by its two seams alone, each used once each way. It measured no volume at all.
+     */
+    @Test
+    fun anEllipseTurnedAboutAnAxisIsAWholeRing() {
+        val (ring, a, b, outer) = listOf(RING, MAJOR, MINOR, RING + MAJOR).map(::real)
+        val read = assertSolid(
+            file(
+                """#5=CARTESIAN_POINT('',($ring,0.0,0.0));
+#8=DIRECTION('',(0.0,-1.0,0.0));
+#9=AXIS2_PLACEMENT_3D('',#5,#8,#3);
+#10=ELLIPSE('',#9,$a,$b);
+#11=AXIS1_PLACEMENT('',#1,#2);
+#12=SURFACE_OF_REVOLUTION('',#10,#11);
+#13=CARTESIAN_POINT('',($outer,0.0,0.0));
+#14=VERTEX_POINT('',#13);
+#15=EDGE_CURVE('',#14,#14,#10,.T.);
+#16=CIRCLE('',#4,$outer);
+#17=EDGE_CURVE('',#14,#14,#16,.T.);
+#18=ORIENTED_EDGE('',*,*,#17,.T.);
+#19=ORIENTED_EDGE('',*,*,#15,.T.);
+#20=ORIENTED_EDGE('',*,*,#17,.F.);
+#21=ORIENTED_EDGE('',*,*,#15,.F.);
+#22=EDGE_LOOP('',(#18,#19,#20,#21));
+#23=FACE_BOUND('',#22,.T.);
+#25=ADVANCED_FACE('ring',(#23),#12,.T.);""",
+                "#25",
+            ),
+            2 * PI * RING * PI * MAJOR * MINOR,
+            "an ellipse turned about an axis",
+        )
+        assertTrue(read.body.faces.all { it.surface is BSplineSurface }, "the ring is a B-spline")
+    }
 }

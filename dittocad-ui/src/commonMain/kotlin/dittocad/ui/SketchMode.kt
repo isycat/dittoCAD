@@ -36,6 +36,12 @@ enum class SketchTool(val title: String, val places: Boolean = false, val listed
     OFFSET("Offset", listed = false),
 }
 
+/**
+ * How a sketch tool was taken (docs/ux-standards.md §2): by a tap of its key or button, for one use; by holding its key,
+ * for as long as it is held; or by the program, until another tool is taken.
+ */
+enum class Taking { ONCE, HELD, KEPT }
+
 /** A point or a curve of a sketch, as picked or under the pointer. */
 sealed interface SketchItem {
     data class Point(val id: SketchPointId) : SketchItem
@@ -102,6 +108,13 @@ class SketchMode(private val changed: () -> Unit = {}) {
         private set
     var tool: SketchTool by mutableStateOf(SketchTool.SELECT)
         private set
+
+    /** How the tool in use was taken (docs/ux-standards.md §2): for one use, while its key is held, or until another is. */
+    var taking: Taking by mutableStateOf(Taking.KEPT)
+        private set
+
+    /** Whether a line tool taken for one use keeps drawing joined lines until Escape or another tool; the setting's, on at first. */
+    var lineRepeats: Boolean by mutableStateOf(true)
 
     /**
      * The constraint waiting for what it needs, picked with the selection tool, while one is: it is added as soon as the
@@ -172,15 +185,31 @@ class SketchMode(private val changed: () -> Unit = {}) {
         construction = false
     }
 
-    /** Draws with [next] from here on, from its first click. */
-    fun use(next: SketchTool) {
+    /** Draws with [next] from here on, from its first click, as [taking] says: until another tool is taken unless it says otherwise. */
+    fun use(next: SketchTool, taking: Taking = Taking.KEPT) {
         tool = next
+        this.taking = taking
         arming = null
         placed = emptyList()
         typed = null
         arcRadius = null
         hovered = null
         trimming = null
+    }
+
+    /** The tool's key is still down at the long-press time: the tool stays while it is held, used as often as wanted. */
+    fun holding() {
+        if (tool.places) taking = Taking.HELD
+    }
+
+    /** The key of a tool kept while held is let go: the tool ends, leaving what it drew. */
+    fun letGo() {
+        if (taking == Taking.HELD) use(SketchTool.SELECT)
+    }
+
+    /** The tool drew a whole curve: a tool taken for one use ends, but for a line that repeats as the setting says. */
+    fun drawn() {
+        if (taking == Taking.ONCE && !(tool == SketchTool.LINE && lineRepeats)) use(SketchTool.SELECT)
     }
 
     /** Waits for what a constraint of [kind] needs, picking with the selection tool; null stops waiting. */

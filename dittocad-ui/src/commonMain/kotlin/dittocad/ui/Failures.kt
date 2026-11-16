@@ -16,12 +16,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.ElementId
@@ -58,12 +60,12 @@ class Fix(val label: String, val apply: () -> Unit) {
 
 /**
  * Every failure of the part being edited, those that ask to be answered first: an edit just refused, a constraint just
- * added that over-constrains its sketch; then each problem evaluating the part found; and, with the document looked at
- * whole, each joint that cannot hold.
+ * added that over-constrains its sketch, an evaluation a fault stopped; then each problem evaluating the part found;
+ * and, with the document looked at whole, each joint that cannot hold.
  */
 fun Session.failures(): List<Failure> =
-    listOfNotNull(view.refused?.let { refusedFailure(it) }, conflictFailure()) + evaluation.problems.map { failureOf(it) } +
-        jointFailures()
+    listOfNotNull(view.refused?.let { refusedFailure(it) }, conflictFailure(), stopping?.let { failureOf(it) }) +
+        evaluation.problems.map { failureOf(it) } + jointFailures()
 
 /** The faces the part's failures name: those a failing operation was working on. */
 fun Session.failedFaces(): Set<FaceName> = failures().flatMap { it.faces }.toSet()
@@ -195,23 +197,28 @@ const val FAILURE_CARD = "failure-card"
  * with nowhere on the model has its card at the top of the viewport. A marker's click picks its feature.
  */
 @Composable
-fun FailureOverlay(session: Session, camera: Camera, width: Int, height: Int) {
+fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
+    SideEffect { PanelWork.seen("FailureOverlay") }
     val failures = session.failures()
     if (failures.isEmpty()) return
     val picked = (session.view.selection as? Selection.Feature)?.id
-    val placed = failures.map { failure -> failure to anchorOf(session, failure)?.let { camera.project(it, width, height)?.pixel } }
+    // Where on the model each failure is, composed once; where that shows, worked out as it is laid out, so a turn of the
+    // view lays the markers out again and composes nothing.
+    val anchored = failures.map { failure -> failure to anchorOf(session, failure) }
     val open = { failure: Failure -> failure.pressing || (failure.feature != null && failure.feature == picked) }
     Layout(
         content = {
-            placed.forEach { (failure, at) ->
-                if (at != null) Marker(session, failure)
-                if (at == null || open(failure)) FailureCard(failure)
+            anchored.forEach { (failure, anchor) ->
+                if (anchor != null) Marker(session, failure)
+                if (anchor == null || open(failure)) FailureCard(failure)
             }
         },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val places = placed.flatMap { (failure, at) ->
-            listOfNotNull(at?.let { it to true }, (at to false).takeIf { at == null || open(failure) })
+        val seen = camera()
+        val places = anchored.flatMap { (failure, anchor) ->
+            val at = anchor?.let { seen.project(it, width, height)?.pixel ?: OFF_VIEW }
+            listOfNotNull(at?.let { it to true }, (at to false).takeIf { anchor == null || open(failure) })
         }
         val placeables = measurables.map { it.measure(loose) }
         layout(constraints.maxWidth, constraints.maxHeight) {
@@ -274,3 +281,6 @@ private val MARKER_ICON = 16.dp
 private val CARD_WIDTH = 340.dp
 private val CARD_TOP = 64.dp
 private val CARD_GAP = 8.dp
+
+// Where a marker whose place is behind the eye stands: well off the view.
+private val OFF_VIEW = Vec2(-100_000.0, -100_000.0)

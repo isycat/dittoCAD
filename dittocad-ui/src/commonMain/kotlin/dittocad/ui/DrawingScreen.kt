@@ -134,14 +134,14 @@ private fun ColumnScope.DrawingPanel(panel: Panel, workspace: Workspace, tab: Ta
     val picked = drawing.views.firstOrNull { it.id == editor.selected }
     when (panel) {
         Panel.ELEMENTS -> FloatingPanel(panel, workspace.panels, share, title = "Drawing") {
-            HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp).testTag(DRAWING_PANEL)) {
+            HintedColumn(Modifier.padding(horizontal = 14.dp).testTag(DRAWING_PANEL), after = PANEL_FOOT) {
                 SheetSection(workspace, tab, drawing)
                 ViewsSection(editor, drawing)
                 TitleBlockSection(drawing) { change -> tab.session.changeDrawing(drawing.id, change) }
             }
         }
         Panel.INSPECTOR -> FloatingPanel(panel, workspace.panels, share, title = picked?.let(::nameOf) ?: "Dimensions") {
-            HintedColumn(MaterialTheme.colorScheme.surfaceContainer, Modifier.padding(horizontal = 14.dp)) {
+            HintedColumn(Modifier.padding(horizontal = 14.dp), after = PANEL_FOOT) {
                 picked?.let { ViewSettings(editor, drawing, it) }
                 DimensionsSection(editor, drawing)
             }

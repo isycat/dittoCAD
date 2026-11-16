@@ -4,6 +4,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Drawn
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Region
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
@@ -33,10 +34,12 @@ class RegionsTest {
 
     private fun lines(first: Int, count: Int) = (0 until count).map { Drawn.Line(first + it, first + (it + 1) % count) }
 
-    private fun volume(outcome: Outcome<List<Profile>>, height: Double = 1.0): Double {
-        val profiles = assertIs<Outcome.Done<List<Profile>>>(outcome).value
-        return profiles.sumOf { MassProperties.of(Solids.extrude(it, frame, height, "region").orThrow()).volume }
-    }
+    private fun volumeOf(profile: Profile, height: Double = 1.0): Double =
+        MassProperties.of(Solids.extrude(profile, frame, height, "region").orThrow()).volume
+
+    /** The volume of the drawing swept as a whole: the regions it fills. */
+    private fun volume(outcome: Outcome<List<Region>>, height: Double = 1.0): Double =
+        outcome.orThrow().filter { it.filled }.sumOf { volumeOf(it.profile, height) }
 
     @Test
     fun aClosedLoopBoundsOneRegionWhicheverWayItsCurvesRun() {
@@ -49,10 +52,64 @@ class RegionsTest {
     fun aCircleInsideAnOutlineIsAHoleAndOneInsideThatHoleARegionOfItsOwn() {
         val corners = square(20.0)
         val curves = lines(0, 4) + Drawn.Circle(Vec2(10.0, 10.0), 6.0) + Drawn.Circle(Vec2(10.0, 10.0), 2.0)
-        val profiles = assertIs<Outcome.Done<List<Profile>>>(Regions.of(corners, curves, frame)).value
-        assertEquals(2, profiles.size)
-        assertEquals(listOf(1, 0), profiles.map { it.holes.size })
+        val filled = Regions.of(corners, curves, frame).orThrow().filter { it.filled }.map { it.profile }
+        assertEquals(2, filled.size)
+        assertEquals(listOf(1, 0), filled.map { it.holes.size })
         assertNear(400.0 - PI * 36.0 + PI * 4.0, volume(Regions.of(corners, curves, frame)))
+    }
+
+    /** Owner report 2026-11-16: a loop drawn inside another, as inside a face's outline, could not be picked. */
+    @Test
+    fun theInsideOfALoopInsideAnotherIsARegionToo() {
+        val curves = lines(0, 4) + Drawn.Circle(Vec2(10.0, 10.0), 6.0)
+        val regions = Regions.of(square(20.0), curves, frame).orThrow()
+        assertEquals(listOf(true, false), regions.map { it.filled }, "the plate with its hole, then the disc")
+        val (plate, disc) = regions.map { it.profile }
+        assertEquals(1, plate.holes.size)
+        assertEquals(ProfileLoop.Round(Vec2(10.0, 10.0), 6.0), disc.outer)
+        assertEquals(emptyList(), disc.holes)
+        assertNear(400.0 - PI * 36.0, volumeOf(plate))
+        assertNear(PI * 36.0, volumeOf(disc))
+        assertNear(400.0 - PI * 36.0, volume(Regions.of(square(20.0), curves, frame)))
+    }
+
+    @Test
+    fun loopsNestedAnyDepthAreEachARegionFilledByTurns() {
+        // A square, a square inside it, a circle inside that and a circle inside that: four loops, one inside the next.
+        val corners = square(40.0) + square(20.0, Vec2(10.0, 10.0))
+        val curves = lines(0, 4) + lines(4, 4) + Drawn.Circle(Vec2(20.0, 20.0), 6.0) + Drawn.Circle(Vec2(20.0, 20.0), 2.0)
+        val regions = Regions.of(corners, curves, frame).orThrow()
+        assertEquals(4, regions.size)
+        val areas = listOf(1600.0 - 400.0, 400.0 - PI * 36.0, PI * 36.0 - PI * 4.0, PI * 4.0)
+        val byArea = regions.sortedByDescending { volumeOf(it.profile) }
+        byArea.zip(areas).forEach { (region, area) -> assertNear(area, volumeOf(region.profile)) }
+        assertEquals(listOf(true, false, true, false), byArea.map { it.filled })
+        assertEquals(listOf(1, 1, 1, 0), byArea.map { it.profile.holes.size })
+        // Together the regions cover the outer square once: none overlaps another, none is left out.
+        assertNear(1600.0, regions.sumOf { volumeOf(it.profile) })
+        assertNear(1600.0 - 400.0 + PI * 36.0 - PI * 4.0, volume(Regions.of(corners, curves, frame)))
+    }
+
+    @Test
+    fun everyFaceOfABranchingDrawingInsideAnotherIsARegion() {
+        // Inside a square, two squares side by side sharing a side: the ring round them, and each of the two.
+        val inner = square(4.0, Vec2(4.0, 4.0)) + Vec2(12.0, 4.0) + Vec2(12.0, 8.0)
+        val curves = lines(0, 4) + lines(4, 4) + Drawn.Line(5, 8) + Drawn.Line(8, 9) + Drawn.Line(9, 6)
+        val regions = Regions.of(square(20.0) + inner, curves, frame).orThrow()
+        assertEquals(listOf(true, false, false), regions.map { it.filled })
+        assertEquals(listOf(1, 0, 0), regions.map { it.profile.holes.size })
+        assertNear(400.0 - 32.0, volumeOf(regions.first().profile))
+        regions.drop(1).forEach { assertNear(16.0, volumeOf(it.profile)) }
+    }
+
+    @Test
+    fun loopsSideBySideInsideAnotherAreEachARegionAndAHole() {
+        val corners = square(20.0) + square(4.0, Vec2(2.0, 2.0))
+        val curves = lines(0, 4) + lines(4, 4) + Drawn.Circle(Vec2(14.0, 14.0), 3.0)
+        val regions = Regions.of(corners, curves, frame).orThrow()
+        assertEquals(listOf(true, false, false), regions.map { it.filled })
+        assertEquals(2, regions.first().profile.holes.size)
+        assertNear(400.0 - 16.0 - PI * 9.0, volume(Regions.of(corners, curves, frame)))
     }
 
     @Test
@@ -102,14 +159,14 @@ class RegionsTest {
         // Two squares side by side, sharing a side: three curves meet at two corners.
         val corners = square(10.0) + Vec2(20.0, 0.0) + Vec2(20.0, 10.0)
         val curves = lines(0, 4) + Drawn.Line(1, 4) + Drawn.Line(4, 5) + Drawn.Line(5, 2)
-        val shared = assertIs<Outcome.Done<List<Profile>>>(Regions.of(corners, curves, frame)).value
+        val shared = Regions.of(corners, curves, frame).orThrow()
         assertEquals(2, shared.size)
         assertNear(200.0, volume(Regions.of(corners, curves, frame)))
         // Two squares touching at one corner: four curves meet there.
         val touching = square(10.0) + square(10.0, Vec2(10.0, 10.0)).drop(1)
         val corner = listOf(Drawn.Line(4, 5), Drawn.Line(5, 6), Drawn.Line(6, 2), Drawn.Line(2, 4))
         val bothCurves = lines(0, 4) + corner
-        assertEquals(2, assertIs<Outcome.Done<List<Profile>>>(Regions.of(touching, bothCurves, frame)).value.size)
+        assertEquals(2, Regions.of(touching, bothCurves, frame).orThrow().size)
         assertNear(200.0, volume(Regions.of(touching, bothCurves, frame)))
     }
 
@@ -154,7 +211,7 @@ class RegionsTest {
 
     private fun regionsCut(corners: List<Vec2>, curves: List<Drawn>): List<Profile> {
         val cut = Regions.cut(corners, curves)
-        return assertIs<Outcome.Done<List<Profile>>>(Regions.of(cut.corners, cut.curves, frame)).value
+        return Regions.of(cut.corners, cut.curves, frame).orThrow().map { it.profile }
     }
 
     @Test

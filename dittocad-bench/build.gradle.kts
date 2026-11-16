@@ -191,6 +191,32 @@ val stepMoveAudit by tasks.registering(JavaExec::class) {
 }
 
 /**
+ * Deletes every face of each solid of one STEP file on its own, as Delete on a picked face does, and counts what is
+ * made and what is refused, by kind:
+ * `gradlew :dittocad-bench:stepDeleteAudit -Pstep=<file> [-PauditSolids=Boitier/25;Ecrou] [-PauditFaces=.face71] [-PauditThreads=4]`.
+ * The file is only read. Results go to build/bench/step-delete-audit.md.
+ */
+val stepDeleteAudit by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Deletes every face of a STEP file's solids on its own and writes build/bench/step-delete-audit.md."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("dittocad.bench.BenchmarksKt")
+    val file = providers.gradleProperty("step")
+    val output = layout.buildDirectory.file("bench/step-delete-audit.md")
+    val solids = providers.gradleProperty("auditSolids").orElse("")
+    val faces = providers.gradleProperty("auditFaces").orElse("")
+    val threads = providers.gradleProperty("auditThreads").orElse("1")
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(output.get().asFile.path, "stepDeleteAudit", file.get(), solids.get(), faces.get(), threads.get())
+        },
+    )
+    jvmArgs(providers.gradleProperty("benchJvmArgs").orNull?.split(" ").orEmpty())
+    maxHeapSize = "4g"
+    outputs.upToDateWhen { false }
+}
+
+/**
  * Pulls every flat face of the named solids of one STEP file out and in, and counts what each pull says:
  * `gradlew :dittocad-bench:stepPullBench -Pstep=<file> -PstepOnly=2,7 [-PstepLimit=<seconds>]`.
  * The file is only read. Results go to build/bench/step-pull.md.

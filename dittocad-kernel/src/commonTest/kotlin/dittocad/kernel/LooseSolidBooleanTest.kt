@@ -249,7 +249,11 @@ class LooseSolidBooleanTest {
     fun aLooseSolidKeepsAFaceThinnerThanItsAccuracy() = roundedBlock(LOOSE_GAP, browWithASliver(FINE)).let {
         assertTrue(FINE < Tolerance.DEFAULT.over(it).linear, "the face is thinner than the solid is worked at")
         assertCutInTwo(it, Vec3.X, 7, 7, "a thin face, cut across beside it")
-        assertCutInTwo(it, Vec3.Y, 7, 6, "a thin face, cut along")
+        // Cut along beside it, the sliver is left uncut and stays a face of its own beside the top on one plane, under
+        // its own name, as a Boolean leaves every face it does not cut (report 410).
+        assertCutInTwo(it, Vec3.Y, 8, 6, "a thin face, cut along")
+        val shared = Booleans.intersect(it, halfOver(it, Vec3.Y)).orThrow()
+        assertTrue(shared.faces.any { face -> face.name.value.endsWith("sliver") }, "the sliver: ${shared.faces.map { f -> f.name }}")
     }
 
     /**

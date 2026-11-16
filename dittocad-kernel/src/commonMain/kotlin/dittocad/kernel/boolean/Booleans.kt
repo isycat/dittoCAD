@@ -39,18 +39,26 @@ object Booleans {
         apply(BooleanKind.INTERSECTION, target, tool, tolerance)
 
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
-        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), tolerance).run() }
+        apply(kind, target, tool, tolerance, emptySet())
+
+    /** [apply], keeping faces that answer to different names of [apart] apart as the target's own are kept. */
+    internal fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance, apart: Set<FaceName>): Outcome<Body> =
+        outcomeOf { BooleanOperation(kind, target, tool, tolerance.over(target, tool), tolerance, apart = apart).run() }
 
     /**
      * [target] less [tool], with what the tool took of it: each lump of the target that lay within the tool, closed
      * by the tool's faces that parted it from the rest, its faces of the target answering to their names. Both come of
      * the one arrangement of the two solids: asking what a cut takes costs no second Boolean.
      */
-    internal fun subtractSeeingTaken(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Pair<Body, List<Body>>> =
-        outcomeOf {
-            val cut = BooleanOperation(BooleanKind.SUBTRACTION, target, tool, tolerance.over(target, tool), tolerance)
-            cut.run() to cut.taken
-        }
+    internal fun subtractSeeingTaken(
+        target: Body,
+        tool: Body,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        apart: Set<FaceName> = emptySet(),
+    ): Outcome<Pair<Body, List<Body>>> = outcomeOf {
+        val cut = BooleanOperation(BooleanKind.SUBTRACTION, target, tool, tolerance.over(target, tool), tolerance, apart = apart)
+        cut.run() to cut.taken
+    }
 
     /** The Boolean with every split face classified by a point of its own, to check that spreading changes nothing. */
     internal fun classifyingEachFace(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
@@ -83,6 +91,8 @@ private class BooleanOperation(
     val tolerance: Tolerance,
     val asked: Tolerance,
     val spreading: Boolean = true,
+    /** Names whose faces stay apart from faces of other names on one surface, as the target's own do ([Simplifier]). */
+    val apart: Set<FaceName> = emptySet(),
 ) {
     /** What the tool holds of the target, lump by lump, each closed by the tool's faces within the target. Known once [run]. */
     var taken: List<Body> = emptyList()
@@ -105,7 +115,10 @@ private class BooleanOperation(
         if (kept.isEmpty()) return Body.EMPTY
         val manifold = separateAtSharedEdges(kept)
         requireManifold(manifold)
-        val body = separateShellVertices(Body(Simplifier(tolerance).run(manifold)))
+        val body =
+            separatePinchedVertices(
+                separateShellVertices(Body(Simplifier(tolerance, apart, (target.faces + tool.faces).toHashSet()).run(manifold))),
+            )
         val findings = BodyCheck.newFindings(body, listOf(target, tool), tolerance, loosened = arrangement.loosened)
         if (findings.isNotEmpty()) {
             fail(

@@ -1,0 +1,145 @@
+package dittocad.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Filter1
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import dittocad.model.document.PartId
+
+/** A selection kept under a number to pick again (docs/ux-standards.md §7), and the name the user gave it, if any. */
+data class SelectionGroup(val picked: Selection, val name: String? = null)
+
+/**
+ * The selection groups of each part, by number, as an RTS game keeps groups of units, and the group selected now, whose
+ * name the heads-up place shows while the selection is still the group's.
+ */
+class SelectionGroups {
+    var held: Map<PartId, Map<Int, SelectionGroup>> by mutableStateOf(emptyMap())
+        private set
+
+    // The group last selected or set, shown for as long as the selection is still what it holds.
+    internal var chosen: Int? by mutableStateOf(null)
+
+    /** [part]'s groups by number. */
+    fun of(part: PartId): Map<Int, SelectionGroup> = held[part].orEmpty()
+
+    internal fun put(part: PartId, number: Int, group: SelectionGroup?) {
+        val groups = of(part).let { if (group == null) it - number else it + (number to group) }
+        held = if (groups.isEmpty()) held - part else held + (part to groups)
+    }
+
+    /** Lets each of [part]'s groups follow an edit as the selection does, through [again]; a group left with nothing goes. */
+    internal fun follow(part: PartId, again: (Selection) -> Selection) {
+        of(part).forEach { (number, group) ->
+            val picked = again(group.picked)
+            if (picked != group.picked) put(part, number, if (picked == Selection.Empty) null else group.copy(picked = picked))
+        }
+    }
+
+    companion object {
+        /** The numbers groups are kept under. */
+        val NUMBERS = 1..9
+
+        fun selectCommand(number: Int) = "group.select.$number"
+
+        fun setCommand(number: Int) = "group.set.$number"
+
+        fun addCommand(number: Int) = "group.add.$number"
+
+        /** What a group is called until it is named. */
+        fun defaultName(number: Int) = "Group $number"
+
+        /** Select, add and set for each number, bound to its digit, Shift and the digit, and Ctrl and the digit. */
+        val KEYS: Map<String, String> = NUMBERS.flatMap { number ->
+            listOf(selectCommand(number) to "$number", addCommand(number) to "Shift+$number", setCommand(number) to "Ctrl+$number")
+        }.toMap()
+
+        val COMMANDS: List<Command> = NUMBERS.flatMap { number ->
+            val outsideSketch = { workspace: Workspace -> workspace.front?.view?.sketch?.feature == null && workspace.front != null }
+            val has = { workspace: Workspace -> outsideSketch(workspace) && workspace.front?.groupOf(number) != null }
+            listOf(
+                Command(selectCommand(number), "Select group $number", SELECTION, Icons.Outlined.Filter1, available = has) {
+                    checkNotNull(it.front).selectGroup(number)
+                },
+                Command(addCommand(number), "Add group $number", SELECTION, Icons.Outlined.Filter1, available = has) {
+                    checkNotNull(it.front).selectGroup(number, adding = true)
+                },
+                Command(setCommand(number), "Set group $number", SELECTION, Icons.Outlined.Edit, available = outsideSketch) {
+                    checkNotNull(it.front).setGroup(number)
+                },
+            )
+        }
+    }
+}
+
+/** Group [number] of the part being edited, where it holds anything. */
+fun Session.groupOf(number: Int): SelectionGroup? = view.groups.of(active)[number]
+
+/**
+ * Selects group [number], replacing the selection, or with [adding] adding it where the two can be picked together;
+ * selecting the group selected already frames the view on it.
+ */
+fun Session.selectGroup(number: Int, adding: Boolean = false) {
+    val group = groupOf(number) ?: return
+    val groups = view.groups
+    when {
+        !adding && groups.chosen == number && view.selection == group.picked -> view.frameSelection()
+        adding -> view.select(joined(view.selection, group.picked))
+        else -> {
+            view.select(group.picked)
+            groups.chosen = number
+        }
+    }
+}
+
+/** Sets group [number] to what is selected, keeping its name; with nothing selected, empties it and its name goes. */
+fun Session.setGroup(number: Int) {
+    val picked = view.selection
+    val groups = view.groups
+    if (picked == Selection.Empty) {
+        groups.put(active, number, null)
+        if (groups.chosen == number) groups.chosen = null
+        return
+    }
+    groups.put(active, number, SelectionGroup(picked, groupOf(number)?.name))
+    groups.chosen = number
+}
+
+/** Names group [number] [name]; a blank name gives it back its number's. */
+fun Session.renameGroup(number: Int, name: String) {
+    val group = groupOf(number) ?: return
+    view.groups.put(active, number, group.copy(name = name.trim().ifEmpty { null }))
+}
+
+/** The group selected now, by its number, while the selection is still what the group holds; null otherwise. */
+val Session.groupShown: Int?
+    get() = view.groups.chosen?.takeIf { number -> groupOf(number)?.picked?.let { it == view.selection } == true }
+
+/** The name group [number] shows: the user's, or its number's until named. */
+fun Session.groupName(number: Int): String = groupOf(number)?.name ?: SelectionGroups.defaultName(number)
+
+// Faces, edges and vertices picked together where both are those; rows of the elements panel together where both are
+// rows; the group alone where the two cannot be picked together.
+private fun joined(now: Selection, group: Selection): Selection {
+    val a = now.picks
+    val b = group.picks
+    val bothPicks = now != Selection.Empty && a.each().isNotEmpty() && b.each().isNotEmpty()
+    return when {
+        now == Selection.Empty -> group
+        bothPicks -> picked((a.faces + b.faces).distinct(), (a.edges + b.edges).distinct(), (a.vertices + b.vertices).distinct())
+        rowsOf(now) != null && rowsOf(group) != null -> (checkNotNull(rowsOf(now)) + checkNotNull(rowsOf(group))).distinct().let {
+            if (it.size == 1) it.single() else Selection.Rows(it)
+        }
+        else -> group
+    }
+}
+
+private fun rowsOf(selection: Selection): List<Selection>? = when (selection) {
+    is Selection.Rows -> selection.rows
+    is Selection.Body, is Selection.Element -> listOf(selection)
+    else -> null
+}
+
+private const val SELECTION = "Selection"

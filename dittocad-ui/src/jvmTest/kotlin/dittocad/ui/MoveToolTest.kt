@@ -1,0 +1,250 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Vertex
+import dittocad.model.document.Axis
+import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.MoveFeature
+import dittocad.model.document.TurnAxis
+import dittocad.viewport.VertexKey
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The move tool (owner, 2026-11-16): M or R opens it on what is picked, its handle's drags, a value typed and a pivot
+ * set all edit one move, shown as it goes; Enter or Apply makes it one edit, Escape takes it all back; Space switches
+ * between the arrows and the rings; the move handle of what is placed by its own origin opens it too.
+ */
+@OptIn(ExperimentalTestApi::class)
+class MoveToolTest {
+    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val workspace = Workspace(sample)
+    private val plate = BodyId("F1")
+    private val block = FeatureId("F2")
+
+    private fun boundsOf(body: BodyId) = sample.evaluation.bodies.getValue(body).bounds
+
+    private fun move(): MoveFeature = sample.moveOf(checkNotNull(sample.view.tool)) ?: error("the tool has no move")
+
+    private fun handles() = handlesShown(sample)?.second.orEmpty()
+
+    private fun assertNear(expected: Vec3, actual: Vec3, message: String) =
+        assertTrue(expected.distanceTo(actual) <= 1e-6, "$message: $expected, not $actual")
+
+    /** Drags the handle [name] 60 pixels to the right, in one press. */
+    private fun ComposeUiTest.dragRight(name: String) {
+        onNodeWithTag("$DRAG_HANDLE:$name").performMouseInput {
+            moveTo(center)
+            press()
+            repeat(6) { moveBy(Offset(10f, 0f), delayMillis = 16) }
+            release()
+        }
+        waitForIdle()
+    }
+
+    @Test
+    fun mOpensTheToolOnTheVolumePickedWithItsHandleAtItsMiddle() {
+        sample.view.select(Selection.Body(plate))
+        assertTrue(workspace.runKeys("M"))
+        val tool = assertNotNull(sample.view.tool)
+        assertEquals(ToolHandle.MOVE, tool.handle)
+        assertEquals(listOf(plate), move().bodies)
+        val middle = boundsOf(plate).let { (it.min + it.max) * 0.5 }
+        assertEquals(listOf(middle), handles().map { it.at }.distinct(), "its arrows stand at the plate's middle")
+        assertEquals(HandleName.ORIGIN, handles().map { it.name })
+    }
+
+    @Test
+    fun dragsAndTypedValuesEditOneMoveWhichEnterMakesOneEdit() = uiTest {
+        val before = boundsOf(plate)
+        val steps = sample.undoSteps
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.MOVE)
+        setContent { App(workspace) }
+        dragRight(HandleName.ORIGIN[0])
+        val x = move().by[0].removeSuffix(" mm").toDouble()
+        assertTrue(x > 0.0, "dragged to the right, it carries along X: ${move().by}")
+        dragRight(HandleName.ORIGIN[0])
+        val further = move().by[0].removeSuffix(" mm").toDouble()
+        assertTrue(further > x, "a second drag edits the same move: $x, then $further")
+        assertEquals(1, sample.part.features.count { it.definition is MoveFeature }, "one move, however many drags")
+        sample.dragTo(sample.view.tool?.move, listOf(Change(Target.Origin(1), "5 mm")))
+        assertEquals(before.min + Vec3(further, 5.0, 0.0), boundsOf(plate).min, "shown as it goes")
+        assertEquals(steps, sample.undoSteps, "nothing is an edit until it is applied")
+        assertTrue(workspace.runKeys("Enter"))
+        assertNull(sample.view.tool)
+        assertEquals(steps.size + 1, sample.undoSteps.size, "applied, it is one edit")
+        sample.undo()
+        assertEquals(before, boundsOf(plate), "one undo takes all of it back")
+        assertTrue(sample.part.features.none { it.definition is MoveFeature })
+    }
+
+    @Test
+    fun escapeTakesBackAllTheToolDid() {
+        val before = sample.document
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.MOVE)
+        sample.dragTo(sample.view.tool?.move, listOf(Change(Target.Origin(2), "12 mm")))
+        assertTrue(workspace.runKeys("Escape"))
+        assertNull(sample.view.tool)
+        assertEquals(before, sample.document)
+        assertTrue(!sample.canUndo, "nothing to undo")
+    }
+
+    @Test
+    fun aMoveThatMovesNothingIsNotKept() {
+        val before = sample.document
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.MOVE)
+        sample.applyMove()
+        assertEquals(before, sample.document)
+    }
+
+    @Test
+    fun rShowsRingsAndOnlyTheOneItTurnsAboutOnceItTurns() {
+        sample.view.select(Selection.Body(plate))
+        assertTrue(workspace.runKeys("R"))
+        assertEquals(ToolHandle.ROTATE, sample.view.tool?.handle)
+        assertEquals(HandleName.TURN, handles().map { it.name })
+        assertTrue(handles().all { it.ring })
+        val ring = handles().single { it.name == HandleName.TURN[0] }
+        sample.dragTo(sample.view.tool?.move, checkNotNull(ring.drag(90.0)))
+        assertEquals(TurnAxis.Principal(Axis.X, move().pivot), move().about, "the X ring turns about X through the pivot")
+        assertEquals("90 deg", move().angle)
+        assertEquals(listOf(HandleName.TURN[0]), handles().map { it.name })
+        // The plate, 70 x 40 x 20, turned a quarter about X through its middle: 20 deep and 40 high.
+        val turned = boundsOf(plate)
+        assertEquals(20.0, turned.max.y - turned.min.y, 1e-9)
+        assertEquals(40.0, turned.max.z - turned.min.z, 1e-9)
+        assertTrue(workspace.runKeys("Space"))
+        assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "Space switches to the arrows, the move as it was")
+        assertEquals("90 deg", move().angle)
+    }
+
+    @Test
+    fun aPivotSetStandsTheHandleThereMovingNothing() {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.MOVE)
+        val before = boundsOf(plate)
+        sample.pivotTo(Vec3(70.0, 40.0, 20.0))
+        assertEquals(listOf(Vec3(70.0, 40.0, 20.0)), handles().map { it.at }.distinct())
+        assertEquals(before, boundsOf(plate))
+        assertEquals(TurnAxis.Principal(Axis.Z, listOf("70 mm", "40 mm", "20 mm")), move().about, "it turns about the pivot")
+    }
+
+    @Test
+    fun theMoveHandleOfWhatHasItsOwnOriginOpensTheToolAndSetsTheOrigin() = uiTest {
+        val steps = sample.undoSteps
+        sample.view.select(Selection.Feature(block))
+        setContent { App(workspace) }
+        dragRight(HandleName.ORIGIN[0])
+        val tool = assertNotNull(sample.view.tool, "the drag opened the tool")
+        assertNull(tool.move, "the origin is what it moves")
+        val origin = (sample.part.feature(block).definition as CodeFeature).origin
+        assertTrue(origin[0].removeSuffix(" mm").toDouble() > 0.0, "the drag set the origin: $origin")
+        assertEquals(steps, sample.undoSteps)
+        sample.applyMove()
+        assertEquals("Move block", sample.undoSteps.first())
+    }
+
+    @Test
+    fun aMovePickedIsEditedByTheTool() {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.MOVE)
+        val id = checkNotNull(sample.view.tool?.move)
+        sample.dragTo(id, listOf(Change(Target.Origin(0), "10 mm")))
+        sample.applyMove()
+        sample.view.select(Selection.Feature(id))
+        assertTrue(workspace.runKeys("M"))
+        assertEquals(id, sample.view.tool?.move)
+        sample.dragTo(id, listOf(Change(Target.Origin(0), "20 mm")))
+        sample.applyMove()
+        assertEquals("20 mm", (sample.part.feature(id).definition as MoveFeature).by[0])
+        assertEquals(1, sample.part.features.count { it.definition is MoveFeature })
+    }
+
+    @Test
+    fun aRingClickedOpensItsAngleAndWaitsForALineToRotateAbout() = uiTest {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.ROTATE)
+        setContent { App(workspace) }
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.TURN[2]}").performMouseInput { click(center) }
+        waitForIdle()
+        assertEquals(HandleName.TURN[2], sample.view.reaching?.handle?.name, "it waits for a line")
+        assertEquals(HandleName.TURN[2], sample.view.editingSize, "its angle is open to type")
+    }
+
+    @Test
+    fun aRoundFacePickedForARingIsWhatTheMoveRotatesAbout() {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.ROTATE)
+        val corner = Pick.OnVertex(VertexKey(sample.scene.faces.first().body, Vertex(Vec3.ZERO), emptySet()))
+        assertFalse(sample.turnAbout(corner), "a corner is no line")
+        val round = sample.scene.faces.first { it.face.surface is Cylinder }
+        assertTrue(sample.turnAbout(Pick.OnFace(round)))
+        assertIs<TurnAxis.OfFace>(move().about)
+        val ring = handles().single()
+        assertEquals(HandleName.TURN_ABOUT_LINE, ring.name)
+        assertEquals(1.0, abs(ring.direction.z), 1e-9, "the hole stands upright")
+        sample.dragTo(sample.view.tool?.move, checkNotNull(ring.drag(90.0)))
+        assertEquals("90 deg", move().angle)
+        // The plate, 70 x 40, a quarter turned about the upright hole: 40 x 70.
+        val turned = boundsOf(plate)
+        assertEquals(40.0, turned.max.x - turned.min.x, 1e-9)
+        assertEquals(70.0, turned.max.y - turned.min.y, 1e-9)
+        assertEquals(listOf(HandleName.TURN_ABOUT_LINE), handles().map { it.name }, "its ring stays about the hole")
+    }
+
+    /** The vertices of the volume [body] as the model draws them, by the faces that meet at each. */
+    private fun corners(maker: String) = Pickables(sample.scene).vertices.keys.filter { BodyId(it.body).creator == FeatureId(maker) }
+
+    @Test
+    fun twoPointsPickedThenMLandTheFirstOnTheSecondAndOfferALink() {
+        val from = corners("F1").minBy { it.vertex.position.x + it.vertex.position.y + it.vertex.position.z }
+        val to = corners("F2").maxBy { it.vertex.position.x + it.vertex.position.y + it.vertex.position.z }
+        val before = boundsOf(plate)
+        sample.view.select(Selection.Vertices(listOf(from, to)))
+        assertTrue(workspace.runKeys("M"))
+        assertEquals(listOf(plate), move().bodies, "the first point's volume moves")
+        assertEquals(to.vertex.position, boundsOf(plate).min, "its corner on the block's")
+        assertEquals(before.max - before.min, boundsOf(plate).max - boundsOf(plate).min, "only carried")
+        assertNotNull(sample.linkOffer, "a snap action offers a link")
+        assertEquals(listOf(to.vertex.position), handles().map { it.at }.distinct(), "the handle stands on the point it went to")
+    }
+
+    @Test
+    fun pointToPointInTheToolTakesTwoPlacesAndASetPivotKeepsATurnWhereItIs() {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.ROTATE)
+        val ring = handles().single { it.name == HandleName.TURN[2] }
+        sample.dragTo(sample.view.tool?.move, checkNotNull(ring.drag(90.0)))
+        val turned = boundsOf(plate)
+        sample.pivotTo(Vec3(0.0, 0.0, 0.0))
+        assertNear(turned.min, boundsOf(plate).min, "a pivot set moves nothing, turned as it is")
+        assertNear(turned.max, boundsOf(plate).max, "a pivot set moves nothing, turned as it is")
+        assertEquals(listOf(Vec3.ZERO), handles().map { it.at }.distinct())
+        val tool = checkNotNull(sample.view.tool)
+        tool.pointing = true
+        sample.pointPicked(turned.min to Snapped.VERTEX)
+        assertEquals(turned.min, tool.from, "the point to move")
+        sample.pointPicked(Vec3(100.0, 0.0, 0.0) to Snapped.FACE)
+        assertFalse(tool.pointing, "two places, and it is done")
+        assertNear(Vec3(100.0, 0.0, 0.0), boundsOf(plate).min, "the first place landed on the second")
+        assertEquals("90 deg", move().angle, "still turned")
+    }
+}

@@ -13,6 +13,7 @@ import dittocad.model.document.Part
 internal enum class Builds(val read: (String) -> String, val fix: (String, String) -> String) {
     ACTS_ON({ "acts on $it" }, { r, o -> "take $o out of the volumes $r acts on" }),
     MOVES({ "moves a face of $it" }, { r, _ -> "move a face of another volume with $r" }),
+    MOVES_WHOLE({ "moves $it" }, { r, _ -> "move another volume with $r" }),
     FILLETS({ "fillets edges of $it" }, { r, _ -> "fillet edges of another volume with $r" }),
     CHAMFERS({ "chamfers edges of $it" }, { r, _ -> "chamfer edges of another volume with $r" }),
     LIES_ON({ "lies on a face of $it" }, { r, _ -> "place $r on another face or plane" }),

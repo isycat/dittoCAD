@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -21,7 +21,8 @@ import kotlin.math.ceil
  * menu shows the selection through, else not at all.
  */
 @Composable
-fun PickedEdges(session: Session, pickables: Pickables, aim: Aim, hovered: Pick?) {
+fun PickedEdges(session: Session, pickables: Pickables, aimOf: () -> Aim, hovered: Pick?) {
+    SideEffect { PanelWork.seen("PickedEdges") }
     val picked = session.view.selection
     val edges = picked.picks.edges
     val vertices = picked.picks.vertices
@@ -32,15 +33,6 @@ fun PickedEdges(session: Session, pickables: Pickables, aim: Aim, hovered: Pick?
     if (shownEdges.isEmpty() && shownVertices.isEmpty()) return
     val accent = MaterialTheme.colorScheme.primary
     val through = session.view.selectionThrough
-    val lines = remember(shownEdges, aim, pickables) {
-        shownEdges.mapNotNull { (key, strong) -> pickables.drawn(key)?.let { runsOf(it.points, aim) to strong } }
-    }
-    val dots = remember(shownVertices, aim) {
-        shownVertices.mapNotNull { (key, strong) ->
-            val at = key.vertex.position
-            onScreen(at, aim)?.let { Triple(it, aim.visible(at), strong) }
-        }
-    }
 
     // What is hidden of a picked edge or vertex shows faintly; of one under the pointer, never.
     fun colourOf(seen: Boolean, strong: Boolean) = when {
@@ -48,7 +40,14 @@ fun PickedEdges(session: Session, pickables: Pickables, aim: Aim, hovered: Pick?
         strong && through -> accent.copy(alpha = HIDDEN_ALPHA)
         else -> null
     }
+    // Where they show, worked out as they are drawn: a turn of the view draws them again and composes nothing.
     Canvas(Modifier.fillMaxSize()) {
+        val aim = aimOf()
+        val lines = shownEdges.mapNotNull { (key, strong) -> pickables.drawn(key)?.let { runsOf(it.points, aim) to strong } }
+        val dots = shownVertices.mapNotNull { (key, strong) ->
+            val at = key.vertex.position
+            onScreen(at, aim)?.let { Triple(it, aim.visible(at), strong) }
+        }
         lines.forEach { (runs, strong) ->
             val width = (if (strong) PICKED_WIDTH else HOVERED_WIDTH).toPx()
             // The hidden runs first, so where the line comes into view its seen run is drawn over their round ends.

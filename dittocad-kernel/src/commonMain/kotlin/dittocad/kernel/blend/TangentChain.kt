@@ -61,5 +61,5 @@ private fun continues(sides: List<Face>, next: List<Face>, vertex: Vertex): Bool
 private fun leaving(edge: Edge, vertex: Vertex): Vec3 =
     if (vertex === edge.startVertex) edge.curve.derivative(edge.start).normalized() else -edge.curve.derivative(edge.end).normalized()
 
-/** The sine of the angle under which one edge runs on smoothly into another at a vertex, as a blend's corner reads it. */
-private const val SMOOTH = 1e-6
+/** The sine of the angle under which two edges, or two faces, run on into each other smoothly at a vertex. */
+internal const val SMOOTH = 1e-6

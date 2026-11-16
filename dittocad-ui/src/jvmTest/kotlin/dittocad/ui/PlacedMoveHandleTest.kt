@@ -24,7 +24,7 @@ class PlacedMoveHandleTest {
 
     private fun boundsOf(feature: FeatureId) = sample.evaluation.bodies.filterKeys { it.creator == feature }.values.single().bounds
 
-    /** Drags the move handle's X arrow 60 pixels to the right, in one press. */
+    /** Drags the move handle's X arrow 60 pixels to the right, in one press, and applies the move tool it opened. */
     private fun ComposeUiTest.dragX() {
         onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[0]}").performMouseInput {
             moveTo(center)
@@ -32,6 +32,8 @@ class PlacedMoveHandleTest {
             repeat(6) { moveBy(Offset(10f, 0f), delayMillis = 16) }
             release()
         }
+        waitForIdle()
+        sample.applyMove()
         waitForIdle()
     }
 

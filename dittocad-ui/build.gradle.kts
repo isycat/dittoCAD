@@ -26,6 +26,7 @@ kotlin {
             api(libs.compose.material3)
             api(libs.compose.lib)
             implementation(libs.compose.icons)
+            implementation(libs.kotlinx.serialization.json)
         }
         jvmTest.dependencies {
             implementation(kotlin("test"))

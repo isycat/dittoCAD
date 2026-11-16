@@ -93,6 +93,61 @@ internal fun separateShellVertices(body: Body): Body {
     )
 }
 
+/**
+ * [body] with each vertex where its faces meet in more than one fan given a vertex of its own for each fan: a fan is
+ * the edges at the vertex joined where one follows another round a face's loop. A rod through a cylinder of twice its
+ * radius, along the inside of its wall, leaves two openings in the wall that touch at one point, the wall's material
+ * meeting there from above and from below; one vertex for both fans made a shell whose Euler characteristic is odd (a
+ * NIST test part cut by itself moved, report 405). A fan is told by the ends of the edges at the vertex, so the two
+ * ends of an edge that closes there may lie in different fans.
+ */
+internal fun separatePinchedVertices(body: Body): Body {
+    val corners = body.faces.flatMap { face ->
+        face.loops.flatMap { loop -> loop.coedges.indices.map { loop.coedges[it] to loop.coedges[(it + 1) % loop.coedges.size] } }
+    }
+    val renamed = HashMap<EdgeEnd, Vertex>()
+    corners.groupBy { (into, _) -> into.endVertex }.forEach { (vertex, here) ->
+        fans(here).drop(1).forEach { fan ->
+            val own = Vertex(vertex.position)
+            fan.forEach { renamed[it] = own }
+        }
+    }
+    if (renamed.isEmpty()) return body
+    val moved = body.edges.associateWith { edge ->
+        val (start, end) = renamed[EdgeEnd(edge, true)] to renamed[EdgeEnd(edge, false)]
+        if (start == null && end == null) edge else Edge(edge.curve, edge.start, edge.end, start ?: edge.startVertex, end ?: edge.endVertex)
+    }
+    return Body(
+        body.faces.map { face ->
+            if (face.edges.none { moved.getValue(it) !== it }) return@map face
+            Face(
+                face.surface,
+                face.forward,
+                face.loops.map { loop ->
+                    Loop(loop.coedges.map { Coedge(moved.getValue(it.edge), it.forward) })
+                },
+                face.name,
+                face.origins,
+            )
+        },
+    )
+}
+
+/** An end of an edge: the edge, and whether it is the edge's start. */
+private data class EdgeEnd(val edge: Edge, val start: Boolean)
+
+/** The ends of edges at one vertex in the fans [corners] join them in, each corner joining an edge's end to the next's start. */
+private fun fans(corners: List<Pair<Coedge, Coedge>>): List<List<EdgeEnd>> {
+    val endOf = { use: Coedge, last: Boolean -> EdgeEnd(use.edge, use.forward != last) }
+    val parent = HashMap<EdgeEnd, EdgeEnd>()
+    fun root(end: EdgeEnd): EdgeEnd = parent.getOrPut(end) { end }.let { if (it == end) end else root(it) }
+    corners.forEach { (into, out) ->
+        val (a, b) = root(endOf(into, true)) to root(endOf(out, false))
+        if (a != b) parent[b] = a
+    }
+    return parent.keys.groupBy(::root).values.toList()
+}
+
 private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>): List<Face> {
     val moved = shell.flatMap(Face::edges).distinct().associateWith { edge ->
         val start = renamed[edge.startVertex] ?: edge.startVertex

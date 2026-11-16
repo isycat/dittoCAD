@@ -59,8 +59,9 @@ object StepDocuments {
             StepPart(
                 part.name,
                 evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
-                    val colours = evaluation.colours[id]
-                    StepSolid(nameOf(part, id), body, colours?.body, colours?.faces.orEmpty())
+                    // A STEP file holds colours alone: a material is written as the one colour that says most of it.
+                    val materials = evaluation.materials[id]
+                    StepSolid(nameOf(part, id), body, materials?.body?.exported, materials?.faces.orEmpty().mapValues { it.value.exported })
                 },
             )
         }.filter { it.solids.isNotEmpty() }
@@ -104,20 +105,21 @@ object StepDocuments {
             null -> null
         }
         val name = file.substringBeforeLast('.')
-        // Each solid where the file puts it, a volume of its own named as the file names it; several are held together in
-        // an element named after the file, which dissolves into them as any element does, and each use of a sub-assembly
-        // in an element of its own inside the one that uses it, as the file nests them.
-        return OpenedStep(Document.of(partOf(StepSplit.of(parsed, name, tasks), file, name)), notice)
+        // An assembly opens as other systems open one, each product a part of its own (StepAssemblies); one product as a
+        // part, each solid where the file puts it, a volume of its own named as the file names it.
+        val uses = StepSplit.of(parsed, name, tasks)
+        return OpenedStep(assemblyOf(uses, file) ?: Document.of(partOf(uses, file, name)), notice)
     }
 
     /** The part of [uses] of the solids of [file], named [name]: each a volume of its own, in the elements nesting them. */
-    internal fun partOf(uses: List<SolidUse>, file: String, name: String): Part {
-        val (holding, element) = if (uses.size > 1) Part(name = name).addingElement(name) else Part(name = name) to null
+    fun partOf(uses: List<SolidUse>, file: String, name: String): Part {
+        // A file's solids are separate volumes, as every CAD system reads them, never joined into one.
+        val (holding, element) = if (uses.size > 1) Part(name = name).addingElement(name, joined = false) else Part(name = name) to null
         val assemblies = HashMap<String, ElementId>()
         return uses.fold(holding) { start, use ->
             val (grouped, inside) = use.within.fold(start to element) { (part, parent), assembly ->
                 assemblies[assembly.key]?.let { return@fold part to it }
-                part.addingElement(assembly.name, parent).also { (_, id) -> assemblies[assembly.key] = id }
+                part.addingElement(assembly.name, parent, joined = false).also { (_, id) -> assemblies[assembly.key] = id }
             }
             grouped.adding(use.name, ImportedFeature(file, use.step, use.placing.numbers()), element = inside).first
         }

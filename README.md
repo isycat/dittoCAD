@@ -3,7 +3,8 @@
 Multi-platform CAD with its own geometry kernel, code and visual authoring over one model, and feature order derived
 from dependencies rather than history. The mandate is [`docs/dittoCAD-MANIFESTO.md`](docs/dittoCAD-MANIFESTO.md);
 where things stand and what comes next is [`docs/implementation-plan.md`](docs/implementation-plan.md); what was
-reused from where, and under which licence, is [`docs/assets-review.md`](docs/assets-review.md); how code is written
+reused from where, and under which licence, is [`docs/assets-review.md`](docs/assets-review.md); how the kernel works,
+and what it shares with other kernels and what it does not, is [`docs/kernel.md`](docs/kernel.md); how code is written
 here is [`AGENTS.md`](AGENTS.md).
 
 ## Modules

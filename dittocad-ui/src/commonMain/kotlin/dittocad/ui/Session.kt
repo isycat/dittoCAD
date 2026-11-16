@@ -67,6 +67,9 @@ class Session(
 
     /** The language the document's code features are written in. */
     val scripts = KotlinScripts()
+
+    /** Whether the selected feature converts, last asked: kept while what it reads stands. */
+    internal val conversions = ConversionAnswers()
     private val evaluator = Evaluator(scripts = scripts, tasks = SideBySide)
 
     // Drawings are made where parts are evaluated, after them, each view projected again only when its part changed.
@@ -87,6 +90,9 @@ class Session(
 
     /** Where on the model each element that failed, or was refused, was found at work ([workOf]). */
     internal val works = Works()
+
+    /** How the rows of the level open stand to the one selected, as last worked out ([relations]). */
+    internal val related = Related()
     internal val filesRead: Int get() = evaluator.filesRead
 
     // There is no element outside a part: a document without one gets an empty part to work in.
@@ -133,8 +139,9 @@ class Session(
     // The number of the latest edit: a result for an earlier one is never shown.
     private var revision = 0
 
-    // The document as it was when a drag began: everything the drag changes is one edit, undone at once.
-    private var gestureStart: Document? = null
+    // The document as it was when a drag began: everything the drag changes is one edit, undone at once. What holds
+    // its answer while a drag is under way, as the action bar does, asks again when it begins and when it ends.
+    private var gestureStart: Document? by mutableStateOf(null)
 
     /** Whether a sketch's regions apart from each other, swept together, go on as a derived volume each. */
     var splitsRegions: Boolean by mutableStateOf(false)
@@ -158,18 +165,62 @@ class Session(
     /** Whether a drag that changes the document is under way. */
     internal val gesturing: Boolean get() = gestureStart != null
 
+    // The document as it was when a tool was opened, and when the drag under way in it began: what the tool changes is
+    // one edit, made when it is applied, and nothing at all when it is cancelled.
+    private var toolStart: Document? = null
+    private var dragInTool: Document? = null
+
+    /** Whether a tool is open, its changes shown but not yet one edit. */
+    internal val inTool: Boolean get() = toolStart != null
+
+    /**
+     * The open tool's edit: what changes the document from when it is opened is shown as it goes, and becomes one edit
+     * when it is applied, or is taken back whole when it is cancelled. A drag in it is part of it.
+     */
+    val toolEdit = ToolEdit()
+
+    inner class ToolEdit {
+        /** Opens a tool: from here on, what changes the document is the tool's. */
+        fun open() {
+            check(toolStart == null) { "a tool is open already" }
+            gestureStart = document
+            toolStart = document
+        }
+
+        /** Makes all the open tool changed one edit that can be undone. */
+        fun apply() {
+            if (toolStart == null) return
+            toolStart = null
+            dragInTool = null
+            endGesture()
+        }
+
+        /** Takes back all the open tool changed, as if it had never been opened. */
+        fun cancel() {
+            val start = toolStart ?: return
+            toolStart = null
+            dragInTool = null
+            gestureStart = null
+            if (start != document) show(start)
+        }
+    }
+
     /** Starts a drag that changes the document as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
-        gestureStart = document
+        if (toolStart != null) dragInTool = document else gestureStart = document
     }
 
     /** Puts the document back as it was when the drag began, the drag still under way: it has come back where it started. */
     fun backToGestureStart() {
-        gestureStart?.takeIf { it != document }?.let(::show)
+        (if (toolStart != null) dragInTool else gestureStart)?.takeIf { it != document }?.let(::show)
     }
 
-    /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone. */
+    /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone, or part of the open tool. */
     fun endGesture() {
+        if (toolStart != null) {
+            dragInTool = null
+            return
+        }
         val start = gestureStart ?: return
         gestureStart = null
         if (document != start) {
@@ -193,13 +244,21 @@ class Session(
     var loading: Loading? by mutableStateOf(null)
         private set
 
+    /**
+     * Why the latest evaluation gave no result, a fault having stopped it; null once one does. The model stands as it
+     * was before, and the window waits on nothing: what was being made is not kept, as any making that fails.
+     */
+    internal var stopping: Problem? by mutableStateOf(null)
+        private set
+
     init {
         val asked = ++revision
         evaluating = true
         loading = Loading(meshed = 0, of = null)
         val notation = Units.onModel
-        evaluations.run({ evaluate(opened, previous = null, emptySet(), notation) }) { result ->
+        evaluations.run({ evaluate(opened, previous = null, emptySet(), notation) }) { ended ->
             if (asked != revision) return@run
+            val result = ended.getOrElse { return@run stopped(it) }
             opening?.let { open ->
                 val volumes = result.parts.values.sumOf { it.meshes.byBody.size }
                 open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
@@ -255,6 +314,8 @@ class Session(
     /** Undoes the last [steps] edits, as many as there are at most. */
     fun undo(steps: Int = 1) {
         linkOffer = null
+        // Undo first takes back a tool still open, as Escape would.
+        if (inTool) return cancelMove()
         val count = steps.coerceAtMost(past.size).takeIf { it > 0 } ?: return
         val back = past.takeLast(count)
         future = (future + here + back.drop(1).reversed()).takeLast(HISTORY)
@@ -265,6 +326,7 @@ class Session(
     /** Redoes the next [steps] edits undone, as many as there are at most. */
     fun redo(steps: Int = 1) {
         linkOffer = null
+        if (inTool) return
         val count = steps.coerceAtMost(future.size).takeIf { it > 0 } ?: return
         val ahead = future.takeLast(count).reversed()
         past = (past + here + ahead.dropLast(1)).takeLast(HISTORY)
@@ -360,19 +422,21 @@ class Session(
     /**
      * Whether what was just made failed as it was made, before anything else changed: then it is not kept, as if never
      * made, nothing to redo, what was picked picked again, and why it failed said in the heads-up (report 308). A
-     * value typed into it that fails is kept, the user's to fix.
+     * value typed into it that fails is kept, the user's to fix. So too where a fault stopped its evaluation, [stopping]
+     * saying why. Where what was made can be done another way ([JustMade.otherwise]) that is done, and nothing said.
      */
-
-    internal fun refusedMaking(): Boolean {
+    internal fun refusedMaking(stopping: Problem? = null): Boolean {
         val just = making?.takeIf { it.into === document } ?: return false
-        val problem = (evaluation.outcomes[just.feature] as? FeatureOutcome.Failed)?.problem ?: return false
+        val problem = stopping
+            ?: just.features.firstNotNullOfOrNull { (evaluation.outcomes[it] as? FeatureOutcome.Failed)?.problem }
+            ?: return false
         making = null
         made = null
         val before = past.lastOrNull() ?: return false
         past = past.dropLast(1)
         view.select(just.from)
-        view.refused = problem
         show(before.document)
+        if (!just.otherwise(problem)) view.refused = problem
         return true
     }
 
@@ -407,16 +471,18 @@ class Session(
         evaluating = true
         // While a drag goes on, the window waits for no evaluation: each frame's step is evaluated apart, its result
         // shown when it comes.
-        val running: (() -> Evaluated, (Evaluated) -> Unit) -> Unit =
+        val running: (() -> Evaluated, (Result<Evaluated>) -> Unit) -> Unit =
             if (gestureStart == null) evaluations::run else evaluations::runApart
         // What the engine needs of the window's state is read here, never by the engine.
         val drawn = drawingsShown
         val notation = Units.onModel
-        running({ evaluate(next, before, drawn, notation) }) { result ->
+        running({ evaluate(next, before, drawn, notation) }) { ended ->
             if (asked != revision) return@running
+            val result = ended.getOrElse { return@running stopped(it) }
             targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
             evaluated = result
             evaluating = false
+            stopping = null
             if (refusedMaking()) return@running
             view.follow()
             // What links made by snapping hold moves to where their places are now, as one with the edit that moved
@@ -425,6 +491,13 @@ class Session(
             follows = if (followed != null && follows < document.snapLinks.size) follows + 1 else 0
             if (followed != null && follows > 0) show(followed)
         }
+    }
+
+    private fun stopped(fault: Throwable) {
+        evaluating = false
+        loading = null
+        val problem = Problem("it could not be evaluated: ${fault.message ?: fault::class.simpleName}")
+        if (!refusedMaking(problem)) stopping = problem
     }
 
     /**
@@ -443,6 +516,9 @@ class Session(
      */
     internal var targetsBefore: Map<PartId, TargetsBefore> by mutableStateOf(emptyMap())
         private set
+
+    /** The orders a dragged row is weighed by, those that repeat from one place to the next kept. */
+    internal val placings = Placings()
 
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
     fun resultOf(part: PartId): PartResult = evaluated.parts[part] ?: unevaluated
@@ -589,8 +665,13 @@ class Session(
     private class Step(val document: Document, val hiding: Hiding) {
         fun sameAs(other: Step): Boolean = document === other.document && hiding == other.hiding
 
-        fun changeTo(next: Step): String =
-            if (next.document == document) hidingChange(hiding, next.hiding) else changeBetween(document, next.document)
+        // What going from here to the step last asked about did: a history words each of its steps once, however long it
+        // grows, and only the newest again as an edit is made.
+        private var worded: Pair<Step, String>? = null
+
+        fun changeTo(next: Step): String = worded?.takeIf { it.first.sameAs(next) }?.second
+            ?: (if (next.document == document) hidingChange(hiding, next.hiding) else changeBetween(document, next.document))
+                .also { worded = next to it }
     }
 
     /** The steps undo and redo would take from [now]: as they were, the very same lists and document. */

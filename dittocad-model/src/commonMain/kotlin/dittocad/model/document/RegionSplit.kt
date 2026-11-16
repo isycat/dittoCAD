@@ -3,15 +3,15 @@ package dittocad.model.document
 /**
  * [feature], a sweep of a sketch's regions, [order]ed as its sketch solves them, split into one sweep per group of
  * [groups] (owner report 316): a composed element named as it was, where it stood, holding a sweep per group side by
- * side, each picking its own regions of the sketch. The first keeps its id, so what links to it keeps linking. Every
- * reference elsewhere to a face it made names that face on the sweep that makes it now, and a target scope that lists
- * its volume lists every piece. Null where [feature] is not a sweep of a sketch's regions or [groups] are fewer than two.
+ * side and kept apart, each picking its own regions of the sketch. The first keeps its id, so what links to it keeps
+ * linking. Every reference elsewhere to a face it made names that face on the sweep that makes it now, and a target
+ * scope that lists its volume lists every piece. Null where [feature] is not a sweep of a sketch's regions or [groups] are fewer than two.
  */
 fun Part.splittingByRegions(feature: FeatureId, order: List<String>, groups: List<List<String>>): Pair<Part, ElementId>? {
     val original = features.firstOrNull { it.id == feature } ?: return null
     val profile = sketchedProfileOf(original.definition) ?: return null
     if (groups.size < 2) return null
-    val (withElement, element) = addingElement(original.name, original.element)
+    val (withElement, element) = addingElement(original.name, original.element, joined = false)
     val (added, ids) = groups.drop(1).foldIndexed(withElement to listOf(feature)) { index, (part, ids), group ->
         val (next, id) = part.adding(
             "${original.name} ${index + 2}",

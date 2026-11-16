@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -35,7 +36,7 @@ class EngineThreadTest {
     fun aResultDoneBeforeTheRunReturnsIsShownAtOnce() {
         val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run))
         var shown: Int? = null
-        atOnce.run({ 42 }) { shown = it }
+        atOnce.run({ 42 }) { shown = it.getOrThrow() }
         assertEquals(42, shown)
         assertTrue(handed.isEmpty(), "nothing is left to hand over")
     }
@@ -44,7 +45,7 @@ class EngineThreadTest {
     fun aDragsStepNeverHoldsTheUiThreadEvenWhenItsResultIsReadyAtOnce() {
         val atOnce = EngineThread(deliver = handed::addLast, engine = Executor(Runnable::run))
         var shown: Int? = null
-        atOnce.runApart({ 42 }) { shown = it }
+        atOnce.runApart({ 42 }) { shown = it.getOrThrow() }
         assertNull(shown, "handed over, not waited for")
         runHanded()
         assertEquals(42, shown)
@@ -53,7 +54,7 @@ class EngineThreadTest {
     @Test
     fun aSlowResultLeavesTheUiThreadFreeAndIsHandedOverWhenItComes() {
         var shown: Int? = null
-        engine.run({ 7 }) { shown = it }
+        engine.run({ 7 }) { shown = it.getOrThrow() }
         assertNull(shown, "the edit returns before the engine has run it")
         runEngine()
         assertNull(shown, "the engine hands it over rather than show it from its own thread")
@@ -68,10 +69,10 @@ class EngineThreadTest {
         val shown = mutableListOf<String>()
         engine.run({
             // Two more edits are asked for while the first runs.
-            engine.run({ "second".also(ran::add) }, shown::add)
-            engine.run({ "third".also(ran::add) }, shown::add)
+            engine.run({ "second".also(ran::add) }, { shown += it.getOrThrow() })
+            engine.run({ "third".also(ran::add) }, { shown += it.getOrThrow() })
             "first".also(ran::add)
-        }, shown::add)
+        }, { shown += it.getOrThrow() })
         runEngine()
         assertEquals(listOf("first", "third"), ran, "the second never ran: the third superseded it before it started")
         assertEquals(1, handed.size, "only the third is handed over: the first was superseded while it ran")
@@ -82,9 +83,9 @@ class EngineThreadTest {
     @Test
     fun aResultSupersededAfterItWasHandedOverIsNotShown() {
         val shown = mutableListOf<String>()
-        engine.run({ "first" }, shown::add)
+        engine.run({ "first" }, { shown += it.getOrThrow() })
         runEngine()
-        engine.run({ "second" }, shown::add)
+        engine.run({ "second" }, { shown += it.getOrThrow() })
         runHanded()
         assertEquals(emptyList(), shown, "the first's hand-over comes after the second was asked for")
         runEngine()
@@ -93,11 +94,52 @@ class EngineThreadTest {
     }
 
     @Test
-    fun aFailureInTheEngineIsRaisedOnTheUiThread() {
-        engine.run({ error("the kernel failed") }) { }
+    fun aFaultInTheEngineIsHandedOverAsItsResultIs() {
+        var ended: Result<Int>? = null
+        engine.run<Int>({ error("the kernel stopped") }) { ended = it }
         runEngine()
-        val raised = assertFailsWith<IllegalStateException> { runHanded() }
-        assertEquals("the kernel failed", raised.message)
+        runHanded()
+        assertEquals("the kernel stopped", assertIs<IllegalStateException>(ended?.exceptionOrNull()).message)
+    }
+
+    @Test
+    fun whatIsNoExceptionIsRaisedOnTheUiThread() {
+        engine.run<Int>({ throw OutOfMemoryError("no memory left") }) { }
+        runEngine()
+        assertEquals("no memory left", assertFailsWith<OutOfMemoryError> { runHanded() }.message)
+    }
+
+    @Test
+    fun aSessionWhoseEvaluationAFaultStopsIsNoLongerEvaluatingAndSaysWhy() {
+        val stopping = object : Evaluations {
+            override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) =
+                done(Result.failure(IllegalStateException("the kernel stopped")))
+        }
+        val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = stopping)
+        assertTrue(!session.evaluating, "the evaluation is over")
+        assertNull(session.loading, "and so is the opening")
+        val failure = session.failures().single()
+        assertEquals("The part failed", failure.what)
+        assertEquals("it could not be evaluated: the kernel stopped", failure.why)
+    }
+
+    @Test
+    fun anEditAFaultStopsLeavesTheLastResultAndTheNextGoodOneClearsWhatItSaid() {
+        var faulty = false
+        val attimes = object : Evaluations {
+            override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) =
+                done(if (faulty) Result.failure(IllegalStateException("the kernel stopped")) else ended(work))
+        }
+        val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = attimes)
+        val before = session.evaluation
+        faulty = true
+        session.change(Part())
+        assertTrue(!session.evaluating)
+        assertTrue(session.evaluation === before, "the last result stays")
+        assertEquals("it could not be evaluated: the kernel stopped", session.failures().single().why)
+        faulty = false
+        session.undo()
+        assertTrue(session.failures().none { it.why?.startsWith("it could not be evaluated") == true })
     }
 
     @Test
@@ -119,7 +161,7 @@ class EngineThreadTest {
         val handedOver = LinkedBlockingQueue<() -> Unit>()
         val ownThread = EngineThread(deliver = handedOver::put)
         var ranOn: String? = null
-        ownThread.run({ Thread.currentThread().name }) { ranOn = it }
+        ownThread.run({ Thread.currentThread().name }) { ranOn = it.getOrThrow() }
         // Shown at once, or handed over when it comes, however busy the machine is; the bound only stops a hang.
         if (ranOn == null) checkNotNull(handedOver.poll(1, TimeUnit.MINUTES)) { "nothing was handed over" }()
         assertEquals(EngineThread.ENGINE, ranOn)

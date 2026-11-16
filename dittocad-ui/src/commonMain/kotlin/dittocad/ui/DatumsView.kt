@@ -9,6 +9,7 @@ import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -57,20 +58,21 @@ fun shownDatums(session: Session): Map<FeatureId, DatumGeometry> {
  * faces, where [seen]. The selected one and the one under the pointer, [hovered], in the accent, the rest muted.
  */
 @Composable
-fun DatumsOverlay(session: Session, camera: Camera, width: Int, height: Int, hovered: FeatureId?, seen: (Vec3) -> Boolean) {
+fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: Int, hovered: FeatureId?, seen: (Vec3) -> Boolean) {
+    SideEffect { PanelWork.seen("DatumsOverlay") }
     val datums = shownDatums(session)
     if (datums.isEmpty()) return
     val colors = MaterialTheme.colorScheme
-    val picked = (session.view.selection as? Selection.Feature)?.id
+    val picked = session.pickedDatums()
     val reach = DatumReach.of(session)
-    val drawn = Drawn(reach) { point -> camera.project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
+    val drawn = Drawn(reach) { point -> camera().project(point, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
     val scene = session.view.shown
     val sections = remember(scene, datums) {
         datums.mapNotNull { (id, geometry) -> (geometry as? DatumGeometry.Plane)?.let { id to sectionOf(it, scene) } }
     }
     Canvas(Modifier.fillMaxSize()) {
         // Picked or under the pointer, in the accent; the rest muted.
-        fun colourOf(id: FeatureId) = if (id == picked || id == hovered) colors.primary else colors.secondary.copy(alpha = MUTED)
+        fun colourOf(id: FeatureId) = if (id in picked || id == hovered) colors.primary else colors.secondary.copy(alpha = MUTED)
         sections.forEach { (id, pieces) ->
             pieces.filter { (a, b) -> seen((a + b) * HALF) }.forEach { (a, b) ->
                 val (from, to) = (drawn.pixel(a) ?: return@forEach) to (drawn.pixel(b) ?: return@forEach)

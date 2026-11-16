@@ -90,7 +90,13 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
      */
     private fun planeAngle(vertex: Vertex, near: Vec3): Double {
         val at = surface.parameters(vertex.position)
-        val angle = if (surface is BSplineSurface && surface.mayTurnAt(at)) {
+        val closing = closings.firstOrNull { it.point.distanceTo(vertex.position) <= tolerance.linear }
+        val angle = if (closing != null) {
+            // Where the surface closes to the point, a cone's apex or a sphere's pole, it has no tangent plane: the ways
+            // out of it are told apart by their angle round the axis, counterclockwise about the outward side, which
+            // looks down the axis from the end the point is (report 405: a drill point halved and cut through its apex).
+            surface.parameters(near).x.let { if (closing.highest == true) it else -it }
+        } else if (surface is BSplineSurface && surface.mayTurnAt(at)) {
             val step = surface.parameters(near) - at
             val period = surface.periodU
             atan2(step.y, if (period == null) step.x else wrapped(step.x, -period / 2, period))
@@ -101,6 +107,9 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         }
         return if (forward) angle else -angle
     }
+
+    /** Where the surface closes to a point. */
+    private val closings = surface.ends()
 
     private fun chordAngle(use: Coedge, reach: Double): Double {
         val edge = use.edge

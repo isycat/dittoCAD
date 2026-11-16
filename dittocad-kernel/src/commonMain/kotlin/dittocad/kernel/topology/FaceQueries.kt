@@ -25,6 +25,7 @@ import dittocad.kernel.geometry.SectionAcross
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
@@ -140,8 +141,34 @@ private const val OFF_SURFACE = 1000.0
 private val AXES = listOf(Vec3.X, Vec3.Y, Vec3.Z)
 
 /** [rim] grown to hold each of [points] that lies outside it and on the face. */
-private fun Face.swollen(rim: Aabb, points: List<Vec3>): Aabb =
-    points.filter { !rim.contains(it) && locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }.fold(rim, Aabb::including)
+private fun Face.swollen(rim: Aabb, points: List<Vec3>): Aabb {
+    val closings = surface.ends()
+    return points.filter { point ->
+        !rim.contains(point) && (
+            closings.firstOrNull { it.point.distanceTo(point) <= Tolerance.DEFAULT.linear }?.let { holds(it, rim) }
+                ?: (locate(point, Tolerance.DEFAULT) != Containment.OUTSIDE)
+            )
+    }.fold(rim, Aabb::including)
+}
+
+/**
+ * Whether the face holds the point its surface closes to at [closing], a cone's apex or a sphere's pole: whether it
+ * holds the surface beside it, a little way off it round the axis. The point itself has no u of its own, and is
+ * found on no face: a drill point's cone, whole, was boxed from its rim alone, and a ray from under the point passed
+ * through it uncounted, so a block drilled blind was found to hold nothing below its hole (report 405).
+ */
+private fun Face.holds(closing: Closing, rim: Aabb): Boolean {
+    val step = (if (surface is Cone) rim.size.length else 1.0) * CLOSING_STEP * (if (closing.highest == true) -1.0 else 1.0)
+    return (0 until CLOSING_SIDES).any { k ->
+        locate(surface.point(Vec2(TWO_PI * k / CLOSING_SIDES, closing.level + step)), Tolerance.DEFAULT) == Containment.INSIDE
+    }
+}
+
+/** How far off a point a surface closes to, as a share of its face's size or in radians, the surface is looked at beside it. */
+private const val CLOSING_STEP = 1e-4
+
+/** How many places round the axis the surface is looked at beside such a point. */
+private const val CLOSING_SIDES = 4
 
 /** Where the torus turns back along [axis]: its highest and lowest points along it and the two saddles between. */
 private fun Torus.turningPoints(axis: Vec3): List<Vec3> {

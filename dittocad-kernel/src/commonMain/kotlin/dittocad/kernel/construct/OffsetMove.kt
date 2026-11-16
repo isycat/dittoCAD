@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -109,5 +110,15 @@ internal class OffsetMove(
             )
         }
         return moved
+    }
+
+    /**
+     * The seam between two pieces of one surface moved alike, as the halves a file writes a hole's wall in, carried with
+     * them: where the two touch all along, a corner on the seam is placed by the seam and the face that crosses it.
+     */
+    override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? {
+        val at = edge.midpoint
+        val alike = a !== b && abs(distances(a) - distances(b)) <= tolerance.linear && (a.normalAt(at) dot b.normalAt(at)) > 0.0
+        return if (alike && a.surface.coincidesWith(b.surface, tolerance, at)) tried { smooth(edge, a, b, at, at) } else null
     }
 }

@@ -7,7 +7,18 @@ import dittocad.code.units.Quantity
 
 /** A part with one feature converted between its visual and its code form, or why it was not. */
 sealed interface FeatureConversion {
-    data class Done(val part: Part) : FeatureConversion
+    /**
+     * It converts: [part] is the part with the feature in its other form, made when first asked for, so asking whether
+     * a feature converts, as the selection's actions do at every edit, rewrites nothing of the part.
+     */
+    class Done(make: () -> Part) : FeatureConversion {
+        private val converted = lazy(make)
+
+        val part: Part by converted
+
+        /** Whether [part] was asked for, and so made. */
+        val made: Boolean get() = converted.isInitialized()
+    }
 
     data class Refused(val reason: String) : FeatureConversion
 }
@@ -31,9 +42,9 @@ fun Part.converting(feature: FeatureId, scripts: Frontend, values: Map<String, Q
     return when {
         clash != null -> FeatureConversion.Refused("the part already has a parameter named ${clash.name}")
         volume == null || made == null -> FeatureConversion.Refused("the script does not run as one volume")
-        else -> FeatureConversion.Done(
-            withConverted(feature, converted, CodeNames(feature, "${feature.value}/${volume.name}", "${feature.value}/$made")),
-        )
+        else -> FeatureConversion.Done {
+            withConverted(feature, converted, CodeNames(feature, "${feature.value}/${volume.name}", "${feature.value}/$made"))
+        }
     }
 }
 

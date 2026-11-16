@@ -61,6 +61,8 @@ class Handle(
     val reach: ClosedFloatingPointRange<Double>? = null,
     /** What it shows for a length it is dragged to, where that is no length: a turn's angle, a pattern's count. */
     val says: ((Double) -> String)? = null,
+    /** Whether it is a ring of the move tool, dragged round its [direction] to set an angle in degrees. */
+    val ring: Boolean = false,
 ) {
     /** [length] as far as this handle goes: within its [reach]. */
     fun within(length: Double): Double = reach?.let(length::coerceIn) ?: length
@@ -88,7 +90,7 @@ class Handle(
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
-        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says)
+        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring)
 }
 
 /**
@@ -159,6 +161,12 @@ sealed interface Target {
 
     /** Coordinate [axis], 0 to 2, of [element]'s origin. */
     data class ElementOrigin(val element: ElementId, val axis: Int) : Target
+
+    /** A move's angle, turning about the model's axis [axis], 0 to 2, through its pivot. */
+    data class Turn(val axis: Int) : Target
+
+    /** Coordinate [axis], 0 to 2, of a move's pivot, which its handle stands on and its turn goes through. */
+    data class Pivot(val axis: Int) : Target
 
     /** Coordinate [axis], 0 to 2, of [part]'s origin among the document's parts. */
     data class PartOrigin(val part: PartId, val axis: Int) : Target
@@ -434,7 +442,8 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
 /**
  * The handle that presses or pulls [face] alone along its outward normal, standing on its middle as [mesh] shows it:
  * the distance of [moving], the press-pull that moves it, with [parameters]; else a new press-pull of it, on [body]
- * alone where that is named. It goes only as far as [reach], the distances the face can be moved to.
+ * alone where that is named. It goes only as far as [reach], the distances the face can be moved to. The face move
+ * moves [moves]: the face itself, or the original a copy's face copies.
  */
 fun faceMoveHandleOf(
     face: FaceKey,
@@ -443,10 +452,11 @@ fun faceMoveHandleOf(
     parameters: Map<String, Quantity>,
     reach: ClosedFloatingPointRange<Double>,
     body: BodyId? = null,
+    moves: FaceName = face.face.name,
 ): Handle? {
     val middle = mesh?.let { middleOf(face.face, it) } ?: return null
     val written = (moving?.definition as? FaceMoveFeature)?.distance ?: NOTHING
-    val target = moving?.let { Target.Of(it.id, Target.Size(SizeField.DISTANCE)) } ?: Target.FaceMove(face.face.name, body)
+    val target = moving?.let { Target.Of(it.id, Target.Size(SizeField.DISTANCE)) } ?: Target.FaceMove(moves, body)
     val value = lengthOf(written, parameters) ?: return null
     val moves = termOf(target, written, parameters, 1.0)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)
     // A new press-pull's handle is no size of the face's maker, so a click on it opens none of the maker's sizes.
@@ -529,6 +539,8 @@ class HeldHandles {
                 before.free,
                 before.gizmoAxis,
                 before.reach,
+                before.says,
+                before.ring,
             )
         }
     }
@@ -599,6 +611,12 @@ object HandleName {
     /** The move handle's origin point, which moves the origin in all three axes at once. */
     const val ORIGIN_POINT = "Origin"
 
+    /** The move tool's rings, by the model's axis each turns about. */
+    val TURN = listOf("Rotate about x", "Rotate about y", "Rotate about z")
+
+    /** The move tool's one ring about the edge, round face's axis or construction line picked. */
+    const val TURN_ABOUT_LINE = "Rotate about the line picked"
+
     /** The move handle's squares, by the axis each is square to: each moves the origin in the plane of the other two. */
     val MOVE_IN = listOf("Move in YZ", "Move in XZ", "Move in XY")
 }
@@ -609,7 +627,7 @@ private const val NOTHING = "0 mm"
 internal const val FORMULA = "A formula sets it: edit the formula to change it"
 private const val NO_SKETCH = "Its sketch is not there"
 
-/** What [Handle.gizmoAxis] is for an arrow along a plane's own normal, which is none of the model's axes. */
+/** What [Handle.gizmoAxis] is for an arrow along a plane's own normal, or a ring about a line, none of the model's axes. */
 const val ALONG_ITS_NORMAL = 3
 private const val NO_DISTANCE = "It runs without end or up to a plane or a face: its distance does not apply"
 private const val HALF = 0.5

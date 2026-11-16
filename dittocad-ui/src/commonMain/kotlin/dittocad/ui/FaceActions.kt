@@ -8,6 +8,7 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.TurnAxis
+import dittocad.model.evaluation.followedOriginalOf
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
@@ -21,8 +22,10 @@ internal fun Session.faceToMove(): FaceKey? =
  * type, as a drag of its handle would start one.
  */
 internal fun Session.pressOrPull(face: FaceKey) {
-    val element = part.features.firstOrNull { it.id == makerOf(face.face.name) }?.element
-    val (next, id) = part.pressingOrPulling(face.face.name, PRESS_DISTANCE, element)
+    // A copy's face is pressed or pulled on the original where every copy follows it.
+    val moved = part.followedOriginalOf(face.face.name) ?: face.face.name
+    val element = part.features.firstOrNull { it.id == makerOf(moved) }?.element
+    val (next, id) = part.pressingOrPulling(moved, PRESS_DISTANCE, element)
     change(next)
     made(id)
 }

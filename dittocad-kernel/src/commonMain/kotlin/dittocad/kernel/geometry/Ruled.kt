@@ -11,9 +11,16 @@ import kotlin.math.abs
  * Where a chamfer of [distance] cuts [surface] beside the curve [edge]: in the edge's normal plane at each parameter,
  * the point of the surface at that distance from the edge, on the surface's side of it: along the surface's normal
  * crossed with the edge's direction, times [side]. The parameter is the edge's, so two such curves pair point for point
- * across a chamfer.
+ * across a chamfer. Beside an edge that neither closes nor ends, as a line, it runs [within] a stretch of the edge's
+ * parameter.
  */
-class NormalFoot internal constructor(val edge: Curve, val surface: Surface, val distance: Double, private val side: Double) : Curve {
+class NormalFoot internal constructor(
+    val edge: Curve,
+    val surface: Surface,
+    val distance: Double,
+    private val side: Double,
+    private val within: ClosedFloatingPointRange<Double>? = null,
+) : Curve {
     override val period: Double? get() = edge.period
 
     /** Newton's method on the surface, the normal plane and the sphere of the distance about the edge's point. */
@@ -61,13 +68,13 @@ class NormalFoot internal constructor(val edge: Curve, val surface: Surface, val
 
     // A reflection turns the cross product round; the surface's normal it is taken with moves as it was.
     override fun transformed(transform: Transform) =
-        NormalFoot(edge.transformed(transform), surface.transformed(transform), distance, if (transform.reflects) -side else side)
+        NormalFoot(edge.transformed(transform), surface.transformed(transform), distance, if (transform.reflects) -side else side, within)
 
-    /** How far the edge's parameter runs: a whole turn of a closed curve, or all of a traced one. */
-    internal val reach: Double by lazy {
-        edge.period ?: when (edge) {
-            is IntersectionCurve -> edge.trace.lengths.last()
-            is TouchingBranch -> edge.span
+    /** Where the foot runs by the edge's parameter: the stretch it was given, a whole turn of a closed curve, or all of a traced one. */
+    private val stretch: ClosedFloatingPointRange<Double> by lazy {
+        within ?: edge.period?.let { 0.0..it } ?: when (edge) {
+            is IntersectionCurve -> 0.0..edge.trace.lengths.last()
+            is TouchingBranch -> 0.0..edge.span
             else -> fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "chamfers along an open ${edge::class.simpleName} are not built yet",
@@ -76,10 +83,13 @@ class NormalFoot internal constructor(val edge: Curve, val surface: Surface, val
         }
     }
 
+    /** How far the edge's parameter runs over a whole turn of a closed curve, else over the foot's stretch: what its chords are counted against. */
+    internal val reach: Double get() = edge.period ?: (stretch.endInclusive - stretch.start)
+
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters of the edge's reach. */
     override fun extremes(axis: Vec3): List<Double> {
         val rate = { t: Double -> derivative(t) dot axis }
-        val knots = List(EXTREME_SAMPLES + 1) { reach * it / EXTREME_SAMPLES }
+        val knots = List(EXTREME_SAMPLES + 1) { stretch.start + (stretch.endInclusive - stretch.start) * it / EXTREME_SAMPLES }
         return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
     }
 

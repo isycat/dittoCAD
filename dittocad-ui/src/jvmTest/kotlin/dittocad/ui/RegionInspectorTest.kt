@@ -47,7 +47,6 @@ class RegionInspectorTest {
         workspace.runKeys("C")
         pointer().click(pixel(15.0, 10.0), adding = false)
         pointer().click(pixel(19.0, 10.0), adding = false)
-        workspace.runKeys("Escape")
     }
 
     @Test

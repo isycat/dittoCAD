@@ -105,13 +105,14 @@ class ConstructionPicksTest {
         val corners = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
         val (a, b) = corners.take(2)
         sample.view.select(Selection.Vertices(listOf(a, b).map { VertexKey("F1", it, emptySet()) }))
-        assertTrue(Commands.POINT_AT_CENTRE in offered())
-        assertTrue(workspace.runCommand(Commands.POINT_AT_CENTRE))
+        assertTrue(Commands.POINT_AT_MIDPOINT in offered())
+        assertFalse(Commands.POINT_AT_CENTROID in offered(), "two corners have a midpoint, not a centroid")
+        assertTrue(workspace.runCommand(Commands.POINT_AT_MIDPOINT))
         val (id, point) = added()
         assertIs<Datum.Point>(point)
         assertEquals(0.0, (sample.evaluation.datums[id] as DatumGeometry.Point).at.distanceTo((a.position + b.position) / 2.0), 1e-4)
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", a, emptySet()))))
-        assertFalse(Commands.POINT_AT_CENTRE in offered(), "one corner is the point itself")
+        assertFalse(Commands.POINT_AT_MIDPOINT in offered(), "one corner is the point itself")
     }
 
     @Test

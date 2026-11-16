@@ -1,0 +1,201 @@
+package dittocad.kernel
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * Blends as large as the faces beside their edges, and larger. A blend keeps its surface and ends on the face it grows past: its section is the corner's, cut off at the
+ * height [h] of the one face and the depth of the other, so every volume here is a closed form.
+ */
+class BlendPastEdgeTest {
+    private fun edgeAt(body: Body, at: Vec3): List<Edge> = listOf(body.edges.minBy { it.midpoint.distanceTo(at) })
+
+    private fun rimAt(body: Body, z: Double): List<Edge> = body.edges.filter { it.isClosed && abs(it.midpoint.z - z) < 1e-6 }
+
+    private fun filleted(body: Body, edges: List<Edge>, size: Double) =
+        checkedProperties(Blends.fillet(body, edges, size, "f").orThrow()).volume
+
+    private fun chamfered(body: Body, edges: List<Edge>, size: Double) =
+        checkedProperties(Blends.chamfer(body, edges, size, "c").orThrow()).volume
+
+    /**
+     * A fillet's section past its faces, weighed: between the ball's circle of radius [r] and the corner it sits in, no
+     * higher than [h] and from [from] along the other face, measured from under the ball's centre. Each strip at u weighs
+     * [centre] + [outward] × u: 1 for the section's area, its distance from an axis for 2π of what it turns into.
+     */
+    private fun round(r: Double, h: Double, from: Double = 0.0, centre: Double = 1.0, outward: Double = 0.0): Double {
+        val full = if (r > h) sqrt(r * r - (r - h) * (r - h)) else r
+        val below = { u: Double ->
+            val rest = r * r - u * u
+            r * (centre * u + outward * u * u / 2) - centre * (u * sqrt(rest) + r * r * asin(u / r)) / 2 + outward * rest.pow(1.5) / 3
+        }
+        return below(full) - below(from) + h * (centre * (r - full) + outward * (r * r - full * full) / 2)
+    }
+
+    /** A chamfer's section past its faces, weighed as [round] is: its triangle, measured from the far end of its cut. */
+    private fun flat(c: Double, h: Double, from: Double = 0.0, far: Double = 1.0, outward: Double = 0.0): Double {
+        val full = min(c, h)
+        val below = { u: Double -> far * u * u / 2 + outward * u * u * u / 3 }
+        return below(full) - below(min(from, full)) + h * (far * (c - max(full, from)) + outward * (c * c - max(full, from).pow(2)) / 2)
+    }
+
+    /** A plate 5 thick and 10 wide: at 5 the blend takes the whole side, at 6 it cuts into the bottom, at 12 it takes the top too. */
+    @Test
+    fun aBlendOnAnOutsideEdgeRunsOnPastTheFacesBesideIt() {
+        val plate = box(20.0, 10.0, 5.0)
+        val edge = edgeAt(plate, Vec3(10.0, 0.0, 5.0))
+        listOf(4.0, 5.0, 6.0, 12.0).forEach { size ->
+            val past = max(0.0, size - 10.0)
+            assertNear(1000.0 - 20.0 * round(size, 5.0, past), filleted(plate, edge, size), what = "a fillet of $size:")
+            assertNear(1000.0 - 20.0 * flat(size, 5.0, past), chamfered(plate, edge, size), what = "a chamfer of $size:")
+        }
+        assertEquals(5, Blends.fillet(plate, edge, 12.0, "f").orThrow().faces.size, "the side and the top are gone")
+    }
+
+    /** Two fillets that meet in the middle of the face between them leave none of it: a full round. */
+    @Test
+    fun filletsThatMeetAcrossAFaceRoundItWhole() {
+        val plate = box(20.0, 10.0, 5.0)
+        val long = edgeAt(plate, Vec3(10.0, 0.0, 5.0)) + edgeAt(plate, Vec3(10.0, 10.0, 5.0))
+        val round = Blends.fillet(plate, long, 5.0, "f").orThrow()
+        assertNear(20.0 * 25.0 * PI / 2, checkedProperties(round).volume)
+        assertEquals(4, round.faces.size, "the bottom, the two ends and one half cylinder")
+        assertNear(500.0, chamfered(plate, long, 5.0))
+        val uprights = listOf(0.0, 20.0).flatMap { x -> listOf(0.0, 10.0).flatMap { y -> edgeAt(plate, Vec3(x, y, 2.5)) } }
+        val ends = Blends.fillet(plate, uprights, 5.0, "f").orThrow()
+        assertNear(5.0 * (200.0 - (4.0 - PI) * 25.0), checkedProperties(ends).volume)
+        assertEquals(6, ends.faces.size, "each end is one half cylinder")
+    }
+
+    /**
+     * Two fillets of 30 that meet at a corner of a plate 20 thick both take their sides and cut the bottom, and cross in
+     * one crease from the corner: each section along its edge, less what the two share, a square at every depth.
+     */
+    @Test
+    fun filletsMeetingAtACornerRunOnPastTheirSidesTogether() {
+        val plate = box(70.0, 40.0, 20.0)
+        val edges = edgeAt(plate, Vec3(35.0, 0.0, 20.0)) + edgeAt(plate, Vec3(0.0, 20.0, 20.0))
+        val (r, h) = 30.0 to 20.0
+        val under = { u: Double -> (u * sqrt(r * r - u * u) + r * r * asin(u / r)) / 2 }
+        val shared = r * r * h - 2 * r * (under(r) - under(r - h)) + r * h * h - h * h * h / 3
+        assertNear(56000.0 - round(r, h) * 110.0 + shared, filleted(plate, edges, r))
+    }
+
+    /**
+     * A step whose riser is 4 high over a tread 6 deep. In the inside corner a blend past the riser's top ends on the
+     * top face, level with it, and past the tread's front on the front; no horn stands above the step.
+     */
+    @Test
+    fun aBlendInAnInsideCornerEndsOnTheFacesItGrowsPast() {
+        val step = step()
+        val edge = edgeAt(step, Vec3(10.0, 4.0, 6.0))
+        listOf(3.0, 4.0, 5.0, 6.0, 7.0).forEach { size ->
+            val past = max(0.0, size - 6.0)
+            assertNear(STEP + 20.0 * round(size, 4.0, past), filleted(step, edge, size), what = "a fillet of $size:")
+            assertNear(STEP + 20.0 * flat(size, 4.0, past), chamfered(step, edge, size), what = "a chamfer of $size:")
+        }
+    }
+
+    /** On the step's outside corner, 4 from its back, a blend past the riser's foot stops at the tread: it cuts no slit below it. */
+    @Test
+    fun aBlendOnAnOutsideCornerStopsAtTheFaceBeyondAnInsideCorner() {
+        val step = step()
+        val edge = edgeAt(step, Vec3(10.0, 4.0, 10.0))
+        listOf(3.0, 4.0, 5.0).forEach { size ->
+            val past = max(0.0, size - 4.0)
+            assertNear(STEP - 20.0 * round(size, 4.0, past), filleted(step, edge, size), what = "a fillet of $size:")
+            assertNear(STEP - 20.0 * flat(size, 4.0, past), chamfered(step, edge, size), what = "a chamfer of $size:")
+        }
+    }
+
+    /** What a fillet's section turns into round a rim's axis, its wall [wall] from the axis, its flat face [out] of the wall (1) or in (-1). */
+    private fun turnedRound(size: Double, h: Double, wall: Double, out: Double) =
+        2 * PI * round(size, h, centre = wall + out * size, outward = -out)
+
+    /** What a chamfer's section turns into round a rim's axis, as [turnedRound]. */
+    private fun turnedFlat(size: Double, h: Double, wall: Double, out: Double) =
+        2 * PI * flat(size, h, far = wall + out * size, outward = -out)
+
+    /**
+     * A boss of radius 20 standing 4 high on a plate: round its foot a blend fills up to the boss's top and no higher,
+     * round its top it cuts down to the plate and no lower.
+     */
+    @Test
+    fun aBlendRoundARimRunsOnPastTheWallBesideIt() {
+        val boss = Booleans.union(box(60.0, 60.0, 5.0), cylinder(20.0, 4.0, Frame.WORLD.copy(origin = Vec3(30.0, 30.0, 5.0)))).orThrow()
+        val whole = 18000.0 + 1600.0 * PI
+        val (foot, top) = rimAt(boss, 5.0) to rimAt(boss, 9.0)
+        listOf(4.0, 5.0).forEach { size ->
+            assertNear(whole + turnedRound(size, 4.0, 20.0, 1.0), filleted(boss, foot, size), what = "the foot filleted $size:")
+            assertNear(whole + turnedFlat(size, 4.0, 20.0, 1.0), chamfered(boss, foot, size), what = "the foot chamfered $size:")
+            assertNear(whole - turnedRound(size, 4.0, 20.0, -1.0), filleted(boss, top, size), what = "the top filleted $size:")
+            assertNear(whole - turnedFlat(size, 4.0, 20.0, -1.0), chamfered(boss, top, size), what = "the top chamfered $size:")
+        }
+    }
+
+    /**
+     * A hole of radius 20 through a plate 5 thick, and a post of radius 10 and 5 high: a blend round the top as deep as
+     * the wall, or deeper, opens the bottom. The post chamfered 6 is a cone from 9 across its foot to 4 across its top.
+     */
+    @Test
+    fun aBlendRoundARimAsDeepAsItsWallTakesTheWall() {
+        val hole = cylinder(20.0, 10.0, Frame.WORLD.copy(origin = Vec3(30.0, 30.0, -2.0)))
+        val holed = Booleans.subtract(box(60.0, 60.0, 5.0), hole).orThrow()
+        val (plate, rim) = (18000.0 - 2000.0 * PI) to rimAt(holed, 5.0)
+        listOf(5.0, 6.0).forEach { size ->
+            assertNear(plate - turnedRound(size, 5.0, 20.0, 1.0), filleted(holed, rim, size), what = "the hole filleted $size:")
+            assertNear(plate - turnedFlat(size, 5.0, 20.0, 1.0), chamfered(holed, rim, size), what = "the hole chamfered $size:")
+        }
+        val post = cylinder(10.0, 5.0)
+        val top = rimAt(post, 5.0)
+        listOf(4.0, 5.0, 6.0).forEach { size ->
+            assertNear(500.0 * PI - turnedFlat(size, 5.0, 10.0, -1.0), chamfered(post, top, size), what = "the post chamfered $size:")
+        }
+        assertNear(PI * 5.0 * (81.0 + 36.0 + 16.0) / 3, chamfered(post, top, 6.0), what = "a cone:")
+        // From half the post's radius the fillet's torus is wider than its ring is: only the arc itself must keep off the axis.
+        listOf(4.0, 5.0, 6.0, 8.0).forEach { size ->
+            assertNear(500.0 * PI - turnedRound(size, 5.0, 10.0, -1.0), filleted(post, top, size), what = "the post filleted $size:")
+        }
+    }
+
+    /**
+     * A plate 5 thick whose upright edges are rounded 6: the edge round its top, lines and quarter circles, blended up
+     * to the plate's thickness and past it. Along the lines the section is the straight edge's, round the corners it is
+     * turned about each corner's axis, four quarters making one whole turn.
+     */
+    @Test
+    fun aBlendRoundARoundedPlatesTopRunsOnPastItsSides() {
+        val square = box(40.0, 30.0, 5.0)
+        val uprights = square.edges.filter { abs(it.bounds.max.z - it.bounds.min.z) > 4.0 }
+        val plate = Blends.fillet(square, uprights, 6.0, "r").orThrow()
+        val whole = checkedProperties(plate).volume
+        val round = listOf(plate.edges.first { it.curve is Line && abs(it.bounds.min.z - 5.0) < 1e-6 })
+        val straight = 2 * (40.0 - 12.0) + 2 * (30.0 - 12.0)
+        listOf(4.0, 5.0, 5.5).forEach { size ->
+            val filleted = checkedProperties(Blends.fillet(plate, round, size, "f", chain = true).orThrow()).volume
+            assertNear(whole - straight * round(size, 5.0) - turnedRound(size, 5.0, 6.0, -1.0), filleted, what = "a fillet of $size:")
+            val chamfered = checkedProperties(Blends.chamfer(plate, round, size, "c", chain = true).orThrow()).volume
+            assertNear(whole - straight * flat(size, 5.0) - turnedFlat(size, 5.0, 6.0, -1.0), chamfered, what = "a chamfer of $size:")
+        }
+    }
+
+    private fun step() = Booleans.subtract(box(20.0, 10.0, 10.0), box(20.0, 6.0, 4.0, at = Vec3(0.0, 4.0, 6.0))).orThrow()
+
+    private companion object {
+        const val STEP = 1520.0
+    }
+}

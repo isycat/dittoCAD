@@ -14,7 +14,7 @@ import dittocad.model.document.SketchFeature
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Report 352, as a user works: a sketch on a face uses the face's outline, extrudes it, follows the face, and unlinks. */
@@ -42,15 +42,11 @@ class UsedOutlineTest {
     fun theFacesOutlineIsUsedOnceExtrudesFollowsTheFaceAndUnlinks() {
         part.newSketch(faceLink = FaceLink(BodyId(plate.value), "${plate.value}.top"))
         val sketch = sketch()
-        assertTrue(workspace.runCommand(SketchCommands.USE_OUTLINE), "a sketch on a face can use its outline")
+        assertTrue(workspace.answerQuestion("U"), "a sketch started on a face asks to use its outline, and U says so")
         assertEquals(4, definition().curves.size)
         assertEquals(4, definition().constraints.count { it is SketchConstraint.UsesEdge })
-        assertFalse(
-            workspace.commands.first {
-                it.id == SketchCommands.USE_OUTLINE
-            }.available(workspace),
-            "every edge is used: nothing more to use",
-        )
+        assertNull(part.outlineToUse(sketch), "every edge is used: nothing more to use")
+        assertNull(part.question(), "and the question is answered")
         assertEquals(0, part.evaluation.sketches.getValue(sketch).freedom.count, "the face holds the outline fully")
         part.sweepSketch(sketch, Sweep.EXTRUDE)
         val raised = part.part.features.last().id

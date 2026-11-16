@@ -6,6 +6,8 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.model.document.Across
+import dittocad.model.document.Axis
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.floor
@@ -57,6 +59,31 @@ internal object Repeats {
         }
     }
 
+    /**
+     * The moves of every copy of a pattern: [row], the moves of a row's copies from the source, then where it goes
+     * [across], its rows in all, each its spacing further along its axis than the last, the source's own place and its
+     * row's copies each moved so; its numbers read by [measures]. More rows than [MAX_COPIES] leave room for, or rows
+     * not counted in whole numbers, are refused.
+     */
+    fun grid(row: List<Transform>, across: Across?, count: Int, measures: Measures): List<Transform> {
+        across ?: return row
+        val most = MAX_COPIES / count
+        val rows = measures.number(across.count, "count across")
+        if (rows != floor(rows) || rows < 1.0 || rows > most) {
+            measures.refuse(
+                Problem(
+                    "the count across '${across.count}' is not a whole number from 1 to $most",
+                    remedy = "count the rows, so that $count in a row by the rows make no more than $MAX_COPIES",
+                ),
+            )
+        }
+        val step = AXES.getValue(across.axis) * measures.length(across.spacing, "spacing across")
+        return row + (1 until rows.toInt()).flatMap { index ->
+            val shift = Transform.translation(step * index.toDouble())
+            listOf(shift) + row.map { shift after it }
+        }
+    }
+
     /** The angle from [from] to [to], counterclockwise. */
     private fun turnFrom(from: Vec2, to: Vec2): Double = atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y)
 
@@ -66,4 +93,19 @@ internal object Repeats {
      */
     fun added(bodies: List<Body>, add: (Body, Body) -> Body): Body =
         bodies.singleOrNull() ?: added(bodies.chunked(2).map { pair -> pair.reduce(add) }, add)
+}
+
+/** The axes a pattern's directions name. */
+private val AXES = mapOf(Axis.X to Vec3.X, Axis.Y to Vec3.Y, Axis.Z to Vec3.Z)
+
+/** How a computation reads the numbers it is given, each written as an expression, [what] naming it when it fails. */
+internal interface Measures {
+    fun length(expression: String, what: String): Double
+
+    fun angle(expression: String, what: String): Double
+
+    fun number(expression: String, what: String): Double
+
+    /** Stops the computation, the feature failing with [problem]. */
+    fun refuse(problem: Problem): Nothing
 }

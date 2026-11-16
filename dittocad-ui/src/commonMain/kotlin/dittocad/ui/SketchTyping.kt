@@ -116,6 +116,7 @@ private class Typed(
             drawn.constrained(SketchConstraint.Distance(line.start, line.end, first.first))
         }
         mode.placed = listOfNotNull(made?.let { Placed.OnPoint(it, end.at) })
+        mode.drawn()
     }
 
     private fun circle() {
@@ -124,6 +125,7 @@ private class Typed(
             drawn.constrained(SketchConstraint.Radius(drawn.curves.last().id, first.first))
         }
         mode.placed = emptyList()
+        mode.drawn()
     }
 
     // A width alone takes its height from the pointer; a width and a height, both.
@@ -141,6 +143,7 @@ private class Typed(
             height?.let { wide.constrained(SketchConstraint.VerticalDistance(b, c, it.first)) } ?: wide
         }
         mode.placed = emptyList()
+        mode.drawn()
     }
 }
 

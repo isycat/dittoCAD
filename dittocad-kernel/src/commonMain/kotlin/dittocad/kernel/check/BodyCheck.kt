@@ -40,6 +40,15 @@ data class Finding(val said: Message, val at: Vec3? = null, val faces: List<Face
     val message: String get() = said.toString()
 }
 
+/**
+ * How many whole solids the check has gone over since the kernel was loaded: what a test counts that work by, whatever
+ * else the machine does. Read between two points of one thread's work.
+ */
+object CheckWork {
+    var solids: Long = 0L
+        internal set
+}
+
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
 object BodyCheck {
     private const val VERTEX_OFF_ITS_CURVE = "vertex is off its curve"
@@ -56,7 +65,8 @@ object BodyCheck {
      * What is wrong with [body] at the resolution [worked] gives for it once each face's edges are gauged, as one that
      * takes the solid's own [Body.fit] for a file's accuracy: the faces are handed to [tasks] once for both.
      */
-    fun findings(body: Body, tasks: Tasks, worked: (Body) -> Tolerance): List<Finding> = findings(body, tasks, crossings = true, worked)
+    fun findings(body: Body, tasks: Tasks, worked: (Body) -> Tolerance): List<Finding> =
+        findings(body, tasks, crossings = true, worked = worked)
 
     /**
      * What is wrong with [result], an operation's, that its [operands] did not already have: a file's edge whose vertex
@@ -73,7 +83,7 @@ object BodyCheck {
         loosened: Map<Vertex, Double> = emptyMap(),
     ): List<Finding> {
         val check = { body: Body -> findings(body, Tasks.ONE_BY_ONE, crossings = !onItsWay) { tolerance } }
-        val found = check(result)
+        val found = findings(result, Tasks.ONE_BY_ONE, crossings = !onItsWay, before = operands) { tolerance }
         if (found.isEmpty()) return found
         val before = operands.flatMap(check).filter { it.at != null }.groupBy { it.said.texts.first() }
         val near = tolerance.linear * INHERITED_REACH
@@ -152,10 +162,22 @@ object BodyCheck {
     internal fun findingsOnItsWay(body: Body, tolerance: Tolerance): List<Finding> =
         findings(body, Tasks.ONE_BY_ONE, crossings = false) { tolerance }
 
-    private fun findings(body: Body, tasks: Tasks, crossings: Boolean, worked: (Body) -> Tolerance): List<Finding> {
+    /** [before], the solids [body] was made from, tell which pairs of edges of a face made anew are known not to cross. */
+    private fun findings(
+        body: Body,
+        tasks: Tasks,
+        crossings: Boolean,
+        before: List<Body> = emptyList(),
+        worked: (Body) -> Tolerance,
+    ): List<Finding> {
         if (body.isEmpty) return emptyList()
-        val alone = tasks.all(body.faces.map { face -> { face.alone } })
         val tolerance = worked(body)
+        return body.checked(tolerance, crossings) { checked(body, tasks, crossings, before, tolerance) }
+    }
+
+    private fun checked(body: Body, tasks: Tasks, crossings: Boolean, before: List<Body>, tolerance: Tolerance): List<Finding> {
+        CheckWork.solids += 1
+        val alone = tasks.all(body.faces.map { face -> { face.alone } })
         return closedLoops(body) +
             edgeUses(body, tolerance) +
             alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
@@ -165,7 +187,7 @@ object BodyCheck {
                 if (crossings) {
                     body.faces.mapNotNull {
                         it.loopsApart(tolerance) { loopsApart(it, tolerance) }
-                    } + crossedEdges(body, tolerance, tasks)
+                    } + crossedEdges(body, tolerance, tasks, before)
                 } else {
                     emptyList()
                 }
@@ -219,10 +241,10 @@ object BodyCheck {
         }
     }
 
-    private fun offEdges(face: Face, strays: Map<Edge, Double>, tolerance: Tolerance): List<Finding> = strays.mapNotNull { (edge, gap) ->
-        Finding(Message.say("an edge lies {} off ${face.name}", Message.Size.Length(gap)), edge.midpoint, listOf(face.name))
-            .takeIf { gap > tolerance.linear }
-    }
+    private fun offEdges(face: Face, strays: Map<Edge, Double>, tolerance: Tolerance): List<Finding> =
+        strays.filterValues { it > tolerance.linear }.map { (edge, gap) ->
+            Finding(Message.say("an edge lies {} off ${face.name}", Message.Size.Length(gap)), edge.midpoint, listOf(face.name))
+        }
 
     /**
      * No two straight edges of a flat face cross: drawn in its plane, with exact orientation tests, none that are not
@@ -254,8 +276,8 @@ object BodyCheck {
      * with the face they cross on and the faces beside it along the two. The faces are asked through [tasks], side by
      * side where the platform can: a solid of many curved edges, as a file's, is most of its reading in this.
      */
-    private fun crossedEdges(body: Body, tolerance: Tolerance, tasks: Tasks): List<Finding> = listOfNotNull(
-        EdgeCrossings(tolerance).of(body, tasks = tasks.takeIf { it !== Tasks.ONE_BY_ONE })?.let { met ->
+    private fun crossedEdges(body: Body, tolerance: Tolerance, tasks: Tasks, before: List<Body>): List<Finding> = listOfNotNull(
+        EdgeCrossings(tolerance).of(body, tasks = tasks.takeIf { it !== Tasks.ONE_BY_ONE }, before = before)?.let { met ->
             val beside = met.walls.joinToString(" and ") { it.name.value }
             Finding(
                 "two edges of ${met.on.name} cross: the faces beside it there, $beside, pass through each other",
@@ -317,7 +339,7 @@ object BodyCheck {
      * every other check: so the same chamfer came out, pulled on until its rim had passed the pocket altogether, the
      * pocket's loop hanging clear below it.
      */
-    private fun hole(face: Face, loop: Loop): Boolean = outcomeOf {
+    internal fun hole(face: Face, loop: Loop): Boolean = outcomeOf {
         val drawn = loop.parameterPolyline(face.surface, face.forward)
         val tubeTurns = face.surface.periodV?.let { period ->
             drawn.map { it.y }.runningReduce { before, v -> wrapped(v, before - period / 2.0, period) }.let {
@@ -344,11 +366,14 @@ object BodyCheck {
     }
 
     /** A flat or rolled face's area may come out a little less than nothing where the face is a sliver; one read in parameters may not. */
-    private fun noArea(face: Face, area: Double?, tolerance: Tolerance): Finding? = Finding(
-        "the boundary of ${face.name} bounds no area: it runs the wrong way round the face, or the long way round its surface",
-        face.bounds.center,
-        listOf(face.name),
-    ).takeIf { area != null && area < if (face.surface.isSearched) 0.0 else -tolerance.linear * face.bounds.size.length }
+    private fun noArea(face: Face, area: Double?, tolerance: Tolerance): Finding? {
+        if (area == null || area >= if (face.surface.isSearched) 0.0 else -tolerance.linear * face.bounds.size.length) return null
+        return Finding(
+            "the boundary of ${face.name} bounds no area: it runs the wrong way round the face, or the long way round its surface",
+            face.bounds.center,
+            listOf(face.name),
+        )
+    }
 
     private class Piece(val ring: Int, val index: Int, val size: Int, val from: Vec2, val to: Vec2) {
         private fun neighbours(other: Piece): Boolean =

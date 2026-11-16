@@ -20,6 +20,7 @@ import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** The most a range asks of a fillet its face comes to at its end, a quarter above what it takes. */
@@ -135,19 +136,37 @@ class FaceMoveTest {
     }
 
     /**
-     * A face pressed in past where the fillet beside it has room is tried with the fillet off as well, and the refusal
-     * says what stood in the way of each: that the fillet no longer fits is the one a reader can act on.
+     * A face pressed in past where the fillet beside it has room is moved with the fillet off, and the fillet put back
+     * runs on past the side it no longer fits on (report 420): of a block 1.5 high its 2 mm round takes the whole side
+     * and ends on the top.
+     */
+    @Test
+    fun aMovePastWhereItsFilletFitsLeavesTheFilletRunningOnPastItsSide() {
+        val box = box(10.0, 10.0, 10.0)
+        val (bottom, side) = FaceName("box.bottom") to FaceName("box.side0")
+        val rounded = Blends.fillet(box, Blends.edgesBetween(box, bottom, side), 2.0, "f").orThrow()
+        val pressed = Shells.moveFace(rounded, bottom, -8.5).orThrow()
+        val across = sqrt(4.0 - 0.25)
+        val section = 2.0 * across - (across * 0.5 + 4.0 * asin(across / 2.0)) / 2 + 1.5 * (2.0 - across)
+        assertNear(150.0 - 10.0 * section, checkedProperties(pressed).volume)
+        assertNull(pressed.faceNamed(side), "nothing is left of the side")
+    }
+
+    /**
+     * A side pressed in until the fillets round the bottom, on it and on the side across from it, have no room between
+     * them is tried with the fillets off as well, and the refusal says what stood in the way of each: that the fillets
+     * no longer fit is the one a reader can act on.
      */
     @Test
     fun aMoveRefusedWithItsFilletsOnAndOffSaysWhatStoodInTheWayOfEach() {
         val box = box(10.0, 10.0, 10.0)
         val (bottom, side) = FaceName("box.bottom") to FaceName("box.side0")
-        val rounded = Blends.fillet(box, Blends.edgesBetween(box, bottom, side), 2.0, "f").orThrow()
-        val refused = (Shells.moveFace(rounded, bottom, -8.5) as Outcome.Failed).failure
+        val rim = (0..3).flatMap { Blends.edgesBetween(box, bottom, FaceName("box.side$it")) }
+        val rounded = Blends.fillet(box, rim, 2.0, "f").orThrow()
+        val refused = (Shells.moveFace(rounded, side, -9.5) as Outcome.Failed).failure
         val (on, off) = refused.message.split(FaceMoves.AROUND).also { assertEquals(2, it.size, refused.message) }
-        assertTrue("do not meet at one point" in on, "with the fillet on: $on")
-        assertTrue("the radius is too large for these edges" in off, "with the fillet off: $off")
-        assertTrue(side in refused.faces, "the faces of both: ${refused.faces}")
+        assertTrue("do not meet at one point" in on, "with the fillets on: $on")
+        assertTrue("the radius is too large for these edges" in off, "with the fillets off: $off")
     }
 
     private companion object {

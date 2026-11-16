@@ -1,7 +1,6 @@
 package dittocad.ui
 
 import dittocad.kernel.construct.ProfileLoop
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Extent
@@ -10,6 +9,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.swept
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 
@@ -24,8 +24,7 @@ internal fun Session.sweptSketchSizes(feature: Feature, camera: Camera): List<Pa
     val sketch = sketchOf(this, profile.sketch) ?: return emptyList()
     val solved = evaluation.sketches[profile.sketch] ?: return emptyList()
     val values = evaluation.parameters.inScope
-    val picked = profile.regions
-    val swept = (solved.regions as? Outcome.Done)?.value.orEmpty().filter { picked == null || it.name in picked }
+    val swept = regionsOf(solved).swept(profile.regions)
     // Only the sizes of what the volume's edges draw: the sketch itself is not drawn once it is closed.
     val own = drawnOn(sketchSizesShown(sketch, solved, values), swept.flatMap { it.profile.loops }).map { size ->
         size.shown to { expression: String -> editSketch(profile.sketch) { size.set(it, expression) } }

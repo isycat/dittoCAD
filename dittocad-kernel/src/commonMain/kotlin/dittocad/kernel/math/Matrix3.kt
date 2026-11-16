@@ -1,5 +1,10 @@
 package dittocad.kernel.math
 
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sqrt
+
 /** A 3 × 3 matrix by its rows, for second derivatives of fields in model space. */
 data class Matrix3(val row0: Vec3, val row1: Vec3, val row2: Vec3) {
     operator fun times(v: Vec3) = Vec3(row0 dot v, row1 dot v, row2 dot v)
@@ -11,9 +16,27 @@ data class Matrix3(val row0: Vec3, val row1: Vec3, val row2: Vec3) {
     /** The quadratic form `vᵀ M v`. */
     fun form(v: Vec3): Double = v dot times(v)
 
+    /**
+     * The least and the greatest eigenvalue of a matrix that is its own transpose, by the closed form for three by
+     * three: the roots of its characteristic cubic lie at three angles a third of a turn apart.
+     */
+    fun symmetricEigenRange(): ClosedFloatingPointRange<Double> {
+        val off = row0.y * row0.y + row0.z * row0.z + row1.z * row1.z
+        val diagonal = listOf(row0.x, row1.y, row2.z)
+        if (off == 0.0) return diagonal.min()..diagonal.max()
+        val mean = diagonal.sum() / diagonal.size
+        val spread = sqrt((diagonal.sumOf { (it - mean) * (it - mean) } + 2.0 * off) / SIX)
+        val (a, b, c) = Triple(row0.x - mean, row1.y - mean, row2.z - mean)
+        val determinant = a * (b * c - row1.z * row1.z) - row0.y * (row0.y * c - row1.z * row0.z) + row0.z * (row0.y * row1.z - b * row0.z)
+        val angle = acos((determinant / (2.0 * spread * spread * spread)).coerceIn(-1.0, 1.0)) / diagonal.size
+        return mean + 2.0 * spread * cos(angle + 2.0 * PI / diagonal.size)..mean + 2.0 * spread * cos(angle)
+    }
+
     companion object {
         val ZERO = Matrix3(Vec3.ZERO, Vec3.ZERO, Vec3.ZERO)
         val IDENTITY = Matrix3(Vec3.X, Vec3.Y, Vec3.Z)
+
+        private const val SIX = 6.0
 
         /** The outer product `a bᵀ`. */
         fun outer(a: Vec3, b: Vec3) = Matrix3(b * a.x, b * a.y, b * a.z)

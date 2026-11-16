@@ -1,0 +1,133 @@
+package dittocad.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
+
+/**
+ * One answer to a heads-up question (docs/ux-standards.md §4): [marked] is its label with the letter that answers it
+ * marked by an `&` before it ("Ne&ver"), so a translation marks its own; Escape gives it where [escape] says, and
+ * Enter where it is the [default], drawn filled.
+ */
+class Answer(val marked: String, val escape: Boolean = false, val default: Boolean = false, val give: () -> Unit) {
+    /** The label as it reads, without its mark. */
+    val label: String = marked.replace(MARK, "")
+
+    /** The letter that answers it, upper case; null where its label marks none, as Cancel, which Escape gives. */
+    val letter: Char? = marked.indexOf(MARK).takeIf { it >= 0 && it + 1 < marked.length }?.let { marked[it + 1].uppercaseChar() }
+
+    /** The label with its letter underlined. */
+    val underlined: AnnotatedString = underlinedMark(marked)
+}
+
+/** [marked] as it reads, the letter after its `&` underlined, as every answer's and menu row's key is shown. */
+fun underlinedMark(marked: String): AnnotatedString = buildAnnotatedString {
+    val at = marked.indexOf(MARK)
+    if (at < 0 || at + 1 >= marked.length) {
+        append(marked.replace(MARK, ""))
+    } else {
+        append(marked.substring(0, at))
+        withStyle(SpanStyle(textDecoration = TextDecoration.Underline)) { append(marked[at + 1]) }
+        append(marked.substring(at + 2))
+    }
+}
+
+/** A question asked at the heads-up place, [tag] marking it, with [answers] in a row beneath, each by its own letter. */
+class Question(val text: String, val tag: String, val answers: List<Answer>) {
+    init {
+        val letters = answers.mapNotNull { it.letter }
+        require(letters.size == letters.toSet().size) { "two answers to \"$text\" share a letter: $letters" }
+        require(answers.count { it.escape } <= 1 && answers.count { it.default } <= 1) { "one answer at most for Escape and Enter" }
+    }
+
+    /** The answer [keys], as the keymap writes them, give: its letter alone, Escape or Enter; null for any other keys. */
+    fun answerFor(keys: String): Answer? = when (keys) {
+        ESCAPE -> answers.firstOrNull { it.escape }
+        ENTER -> answers.firstOrNull { it.default }
+        else -> keys.singleOrNull()?.let { key -> answers.firstOrNull { it.letter == key } }
+    }
+}
+
+/**
+ * The question [Session]'s heads-up place asks now, if it asks one: a snap's "Create link?", a joint offered where a
+ * part was let go, or whether a sketch on a face uses its outline, [told] hearing what an answer has to say. Null while an interaction under way holds the place ([HeadsUp]), so keys answer only what shows.
+ */
+fun Session.question(told: (Notice) -> Unit = {}): Question? {
+    val view = view
+    val busy = view.sketch.typed != null || view.sketch.placing || view.sketch.arming != null || view.pickingCurves != null ||
+        view.pickingFace != null || view.dragging != null || view.reaching != null
+    val joint = view.jointOffer
+    return when {
+        busy -> null
+        linkOffer != null -> Question(
+            CREATE_LINK,
+            LINK_QUESTION,
+            LinkAnswer.entries.map { answer ->
+                Answer(answer.marked, escape = answer == LinkAnswer.NO, default = answer == LinkAnswer.YES) { answerLink(answer) }
+            },
+        )
+        joint != null -> Question(
+            "Make a ${joint.holds.word} joint?",
+            JOINT_QUESTION,
+            listOf(
+                Answer(MAKE_JOINT_MARKED, default = true) { acceptJointOffer() },
+                Answer(NOT_NOW_MARKED, escape = true) { view.jointOffer = null },
+            ),
+        )
+        else -> outlineQuestion(told)
+    }
+}
+
+/** Answers the question the front part's heads-up place asks with [keys], where they answer it; returns whether they did. */
+fun Workspace.answerQuestion(keys: String): Boolean = front?.let { part ->
+    part.question { notices.notify(Tab.Part(part), it) }
+}?.answerFor(keys)?.let { answer ->
+    answer.give()
+    true
+} ?: false
+
+/** [question] in the accent colour, large, with its answers beneath, each its letter underlined and the default filled. */
+@Composable
+fun HeadsUpQuestion(question: Question, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    FloatingSurface(modifier.testTag(question.tag)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(question.text, style = MaterialTheme.typography.headlineMedium, color = colors.primary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                question.answers.forEach { answer ->
+                    val tagged = Modifier.testTag(answer.label).pointerTarget()
+                    if (answer.default) {
+                        Button(onClick = answer.give, modifier = tagged) { Text(answer.underlined) }
+                    } else {
+                        TextButton(onClick = answer.give, modifier = tagged) { Text(answer.underlined) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Marks the question a part let go near a matching face asks, and the question a snap asks. */
+const val JOINT_QUESTION = "joint-question"
+const val LINK_QUESTION = "link-question"
+
+const val MAKE_JOINT = "Make joint"
+const val NOT_NOW = "Not now"
+private const val MAKE_JOINT_MARKED = "&Make joint"
+private const val NOT_NOW_MARKED = "&Not now"
+private const val CREATE_LINK = "Create link?"
+private const val MARK = "&"
+private const val ESCAPE = "Escape"
+private const val ENTER = "Enter"

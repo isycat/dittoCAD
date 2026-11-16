@@ -321,7 +321,7 @@ class WindowContentTest {
             onNodeWithTag("$THROUGH:$it").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
         }
         assertEquals(names.distinct(), names, "no two rows read the same")
-        assertTrue("Edge between the top and front faces of plate" in names, "$names")
+        assertTrue("Edge between top and front faces of plate" in names, "$names")
         val edge = listed.indexOfFirst { it is Pick.OnEdge }
         onNodeWithTag("$THROUGH:$edge").performClick()
         waitForIdle()

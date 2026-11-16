@@ -109,7 +109,6 @@ class SketchSizesTest {
         workspace.runKeys("R")
         pointer().click(pixel(0.0, 0.0), adding = false)
         pointer().click(pixel(30.0, 20.0), adding = false)
-        workspace.runKeys("Escape")
         val (width, height) = shown()
         assertEquals(listOf("30", "20"), listOf(width, height).map { it.annotation.text })
         setContent { App(workspace) }
@@ -131,9 +130,9 @@ class SketchSizesTest {
         workspace.runKeys("C")
         pointer().click(pixel(0.0, 0.0), adding = false)
         pointer().click(pixel(10.0, 0.0), adding = false)
+        workspace.runKeys("C")
         pointer().click(pixel(40.0, 0.0), adding = false)
         pointer().click(pixel(45.0, 0.0), adding = false)
-        workspace.runKeys("Escape")
         assertEquals(listOf("R 10", "R 5"), shown().map { it.annotation.text })
         assertEquals(2, shown().map { it.key }.distinct().size)
     }

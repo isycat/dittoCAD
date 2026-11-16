@@ -35,7 +35,6 @@ private const val REACH = 1.0
  * follows is kept as it is written, and the check says how far off it lies.
  */
 fun Body.withEdgesOnTheirFaces(tolerance: Tolerance): Body {
-    val facesOf = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
     val laid = facesOf.mapNotNull { (edge, on) ->
         val surfaces = on.map(Face::surface)
         val loose = edge.curve is BSplineCurve && surfaces.size == 2 && surfaces.none { it is BSplineSurface }

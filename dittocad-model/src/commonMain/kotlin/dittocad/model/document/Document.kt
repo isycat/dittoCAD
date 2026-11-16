@@ -71,7 +71,8 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * only, those it and its elements make; the features around it act on those bodies as on any other. The part itself
  * is the element with no id, so [parent] null means the part. [priority] orders it among the features and elements
  * beside it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands at its
- * [origin], three lengths from the origin of what holds it: moving the origin moves all of it as it is.
+ * [origin], three lengths from the origin of what holds it: moving the origin moves all of it as it is. Where [joined],
+ * its Add all, the volumes it makes are one solid wherever they meet, as an add makes them; otherwise each stays a volume of its own, as an imported file's solids and an assembly's do.
  */
 @Serializable
 data class Element(
@@ -80,6 +81,7 @@ data class Element(
     val parent: ElementId? = null,
     val priority: Int = 0,
     val origin: List<String> = AT_ORIGIN,
+    val joined: Boolean = true,
 )
 
 /** Three lengths of nothing: an origin where what holds it has its own. */
@@ -604,9 +606,9 @@ enum class BlendShape(val word: String) {
  * wherever order matters and dependencies leave a choice; the default 0 suits almost every feature. [sizesAt] says
  * where each of its sizes on the model was dragged to, by the size's name; one not there is shown where it reads best.
  * None of it changes what the feature makes. Where [apart], each volume the feature leaves in pieces that do not touch,
- * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece. [colour] is
- * the colour of the volumes it makes, as `#rrggbb`, and [faceColours] those of faces by their names, chosen by the user
- * over what a file or the view gives them; none of them is kept where none was chosen.
+ * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece. [material]
+ * is what the volumes it makes look like, and [faceMaterials] what faces do, by their names, chosen by the user over
+ * what a file or the view gives them; none of them is kept where none was chosen.
  */
 @Serializable
 data class Feature(
@@ -618,8 +620,8 @@ data class Feature(
     val element: ElementId? = null,
     val sizesAt: Map<String, SizeAt> = emptyMap(),
     val apart: Boolean = false,
-    val colour: String? = null,
-    val faceColours: Map<String, String> = emptyMap(),
+    val material: Material? = null,
+    val faceMaterials: Map<String, Material> = emptyMap(),
 )
 
 /**
@@ -673,12 +675,13 @@ data class Part(
     }
 
     /**
-     * Adds an empty element with a new id to [parent], or to the part when that is null, at the last place there;
-     * returns the part and the id.
+     * Adds an empty element with a new id to [parent], or to the part when that is null, at the last place there, its
+     * volumes [joined] or kept apart; returns the part and the id.
      */
-    fun addingElement(name: String, parent: ElementId? = null): Pair<Part, ElementId> {
+    fun addingElement(name: String, parent: ElementId? = null, joined: Boolean = true): Pair<Part, ElementId> {
         val id = ElementId("E$nextElement")
-        return copy(elements = elements + Element(id, name, parent, lastPriority(parent)), nextElement = nextElement + 1) to id
+        val element = Element(id, name, parent, lastPriority(parent), joined = joined)
+        return copy(elements = elements + element, nextElement = nextElement + 1) to id
     }
 
     /** [element] and every element inside it, however deep. */
@@ -822,8 +825,12 @@ data class Document(
         // joint ends at a part's or an element's origin, version 63 stops held at a size between them, version 64 where
         // a drawing's dimension was dragged to, version 65 what a drawing's title block says, and version 67 the sketches a
         // code feature extrudes the regions of, bound to its sketch inputs; version 68 faces deleted from a solid, the gap healed,
-        // and version 69 a blend that follows the edges its edges run on into smoothly.
-        const val VERSION = 69
+        // and version 69 a blend that follows the edges its edges run on into smoothly; version 70 materials: what a feature's
+        // volumes and faces look like, a base colour, how metallic and rough, a glow and an opacity, where 45 kept a colour;
+        // version 71 an element's Add all, on unless turned off, every element saved before kept apart as it was; version 72
+        // rectangular patterns, a pattern's row repeated in a second direction; and version 73 linked instances.
+        // Version 74 volumes moved whole: rotated about a line and carried by three lengths.
+        const val VERSION = 74
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

@@ -103,4 +103,49 @@ class ImportedSolidTest {
         val healed = opened.evaluation.bodies.values.single()
         assertEquals(10.0 * 4.0 * 2.0, MassProperties.of(healed).volume, 1e-9, "the block whole")
     }
+
+    /**
+     * Delete on a face whose gap cannot be healed changes nothing: no edit stands in the elements, why is said, the face is still picked, and there is nothing to undo.
+     */
+    @Test
+    fun aDeleteThatCannotBeHealedIsNotKeptAndSaysWhy() {
+        val (id, body) = session.evaluation.bodies.entries.single()
+        val top = body.faces.first { it.surface is Plane && it.normalAt(it.edges.first().startVertex.position).z > 0.99 }
+        val picked = Selection.Faces(listOf(FaceKey(id.value, top)))
+        session.view.select(picked)
+        assertTrue(Workspace(session).runCommand(Commands.DELETE))
+        assertEquals(listOf(feature), session.part.features, "the solid alone, no edit beside it")
+        assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
+        val refused = session.failures().single()
+        assertEquals("That was not done", refused.what)
+        assertTrue(assertNotNull(refused.why).contains("cannot be deleted"), refused.why)
+        assertEquals(picked, session.view.selection, "what was picked is picked again")
+        assertTrue(!session.canUndo, "nothing was done to undo")
+    }
+
+    /**
+     * Delete on one wall of a pocket, which cannot go alone, takes the pocket it is part of: one edit of the solid deleting its five faces, said in the
+     * heads-up, and undone in one step.
+     */
+    @Test
+    fun aFaceThatCannotGoAloneGoesWithThePocketItIsPartOf() {
+        val plate = Solids.box(Vec3(60.0, 40.0, 10.0), "plate", Frame.WORLD).orThrow()
+        val pocket = Solids.box(Vec3(20.0, 10.0, 10.0), "pocket", Frame.WORLD.copy(origin = Vec3(20.0, 15.0, 5.0))).orThrow()
+        val file = StepExport.write("plate", listOf(StepSolid("plate", Booleans.subtract(plate, pocket).orThrow())), "2026-11-16T00:00:00")
+        val session = Session(StepDocuments.read(file, "plate.step").document, "plate")
+        val (id, body) = session.evaluation.bodies.entries.single()
+        assertEquals(23000.0, MassProperties.of(body).volume, 1e-6)
+        // A wall of the pocket reaches the top of the plate and not its bottom, and is no side of the plate.
+        val wall = body.faces.first { it.surface is Plane && it.bounds.min.z > 1.0 && it.bounds.max.z > 9.0 && it.bounds.max.y < 39.0 }
+        session.view.select(Selection.Faces(listOf(FaceKey(id.value, wall))))
+        assertTrue(Workspace(session).runCommand(Commands.DELETE))
+        val deleted = session.part.features.mapNotNull { it.definition as? FaceDeleteFeature }.single()
+        assertEquals(5, deleted.faces.size, "the pocket's four walls and its floor")
+        assertEquals(emptyList(), session.failures().map { it.why })
+        assertEquals(24000.0, MassProperties.of(session.evaluation.bodies.values.single()).volume, 1e-6)
+        assertEquals("Delete 5 faces together", session.view.announced?.name)
+        session.undo()
+        assertEquals(1, session.part.features.size, "one step undoes it")
+        assertTrue(!session.canUndo, "and nothing else was done")
+    }
 }

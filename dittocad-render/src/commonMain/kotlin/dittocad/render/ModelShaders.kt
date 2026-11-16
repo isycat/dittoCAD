@@ -30,6 +30,7 @@ import de.fabmax.kool.modules.ksl.lang.float1Var
 import de.fabmax.kool.modules.ksl.lang.float2Value
 import de.fabmax.kool.modules.ksl.lang.float2Var
 import de.fabmax.kool.modules.ksl.lang.float3Value
+import de.fabmax.kool.modules.ksl.lang.float3Var
 import de.fabmax.kool.modules.ksl.lang.float4Value
 import de.fabmax.kool.modules.ksl.lang.float4Var
 import de.fabmax.kool.modules.ksl.lang.floor
@@ -53,13 +54,16 @@ import de.fabmax.kool.modules.ksl.lang.max
 import de.fabmax.kool.modules.ksl.lang.min
 import de.fabmax.kool.modules.ksl.lang.minus
 import de.fabmax.kool.modules.ksl.lang.mix
+import de.fabmax.kool.modules.ksl.lang.normalize
 import de.fabmax.kool.modules.ksl.lang.plus
 import de.fabmax.kool.modules.ksl.lang.pow
 import de.fabmax.kool.modules.ksl.lang.r
 import de.fabmax.kool.modules.ksl.lang.rem
 import de.fabmax.kool.modules.ksl.lang.rgb
+import de.fabmax.kool.modules.ksl.lang.round
 import de.fabmax.kool.modules.ksl.lang.set
 import de.fabmax.kool.modules.ksl.lang.sign
+import de.fabmax.kool.modules.ksl.lang.smoothStep
 import de.fabmax.kool.modules.ksl.lang.step
 import de.fabmax.kool.modules.ksl.lang.storage
 import de.fabmax.kool.modules.ksl.lang.texture2d
@@ -149,8 +153,14 @@ internal val STRIP_TRIANGLES = intArrayOf(0, 1, 2, 1, 3, 2)
 /** Texels per row of the face-state texture; even, so a face's two texels always share a row. */
 internal const val STATE_ROW = 4096
 
-/** Texels each face has there: its own colour and opacity, then its mark's colour and weight. */
-internal const val TEXELS_PER_FACE = 2
+/**
+ * Texels each face has there: its own colour and opacity, its mark's colour and weight, the colour it glows in and how
+ * metallic it is, then how rough.
+ */
+internal const val TEXELS_PER_FACE = 4
+
+/** The steps a face's roughness is written in: an even count, so the plain finish's half is one of them exactly. */
+internal const val ROUGH_LEVELS = 254
 
 /** The painter's lighting (View.lit): ambient, a key light, a light at the eye, and a highlight raised to the 24th power. */
 private const val AMBIENT = 0.24f
@@ -159,6 +169,24 @@ private const val HEAD_SHARE = 0.34f
 private const val HIGHLIGHT = 0.1f
 private const val SHARPNESS = 24f
 private const val LEVELS = 255f
+
+/**
+ * A highlight's power by the surface's roughness: this over the roughness to the fourth, the painter's 24th at the
+ * plain finish's half, sharper as the surface is smoother, and as much brighter as it is smaller. No surface is taken
+ * as smoother than [ROUGH_LEAST]: a highlight smaller than a pixel only flickers.
+ */
+private const val POWER_AT_ROUGH = 1.5f
+private const val ROUGH_LEAST = 0.08f
+
+/**
+ * What a metal mirrors: a studio the view carries with it, dark below the horizon and light above ([UP] the view's
+ * up), the horizon sharp on a polished metal and spread wide on a rough one.
+ */
+internal const val UP = "uUp"
+private const val STUDIO_BELOW = 0.14f
+private const val STUDIO_ABOVE = 1.08f
+private const val HORIZON_SHARP = 0.04f
+private const val HORIZON_SPREAD = 1.3f
 
 /**
  * The polygon depth offset of faces, in depth-buffer steps and per unit of a triangle's depth slope: faces lie that much
@@ -260,8 +288,10 @@ private fun KslScopeBuilder.placement(
 ): Placement = if (slots != null) slotPlacement(slots, slot()) else alone()
 
 /**
- * Faces lit as the painter lights them, each in its own colour from the face-state texture, blended towards its mark,
- * back faces left out. Opaque faces write depth; [seeThrough] faces are blended over what is behind, by their opacity.
+ * Faces lit as the painter lights them, each in its own colour and finish from the face-state texture, blended towards
+ * its mark, back faces left out. A plain finish is the painter's own; a smoother one draws the highlight in, a metal
+ * mirrors a studio in its colour where a plain face scatters the lights, and a glow is added whatever the light.
+ * Opaque faces write depth; [seeThrough] faces are blended over what is behind, by their opacity.
  */
 internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShader(
     "dittoCAD faces",
@@ -276,10 +306,12 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
     val key = uniformFloat3(KEY_LIGHT)
     val toEye = uniformFloat3(TO_EYE)
     val halfway = uniformFloat3(HALFWAY)
+    val sight = Seen(uniformFloat3(EYE), toEye, uniformFloat1(PARALLEL), uniformFloat3(UP), halfway)
     val states = texture2d(FACE_STATES)
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
     val diffuse = interStageFloat1()
-    val highlight = interStageFloat1()
+    val turned = interStageFloat3()
+    val place = interStageFloat3()
     val id = interStageInt1()
     vertexStage {
         main {
@@ -293,7 +325,8 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
             id.input set placement.first + vertexAttrib(FaceCorner.face).toInt1()
             diffuse.input set AMBIENT.const + KEY_SHARE.const * max(dot(normal, key), 0f.const) +
                 HEAD_SHARE.const * max(dot(normal, toEye), 0f.const)
-            highlight.input set HIGHLIGHT.const * pow(max(dot(normal, halfway), 0f.const), SHARPNESS.const)
+            turned.input set normal
+            place.input set world.xyz
             // A body the batch leaves out covers nothing there: it is drawn alone.
             outPosition set mix(OUTSIDE.const, cameraData().viewProjMat * world, placement.shown)
         }
@@ -301,16 +334,49 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
     fragmentStage {
         main {
             val at by id.output * TEXELS_PER_FACE.const
-            val own = float4Var(states.load(int2Value(at % STATE_ROW.const, at / STATE_ROW.const), 0.const))
-            val mark = float4Var(states.load(int2Value(at % STATE_ROW.const + 1.const, at / STATE_ROW.const), 0.const))
-            val lit by min(
-                floor(own.rgb * (LEVELS.const * diffuse.output) + LEVELS.const * highlight.output),
-                float3Value(LEVELS, LEVELS, LEVELS),
-            )
+            val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
+            val own = float4Var(states.load(int2Value(x, y), 0.const))
+            val mark = float4Var(states.load(int2Value(x + 1.const, y), 0.const))
+            val glow = float4Var(states.load(int2Value(x + 2.const, y), 0.const))
+            val rough = float1Var(states.load(int2Value(x + 3.const, y), 0.const).r)
+            val shine = shine(sight, normalize(turned.output), place.output, round(rough * LEVELS.const) / ROUGH_LEVELS.toFloat().const)
+            // A metal scatters no light: it shows what it mirrors, and its highlight, in its own colour.
+            val metal by glow.a
+            val scattered by own.rgb * (diffuse.output * (1f.const - metal) + shine.studio * metal)
+            val highlit by mix(float3Value(1f, 1f, 1f), own.rgb, metal) * shine.highlight
+            val lit by min(floor((scattered + highlit + glow.rgb) * LEVELS.const), float3Value(LEVELS, LEVELS, LEVELS))
             val marked by floor(lit + (mark.rgb * LEVELS.const - lit) * mark.a) / LEVELS.const
             colorOutput(marked * own.a, own.a)
         }
     }
+}
+
+/** How a face is seen: from where, [parallel] or not, which way is [up] in the view, and the highlight's [halfway] way. */
+private class Seen(
+    val eye: KslExprFloat3,
+    val toEye: KslExprFloat3,
+    val parallel: KslExprFloat1,
+    val up: KslExprFloat3,
+    val halfway: KslExprFloat3,
+)
+
+/** What a surface shows of the lights by its finish: its [highlight], and how light the [studio] is where a metal mirrors it. */
+private class Shine(val highlight: KslExprFloat1, val studio: KslExprFloat1)
+
+/** The shine of a surface at [place] turned towards [normal], as rough as [roughness] says, seen as [seen] has it. */
+private fun KslScopeBuilder.shine(seen: Seen, normal: KslExprFloat3, place: KslExprFloat3, roughness: KslExprFloat1): Shine {
+    val turned = float3Var(normal)
+    val rough = float1Var(max(roughness, ROUGH_LEAST.const))
+    val power = float1Var(POWER_AT_ROUGH.const / (rough * rough * rough * rough))
+    // As bright as the painter's at its power, and brighter as it draws in: the same light in a smaller place.
+    val strength = float1Var(HIGHLIGHT.const * ((power + 2f.const) / (SHARPNESS + 2f).const))
+    val highlight = float1Var(strength * pow(max(dot(turned, seen.halfway), 0f.const), power))
+    // The way the surface mirrors the eye's line of sight, and how far above the studio's horizon that points.
+    val towards = float3Var(normalize(mix(seen.eye - place, seen.toEye, seen.parallel)))
+    val mirrored = float3Var(turned * (2f.const * dot(turned, towards)) - towards)
+    val spread = float1Var(mix(HORIZON_SHARP.const, HORIZON_SPREAD.const, rough))
+    val above = float1Var(smoothStep(0f.const - spread, spread, dot(mirrored, seen.up)))
+    return Shine(highlight, float1Var(mix(STUDIO_BELOW.const, STUDIO_ABOVE.const, above)))
 }
 
 /** A clip-space place outside the view, where a quad's corners all go to cover nothing. */

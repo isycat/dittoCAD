@@ -8,7 +8,6 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.evaluation.OrderStep
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -72,7 +71,7 @@ class DeferredOrderTest {
     }
 
     @Test
-    fun aHoleDraggedAboveTheBossItCrossesSaysSoAndTheBossToo() {
+    fun aHoleDraggedAboveTheBossItCrossesStandsThereWithNothingSaid() {
         val session = session()
         val boss =
             ExtrudeFeature(
@@ -82,12 +81,21 @@ class DeferredOrderTest {
                 operation = Operation.Add(),
             )
         session.change(session.part.adding("boss", boss).first)
-        assertEquals(null, session.placedWords(OrderStep.Apply(FeatureId("F3")), null), "where kinds put it, nothing is said")
         session.change(assertIs<RowPlace.To>(session.place(session.row("hole"), Drop.Beside(session.row("boss"), after = false))).part)
         assertEquals(listOf("block", "post", "hole", "boss", "chamfer"), session.names())
-        assertEquals("placed before \"boss\"", session.placedWords(OrderStep.Apply(FeatureId("F3")), null))
-        assertEquals("placed after \"hole\"", session.placedWords(OrderStep.Apply(FeatureId("F5")), null))
-        assertEquals(null, session.placedWords(OrderStep.Apply(FeatureId("F2")), null), "the post meets neither")
+    }
+
+    @Test
+    fun aRowHeldOverOnePlaceAfterAnotherWorksOutAgainOnlyWhatThatPlaceAsksAnew() {
+        val session = session()
+        val worked = { drop: Drop.Beside ->
+            val before = session.placings.worked
+            session.place(session.row("chamfer"), drop)
+            session.placings.worked - before
+        }
+        val first = worked(Drop.Beside(session.row("hole"), after = false))
+        val next = worked(Drop.Beside(session.row("post"), after = false))
+        assertTrue(next < first, "the row alone at a priority tried before is not worked out again: $first then $next")
     }
 
     @Test

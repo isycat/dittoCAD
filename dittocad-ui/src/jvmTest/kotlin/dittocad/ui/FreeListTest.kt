@@ -5,6 +5,8 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -17,6 +19,8 @@ import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * "N free" opens the list of what can still move (owner report 200): each named as the Elements panel names it, lit in
@@ -60,5 +64,25 @@ class FreeListTest {
         rows[1].performMouseInput { click(center) }
         waitForIdle()
         assertEquals(listOf(free[0], free[1]), part.view.sketch.picked, "Shift adds")
+    }
+
+    @Test
+    fun theSketchBarOffersSweepsOnlyForNothingOrRegionsAndLeavesFreedomAndSplitToTheInspectorAndMenu() = uiTest {
+        part.newSketch()
+        workspace.runKeys("L")
+        pointer().click(pixel(10.0, 10.0), adding = false)
+        pointer().click(pixel(40.0, 30.0), adding = false)
+        workspace.runKeys("Escape")
+        setContent { App(workspace) }
+        waitForIdle()
+        fun onBar(words: String) = onAllNodes(hasContentDescription(words, substring = true) and hasAnyAncestor(hasTestTag(SKETCH_BAR)))
+            .fetchSemanticsNodes().isNotEmpty()
+        assertTrue(onBar(Sweep.EXTRUDE.title), "nothing picked: the sketch can be extruded")
+        assertFalse(onBar("Split into a sketch"), "splitting is on the curves' menu, not the bar")
+        assertFalse(onAllNodes(hasTestTag(SKETCH_FREEDOM) and hasAnyAncestor(hasTestTag(SKETCH_BAR))).fetchSemanticsNodes().isNotEmpty())
+        onNodeWithTag(SKETCH_FREEDOM).assertExists()
+        part.view.sketch.picked = listOf(freeItems(part, part.evaluation.sketches.getValue(sketch)).first())
+        waitForIdle()
+        assertFalse(onBar(Sweep.EXTRUDE.title), "a point or a curve picked: no extrude")
     }
 }

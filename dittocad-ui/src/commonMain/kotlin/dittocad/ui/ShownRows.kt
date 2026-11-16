@@ -1,37 +1,32 @@
 package dittocad.ui
 
-import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
- * The rows the elements panel shows now, each by what it stands for and where its top is, so the arrow keys step
- * through them as they are drawn, folded elements, sketches and pieces as they stand (report 343).
+ * The rows the elements panel lists now, each by what it stands for, top first, in view or scrolled out of it, so the
+ * arrow keys step through them as they are listed, folded elements, sketches and pieces as they stand (report 343).
  */
 class ShownRows {
-    private val tops = mutableStateMapOf<Selection, Float>()
+    private var order by mutableStateOf(emptyList<Selection>())
 
     /** Where a Shift-click's range starts: the row last clicked without Shift, or stepped to with the arrow keys. */
     var anchor: Selection? = null
 
-    /** [row] is drawn with its top at [top]. */
-    fun at(row: Selection, top: Float) {
-        tops[row] = top
+    /** The panel lists [rows], top first. */
+    fun list(rows: List<Selection>) {
+        order = rows
     }
 
-    /** [row] is no longer drawn. */
-    fun gone(row: Selection) {
-        tops.remove(row)
-    }
-
-    /** The rows drawn from [from] to [to], both ends in, top first; none where either is not shown. */
+    /** The rows listed from [from] to [to], both ends in, top first; none where either is not shown. */
     fun between(from: Selection, to: Selection): List<Selection> {
-        val order = tops.entries.sortedBy { it.value }.map { it.key }
         val (start, end) = listOf(order.indexOf(from), order.indexOf(to)).sorted()
         return if (start < 0) emptyList() else order.subList(start, end + 1)
     }
 
     /** The row [by] rows below [from], above for less than nothing; null where [from] is not shown or none is there. */
     fun step(from: Selection, by: Int): Selection? {
-        val order = tops.entries.sortedBy { it.value }.map { it.key }
         val index = order.indexOf(from).takeIf { it >= 0 } ?: return null
         return order.getOrNull(index + by)
     }

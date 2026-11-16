@@ -6,6 +6,7 @@ import de.fabmax.kool.pipeline.SamplerSettings
 import de.fabmax.kool.pipeline.TexFormat
 import de.fabmax.kool.pipeline.Texture2d
 import de.fabmax.kool.util.Uint8Buffer
+import dittocad.viewport.Finish
 import dittocad.viewport.Look
 import dittocad.viewport.Mark
 import dittocad.viewport.Rgb
@@ -18,11 +19,16 @@ private const val RGBA = 4
 /** Where a texel's alpha lies among its four bytes. */
 private const val ALPHA = 3
 private const val LEVELS = 255
+
+/** Where a face's glow and its roughness lie among its texels, after its own colour and its mark. */
+private const val GLOW = 2
+private const val ROUGH = 3
 private const val FACES_PER_ROW = STATE_ROW / TEXELS_PER_FACE
 
 /**
- * Every face's state on the GPU, by face id: its own colour and opacity, and its mark's colour and weight. Hovering,
- * selecting or fading a face changes this texture, never a mesh.
+ * Every face's state on the GPU, by face id: its own colour and opacity, its mark's colour and weight, and its finish:
+ * the colour it glows in, how metallic and how rough. Hovering, selecting, fading or refinishing a face changes this
+ * texture, never a mesh.
  */
 internal class FaceStates {
     var texture: Texture2d = textureOf(1)
@@ -60,6 +66,7 @@ internal class FaceStates {
         val grown = grownTo((scene.faceCount + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW)
         write(0, 0, 0, 0, LEVELS)
         writeMark(0, 0, 0, 0, 0)
+        writeFinish(0, Finish.PLAIN)
         val heldFirsts = IntArray(scene.bodies.size)
         var id = 1
         scene.bodies.forEachIndexed { index, body ->
@@ -68,7 +75,7 @@ internal class FaceStates {
             val kept = !grown && bodies.getOrNull(index) === body && firsts.getOrNull(index) == id
             body.mesh.faces.forEach { face ->
                 val mark = look.marks.getOrNull(id)
-                if (!kept || mark !== marks.getOrNull(id)) writeFace(id, body.colorOf(face.face), mark)
+                if (!kept || mark !== marks.getOrNull(id)) writeFace(id, body.colorOf(face.face), body.finishOf(face.face), mark)
                 id++
             }
         }
@@ -79,11 +86,11 @@ internal class FaceStates {
         return grown
     }
 
-    /** Writes face [id]'s state: its [colour], and its [mark], whose opacity is the face's. */
-    private fun writeFace(id: Int, colour: Rgb, mark: Mark?) {
+    /** Writes face [id]'s state: its [colour] and [finish], and its [mark]; it hides what its finish and its mark both let it. */
+    private fun writeFace(id: Int, colour: Rgb, finish: Finish, mark: Mark?) {
         faceWrites++
-        val opacity = mark?.opacity?.takeIf { it < 1.0 }?.let { (it.coerceAtLeast(0.0) * LEVELS).toInt() } ?: LEVELS
-        write(id, colour.red, colour.green, colour.blue, opacity)
+        val shown = finish.opacity.coerceIn(0.0, 1.0) * (mark?.opacity?.takeIf { it < 1.0 }?.coerceAtLeast(0.0) ?: 1.0)
+        write(id, colour.red, colour.green, colour.blue, if (shown < 1.0) (shown * LEVELS).toInt() else LEVELS)
         writeMark(
             id,
             mark?.color?.red ?: 0,
@@ -91,6 +98,14 @@ internal class FaceStates {
             mark?.color?.blue ?: 0,
             mark?.let { (it.weight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0,
         )
+        writeFinish(id, finish)
+    }
+
+    /** Writes face [id]'s [finish]: its glow and how metallic, then how rough, in steps that put the plain finish exactly. */
+    private fun writeFinish(id: Int, finish: Finish) {
+        val glow = finish.emissive
+        put(id * TEXELS_PER_FACE + GLOW, glow.red, glow.green, glow.blue, (finish.metallic.coerceIn(0.0, 1.0) * LEVELS).roundToInt())
+        put(id * TEXELS_PER_FACE + ROUGH, (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(), 0, 0, 0)
     }
 
     /** Makes room for [needed] rows of faces; true where that took a new, larger texture. */

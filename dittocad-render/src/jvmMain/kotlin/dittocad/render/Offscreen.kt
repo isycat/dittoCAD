@@ -75,6 +75,22 @@ object Offscreen {
         } finally {
             ctx.scenes -= scene
         }
+        refusedNothing(ctx)
+    }
+
+    /** How many of the GPU's refusals have been told of. */
+    private var told = 0
+
+    /**
+     * Fails where the GPU has refused something since this was last asked: a frame it refused a part of is not the
+     * picture that was asked for. The GPU's library no longer ends the process on a refusal, so this says so instead.
+     */
+    internal fun refusedNothing(ctx: Lwjgl3Context) {
+        val backend = ctx.backend as RenderBackendWgpu4k
+        val refused = backend.uncapturedErrors
+        if (refused == told) return
+        told = refused
+        error("The GPU refused what a frame asked of it: ${backend.lastUncapturedError}")
     }
 }
 
@@ -128,6 +144,19 @@ class OffscreenView(private val cullLines: Boolean = true) {
                 backend.bufferUploadBytes,
             )
         }
+
+    /** How many times the GPU has refused something asked of it in this JVM's context, and the last it refused. */
+    internal val gpuRefusals: Pair<Int, String?>
+        get() = Offscreen.on {
+            val backend = it.backend as RenderBackendWgpu4k
+            backend.uncapturedErrors to backend.lastUncapturedError
+        }
+
+    /** How many frames were left undrawn in this JVM's context, the surface giving nothing to draw them into. */
+    internal val framesSkipped: Int get() = Offscreen.on { (it.backend as RenderBackendWgpu4k).framesSkipped }
+
+    /** Whether the frame drawn last in this JVM's context was drawn and presented. */
+    internal val presentedLast: Boolean get() = Offscreen.on { (it.backend as RenderBackendWgpu4k).isLastFramePresented }
 
     /** How many times the render thread has waited for the GPU to map a buffer, in this JVM's context. */
     internal val waitingMaps: Int get() = Offscreen.on { (it.backend as RenderBackendWgpu4k).waitingMaps }
@@ -195,6 +224,7 @@ class OffscreenView(private val cullLines: Boolean = true) {
             } finally {
                 ctx.scenes -= model.kool
             }
+            Offscreen.refusedNothing(ctx)
         }
     }
 

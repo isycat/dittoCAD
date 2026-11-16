@@ -1,0 +1,99 @@
+package dittocad.kernel
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Heals
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import kotlin.math.PI
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * A face that cannot be deleted alone, and what it goes with: the hole, pocket or boss it is
+ * part of, found from the one face. A delete gives a whole solid or is refused; it never gives a solid that is not one,
+ * as deleting the wall of a boss on a file's solid did.
+ */
+class DeleteWholeTest {
+    private val plate = box(60.0, 40.0, 10.0, name = "plate")
+
+    private fun named(body: Body, prefix: String): Set<FaceName> =
+        body.faces.map { it.name }.filterTo(HashSet()) { it.value.startsWith(prefix) }
+
+    private fun at(z: Double) = Frame.WORLD.copy(origin = Vec3(0.0, 0.0, z))
+
+    /** A disc 4 thick with a shaft 6 long standing on it and a tip 5 long on the shaft. */
+    private fun post(): Body {
+        val shafted = Booleans.union(cylinder(10.0, 4.0, name = "disc"), cylinder(4.0, 6.0, at(4.0), "shaft")).orThrow()
+        return Booleans.union(shafted, cylinder(2.0, 5.0, at(10.0), "tip")).orThrow()
+    }
+
+    private fun refused(body: Body, face: FaceName) =
+        assertTrue(Heals.deleteFaces(body, setOf(face)) is Outcome.Failed, "${face.value} cannot go alone")
+
+    @Test
+    fun anyFaceOfAPocketGoesWithThePocket() {
+        val pocketed = Booleans.subtract(plate, box(20.0, 10.0, 10.0, at = Vec3(20.0, 15.0, 5.0), name = "pocket")).orThrow()
+        val pocket = named(pocketed, "pocket")
+        assertEquals(5, pocket.size, "four walls and a floor")
+        pocket.forEach { face ->
+            refused(pocketed, face)
+            assertEquals(pocket, Heals.wholeOf(pocketed, setOf(face)), "what ${face.value} goes with:")
+        }
+        assertNear(24000.0, checkedProperties(Heals.deleteFaces(pocketed, pocket).orThrow()).volume)
+    }
+
+    /** [body] after Delete on [face]: without it where that heals, and otherwise without what it goes with. */
+    private fun deleted(body: Body, face: FaceName): Body {
+        val alone = Heals.deleteFaces(body, setOf(face)) as? Outcome.Done
+        val whole = { checkNotNull(Heals.wholeOf(body, setOf(face))) { "${face.value} goes with nothing" } }
+        return alone?.value ?: Heals.deleteFaces(body, whole()).orThrow()
+    }
+
+    /** A wall goes with what stands on it and never with what it stands on: the shaft takes the tip, and leaves the disc. */
+    @Test
+    fun aFaceOfAStackGoesWithWhatStandsOnIt() {
+        val post = post()
+        val (shaft, tip) = named(post, "shaft") to named(post, "tip")
+        assertEquals(2 to 2, shaft.size to tip.size, "each a wall and a top")
+        shaft.forEach { face ->
+            refused(post, face)
+            assertEquals(shaft + tip, Heals.wholeOf(post, setOf(face)), "what ${face.value} goes with:")
+            assertNear(400.0 * PI, checkedProperties(deleted(post, face)).volume, what = "the disc alone, less ${face.value}:")
+        }
+        tip.forEach { face ->
+            assertNear(496.0 * PI, checkedProperties(deleted(post, face)).volume, what = "the disc and its shaft, less ${face.value}:")
+        }
+    }
+
+    /** The disc is the solid: none of its faces can go, alone or with any others short of everything. */
+    @Test
+    fun aFaceOfTheSolidItselfIsRefusedAndGoesWithNothing() {
+        val post = post()
+        named(post, "disc").forEach { face ->
+            refused(post, face)
+            assertNull(Heals.wholeOf(post, setOf(face)), "what ${face.value} goes with:")
+        }
+    }
+
+    /** A cylinder's wall with one ring round it and no second bounds no band, whichever end it is left with: no whole solid has one. */
+    @Test
+    fun aWallLeftWithOneRingIsFoundByTheCheck() {
+        val post = post()
+        val wall = post.faces.first { it.surface is Cylinder && it.name.value.startsWith("shaft") }
+        assertEquals(2, wall.loops.size)
+        wall.loops.forEach { ring ->
+            val open = Body(post.faces.map { if (it === wall) Face(it.surface, it.forward, listOf(ring), it.name) else it })
+            val found = BodyCheck.findings(open, Tolerance.DEFAULT).map { it.message }
+            assertTrue(found.any { "bounds no area" in it }, "one ring round a wall: $found")
+        }
+    }
+}

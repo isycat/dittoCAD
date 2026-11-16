@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -70,9 +68,7 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
-import com.isycat.compose.components.ScrollHints
 import com.isycat.compose.components.SquareButton
-import com.isycat.compose.components.middleClickAutoScroll
 
 /** Which edge of the viewport a panel docks at. */
 enum class Side { LEFT, RIGHT }
@@ -302,10 +298,13 @@ fun FloatingPanel(
         (if (place.collapsed) Modifier else modifier).width(place.width).then(carrying.modifier).testTag("$PANEL:${panel.title}"),
     ) {
         Box {
-            Column(Modifier.padding(bottom = if (place.collapsed) 0.dp else 8.dp)) {
+            // No room is kept under the content here: what scrolls runs to the panel's very edge, and keeps its own
+            // room after its last row ([PANEL_FOOT]), or a strip under the scroll arrow shows the model and no content.
+            Column {
                 Row(
-                    Modifier.fillMaxWidth().height(HEADER).hoverable(titleHover).background(glow).then(carrying.title)
-                        .testTag("$PANEL_TITLE:${panel.title}").padding(start = 14.dp, end = 4.dp),
+                    // At least a header's height; a long title wraps onto more lines rather than be cut short.
+                    Modifier.fillMaxWidth().heightIn(min = HEADER).hoverable(titleHover).background(glow).then(carrying.title)
+                        .testTag("$PANEL_TITLE:${panel.title}").padding(start = 14.dp, end = 4.dp, top = TITLE_WRAP, bottom = TITLE_WRAP),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (heading != null && !place.collapsed) {
@@ -315,7 +314,7 @@ fun FloatingPanel(
                             if (place.collapsed) panel.title else title,
                             style = MaterialTheme.typography.titleSmall,
                             color = colors.primary,
-                            maxLines = 1,
+                            maxLines = if (place.collapsed) 1 else Int.MAX_VALUE,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
@@ -598,6 +597,9 @@ const val DOCK_PLACE = "dock-place"
 
 private val HEADER = 40.dp
 
+// Space above and below a title that wraps onto more lines.
+private val TITLE_WRAP = 4.dp
+
 /** A panel button's side, and so the room a row keeps at its end for one (report 383). */
 internal val BUTTON = 28.dp
 private val ICON = 18.dp
@@ -622,25 +624,6 @@ private val SLOT_LINE = 3.dp
 
 /** The space between panels, and between them and the viewport's edges. */
 val PANEL_GAP = 10.dp
-
-/**
- * A column that scrolls, sized by its content up to the room it has, with compose-lib's faded edges and arrows
- * wherever there is more to see, as cardSTUDIO's lists have them. [fade] is the colour behind it, so the content
- * seems to run out of view; the middle button scrolls it too.
- */
-@Composable
-fun HintedColumn(
-    fade: Color,
-    modifier: Modifier = Modifier,
-    horizontalAlignment: Alignment.Horizontal = Alignment.Start,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val state = rememberScrollState()
-    Box {
-        Column(modifier.verticalScroll(state).middleClickAutoScroll(state), horizontalAlignment = horizontalAlignment, content = content)
-        ScrollHints(state, fadeColor = fade)
-    }
-}
 
 // How far the halo round an icon standing on the model reaches.
 private val ICON_HALO = 3.dp

@@ -34,7 +34,7 @@ class CurveRegionsTest {
 
     private fun profiles(corners: List<Vec2>, curves: List<Drawn>): List<Profile> =
         when (val outcome = Regions.of(corners, curves, frame)) {
-            is Outcome.Done -> outcome.value
+            is Outcome.Done -> outcome.value.map { it.profile }
             is Outcome.Failed -> fail(outcome.failure.message)
         }
 

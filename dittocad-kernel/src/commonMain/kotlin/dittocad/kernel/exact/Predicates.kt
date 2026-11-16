@@ -2,6 +2,7 @@ package dittocad.kernel.exact
 
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 /**
@@ -13,6 +14,13 @@ object Predicates {
     private const val ORIENT2D_BOUND = (3.0 + 16.0 * EPSILON) * EPSILON
     private const val ORIENT3D_BOUND = (7.0 + 56.0 * EPSILON) * EPSILON
     private const val IN_CIRCLE_BOUND = (10.0 + 96.0 * EPSILON) * EPSILON
+
+    // At twice a double's digits a term is out by under 27 squares of a double's rounding of itself without its signs,
+    // and the three summed by under 34 of [inCircle]'s permanent: 128 leaves room for the permanent's own rounding.
+    private const val TWICE_IN_CIRCLE_BOUND = 128.0 * EPSILON * EPSILON
+
+    // Below this a product's rounding error is no longer a double: such points go to the expansions.
+    private const val TWICE_FLOOR = 1e-200
 
     /** Positive when [a], [b], [c] turn counterclockwise, negative when clockwise, zero when collinear. */
     fun orient2d(a: Vec2, b: Vec2, c: Vec2): Int {
@@ -67,8 +75,48 @@ object Predicates {
             (abs(adxBdy) + abs(bdxAdy)) *
             cLift
         val bound = IN_CIRCLE_BOUND * permanent
-        return if (abs(determinant) > bound) signOf(determinant) else exactInCircle(a, b, c, d)
+        return if (abs(determinant) > bound) signOf(determinant) else closeInCircle(a, b, c, d, permanent)
     }
+
+    /**
+     * The in-circle sign where doubles could not tell it, [permanent] the sum of the determinant's terms without their
+     * signs. The determinant of the points' differences from [d], each held with what its double rounds away, is taken
+     * at twice a double's digits first: points drawn on one circle, as a round hole's are, lie on it to within a
+     * double's rounding and seldom nearer, so that tells nearly all of them, and the expansions are left for those that
+     * lie on it exactly.
+     */
+    private fun closeInCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2, permanent: Double): Int {
+        if (mirrored(a, b, c, d) || mirrored(a, c, b, d) || mirrored(a, d, b, c)) return 0
+        if (permanent > TWICE_FLOOR) {
+            val (adx, ady) = Twice.difference(a.x, d.x) to Twice.difference(a.y, d.y)
+            val (bdx, bdy) = Twice.difference(b.x, d.x) to Twice.difference(b.y, d.y)
+            val (cdx, cdy) = Twice.difference(c.x, d.x) to Twice.difference(c.y, d.y)
+            val twice = (
+                (adx * adx + ady * ady) * (bdx * cdy - cdx * bdy) +
+                    (bdx * bdx + bdy * bdy) * (cdx * ady - adx * cdy) +
+                    (cdx * cdx + cdy * cdy) * (adx * bdy - bdx * ady)
+                ).high
+            if (abs(twice) > TWICE_IN_CIRCLE_BOUND * permanent) return signOf(twice)
+        }
+        PredicateWork.expanded()
+        return exactInCircle(a, b, c, d)
+    }
+
+    /**
+     * Whether [p] and [q] are each other's image in a line along x or along y that [r] and [s] are each other's image
+     * in too: all four then lie on one circle, or on one line, exactly. So lie the points a round hole is drawn in,
+     * which stand alike on either side of its middle, and the corners of a chart's grid.
+     */
+    private fun mirrored(p: Vec2, q: Vec2, r: Vec2, s: Vec2): Boolean =
+        (p.x == q.x && r.x == s.x && sameSum(p.y, q.y, r.y, s.y)) || (p.y == q.y && r.y == s.y && sameSum(p.x, q.x, r.x, s.x))
+
+    /** Whether [a] and [b] add up to what [c] and [d] do, exactly. */
+    private fun sameSum(a: Double, b: Double, c: Double, d: Double): Boolean =
+        a + b == c + d && sumError(a, b, a + b) == sumError(c, d, c + d)
+
+    /** The in-circle sign by expansions of the points as they stand: exact whatever they are, and what every shorter way is held to. */
+    internal fun expandedInCircle(a: Vec2, b: Vec2, c: Vec2, d: Vec2): Int =
+        (liftedDeterminant(a, b, c) - liftedDeterminant(a, b, d) + liftedDeterminant(a, c, d) - liftedDeterminant(b, c, d)).sign
 
     private fun signOf(value: Double): Int = if (value > 0.0) {
         1
@@ -130,9 +178,7 @@ object Predicates {
         val ad = a - d
         val bd = b - d
         val cd = c - d
-        if (!(differsExactly(a, d, ad) && differsExactly(b, d, bd) && differsExactly(c, d, cd))) {
-            return (liftedDeterminant(a, b, c) - liftedDeterminant(a, b, d) + liftedDeterminant(a, c, d) - liftedDeterminant(b, c, d)).sign
-        }
+        if (!(differsExactly(a, d, ad) && differsExactly(b, d, bd) && differsExactly(c, d, cd))) return expandedInCircle(a, b, c, d)
         return (lifted(ad) * cross(bd, cd) + lifted(bd) * cross(cd, ad) + lifted(cd) * cross(ad, bd)).sign
     }
 
@@ -143,5 +189,16 @@ object Predicates {
         val bVirtual = a - difference
         val aVirtual = difference + bVirtual
         return (a - aVirtual) + (bVirtual - b)
+    }
+}
+
+/** The in-circle tests that took expansions to tell, counted and never timed. */
+internal object PredicateWork {
+    @Volatile
+    var expansions = 0L
+        private set
+
+    fun expanded() {
+        expansions++
     }
 }

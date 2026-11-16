@@ -291,8 +291,34 @@ object ChamferMoves {
         val shape = ChamferShape(pieces, sides, sweep, corner, onFirst - corner to onSecond - corner, normal)
         val sized = shape.closesAt > tolerance.linear * NEAR && minOf(shape.toFirst.length, shape.toSecond.length) > tolerance.linear * NEAR
         val turns = sweep !is Sweep.Around || corner.x > tolerance.linear
+        // A chamfer is a narrow cut between two sides that run on past it. A face as wide as a side or wider is no
+        // chamfer of where they would meet: each flat of a hexagon would otherwise be one of its neighbours' corner
+        // (report 410).
+        val across = (onSecond - onFirst).length
+        val narrower = listOf(ends[0] to onFirst, ends[1] to onSecond).all { (side, rail) ->
+            widthOf(side, sweep, rail, tolerance) >
+                across + tolerance.linear
+        }
         val railed = (ends[0] + ends[1]).sumOf { it.edge.startVertex.position.distanceTo(it.edge.midpoint) }
-        return (shape to railed).takeIf { sized && turns }
+        return (shape to railed).takeIf { sized && turns && narrower }
+    }
+
+    /**
+     * How far the faces of [side] reach in the drawing from [rail], where the chamfer meets them: to the farthest of their
+     * edges, or for a turned chamfer to the axis, where a face spans it as a disc does whose only edge is its rim.
+     */
+    private fun widthOf(side: List<Beside>, sweep: Sweep, rail: Vec2, tolerance: Tolerance): Double =
+        side.map { it.other }.distinct().flatMap { face ->
+            val axis = (sweep as? Sweep.Around)?.frame?.let { frame -> (face.surface as? Plane)?.let { axisThrough(it, frame) } }
+            face.edges.flatMap { listOf(it.startVertex.position, it.midpoint) } +
+                listOfNotNull(axis?.takeIf { face.locate(it, tolerance) != Containment.OUTSIDE })
+        }.maxOf { sweep.at(it).distanceTo(rail) }
+
+    /** Where the axis of [frame] passes through [plane]; null where it runs along it. */
+    private fun axisThrough(plane: Plane, frame: Frame): Vec3? {
+        val rate = frame.z dot plane.frame.z
+        if (abs(rate) <= SAME_LINE) return null
+        return frame.origin + frame.z * (((plane.frame.origin - frame.origin) dot plane.frame.z) / rate)
     }
 
     /**
@@ -330,6 +356,7 @@ object ChamferMoves {
                         faces = listOf(rim.name, piece.name),
                     )
                 }
+                work.apart = wallPieces(body, fine)
                 Move(body, shape, distance, tolerance, fine, work).let { if (distance > 0.0) it.pulled() else it.pushed() }
             }
         }
@@ -424,6 +451,14 @@ object ChamferMoves {
          */
         fun pulled(): Body {
             val (newFirst, newSecond) = shape.rails(scale)
+            if (gain().isEmpty()) {
+                fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "pulled out, the chamfer ${picked.name} would gain nothing: what crosses it takes all it would add",
+                    at = listOf(picked.bounds.center),
+                    faces = names.toList(),
+                )
+            }
             val added = if (scale == 0.0) {
                 gain()
             } else {

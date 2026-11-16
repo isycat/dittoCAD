@@ -27,12 +27,40 @@ data class Rgb(val red: Int, val green: Int, val blue: Int) {
 }
 
 /**
- * A body as the viewport shows it: its exact geometry for picking and measuring, and its display mesh, in its [color],
- * its faces named in [faceColors] in theirs.
+ * How a surface answers light besides its colour, each from 0 to 1: how [metallic] it is, a metal mirroring what is
+ * round it in its own colour; its [roughness], from polished to matt; the colour it glows in whatever the light
+ * ([emissive], black for none); and its [opacity], how much of what is behind it it hides. [PLAIN] is a colour's alone.
  */
-class SceneBody(val id: String, val body: Body, val mesh: BodyMesh, val color: Rgb, val faceColors: Map<FaceName, Rgb> = emptyMap()) {
+data class Finish(val metallic: Double = 0.0, val roughness: Double = ROUGHNESS, val emissive: Rgb = NO_GLOW, val opacity: Double = 1.0) {
+    companion object {
+        /** How rough a surface is where nothing says: as the view has always lit volumes. */
+        const val ROUGHNESS = 0.5
+        val NO_GLOW = Rgb(0, 0, 0)
+        val PLAIN = Finish()
+    }
+}
+
+/**
+ * A body as the viewport shows it: its exact geometry for picking and measuring, and its display mesh, in its [color]
+ * and [finish], its faces named in [faceColors] in theirs and those named in [faceFinishes] finished as they say.
+ */
+class SceneBody(
+    val id: String,
+    val body: Body,
+    val mesh: BodyMesh,
+    val color: Rgb,
+    val faceColors: Map<FaceName, Rgb> = emptyMap(),
+    val finish: Finish = Finish.PLAIN,
+    val faceFinishes: Map<FaceName, Finish> = emptyMap(),
+) {
     /** The colour [face] is drawn in. */
     fun colorOf(face: Face): Rgb = faceColors[face.name] ?: color
+
+    /** How [face] answers light. */
+    fun finishOf(face: Face): Finish = faceFinishes[face.name] ?: finish
+
+    /** Whether any of it is seen through by its own finish, whatever marks it. */
+    val seenThrough: Boolean = finish.opacity < 1.0 || faceFinishes.values.any { it.opacity < 1.0 }
 }
 
 /** One face of one scene body: what a pick returns and a selection holds. */
@@ -53,7 +81,7 @@ class Scene(val bodies: List<SceneBody>) {
     val work = Work()
 
     /** Every face, in id order: listed only when asked, so a scene made each step of a drag indexes no face it does not draw anew. */
-    val faces: List<FaceKey> by lazy { bodies.flatMap { body -> body.mesh.faces.map { FaceKey(body.id, it.face) } } }
+    val faces: List<FaceKey> by lazy { facesOf(bodies, work) }
 
     // Where each body's faces start among [faces]: a face's id is found from its body and its place in the body's mesh,
     // which the mesh keeps however many scenes draw it, so a scene with one body changed indexes only that body's faces.
@@ -109,4 +137,22 @@ class Scene(val bodies: List<SceneBody>) {
     val segments: List<Pair<String, Pair<Vec3, Vec3>>> by lazy {
         bodies.flatMap { body -> body.mesh.edges.flatMap { it.points.zipWithNext() }.map { body.id to it } }.also { work.add(it.size) }
     }
+}
+
+// Each mesh's faces as keys, as the scene listed last named them. A body drawn as it was, in a scene made anew by each
+// evaluation, keeps its keys: only a changed body's faces are named again, however many faces the model has.
+private var keysOfMeshes: Map<BodyMesh, List<FaceKey>> = emptyMap()
+
+private fun facesOf(bodies: List<SceneBody>, work: Work): List<FaceKey> {
+    val kept = keysOfMeshes
+    val named = HashMap<BodyMesh, List<FaceKey>>(bodies.size)
+    val faces = ArrayList<FaceKey>(bodies.sumOf { it.mesh.faces.size })
+    for (body in bodies) {
+        val keys = (named[body.mesh] ?: kept[body.mesh])?.takeIf { it.isEmpty() || it.first().body == body.id }
+            ?: body.mesh.faces.map { FaceKey(body.id, it.face) }.also { work.add(it.size) }
+        named[body.mesh] = keys
+        faces.addAll(keys)
+    }
+    keysOfMeshes = named
+    return faces
 }

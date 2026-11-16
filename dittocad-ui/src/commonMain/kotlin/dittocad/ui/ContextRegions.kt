@@ -17,6 +17,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.evaluation.swept
 import dittocad.viewport.Camera
 
 /** The regions of a sketch [definition] sweeps, where it sweeps a sketch's: an extrusion's, a revolve's, a sweep's. */
@@ -27,9 +28,9 @@ internal fun profileOf(definition: FeatureDefinition): ProfileDefinition.Sketche
     else -> null
 } as? ProfileDefinition.Sketched
 
-/** The regions [profile] names: those it lists, or every region its sketch encloses where it lists none. */
+/** The regions [profile] names: those it lists, or the regions its sketch fills where it lists none. */
 internal fun Session.regionsIn(profile: ProfileDefinition.Sketched): List<String> =
-    profile.regions ?: evaluation.sketches[profile.sketch]?.let(::regionsOf)?.map { it.name }.orEmpty()
+    profile.regions ?: evaluation.sketches[profile.sketch]?.let(::regionsOf)?.swept(null)?.map { it.name }.orEmpty()
 
 internal fun withProfile(definition: FeatureDefinition, profile: ProfileDefinition.Sketched): FeatureDefinition = when (definition) {
     is ExtrudeFeature -> definition.copy(profile = profile)
@@ -60,7 +61,7 @@ fun regionUnder(session: Session, feature: FeatureId, camera: Camera, size: Pair
  * those it sweeps filled in the picked colour, the others faint, the one under the pointer bold.
  */
 @Composable
-fun RegionsOverlay(session: Session, camera: Camera, width: Int, height: Int) {
+fun RegionsOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val context = session.view.inContext ?: return
     val profile = session.definitionOf(context.feature)?.let(::profileOf) ?: return
     val solved = session.evaluation.sketches[profile.sketch] ?: return
@@ -69,7 +70,7 @@ fun RegionsOverlay(session: Session, camera: Camera, width: Int, height: Int) {
     val regions = regionsOf(solved).map { region ->
         val loops = (listOf(region.profile.outer) + region.profile.holes).map { loop ->
             loopPoints(loop).mapNotNull { point ->
-                camera.project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+                camera().project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
             }
         }
         Input.Region(profile.sketch, region.name) to loops

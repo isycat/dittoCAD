@@ -56,6 +56,21 @@ class BlendSizesTest {
     private fun offSharp(point: Vec3): Double = (point - sharpAt).let { (it - sharpAlong * (it dot sharpAlong)).length }
 
     @Test
+    fun turningTheViewFindsAChamfersPlacesOnceAndReadsItsArrowsAwayFromTheViewer() {
+        val chamfer = blended(BlendShape.CHAMFER, "2 mm")
+        val start = session.view.camera
+        sizesOf(chamfer)
+        val found = blendPlacesFound.count
+        repeat(TURNS) { step ->
+            session.view.camera = start.orbited(STEP * (step + 1), 0.0)
+            val size = assertIs<Annotation.Span>(sizesOf(chamfer).single().annotation)
+            // Its arrows read along the edge the way that does not face the viewer, at every turn.
+            assertTrue((checkNotNull(size.normal) dot session.view.camera.facing) <= 0.0, "arrows facing the viewer at turn $step")
+        }
+        assertEquals(found, blendPlacesFound.count, "places found again as the view turned")
+    }
+
+    @Test
     fun aFilletShowsItsRadiusFromItsAxisOutToTheFaceDrivenByTheBlend() {
         val fillet = blended(BlendShape.FILLET, "3 mm")
         val size = sizesOf(fillet).single()
@@ -119,5 +134,10 @@ class BlendSizesTest {
         val fields = session.faceSizeFields(face)
         assertEquals(listOf("Distance", null), fields.map { it.second?.label })
         assertEquals("40 mm", fields[1].first.text)
+    }
+
+    private companion object {
+        const val TURNS = 12
+        const val STEP = 0.5
     }
 }

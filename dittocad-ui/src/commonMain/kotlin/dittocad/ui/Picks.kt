@@ -194,34 +194,70 @@ private fun Aim.pixelsFrom(point: Vec3, pixel: Offset): Float? =
  */
 fun PartView.select(pick: Pick?, adding: Boolean = false) {
     val now = selection.picks
+    val datums = session.pickedDatums()
     when (pick) {
         null -> select(null as FaceKey?, adding)
         // A face as faces are picked, the whole part while the document is looked at whole.
         is Pick.OnFace -> select(pick.key, adding)
         is Pick.OnEdge -> select(
             whole(pick.key.body)
-                ?: if (adding) picked(now.faces, now.edges.toggled(pick.key), now.vertices) else Selection.Edges(listOf(pick.key)),
+                ?: if (adding) picked(now.faces, now.edges.toggled(pick.key), now.vertices, datums) else Selection.Edges(listOf(pick.key)),
         )
         is Pick.OnVertex -> select(
             whole(pick.key.body)
-                ?: if (adding) picked(now.faces, now.edges, now.vertices.toggled(pick.key)) else Selection.Vertices(listOf(pick.key)),
+                ?: if (adding) {
+                    picked(now.faces, now.edges, now.vertices.toggled(pick.key), datums)
+                } else {
+                    Selection.Vertices(listOf(pick.key))
+                },
         )
-        // Construction geometry is picked as the feature it is.
-        is Pick.OnDatum -> select(Selection.Feature(pick.feature))
+        // Construction geometry is picked as the feature it is, or added to faces, edges and vertices picked with it.
+        is Pick.OnDatum -> select(
+            if (adding &&
+                inPart
+            ) {
+                picked(now.faces, now.edges, now.vertices, datums.toggled(pick.feature))
+            } else {
+                Selection.Feature(pick.feature)
+            },
+        )
     }
 }
 
 /** The part [body] is of, picked whole, while the document is looked at whole; null within a part. */
 private fun PartView.whole(body: String): Selection? = if (inPart) null else Selection.Part(drawing.partOf(body))
 
-/** [faces], [edges] and [vertices] picked: nothing where there are none, one kind alone where only it is, else mixed. */
-fun picked(faces: List<FaceKey> = emptyList(), edges: List<EdgeKey> = emptyList(), vertices: List<VertexKey> = emptyList()): Selection =
-    when {
+/**
+ * [faces], [edges], [vertices] and construction geometry, [datums], picked: nothing where there are none, one kind alone
+ * where only it is, one construction alone as its feature, else mixed.
+ */
+fun picked(
+    faces: List<FaceKey> = emptyList(),
+    edges: List<EdgeKey> = emptyList(),
+    vertices: List<VertexKey> = emptyList(),
+    datums: List<FeatureId> = emptyList(),
+): Selection = when {
+    datums.isNotEmpty() -> {
+        val alone = faces.isEmpty() && edges.isEmpty() && vertices.isEmpty()
+        if (alone && datums.size == 1) Selection.Feature(datums.single()) else Selection.Mixed(faces, edges, vertices, datums)
+    }
+    else -> when {
         edges.isEmpty() && vertices.isEmpty() -> if (faces.isEmpty()) Selection.Empty else Selection.Faces(faces)
         faces.isEmpty() && vertices.isEmpty() -> Selection.Edges(edges)
         faces.isEmpty() && edges.isEmpty() -> Selection.Vertices(vertices)
         else -> Selection.Mixed(faces, edges, vertices)
     }
+}
+
+/**
+ * The construction geometry picked now, by the features that make it: one picked alone, or those picked with faces,
+ * edges and vertices.
+ */
+fun Session.pickedDatums(): List<FeatureId> = when (val picked = view.selection) {
+    is Selection.Feature -> listOfNotNull(picked.id.takeIf { it in evaluation.datums })
+    is Selection.Mixed -> picked.datums
+    else -> emptyList()
+}
 
 /** The faces, edges and vertices this selection picks; none of them where it picks nothing, a body, a feature or an element. */
 val Selection.picks: Selection.Mixed get() = when (this) {
@@ -247,13 +283,16 @@ fun verticesOrEmpty(vertices: List<VertexKey>): Selection = picked(vertices = ve
  */
 internal fun foundAgain(picked: Selection, scene: Scene, now: () -> Pickables): Selection {
     val picks = picked.picks
-    if (picks.faces.isEmpty() && picks.edges.isEmpty() && picks.vertices.isEmpty()) return picked
+    if (picks.faces.isEmpty() && picks.edges.isEmpty() && picks.vertices.isEmpty()) {
+        return if (picked is Selection.Mixed) picked(datums = picks.datums) else picked
+    }
     val pickables by lazy(now)
     val named = FacesByName(scene)
     return picked(
         picks.faces.mapNotNull { named.again(it) },
         picks.edges.mapNotNull { pickables.again(it) },
         picks.vertices.mapNotNull { pickables.again(it) },
+        picks.datums,
     )
 }
 

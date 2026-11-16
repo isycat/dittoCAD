@@ -6,8 +6,10 @@ import dittocad.kernel.check.Integrals
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.measureOf
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
@@ -46,9 +48,55 @@ internal object Kept {
     }
 }
 
+/** How many times an edge has been sought along for where it meets a surface ([Edge.contactWith]): counted work. */
+internal object EdgeContacts {
+    @Volatile
+    var sought = 0L
+        private set
+
+    fun count() {
+        sought++
+    }
+}
+
 /** A corner of the model. Vertices are compared by identity: two at one position are two until unified. */
 class Vertex(val position: Vec3) {
     override fun toString(): String = "Vertex(${position.x}, ${position.y}, ${position.z})"
+}
+
+/**
+ * How a face sums along an edge: on [surface], the face [outward] or not, the edge run [forward] or back, its area
+ * [alone] or with its volume and moments.
+ */
+internal class Summing(val surface: Surface, val outward: Boolean, val forward: Boolean, val alone: Boolean) {
+    /** Whether [other] sums the same: on this very surface, the same ways. */
+    fun sameAs(other: Summing): Boolean =
+        surface === other.surface && outward == other.outward && forward == other.forward && alone == other.alone
+}
+
+/**
+ * What a face summed along an edge, its `H` integrated from [base], and how far u runs along the edge, [sweep], where
+ * the surface's own formula gives what a shift of base adds: `H` from another base differs by as much at every u.
+ */
+internal class EdgeSum(val base: Double, val sum: Integrals, val sweep: Double?)
+
+/** Where an edge met [surface] at [tolerance], as [Edge.contactWith] keeps it. */
+internal class Contact(val surface: Surface, val tolerance: Tolerance, val found: CurveContact)
+
+/**
+ * Where the edge meets [surface] at [tolerance] ([curveSurfaceContact]), kept for the last few surfaces asked: a move
+ * seeks an edge through a moved face's surface, and the check of what it made seeks the same edge through the same
+ * surface again. Two threads may both seek it; either is the same.
+ */
+internal fun Edge.contactWith(surface: Surface, tolerance: Tolerance): CurveContact {
+    contacts.firstOrNull { it.surface === surface && it.tolerance == tolerance }?.let { kept ->
+        Kept.count()
+        return kept.found
+    }
+    EdgeContacts.count()
+    val found = curveSurfaceContact(curve, start, end, surface, tolerance)
+    contacts = (contacts + Contact(surface, tolerance, found)).takeLast(Edge.KEPT)
+    return found
 }
 
 /**
@@ -81,6 +129,24 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
     private class Drawing(val surface: Surface, val forward: Boolean, val points: List<Vec2>)
 
     private class LoopArea(val surface: Surface, val forward: Boolean, val uses: Set<Coedge>, val area: Integrals)
+
+    @Volatile
+    private var sums: List<Pair<Summing, EdgeSum>> = emptyList()
+
+    /**
+     * What a face summed along this edge as [summing] says, if one has: kept for the faces a move changes but leaves
+     * this edge to, as the cone beside a face that moves, of a hundred edges, one of which moved.
+     */
+    internal fun summed(summing: Summing): EdgeSum? = sums.firstOrNull { it.first.sameAs(summing) }?.second
+
+    /** Keeps [sum] as what a face sums along this edge as [summing] says. Two threads may both keep one; either is the same. */
+    internal fun keep(summing: Summing, sum: EdgeSum) {
+        sums = (sums.filterNot { it.first.sameAs(summing) } + (summing to sum)).takeLast(KEPT)
+    }
+
+    /** Where the edge met the last few surfaces it was sought through ([contactWith]). */
+    @Volatile
+    internal var contacts: List<Contact> = emptyList()
 
     /**
      * This edge as [draw] draws it in [surface]'s parameters, run [forward] or back: drawn once for that surface and
@@ -151,7 +217,7 @@ class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex
 
     override fun toString(): String = "Edge(${startVertex.position} -> ${endVertex.position}, $curve)"
 
-    private companion object {
+    internal companion object {
         /** How many surfaces' worth is kept with an edge: it bounds two faces, and a cut may give it two more. */
         const val KEPT = 4
     }
@@ -258,6 +324,21 @@ class Motion(val source: Body, val transform: Transform)
 class Body(val faces: List<Face>, val motion: Motion? = null) {
     val edges: List<Edge> by cached { faces.flatMap(Face::edges).distinct() }
 
+    /** The tolerance and whether edges' crossings were asked, with what a check of the whole solid found at them. */
+    @Volatile
+    private var checked: Pair<Pair<Tolerance, Boolean>, List<Finding>>? = null
+
+    /**
+     * What [check] finds of the whole solid at [tolerance], edges' crossings asked or not: found once for a solid and
+     * again only when asked otherwise. A move or a cut checks what it started from beside what it made, step after step
+     * of a drag. Two threads may both find it; either is the same.
+     */
+    internal fun checked(tolerance: Tolerance, crossings: Boolean, check: () -> List<Finding>): List<Finding> {
+        val asked = tolerance to crossings
+        checked?.takeIf { it.first == asked }?.let { return it.second }
+        return check().also { checked = asked to it }
+    }
+
     val vertices: List<Vertex> by cached {
         edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
     }
@@ -291,9 +372,21 @@ class Body(val faces: List<Face>, val motion: Motion? = null) {
     /** The boxes holding each whole face, in a tree, to find the faces near a point or a ray without testing them all. */
     internal val faceTree: BoxTree by cached { BoxTree(faces.map { it.extent }) }
 
+    /** Each edge with the faces it lies on, gathered once for the solid: a move, its check and its shells each ask. */
+    internal val facesOf: Map<Edge, List<Face>> by cached {
+        faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+    }
+
+    /** Each vertex with the faces round it, gathered once for the solid. */
+    internal val facesAt: Map<Vertex, List<Face>> by cached {
+        faces.flatMap { face ->
+            face.loops.flatMap { it.coedges }.flatMap { listOf(it.startVertex to face, it.endVertex to face) }
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
+    }
+
     /** Faces grouped by connection through shared edges. */
     val shells: List<List<Face>> by cached {
-        val facesOfEdge = faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+        val facesOfEdge = facesOf
         faces.fold(emptyList<List<Face>>() to emptySet<Face>()) { (shells, seen), seed ->
             if (seed in seen) {
                 shells to seen

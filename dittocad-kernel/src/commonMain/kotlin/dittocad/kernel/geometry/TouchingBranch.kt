@@ -309,22 +309,24 @@ internal fun touchingBranches(meeting: Meeting, touches: List<Touch>, region: Aa
                 touches.any { p.distanceTo(it.point) < reach.getValue(it) && (away || it !== way.first) }
             }
             val arrival = touches.firstOrNull { outward.last().distanceTo(it.point) < reach.getValue(it) }
-            val back = arrival?.let { touch ->
-                val heading = outward.last() - outward[outward.size - 2]
-                ways.filter { it.first === touch }.maxBy { -(it.second dot heading) }
-            }
-            val end = back?.let(caps::getValue)
-            // Walk on in until as near the touching point as the end cap reaches, so the last step to the cap is a short one.
-            val (inward, inBends) = if (end == null) {
+            // Walk on in until as near the touching point as its caps reach, so the last step to a cap is a short one.
+            val (inward, inBends) = if (arrival == null) {
                 emptyList<Vec3>() to emptyList()
             } else {
-                val touch = checkNotNull(arrival)
-                val rim = end.point(end.length).distanceTo(touch.point)
+                val rim = caps.filterKeys { it.first === arrival }.values.minOf { it.point(it.length).distanceTo(arrival.point) }
                 val heading = (outward.last() - outward[outward.size - 2]).normalized()
-                val (points, bends) = marcher.walkOut(outward.last(), heading) { it.distanceTo(touch.point) <= rim }
+                val (points, bends) = marcher.walkOut(outward.last(), heading) { it.distanceTo(arrival.point) <= rim }
                 points.drop(1) to bends
             }
             val walked = outward + inward
+            // The cap it comes in by is the one on the side it arrives from, found from how it arrives: a walk that came
+            // within reach of the point passing by it, as a branch of two crossed cylinders does through their touching
+            // point, came round and in from the other side, and the cap ahead of it then was the far one (report 405).
+            val back = arrival?.let { touch ->
+                val heading = walked.last() - touch.point
+                ways.filter { it.first === touch }.maxBy { it.second dot heading }
+            }
+            val end = back?.let(caps::getValue)
             val kept = if (end == null) walked else walked.dropLast(1) + end.point(end.length)
             val bends = if (end == null) {
                 outBends

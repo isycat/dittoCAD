@@ -8,8 +8,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 
 /**
- * The name the keymap gives [key]: a letter or digit as itself, F1 to F12, punctuation as its character, and the
- * named keys; null for any other key, a modifier on its own among them.
+ * The name the keymap gives [key]: a letter or digit as itself, a number pad's digit as `Num 1`, F1 to F12,
+ * punctuation as its character, and the named keys; null for any other key, a modifier on its own among them.
  */
 fun keyName(key: Key): String? = NAMES[key]
 
@@ -52,6 +52,10 @@ private val NAMES: Map<Key, String> = buildMap {
     ).forEachIndexed { index, key -> put(key, ('A' + index).toString()) }
     listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
         .forEachIndexed { index, key -> put(key, index.toString()) }
+    listOf(
+        Key.NumPad0, Key.NumPad1, Key.NumPad2, Key.NumPad3, Key.NumPad4, Key.NumPad5, Key.NumPad6, Key.NumPad7, Key.NumPad8,
+        Key.NumPad9,
+    ).forEachIndexed { index, key -> put(key, "Num $index") }
     listOf(Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12)
         .forEachIndexed { index, key -> put(key, "F${index + 1}") }
     put(Key.Spacebar, "Space")

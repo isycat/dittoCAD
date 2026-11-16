@@ -29,6 +29,8 @@ import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.reachable
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** The work a move made by adding or cutting a wedge did, counted and never timed. */
 class WedgeWork {
@@ -44,18 +46,24 @@ class WedgeWork {
     var pairs: Long = 0
         internal set
 
+    /**
+     * Names of the solid's faces, and of what carries them on, that its Booleans keep apart: the pieces of a wall a
+     * file writes in several faces on one surface ([wallPieces]).
+     */
+    internal var apart: Set<FaceName> = emptySet()
+
     /** [target] less [tool] with what the tool took of it ([Booleans.subtractSeeingTaken]): one Boolean, counted. */
     internal fun cutSeeingTaken(target: Body, tool: Body, tolerance: Tolerance): Pair<Body, List<Body>> {
         booleans++
         pairs += overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).size
-        return Booleans.subtractSeeingTaken(target, tool, tolerance).orFail()
+        return Booleans.subtractSeeingTaken(target, tool, tolerance, apart).orFail()
     }
 
     /** A Boolean, counted. */
     internal fun boolean(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance): Body {
         booleans++
         pairs += overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent).size
-        return Booleans.apply(kind, target, tool, tolerance).orFail()
+        return Booleans.apply(kind, target, tool, tolerance, apart).orFail()
     }
 }
 
@@ -193,7 +201,7 @@ internal fun openRegion(group: CrossingGroup, around: Aabb, tolerance: Tolerance
             isFlat && corners.all { openSide(wall.face, it) >= -tolerance.linear } -> held
             isFlat && corners.all { openSide(wall.face, it) <= tolerance.linear } -> Body.EMPTY
             else -> {
-                val side = chains[wall] ?: sideOf(wall.face, held.bounds, tolerance)
+                val side = chains[wall] ?: sideOf(wall, held.bounds, tolerance)
                 work.boolean(if (side.within) BooleanKind.INTERSECTION else BooleanKind.SUBTRACTION, held, side.solid, tolerance)
             }
         }
@@ -298,12 +306,12 @@ private fun requireOpenTogether(walls: List<Wall>, chains: Map<Wall, Side>, with
 /** One side of a wall as a solid: the open side is [solid] where [within], and all but it otherwise. */
 private class Side(val solid: Body, val within: Boolean)
 
-/** The side of [face]'s surface its pocket lies open on, as a solid that reaches past [around] every other way. */
-private fun sideOf(face: Face, around: Aabb, tolerance: Tolerance): Side = when (val surface = face.surface) {
-    is Plane -> Side(beyondPlane(face, surface, around, tolerance), within = true)
-    is Cylinder -> Side(withinCylinder(face, surface, around, tolerance), within = !face.forward)
-    is Cone -> Side(withinCone(face, surface, around, tolerance), within = !face.forward)
-    else -> notCarried(face, "is not flat, a cylinder or a cone")
+/** The side of [wall]'s surface its pocket lies open on, as a solid that reaches past [around] every other way. */
+private fun sideOf(wall: Wall, around: Aabb, tolerance: Tolerance): Side = when (val surface = wall.face.surface) {
+    is Plane -> Side(beyondPlane(wall.face, surface, around, tolerance), within = true)
+    is Cylinder -> Side(withinCylinder(wall.faces, surface, around, tolerance), within = !wall.face.forward)
+    is Cone -> Side(withinCone(wall.face, surface, around, tolerance), within = !wall.face.forward)
+    else -> notCarried(wall.face, "is not flat, a cylinder or a cone")
 }
 
 private fun notCarried(face: Face, why: String): Nothing = fail(
@@ -325,14 +333,53 @@ private fun beyondPlane(face: Face, plane: Plane, around: Aabb, tolerance: Toler
     return Solids.box(size, sideName(face), Frame(origin, frame.x, frame.y), tolerance).orFail().onSurface(plane, null, tolerance)
 }
 
-/** The inside of [face]'s cylinder as a solid, reaching past [around] along its axis. */
-private fun withinCylinder(face: Face, cylinder: Cylinder, around: Aabb, tolerance: Tolerance): Body {
-    val heights = around.corners.map { (it - cylinder.frame.origin) dot cylinder.frame.z }
+/**
+ * The inside of the cylinder of [faces], a wall of one cylinder, as a solid reaching past [around] along its axis. A
+ * wall a file writes in pieces, as a hole's in two halves, goes on in as many, parted where its seams run and each named
+ * for its own piece: carried on, each half stays a face of its own (report 410).
+ */
+private fun withinCylinder(faces: List<Face>, cylinder: Cylinder, around: Aabb, tolerance: Tolerance): Body {
+    val axis = cylinder.frame
+    val heights = around.corners.map { (it - axis.origin) dot axis.z }
     val margin = around.size.length * SIDE_MARGIN
-    val from = cylinder.frame.origin + cylinder.frame.z * (heights.min() - margin)
+    val from = axis.origin + axis.z * (heights.min() - margin)
     val height = heights.max() - heights.min() + 2 * margin
-    return Solids.cylinder(cylinder.radius, height, sideName(face), Frame(from, cylinder.frame.x, cylinder.frame.y), tolerance)
-        .orFail().onSurface(cylinder, null, tolerance)
+    val frame = Frame(from, axis.x, axis.y)
+    val angle = { p: Vec3 -> (p - axis.origin).let { atan2(it dot axis.y, it dot axis.x) } }
+    val seams = faces.flatMap { it.edges }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        .filter { (it.curve as? Line)?.let { line -> (line.direction cross axis.z).length <= SAME_AXIS } ?: false }
+        .map { angle(it.midpoint) }.sorted()
+    if (faces.size < 2 || seams.size < 2) {
+        return Solids.cylinder(
+            cylinder.radius,
+            height,
+            sideName(faces.first()),
+            frame,
+            tolerance,
+        ).orFail().onSurface(cylinder, null, tolerance)
+    }
+    val at = { a: Double -> Vec2(cylinder.radius * cos(a), cylinder.radius * sin(a)) }
+    val arcs = (seams.drop(1) + (seams.first() + TWO_PI)).map { Segment.ArcTo(at(it), Vec2(0.0, 0.0), true) }
+    val made = Solids.extrude(Profile(ProfileLoop.Path(at(seams.first()), arcs)), frame, height, "carried", tolerance).orFail()
+    // Each piece is named for the face of the wall that turns the same way: the one whose middle lies nearest it.
+    val middle = { face: Face ->
+        face.edges.fold(Vec3.ZERO) { sum, edge ->
+            sum +
+                (edge.midpoint - axis.origin).let { it - axis.z * (it dot axis.z) }.normalized()
+        }
+    }
+    val named = Body(
+        made.faces.map { face ->
+            if (face.surface !is Cylinder) {
+                face
+            } else {
+                val way = middle(face)
+                val own = faces.maxBy { middle(it).normalized() dot way.normalized() }
+                Face(face.surface, face.forward, face.loops, FaceName(sideName(own)), setOf(own.name))
+            }
+        },
+    )
+    return named.onSurface(cylinder, null, tolerance)
 }
 
 /** The inside of [face]'s cone as a solid, on the face's side of its apex, reaching past [around] along its axis. */
@@ -471,6 +518,19 @@ private fun runOut(face: Face, corner: Vec2, flat: (Vec3) -> Vec2, far: Double):
 private fun sideName(face: Face) = "${face.name}$SIDE_MARK"
 
 /**
+ * The names of [body]'s faces that share a surface with another face beside them, as a file writes a hole's wall in two
+ * halves, and of the pieces that carry them on through a wedge: Booleans keep each apart from the others.
+ */
+internal fun wallPieces(body: Body, tolerance: Tolerance): Set<FaceName> {
+    val neighbours = body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+    val pieces = neighbours.filterValues { it.size == 2 }.filter { (edge, faces) ->
+        val (a, b) = faces
+        a !== b && a.surface.coincidesWith(b.surface, tolerance, edge.midpoint)
+    }.values.flatten().distinct()
+    return pieces.flatMapTo(HashSet()) { listOf(it.name, FaceName(sideName(it))) }
+}
+
+/**
  * This solid with each of its faces that lies on [surface] given that very surface, and [name] where one is given: a
  * Boolean then takes the face and the body's own on that surface for faces of one surface, whatever the last digits
  * of the numbers each was made from.
@@ -482,7 +542,7 @@ internal fun Body.onSurface(surface: Surface, name: FaceName?, tolerance: Tolera
         val normal = surface.normal(surface.parameters(at))
         val lies =
             points.all { abs(surface.signedDistance(it)) <= tolerance.linear } && abs(normal dot face.normalAt(at)) >= PARALLEL_NORMALS
-        if (lies) Face(surface, (normal dot face.normalAt(at)) > 0.0, face.loops, name ?: face.name) else face
+        if (lies) Face(surface, (normal dot face.normalAt(at)) > 0.0, face.loops, name ?: face.name, face.origins) else face
     },
 )
 
@@ -501,6 +561,9 @@ private const val ALONG = 1e-9
 /** How far past what it holds a pocket's box reaches, and each side's solid past that, as shares of its size. */
 private const val COVER = 0.25
 private const val SIDE_MARGIN = 0.5
+
+/** How near, as a sine, a seam between two pieces of a cylinder's wall runs along its axis. */
+private const val SAME_AXIS = 1e-6
 
 /** How far an open wall's outline runs on and is closed, in sizes of what it is to hold. */
 private const val FAR = 64.0

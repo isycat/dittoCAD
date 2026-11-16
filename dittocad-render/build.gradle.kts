@@ -27,6 +27,9 @@ kotlin {
         }
         jvmTest.dependencies {
             runtimeOnly(libs.skiko.windows)
+            runtimeOnly(libs.skiko.linux)
+            runtimeOnly(libs.skiko.macos.x64)
+            runtimeOnly(libs.skiko.macos.arm64)
             implementation(kotlin("test"))
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:${libs.versions.kotlinx.coroutines.get()}")
         }

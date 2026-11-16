@@ -37,11 +37,11 @@ import kotlin.test.assertTrue
 internal val BACKGROUND = Rgb(30, 32, 36)
 
 /** Pixels of an image as premultiplied ARGB, rows from the top. */
-private class Pixels(val width: Int, val height: Int, val argb: IntArray) {
+internal class Pixels(val width: Int, val height: Int, val argb: IntArray) {
     operator fun get(x: Int, y: Int) = argb[y * width + x]
 }
 
-private fun Image.pixels(): Pixels {
+internal fun Image.pixels(): Pixels {
     val surface = Surface.makeRaster(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
     surface.canvas.drawImage(this, 0f, 0f, Paint().apply { blendMode = BlendMode.SRC })
     val bytes = checkNotNull(Bitmap.makeFromImage(surface.makeImageSnapshot()).readPixels()) { "the surface's pixels could not be read" }
@@ -55,7 +55,7 @@ private fun Image.pixels(): Pixels {
     return Pixels(width, height, argb)
 }
 
-private fun writeImage(name: String, pixels: Pixels, over: Int = 0xff1e2024.toInt()) {
+internal fun writeImage(name: String, pixels: Pixels, over: Int = 0xff1e2024.toInt()) {
     val reports = File("build/reports/render").apply { mkdirs() }
     val image = BufferedImage(pixels.width, pixels.height, BufferedImage.TYPE_INT_RGB)
     for (y in 0 until pixels.height) for (x in 0 until pixels.width) image.setRGB(x, y, onto(pixels[x, y], over))

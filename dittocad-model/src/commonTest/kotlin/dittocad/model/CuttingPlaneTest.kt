@@ -106,6 +106,21 @@ class CuttingPlaneTest {
     }
 
     @Test
+    fun aVolumeApartFromThePlaneEditedMakesThePlaneNoAgain() {
+        val apart = ExtrudeFeature(ProfileDefinition.Rectangle("5 mm", "5 mm"), "4 mm", origin = listOf("30 mm", "0 mm", "0 mm"))
+        val made = part(block(), plane(), apart)
+        val evaluator = Evaluator()
+        evaluator.evaluate(made)
+        val before = evaluator.computations
+        val taller = made.updating(FeatureId("F3")) { it.copy(definition = apart.copy(distance = "6 mm")) }
+        assertEquals(setOf(behind, inFront, BodyId("F3")), evaluator.evaluate(taller).bodies.keys)
+        assertEquals(1, evaluator.computations - before, "the volume apart alone, not the plane")
+        // Moved across the plane, it is split too.
+        val across = made.updating(FeatureId("F3")) { it.copy(definition = apart.copy(origin = listOf("8 mm", "0 mm", "0 mm"))) }
+        assertEquals(4, evaluator.evaluate(across).bodies.size, "the block's two pieces and the moved volume's two")
+    }
+
+    @Test
     fun aPlaneThatMissesAVolumeLeavesItWhole() {
         val far = ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("50 mm", "0 mm", "0 mm")), Cutting())
         val evaluation = evaluate(part(block(), far))

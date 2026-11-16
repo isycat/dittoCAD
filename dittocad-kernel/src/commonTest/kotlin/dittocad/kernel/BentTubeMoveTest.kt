@@ -16,6 +16,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -32,17 +34,40 @@ private const val RIM = 1.0
  * thicker or thinner is the whole tube made so: its bends stay bends of it, and do not stand apart from the straights.
  */
 class BentTubeMoveTest {
-    /** Up [STRAIGHT], a quarter bend of radius [BEND], then [STRAIGHT] along +x, a tube [radius] round. */
-    private fun tube(radius: Double): Body {
+    /**
+     * Up [STRAIGHT], a quarter bend of radius [BEND], then [STRAIGHT] along +x, a tube [radius] round; the bend in two
+     * arcs, where [inTwo], each its own pieces of the one torus, as the Wabeco rod's are.
+     */
+    private fun tube(radius: Double, inTwo: Boolean = false): Body {
+        val centre = Vec3(BEND, 0.0, STRAIGHT)
+        val halfway = centre + Vec3(-cos(PI / 4), 0.0, sin(PI / 4)) * BEND
+        val bend = if (inTwo) {
+            listOf(PathPiece.ArcTo(halfway, centre, Vec3.Y), PathPiece.ArcTo(Vec3(BEND, 0.0, STRAIGHT + BEND), centre, Vec3.Y))
+        } else {
+            listOf(PathPiece.ArcTo(Vec3(BEND, 0.0, STRAIGHT + BEND), centre, Vec3.Y))
+        }
         val path = SweepPath(
             Vec3.ZERO,
-            listOf(
-                PathPiece.LineTo(Vec3(0.0, 0.0, STRAIGHT)),
-                PathPiece.ArcTo(Vec3(BEND, 0.0, STRAIGHT + BEND), Vec3(BEND, 0.0, STRAIGHT), Vec3.Y),
-                PathPiece.LineTo(Vec3(BEND + STRAIGHT, 0.0, STRAIGHT + BEND)),
-            ),
+            listOf(PathPiece.LineTo(Vec3(0.0, 0.0, STRAIGHT))) + bend + PathPiece.LineTo(Vec3(BEND + STRAIGHT, 0.0, STRAIGHT + BEND)),
         )
         return Solids.sweep(Profile.circle(radius), Frame.WORLD, path, "s").orThrow()
+    }
+
+    /**
+     * A bend in two arcs is four pieces of one torus where the arcs meet, two seams crossing: they meet at one point once
+     * moved as they did, the seams placing it, and the tube is the one made that thick.
+     */
+    @Test
+    fun aTubeWhoseBendIsInTwoArcsIsMadeThickerWhole() {
+        val body = tube(TUBE, inTwo = true)
+        assertEquals(4, body.faces.count { it.surface is Torus }, "the bend's two arcs, each in halves")
+        val piece = body.faces.first { it.surface is Cylinder }
+        listOf(0.5, -0.5, 0.05).forEach { by ->
+            val moved = Shells.moveFace(body, piece.name, by).orThrow()
+            val radius = TUBE + by
+            assertNear(PI * radius * radius * length, checkedProperties(moved).volume, what = "moved $by:")
+            assertMovesBack(body, piece.name, by, moved)
+        }
     }
 
     private val length = 2 * STRAIGHT + BEND * PI / 2

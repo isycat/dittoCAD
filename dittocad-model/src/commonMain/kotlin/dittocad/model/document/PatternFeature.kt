@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
  * Copies of the volume feature [source] made or acted with, or of [body] as every other feature leaves it where one
  * is named ([source] made it), [count] in all with the source's own, each moved one more step of [placement] than
  * the last, acting as [operation] says: new bodies, or added to, cut from or intersected with the bodies they meet.
+ * Where [across] is given, that row is repeated in its second direction, a rectangular pattern of [count] by its count.
  */
 @Serializable
 @SerialName("pattern")
@@ -17,6 +18,7 @@ data class PatternFeature(
     val count: String = "2",
     override val operation: Operation = Operation.NewBody,
     val body: BodyId? = null,
+    val across: Across? = null,
 ) : FeatureDefinition {
 
     override fun withOperation(operation: Operation): PatternFeature = copy(operation = operation)
@@ -25,7 +27,7 @@ data class PatternFeature(
         is Placement.Along -> namesIn(placement.spacing)
         is Placement.Around -> namesIn(placement.angle) + placement.origin.flatMap(::namesIn)
         is Placement.Path -> placement.distance?.let(::namesIn).orEmpty()
-    }
+    } + across?.let { namesIn(it.spacing) + namesIn(it.count) }.orEmpty()
 
     override val sketchesRead: List<FeatureId> get() = listOfNotNull((placement as? Placement.Path)?.sketch)
 
@@ -33,3 +35,7 @@ data class PatternFeature(
 
     override val repeated: FeatureId get() = source
 }
+
+/** A pattern's second direction: its whole row [count] times in all, each [spacing] further along [axis] than the last. */
+@Serializable
+data class Across(val axis: Axis = Axis.Y, val spacing: String = "10 mm", val count: String = "2")

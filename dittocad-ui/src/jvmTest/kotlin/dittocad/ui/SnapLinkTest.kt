@@ -1,13 +1,16 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.pressKey
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
@@ -24,6 +27,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -107,6 +111,58 @@ class SnapLinkTest {
         return Offset(at.x.toFloat(), at.y.toFloat())
     }
 
+    /** Snaps the hole's first arrow to the block's corner in the window, as [anArrowSnappedToACornerAsksAndAlwaysKeepsItThereAndInTheSettings] does. */
+    private fun ComposeUiTest.snapTheHoleToTheCorner() {
+        sample.view.select(Selection.Feature(hole))
+        waitForIdle()
+        onNodeWithTag("$DRAG_HANDLE:${HandleName.ORIGIN[0]}").performMouseInput { click(center) }
+        waitForIdle()
+        val corner = pixel(Vec3(0.0, 0.0, 20.0))
+        view().performMouseInput { moveTo(corner) }
+        waitForIdle()
+        view().performMouseInput { click(corner) }
+        waitForIdle()
+        onNodeWithTag(LINK_QUESTION).assertExists()
+    }
+
+    /** docs/ux-standards.md §4: a heads-up question is answered by its answers' underlined letters, and Escape says No. */
+    @Test
+    fun theQuestionIsAnsweredByItsLettersAndEscapeSaysNo() = uiTest {
+        setContent { App(Workspace(sample)) }
+        snapTheHoleToTheCorner()
+        onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        onNodeWithTag(LINK_QUESTION).assertDoesNotExist()
+        assertEquals(emptyList(), sample.document.snapLinks, "Escape answered No")
+        sample.undo()
+        waitForIdle()
+        snapTheHoleToTheCorner()
+        onNodeWithTag(APP_ROOT).performKeyInput { pressKey(Key.Y) }
+        waitForIdle()
+        onNodeWithTag(LINK_QUESTION).assertDoesNotExist()
+        assertEquals(1, sample.document.snapLinks.size, "Y answered Yes")
+    }
+
+    @Test
+    fun everyAnswerHasItsOwnLetterAndEnterGivesTheDefault() {
+        val given = mutableListOf<String>()
+        val question = Question(
+            "Create link?",
+            LINK_QUESTION,
+            LinkAnswer.entries.map { answer ->
+                Answer(answer.marked, escape = answer == LinkAnswer.NO, default = answer == LinkAnswer.YES) { given += answer.label }
+            },
+        )
+        assertEquals(listOf('A', 'Y', 'N', 'V'), question.answers.map { it.letter })
+        assertEquals("Never", question.answers.last().label)
+        listOf("A", "Y", "N", "V", "Escape", "Enter").forEach { question.answerFor(it)?.give?.invoke() }
+        assertEquals(listOf("Always", "Yes", "No", "Never", "No", "Yes"), given)
+        assertNull(question.answerFor("Q"), "a letter no answer has answers nothing")
+        assertFailsWith<IllegalArgumentException>("two answers may not share a letter") {
+            Question("?", "", listOf(Answer("&Yes") {}, Answer("&Yet") {}))
+        }
+    }
+
     @Test
     fun anArrowSnappedToACornerAsksAndAlwaysKeepsItThereAndInTheSettings() = uiTest {
         sample.view.select(Selection.Feature(hole))
@@ -125,6 +181,8 @@ class SnapLinkTest {
         waitForIdle()
         onNodeWithTag(LINK_QUESTION).assertDoesNotExist()
         assertEquals(SnapLinking.ALWAYS, workspace.modelling.linking, "the settings say so from now on")
+        // The handle opened the move tool; applied, the move and its link are one edit.
+        sample.applyMove()
         val link = sample.document.snapLinks.single()
         assertEquals(HandleOwner.Feature(hole), link.handle.of)
         assertEquals(listOf(HandleName.ORIGIN[0]), link.handle.names, "by the arrow it was snapped with")

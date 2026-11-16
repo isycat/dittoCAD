@@ -13,6 +13,7 @@ import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 /** Faces drafted for pulling from a mould, against volumes integrated over the height, slice by slice. */
 class DraftTest {
@@ -70,8 +71,7 @@ class DraftTest {
     /**
      * Report 396a: a fillet picked on one straight edge between a top and a drafted side, which runs on smoothly into the
      * cone of a drafted rounded corner. It follows the whole rim round the top, as picking every edge of it would, and
-     * the result is valid. Picked alone it is refused by name; it was built as a fillet ending on the cone it touches,
-     * after seconds of tracing, invalid.
+     * the result is valid. Picked alone, without its chain, it ends on the cone it runs on into, valid too.
      */
     @Test
     fun aFilletOnADraftedRimFollowsItRoundTheCorners() {
@@ -83,12 +83,11 @@ class DraftTest {
         val rim = checkNotNull(drafted.faceNamed(FaceName("box.top"))).edges
         assertEquals(8, rim.size, "four lines and four arcs round the top")
         val side = Blends.edgesBetween(drafted, FaceName("box.top"), FaceName("box.side0"))
-        val alone = assertIs<Outcome.Failed>(Blends.fillet(drafted, side, 0.5, "t")).failure
-        assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, alone.kind, alone.message)
-        assertEquals("blend the edges it runs on into as well: the whole tangent chain", alone.remedy, alone.message)
+        val alone = checkedProperties(Blends.fillet(drafted, side, 0.5, "t").orThrow()).volume
         val picked = Blends.fillet(drafted, side, 0.5, "t", chain = true).orThrow()
         val all = Blends.fillet(drafted, rim, 0.5, "t").orThrow()
         assertNear(checkedProperties(all).volume, checkedProperties(picked).volume, what = "one edge picked or the whole rim")
+        assertTrue(checkedProperties(picked).volume < alone, "the rim takes more than its one edge")
         assertEquals(8, picked.faces.count { it.name.value.startsWith("t") }, "a fillet face along each edge of the rim")
     }
 

@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.LineStyle
@@ -44,13 +43,11 @@ import dittocad.model.evaluation.SolvedSketch
 /** Marks the action bar's surface while it offers the open sketch's tools. */
 const val SKETCH_BAR = "sketch-bar"
 
-/** Marks how defined the open sketch is, in its bar; a click picks what can still move. */
-const val SKETCH_FREEDOM = "sketch-freedom"
-
 /**
  * What the open sketch offers: its drawing tools, the one drawing lit; the constraints that can be put on what is
- * picked; how defined the sketch is, a click on which picks what can still move; and the ways out, each once:
- * extruding it, cutting with it, and finishing it. The contents alone, for whichever bar holds them.
+ * picked; and the ways out, each once: extruding it and cutting with it, where nothing or only regions are picked, and
+ * finishing it. How defined it is stands in its inspector; splitting curves off is on their menu. The contents alone,
+ * for whichever bar holds them.
  */
 @Composable
 fun RowScope.SketchActions(workspace: Workspace, session: Session) {
@@ -58,7 +55,7 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     val feature = mode.feature ?: return
     SketchTool.entries.filter { it.listed }.forEach { tool ->
         ToolButton(SketchCommands.toolIcon(tool), tool.title + keysOf(workspace, SketchCommands.toolCommand(tool)), mode.tool == tool) {
-            mode.use(tool)
+            mode.use(tool, Taking.ONCE)
         }
     }
     Divider()
@@ -71,10 +68,8 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         workspace.runCommand(SketchCommands.CONSTRUCTION)
     }
     listOf(
-        SketchCommands.USE_OUTLINE to Icons.Outlined.CropFree,
         SketchCommands.OFFSET to Icons.Outlined.FilterNone,
         SketchCommands.MIRROR to Icons.Outlined.Flip,
-        SketchCommands.SPLIT to Icons.AutoMirrored.Outlined.CallSplit,
     ).forEach { (id, icon) ->
         val command = workspace.commands.firstOrNull { it.id == id }
         ToolButton(
@@ -88,13 +83,14 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         }
     }
     Divider()
-    session.evaluation.sketches[feature]?.let { Freedom(session, it) }
-    Divider()
-    ToolButton(Icons.Outlined.Upload, Sweep.EXTRUDE.title + keysOf(workspace, SketchCommands.EXTRUDE), lit = false) {
-        session.sweepSketch(feature, Sweep.EXTRUDE)
-    }
-    ToolButton(Icons.Outlined.ContentCut, Sweep.CUT.title + keysOf(workspace, SketchCommands.CUT), lit = false) {
-        session.sweepSketch(feature, Sweep.CUT)
+    // Made from the sketch or its picked regions: offered only where what is picked is regions, or nothing.
+    if (mode.picked.all { it is SketchItem.Region }) {
+        ToolButton(Icons.Outlined.Upload, Sweep.EXTRUDE.title + keysOf(workspace, SketchCommands.EXTRUDE), lit = false) {
+            session.sweepSketch(feature, Sweep.EXTRUDE)
+        }
+        ToolButton(Icons.Outlined.ContentCut, Sweep.CUT.title + keysOf(workspace, SketchCommands.CUT), lit = false) {
+            session.sweepSketch(feature, Sweep.CUT)
+        }
     }
     ToolButton(Icons.Outlined.Check, "Finish" + keysOf(workspace, SketchCommands.FINISH), lit = false) { mode.open(null) }
 }
@@ -102,72 +98,6 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
 @Composable
 private fun Divider() =
     VerticalDivider(Modifier.height(DIVIDER).padding(horizontal = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-
-/**
- * How defined the sketch is; where something can still move, a click opens the list of what can, each named as the
- * Elements panel names it, lit in the drawing while the pointer is on it, picked by a click, added with Shift.
- */
-@Composable
-private fun Freedom(session: Session, solved: SolvedSketch) {
-    var listed by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    val free = freeItems(session, solved)
-    val (text, colour) = when {
-        solved.conflicting.isNotEmpty() -> "Over-constrained" to colors.error
-        solved.freedom.count == 0 -> "Fully defined" to colors.onSurfaceVariant
-        else -> "${solved.freedom.count} free" to colors.primary
-    }
-    val pick = Modifier.pointerTarget().clickable(enabled = free.isNotEmpty()) { listed = true }
-    // As wide as its longest wording, so the buttons after it never move under the pointer as the sketch changes.
-    Box(
-        Modifier.testTag(SKETCH_FREEDOM).then(pick).widthIn(min = FREEDOM_WIDTH).padding(horizontal = 8.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, style = MaterialTheme.typography.labelLarge, color = colour)
-        if (listed && free.isNotEmpty()) FreeList(session, solved, free) { listed = false }
-    }
-}
-
-/** Marks each row of the list of what can still move in a sketch. */
-const val FREE_ROW = "free-row"
-
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchItem>, close: () -> Unit) {
-    val mode = session.view.sketch
-    val names = sketchOf(session, mode.feature)?.let { SketchNames(it, solved) } ?: return
-    DropdownMenu(expanded = true, onDismissRequest = {
-        mode.hovered = null
-        close()
-    }) {
-        ClosesOnEscape {
-            mode.hovered = null
-            close()
-        }
-        free.forEach { item ->
-            val name = when (item) {
-                is SketchItem.Point -> names.point(item.id)
-                is SketchItem.Curve -> names.curve(item.id)
-                is SketchItem.Constraint, is SketchItem.Region -> return@forEach
-            }
-            Text(
-                name,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.fillMaxWidth().testTag(FREE_ROW).padding(horizontal = 12.dp, vertical = 6.dp)
-                    .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
-                    .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null }
-                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.isShiftPressed) },
-            )
-        }
-    }
-}
-
-/** What can still move in the open sketch: its free points and the curves that move with them. */
-fun freeItems(session: Session, solved: SolvedSketch): List<SketchItem> {
-    val sketch = sketchOf(session, session.view.sketch.feature) ?: return emptyList()
-    return solved.freedom.points.map { SketchItem.Point(it) } +
-        sketch.curves.filter { curveIsFree(it, solved) }.map { SketchItem.Curve(it.id) }
-}
 
 /** Adds [constraint] to sketch [feature], from what was picked, which it then lets go; a conflict it makes is asked about. */
 fun Session.constrain(feature: FeatureId, constraint: SketchConstraint) {
@@ -204,4 +134,3 @@ fun Session.constrainArmed(feature: FeatureId) {
 }
 
 private val DIVIDER = 28.dp
-private val FREEDOM_WIDTH = 128.dp

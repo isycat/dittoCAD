@@ -76,28 +76,5 @@ internal class Expansion private constructor(private val terms: DoubleArray) {
             result[result.size - 1] = carry
             return result
         }
-
-        /** The exact rounding error of `a + b`, given `sum = a + b`. */
-        private fun sumError(a: Double, b: Double, sum: Double): Double {
-            val bVirtual = sum - a
-            val aVirtual = sum - bVirtual
-            return (a - aVirtual) + (b - bVirtual)
-        }
-
-        /** The exact rounding error of `a * b`, given `product = a * b`. */
-        private fun productError(a: Double, b: Double, product: Double): Double {
-            val aSplit = SPLITTER * a
-            val aHigh = aSplit - (aSplit - a)
-            val aLow = a - aHigh
-            val bSplit = SPLITTER * b
-            val bHigh = bSplit - (bSplit - b)
-            val bLow = b - bHigh
-            val error1 = product - aHigh * bHigh
-            val error2 = error1 - aLow * bHigh
-            val error3 = error2 - aHigh * bLow
-            return aLow * bLow - error3
-        }
-
-        private const val SPLITTER = 134217729.0 // 2^27 + 1
     }
 }

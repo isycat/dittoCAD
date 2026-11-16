@@ -63,7 +63,8 @@ data class Transform(val row0: Vec3, val row1: Vec3, val row2: Vec3, val transla
 
     fun inverse(): Transform {
         val rotation = Transform(columnX, columnY, columnZ, Vec3.ZERO)
-        return rotation.copy(translation = -rotation.direction(translation))
+        // Added to nought, a nought move stays +0.0, so the inverse of the identity is the identity (a -0.0 is another number).
+        return rotation.copy(translation = Vec3.ZERO - rotation.direction(translation))
     }
 
     private val columnX get() = Vec3(row0.x, row1.x, row2.x)

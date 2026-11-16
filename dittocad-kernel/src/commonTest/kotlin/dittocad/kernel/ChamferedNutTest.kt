@@ -1,0 +1,92 @@
+package dittocad.kernel
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.tan
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+private const val FLAT = 6.5
+private const val HIGH = 6.5
+
+/** How near, in millimetres, a corner where two surfaces touched is found again. */
+private const val TOUCH = 1e-6
+private const val CORNERS = 6
+
+/** How much wider than the hexagon's corners the cone's foot is, that it cuts nothing there. */
+private const val FOOT = 1.2
+
+/**
+ * A nut's top chamfered by a cone whose circle on the top touches each flat at its middle: there the cone lies in two
+ * pieces either side, and the top, the flat and the cone's two pieces meet at one point. The top moved down meets each
+ * flat along a short edge between two corners, one each side; moved up, its circle comes away from the flats, and the
+ * two pieces of the cone part along a line of it. Each is the hexagonal prism of the new height, cut by the cone where
+ * it stood, every face kept by name. Before, the top moved down found the one corner on one side alone and was a
+ * sliver off, and moved up was refused.
+ */
+class ChamferedNutTest {
+    private fun nut(high: Double): Body {
+        val corner = FLAT / cos(PI / CORNERS)
+        val hexagon = (0 until CORNERS).map { Vec2(corner * cos(it * 2 * PI / CORNERS), corner * sin(it * 2 * PI / CORNERS)) }
+        val prism = Solids.extrude(Profile.polygon(hexagon), Frame.WORLD, high, "p").orThrow()
+        val wide = corner * FOOT
+        val slope = tan(PI / CORNERS)
+        val profile = Profile.polygon(
+            listOf(
+                Vec2(0.0, -1.0),
+                Vec2(wide, -1.0),
+                Vec2(wide, HIGH - (wide - FLAT) * slope),
+                Vec2(
+                    0.0,
+                    HIGH + FLAT * slope,
+                ),
+            ),
+        )
+        val cone = Solids.revolve(profile, Frame(Vec3.ZERO, Vec3.X, Vec3.Z), Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), 2 * PI, "k").orThrow()
+        return Booleans.intersect(prism, cone).orThrow()
+    }
+
+    private fun assertTopMoved(by: Double) {
+        val body = nut(HIGH)
+        val top = body.faces.single { it.normalAt(it.bounds.center).distanceTo(Vec3.Z) < 1e-9 }
+        val moved = Shells.moveFace(body, top.name, by).orThrow()
+        assertNear(checkedProperties(nut(HIGH + by)).volume, checkedProperties(moved).volume, what = "the top moved $by")
+        assertEquals(body.faces.map { it.name }.toSet(), moved.faces.map { it.name }.toSet(), "the top moved $by: its faces")
+        assertEquals(body.vertices.size + CORNERS, moved.vertices.size, "the top moved $by: a corner more at each flat")
+    }
+
+    @Test
+    fun theTopMovedDownMeetsEachFlatAlongAnEdge() {
+        assertTopMoved(-0.005)
+        assertTopMoved(-0.5)
+    }
+
+    @Test
+    fun theTopMovedUpComesAwayFromTheFlats() {
+        assertTopMoved(0.005)
+        assertTopMoved(0.5)
+    }
+
+    /**
+     * The top moved down and back up is the nut again: the corners its move down split, back where they were, are one
+     * corner each, the short edge the split made between them closed to a point.
+     */
+    @Test
+    fun theTopMovedDownAndBackIsTheNut() = listOf(0.005, 0.5).forEach { by ->
+        val body = nut(HIGH)
+        val top = body.faces.single { it.normalAt(it.bounds.center).distanceTo(Vec3.Z) < 1e-9 }
+        val down = Shells.moveFace(body, top.name, -by).orThrow()
+        // Where the circle touched the flat, the corner is found again only as near as the touch allows.
+        assertMovesBack(body, top.name, -by, down, near = TOUCH)
+    }
+}

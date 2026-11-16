@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,14 +89,22 @@ data class CubeView(val x: Int, val y: Int, val z: Int) {
  * a quarter turn about the vertical, the way each points.
  */
 @Composable
-fun ViewCube(camera: Camera, turns: (CubeView) -> Unit, spins: (Int) -> Unit, modifier: Modifier = Modifier, carrying: Carry? = null) {
+fun ViewCube(
+    cameraOf: () -> Camera,
+    turns: (CubeView) -> Unit,
+    spins: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    carrying: Carry? = null,
+) {
+    SideEffect { PanelWork.seen("ViewCube") }
     val colors = MaterialTheme.colorScheme
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelMedium
     var hovered by remember { mutableStateOf<CubeView?>(null) }
     var inside by remember { mutableStateOf(false) }
     var spinHovered by remember { mutableStateOf<CubeSpin?>(null) }
-    val seen by rememberUpdatedState(camera)
+    // The camera read where it is drawn and pointed at, never where it is composed: a turn of the view only draws again.
+    val seen by rememberUpdatedState(cameraOf)
     val carries by rememberUpdatedState(carrying)
     val input = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
@@ -106,7 +115,7 @@ fun ViewCube(camera: Camera, turns: (CubeView) -> Unit, spins: (Int) -> Unit, mo
                 val change = event.changes.first()
                 val (width, height) = size.width.toFloat() to size.height.toFloat()
                 val spin = spinAt(change.position, width, height, shown = inside || event.type == PointerEventType.Enter)
-                val view = if (spin == null) viewAt(seen, change.position, width, height) else null
+                val view = if (spin == null) viewAt(seen(), change.position, width, height) else null
                 when (event.type) {
                     PointerEventType.Press -> pull.press()
                     PointerEventType.Move, PointerEventType.Enter -> {
@@ -122,8 +131,8 @@ fun ViewCube(camera: Camera, turns: (CubeView) -> Unit, spins: (Int) -> Unit, mo
                     PointerEventType.Release -> when {
                         // Where it is let go counts too: the last stretch may come with the release.
                         pull.release(change.positionChange(), carries) -> carries?.letGo?.invoke()
-                        spin != null -> spins(spin.quarters(seen))
-                        view != null -> turns(lookFrom(seen, view))
+                        spin != null -> spins(spin.quarters(seen()))
+                        view != null -> turns(lookFrom(seen(), view))
                     }
                 }
                 // Pulled past the dead zone while pressed, it is carried, whatever the event: a quick pull outruns it.
@@ -138,6 +147,7 @@ fun ViewCube(camera: Camera, turns: (CubeView) -> Unit, spins: (Int) -> Unit, mo
         }
     }
     Canvas(modifier.size(CUBE_SIZE).testTag(VIEW_CUBE).semantics { contentDescription = "view cube" }.then(input)) {
+        val camera = seen()
         // Each axis's letter where the cube is in front of it goes first, for the cube to cover.
         val letters = AXES.map { (direction, colour, letter) ->
             val tip = CORNER + direction * (AXIS_LENGTH + LETTER_GAP)

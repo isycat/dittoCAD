@@ -52,14 +52,12 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     }
     if (equation != null) EquationCurveSection(session, feature, equation)
     Heading("Sketch")
-    Caption(
-        when {
-            solved == null -> "Not solved"
-            solved.conflicting.isNotEmpty() -> "Its constraints cannot all hold"
-            solved.freedom.count == 0 -> "Fully defined"
-            else -> "${solved.freedom.count} free"
-        },
-    )
+    // How defined it is: while it is open, a click lists what can still move (owner report 175, moved off the bar).
+    when {
+        solved == null -> Caption("Not solved")
+        open -> SketchFreedom(session, solved)
+        else -> Caption(freedomText(solved))
+    }
     solved?.let { Caption(regionsText(it.regions)) }
     if (!open) Button(onClick = { session.openSketch(feature) }, Modifier.padding(vertical = 8.dp)) { Text("Edit sketch") }
     // Where it is drawn: in a sketch it is part of, on a face it follows, on a plane through the origin; moved from

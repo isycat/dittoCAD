@@ -69,7 +69,6 @@ class ConstraintBothOrdersTest {
             workspace.runKeys("C")
             click(centre)
             click(rim)
-            workspace.runKeys("Escape")
         }
     }
 

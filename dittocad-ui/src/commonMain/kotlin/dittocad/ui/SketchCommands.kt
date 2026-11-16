@@ -10,7 +10,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Commit
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
@@ -53,10 +52,8 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.linkTo
-import dittocad.model.evaluation.outlineOf
 import dittocad.model.evaluation.splittingSketch
 import dittocad.model.evaluation.unlinking
-import dittocad.model.evaluation.using
 import dittocad.viewport.FaceKey
 
 /** The commands that make, draw and constrain sketches. */
@@ -71,7 +68,6 @@ object SketchCommands {
     const val MIRROR = "sketch.mirror"
     const val OFFSET = "sketch.offset"
     const val FLIP_OFFSET = "sketch.flip-offset"
-    const val USE_OUTLINE = "sketch.use-outline"
     const val UNLINK_CURVES = "sketch.unlink-curves"
     const val CONSTRUCTION = "sketch.construction"
     const val SPLIT = "sketch.split"
@@ -106,19 +102,6 @@ object SketchCommands {
             part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item ->
                 definition.curves.firstOrNull { it.id == item.id }
             }.filterNot { it is EquationCurve }.takeIf { it.isNotEmpty() }
-        }
-    }
-
-    /**
-     * The open sketch, the face it lies on as the part in front has it, and the edges round that face it does not use yet:
-     * none where it lies on no face, or uses every edge round it.
-     */
-    private fun Workspace.outlineToUse(): OutlineToUse? = openSketch()?.let { (part, sketch) ->
-        val link = sketchOf(part, sketch)?.faceLink ?: return@let null
-        val solved = part.evaluation.sketches[sketch] ?: return@let null
-        val taken = sketchOf(part, sketch)?.constraints.orEmpty().filterIsInstance<SketchConstraint.UsesEdge>().map { it.edge }.toSet()
-        outlineOf(link, part.evaluation.bodies).filter { it.first !in taken }.takeIf { it.isNotEmpty() }?.let {
-            OutlineToUse(part, sketch, it, solved.frame)
         }
     }
 
@@ -285,21 +268,6 @@ object SketchCommands {
             part.editSketch(sketch) { it.flippedOffset(solved, index) ?: it }
             part.view.sketch.pick(null, adding = false)
         },
-        // A curve on each edge round the face the sketch lies on, held there as the model changes (report 352).
-        Command(USE_OUTLINE, "Use the face's outline", SKETCH, Icons.Outlined.CropFree, available = {
-            it.outlineToUse() != null
-        }) { workspace ->
-            val use = checkNotNull(workspace.outlineToUse())
-            var unusable = 0
-            use.part.editSketch(use.sketch) { definition -> definition.using(use.edges, use.frame).also { unusable = it.unusable }.sketch }
-            if (unusable > 0) {
-                val edges = if (unusable == 1) "1 edge of the face is" else "$unusable edges of the face are"
-                workspace.notices.notify(
-                    Tab.Part(use.part),
-                    Notice("$edges neither straight nor round, so the sketch does not use them", failed = false),
-                )
-            }
-        },
         // The curves picked held on the model's edges no more: each stays where it is, a curve like any other.
         Command(UNLINK_CURVES, "Unlink from the model", SKETCH, Icons.Outlined.LinkOff, forSelection = true, available = {
             it.linkedPicked() != null
@@ -332,7 +300,7 @@ object SketchCommands {
         },
     ) + SketchTool.entries.filter { it.listed }.map { tool ->
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
-            checkNotNull(it.front).view.sketch.use(tool)
+            checkNotNull(it.front).view.sketch.use(tool, Taking.ONCE)
         }
     } + ConstraintKind.entries.map { kind ->
         // Offered whatever is picked: what is picked made the constraint at once, else the tool waits for the rest (report 351).
@@ -364,14 +332,6 @@ object SketchCommands {
         return kind.of(Picks(part.view.sketch.picked, sketch), solved)
     }
 }
-
-/** The edges round the face [sketch] lies on in [part] that it does not use yet, and the plane it lies in, [frame]. */
-private class OutlineToUse(
-    val part: Session,
-    val sketch: FeatureId,
-    val edges: List<Pair<dittocad.model.document.UsedEdge, dittocad.kernel.topology.Edge>>,
-    val frame: dittocad.kernel.math.Frame,
-)
 
 /** What is picked in a sketch, read as points, lines and circles or arcs. */
 class Picks(items: List<SketchItem>, sketch: SketchDefinition) {

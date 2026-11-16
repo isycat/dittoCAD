@@ -1,11 +1,14 @@
 package dittocad.exchange.step
 
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.partedAlongV
+import dittocad.kernel.geometry.sideAlongU
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
@@ -200,4 +203,31 @@ internal fun halves(surface: Surface, forward: Boolean): List<List<Loop>>? {
 internal fun closedAlongVAlone(surface: BSplineSurface): Boolean {
     val closes = { points: List<Vec3> -> points.first().distanceTo(points.last()) <= Tolerance.DEFAULT.linear }
     return surface.net.all(closes) && !surface.net.first().indices.all { j -> closes(surface.net.map { it[j] }) }
+}
+
+/** Whether every edge of [loops] is used twice in them, once each way: they bound nothing but the surface's seams. */
+internal fun onlySeams(loops: List<Loop>): Boolean {
+    val uses = loops.flatMap { it.coedges }.groupBy { it.edge }
+    return uses.isNotEmpty() && uses.values.all { use -> use.size == 2 && use[0].forward != use[1].forward }
+}
+
+/**
+ * A whole B-spline surface closed both ways round, as a ring of elliptic section turned a whole turn is, held as two
+ * bands, each on its half of the surface parted along v, between the rings where v starts and ends on it; null where
+ * the surface is not closed both ways. The kernel's B-spline surface goes on round its u alone: on one closed in v as
+ * well, the two sides of its seam along u were one place, and a face of all of it bounded nothing (report 405).
+ */
+internal fun closedBothWays(surface: BSplineSurface, forward: Boolean): List<Pair<BSplineSurface, List<Loop>>>? {
+    val closes = { points: List<Vec3> -> points.first().distanceTo(points.last()) <= Tolerance.DEFAULT.linear }
+    val aroundU = surface.net.first().indices.all { j -> closes(surface.net.map { it[j] }) }
+    if (!aroundU || !surface.net.all(closes)) return null
+    val span = surface.spanV
+    val middle = (span.start + span.endInclusive) / 2
+    val at = surface.knotsV.distinct().filter { it > span.start && it < span.endInclusive }.minByOrNull { abs(it - middle) } ?: middle
+    val (first, second) = surface.partedAlongV(at)
+    val ring = { curve: BSplineCurve -> Vertex(curve.point(curve.from)).let { Edge(curve, curve.from, curve.to, it, it) } }
+    val (seam, between) = ring(first.sideAlongU(atStart = true)) to ring(first.sideAlongU(atStart = false))
+    // Round the band with it on the left seen from outside: along u where v is least, back where it is most.
+    val band = { low: Edge, high: Edge -> listOf(Loop(listOf(Coedge(low, forward))), Loop(listOf(Coedge(high, !forward)))) }
+    return listOf(first to band(seam, between), second to band(between, seam))
 }

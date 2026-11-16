@@ -153,8 +153,11 @@ internal fun Map<BodyId, Body>.having(what: String, has: (BodyId, Body) -> Boole
 internal fun <T : Any> Map<BodyId, Body>.measured(what: String, measure: (Aabb?) -> T): T =
     (this as? Watched)?.measured(what, measure) ?: measure(boxOf(values))
 
-/** What a feature's computation made, with all it saw of the bodies it was given; [key] names it in the cache. */
-internal class Remembered<T>(val key: String, val seen: List<Seen>, val made: T) {
+/**
+ * What a feature's computation made, with all it saw of the bodies it was given and the names it had for what it reads,
+ * [named]; [key] names it in the cache.
+ */
+internal class Remembered<T>(val key: String, val seen: List<Seen>, val made: T, val named: List<String?> = emptyList()) {
     /** Where it was last found to hold, and what it left there. */
     val leads = Leads()
 }
@@ -171,6 +174,9 @@ internal class Leads {
 
     /** Whether [state] is the one it was last applied in. */
     fun from(state: Int): Boolean = from == state
+
+    /** The state it was last applied in; none before it was. */
+    val source: Int get() = from
 
     /** The state it leaves [state] in: the one it left it in last time, else a [fresh] one. */
     fun on(state: Int, fresh: () -> Int): Int {

@@ -124,11 +124,16 @@ private class Turns(discriminant: Harmonic, radius: Double, tolerance: Tolerance
     private fun least(angle: Double, within: Double): Double =
         minima.minByOrNull { abs(wrapped(it - angle, -PI, TWO_PI)) }?.takeIf { abs(wrapped(it - angle, -PI, TWO_PI)) <= within } ?: angle
 
-    val touches: List<Double> = zeros.filter { it.double && discriminant.bendAt(it.at) > 0.0 }.map { least(it.at, NEAR_LEAST) } + grazing +
-        slivers.map { (i, j) ->
-            val half = wrapped(simple[j] - simple[i], 0.0, TWO_PI) / 2
-            least(wrapped(simple[i] + half, 0.0, TWO_PI), half)
-        }
+    // A touch found twice, as a double zero and as the minimum beside a sliver both found where D grazes zero, is one: a
+    // branch traced from each of its copies came round the same loop again (two crossed cylinders, one inside the
+    // other's turn, report 405).
+    val touches: List<Double> = (
+        zeros.filter { it.double && discriminant.bendAt(it.at) > 0.0 }.map { least(it.at, NEAR_LEAST) } + grazing +
+            slivers.map { (i, j) ->
+                val half = wrapped(simple[j] - simple[i], 0.0, TWO_PI) / 2
+                least(wrapped(simple[i] + half, 0.0, TWO_PI), half)
+            }
+        ).fold(emptyList()) { kept, angle -> if (kept.any { abs(wrapped(it - angle, -PI, TWO_PI)) <= SAME_ANGLE }) kept else kept + angle }
 
     val crossings: List<Double> = simple.filterIndexed { index, _ -> slivers.none { (i, j) -> index == i || index == j } }
 }

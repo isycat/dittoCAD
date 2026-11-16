@@ -1,0 +1,110 @@
+package dittocad.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Marks a tool's hold menu, and the hold mark on a button that has one. */
+const val HOLD_MENU = "hold-menu"
+const val HOLD_MARK = "hold-mark"
+
+/**
+ * A tool's button with a hold menu (docs/ux-standards.md §3): a click taps it ([tapTool]); a press held past the
+ * long-press time opens its menu of ways, every way the selection cannot use shown disabled in its place. The gold hold
+ * mark in its corner says it has one.
+ */
+@Composable
+fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, description: String, enabled: Boolean) {
+    val menus = workspace.holdMenus
+    val open = menus.open == tool
+    DisposableEffect(menus, tool) {
+        menus.onBar += tool
+        onDispose { menus.onBar -= tool }
+    }
+    Box(Modifier.pointerInput(tool, enabled) { if (enabled) holdOpens { menus.open(tool, workspace) } }) {
+        // Lit while its menu is open, and while its key is held past the long-press time, so the hold is seen to be taken.
+        ToolButton(icon, description, open || workspace.heldKeys.holding(tool.tool), enabled) { workspace.runCommand(tool.tool) }
+        Box(
+            Modifier.align(
+                Alignment.BottomEnd,
+            ).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK).background(Constructing, CORNER),
+        )
+        if (open) HoldMenu(workspace, tool)
+    }
+}
+
+/** Waits for each press here and, where it is still down at the long-press time, calls [opens] and keeps its release from clicking. */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.holdOpens(opens: () -> Unit) = awaitEachGesture {
+    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+    val letGo = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
+    if (letGo == null) {
+        opens()
+        waitForUpOrCancellation(PointerEventPass.Initial)?.consume()
+    }
+}
+
+/** The hold menu open, where its tool's button is not on the bar to open it under: at [modifier]'s place. */
+@Composable
+fun UnanchoredHoldMenu(workspace: Workspace, modifier: Modifier) {
+    val tool = workspace.holdMenus.open?.takeIf { it !in workspace.holdMenus.onBar } ?: return
+    Box(modifier) { HoldMenu(workspace, tool) }
+}
+
+/** [tool]'s ways, a row each with its letter underlined, lit where the selection can use it, the lit row Enter's. */
+@Composable
+private fun HoldMenu(workspace: Workspace, tool: HoldTool) {
+    val menus = workspace.holdMenus
+    DropdownMenu(expanded = true, onDismissRequest = menus::close, modifier = Modifier.testTag(HOLD_MENU)) {
+        ClosesOnEscape(menus::close)
+        tool.ways.forEachIndexed { index, way ->
+            val usable = workspace.available(way.id)
+            val lit = index == menus.lit && usable
+            DropdownMenuItem(
+                text = { Text(underlinedMark(way.marked), style = MaterialTheme.typography.bodyMedium) },
+                onClick = { menus.run(workspace, way) },
+                modifier = Modifier.testTag(way.title).height(MENU_ITEM_HEIGHT).padding(horizontal = HOLD_ROW_INSET)
+                    .clip(MaterialTheme.shapes.small)
+                    .then(if (lit) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier).pointerTarget(),
+                leadingIcon = workspace.commands.firstOrNull { it.id == way.id }?.icon?.let { icon ->
+                    { Icon(icon, null, Modifier.size(MENU_ICON)) }
+                },
+                enabled = usable,
+                contentPadding = PaddingValues(horizontal = MENU_ITEM_PADDING),
+            )
+        }
+    }
+}
+
+// The hold mark: a small triangle in the button's lower right corner, in construction geometry's gold.
+private val HOLD_MARK_SIZE = 6.dp
+private val HOLD_MARK_INSET = 3.dp
+private val HOLD_ROW_INSET = 4.dp
+private val CORNER = GenericShape { size, _ ->
+    moveTo(size.width, 0f)
+    lineTo(size.width, size.height)
+    lineTo(0f, size.height)
+    close()
+}

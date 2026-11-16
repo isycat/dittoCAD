@@ -114,6 +114,16 @@ class SketchedCodeTest {
         assertNear(volumeOf(evaluated(visual)), volumeOf(evaluated(scripted(CodeFeature(picked, sketches = mapOf("outline" to sketch))))))
     }
 
+    /** The hole's inside is a region too (owner report, 2026-11-16): a script names it, and naming none still leaves the hole. */
+    @Test
+    fun aScriptPicksTheInsideOfAHoleByName() {
+        val regions = evaluated(scripted()).sketches.getValue(sketch).regions.orThrow()
+        val disc = regions.single { !it.filled }
+        val picked = "val outline by sketch()\nval plate by volume(extrude(outline, 10.mm, \"${disc.name}\"))\n"
+        assertNear(PI * 25.0 * 10.0, volumeOf(evaluated(scripted(CodeFeature(picked, sketches = mapOf("outline" to sketch))))))
+        assertNear(40.0 * 20.0 * 10.0 - PI * 25.0 * 10.0, volumeOf(evaluated(scripted())))
+    }
+
     @Test
     fun aScriptWithNoSketchPickedSaysWhichInputIsUnbound() {
         val problems = Evaluator(scripts = scripts).evaluate(scripted(CodeFeature(source))).problems

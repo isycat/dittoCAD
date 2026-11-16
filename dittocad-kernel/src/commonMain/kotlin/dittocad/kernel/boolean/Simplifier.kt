@@ -24,19 +24,40 @@ import dittocad.kernel.topology.parameterPolyline
 /**
  * Removes boundary that separates nothing: an edge between two faces on one surface facing one way merges the faces,
  * and a vertex where two edges of one curve meet joins the edges. Merged faces keep every name they answered to.
+ *
+ * Two faces both [untouched], carried over uncut from an operand, stay apart where they meet: a file may write a
+ * hole's wall in two halves, each under its own name, and a Boolean that does not cut them leaves them so. Faces that
+ * answer to different names of [anchors], names the caller asks to keep, stay apart, and so does all that joins each: a file may write a hole's wall in two halves, each under its own name,
+ * and a Boolean keeps them so, though a face carried on through them runs along both (report 410). Pieces of one face
+ * still join again, and a face that answers to none of them joins the face it lies on.
  */
-internal class Simplifier(private val tolerance: Tolerance) {
+internal class Simplifier(
+    private val tolerance: Tolerance,
+    private val anchors: Set<FaceName> = emptySet(),
+    private val untouched: Set<Face> = emptySet(),
+) {
     fun run(faces: List<Face>): List<Face> = joinEdges(mergeFaces(faces))
 
     private fun mergeFaces(faces: List<Face>): List<Face> {
         val groups = UnionFind(faces.size)
         val index = faces.withIndex().associate { (i, face) -> face to i }
+        // The anchors each group answers to: two groups that answer to different ones stay apart.
+        val from = faces.map { face -> face.origins.filterTo(HashSet()) { it in anchors } }.toMutableList()
         usesOf(faces).filterValues { it.size == 2 }.forEach { (edge, users) ->
             val (a, b) = users.map { it.first }
-            if (a !== b && sameSide(a, b, edge)) groups.union(index.getValue(a), index.getValue(b))
+            val (first, second) = groups.find(index.getValue(a)) to groups.find(index.getValue(b))
+            val joins = first != second && !(a in untouched && b in untouched) && !apart(from[first], from[second])
+            if (joins && sameSide(a, b, edge)) {
+                groups.union(first, second)
+                from[groups.find(first)] = (from[first] + from[second]).toHashSet()
+            }
         }
         return faces.indices.groupBy(groups::find).values.flatMap { members -> merged(members.map(faces::get)) }
     }
+
+    /** Whether two groups answer to anchors and to none in common. */
+    private fun apart(one: Set<FaceName>, other: Set<FaceName>): Boolean =
+        one.isNotEmpty() && other.isNotEmpty() && one.none { it in other }
 
     private fun sameSide(a: Face, b: Face, edge: Edge): Boolean =
         coincident(a, b, tolerance) && (a.normalAt(edge.midpoint) dot b.normalAt(edge.midpoint)) > 0.0

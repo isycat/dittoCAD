@@ -4,7 +4,9 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.FaceLink
 import dittocad.model.evaluation.baseOf
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.VertexKey
 
 /**
  * Which side of its volume [face] is, as a person says it: top, bottom, front, back, left or right, where it is flat and
@@ -52,3 +54,21 @@ private val SIDES = listOf(
     FaceSide(-1.0, 0.0, 0.0, "left"),
     FaceSide(1.0, 0.0, 0.0, "right"),
 )
+
+/** What [face] is, before the volume it is of: "Top face", "Cylindrical face", "Face". */
+internal fun faceWords(face: FaceKey): String {
+    val kind = sideOf(face) ?: surfaceKind(face).takeIf { face.face.surface !is Plane }
+    return kind?.let { "${it.replaceFirstChar(Char::uppercase)} face" } ?: "Face"
+}
+
+/** What [edge] is, before the volume it is of: "Edge between top and front faces", "Circle". */
+internal fun edgeWords(session: Session, edge: EdgeKey): String {
+    val sides = sidesOf(session, edge.body, edge.faces).takeIf { it.size == 2 }
+    return edgeKind(edge).replaceFirstChar(Char::uppercase) + sides?.let { " between ${spoken(it)} faces" }.orEmpty()
+}
+
+/** What [vertex] is, before the volume it is of: "Vertex at top, front and left". */
+internal fun vertexWords(session: Session, vertex: VertexKey): String {
+    val sides = sidesOf(session, vertex.body, vertex.faces).takeIf { it.size > 1 }
+    return "Vertex" + sides?.let { " at ${spoken(it)}" }.orEmpty()
+}

@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.OrderStep
+import dittocad.model.evaluation.ScopeOrder
 import dittocad.model.evaluation.orderOf
 
 /** How a row stands to the one selected in the elements panel, in the dependency graph. */
@@ -24,10 +25,28 @@ fun Session.relations(scope: ElementId?): Map<Selection, RowRelation> {
         is Selection.Element -> part.elementsById[selected.id]?.takeIf { it.parent == scope }?.let { OrderStep.Include(it.id) }
         else -> null
     } ?: return emptyMap()
-    val needs = part.orderOf(scope, evaluation).needs
-    val neededBy = needs.entries.flatMap { (other, needed) -> needed.map { it to other } }.groupBy({ it.first }, { it.second })
-    return reached(step) { needs[it].orEmpty() }.associate { rowOf(it) to RowRelation.BUILT_ON } +
-        reached(step) { neededBy[it].orEmpty() }.associate { rowOf(it) to RowRelation.BUILDS_ON }
+    // The order the evaluation went by is the same one while a size is dragged: what it says of the row is read once.
+    return related.of(evaluation.orders[scope] ?: part.orderOf(scope, evaluation), step) { order ->
+        val needs = order.needs
+        val neededBy = needs.entries.flatMap { (other, needed) -> needed.map { it to other } }.groupBy({ it.first }, { it.second })
+        reached(step) { needs[it].orEmpty() }.associate { rowOf(it) to RowRelation.BUILT_ON } +
+            reached(step) { neededBy[it].orEmpty() }.associate { rowOf(it) to RowRelation.BUILDS_ON }
+    }
+}
+
+/** How the rows of a level stand to the one selected, kept while that level's order and the row are the ones they were. */
+internal class Related {
+    private var kept: Triple<ScopeOrder, OrderStep, Map<Selection, RowRelation>>? = null
+
+    /** How many times it was worked out, over the session's life: what asking costs, counted. */
+    var worked = 0
+        private set
+
+    fun of(order: ScopeOrder, step: OrderStep, find: (ScopeOrder) -> Map<Selection, RowRelation>): Map<Selection, RowRelation> =
+        kept?.takeIf { it.first === order && it.second == step }?.third ?: find(order).also {
+            worked++
+            kept = Triple(order, step, it)
+        }
 }
 
 /** Every step reached from [start] by [next], [start] itself not among them unless a cycle leads back to it. */

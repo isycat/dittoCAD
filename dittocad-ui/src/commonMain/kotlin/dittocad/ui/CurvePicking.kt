@@ -106,13 +106,13 @@ private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>):
  * curves are.
  */
 @Composable
-fun CurvesOverlay(session: Session, camera: Camera, width: Int, height: Int) {
+fun CurvesOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val context = session.view.inContext?.takeIf { session.pathOf(it.feature) != null }
     val (feature, hovered) = session.view.pickingCurves?.let { it.feature to it.hovered }
         ?: context?.let { it.feature to (it.hovered as? Input.Curve)?.curve } ?: return
     val picked = session.pathOf(feature)?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }.orEmpty().toSet()
     val colours = androidx.compose.material3.MaterialTheme.colorScheme
-    val curves = drawnCurves(session, camera, width to height)
+    val curves = drawnCurves(session, camera(), width to height)
     Canvas(Modifier.fillMaxSize()) {
         curves.forEach { (key, screen) ->
             if (screen.size < 2) return@forEach

@@ -171,7 +171,11 @@ internal class Revolution(
         }
     }
 
-    /** The profile keeps to the side of the axis where x is not negative, and an arc off the axis does not reach it. */
+    /**
+     * The profile keeps to the side of the axis where x is not negative, and an arc centred off the axis does not reach
+     * it. Its circle may: the arc then turns into the outside of a torus wider than its ring, which passes through
+     * itself only where the arc is not, as a fillet round a rim of more than half the rim's radius does.
+     */
     private fun requireBeside(piece: ProfilePiece) {
         if (piece.from.x < -tolerance.linear || piece.to.x < -tolerance.linear || piece.leastX < -tolerance.linear) {
             fail(
@@ -182,10 +186,10 @@ internal class Revolution(
             )
         }
         val centre = piece.centre ?: return
-        if (!turning.onAxis(centre) && centre.x - centre.distanceTo(piece.from) < tolerance.linear) {
+        if (!turning.onAxis(centre) && piece.leastX < tolerance.linear) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "turning an arc whose circle reaches the axis is not built yet: it sweeps a torus that passes through itself",
+                "turning an arc that reaches the axis off its centre is not built yet: it closes to a point there",
                 listOf(place(piece.from, 0.0)),
             )
         }

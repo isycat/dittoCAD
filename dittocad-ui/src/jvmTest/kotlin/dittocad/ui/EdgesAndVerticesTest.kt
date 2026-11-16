@@ -3,8 +3,11 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performMultiModalInput
@@ -153,7 +156,11 @@ class EdgesAndVerticesTest {
         model.performMouseInput { click(at(sample.view.camera, Vec3(35.0, 0.0, 20.0), width, height)) }
         waitForIdle()
         assertEquals(Selection.Edges(listOf(topFront)), sample.view.selection)
-        onNodeWithText("Edge between the top and front faces of plate").assertExists()
+        // Titled without an article, wrapping, its volume a link (owner, 2026-11-16); where it runs and its faces below.
+        onNodeWithText("Edge between top and front faces of ").assertExists()
+        onNodeWithTag(MADE_BY).assertTextEquals("plate")
+        listOf("Direction", "Start", "End", "Faces").forEach { onNodeWithText(it).assertExists() }
+        assertEquals(2, onAllNodes(hasTestTag(FACE_LINK)).fetchSemanticsNodes().size, "the two faces it lies between")
         onNodeWithText("Length").assertExists()
         onNodeWithText("70 mm").assertExists()
         model.performMultiModalInput {

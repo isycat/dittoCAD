@@ -1,8 +1,11 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -10,6 +13,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
 
 /**
  * [body] with each of [corners], a corner of four faces whose moved surfaces no longer meet at one point, split in two
@@ -30,6 +34,7 @@ internal class CornerSplits(
     private val body: Body,
     private val corners: Collection<Vertex>,
     private val placed: (List<Face>, Face) -> Pair<Vec3, Boolean>?,
+    private val tolerance: Tolerance,
 ) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
@@ -40,6 +45,11 @@ internal class CornerSplits(
 
     /** The new edges' uses, by the coedge each comes after in its loop. */
     private val after = HashMap<Coedge, Coedge>()
+
+    /** The edges made between the corners each split leaves, on no curve yet: where their two faces meet is found for them. */
+    val made: Set<Edge> get() = between
+
+    private val between = HashSet<Edge>()
 
     fun result(): Body {
         corners.forEach(::split)
@@ -65,8 +75,9 @@ internal class CornerSplits(
         val round = round(corner)
         val splits = listOf(0, 1).mapNotNull { i ->
             val (a, b, c, d) = listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }
-            val one = placed(listOf(a, b, c), d)
-            val other = placed(listOf(c, d, a), b)
+            // A search that runs off where nothing meets places no corner.
+            val one = tried { placed(listOf(a, b, c), d) }
+            val other = tried { placed(listOf(c, d, a), b) }
             if (one == null || other == null || one.first.distanceTo(other.first) == 0.0) null else Triple(listOf(a, b, c, d), one, other)
         }
         // Where both ways meet, the way whose corners the fourth faces keep.
@@ -79,6 +90,13 @@ internal class CornerSplits(
         edgesAt(corner).forEach { edge -> endsAt[edge to corner] = if (b in facesOf.getValue(edge)) one else other }
         val chord = second - first
         val made = Edge(Line(first, chord.normalized()), 0.0, chord.length, one, other)
+        // Between two pieces of one surface no meeting of surfaces is there to find: the edge is the line between its
+        // corners, where that lies on the surface, as along a cone.
+        if (!coincident(a, c, tolerance)) {
+            between += made
+        } else if (abs(a.surface.signedDistance(made.midpoint)) > tolerance.linear) {
+            refuse(corner)
+        }
         listOf(a, c).forEach { face ->
             val loop = face.loops.single { loop -> loop.coedges.any { it.endVertex === corner } }.coedges
             val coming = loop.first { it.endVertex === corner }

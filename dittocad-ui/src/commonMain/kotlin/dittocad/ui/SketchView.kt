@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -38,7 +39,8 @@ import kotlin.math.sqrt
  * dragged.
  */
 @Composable
-fun SketchOverlay(session: Session, camera: Camera, width: Int, height: Int) {
+fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
+    SideEffect { PanelWork.seen("SketchOverlay") }
     val mode = session.view.sketch
     val feature = mode.feature ?: return
     val sketch = sketchOf(session, feature) ?: return
@@ -51,12 +53,12 @@ fun SketchOverlay(session: Session, camera: Camera, width: Int, height: Int) {
     }
     Canvas(Modifier.fillMaxSize()) {
         val screen = { point: Vec2 ->
-            camera.project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+            camera().project(lifted(solved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
         }
         // The sketches it is part of, beside it and in it, faded: there to see, not to edit.
         related.forEach { (other, otherSolved) ->
             val there = { point: Vec2 ->
-                camera.project(lifted(otherSolved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+                camera().project(lifted(otherSolved.frame, point), width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
             }
             other.curves.forEach { curve ->
                 polyline(
@@ -362,10 +364,17 @@ private fun labelOf(expression: String, parameters: Map<String, Quantity>): Stri
 class SketchPointer(
     private val session: Session,
     private val feature: FeatureId,
-    private val camera: Camera,
+    private val cameraOf: () -> Camera,
     private val size: Pair<Int, Int>,
     private val reach: Float,
 ) {
+    /** Seen through a [camera] that stays as it is. */
+    constructor(session: Session, feature: FeatureId, camera: Camera, size: Pair<Int, Int>, reach: Float) :
+        this(session, feature, { camera }, size, reach)
+
+    // The view as it is when the pointer asks: made with the viewport, it is not made again as the view turns.
+    private val camera: Camera get() = cameraOf()
+
     private val mode = session.view.sketch
     private val solved: SolvedSketch? get() = session.evaluation.sketches[feature]
     private val sketch: SketchDefinition? get() = sketchOf(session, feature)
@@ -555,11 +564,13 @@ class SketchPointer(
         session.editSketch(feature) { sketch -> marked(sketch, sketch.withLine(from, placed).let { (next, id) -> next.also { end = id } }) }
         // Ending on what is drawn already, a point or a curve, ends the chain; ending anywhere else goes on from there.
         mode.placed = if (placed is Placed.Free) listOfNotNull(end?.let { Placed.OnPoint(it, placed.at) }) else emptyList()
+        mode.drawn()
     }
 
     private fun draw(change: (SketchDefinition) -> SketchDefinition) {
         session.editSketch(feature) { before -> marked(before, change(before)) }
         mode.placed = emptyList()
+        mode.drawn()
     }
 
     /** [after], drawn from [before]: while construction drawing is on, the curves drawn are construction curves. */

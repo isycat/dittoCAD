@@ -135,10 +135,7 @@ internal class EdgeFlips(
 }
 
 /** Each edge of [body] with the faces it lies on. */
-internal fun facesOfEdges(body: Body): Map<Edge, List<Face>> =
-    body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+internal fun facesOfEdges(body: Body): Map<Edge, List<Face>> = body.facesOf
 
 /** Each vertex of [body] with the faces round it. */
-internal fun facesAtVertices(body: Body): Map<Vertex, List<Face>> = body.faces.flatMap { face ->
-    face.loops.flatMap { it.coedges }.flatMap { listOf(it.startVertex to face, it.endVertex to face) }
-}.groupBy({ it.first }, { it.second }).mapValues { it.value.distinct() }
+internal fun facesAtVertices(body: Body): Map<Vertex, List<Face>> = body.facesAt

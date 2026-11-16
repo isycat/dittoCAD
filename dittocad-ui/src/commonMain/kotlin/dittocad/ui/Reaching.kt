@@ -70,23 +70,32 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
     /**
      * Where clicking at [pixel] would bring [handle]'s size: the vertex nearest the pointer within [snap] pixels, else
      * the nearest point of an edge within them, else the point on the face under the pointer; never anything hidden
-     * behind that face; null over nothing. With [planes], a plane through the origin instead: one seen nearly edge-on
-     * where the pointer is within [snap] pixels of its line, else the nearest one the pointer is over.
+     * behind that face; null over nothing, and for a ring. With [planes], a plane through the origin instead: one seen
+     * nearly edge-on where the pointer is within [snap] pixels of its line, else the nearest one the pointer is over.
      */
     fun reachAt(handle: Handle, pixel: Offset, planes: Boolean = false): Reach? {
+        // A ring is brought to no place: it waits for a line to turn about.
+        if (handle.ring) return null
         if (planes) return planeReachAt(handle, pixel)
+        val (point, on) = placeAt(pixel) ?: return null
+        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on, free = handle.free)
+    }
+
+    /**
+     * The place on the model a click at [pixel] picks: the vertex nearest the pointer within [snap] pixels, else the
+     * nearest point of an edge within them, else the point on the face under the pointer; never anything hidden behind
+     * that face; null over nothing.
+     */
+    fun placeAt(pixel: Offset): Pair<Vec3, Snapped>? {
         val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
-        val hit = picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance }
         val vertex = cornersNear(pixel).mapNotNull { near(it.second, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
         val edge = segmentsNear(pixel).mapNotNull { (_, ends) -> closestToRay(ends.first, ends.second, ray.origin, ray.direction) }
             .mapNotNull { near(it, pixel) }.filter { visible(it.first) }.minByOrNull { it.second }
-        val (point, on) = when {
+        return when {
             vertex != null -> vertex.first to Snapped.VERTEX
             edge != null -> edge.first to Snapped.EDGE
-            hit != null -> hit to Snapped.FACE
-            else -> return null
+            else -> picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance to Snapped.FACE }
         }
-        return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), on, free = handle.free)
     }
 
     /**

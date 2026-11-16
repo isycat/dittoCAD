@@ -29,8 +29,11 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.EdgeSum
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Kept
 import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Summing
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -64,7 +67,10 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
  * boundary runs the wrong way round it, or once round a surface that closes on itself with no second ring to bound a
  * band with, comes out less than nothing.
  */
-internal fun Face.boundedArea(): Double = -boundaryIntegral(areaAlone = true).area
+internal fun Face.boundedArea(): Double = boundaryIntegral(areaAlone = true).let { round ->
+    // Round a cylinder, which closes to no point, a ring with no second ring bounds no band: u runs on a whole turn.
+    if (surface is Cylinder && abs(round.sweep) > PI) Double.NEGATIVE_INFINITY else -round.area
+}
 
 /** The area of [this] face: what its loops bound on its surface. */
 fun Face.area(): Double = boundedArea()
@@ -78,15 +84,25 @@ fun Face.areaMoments(): Pair<Double, Vec3> = measure.let { -it.area to -it.surfa
 /** What [face] adds to its solid's volume, area and moments: its integral over its own parameter region. */
 internal fun measureOf(face: Face): Integrals = face.boundaryIntegral(areaAlone = false)
 
-/** The integrals one point, piece or face contributes: volume, area, the first moment `∫ p dV` and `∫ p dA`. */
-internal data class Integrals(val volume: Double, val area: Double, val moment: Vec3, val surfaceMoment: Vec3 = Vec3.ZERO) {
+/**
+ * The integrals one point, piece or face contributes: volume, area, the first moment `∫ p dV` and `∫ p dA`. With the
+ * area alone, by a surface's own formula, [sweep] is how far u runs, `∮ du`: what a shift of the level `H` is
+ * integrated from adds along a piece is that shift's own area to each unit of u, times the sweep.
+ */
+internal data class Integrals(
+    val volume: Double,
+    val area: Double,
+    val moment: Vec3,
+    val surfaceMoment: Vec3 = Vec3.ZERO,
+    val sweep: Double = 0.0,
+) {
     operator fun plus(other: Integrals) =
-        Integrals(volume + other.volume, area + other.area, moment + other.moment, surfaceMoment + other.surfaceMoment)
+        Integrals(volume + other.volume, area + other.area, moment + other.moment, surfaceMoment + other.surfaceMoment, sweep + other.sweep)
 
     operator fun minus(other: Integrals) =
-        Integrals(volume - other.volume, area - other.area, moment - other.moment, surfaceMoment - other.surfaceMoment)
+        Integrals(volume - other.volume, area - other.area, moment - other.moment, surfaceMoment - other.surfaceMoment, sweep - other.sweep)
 
-    operator fun times(factor: Double) = Integrals(volume * factor, area * factor, moment * factor, surfaceMoment * factor)
+    operator fun times(factor: Double) = Integrals(volume * factor, area * factor, moment * factor, surfaceMoment * factor, sweep * factor)
 
     /** Each integral's size, whichever way it counts. */
     val sizes: Integrals get() = Integrals(abs(volume), abs(area), Vec3(abs(moment.x), abs(moment.y), abs(moment.z)))
@@ -131,7 +147,7 @@ private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals {
     val crossing = (surface as? BSplineSurface)?.let(::crossing)
     val base = crossing?.base ?: baseLevel()
     return loops.fold(crossing?.takeIf { it.acrossU }?.let(::roundTurns) ?: Integrals.ZERO) { sum, loop ->
-        val round = { loop.coedges.fold(Integrals.ZERO) { inLoop, coedge -> inLoop + coedgeIntegral(coedge, areaAlone, crossing, base) } }
+        val round = { loop.coedges.fold(Integrals.ZERO) { inLoop, coedge -> inLoop + keptIntegral(coedge, areaAlone, crossing, base) } }
         val own = if (areaAlone && keepsItsArea()) {
             loop.coedges.first().edge.areaWithin(surface, forward, loop.coedges, round)
         } else {
@@ -235,6 +251,33 @@ private fun Face.pieces(coedge: Coedge): List<Double> {
 /** The way [coedge] travels at parameter [t] of its curve. */
 private fun travel(coedge: Coedge, t: Double): Vec3 = coedge.edge.curve.derivative(t).let { if (coedge.forward) it else -it }
 
+/**
+ * [coedgeIntegral], kept with the coedge's edge where it turns on nothing of the face but its surface and its way: given
+ * again from the same base, or from another where the surface's formula says what the shift adds along the edge.
+ */
+private fun Face.keptIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
+    if (crossing != null) return coedgeIntegral(coedge, areaAlone, crossing, base)
+    val summing = Summing(surface, forward, coedge.forward, areaAlone)
+    coedge.edge.summed(summing)?.let { kept -> from(kept, base) }?.let {
+        Kept.count()
+        return it
+    }
+    val formula = areaAlone && surface.areaAcross(base, Vec2(0.0, base)) != null
+    return coedgeIntegral(coedge, areaAlone, null, base).also { coedge.edge.keep(summing, EdgeSum(base, it, it.sweep.takeIf { formula })) }
+}
+
+/** What [kept] gives from [base]: itself from its own base, shifted where its sweep of u is known; null otherwise. */
+private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base == base) {
+    kept.sum
+} else {
+    kept.sweep?.let { sweep ->
+        surface.areaAcross(base, Vec2(0.0, kept.base))?.let { shift ->
+            kept.sum +
+                Integrals(0.0, (if (forward) shift else -shift) * sweep, Vec3.ZERO)
+        }
+    }
+}
+
 private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
     val curve = coedge.edge.curve
@@ -245,7 +288,7 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Cr
             val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
             when {
                 du == 0.0 -> Integrals.ZERO
-                area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO)
+                area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
                 else -> across(base, uv, crossing?.patch) * du
             }
         }

@@ -40,6 +40,8 @@ fun Session.newSketch(
     val (next, id) = part.adding(name, SketchFeature(definition), element = view.editing)
     change(next)
     openSketch(id)
+    // On a face, it asks whether to use the face's outline (docs/ux-standards.md §9).
+    if (faceLink != null) view.outlineOffer = id
 }
 
 /**

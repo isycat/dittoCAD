@@ -1,0 +1,198 @@
+package dittocad.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.document.Direction
+
+/**
+ * One way a tool can be done (docs/ux-standards.md §3): its command [id], named by [marked], its label with the letter
+ * that runs it from the hold menu marked by an `&` before it, as a heads-up answer's is, and what it places from the
+ * selection of a part, null where the selection places none.
+ */
+class Way(val id: String, val marked: String, internal val base: String, internal val datum: (Session) -> Datum?) {
+    /** The way's name as it reads, the same on its menu row, in the palette, the undo list and the heads-up pulse. */
+    val title: String = marked.replace("&", "")
+
+    /** The letter that runs it from the hold menu, upper case. */
+    val letter: Char = marked[marked.indexOf('&') + 1].uppercaseChar()
+}
+
+/** A tool done more than one way: its own command [tool], placing it where nothing picked places it, and its [ways]. */
+class HoldTool(val tool: String, val ways: List<Way>) {
+    init {
+        require(ways.map { it.letter }.toSet().size == ways.size) { "two ways of $tool share a letter" }
+    }
+}
+
+/** The tools with hold menus, and the commands of their ways. */
+object HoldTools {
+    val PLANE = HoldTool(
+        Commands.ADD_PLANE,
+        listOf(
+            Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE) { it.pickedFace()?.let(ConstructionPicks::planeOn) },
+            Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE) { ConstructionPicks.planeThrough(it.pickedPoints()) },
+        ),
+    )
+
+    val LINE = HoldTool(
+        Commands.ADD_LINE,
+        linesNamed(
+            "Line",
+            LINE_BASE,
+            listOf(Commands.LINE_ALONG_EDGE, Commands.LINE_THROUGH_POINT, Commands.LINE_WHERE_PLANES_MEET),
+            ray = false,
+        ),
+    )
+
+    val RAY = HoldTool(
+        Commands.ADD_RAY,
+        linesNamed(
+            "Ray",
+            RAY_BASE,
+            listOf(Commands.RAY_ALONG_EDGE, Commands.RAY_THROUGH_POINT, Commands.RAY_WHERE_PLANES_MEET),
+            ray = true,
+        ),
+    )
+
+    val POINT = HoldTool(
+        Commands.ADD_POINT,
+        listOf(
+            Way(Commands.POINT_AT_CORNER, "Point at &vertex", POINT_BASE) { session ->
+                session.pickedPoints().singleOrNull()?.let(ConstructionPicks::pointAt)
+            },
+            Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", POINT_BASE) {
+                ConstructionPicks.midpointOf(it)?.let(ConstructionPicks::pointAt)
+            },
+            Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE) {
+                ConstructionPicks.centreOf(it)?.let(ConstructionPicks::pointAt)
+            },
+            Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE) {
+                ConstructionPicks.centroidOf(it)?.let(ConstructionPicks::pointAt)
+            },
+        ),
+    )
+
+    val ALL = listOf(PLANE, LINE, RAY, POINT)
+
+    /** The tool [command] is, where it has a hold menu. */
+    fun of(command: String): HoldTool? = ALL.firstOrNull { it.tool == command }
+
+    /** Each way's command: offered for the selection where it places something, adding it and selecting it. */
+    val COMMANDS: List<Command> = ALL.flatMap { tool ->
+        val icon = checkNotNull(iconOfTool(tool.tool))
+        tool.ways.map { way ->
+            Command(way.id, way.title, CREATE, icon, forSelection = true, available = { workspace -> workspace.places(way) }) {
+                val session = checkNotNull(it.front)
+                session.add(way.base, ConstructionFeature(checkNotNull(way.datum(session))))
+            }
+        }
+    }
+
+    /** A line's ways, or a ray's from its point: along an edge, through a point, and where two planes meet, by [ids]. */
+    private fun linesNamed(word: String, base: String, ids: List<String>, ray: Boolean): List<Way> {
+        val (alongEdge, throughPoint, wherePlanesMeet) = ids
+        val runs: (Datum) -> Datum = { line -> if (ray && line is Datum.Line) line.copy(runs = Direction.ALONG) else line }
+        return listOf(
+            Way(alongEdge, "$word along &edge", base) { session -> session.pickedEdge()?.let(ConstructionPicks::lineAlong)?.let(runs) },
+            Way(throughPoint, "$word through &point", base) { session ->
+                session.pickedPoints().singleOrNull()?.let(ConstructionPicks::lineThrough)?.let(runs)
+            },
+            Way(wherePlanesMeet, "$word where 2 planes &meet", base) { session -> ConstructionPicks.lineWhereMeet(session)?.let(runs) },
+        )
+    }
+
+    private fun iconOfTool(tool: String): ImageVector? = when (tool) {
+        Commands.ADD_PLANE -> iconOf(Datum.Plane())
+        Commands.ADD_LINE -> iconOf(Datum.Line())
+        Commands.ADD_RAY -> iconOf(Datum.Line(runs = Direction.ALONG))
+        Commands.ADD_POINT -> iconOf(Datum.Point())
+        else -> null
+    }
+}
+
+/** Whether [way] places something from what is picked in the part in front, outside a sketch. */
+private fun Workspace.places(way: Way): Boolean = front?.let { it.view.sketch.feature == null && way.datum(it) != null } == true
+
+/**
+ * A tap on [tool] (docs/ux-standards.md §3): with something picked, the one way that can use it runs at once and says
+ * so at the heads-up place; where several can, the hold menu opens with only those lit; where none can, or nothing is
+ * picked, [own] places it the tool's own way.
+ */
+fun Workspace.tapTool(tool: HoldTool, own: () -> Unit) {
+    val session = front ?: return
+    val valid = tool.ways.filter { places(it) }
+    when {
+        session.view.selection == Selection.Empty || valid.isEmpty() -> own()
+        valid.size == 1 -> {
+            val way = valid.single()
+            runCommand(way.id)
+            session.view.announce(way.title)
+        }
+        else -> holdMenus.open(tool)
+    }
+}
+
+/** The hold menu open now, if one is, and the row lit in it, which Enter runs. */
+class HoldMenus {
+    var open: HoldTool? by mutableStateOf(null)
+        private set
+    var lit: Int by mutableStateOf(0)
+        private set
+
+    /** The tools whose buttons are on a bar now, a menu of theirs opening under the button. */
+    val onBar = mutableStateListOf<HoldTool>()
+
+    /** Opens [tool]'s menu, its first way that can run lit. */
+    fun open(tool: HoldTool, workspace: Workspace? = null) {
+        open = tool
+        lit = workspace?.let { tool.ways.indexOfFirst(it::places).coerceAtLeast(0) } ?: 0
+    }
+
+    fun close() {
+        open = null
+    }
+
+    /** Lights the row [steps] from the one lit, round from the last to the first. */
+    fun step(steps: Int) {
+        val tool = open ?: return
+        lit = (lit + steps).mod(tool.ways.size)
+    }
+
+    /** Runs [way] of the menu open in [workspace], where it can run, and closes the menu. */
+    fun run(workspace: Workspace, way: Way) {
+        if (!workspace.places(way)) return
+        close()
+        workspace.runCommand(way.id)
+    }
+
+    /**
+     * What [keys] do while a menu is open: Up and Down move the lit row, Enter runs it, a row's letter runs that row;
+     * returns whether they did anything. Escape is every popup's, closing the newest.
+     */
+    fun keys(workspace: Workspace, keys: String): Boolean {
+        val tool = open ?: return false
+        return when (keys) {
+            UP -> true.also { step(-1) }
+            DOWN -> true.also { step(1) }
+            ENTER -> true.also { run(workspace, tool.ways[lit]) }
+            else -> keys.singleOrNull()?.let { key -> tool.ways.firstOrNull { it.letter == key } }?.let { way ->
+                run(workspace, way)
+                true
+            } ?: false
+        }
+    }
+}
+
+private const val CREATE = "Create"
+private const val PLANE_BASE = "plane"
+private const val LINE_BASE = "line"
+private const val RAY_BASE = "ray"
+private const val POINT_BASE = "point"
+private const val UP = "Up"
+private const val DOWN = "Down"
+private const val ENTER = "Enter"

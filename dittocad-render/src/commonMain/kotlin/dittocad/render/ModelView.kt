@@ -312,7 +312,7 @@ class ModelView(cullLines: Boolean = true) {
         val edgeRgb = frame.look.edges.let { Vec3f(it.red / CHANNEL, it.green / CHANNEL, it.blue / CHANNEL) }
         val shading = Shading(
             Light(key.toVec3f(), toEye.toVec3f(), (key + toEye).normalized().toVec3f()),
-            Sight(eye.toVec3f(), camera.orthographic),
+            Sight(eye.toVec3f(), camera.orthographic, camera.up.toVec3f()),
             // As wide as the look says, in the picture's pixels: more of them where it is drawn larger than the view.
             EdgeStyle(edgeRgb, (frame.look.lineWidth * frame.smoothing.scale).toFloat(), pictureSize(frame), frame.look.tangentEdges.shows),
         )
@@ -407,14 +407,14 @@ class ModelView(cullLines: Boolean = true) {
     /** The scene and look last asked which bodies are seen through, and the answer, a body's each in the scene's order. */
     private var throughOf: Triple<Scene, Look, BooleanArray>? = null
 
-    /** Which of [frame]'s bodies have a face its look draws seen through: found once for a scene and a look. */
+    /** Which of [frame]'s bodies have a face its look or its own finish draws seen through: found once for a scene and a look. */
     private fun seenThrough(frame: ModelFrame): BooleanArray {
         throughOf?.let { (scene, look, found) -> if (scene === frame.scene && look === frame.look) return found }
         val marks = frame.look.marks
         var first = 1
         val found = BooleanArray(frame.scene.bodies.size) { index ->
             val count = frame.scene.bodies[index].mesh.faces.size
-            var through = false
+            var through = frame.scene.bodies[index].seenThrough
             for (face in first until first + count) if ((marks.getOrNull(face)?.opacity ?: 1.0) < 1.0) through = true
             first += count
             through
@@ -472,8 +472,8 @@ class ModelPlace(val x: Int, val y: Int, val width: Int, val height: Int)
 /** The painter's lights: the key light's direction, the direction to the eye, and the halfway one for the highlight. */
 private class Light(val key: Vec3f, val toEye: Vec3f, val halfway: Vec3f)
 
-/** Where the eye is, and whether the view is [parallel]. */
-private class Sight(val eye: Vec3f, val parallel: Boolean)
+/** Where the eye is, whether the view is [parallel], and which way is [up] in it. */
+private class Sight(val eye: Vec3f, val parallel: Boolean, val up: Vec3f)
 
 /** The size in pixels of the picture [frame] is drawn into: the view's, times what its smoothing draws it larger by. */
 private fun pictureSize(frame: ModelFrame) =
@@ -576,6 +576,9 @@ private class BodyShaders(private val states: FaceStates) {
                     shader.bindUniformFloat3(KEY_LIGHT).set(light.key)
                     shader.bindUniformFloat3(TO_EYE).set(light.toEye)
                     shader.bindUniformFloat3(HALFWAY).set(light.halfway)
+                    shader.bindUniformFloat3(EYE).set(sight.eye)
+                    shader.bindUniformFloat1(PARALLEL).set(if (sight.parallel) 1f else 0f)
+                    shader.bindUniformFloat3(UP).set(sight.up)
                 }
                 Drawing.LINES -> shader.shadeLines(shading)
                 Drawing.SEEN -> Unit

@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Across
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -176,5 +177,36 @@ class PatternTest {
             PatternFeature(source, Placement.Around(Axis.Y, listOf("1 mm", "2 mm", "3 mm"), "90 deg"), "3", Operation.Cut()),
         )
         assertEquals(written, DocumentFormat.decode(DocumentFormat.encode(Document.of(written))).parts.single(), "reads back as written")
+    }
+
+    @Test
+    fun aRectangularPatternRepeatsItsRowAcrossAndFollowsTheCubesEdits() {
+        val (part, cube) = cube()
+        val grid = PatternFeature(cube, Placement.Along(Axis.X, "20 mm"), "3", across = Across(Axis.Y, "15 mm", "2"))
+        val (patterned, pattern) = part.adding("grid", grid)
+        val evaluation = evaluate(patterned)
+        // The source, two copies along X, then a row of three 15 mm across: five copies.
+        val copies = (2..6).map { BodyId.of(pattern, "$it") }
+        assertEquals(setOf(BodyId.of(cube)) + copies, evaluation.bodies.keys)
+        val corners = copies.map { evaluation.bodies.getValue(it).bounds.min }
+        val expected =
+            listOf(Vec3(40.0, 0.0, 0.0), Vec3(60.0, 0.0, 0.0), Vec3(20.0, 15.0, 0.0), Vec3(40.0, 15.0, 0.0), Vec3(60.0, 15.0, 0.0))
+        expected.zip(corners).forEach { (want, got) -> assertNear(want, got, "a copy's corner") }
+        val taller = patterned.updating(cube) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "25 mm")) }
+        copies.forEach { assertNear(2500.0, massOf(evaluate(taller), it).volume, "every copy follows the cube") }
+        val saved = Document.of(patterned)
+        assertEquals(saved, DocumentFormat.decode(DocumentFormat.encode(saved)), "the second direction is saved")
+    }
+
+    @Test
+    fun moreRowsThanCopiesAllowIsAProblem() {
+        val (part, cube) = cube()
+        val (patterned, pattern) = part.adding(
+            "grid",
+            PatternFeature(cube, Placement.Along(Axis.X, "20 mm"), "3", across = Across(Axis.Y, "15 mm", "1000")),
+        )
+        val outcome = Evaluator().evaluate(patterned).outcomes.getValue(pattern)
+        assertIs<FeatureOutcome.Failed>(outcome)
+        assertTrue("count across" in outcome.problem.message, outcome.problem.message)
     }
 }

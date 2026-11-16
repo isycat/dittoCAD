@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
+import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
@@ -21,7 +22,9 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.MoveFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
@@ -34,6 +37,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.TurnAxis
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.levelFor
@@ -108,6 +112,7 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is ShellFeature -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceTurnFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
+    is MoveFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceConstraintFeature -> if (field == sizeOf(holds)) copy(distance = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     else -> this
@@ -144,8 +149,21 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
         is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
             copy(sketch = sketch.sketch.withNumber(target, expression))
         } ?: this
+        is Target.Turn, is Target.Pivot -> (this as? MoveFeature)?.withTurn(target, expression) ?: this
         is Target.Parameter, is Target.Control, is Target.Of, is Target.ElementOrigin, is Target.PartOrigin, is Target.FaceMove -> this
     }
+}
+
+/**
+ * [this] move with its turn or pivot [target] written as [expression]: a ring turns it about its axis through its pivot,
+ * and a pivot moved takes a turn about a model's axis with it.
+ */
+private fun MoveFeature.withTurn(target: Target, expression: String): MoveFeature = when (target) {
+    is Target.Turn -> copy(angle = expression, about = TurnAxis.Principal(Axis.entries[target.axis], pivot))
+    is Target.Pivot -> pivot.mapIndexed { index, written -> if (index == target.axis) expression else written }.let { moved ->
+        copy(pivot = moved, about = (about as? TurnAxis.Principal)?.copy(origin = moved) ?: about)
+    }
+    else -> this
 }
 
 /** [this] sketch with its size, point coordinate or free radius [target] written as [expression], a coordinate or radius in millimetres. */
@@ -261,6 +279,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         )
         is CodeFeature -> copy(origin = origin.with(axis))
         is ImportedFeature -> copy(origin = origin.with(axis))
+        is InstanceFeature -> copy(origin = origin.with(axis))
         is DraftFeature -> copy(origin = origin.with(axis))
         is PatternFeature -> copy(
             placement =
@@ -268,6 +287,8 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         )
         is MirrorFeature -> copy(plane = plane.withOrigin(axis))
         is PlaneCutFeature -> copy(plane = plane.withOrigin(axis))
+        // A move's handle sets how far it carries what it moves.
+        is MoveFeature -> copy(by = by.with(axis))
         is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
         is SweepFeature, is FaceDeleteFeature,
         -> this

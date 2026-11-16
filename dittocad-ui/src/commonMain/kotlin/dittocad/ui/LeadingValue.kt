@@ -16,13 +16,16 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.MoveFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.evaluation.Problem
 
 /**
  * The value a feature is made around, open for typing as it is made: the [field] of [feature], where on the model its
@@ -45,7 +48,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature,
-    is ConstructionFeature, is SketchFeature, is ImportedFeature, is FaceDeleteFeature,
+    is ConstructionFeature, is SketchFeature, is ImportedFeature, is FaceDeleteFeature, is InstanceFeature, is MoveFeature,
     -> null
 }
 
@@ -56,7 +59,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
 internal fun Session.made(id: FeatureId) {
     val from = view.selection
     view.select(Selection.Feature(id))
-    making = JustMade(id, from, document)
+    making = JustMade(listOf(id), from, document)
     // Evaluated already, it may have failed as made.
     if (!evaluating && refusedMaking()) return
     val field = leadingSize(part.feature(id).definition) ?: return
@@ -64,8 +67,26 @@ internal fun Session.made(id: FeatureId) {
     made = document
 }
 
-/** [feature], just made into [into], with what was picked before, [from]. */
-internal class JustMade(val feature: FeatureId, val from: Selection, val into: Document)
+/**
+ * Marks [ids] as just made together from what was [picked], which stays picked: any of them failing as made, none is
+ * kept, as [made] keeps none; and [otherwise] is asked to do what was meant another way, the failure said only where it
+ * does not.
+ */
+internal fun Session.madeWhole(ids: List<FeatureId>, picked: Selection, otherwise: (Problem) -> Boolean = { false }) {
+    making = JustMade(ids, picked, document, otherwise)
+    if (!evaluating) refusedMaking()
+}
+
+/**
+ * [features], just made together into [into], with what was picked before, [from]; [otherwise] does what was meant
+ * another way where they fail as made, and says whether it did.
+ */
+internal class JustMade(
+    val features: List<FeatureId>,
+    val from: Selection,
+    val into: Document,
+    val otherwise: (Problem) -> Boolean = { false },
+)
 
 /** Whether [next] is the document with only the value [feature] is made around changed: that value typed, nothing else. */
 internal fun Session.valuesOnly(feature: FeatureId, next: Document): Boolean {

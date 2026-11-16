@@ -123,7 +123,8 @@ class OffsetChainTest {
         pointer().click(pixel(15.0, 0.0), adding = false)
         assertEquals(4, offsets().size, "the click took the whole loop the side is part of")
         assertEquals(emptySet(), solved().conflicting)
-        assertEquals("Encloses one region", regionsText(solved().regions))
+        // The copy closes a band round the rectangle, whose own inside is a region too.
+        assertEquals("Encloses 2 regions", regionsText(solved().regions))
     }
 
     @Test
@@ -131,7 +132,7 @@ class OffsetChainTest {
         val plate = FeatureId("F1")
         part.change(Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "10 mm")).first)
         part.newSketch(faceLink = FaceLink(BodyId(plate.value), "${plate.value}.top"))
-        assertTrue(workspace.runCommand(SketchCommands.USE_OUTLINE))
+        assertTrue(workspace.answerQuestion("U"))
         part.view.sketch.picked = definition().curves.map { SketchItem.Curve(it.id) }
         assertTrue(workspace.runCommand(SketchCommands.OFFSET))
         part.editSketch(sketch()) { it.resizedAt(offsets().first().index, "2 mm") }

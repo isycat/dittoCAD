@@ -137,7 +137,7 @@ private const val DRIFTED = "DRIFTED"
 private const val UNCHECKED = "UNCHECKED"
 
 /** A refusal with the numbers and names of faces in it made alike, so refusals of one kind count together. */
-private fun kindOf(said: String): String = said.replace(Regex("""face\d+"""), "face#").replace(Regex("""\d+(\.\d+)?"""), "#")
+internal fun auditKindOf(said: String): String = said.replace(Regex("""face\d+"""), "face#").replace(Regex("""\d+(\.\d+)?"""), "#")
 
 private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, tried: List<Tried>): String = buildString {
     val refusedAt = { t: Tried, tier: Int -> t.refusals.size > tier && t.refusals[tier] != null }
@@ -170,7 +170,7 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
         appendLine()
         appendLine("## Moves made whose move back was refused, by kind")
         appendLine()
-        unchecked.groupingBy { kindOf(it.back!!.removePrefix("$UNCHECKED: ")) }.eachCount().entries.sortedByDescending { it.value }
+        unchecked.groupingBy { auditKindOf(it.back!!.removePrefix("$UNCHECKED: ")) }.eachCount().entries.sortedByDescending { it.value }
             .forEach { (said, count) -> appendLine("- $count × $said") }
     }
     if (wrong.isNotEmpty()) {
@@ -187,7 +187,7 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
     appendLine()
     appendLine("## Refusals at ${tiers.last()} mm, by kind")
     appendLine()
-    last.groupingBy { kindOf(it.refusals.last()!!) }.eachCount().entries.sortedByDescending { it.value }.forEach { (said, count) ->
+    last.groupingBy { auditKindOf(it.refusals.last()!!) }.eachCount().entries.sortedByDescending { it.value }.forEach { (said, count) ->
         appendLine("- $count × $said")
     }
     appendLine()

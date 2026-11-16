@@ -1,0 +1,74 @@
+package dittocad.ui
+
+import dittocad.kernel.geometry.Plane
+import dittocad.model.document.Axis
+import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.document.SketchPlane
+import dittocad.model.evaluation.DatumGeometry
+import dittocad.viewport.FaceKey
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+
+/**
+ * docs/ux-standards.md §1: construction geometry is picked together with faces, edges and vertices, in either order, and
+ * a face and a plane picked together offer the line where they meet, which a tap on the line tool makes at once.
+ */
+class ConstructionWithPicksTest {
+    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val workspace = Workspace(sample)
+    private val view = sample.view
+    private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
+    private val top get() = FaceKey("F1", plate.faces.maxBy { face -> (face.surface as? Plane)?.frame?.z?.z ?: -2.0 })
+    private val height get() = (top.face.surface as Plane).frame.origin.z
+
+    private fun across(): dittocad.model.document.FeatureId {
+        sample.add("plane", ConstructionFeature(Datum.Plane(SketchPlane.XZ, listOf("0 mm", "7 mm", "0 mm"))))
+        return sample.part.features.last().id
+    }
+
+    @Test
+    fun aPlaneAndAFacePickTogetherInEitherOrder() {
+        val plane = across()
+        view.select(Pick.OnDatum(plane))
+        view.select(Pick.OnFace(top), adding = true)
+        assertEquals(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)), view.selection, "plane, then face")
+        view.select(Pick.OnDatum(plane), adding = true)
+        assertEquals(Selection.Faces(listOf(top)), view.selection, "added again, the plane comes out")
+        view.select(Pick.OnDatum(plane), adding = true)
+        assertEquals(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)), view.selection, "face, then plane")
+        assertEquals("1 face, 1 construction", describe(sample, view.selection))
+    }
+
+    @Test
+    fun theLineToolMakesTheLineWhereTheyMeetAndSaysSo() {
+        val plane = across()
+        view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)))
+        workspace.runCommand(Commands.ADD_LINE)
+        val line = (sample.part.features.last().definition as ConstructionFeature).datum
+        assertIs<Datum.Line>(line)
+        assertEquals(Axis.X, line.axis)
+        assertEquals("Line where 2 planes meet", sample.view.announced?.name)
+        val made = sample.evaluation.datums[sample.part.features.last().id] as DatumGeometry.Line
+        assertEquals(0.0, abs(made.origin.y - 7.0) + abs(made.origin.z - height), 1e-4)
+    }
+
+    @Test
+    fun parallelPlanesMeetNowhere() {
+        sample.add("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm"))))
+        view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(sample.part.features.last().id)))
+        assertNull(ConstructionPicks.lineWhereMeet(sample))
+    }
+
+    @Test
+    fun aPlaneGoneDropsOutOfTheSelection() {
+        val plane = across()
+        view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)))
+        workspace.runCommand(Commands.UNDO)
+        assertEquals(Selection.Faces(listOf(top)), view.selection)
+    }
+}

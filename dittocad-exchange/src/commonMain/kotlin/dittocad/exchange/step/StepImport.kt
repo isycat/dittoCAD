@@ -52,7 +52,7 @@ class ImportedSolid(
 /**
  * Reads the solids of a STEP file (AP203, AP214 or AP242): every manifold B-rep, with its voids, in millimetres whatever
  * unit the file was written in. Faces on planes, cylinders, cones, spheres and tori are read as they are; an edge on a
- * line, circle, ellipse or B-spline too, and a B-spline between two such faces that strays from them further than
+ * line, circle, ellipse, B-spline, or the arc of a hyperbola or a parabola it runs along, too, and a B-spline between two such faces that strays from them further than
  * [LOOSEST_FIT] as the curve where their surfaces meet, the branch the B-spline follows. Geometry the kernel cannot hold yet, B-spline surfaces among it, fails with the entity
  * it is in named.
  */
@@ -223,21 +223,33 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         // The kernel's B-spline faces keep a seam used both ways, as the file writes it; its analytic faces hold none.
         val loops = if (shared is BSplineSurface) bounded else withoutSeams(bounded)
         val colour = colours[face.id]
-        // A whole sphere or torus, its seams or a lone point at its pole all its bounds, is held as two halves, the second
-        // named after the first: the kernel's faces hold no seam, and a face with no loop at all is no face.
-        val parts = loops.takeIf { it.isEmpty() }?.let { halves(shared, forward) }?.let { two ->
-            two.mapIndexed { half, halfLoops -> (if (half == 0) name else unique("$name.half", names)) to halfLoops }
-        }
-        return (parts ?: listOf(name to loops)).map { (partName, partLoops) ->
-            val surface = when (shared) {
-                is Torus -> if (parts == null) seamed(shared, partLoops, forward) else shared
-                is Sphere -> if (parts == null) poled(shared, partLoops, forward) else shared
-                else -> shared
-            }
+        return parts(shared, bounded, loops, forward).mapIndexed { half, (surface, partLoops) ->
+            // The second of two halves is named after the first.
+            val partName = if (half == 0) name else unique("$name.half", names)
             colour?.let { faceColours.getOrPut(solid) { HashMap() }[FaceName(partName)] = it }
             Face(surface, forward, partLoops, FaceName(partName))
         }
     }
+
+    /**
+     * The surfaces a face is held on, each with its loops: one, or two halves of a whole surface. A whole sphere or torus,
+     * its seams or a lone point at its pole all its bounds, is held as two halves: the kernel's faces hold no seam, and
+     * a face with no loop at all is no face. A whole B-spline surface closed both ways round is held as two bands.
+     */
+    private fun parts(shared: Surface, bounded: List<Loop>, loops: List<Loop>, forward: Boolean): List<Pair<Surface, List<Loop>>> {
+        wholeSpline(shared, bounded, forward)?.let { return it }
+        loops.takeIf { it.isEmpty() }?.let { halves(shared, forward) }?.let { two -> return two.map { shared to it } }
+        val surface = when (shared) {
+            is Torus -> seamed(shared, loops, forward)
+            is Sphere -> poled(shared, loops, forward)
+            else -> shared
+        }
+        return listOf(surface to loops)
+    }
+
+    /** A face of all of a B-spline surface closed both ways round, bounded by its seams alone, as two bands ([closedBothWays]). */
+    private fun wholeSpline(surface: Surface, bounded: List<Loop>, forward: Boolean): List<Pair<BSplineSurface, List<Loop>>>? =
+        (surface as? BSplineSurface)?.takeIf { onlySeams(bounded) }?.let { closedBothWays(it, forward) }
 
     /**
      * A face bounded at a lone point, a VERTEX_LOOP, as a cone's apex or a sphere's pole: where the surface's parameters
@@ -321,7 +333,20 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         }
         entity.has("SURFACE_CURVE") || entity.has("SEAM_CURVE") -> curve(file[entity.attributes(entity.records.keys.first())[1]], edge)
         StepSplines.isCurve(entity) -> StepSplines.curve(entity, file, scale)
+        entity.has("HYPERBOLA") -> entity.attributes("HYPERBOLA").let { (_, placement, a, b) ->
+            arcEnds(entity, edge).let { (from, to) -> StepConics.hyperbolaArc(frame(file[placement]), length(a), length(b), from, to) }
+        }
+        entity.has("PARABOLA") -> entity.attributes("PARABOLA").let { (_, placement, focal) ->
+            arcEnds(entity, edge).let { (from, to) -> StepConics.parabolaArc(frame(file[placement]), length(focal), from, to) }
+        }
         else -> throw StepException("#${entity.id}: an edge on a ${described(entity)} is not read yet")
+    }
+
+    /** Where [edge] starts and ends on the conic [entity]: a conic is read as the arc an edge uses, and only for one. */
+    private fun arcEnds(entity: StepEntity, edge: StepEntity): Pair<Vec3, Vec3> {
+        if (!edge.has("EDGE_CURVE")) throw StepException("#${entity.id}: a ${entity.type.lowercase()} that bounds no edge is not read yet")
+        val attributes = edge.attributes("EDGE_CURVE")
+        return vertex(file[attributes[EDGE_FIRST]]).position to vertex(file[attributes[EDGE_LAST]]).position
     }
 
     /** The surface [entity] is, with whether its normal runs against the one the file defines ([StepSwept.Swept]). */

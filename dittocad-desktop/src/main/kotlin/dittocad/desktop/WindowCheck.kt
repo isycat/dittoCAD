@@ -9,6 +9,7 @@ import dittocad.ui.DesktopFiles
 import dittocad.ui.EngineThread
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
+import dittocad.ui.ModelSurface
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
@@ -53,13 +54,26 @@ private const val ORBIT_STEPS = 12
 private const val ORBIT_X = 8
 private const val ORBIT_Y = 3
 
+/** How many times the window changes size in the resizing step, in bursts of [RESIZE_BURST] with no pause within one. */
+private const val RESIZES = 600
+private const val RESIZE_BURST = 4
+private const val RESIZE_PAUSE_MILLIS = 3L
+
+/** The sizes the window is taken through, in window units: a pixel or two apart, far apart, and as small as it goes. */
+private val RESIZE_SIZES = listOf(
+    1443 to 900, 1444 to 901, 1441 to 899, 1200 to 700, 1201 to 700, 640 to 480, 641 to 479, 1900 to 1100, 1899 to 1101,
+    300 to 200, 1 to 1, 2 to 3, 1443 to 60, 180 to 900, 1443 to 900, 2400 to 1300, 2399 to 1300, 800 to 600,
+)
+
 /**
  * `--window-check <file> [file ...]`: the app in a real window as the exe opens it, its model presented by the GPU on
  * the window's own surface, but placed far off every screen, never focusable and with its settings in a throwaway
  * folder; it is driven by mouse events posted inside the app, never by the system's pointer. For each file in turn: it
  * opens and the GPU presents its model; a click picks a face; hovering and an orbit drag are each answered by the
  * window's thread within [ANSWER_SECONDS] and the orbit presents new frames; the start page and back present the model
- * again. Ends 0 where every step passed, 1 naming the file and the step that failed.
+ * again; the window then changes size [RESIZES] times without waiting for a frame, as one dragged by its edge quickly
+ * does, after which the model is presented again and the GPU has refused nothing. Ends 0 where every step passed, 1
+ * naming the file and the step that failed.
  */
 fun windowCheck(files: List<String>): Nothing {
     require(files.isNotEmpty()) { "--window-check needs a file to open" }
@@ -72,7 +86,7 @@ fun windowCheck(files: List<String>): Nothing {
     thread(name = "window check", isDaemon = true) {
         val code = try {
             val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
-            files.forEach { file -> WindowRun(workspace, shown, File(file)) { surface.presented }.check() }
+            files.forEach { file -> WindowRun(workspace, shown, File(file), surface) { awtWindow }.check() }
             0
         } catch (failed: WindowCheckFailed) {
             System.err.println("Window check failed: ${failed.message}")
@@ -130,9 +144,12 @@ private class WindowRun(
     private val workspace: Workspace,
     private val layer: SkiaLayer,
     private val file: File,
-    private val presented: () -> Int,
+    private val surface: ModelSurface,
+    private val window: () -> java.awt.Window?,
 ) {
     private val name = file.name
+
+    private fun presented() = surface.presented
 
     fun check() {
         val asked = System.nanoTime()
@@ -146,6 +163,7 @@ private class WindowRun(
         hover(at)
         orbit(session, at)
         startPageAndBack(session, at)
+        resize(session, at)
         println(
             "Window check: $name opened and was presented, a click picked a face, hover and orbit answered, after the start page and back an orbit presented it again",
         )
@@ -211,6 +229,30 @@ private class WindowRun(
             stop("$name: a drag from $from did not turn the view (selection ${onWindowThread { session.view.selection }})")
         }
         waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS) { presented().takeIf { it > before } }
+    }
+
+    /**
+     * Changes the window's size [RESIZES] times from this thread, in bursts with no pause, while the GPU's own thread
+     * presents a frame for each size it hears of: the window's surface is out of date again and again between being
+     * configured and being drawn on, which ended the process. The process is still here after it, the window answers, the model is presented at the size
+     * the window had first, and the GPU has refused nothing.
+     */
+    private fun resize(session: Session, at: Pair<Int, Int>) {
+        val frame = window() ?: stop("the window is gone")
+        val (presentedBefore, skippedBefore) = presented() to surface.skipped
+        repeat(RESIZES) { step ->
+            val (width, height) = RESIZE_SIZES[step % RESIZE_SIZES.size]
+            frame.setSize(width, height)
+            if (step % RESIZE_BURST == RESIZE_BURST - 1) Thread.sleep(RESIZE_PAUSE_MILLIS)
+        }
+        frame.setSize(WINDOW_WIDTH, WINDOW_HEIGHT)
+        answers("$name's window changing size $RESIZES times")
+        orbit(session, at)
+        if (surface.refusals > 0) stop("$name: the GPU refused ${surface.refusals} of what it was asked, last: ${surface.lastRefusal}")
+        println(
+            "Window check: $name's window changed size $RESIZES times: ${presented() - presentedBefore} frames presented, " +
+                "${surface.skipped - skippedBefore} left undrawn as the surface was out of date, none refused",
+        )
     }
 
     private fun startPageAndBack(session: Session, at: Pair<Int, Int>) {

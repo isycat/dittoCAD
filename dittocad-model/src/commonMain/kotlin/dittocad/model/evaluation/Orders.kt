@@ -10,6 +10,7 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MoveFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
@@ -32,8 +33,19 @@ internal class Orders(private val did: Did = Did()) {
 
     private val kept = HashMap<ElementId?, Kept>()
 
+    // The scopes asked about since they were last taken: those one evaluation went through.
+    private val asked = HashSet<ElementId?>()
+
+    /**
+     * The order of each scope asked about since this was last asked, by scope: those the evaluation that ends here
+     * went by, each the very one it was while nothing that decides it is another.
+     */
+    fun taken(): Map<ElementId?, ScopeOrder> =
+        asked.mapNotNull { scope -> kept[scope]?.let { scope to it.order } }.toMap().also { asked.clear() }
+
     /** The order scope [element] of [part] goes in, as [scopeOrder] gives it. */
     fun of(part: Part, element: ElementId?, alsoNeeds: (Feature) -> List<FeatureId>): ScopeOrder {
+        asked += element
         val active = part.features.filter { !it.suppressed && it.takesAPlace }
         val also = active.map(alsoNeeds)
         kept[element]?.takeIf { it.elements == part.elements && it.also == also && alike(it.active, active) }?.let { return it.order }
@@ -56,11 +68,11 @@ internal class Orders(private val did: Did = Did()) {
 }
 
 /**
- * All of a step that could decide where it goes in order: itself less its name, its colours, where its sizes are
+ * All of a step that could decide where it goes in order: itself less its name, its materials, where its sizes are
  * written and the sizes themselves of the kinds dragged and typed most. Anything else about it counts, read or not.
  */
 private fun Feature.standing(): Feature =
-    copy(name = "", definition = definition.unsized(), sizesAt = emptyMap(), colour = null, faceColours = emptyMap())
+    copy(name = "", definition = definition.unsized(), sizesAt = emptyMap(), material = null, faceMaterials = emptyMap())
 
 private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
     is ExtrudeFeature -> copy(
@@ -75,6 +87,7 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
     is BlendFeature -> copy(size = "")
     is FaceMoveFeature -> copy(distance = "")
     is FaceTurnFeature -> copy(angle = "")
+    is MoveFeature -> copy(by = emptyList(), angle = "", pivot = emptyList())
     is ShellFeature -> copy(thickness = "")
     is DraftFeature -> copy(angle = "", origin = emptyList())
     else -> this

@@ -117,11 +117,17 @@ class PulledPlateTest {
     }
 
     @Test
-    fun aFlatFaceWithARoundedHoleGoesInAsFarAsItsRoundHasWallLeftAndOutWithoutEnd() {
+    fun aFlatFaceWithARoundedHoleGoesInAsFarAsThePlateIsThickAndOutWithoutEnd() {
         val plate = plate()
         val range = Shells.moveRange(plate, top(plate).name)
         assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "nothing stops it going out")
-        assertTrue(range.start in -(THICK - ROUND)..-(THICK - ROUND) + 1e-3, "in until the round comes to the bottom: ${range.start}")
+        assertTrue(range.start in -THICK..-THICK + 1e-3, "in until nothing of the plate is left: ${range.start}")
+        val thin = Shells.moveFace(plate, top(plate).name, -(THICK - ROUND / 2)).orThrow()
+        assertNear(
+            checkedProperties(plate(ROUND / 2)).volume,
+            checkedProperties(thin).volume,
+            what = "as a plate made that thin and rounded:",
+        )
     }
 
     @Test

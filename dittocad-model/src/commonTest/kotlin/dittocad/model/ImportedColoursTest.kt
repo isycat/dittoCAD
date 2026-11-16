@@ -5,13 +5,15 @@ import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepImport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
+import dittocad.exchange.step.StepSplit
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
-import dittocad.model.evaluation.BodyColours
+import dittocad.model.document.Material
+import dittocad.model.evaluation.BodyMaterials
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.exchange.StepDocuments
 import kotlin.test.Test
@@ -39,24 +41,24 @@ class ImportedColoursTest {
             ),
             "2026-11-11T00:00:00",
         )
-        val part = StepDocuments.read(text, "stand.step").document.parts.single()
+        val part = StepDocuments.partOf(StepSplit.of(text, "stand"), "stand.step", "stand")
         val evaluation = Evaluator().evaluate(part)
         val (baseUse, blockUse, secondUse) = part.features
-        assertEquals(null, evaluation.colours[BodyId.of(baseUse.id)], "the base has no colour of its own")
+        assertEquals(null, evaluation.materials[BodyId.of(baseUse.id)], "the base has no colour of its own")
         for (use in listOf(blockUse, secondUse)) {
             val id = BodyId.of(use.id)
             val face = FaceName("${use.id.value}/${top.value}")
-            assertEquals(BodyColours(red, mapOf(face to teal)), evaluation.colours[id], "${use.name}'s colours")
+            assertEquals(BodyMaterials(Material(red), mapOf(face to Material(teal))), evaluation.materials[id], "${use.name}'s colours")
             assertEquals(true, evaluation.bodies.getValue(id).faces.any { it.name == face }, "the coloured face is one of ${use.name}'s")
         }
     }
 
     /**
-     * A colour the user chooses for a volume or a face is shown over the file's, which stays underneath: taken back, the
-     * file's shows again; saved, it is kept; exported, it is written (format 45).
+     * A material the user chooses for a volume or a face is shown over the file's colour, which stays underneath: taken
+     * back, the file's shows again; saved, it is kept; exported, it is written as its colour (formats 45 and 70).
      */
     @Test
-    fun aChosenColourShowsOverTheFilesAndIsKeptAndWritten() {
+    fun aChosenMaterialShowsOverTheFilesColourAndIsKeptAndWritten() {
         val top = block.faces.first().name
         val text = StepExport.write("block", listOf(StepSolid("block", block, red)), "2026-11-11T00:00:00")
         val document = StepDocuments.read(text, "block.step").document
@@ -64,9 +66,10 @@ class ImportedColoursTest {
         val feature = part.features.single()
         val id = BodyId.of(feature.id)
         val face = Evaluator().evaluate(part).bodies.getValue(id).faces.first { it.name.value.endsWith(top.value) }.name
-        val chosen = part.copy(features = listOf(feature.copy(colour = teal.hex, faceColours = mapOf(face.value to red.hex))))
-        assertEquals(BodyColours(teal, mapOf(face to red)), Evaluator().evaluate(chosen).colours[id])
-        assertEquals(BodyColours(red), Evaluator().evaluate(part).colours[id], "taken back, the file's colour")
+        val brushed = Material(teal, metallic = 1.0, roughness = 0.35)
+        val chosen = part.copy(features = listOf(feature.copy(material = brushed, faceMaterials = mapOf(face.value to Material(red)))))
+        assertEquals(BodyMaterials(brushed, mapOf(face to Material(red))), Evaluator().evaluate(chosen).materials[id])
+        assertEquals(BodyMaterials(Material(red)), Evaluator().evaluate(part).materials[id], "taken back, the file's colour")
         val saved = document.copy(parts = listOf(chosen))
         assertEquals(saved, DocumentFormat.decode(DocumentFormat.encode(saved)))
         val written = StepDocuments.write(saved, "block", Evaluator(), "2026-11-11T00:00:00", embed = false)

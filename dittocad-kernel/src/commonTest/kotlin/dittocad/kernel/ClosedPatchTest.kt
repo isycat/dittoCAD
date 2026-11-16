@@ -1,0 +1,125 @@
+package dittocad.kernel
+
+import dittocad.kernel.check.boundedArea
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.MESH_FAULT
+import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+/**
+ * A fillet's corner as some files write it where the fillet is as large as the corner it turns: a patch of a
+ * torus as wide as its tube, a rational B-spline of degree two each way whose last two rows of points are one point
+ * each. Every quarter circle of it comes down to the one point on the axis, upright, so the derivatives cross to
+ * nothing there, and for a way inside by less than rounding keeps of them.
+ */
+class ClosedPatchTest {
+    private val radius = 5.0
+    private val turn = 40.0 * PI / 180.0
+    private val top = 12.0
+    private val apex = Vec3(3.0, -2.0, top)
+    private val foot = apex - Vec3.Z * radius
+
+    private fun rim(angle: Double) = apex + Vec3(cos(angle), sin(angle), 0.0) * radius
+
+    /** Row 0 the arc at the top, about the apex; row 1 the apex; row 2 the point on the axis the quarter circles end at. */
+    private val patch: BSplineSurface = run {
+        val half = turn / 2
+        val middle = apex + Vec3(cos(half), sin(half), 0.0) * (radius / cos(half))
+        val across = listOf(1.0, cos(half), 1.0)
+        val down = listOf(1.0, sqrt(0.5), 1.0)
+        BSplineSurface(
+            2,
+            2,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+            listOf(0.0, 0.0, 0.0, turn, turn, turn),
+            listOf(listOf(rim(0.0), middle, rim(turn)), List(3) { apex }, List(3) { foot }),
+            down.map { u -> across.map { v -> u * v } },
+        )
+    }
+
+    /** The quarter circle from the point on the axis up to the top's arc at [angle], about the point under the arc's end. */
+    private fun quarter(angle: Double): Circle {
+        val out = Vec3(cos(angle), sin(angle), 0.0)
+        return Circle(Frame(rim(angle) - Vec3.Z * radius, -out, Vec3.Z), radius)
+    }
+
+    private fun face(): Face {
+        val (low, from, to) = Triple(Vertex(foot), Vertex(rim(0.0)), Vertex(rim(turn)))
+        val arc = Edge(Circle(Frame(apex, Vec3.X, Vec3.Y), radius), 0.0, turn, from, to)
+        val up = Edge(quarter(0.0), 0.0, PI / 2, low, from)
+        val down = Edge(quarter(turn), 0.0, PI / 2, low, to)
+        return Face(patch, false, listOf(Loop(listOf(Coedge(up, true), Coedge(arc, true), Coedge(down, false)))), FaceName("corner"))
+    }
+
+    @Test
+    fun thePatchHasANormalWhereItsQuarterCirclesMeet() {
+        listOf(0.0, 0.25, 0.5, 1.0).forEach { share ->
+            val angle = turn * share
+            val expected = (patch.point(Vec2(0.0, angle)) - apex).normalized()
+            val normal = patch.normal(Vec2(1.0, angle))
+            assertTrue((normal cross expected).length <= 1e-5, "the normal at the point, come to along $angle: $normal")
+            val inside = patch.normal(Vec2(1.0 - 1e-9, angle))
+            assertTrue((inside cross expected).length <= 1e-5, "the normal just inside along $angle: $inside")
+        }
+    }
+
+    /**
+     * Its area is the torus's own: the tube's radius times the distance from the axis, over a quarter of the tube and
+     * the turn. The mesh keeps within its tolerance of the surface all the way to the point; its triangles beside the
+     * point, where the surface turns round the axis without bound, lean, so its area is the surface's and a little more.
+     */
+    @Test
+    fun thePatchIsMeshedToThePointItClosesTo() {
+        val face = face()
+        val chord = 0.01
+        val mesh = assertIs<Outcome.Done<BodyMesh>>(Tessellator(chord).mesh(Body(listOf(face))), "the corner's mesh").value.faces.single()
+        val triangles = mesh.triangles.asList().chunked(CORNERS).map { corners -> corners.map(mesh.positions::get) }
+        val exact = turn * radius * radius * (PI / 2 - 1.0)
+        assertNear(exact, face.boundedArea(), 1e-6, "the area the face bounds")
+        val area = triangles.sumOf { (a, b, c) -> ((b - a) cross (c - a)).length / 2 }
+        assertTrue(area >= exact * (1.0 - CLOSE) && area <= exact * (1.0 + LEANING), "the mesh's area $area of $exact")
+        val strayed = triangles.maxOf { (a, b, c) -> ((a + b + c) / 3.0).let { it.distanceTo(patch.point(patch.parameters(it))) } }
+        assertTrue(strayed <= chord, "the mesh strays $strayed mm")
+        assertTrue(mesh.positions.any { it.distanceTo(foot) <= 1e-9 }, "the mesh reaches the point")
+    }
+
+    /** A face with no boundary at all is nothing a mesher was made for: what stops it is said of that face, and nothing is thrown. */
+    @Test
+    fun aFaultMeshingAFaceIsAFailureOfThatFace() {
+        val broken = Face(Plane(Frame.WORLD), true, emptyList(), FaceName("broken"))
+        val outcome = assertIs<Outcome.Failed>(Tessellator(0.01).mesh(Body(listOf(broken))))
+        assertEquals(FailureKind.INVALID_RESULT, outcome.failure.kind)
+        assertTrue(outcome.failure.message.startsWith(MESH_FAULT), outcome.failure.message)
+        assertEquals(listOf(FaceName("broken")), outcome.failure.faces)
+    }
+
+    private companion object {
+        const val CORNERS = 3
+
+        /** How near the mesh's area comes to the surface's from below, and how far past it its leaning triangles take it. */
+        const val CLOSE = 0.01
+        const val LEANING = 0.05
+    }
+}

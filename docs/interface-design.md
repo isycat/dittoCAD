@@ -47,7 +47,8 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
 - **Standard behaviour everywhere, for everything**. Selecting what a field holds when it is focused, renaming in place
   (a slow second click or F2), dragging to reorder, showing and hiding, and priority hold in every list and field and
   for every kind of element, a composed element included: nothing is special-cased, and no case waits to be asked for.
-  The conventions, each held by a test (the standard-UX audit, 2026-11-11):
+  The standards in full, with what is still to build, are in [ux-standards.md](ux-standards.md). The conventions,
+  each held by a test (the standard-UX audit, 2026-11-11):
   - a new thing opens with its value or name selected, so typing replaces it: LeadingValueTest, ElementOrderTest;
   - F2 renames what is selected, Enter opens it, Escape backs out, Delete deletes it as one undo step, Ctrl+Z and
     Ctrl+Y undo and redo: StandardKeysTest;
@@ -248,6 +249,23 @@ Drafted 2026-11-08 for the owner's review; nothing here is built until it is agr
   "Hide", "Show", "Show all", "Isolate" or "Stop isolating" in the undo list. While isolating, the path at the top of
   the viewport says "Isolated" with a "Stop isolating" button; Escape with nothing selected, Isolate again on what is
   isolated, and Isolate with nothing selected stop it too, hiding again what was hidden before.
+
+## Tools
+
+Every tool (move, rotate, and those to come) behaves the same way (owner, 2026-11-16):
+
+- It opens on what is picked, by its key or its action, set up with whatever of what it takes is picked already; what
+  is still missing it asks for, one pick at a time, in the inspector and the heads-up.
+- The inspector shows the tool while it is open, with its values, Apply and Cancel. Its handle shows on the model.
+- What it does is shown on the model as it goes: dragging its handle, typing a value, picking a target all edit the one
+  element the tool is making or editing, never a new one, and none of it is an edit yet.
+- Enter or Apply makes all of it one edit, one undo; Escape or Cancel takes all of it back, as if the tool had never
+  opened. Ctrl+Z while it is open cancels it. A tool that would change nothing makes no element.
+- Opening a tool on an element it made edits that element in it.
+- The move tool: M opens it with its arrows, R with its rings, on the volumes picked; Space switches between them, the
+  move as it was. A ring dragged rotates about its axis through the pivot, by 5° steps (15° with Ctrl, 0.1° with Shift).
+  Set pivot stands the handle at the next place clicked on the model, moving nothing and linking nothing. Dragging the
+  move handle of something placed by its own origin opens the tool too, the drag setting that origin.
 
 ## Sizes on the model
 

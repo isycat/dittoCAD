@@ -50,11 +50,7 @@ private data class InstructionKey(
  * The regions a sketch bound to a script's sketch input bounds, each with its name, drawn in [frame], as it was solved,
  * and its [lines] by id, each from its start to its end; or the region of a face bound to a face input, in its pieces.
  */
-internal data class SketchShape(
-    val frame: Frame,
-    val regions: List<Pair<String, KernelProfile>>,
-    val lines: Map<String, Pair<Vec2, Vec2>> = emptyMap(),
-)
+internal data class SketchShape(val frame: Frame, val regions: List<SketchRegion>, val lines: Map<String, Pair<Vec2, Vec2>> = emptyMap())
 
 /** What finds the sketch bound to a sketch input where there is none: a failure saying so. */
 internal val NO_SKETCHES: (String) -> SketchShape = { throw InstructionFailure("no sketch is picked for '$it'") }
@@ -204,14 +200,14 @@ internal class InstructionCache(private val tolerance: Tolerance) {
      */
     private fun faced(scope: String, solid: Solid.Extrusion, face: SketchShape, distance: Double): Body {
         val frame = face.frame.let { if (distance >= 0.0) it else it.copy(origin = it.origin + it.z * distance) }
-        return face.regions.map { (_, region) -> kernel(null, Solids.extrude(region, frame, abs(distance), scope + solid.name, tolerance)) }
+        return face.regions.map { kernel(null, Solids.extrude(it.profile, frame, abs(distance), scope + solid.name, tolerance)) }
             .reduce { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) }
     }
 
-    /** The regions of [sketch] that [profile] names, or all; failing where it names none that are there. */
+    /** The regions of [sketch] that [profile] names, or those it fills; failing where it names none that are there. */
     private fun picked(profile: Profile.Sketched, sketch: SketchShape): List<KernelProfile> {
         val picked = profile.regions
-        return sketch.regions.filter { (name, _) -> picked == null || name in picked }.map { it.second }.ifEmpty {
+        return sketch.regions.swept(picked).map { it.profile }.ifEmpty {
             throw InstructionFailure(
                 "none of the regions ${picked?.joinToString().orEmpty()} of the sketch bound to '${profile.input}' is there",
             )

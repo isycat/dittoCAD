@@ -74,7 +74,7 @@ private fun markOn(curve: SketchCurve, solved: SolvedSketch): Vec2? = when (curv
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun ConstraintMarks(session: Session, camera: Camera, width: Int, height: Int) {
+fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: Int) {
     val mode = session.view.sketch
     val feature = mode.feature ?: return
     val sketch = sketchOf(session, feature) ?: return
@@ -84,7 +84,7 @@ fun ConstraintMarks(session: Session, camera: Camera, width: Int, height: Int) {
     val step = with(density) { MARK_STEP.toPx() }
     val lift = with(density) { MARK_LIFT.toPx() }
     constraintMarks(sketch, solved).groupBy { it.at }.forEach { (at, marks) ->
-        val pixel = camera.project(lifted(solved.frame, at), width, height)?.pixel ?: return@forEach
+        val pixel = camera().project(lifted(solved.frame, at), width, height)?.pixel ?: return@forEach
         marks.forEachIndexed { order, mark ->
             val item = SketchItem.Constraint(mark.index)
             val picked = item in mode.picked

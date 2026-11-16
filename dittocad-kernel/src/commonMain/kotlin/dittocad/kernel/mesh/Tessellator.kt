@@ -8,6 +8,7 @@ import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -88,6 +89,9 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val mot
 /** How a mesh is [source] moved by the rigid [transform]. */
 class MeshMotion(val source: BodyMesh, val transform: Transform)
 
+/** What a failure says where meshing stopped on a fault of the kernel's own. */
+internal const val MESH_FAULT = "it could not be meshed, the kernel having stopped on a fault of its own"
+
 /**
  * Display meshes within [chordTolerance] millimetres of the exact faces. An edge's division depends on the edge alone, so
  * the meshes of neighbouring faces meet without cracks; curved faces are refined until every triangle is within tolerance.
@@ -105,15 +109,20 @@ class Tessellator(
      * face meshes that face and the faces round it, never the rest of the body again.
      */
     fun mesh(body: Body, previous: BodyMesh? = null): Outcome<BodyMesh> = outcomeOf {
-        val rims = Rims(body)
-        val kept = previous?.let(::Kept)
-        val faces = tasks.all(
-            body.faces.map { face ->
-                { outcomeOf { kept?.of(face, rims) ?: about(face.name, { face.bounds.center }) { meshFace(face, rims) } } }
-            },
-        )
-        BodyMesh(faces.map { it.orFail() }, body.edges.map { edge -> EdgePolyline(edge, rims.points(edge)) })
+        refusingFaults(emptyList(), MESH_FAULT) {
+            val rims = Rims(body)
+            val kept = previous?.let(::Kept)
+            val faces = tasks.all(body.faces.map { face -> { outcomeOf { kept?.of(face, rims) ?: meshed(face, rims) } } })
+            BodyMesh(faces.map { it.orFail() }, body.edges.map { edge -> EdgePolyline(edge, rims.points(edge)) })
+        }
     }
+
+    /**
+     * [face]'s mesh; what stops it is said of that face, a fault of the kernel's own on the way as much as a refusal:
+     * whoever draws the body draws the rest of it and names the face, and is not stopped.
+     */
+    private fun meshed(face: Face, rims: Rims): FaceMesh =
+        about(face.name, { face.bounds.center }) { refusingFaults(listOf(face.name), MESH_FAULT) { meshFace(face, rims) } }
 
     /** The face meshes of [previous] by surface, each kept for a face of the same surface and edge points. */
     private class Kept(previous: BodyMesh) {
@@ -227,16 +236,10 @@ class Tessellator(
         val rims = face.loops.map { loop -> loop.coedges.flatMap { coedgePoints(it, edges) } }
         val (chart, unwrapped) = charted(face, rims)
         val loops = unwrapped.map { it.loop }
-        val polygons = untangled(chart.polygons(loops, face, chordTolerance), chordTolerance, chart::point)
+        val drawn = chart.polygons(loops, face, chordTolerance)
+        val polygons = untangled(drawn, chordTolerance, chart::point)
         val refinement = if (chart.curved) refinement(chart, polygons) else null
-        firstCrossing(polygons)?.let { crossing ->
-            fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "the boundary of ${face.name} crosses itself where the face is laid flat to be meshed",
-                at = listOf(chart.point(crossing)),
-                faces = listOf(face.name),
-            )
-        }
+        if (polygons !== drawn) requireSimple(polygons, face, chart)
         val triangulation = Triangulation(polygons.flatten())
         val boundary = HashSet<Int>()
         polygons.forEach { polygon ->
@@ -644,11 +647,10 @@ private class Welds(points: List<Vec3>, private val gap: Double) {
 
 /** A piece of a polygon's boundary in a chart. */
 private class Segment(val from: Vec2, val to: Vec2) {
-    val left: Double get() = minOf(from.x, to.x)
-    val right: Double get() = maxOf(from.x, to.x)
-
-    val low: Double get() = minOf(from.y, to.y)
-    val high: Double get() = maxOf(from.y, to.y)
+    val left = minOf(from.x, to.x)
+    val right = maxOf(from.x, to.x)
+    val low = minOf(from.y, to.y)
+    val high = maxOf(from.y, to.y)
 
     /** Whether the two segments cross, each passing strictly through the other: never where one lies wholly above the other. */
     fun crosses(other: Segment): Boolean = low <= other.high &&
@@ -673,13 +675,10 @@ private class Segment(val from: Vec2, val to: Vec2) {
 private fun meshClosings(surface: Surface): List<Closing> = (surface as? BSplineSurface)?.pointSides ?: surface.closings()
 
 /**
- * [polygons], each with each loop it ties in itself narrower than [width] cut away at the crossing: a hole with a sliver's tail,
+ * [polygon] with each loop it ties in itself narrower than [width] cut away at the crossing: a hole with a sliver's tail,
  * two arcs a two-thousandth of a millimetre apart running from it, drawn in chords crosses itself (four plates of a public
  * KR600 file). A crossing that parts two loops each wider than that is left, for the mesh to refuse.
  */
-private fun untangled(polygons: List<List<Vec2>>, width: Double, placed: (Vec2) -> Vec3): List<List<Vec2>> =
-    if (firstCrossing(polygons) == null) polygons else polygons.map { untangledLoop(it, width, placed) }
-
 private fun untangledLoop(polygon: List<Vec2>, width: Double, placed: (Vec2) -> Vec3): List<Vec2> {
     var loop = polygon
     while (loop.size > CORNERS) {
@@ -710,6 +709,21 @@ private fun narrower(loop: List<Vec2>, width: Double, placed: (Vec2) -> Vec3): B
     return 2 * area <= width * at.indices.sumOf { at[(it + 1) % at.size].distanceTo(at[it]) }
 }
 
+/** [drawn] with each loop untangled, or itself where it crosses nowhere, as nearly every boundary: that one is looked through once. */
+private fun untangled(drawn: List<List<Vec2>>, width: Double, placed: (Vec2) -> Vec3): List<List<Vec2>> =
+    if (firstCrossing(drawn) == null) drawn else drawn.map { untangledLoop(it, width, placed) }
+
+/** Fails where two segments of [polygons], the boundary of [face] laid flat on [chart], still cross. */
+private fun requireSimple(polygons: List<List<Vec2>>, face: Face, chart: Chart) {
+    val crossing = firstCrossing(polygons) ?: return
+    fail(
+        FailureKind.UNSUPPORTED_GEOMETRY,
+        "the boundary of ${face.name} crosses itself where the face is laid flat to be meshed",
+        at = listOf(chart.point(crossing)),
+        faces = listOf(face.name),
+    )
+}
+
 /**
  * A point where two segments of [polygons] cross, or null where none do: the triangulation needs boundaries that only
  * meet at their points. Segments are sorted by their left ends, so each is checked only against those it overlaps in x,
@@ -726,8 +740,9 @@ private fun firstCrossing(polygons: List<List<Vec2>>): Vec2? {
         .sortedBy { it.left }
     return segments.indices.firstNotNullOfOrNull { i ->
         val one = segments[i]
-        (i + 1 until segments.size).asSequence().map(segments::get).takeWhile { it.left <= one.right }
-            .firstOrNull(one::crosses)?.let { turned(one.meeting(it)) }
+        var next = i + 1
+        while (next < segments.size && segments[next].left <= one.right && !one.crosses(segments[next])) next++
+        segments.getOrNull(next)?.takeIf { it.left <= one.right }?.let { turned(one.meeting(it)) }
     }
 }
 

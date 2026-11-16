@@ -25,6 +25,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.over
 import dittocad.numbers.Message
 import dittocad.numbers.Rational
 import dittocad.numbers.Real
@@ -99,7 +100,8 @@ object Blends {
      * takes the whole of an edge beside it, the blend cut away from the body instead. What the sweep said stands where
      * the cut does not apply either, unless an edge turns round a corner tighter than the blend: then that is why, and
      * it is said of that edge ([tightCorner]). Where the cut applies, carrying the blend past such corners, and cannot
-     * be made, what the cut ran into is said, and where: the corners are not what stopped it.
+     * be made, what the cut ran into is said, and where: the corners are not what stopped it. A cut that leaves nothing
+     * of the body is refused as that.
      */
     private fun blended(body: Body, edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Body {
         val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }
@@ -108,7 +110,12 @@ object Blends {
         val refused = tight ?: (swept as Outcome.Failed).failure
         val cut = SectionCut.of(body, edges, section, name, tolerance) ?: throw FailureException(refused)
         return when (val made = outcomeOf(cut::result)) {
-            is Outcome.Done -> made.value
+            is Outcome.Done -> made.value.takeUnless { it.isEmpty } ?: fail(
+                FailureKind.INVALID_INPUT,
+                "the ${section.noun} leaves nothing of the volume",
+                edges.take(1).map { it.midpoint },
+                remedy = "use a smaller ${section.noun}",
+            )
             is Outcome.Failed -> throw FailureException(if (tight == null) refused else made.failure)
         }
     }
@@ -198,7 +205,7 @@ private class BlendBuild(
     private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
         val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
-        val corners = Corners(sweeps, arcs, alone, name, tolerance)
+        val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body))
         vertices.associateWith { corners.joint(it, turns.getValue(it)) }
     }
     private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->

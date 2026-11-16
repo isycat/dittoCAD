@@ -34,7 +34,7 @@ const val START_CHOICE = "start-choice"
 /** The page a new tab opens on: a new part, a part's file, the files opened lately, and the samples, each opening in this tab. */
 @Composable
 fun StartPage(workspace: Workspace, modifier: Modifier = Modifier) {
-    HintedColumn(MaterialTheme.colorScheme.background, modifier.fillMaxSize(), Alignment.CenterHorizontally) {
+    HintedColumn(modifier.fillMaxSize(), Alignment.CenterHorizontally) {
         Column(
             Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

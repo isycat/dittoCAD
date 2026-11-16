@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.EdgeCrossings
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Circle
@@ -11,12 +12,20 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.EdgeContacts
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+
+/** How many holes the plate's row holds, each [APART] on from the last both ways, their rims' boxes overlapping. */
+private const val HOLES = 6
+private const val APART = 5.0
+
+/** As [APART], with the rims' boxes overlapping where each hole's wall lies clear of the next rim. */
+private const val CLEAR = 5.5
 
 /**
  * What the body check asks of a face's edges (owner report 381): no two that share no corner cross. The faulty face
@@ -51,6 +60,68 @@ class EdgeCrossingsTest {
         val found = said(crossing).filter { "cross" in it }
         assertTrue(found.any { it.startsWith("two edges of box.top cross") && "hole.side0" in it && "pin.side0" in it }, "$found")
         assertEquals(emptyList(), BodyCheck.findingsOnItsWay(crossing, tolerance).map { it.message }.filter { "cross" in it })
+    }
+
+    /**
+     * A face a move rebuilds is asked again only for the pairs of its edges the move changed: the others, and the
+     * surfaces beside them, are the face's it was made from, found with none crossing. A plate's top holds a row of
+     * holes whose rims' boxes overlap their neighbours'; one hole widened leaves the top's other rims as they were. The
+     * plate's own faces, held here as no check has asked them, as a file's checked at its own fit, are asked on the
+     * first step of a drag and kept for the rest.
+     */
+    @Test
+    fun aRebuiltFaceAsksOnlyThePairsAMoveChanged() {
+        val plate = (0 until HOLES).fold(box(60.0, 40.0, 10.0)) { solid, i ->
+            val at = Vec3(APART * (i + 1), APART * (i + 1), -5.0)
+            Booleans.subtract(solid, cylinder(3.0, 20.0, Frame(at, Vec3.X, Vec3.Y), "h$i")).orThrow()
+        }
+        val unasked = { solid: Body -> Body(solid.faces.map { Face(it.surface, it.forward, it.loops, it.name) }) }
+        val start = unasked(plate)
+        val hole = plate.faces.first { it.name.value.startsWith("h0") }.name
+        val widened = Shells.moveFace(plate, hole, -0.5, tolerance).orThrow()
+        val steps = (0 until 2).map {
+            EdgeCrossings(tolerance).also { step -> assertEquals(null, step.of(unasked(widened), before = listOf(start))) }
+        }
+        val anew = EdgeCrossings(tolerance)
+        assertEquals(null, anew.of(unasked(widened)))
+        assertTrue(anew.asked >= 4L * (HOLES - 1), "pairs asked of the whole: ${anew.asked}")
+        assertTrue(steps.first().asked >= anew.asked, "the first step asks the start's faces: ${steps.first().asked}")
+        assertTrue(steps.last().asked <= 4L, "pairs asked of what the move changed: ${steps.last().asked} of ${anew.asked}")
+    }
+
+    /**
+     * A move asks where a moved edge passes through the surface beside it only of edges whose box that surface passes
+     * through: a plate's top raised over a row of holes, each rim's box overlapping the next one's where the holes'
+     * walls lie well clear of it, seeks no rim along another.
+     */
+    @Test
+    fun aRaisedTopSeeksNoRimAlongAnotherClearOfItsWall() {
+        val plate = (0 until HOLES).fold(box(60.0, 40.0, 10.0)) { solid, i ->
+            val at = Vec3(CLEAR * (i + 1), CLEAR * (i + 1), -5.0)
+            Booleans.subtract(solid, cylinder(3.0, 20.0, Frame(at, Vec3.X, Vec3.Y), "h$i")).orThrow()
+        }
+        val before = MoveWork.contacts
+        checkedProperties(Shells.moveFace(plate, FaceName("box.top"), 0.5, tolerance).orThrow())
+        assertEquals(0L, MoveWork.contacts - before, "rims sought along others")
+    }
+
+    /**
+     * Where a move seeks a moved edge through the surface beside it, the check of what it made seeks the same edge
+     * through the same surface again: it is given what the move found. A plate's top raised over a row of holes whose
+     * rims' boxes overlap seeks each rim along the next once, in the move.
+     */
+    @Test
+    fun theCheckOfAMoveSeeksNoEdgeTheMoveSought() {
+        val plate = (0 until HOLES).fold(box(60.0, 40.0, 10.0)) { solid, i ->
+            val at = Vec3(APART * (i + 1), APART * (i + 1), -5.0)
+            Booleans.subtract(solid, cylinder(3.0, 20.0, Frame(at, Vec3.X, Vec3.Y), "h$i")).orThrow()
+        }
+        val (asked, sought) = MoveWork.contacts to EdgeContacts.sought
+        val raised = Shells.moveFace(plate, FaceName("box.top"), 0.5, tolerance).orThrow()
+        val moved = MoveWork.contacts - asked
+        assertTrue(moved > 0L, "rims sought along others in the move")
+        assertEquals(moved, EdgeContacts.sought - sought, "rims sought in the move and its check")
+        checkedProperties(raised)
     }
 
     /** The last step of a move made in steps is a result: a hole carried to where its rim crosses another's is refused. */

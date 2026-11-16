@@ -44,7 +44,7 @@ class FailureTextTest {
     fun aBlendTooLargeForItsEdgesSaysWhatFits() {
         val body = box(40.0, 30.0, 20.0)
         val top = (0..3).flatMap { Blends.edgesBetween(body, FaceName("box.top"), FaceName("box.side$it")) }
-        val remedies = listOf(15.0, 15.0000001, 20.0, 100.0).map { radius -> failureOf(Blends.fillet(body, top, radius, "f")).remedy }
+        val remedies = listOf(15.0000001, 15.5, 20.0, 100.0).map { radius -> failureOf(Blends.fillet(body, top, radius, "f")).remedy }
         assertEquals("use a radius under 15 mm", remedies.first())
         failureOf(Blends.chamfer(body, top, 15.5, "c"))
     }

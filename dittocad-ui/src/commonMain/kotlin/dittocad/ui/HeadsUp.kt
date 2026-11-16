@@ -1,17 +1,14 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
-import dittocad.model.document.Joint
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PlaneCutFeature
 
@@ -25,7 +22,7 @@ const val HEADS_UP = "heads-up"
  * snap, whether to link what it moved to what it was snapped to. Why an edit was refused is a failure's to say.
  */
 @Composable
-fun HeadsUp(session: Session, modifier: Modifier) {
+fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
     val view = session.view
     val dragging = view.dragging
     val reaching = view.reaching
@@ -52,6 +49,9 @@ fun HeadsUp(session: Session, modifier: Modifier) {
             },
             modifier,
         )
+        reaching?.handle?.ring == true -> Readout(PICK_TURN_LINE, null, modifier)
+        view.tool?.settingPivot == true -> Readout(PICK_PIVOT, null, modifier)
+        view.tool?.pointing == true -> Readout(if (view.tool?.from == null) PICK_FROM else PICK_TO, null, modifier)
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
             // The origin's three arrows together say where all three coordinates would go.
             val text = if (reaching.together.size > 1) {
@@ -61,52 +61,21 @@ fun HeadsUp(session: Session, modifier: Modifier) {
             }
             Readout(text, null, modifier)
         }
-        session.linkOffer != null -> LinkQuestion(session, modifier)
-        view.jointOffer != null -> JointQuestion(session, checkNotNull(view.jointOffer), modifier)
+        else -> session.question(told)?.let { HeadsUpQuestion(it, modifier) }
+            ?: view.announced?.let { Pulse(view, it, modifier) }
+            ?: session.groupShown?.let { GroupName(session, it, modifier) }
     }
 }
 
-/** Marks the question a part let go near a matching face asks, and each of its answers by its label. */
-const val JOINT_QUESTION = "joint-question"
+/** What a ring of the move tool clicked waits for, with its angle open to type. */
+const val PICK_TURN_LINE = "Pick an edge, a round face or a construction line to rotate about, or type the angle"
 
-/** "Make a mate joint?" after a part is let go near a matching face, with its answers in a row beneath. */
-@Composable
-private fun JointQuestion(session: Session, joint: Joint, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Column(modifier.testTag(JOINT_QUESTION), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            "Make a ${joint.holds.word} joint?",
-            style = MaterialTheme.typography.headlineMedium.copy(shadow = halo(colors.background)),
-            color = colors.primary,
-        )
-        Row {
-            TextButton(onClick = { session.acceptJointOffer() }, modifier = Modifier.testTag(MAKE_JOINT)) { Text(MAKE_JOINT) }
-            TextButton(onClick = { session.view.jointOffer = null }, modifier = Modifier.testTag(NOT_NOW)) { Text(NOT_NOW) }
-        }
-    }
-}
+/** What point to point waits for: the point to move, then where it goes. */
+const val PICK_FROM = "Pick the point to move"
+const val PICK_TO = "Pick where it goes"
 
-const val MAKE_JOINT = "Make joint"
-const val NOT_NOW = "Not now"
-
-/** Marks the question a snap asks, and each of its answers by its label. */
-const val LINK_QUESTION = "link-question"
-
-/** "Create link?" after a snap, with its answers in a row beneath, as large as any heads-up readout. */
-@Composable
-private fun LinkQuestion(session: Session, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Column(modifier.testTag(LINK_QUESTION), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(CREATE_LINK, style = MaterialTheme.typography.headlineMedium.copy(shadow = halo(colors.background)), color = colors.primary)
-        Row {
-            LinkAnswer.entries.forEach { answer ->
-                TextButton(onClick = { session.answerLink(answer) }, modifier = Modifier.testTag(answer.label)) { Text(answer.label) }
-            }
-        }
-    }
-}
-
-private const val CREATE_LINK = "Create link?"
+/** What Set pivot waits for. */
+const val PICK_PIVOT = "Click where the pivot goes"
 
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"

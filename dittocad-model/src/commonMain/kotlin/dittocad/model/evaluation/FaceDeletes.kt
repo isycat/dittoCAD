@@ -11,7 +11,8 @@ import dittocad.model.document.Part
 
 /**
  * The bodies among [bodies] with the faces [definition] names taken out and the gap healed ([Heals.deleteFaces]), each
- * body on its own; a face not there, or a gap the faces round it cannot close, is [refuse]d, saying why.
+ * body on its own; a face not there, or a gap the faces round it cannot close, is [refuse]d, saying why, and what the
+ * faces can be deleted with instead where they are part of a hole, a pocket or a boss that can go whole ([Heals.wholeOf]).
  */
 internal fun Part.deletedFaces(
     definition: FaceDeleteFeature,
@@ -34,14 +35,20 @@ internal fun Part.deletedFaces(
     return deleting.mapValues { (id, faces) ->
         when (val healed = Heals.deleteFaces(bodies.getValue(id), faces, tolerance)) {
             is Outcome.Done -> healed.value
-            is Outcome.Failed -> refuse(
-                Problem(
-                    "${faces.joinToString { Names.ofFace(this, it.value) }} cannot be deleted: ${healed.failure.said}",
-                    at = healed.failure.at,
-                    faces = healed.failure.faces,
-                    remedy = "delete the faces round them too, or edit the element that made them",
-                ),
-            )
+            is Outcome.Failed -> {
+                val whole = Heals.wholeOf(bodies.getValue(id), faces, tolerance).orEmpty()
+                val with = "delete them with the ${(whole - faces).size} faces they go with"
+                refuse(
+                    Problem(
+                        "${faces.joinToString { Names.ofFace(this, it.value) }} cannot be deleted: ${healed.failure.said}",
+                        at = healed.failure.at,
+                        faces = healed.failure.faces,
+                        remedy = if (whole.isEmpty()) NOTHING_TO_GO_WITH else with,
+                    ).copy(instead = whole.sorted()),
+                )
+            }
         }
     }
 }
+
+private const val NOTHING_TO_GO_WITH = "delete the faces round them too, or edit the element that made them"

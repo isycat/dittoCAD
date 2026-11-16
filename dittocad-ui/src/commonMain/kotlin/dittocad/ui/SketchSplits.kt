@@ -2,7 +2,6 @@ package dittocad.ui
 
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -13,6 +12,7 @@ import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.splittingByRegions
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.swept
 
 /**
  * The regions of [solved] a sweep of [picked] (all where null) sweeps, in the groups they make: regions that share an
@@ -20,7 +20,7 @@ import dittocad.model.evaluation.SolvedSketch
  * volume of its own.
  */
 internal fun regionGroups(solved: SolvedSketch, picked: List<String>?): List<List<String>> {
-    val regions = (solved.regions as? Outcome.Done)?.value.orEmpty().filter { picked == null || it.name in picked }
+    val regions = regionsOf(solved).swept(picked)
     val edges = regions.map { region -> (listOf(region.profile.outer) + region.profile.holes).flatMap(::edgesOf).toSet() }
     val roots = regions.indices.fold(regions.indices.toList()) { roots, i ->
         (0 until i).filter { j -> edges[i].any { it in edges[j] } }.fold(roots) { joined, j ->
@@ -74,6 +74,6 @@ fun Session.splitByRegions(feature: FeatureId) {
 internal fun Session.splitByRegions(part: Part, feature: FeatureId): Pair<Part, ElementId>? {
     val swept = part.featureOrNull(feature)?.definition?.let(::sweptOf) ?: return null
     val solved = evaluation.sketches[swept.sketch] ?: return null
-    val order = (solved.regions as? Outcome.Done)?.value.orEmpty().map { it.name }.filter { swept.regions?.contains(it) ?: true }
+    val order = regionsOf(solved).swept(swept.regions).map { it.name }
     return part.splittingByRegions(feature, order, regionGroups(solved, swept.regions))
 }

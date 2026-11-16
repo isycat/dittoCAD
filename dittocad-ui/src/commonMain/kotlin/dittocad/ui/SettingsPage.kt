@@ -58,6 +58,9 @@ import com.isycat.compose.ui.AppTabItem
 import com.isycat.compose.ui.TabPlacement
 import kotlinx.coroutines.launch
 
+/** The switch that serves dittoCAD to MCP clients. */
+const val MCP_SWITCH = "mcp-switch"
+
 /** Marks each command's row in the keys settings, and the place keys are pressed to bind them. */
 const val KEY_ROW = "key-row"
 const val KEY_RECORDER = "key-recorder"
@@ -99,7 +102,7 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
 /** One page of the settings, as wide as the start page at most; the rail names it. */
 @Composable
 private fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
-    HintedColumn(MaterialTheme.colorScheme.background, Modifier.fillMaxSize(), Alignment.CenterHorizontally) {
+    HintedColumn(Modifier.fillMaxSize(), Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp), content = content)
     }
 }
@@ -131,6 +134,14 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
             modifier = Modifier.testTag(SPLIT_REGIONS_SWITCH),
         )
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Line tool repeats", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(
+            checked = workspace.modelling.lineRepeats,
+            onCheckedChange = { workspace.modelling.lineRepeats(it, workspace.documents) },
+            modifier = Modifier.testTag(LINE_REPEATS_SWITCH),
+        )
+    }
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Link when snapping", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Dropdown(
@@ -154,6 +165,18 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
                 modifier = Modifier.testTag(OFFER_FILE_TYPES_SWITCH),
             )
         }
+    }
+    if (workspace.mcp.possible) {
+        Heading("MCP", Modifier.padding(top = 24.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Serve dittoCAD's tools to MCP clients", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            Switch(
+                checked = workspace.mcp.serving,
+                onCheckedChange = workspace.mcp::serve,
+                modifier = Modifier.testTag(MCP_SWITCH),
+            )
+        }
+        workspace.mcp.address?.let { Caption(it) }
     }
     Heading("Panels", Modifier.padding(top = 24.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -544,6 +567,7 @@ const val KEY_SCOPES = "key-scopes"
 /** Marks the setting that has code volumes offer their top-level vals as controls. */
 const val OFFER_VALUES = "offer-values"
 const val SPLIT_REGIONS_SWITCH = "split-regions"
+const val LINE_REPEATS_SWITCH = "line-repeats"
 const val INSPECTOR_ALWAYS_SWITCH = "inspector-always"
 
 /** Marks the switch that has dittoCAD offer to open its files on a double click. */

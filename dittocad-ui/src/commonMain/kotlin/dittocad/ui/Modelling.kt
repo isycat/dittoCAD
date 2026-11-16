@@ -20,6 +20,17 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
         parts.forEach(::applyTo)
     }
 
+    /** Whether a line tool tapped for one use keeps drawing joined lines (docs/ux-standards.md §2); on at first. */
+    var lineRepeats: Boolean by mutableStateOf(preferences[LINE_REPEATS] != "off")
+        private set
+
+    /** Has a tapped line tool repeat, or not, in every one of [parts] and those opened after. */
+    fun lineRepeats(repeats: Boolean, parts: List<Session>) {
+        lineRepeats = repeats
+        preferences[LINE_REPEATS] = if (repeats) "on" else "off"
+        parts.forEach(::applyTo)
+    }
+
     /** Whether a snap asks to make a link, or makes one, or never does, in every part; it asks at first. */
     override var linking: SnapLinking by mutableStateOf(
         SnapLinking.entries.firstOrNull { it.name.lowercase() == preferences[SNAP_LINKS] } ?: SnapLinking.ASK,
@@ -35,11 +46,13 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
     fun applyTo(session: Session) {
         session.splitsRegions = splitsRegions
         session.snapLinkChoice = this
+        session.view.sketch.lineRepeats = lineRepeats
     }
 
     private companion object {
         const val SPLIT_REGIONS = "model.split-regions"
         const val SNAP_LINKS = "model.snap-links"
+        const val LINE_REPEATS = "model.line-repeats"
     }
 }
 

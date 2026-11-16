@@ -1,7 +1,9 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
@@ -16,6 +18,7 @@ import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.SketchPlane
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
@@ -61,30 +64,58 @@ internal object ConstructionPicks {
     /** A point at [point]. */
     fun pointAt(point: Vec3): Datum = Datum.Point(written(point))
 
-    /** The line the selection of [session] places, as a [ray] from its point or both ways: along an edge, through a point, else the Z axis. */
-    fun lineFrom(session: Session, ray: Boolean): Datum.Line {
-        val line = (session.pickedEdge()?.let(::lineAlong) ?: session.pickedPoints().singleOrNull()?.let(::lineThrough)) as? Datum.Line
-            ?: Datum.Line()
-        return if (ray) line.copy(runs = Direction.ALONG) else line
-    }
-
-    /** The plane the selection of [session] places: on a flat face, through three points, else the XY plane. */
-    fun planeFrom(session: Session): Datum = session.pickedFace()?.let(::planeOn) ?: planeThrough(session.pickedPoints()) ?: Datum.Plane()
-
-    /**
-     * The middle of what [session] has picked, where it has one: two corners' midpoint, more corners' average, one round
-     * face's centre, faces' centroid. Null for anything else, as a single corner, which [pointAt] places.
-     */
-    fun centreOf(session: Session): Vec3? = when (val picked = session.view.selection) {
-        is Selection.Vertices -> picked.vertices.map { it.vertex.position }.takeIf { it.size > 1 }?.let { points ->
-            points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
+    /** The point midway between the two corners [session] has picked, or along the one straight edge it has; null otherwise. */
+    fun midpointOf(session: Session): Vec3? = when (val picked = session.view.selection) {
+        is Selection.Vertices -> picked.vertices.takeIf { it.size == 2 }?.let { (a, b) -> (a.vertex.position + b.vertex.position) / 2.0 }
+        is Selection.Edges -> picked.edges.singleOrNull()?.edge?.takeIf { it.curve is Line }?.let {
+            (it.startVertex.position + it.endVertex.position) / 2.0
         }
-        is Selection.Faces -> picked.faces.singleOrNull()?.let(::roundOf)?.centre ?: centroidOf(picked.faces)
         else -> null
     }
 
-    /** The point the selection of [session] places: at a corner picked, else the origin. */
-    fun pointFrom(session: Session): Datum = session.pickedPoints().singleOrNull()?.let(::pointAt) ?: Datum.Point()
+    /** The centre of the one round face or circle or arc edge [session] has picked; null otherwise. */
+    fun centreOf(session: Session): Vec3? = when (val picked = session.view.selection) {
+        is Selection.Faces -> picked.faces.singleOrNull()?.let(::roundOf)?.centre
+        is Selection.Edges -> (picked.edges.singleOrNull()?.edge?.curve as? Circle)?.frame?.origin
+        else -> null
+    }
+
+    /** The centroid of the three or more corners [session] has picked, or of the faces, by area; null otherwise. */
+    fun centroidOf(session: Session): Vec3? = when (val picked = session.view.selection) {
+        is Selection.Vertices -> picked.vertices.map { it.vertex.position }.takeIf { it.size >= THREE }?.let { points ->
+            points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
+        }
+        is Selection.Faces -> picked.faces.takeIf { faces ->
+            faces.size > 1 || faces.single().let(::roundOf) == null
+        }?.let { faces -> dittocad.ui.centroidOf(faces) }
+        else -> null
+    }
+
+    /**
+     * The line where the two planes [session] has picked meet, flat faces and construction planes in any mix and order,
+     * running both ways, where it runs along one of the model's axes; null where two planes are not all that is picked,
+     * or they are parallel.
+     */
+    fun lineWhereMeet(session: Session): Datum? = planesPicked(session)?.takeIf { it.size == 2 }?.let { (a, b) -> meeting(a, b) }
+
+    // The frames of the flat faces and construction planes picked, where nothing else is.
+    private fun planesPicked(session: Session): List<Frame>? {
+        val picks = session.view.selection.picks
+        val faces = picks.faces.map { (it.face.surface as? Plane)?.frame }
+        val datums = session.pickedDatums().map { (session.evaluation.datums[it] as? DatumGeometry.Plane)?.frame }
+        val frames = faces + datums
+        return frames.filterNotNull().takeIf { picks.edges.isEmpty() && picks.vertices.isEmpty() && it.size == frames.size }
+    }
+
+    // The line where the planes of [a] and [b] meet, along one of the model's axes; null where they are parallel.
+    private fun meeting(a: Frame, b: Frame): Datum? {
+        val (na, nb) = a.z.normalized() to b.z.normalized()
+        val along = na cross nb
+        val square = along dot along
+        val axis = along.takeIf { square > ON_ONE_LINE }?.let(::axisAlong) ?: return null
+        val point = ((nb * (na dot a.origin) - na * (nb dot b.origin)) cross along) / square
+        return Datum.Line(axis, written(point), Direction.BOTH)
+    }
 
     /** The model's plane square to [normal], where [normal] runs along an axis. */
     private fun parallelTo(normal: Vec3): SketchPlane? = when (axisAlong(normal)) {

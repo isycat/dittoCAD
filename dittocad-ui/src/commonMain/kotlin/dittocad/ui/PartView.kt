@@ -155,7 +155,7 @@ class PartView(internal val session: Session) {
             session.resultOf(part.id).scene.bodies.map {
                 val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
                 val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body)
-                SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors) to part.id
+                SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes) to part.id
             }
         }
         val all = own + theirs.map { it.first }
@@ -233,6 +233,9 @@ class PartView(internal val session: Session) {
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
 
+    /** The move tool, while it is open: what it moves and the move it is making. */
+    var tool: MoveTool? by mutableStateOf(null)
+
     // Where construction geometry showed when the handle held now was pressed.
     private var reachHeld: DatumReach? = null
 
@@ -307,6 +310,15 @@ class PartView(internal val session: Session) {
 
     /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
     var jointOffer: Joint? by mutableStateOf(null)
+
+    /** The sketch just started on a face, which asks whether to use the face's outline until answered or drawn in. */
+    var outlineOffer: FeatureId? by mutableStateOf(null)
+
+    /** The selection groups kept under 1 to 9 (docs/ux-standards.md §7). */
+    val groups = SelectionGroups()
+
+    /** The action the app last chose for the user, pulsed by name at the heads-up place until it fades ([announce]). */
+    var announced: Announcement? by mutableStateOf(null)
 
     // The parts whose list to start with was dismissed.
     private var dismissedIn: Set<PartId> by mutableStateOf(emptySet())
@@ -440,7 +452,7 @@ class PartView(internal val session: Session) {
                 Selection.Faces(listOf(checkNotNull(wholeFace), key))
             !inPart && adding && selection is Selection.Faces -> picked(if (key in now.faces) now.faces - key else now.faces + key)
             !inPart -> Selection.Part(drawing.partOf(key.body)).also { wholeFace = key }
-            adding -> picked(if (key in now.faces) now.faces - key else now.faces + key, now.edges, now.vertices)
+            adding -> picked(if (key in now.faces) now.faces - key else now.faces + key, now.edges, now.vertices, session.pickedDatums())
             else -> Selection.Faces(listOf(key))
         }
     }
@@ -528,24 +540,31 @@ class PartView(internal val session: Session) {
         val scene = shown
         val bodies = drawing.every.map { BodyId(it.id) }.toSet()
         hiding = hiding.within(bodies, session.evaluation.datums.keys)
-        selection = when (val picked = selection) {
-            is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed ->
-                foundAgain(picked, scene) { Pickables(scene) }
-            is Selection.Body -> if (picked.id in bodies) picked else Selection.Empty
-            is Selection.Bodies -> picked.ids.filter { it in bodies }.let { kept ->
-                when (kept.size) {
-                    0 -> Selection.Empty
-                    picked.ids.size -> picked
-                    else -> Selection.Bodies(kept)
-                }
-            }
-            is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
-            is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
-            is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
-            is Selection.Rows -> session.stillThere(picked)
-            Selection.Empty -> picked
-        }
+        selection = stillThere(selection, scene, bodies)
+        groups.follow(session.active) { stillThere(it, scene, bodies) }
         pointing = null
+    }
+
+    // [picked] as an edit left it: picks found again in [scene], and anything else kept where it is still there.
+    private fun stillThere(picked: Selection, scene: Scene, bodies: Set<BodyId>): Selection = when (picked) {
+        is Selection.Mixed -> foundAgain(picked.copy(datums = picked.datums.filter { it in session.evaluation.datums }), scene) {
+            Pickables(scene)
+        }
+        is Selection.Faces, is Selection.Edges, is Selection.Vertices ->
+            foundAgain(picked, scene) { Pickables(scene) }
+        is Selection.Body -> if (picked.id in bodies) picked else Selection.Empty
+        is Selection.Bodies -> picked.ids.filter { it in bodies }.let { kept ->
+            when (kept.size) {
+                0 -> Selection.Empty
+                picked.ids.size -> picked
+                else -> Selection.Bodies(kept)
+            }
+        }
+        is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
+        is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
+        is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
+        is Selection.Rows -> session.stillThere(picked)
+        Selection.Empty -> picked
     }
 
     // Picked faces, edges and corners hidden can be picked no more, so they are let go; a volume, a feature, an element or
@@ -553,7 +572,12 @@ class PartView(internal val session: Session) {
     private fun Selection.without(gone: Showing): Selection = when (this) {
         is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> picks.let { now ->
             fun kept(key: String) = BodyId(key) !in gone.bodies
-            picked(now.faces.filter { kept(it.body) }, now.edges.filter { kept(it.body) }, now.vertices.filter { kept(it.body) })
+            picked(
+                now.faces.filter { kept(it.body) },
+                now.edges.filter { kept(it.body) },
+                now.vertices.filter { kept(it.body) },
+                now.datums.filter { it !in gone.datums },
+            )
         }
         else -> this
     }

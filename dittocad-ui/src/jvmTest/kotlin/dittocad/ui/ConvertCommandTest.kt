@@ -7,6 +7,7 @@ import dittocad.model.document.CodeFeature
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FeatureConversion
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -48,6 +49,33 @@ class ConvertCommandTest {
         assertEquals(fillet, session.part.feature(FeatureId("F2")).definition)
         session.undo()
         assertIs<CodeFeature>(session.part.feature(FeatureId("F1")).definition, "each conversion is one step")
+    }
+
+    @Test
+    fun askingWhetherAnElementConvertsRewritesNothingOfThePart() {
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        // What the selection's actions ask at every edit, as each step of a drag: whether it converts, not what to.
+        assertTrue(workspace.available(CONVERT))
+        val asked = assertIs<FeatureConversion.Done>(session.selectedConversion())
+        assertFalse(asked.made, "asked whether, the part in its other form is not made")
+        assertIs<CodeFeature>(asked.part.feature(FeatureId("F1")).definition, "asked for, it is")
+        assertTrue(asked.made)
+    }
+
+    @Test
+    fun aDragOfAnotherFeatureAsksNoScriptWhetherTheSelectedOneConverts() {
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        assertTrue(workspace.available(CONVERT))
+        val worked = session.conversions.worked
+        // Each step of the fillet's size dragged, the selection's actions asked again, as the action bar asks.
+        listOf("2.5 mm", "3 mm", "3.5 mm", "4 mm").forEach { radius ->
+            session.update(FeatureId("F2")) { it.copy(definition = fillet.copy(size = radius)) }
+            assertTrue(workspace.available(CONVERT))
+        }
+        assertEquals(worked, session.conversions.worked, "nothing it reads changed: no script run")
+        session.update(FeatureId("F1")) { it.copy(definition = block.copy(distance = "25 mm")) }
+        assertTrue(workspace.available(CONVERT))
+        assertEquals(worked + 1, session.conversions.worked, "the feature itself changed: asked again")
     }
 
     @Test

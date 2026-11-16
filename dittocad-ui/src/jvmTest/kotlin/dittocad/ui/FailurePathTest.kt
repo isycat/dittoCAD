@@ -30,7 +30,7 @@ class FailurePathTest {
         val session = block()
         session.blend(Blended(listOf(topEdge(session))), BlendShape.CHAMFER)
         val chamfer = session.part.features.last()
-        session.change(session.part.updating(chamfer.id) { it.copy(definition = (it.definition as BlendFeature).copy(size = "50 mm")) })
+        session.change(session.part.updating(chamfer.id) { it.copy(definition = (it.definition as BlendFeature).copy(size = "500 mm")) })
         val failure = session.failures().single()
         assertEquals("${chamfer.name} failed", failure.what)
         assertEquals(Units.written(session.evaluation.problems.single().said), failure.why, "why, as the model said it, nothing added")
@@ -44,15 +44,15 @@ class FailurePathTest {
 
     @Test
     fun anEditTheModelRefusesSaysWhyUntilDismissed() {
-        val thin = Session(Part().adding("b", CodeFeature("volume(\"b\", box(40.mm, 30.mm, 1.mm))\n")).first, "thin")
-        thin.blend(Blended(listOf(topEdge(thin))), BlendShape.CHAMFER)
-        val refused = thin.failures().single()
+        val small = Session(Part().adding("b", CodeFeature("volume(\"b\", box(0.5.mm, 0.5.mm, 0.5.mm))\n")).first, "small")
+        small.blend(Blended(listOf(topEdge(small))), BlendShape.CHAMFER)
+        val refused = small.failures().single()
         assertEquals("That was not done", refused.what)
         assertTrue(refused.pressing, "its card open")
         assertTrue(!refused.why.isNullOrBlank(), "why it was refused")
         refused.fixes.single { it.label == "Dismiss" }.apply()
-        assertNull(thin.view.refused)
-        assertEquals(emptyList(), thin.failures())
+        assertNull(small.view.refused)
+        assertEquals(emptyList(), small.failures())
     }
 
     @Test

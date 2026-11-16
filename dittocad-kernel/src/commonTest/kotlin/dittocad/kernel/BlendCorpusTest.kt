@@ -129,7 +129,9 @@ class BlendCorpusTest {
             val (volume, area) = topRounded(40.0, 30.0, 20.0, r)
             assertSolid(Blends.fillet(body, topEdges(body), r, "f").orThrow(), volume, area, faces = 10)
         }
-        val tooLarge = assertIs<Outcome.Failed>(Blends.fillet(body, topEdges(body), 15.0, "f"))
+        val (volume, area) = topRounded(40.0, 30.0, 20.0, 15.0)
+        assertSolid(Blends.fillet(body, topEdges(body), 15.0, "f").orThrow(), volume, area, faces = 8)
+        val tooLarge = assertIs<Outcome.Failed>(Blends.fillet(body, topEdges(body), 15.5, "f"))
         assertEquals(FailureKind.INVALID_INPUT, tooLarge.failure.kind)
         assertEquals("use a radius under 15 mm", tooLarge.failure.remedy, tooLarge.failure.message)
     }

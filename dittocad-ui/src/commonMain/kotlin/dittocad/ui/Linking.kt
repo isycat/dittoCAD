@@ -13,7 +13,8 @@ import dittocad.model.evaluation.relinking
 import dittocad.model.evaluation.unlinked
 
 /** Whether [feature] follows other geometry: a sketch, a face or a construction plane, or what a handle of it was snapped to. */
-fun Session.isLinked(feature: FeatureId): Boolean = has(feature) && (part.linksOf(feature).isNotEmpty() || snapLinked(feature))
+fun Session.isLinked(feature: FeatureId): Boolean =
+    has(feature) && (part.linksOf(feature).isNotEmpty() || snapLinked(feature) || isInstance(feature))
 
 private fun Session.snapLinked(feature: FeatureId) = document.snapLinksOf(active, HandleOwner.Feature(feature)).isNotEmpty()
 
@@ -25,7 +26,7 @@ fun Session.hasLinks(element: ElementId): Boolean = inside(element).any(::isLink
 
 /** Whether [feature]'s links can be cut now: what one of them reads is there, to be kept where it is. */
 fun Session.canUnlink(feature: FeatureId): Boolean =
-    snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null)
+    canUnlinkInstance(feature) || snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null)
 
 /** Whether a link of [element]'s, or of an element inside it, can be cut now. */
 fun Session.canUnlink(element: ElementId): Boolean = inside(element).any(::canUnlink)
@@ -33,7 +34,7 @@ fun Session.canUnlink(element: ElementId): Boolean = inside(element).any(::canUn
 /** Whether a feature of [element]'s, or of an element inside it, holds a cut link it can follow again. */
 fun Session.canRelink(element: ElementId): Boolean = inside(element).any(::isFrozen)
 
-private fun Session.has(feature: FeatureId) = part.features.any { it.id == feature }
+private fun Session.has(feature: FeatureId) = part.featureOrNull(feature) != null
 
 private fun Session.inside(element: ElementId): List<FeatureId> {
     val within = part.within(element)
@@ -42,10 +43,13 @@ private fun Session.inside(element: ElementId): List<FeatureId> {
 
 /**
  * Cuts [feature]'s links: it keeps what each reads now, where it is, and no longer follows it. A link whose geometry is
- * gone stays: there is nothing to keep.
+ * gone stays: there is nothing to keep. An instance becomes a copy of its element of its own.
  */
-fun Session.unlink(feature: FeatureId) =
+fun Session.unlink(feature: FeatureId) = if (isInstance(feature)) {
+    unlinkInstance(feature)
+} else {
     changeDocument(unsnapped(document.updatingPart(active) { part.unlinked(feature, evaluation) ?: it }, listOf(feature)))
+}
 
 /** Cuts the links of every feature in [element] and the elements inside it, each keeping what it reads now. */
 fun Session.unlink(element: ElementId) =

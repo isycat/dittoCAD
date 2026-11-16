@@ -85,10 +85,14 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
         rows[item] = bounds
     }
 
-    /** Forgets the row of [item], and the place [into] it stood for, gone from the list. */
+    /** Forgets the row of [item], and the place [into] it stood for, gone from the list; carried, it is let go where it stood. */
     fun forget(item: Selection, into: Into?) {
         rows.remove(item)
         into?.let(takers::remove)
+        if (carried == item) {
+            over = null
+            letGo()
+        }
     }
 
     /** Takes hold of [item]'s row. */
@@ -274,7 +278,7 @@ fun Session.place(item: Selection, drop: Drop.Beside): RowPlace? {
     if (part.isSketch(item)) return moved.takeIf { it != part }?.let(RowPlace::To)
     unreachedIn(moved)?.let { return RowPlace.Held(it) }
     val wanted = orderAt(into.element, item, drop) ?: return null
-    val (placed, order) = moved.leastRanked(item, wanted, into.element, evaluation)
+    val (placed, order) = moved.leastRanked(item, wanted, into.element, evaluation, placings)
     val got = order.steps.map(::rowOf).filter { it in wanted }
     val before = wanted.takeWhile { it != item }.toSet()
     val lands = got.takeWhile { it != item }.toSet()
@@ -377,8 +381,14 @@ private fun Session.orderAt(scope: ElementId?, item: Selection, drop: Drop.Besid
  * decide between them, and between them and what is made later, rather than the order they stood in when a row was
  * dragged.
  */
-private fun Part.leastRanked(item: Selection, wanted: List<Selection>, scope: ElementId?, evaluation: Evaluation): Pair<Part, ScopeOrder> {
-    val ordered = { part: Part -> part to part.orderOf(scope, evaluation) }
+private fun Part.leastRanked(
+    item: Selection,
+    wanted: List<Selection>,
+    scope: ElementId?,
+    evaluation: Evaluation,
+    placings: Placings,
+): Pair<Part, ScopeOrder> {
+    val ordered = { part: Part -> placings.ordered(part, scope, evaluation) }
     val kept = { (_, order): Pair<Part, ScopeOrder> ->
         val got = order.steps.map(::rowOf).filter { it in wanted }
         got == wanted.filter { it in got }
@@ -389,12 +399,42 @@ private fun Part.leastRanked(item: Selection, wanted: List<Selection>, scope: El
     val above = before.lastOrNull()
     val below = after.firstOrNull()
     val alone = listOfNotNull(above, below, above?.plus(1), below?.minus(1), above?.let { a -> below?.let { (a + it) / 2 } })
-        .distinct().asSequence().map { ordered(withPriority(item, it)) }
+        .distinct().asSequence().map { priority ->
+            placings.alone(this, scope, evaluation, item, priority)
+        }
     val shifted = sequenceOf(above ?: ((below ?: 0) - 1)).map { floor ->
         val later = wanted.drop(at + 1).filter { priorityOf(it) >= floor }.toSet()
         ordered(withPriority(item, floor + 1).shifting(later, 2))
     }
     return (alone + shifted).firstOrNull(kept) ?: ordered(ranked(wanted))
+}
+
+/**
+ * The orders a dragged row is weighed by, each place it is held over trying a few: those of the part with the row alone
+ * at a priority are kept while the part and its evaluation stand, since the next place tries the same few again.
+ */
+internal class Placings {
+    private var of: Triple<Part, ElementId?, Evaluation>? = null
+    private val alone = HashMap<Pair<Selection, Int>, Pair<Part, ScopeOrder>>()
+
+    /** How many orders were worked out, over this one's life. */
+    var worked = 0
+        private set
+
+    /** [part] and the order of its scope [scope], worked out anew. */
+    fun ordered(part: Part, scope: ElementId?, evaluation: Evaluation): Pair<Part, ScopeOrder> {
+        worked++
+        return part to part.orderOf(scope, evaluation)
+    }
+
+    /** [part] with [item] alone at [priority], and its order: kept from the last time where nothing else changed. */
+    fun alone(part: Part, scope: ElementId?, evaluation: Evaluation, item: Selection, priority: Int): Pair<Part, ScopeOrder> {
+        if (of?.let { it.first === part && it.second == scope && it.third === evaluation } != true) {
+            of = Triple(part, scope, evaluation)
+            alone.clear()
+        }
+        return alone.getOrPut(item to priority) { ordered(part.withPriority(item, priority), scope, evaluation) }
+    }
 }
 
 // The priority [item], a volume or an element, stands at.

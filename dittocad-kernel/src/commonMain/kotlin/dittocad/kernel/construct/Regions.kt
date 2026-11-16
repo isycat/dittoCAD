@@ -30,14 +30,22 @@ sealed interface Drawn {
 }
 
 /**
+ * A region of a drawing: its [profile], and whether the drawing swept as a whole fills it. From outside the drawing
+ * inwards, regions are [filled] and empty by turns: an outline's inside is filled, a loop's inside that is a hole through
+ * it, and a loop's inside that hole is filled again.
+ */
+class Region(val profile: Profile, val filled: Boolean)
+
+/**
  * The regions [curves] bound, with their corners at [corners]. Curves joined at their corners make pieces of drawing;
  * every face a piece's curves close is a region, corners where three or more curves meet included, and a curve with a
- * free end bounds nothing and is passed over. A piece inside a region is a hole in it, and pieces inside that hole are
- * regions of their own. Curves may meet only at the corners they share: two that cross bound nothing one could name, and
- * fail at their place in model space, through [frame], as does a drawing with no closed loop at all.
+ * free end bounds nothing and is passed over. A piece inside a region is a hole in it, and the faces of that piece are
+ * regions too, however many pieces lie round them: the inside of every loop can be named and swept on its own. Curves
+ * may meet only at the corners they share: two that cross bound nothing one could name, and fail at their place in model
+ * space, through [frame], as does a drawing with no closed loop at all.
  */
 object Regions {
-    fun of(corners: List<Vec2>, curves: List<Drawn>, frame: Frame): Outcome<List<Profile>> = outcomeOf {
+    fun of(corners: List<Vec2>, curves: List<Drawn>, frame: Frame): Outcome<List<Region>> = outcomeOf {
         requireFinite(corners, curves, frame)
         checkApart(corners, curves, frame)
         val circles = curves.filterIsInstance<Drawn.Circle>().map {
@@ -596,10 +604,10 @@ private fun circleCircle(a: Vec2, ra: Double, b: Vec2, rb: Double): List<Vec2> {
 }
 
 /**
- * The regions [drawings] bound, by depth: a drawing inside an even number of others gives a region of each of its
- * faces, with the outlines of the drawings directly inside that face as its holes.
+ * The regions [drawings] bound: each face of each drawing, with the outlines of the drawings directly inside that face
+ * as its holes, filled where the drawing lies inside an even number of others.
  */
-private fun nested(drawings: List<Drawing>): List<Profile> {
+private fun nested(drawings: List<Drawing>): List<Region> {
     val containers = drawings.map { inner ->
         drawings.indices.filter {
             drawings[it] !== inner &&
@@ -608,10 +616,11 @@ private fun nested(drawings: List<Drawing>): List<Profile> {
     }
     val depth = containers.map { it.size }
     val parent = containers.map { found -> found.maxByOrNull { depth[it] } }
-    return drawings.indices.filter { depth[it] % 2 == 0 }.flatMap { outer ->
-        val inside = drawings.indices.filter { parent[it] == outer && depth[it] == depth[outer] + 1 }
+    return drawings.indices.flatMap { outer ->
+        val inside = drawings.indices.filter { parent[it] == outer }
         drawings[outer].faces.map { face ->
-            Profile(face, inside.filter { contains(face, sample(drawings[it].outline)) }.map { drawings[it].outline })
+            val holes = inside.filter { contains(face, sample(drawings[it].outline)) }.map { drawings[it].outline }
+            Region(Profile(face, holes), filled = depth[outer] % 2 == 0)
         }
     }
 }

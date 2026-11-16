@@ -182,6 +182,7 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
     )
     "stepMoveAudit" -> stepMoveAuditReport(AuditAsk.of(args.drop(2)))
+    "stepDeleteAudit" -> stepDeleteAuditReport(DeleteAsk.of(args.drop(2)))
     "stepPull" -> stepPullReport(
         args[2],
         args[3].toLong(),

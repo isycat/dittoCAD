@@ -19,7 +19,9 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.MoveFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.ProfileDefinition
@@ -137,10 +139,10 @@ fun drivenSizes(
         // A code volume's sizes are its script's numbers' (codeSizes); a mirror and a cut by a plane have only a plane;
         // a sketch's sizes are its own, construction geometry has a place, not a size, and an import is as its file gives it.
         // A turned face's angle is typed on the angle between the two faces, as it is drawn.
-        is FaceTurnFeature,
+        is FaceTurnFeature, is MoveFeature,
         is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature,
-        // A sweep's sizes are its sketches'.
-        is ConstructionFeature, is ImportedFeature, is SweepFeature, is FaceDeleteFeature,
+        // A sweep's sizes are its sketches'; an instance's are its element's, on the element.
+        is ConstructionFeature, is ImportedFeature, is SweepFeature, is FaceDeleteFeature, is InstanceFeature,
         -> emptyList()
     }
 }

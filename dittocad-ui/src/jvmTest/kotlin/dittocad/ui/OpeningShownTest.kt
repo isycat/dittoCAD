@@ -16,8 +16,8 @@ class OpeningShownTest {
     // The first evaluation, held until the test lets it run, as a large file's is for seconds.
     private val waiting = ArrayDeque<() -> Unit>()
     private val slow = object : Evaluations {
-        override fun <T : Any> run(work: () -> T, done: (T) -> Unit) {
-            waiting.addLast { done(work()) }
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
+            waiting.addLast { done(ended(work)) }
         }
     }
 

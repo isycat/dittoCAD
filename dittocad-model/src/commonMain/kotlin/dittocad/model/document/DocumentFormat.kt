@@ -42,7 +42,9 @@ object DocumentFormat {
         // A cut by a plane first named its construction plane alone; it names any plane now.
         val planed = planesReferenced(named) as JsonObject
         // A turn of a face first named the face whose shared edge it turns about; it names the line now.
-        val read = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
+        val turned = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
+        // A feature kept a colour for its volumes and its faces before version MATERIALS; each is a material of that base.
+        val read = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
         val document = if (written < PARTS) {
             Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(read - VERSION_KEY - FORMAT_KEY)))
         } else {
@@ -54,7 +56,9 @@ object DocumentFormat {
             "the code features ${programs.joinToString { "'${it.name}' (${it.id})" }} are programs in the first slice's language, " +
                 "which format version $SCRIPTS replaced with Kotlin scripts; they have to be written again as scripts"
         }
-        val typed = if (ScriptTypeNames.renames(written)) document.withScripts { ScriptTypeNames.renamed(it, written) } else document
+        val scripted = if (ScriptTypeNames.renames(written)) document.withScripts { ScriptTypeNames.renamed(it, written) } else document
+        // An element saved before Add all kept its volumes apart, and goes on doing so.
+        val typed = if (written < JOIN_ALL) scripted.copy(parts = scripted.parts.map { it.withElementsApart() }) else scripted
         // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
         return typed.copy(version = Document.VERSION, decimals = typed.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
     }
@@ -70,6 +74,8 @@ object DocumentFormat {
             )
         },
     )
+
+    private fun Part.withElementsApart(): Part = copy(elements = elements.map { it.copy(joined = false) })
 
     /** [element] with every cut by a plane that names its construction plane alone naming it as a plane reference. */
     private fun planesReferenced(element: JsonElement): JsonElement = when (element) {
@@ -92,6 +98,22 @@ object DocumentFormat {
             JsonObject(element.mapValues { (_, value) -> turnsAboutEdges(value) })
         }
         is JsonArray -> JsonArray(element.map(::turnsAboutEdges))
+        else -> element
+    }
+
+    /** [element] with every feature's colour, and its faces' colours, the base of a material each. */
+    private fun materialsOf(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> if (DEFINITION in element) {
+            fun material(colour: JsonElement) = JsonObject(mapOf(BASE to colour))
+            val faces = (element[FACE_COLOURS] as? JsonObject)?.let { colours -> JsonObject(colours.mapValues { material(it.value) }) }
+            JsonObject(
+                element - COLOUR - FACE_COLOURS +
+                    listOfNotNull(element[COLOUR]?.let { MATERIAL to material(it) }, faces?.let { FACE_MATERIALS to it }),
+            )
+        } else {
+            JsonObject(element.mapValues { (_, value) -> materialsOf(value) })
+        }
+        is JsonArray -> JsonArray(element.map(::materialsOf))
         else -> element
     }
 
@@ -133,6 +155,18 @@ object DocumentFormat {
     /** The version whose turns of a face name the line they turn about. */
     private const val TURN_AXES = 55
 
+    /** The version whose features keep materials where they kept colours. */
+    private const val MATERIALS = 70
+
+    /** The version whose elements add their volumes together, unless turned off. */
+    private const val JOIN_ALL = 71
+
+    private const val DEFINITION = "definition"
+    private const val COLOUR = "colour"
+    private const val FACE_COLOURS = "faceColours"
+    private const val MATERIAL = "material"
+    private const val FACE_MATERIALS = "faceMaterials"
+    private const val BASE = "base"
     private const val KIND_KEY = "kind"
     private const val TURN_FACE = "turn-face"
     private const val ABOUT = "about"

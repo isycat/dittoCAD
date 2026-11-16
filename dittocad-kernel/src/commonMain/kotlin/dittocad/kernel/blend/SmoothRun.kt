@@ -1,0 +1,169 @@
+package dittocad.kernel.blend
+
+import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.NormalFoot
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
+
+/**
+ * Two blends of one kind and size sharing face `s`, whose edges run on into each other smoothly at [vertex] while their
+ * other faces `x` and `y` meet there without a crease along the edge `g`, as a straight edge runs on into the arc of a
+ * rounded corner.
+ *
+ * Two fillets roll one ball through: the paths of its centre join over the point of `g` both contacts reach, and both
+ * end on the ball's arc there between its contacts. Where `s` is square to `g` that arc lies across the vertex; where it
+ * slants, as a sloping floor under an upright rounded corner, it lies along the edge from it.
+ *
+ * Two chamfers end on one line across the vertex where their cuts in `x` and `y` meet on it. Where `s` slants they do
+ * not: each cut lies at the chamfer's distance from its own edge, and one reaches `g` before its edge reaches the
+ * vertex. From there to the vertex that edge's chamfer is cut in the other blend's face instead, a band of its own
+ * between the two chamfers.
+ */
+internal class SmoothRun(
+    private val vertex: Vertex,
+    private val a: Ending,
+    private val b: Ending,
+    private val between: (Face, Face) -> Edge,
+    private val cornerName: (List<Face>) -> FaceName,
+    private val tolerance: Tolerance,
+    /** The resolution the body was made at: a file's faces that run on into each other meet only as nearly as it fits. */
+    private val fit: Tolerance = tolerance,
+) {
+    private val at = vertex.position
+    private val s = listOf(a.first, a.second).single { it === b.first || it === b.second }
+    private val x = other(a)
+    private val y = other(b)
+    private val g by lazy { between(x, y) }
+    private val t = a.edge.curve.derivative(a.edge.parameterOf(at)).normalized()
+    private val across = Plane(Frame.fromZ(at, t))
+
+    private fun other(ending: Ending) = if (ending.first === s) ending.second else ending.first
+
+    private val near = maxOf(a.size * SMOOTH, fit.linear)
+
+    private fun reaches(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p) <= near
+
+    /** The joint, or null where the blends do not run on smoothly or their contacts do not meet as either kind's do. */
+    fun joint(): Joint? {
+        val runsOn = (t cross b.edge.curve.derivative(b.edge.parameterOf(at)).normalized()).length <= SMOOTH &&
+            (x.normalAt(at) - y.normalAt(at)).length <= SMOOTH
+        return when {
+            !runsOn || a.flat != b.flat || abs(a.size - b.size) > tolerance.linear -> null
+            a.flat -> straightAcross() ?: handedOver()
+            else -> rolledThrough()
+        }
+    }
+
+    private fun rolledThrough(): Joint? {
+        val onSide = tried { crossingNear(a.contactOn(x), g.curve, at, tolerance) }?.takeIf { reaches(b.contactOn(y), it) } ?: return null
+        // The ball touches `x` there from one side or the other: from the side its contact on `s` is the blends' own.
+        val (centre, onS) = listOf(1.0, -1.0).firstNotNullOfOrNull { way ->
+            val centre = onSide + x.normalAt(onSide) * (a.size * way)
+            val foot = s.surface.point(s.surface.parameters(centre))
+            val touches = abs(centre.distanceTo(foot) - a.size) <= near
+            (centre to foot).takeIf { touches && reaches(a.contactOn(s), foot) && reaches(b.contactOn(s), foot) }
+        } ?: return null
+        val axis = ((onS - centre) cross (onSide - centre)).normalized()
+        val (from, to) = Vertex(onS) to Vertex(onSide)
+        return ended(from, to, along(Circle(Frame.fromZ(centre, axis), a.size), from, to, at))
+    }
+
+    private fun straightAcross(): Joint? {
+        val onS = Vertex(crossingNear(a.contactOn(s), across, at, a.size, tolerance))
+        val onSide = Vertex(crossingNear(a.contactOn(x), across, at, a.size, tolerance))
+        if (!reaches(b.contactOn(s), onS.position) || !reaches(b.contactOn(y), onSide.position)) return null
+        return ended(onS, onSide, segment(onS, onSide))
+    }
+
+    /** Both blends ending on one [section] from their contact on `s` to their contact beside it, on `g`. */
+    private fun ended(onS: Vertex, onSide: Vertex, section: Edge) = Joint(
+        ends = mapOf(g to onSide),
+        contacts = mapOf((a.edge to s) to onS, (a.edge to x) to onSide, (b.edge to s) to onS, (b.edge to y) to onSide),
+        blendEnds = mapOf(a.edge to listOf(section), b.edge to listOf(section)),
+    )
+
+    /** Where [ending]'s cut beside `s` reaches `g`, by its edge's parameter there; null where it does not. */
+    private fun reachOf(ending: Ending): Pair<Vec3, Double>? {
+        val on = tried { crossingNear(ending.contactOn(other(ending)), g.curve, at, tolerance) } ?: return null
+        val curve = ending.edge.curve
+        val corner = ending.edge.parameterOf(at)
+        val raw = curve.parameter(on)
+        return on to (curve.period?.let { corner + wrapped(raw - corner, -it / 2, it) } ?: raw)
+    }
+
+    /** Whether [reach], by the parameter of [ending]'s edge, lies on the edge short of the vertex. */
+    private fun shortOfCorner(ending: Ending, reach: Double): Boolean {
+        val edge = ending.edge
+        val corner = edge.parameterOf(at)
+        val short = abs(reach - corner) * edge.curve.derivative(corner).length > tolerance.linear
+        return short && reach > edge.start && reach < edge.end
+    }
+
+    private fun handedOver(): Joint? {
+        val (over, reach) = listOf(a, b).mapNotNull { ending -> reachOf(ending)?.let { ending to it } }
+            .singleOrNull { (ending, reach) -> shortOfCorner(ending, reach.second) } ?: return null
+        val under = if (over === a) b else a
+        val beside = other(under)
+        val corner = over.edge.parameterOf(at)
+        val span = minOf(reach.second, corner)..maxOf(reach.second, corner)
+        val underOnS = crossingNear(under.contactOn(s), across, at, a.size, tolerance)
+        val underBeside = crossingNear(under.contactOn(beside), across, at, a.size, tolerance)
+        val foot = { surface: Surface, towards: Vec3 ->
+            val side = if (((surface.gradient(at) cross over.edge.curve.derivative(corner)) dot (towards - at)) > 0.0) 1.0 else -1.0
+            NormalFoot(over.edge.curve, surface, a.size, side, span)
+        }
+        val band = Ruled(foot(s.surface, underOnS), foot(beside.surface, underBeside))
+        val cuts = { cut: Curve, t: Double, wanted: Vec3 -> cut.point(t).distanceTo(wanted) <= near }
+        val met = reaches(over.contactOn(s), band.first.point(reach.second)) && cuts(band.first, corner, underOnS) &&
+            cuts(band.second, corner, underBeside) && cuts(band.second, reach.second, reach.first)
+        if (!met) return null
+        val (overOnS, onG) = Vertex(band.first.point(reach.second)) to Vertex(reach.first)
+        val (underS, underSide) = Vertex(underOnS) to Vertex(underBeside)
+        val stretch = { curve: Curve, there: Vertex, here: Vertex ->
+            if (reach.second < corner) Edge(curve, reach.second, corner, there, here) else Edge(curve, corner, reach.second, here, there)
+        }
+        val (cutS, cutBeside) = stretch(band.first, overOnS, underS) to stretch(band.second, onG, underSide)
+        val (overEnd, underEnd) = segment(overOnS, onG) to segment(underS, underSide)
+        val forward = faces(band, over, span)
+        val loop = closedLoop(listOf(cutS, underEnd, cutBeside, overEnd), band, forward)
+        val face = Face(band, forward, listOf(loop), cornerName(listOf(s, x, y)))
+        return Joint(
+            ends = mapOf(g to onG),
+            contacts = mapOf(
+                (over.edge to s) to overOnS,
+                (over.edge to other(over)) to onG,
+                (under.edge to s) to underS,
+                (under.edge to beside) to underSide,
+            ),
+            links = mapOf(s to listOf(cutS), beside to listOf(cutBeside)),
+            blendEnds = mapOf(over.edge to listOf(overEnd), under.edge to listOf(underEnd)),
+            corners = listOf(face),
+        )
+    }
+
+    /** Whether [band], a chamfer of [over]'s edge along [span], faces the way its natural normal does: towards an edge it removes, away from one it fills. */
+    private fun faces(band: Ruled, over: Ending, span: ClosedFloatingPointRange<Double>): Boolean {
+        val middle = Vec2((span.start + span.endInclusive) / 2, HALF)
+        val contact = over.contactOn(s).let { it.point(it.parameter(at)) }
+        val convex = (other(over).normalAt(at) dot (contact - at)) < 0.0
+        return ((band.normal(middle) dot (over.edge.curve.point(middle.x) - band.point(middle))) > 0.0) == convex
+    }
+
+    private companion object {
+        const val HALF = 0.5
+    }
+}

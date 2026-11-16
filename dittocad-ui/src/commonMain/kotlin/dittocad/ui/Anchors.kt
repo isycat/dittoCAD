@@ -145,7 +145,7 @@ fun PlacedViewCube(session: Session, places: PanelPlaces) {
         places.cube = anchor
         atEdge?.let { places.cubeAtEdge = it }
     }
-    ViewCube(session.view.camera, {
+    ViewCube({ session.view.camera }, {
         session.view.turning = it.direction
     }, { session.view.spinning += it }, carrying.modifier, carrying.carry)
 }

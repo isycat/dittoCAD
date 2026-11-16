@@ -362,8 +362,9 @@ class SketchWorkTest {
         assertEquals(4, offsets.size, "each side held off the side it copies")
         assertEquals(8, definition().curves.size)
         assertEquals(emptySet(), solved().conflicting)
-        // Drawn round the rectangle, the copy closes a ring: the rectangle inside it is its hole, as a loop inside a loop is.
-        assertEquals("Encloses one region", regionsText(solved().regions))
+        // Drawn round the rectangle, the copy closes a ring: the rectangle inside it is its hole, and a region of its own.
+        assertEquals("Encloses 2 regions", regionsText(solved().regions))
+        assertEquals(listOf(1, 0), regionsOf(solved()).map { it.profile.holes.size }.sortedDescending())
         // Set the offset of every side to 2 mm: the copy stands 2 mm out all round.
         part.editSketch(sketch) { s ->
             s.copy(constraints = s.constraints.map { if (it is SketchConstraint.Offset) it.copy(value = "2 mm") else it })
@@ -400,7 +401,7 @@ class SketchWorkTest {
         val ends = copies.flatMap(SketchCurve::ends)
         assertTrue(ends.groupingBy { it }.eachCount().values.all { it == 2 }, "every end of the copy is shared by two of its curves")
         assertEquals(emptySet(), solved().conflicting)
-        assertEquals("Encloses one region", regionsText(solved().regions), "the copy closes round the outline")
+        assertEquals("Encloses 2 regions", regionsText(solved().regions), "the copy closes round the outline, whose inside is a region too")
     }
 
     @Test

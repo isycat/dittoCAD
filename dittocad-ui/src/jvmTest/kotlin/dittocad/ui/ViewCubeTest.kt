@@ -99,7 +99,7 @@ class ViewCubeTest {
     fun theArrowsShowWhileThePointerIsOverTheCubeAndTurnTheView() = uiTest {
         val asked = mutableListOf<Int>()
         val turned = mutableListOf<CubeView>()
-        setContent { ViewCube(top, { turned += it }, { asked += it }) }
+        setContent { ViewCube({ top }, { turned += it }, { asked += it }) }
         val cube = onNodeWithTag(VIEW_CUBE)
         cube.performMouseInput {
             val at = arcPoint(width.toFloat(), height.toFloat(), degrees = 60.0)

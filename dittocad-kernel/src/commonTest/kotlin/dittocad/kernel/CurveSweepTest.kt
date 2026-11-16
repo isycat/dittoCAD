@@ -41,7 +41,7 @@ class CurveSweepTest {
         )
         val corners = listOf(Vec2(x0, 0.0), Vec2(x0 + width, 0.0))
         return when (val regions = Regions.of(corners, listOf(Drawn.Line(0, 1), Drawn.Curve(1, 0, curve)), Frame.WORLD)) {
-            is Outcome.Done -> regions.value.single()
+            is Outcome.Done -> regions.value.single().profile
             is Outcome.Failed -> fail(regions.failure.message)
         }
     }

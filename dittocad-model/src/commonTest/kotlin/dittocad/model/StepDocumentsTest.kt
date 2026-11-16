@@ -64,7 +64,7 @@ class StepDocumentsTest {
         assertEquals(opened.document, DocumentFormat.decode(DocumentFormat.encode(opened.document)), "the import is kept as read")
     }
 
-    /** A document of two parts is written as an assembly of them; read as plain STEP, each volume is named by its part. */
+    /** A document of two parts is written as an assembly of them, and read as plain STEP opens as the two parts again. */
     @Test
     fun aDocumentOfTwoPartsIsAnAssembly() {
         val (pair, lid) = document.addingPart("Lid")
@@ -73,12 +73,15 @@ class StepDocumentsTest {
         }
         val text = StepDocuments.write(two, "Kit", evaluator, "2026-11-10T00:00:00Z", embed = false)
         assertTrue("NEXT_ASSEMBLY_USAGE_OCCURRENCE" in text)
-        val opened = StepDocuments.read(text, "Kit.step")
-        val evaluation = evaluator.evaluate(opened.document, opened.document.parts.single().id)
-        val names = opened.document.parts.single().features.map { it.name }
-        assertEquals(listOf("Plate", "Peg", "Lid"), names, "a part of one solid by its use")
-        assertEquals(3, evaluation.bodies.size)
-        assertEquals(emptyList(), evaluation.problems)
+        val opened = StepDocuments.read(text, "Kit.step").document
+        assertEquals(listOf("Bracket", "Lid"), opened.parts.map { it.name }, "a part for each product")
+        assertEquals(listOf(listOf("Plate", "Peg"), listOf("Lid")), opened.parts.map { part -> part.features.map { it.name } })
+        assertEquals(1, opened.joints.size, "the second held to the first where it stands")
+        opened.parts.forEach { part ->
+            val evaluation = evaluator.evaluate(opened, part.id)
+            assertEquals(part.features.size, evaluation.bodies.size)
+            assertEquals(emptyList(), evaluation.problems)
+        }
     }
 
     @Test

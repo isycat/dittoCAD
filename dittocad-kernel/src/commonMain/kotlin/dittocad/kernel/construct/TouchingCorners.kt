@@ -1,0 +1,163 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.boolean.coincident
+import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.gradient
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Vertex
+import kotlin.math.abs
+
+/**
+ * Corners on the curves two of their faces touch along, under a move ([Resurfacing]). Two faces that meet smoothly lie
+ * within the resolution of each other a long way off the curve they touch along, and steps towards where they meet a
+ * third slide along it; two pieces of one surface give no hold there at all. The curve itself places such a corner
+ * exactly: as it is where both faces stay, carried where both are carried whole, offset where an offset moves both.
+ */
+internal class TouchingCorners(
+    private val move: SurfaceMove,
+    private val tolerance: Tolerance,
+    private val surfaces: Map<Face, Surface>,
+    private val stays: (Face) -> Boolean,
+    private val facesOf: Map<Edge, List<Face>>,
+    private val edgesAt: Map<Vertex, List<Edge>>,
+) {
+    /**
+     * Where [vertex], a corner of [faces], goes on such a curve: where a face of the corner crosses it at an angle, or,
+     * where the faces lie on no more than two surfaces between them, as four pieces of a tube's straight and bend, where
+     * two of the curves cross. Null where no such curve ends at the corner, or the point found is not on every face's
+     * moved surface.
+     */
+    fun corner(vertex: Vertex, faces: List<Face>): Vec3? {
+        val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+        val seams = fewSurfaces(faces, vertex.position)
+        val lines = curves(vertex, faces, offsets = seams)
+        if (seams) {
+            val start = vertex.position + faces.first().normalAt(vertex.position) * move.distanceOf(faces.first())
+            lines.indices.flatMap { i -> (i + 1 until lines.size).map { lines[i].second to lines[it].second } }
+                .firstNotNullOfOrNull { (one, other) -> crossingOf(one, other, start)?.takeIf(holds) }?.let { return it }
+        }
+        return lines.firstNotNullOfOrNull { (edge, curve) ->
+            val near = curve.point(if (vertex === edge.startVertex) edge.start else edge.end)
+            faces.filter { it !in facesOf.getValue(edge) }.firstNotNullOfOrNull { other ->
+                val surface = surfaces.getValue(other)
+                crossingOn(curve, surface, near, STEPS)?.takeIf { at -> holds(at) && crosses(curve, surface, at) }
+            }
+        }
+    }
+
+    /**
+     * Whether [at], where the four faces of [vertex] were found to meet, lies on the curve each two of them that meet
+     * smoothly touch along, carried whole or both staying, pieces of one surface aside: a point the four meet at only
+     * within the resolution, off such a curve, is no corner of them. Two curves that ran as one and part under the move,
+     * as two rounds' along a flat face between them, part the corner in two.
+     */
+    fun onCurves(vertex: Vertex, at: Vec3): Boolean = edgesAt[vertex].orEmpty().all { edge ->
+        val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
+        val analytic = a.surface !is BSplineSurface && b.surface !is BSplineSurface
+        // Two pieces of one surface touch nowhere in particular: the seam between them goes where their corners do.
+        val curve = when {
+            a === b || !analytic || !smoothAlong(edge, a, b, tolerance) || coincident(a, b, tolerance) -> null
+            stays(a) && stays(b) -> edge.curve
+            else -> move.curveCarried(edge, a, b)
+        }
+        curve == null || curve.point(curve.parameter(at)).distanceTo(at) <= tolerance.linear
+    }
+
+    /** Whether [faces] lie on no more than two surfaces at [at] between them: too few to place a corner by themselves. */
+    private fun fewSurfaces(faces: List<Face>, at: Vec3): Boolean = faces.map { it.surface }.fold(emptyList<Surface>()) { kinds, surface ->
+        if (kinds.any { it.coincidesWith(surface, tolerance, at) }) kinds else kinds + surface
+    }.size <= 2
+
+    /**
+     * The edges at [vertex] between two of [faces] that meet smoothly, each with the curve where the two then touch,
+     * exactly: as it is where both stay, carried where both are carried whole, and, with [offsets], offset where an offset
+     * moves both. A file's B-spline faces are left to the steps, whose evaluation is not spent on a corner that may not
+     * need it.
+     */
+    private fun curves(vertex: Vertex, faces: List<Face>, offsets: Boolean): List<Pair<Edge, Curve>> {
+        if (faces.size < CORNER || faces.any { it.surface is BSplineSurface }) return emptyList()
+        return edgesAt[vertex].orEmpty().mapNotNull { edge ->
+            val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
+            val beside = a !== b && a in faces && b in faces && smoothAlong(edge, a, b, tolerance)
+            val curve = when {
+                !beside -> null
+                stays(a) && stays(b) -> edge.curve
+                offsets && move is OffsetMove -> tried { move.smooth(edge, a, b, vertex.position, vertex.position) }
+                else -> move.curveCarried(edge, a, b)
+            }
+            curve?.let { edge to it }
+        }
+    }
+
+    /**
+     * Where curves [one] and [other] cross nearest [start], by projecting from each onto the other in turn: null where
+     * they run along each other there, or pass apart.
+     */
+    private fun crossingOf(one: Curve, other: Curve, start: Vec3): Vec3? {
+        val (u, v) = one.derivative(one.parameter(start)).normalized() to other.derivative(other.parameter(start)).normalized()
+        if ((u cross v).length <= CROSSING) return null
+        val at = (0 until STEPS).fold(start) { q, _ -> one.point(one.parameter(other.point(other.parameter(q)))) }
+        return at.takeIf { it.isFinite && other.point(other.parameter(it)).distanceTo(it) <= tolerance.linear }
+    }
+
+    /** Whether [surface] crosses [curve] at [at] at an angle, not touching it there: a sine of more than [CROSSING]. */
+    private fun crosses(curve: Curve, surface: Surface, at: Vec3): Boolean =
+        abs(surface.gradient(at).normalized() dot curve.derivative(curve.parameter(at)).normalized()) > CROSSING
+
+    private companion object {
+        /** How far from touching, as a sine, a surface or a curve must cross a curve to place a corner on it. */
+        const val CROSSING = 0.1
+
+        /** How many steps a crossing is sought in. */
+        const val STEPS = 12
+
+        /** The faces at a plain corner. */
+        const val CORNER = 3
+    }
+}
+
+/**
+ * Where [other] crosses [line] nearest [near], by [steps] Newton steps along the line. Along a line [other] all but
+ * runs along the steps run away, and no corner lies where they end: none then.
+ */
+internal fun crossingOn(line: Curve, other: Surface, near: Vec3, steps: Int): Vec3? {
+    val at = (0 until steps).fold(line.parameter(near)) { t, _ ->
+        val on = line.point(t)
+        val slope = if (on.isFinite) other.gradient(on) dot line.derivative(t) else 0.0
+        if (slope == 0.0) t else t - other.signedDistance(on) / slope
+    }
+    return line.point(at).takeIf { it.isFinite }
+}
+
+/**
+ * [edge]'s own curve, a file's B-spline between two faces that stay on the surfaces [faces], its ends carried to [ends], where a move has shifted its corners a little along where its faces meet: as an edge that runs into a face
+ * pulled does, where a search of the two surfaces for all they share is refused, as where they touch at a point. A
+ * clamped B-spline ends at its end control points; each is carried as far as its end, the shift less towards the middle
+ * of its polygon, so the curve keeps to the surfaces but where a corner shifted, and there as near as the shift is
+ * short. Null for any other curve, or where the curve so carried lies off either surface by more than [tolerance].
+ */
+internal fun carriedAlong(edge: Edge, faces: Pair<Surface, Surface>, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve? {
+    val (first, second) = faces
+    val (start, end) = ends
+    val own = edge.curve as? BSplineCurve ?: return null
+    if (edge.isClosed || edge.start != own.knots.first() || edge.end != own.knots.last()) return null
+    val (from, to) = own.points.first() to own.points.last()
+    val last = own.points.lastIndex.toDouble()
+    val carried = own.copy(
+        points = own.points.mapIndexed { index, p -> p + (start - from) * (1.0 - index / last) + (end - to) * (index / last) },
+    )
+    val samples = (0..ALONG_SAMPLES).map { carried.point(own.knots.first() + (own.knots.last() - own.knots.first()) * it / ALONG_SAMPLES) }
+    return carried.takeIf {
+        samples.all { p -> abs(first.signedDistance(p)) <= tolerance.linear && abs(second.signedDistance(p)) <= tolerance.linear }
+    }
+}
+
+/** How many points along a file's curve carried to its moved corners are asked to lie on both its faces. */
+private const val ALONG_SAMPLES = 32

@@ -16,6 +16,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Material
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.numbers.Message
@@ -77,7 +78,8 @@ enum class ParameterScope { PART, DOCUMENT }
  * A problem found while evaluating: what failed, [said], which feature or parameter, where in model space and on which
  * faces, where in a program's source, and what change would fix it, [fix], where that is known. What is said keeps its
  * sizes as sizes, for the window to write in the user's units. A problem with a parameter says in [parameterScope]
- * whether the part's own parameter of that name or the document's is meant.
+ * whether the part's own parameter of that name or the document's is meant. [instead] names the faces the edit can be
+ * made on instead, where that was found: for a face that cannot be deleted alone, it and what it is part of.
  */
 data class Problem(
     val said: Message,
@@ -88,6 +90,7 @@ data class Problem(
     val source: Span? = null,
     val fix: Message? = null,
     val parameterScope: ParameterScope? = null,
+    val instead: List<FaceName> = emptyList(),
 ) {
     constructor(
         message: String,
@@ -168,6 +171,14 @@ data class BodyColours(val body: Colour?, val faces: Map<FaceName, Colour> = emp
     fun isNotEmpty(): Boolean = body != null || faces.isNotEmpty()
 }
 
+/**
+ * What a body is made to look like: its own material, and its faces' where they differ, by the face's name. A body or
+ * face without one is drawn as the view draws it. A colour a file gave is the material of that base.
+ */
+data class BodyMaterials(val body: Material?, val faces: Map<FaceName, Material> = emptyMap()) {
+    fun isNotEmpty(): Boolean = body != null || faces.isNotEmpty()
+}
+
 /** The evaluated model. */
 class Evaluation(
     /** Features in the order they applied: each element's before its parent's, each scope's from dependencies, effects and priority. */
@@ -203,14 +214,14 @@ class Evaluation(
     /** The parameter names each feature's expressions or script read. */
     val reads: Map<FeatureId, Set<String>> = emptyMap(),
     /**
-     * The colours bodies are shown in, by the body: those the user chose for them, over [givenColours]; a body without
+     * What bodies are shown as, by the body: the materials the user chose for them, over [givenColours]; a body without
      * any has none here.
      */
-    val colours: Map<BodyId, BodyColours> = emptyMap(),
-    /** The colours bodies were given before any the user chose, as a file gives its solids theirs. */
+    val materials: Map<BodyId, BodyMaterials> = emptyMap(),
+    /** The colours bodies were given before any material the user chose, as a file gives its solids theirs. */
     val givenColours: Map<BodyId, BodyColours> = emptyMap(),
-    /** The colours the user chose for bodies and their faces, without what a file gave them: what was repainted. */
-    val repainted: Map<BodyId, BodyColours> = emptyMap(),
+    /** The materials the user chose for bodies and their faces, without what a file gave them: what was repainted. */
+    val repainted: Map<BodyId, BodyMaterials> = emptyMap(),
     /**
      * What each feature comes after besides what it names: the makers of the faces and planes its sketches lie on and
      * use, and what it reads through links. With the part, what decides its order ([orderOf]).
@@ -221,6 +232,11 @@ class Evaluation(
      * ([PlacedPast]): their rows say so.
      */
     val placed: Map<ElementId?, Map<OrderStep, PlacedPast>> = emptyMap(),
+    /**
+     * The order each scope went in, by scope ([orderOf] for the part evaluated): the very same one from evaluation to
+     * evaluation while nothing that decides it changed, as while a size is dragged, so what is read from it is read once.
+     */
+    val orders: Map<ElementId?, ScopeOrder> = emptyMap(),
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
@@ -228,7 +244,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads, colours, givenColours, repainted, faceMakers, placed,
+            scriptHandles, derived, offsets, reads, materials, givenColours, repainted, faceMakers, placed, orders,
         )
     }
 

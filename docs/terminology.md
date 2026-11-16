@@ -44,12 +44,18 @@ the distinction matters, never the everyday word.
   whose cutting is switched on, drawn red; it divides every volume it crosses.
 - **face**, **edge**, **vertex**: the surfaces, curves and corners of a volume. Never "surface" for a face, "point" for a
   vertex.
+- **material**: what a volume or a face looks like, chosen in the inspector: its **base** colour, how **metallic** and
+  how rough it is (**roughness**), its **emissive** colour, the one it glows in whatever the light, and its **opacity**.
+  A volume read from a file is shown in the colour the file gives it until a material is chosen. Never "appearance",
+  "texture", "finish", "shader", or "colour" for the whole choice; never "transparency" or "alpha" for opacity.
 - **parameter**: a named value elements and sizes read, edited in one place.
 - **link**: a lasting connection that keeps one thing following another (a sketch on a face, a face snapped to a face).
 
 ## What making and changing does
 
 - **add**: puts a tool volume's space into the volumes it meets. Never "join", "union", "merge", "combine".
+- **add all**: a composite element's switch, on unless turned off: its volumes are added together wherever they meet, one
+  solid, as owner asked for. Off, each stays a volume of its own, as an imported file's solids do.
 - **cut**: takes a tool volume's space out of the volumes it meets, whatever made the tool (an extrusion, a plane, a
   pushed face). A slice is a cut with a plane, not a different thing. Never "subtract", "difference", "remove material",
   "split" (for the act itself; the pieces it leaves are derived volumes).
@@ -66,6 +72,11 @@ the distinction matters, never the everyday word.
 - **pattern**: copies placed along a line, round an axis or along a path. **mirror**: a copy reflected in a plane.
 - **move**: changing where something is placed, by the move handle or its placement. Never "transform", "translate".
 - **snap**: a drag landing exactly on something; it may make a link.
+- **snap action**: anything that brings one thing exactly onto another, a snap by a drag or by picks (point to point
+  with the move tool, a handle clicked and then a target); each offers to make a link afterwards. Setting a pivot is no
+  snap action: the pivot is no element, so nothing is offered.
+- **point to point**: a move from one point picked to another, the first point landing on the second; a snap action.
+- **pivot**: where the move tool's handle stands, what it rotates about; set with Set pivot. Not an element.
 - **unlink**: ending a link, leaving the thing where it is.
 - **dissolve**: putting a composite element's children in its place.
 - **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,
@@ -85,7 +96,12 @@ the distinction matters, never the everyday word.
 - **handle**: something on the model that is dragged to change it: an arrow, a ring, the move handle.
 - **notice**: a message banner, neutral; a **problem**: what failed and why, in the error colour. Never "error" in a
   label.
-- **hold menu**: the menu a long press opens over everything that can be picked there.
+- **hold menu**: the menu a long press opens: on the model, over everything that can be picked there; on a tool's
+  button or key, the ways that tool can be done. A button with one carries the **hold mark**. Never "dropdown",
+  "flyout".
+- **heads-up question**: a question asked in the heads-up place, each answer with its underlined letter. Never
+  "dialog", "popup", "prompt".
+- **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".
 
 ## Numbers
 

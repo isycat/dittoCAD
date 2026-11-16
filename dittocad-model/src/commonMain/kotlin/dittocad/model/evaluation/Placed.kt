@@ -29,10 +29,35 @@ internal fun scopeFlips(
     val unset = scopeOrder(plain, element, alsoNeeds).steps.withIndex().associate { it.value to it.index }
     val steps = order.steps.filter { it in unset }
     val rank = steps.map { unset.getValue(it) }
-    return steps.indices.mapNotNull { i ->
-        val past = steps.indices.filter { j -> j != i && (j < i) != (rank[j] < rank[i]) }.sortedBy { j -> if (j < i) i - j else j - i }
-        past.takeIf { it.isNotEmpty() }?.let { steps[i] to it.map(steps::get) }
-    }.toMap()
+    return inversions(rank).flatMap { (a, b) -> listOf(a to b, b to a) }.groupBy({ it.first }, { it.second })
+        .entries.associate { (i, past) -> steps[i] to past.sortedBy { j -> if (j < i) i - j else j - i }.map(steps::get) }
+}
+
+/**
+ * The pairs of places `i < j` in a list whose [ranks] put them the other way round, `ranks[i] > ranks[j]`: found as a
+ * merge sort by rank meets them, so the work grows with the list's length times its logarithm and the pairs found, not
+ * with its square.
+ */
+internal fun inversions(ranks: List<Int>): List<Pair<Int, Int>> {
+    val found = ArrayList<Pair<Int, Int>>()
+    fun sorted(from: Int, until: Int): List<Int> {
+        if (until - from <= 1) return (from until until).toList()
+        val middle = (from + until) / 2
+        val left = sorted(from, middle)
+        val right = sorted(middle, until)
+        val merged = ArrayList<Int>(until - from)
+        var l = 0
+        right.forEach { r ->
+            while (l < left.size && ranks[left[l]] <= ranks[r]) merged += left[l++]
+            // Every place left on the left comes before r and ranks after it.
+            for (k in l until left.size) found += left[k] to r
+            merged += r
+        }
+        while (l < left.size) merged += left[l++]
+        return merged
+    }
+    sorted(0, ranks.size)
+    return found
 }
 
 /** The volumes a step made, changed or acted on, and the box its tool and those volumes lie in. */

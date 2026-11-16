@@ -7,18 +7,20 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Material
 import dittocad.model.document.Part
-import dittocad.model.evaluation.BodyColours
+import dittocad.model.evaluation.BodyMaterials
 import dittocad.model.evaluation.Evaluation
+import dittocad.viewport.Finish
 import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
 
 /**
- * The colours the view draws [part]'s volumes in, as [evaluation] made them. A volume in a group, an element of the part
- * with all that is within it, takes the group's colour, one for the whole group as for one solid; only what the user
- * repainted, the volume or its faces, keeps its own. A volume of the part itself is drawn in the colours the user or its
- * file gave it, or else one of its own. The colours go round [palette] from [start], one for each group and each volume
- * of the part itself, in the order the volumes come.
+ * What the view draws [part]'s volumes as, as [evaluation] made them. A volume in a group, an element of the part with
+ * all that is within it, takes the group's colour, one for the whole group as for one solid; only what the user
+ * repainted, the volume or its faces, keeps its own material. A volume of the part itself is drawn as the material the
+ * user gave it or in the colours its file did, or else in a colour of its own. The colours go round [palette] from
+ * [start], one for each group and each volume of the part itself, in the order the volumes come.
  */
 internal class Painting(part: Part, private val evaluation: Evaluation, private val start: Int, private val palette: List<Rgb>) {
     // The group each feature in one stands in: the outermost element holding it.
@@ -49,20 +51,36 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
         return groupOf[source.creator]
     }
 
-    /** The colours [body] is drawn in: its own and its faces'. */
-    fun coloursOf(body: BodyId): Pair<Rgb, Map<FaceName, Rgb>> {
-        val chosen: BodyColours? = if (groupOf(body) != null) evaluation.repainted[body] else evaluation.colours[body]
-        return (chosen?.body?.let(::rgbOf) ?: paletteOf(body)) to chosen?.faces.orEmpty().mapValues { rgbOf(it.value) }
-    }
+    /** What the user or its file made [body] look like, where either did: the user's alone for a volume in a group. */
+    private fun chosenFor(body: BodyId): BodyMaterials? =
+        if (groupOf(body) != null) evaluation.repainted[body] else evaluation.materials[body]
+
+    /** The material [body] is drawn as, where the user or its file gave it one: its own, never its faces'. */
+    fun materialOf(body: BodyId): Material? = chosenFor(body)?.body
 
     /** The palette's colour for [body]: its group's, or its own where it is in none. */
     fun paletteOf(body: BodyId): Rgb = palette[slots[body] ?: (start % palette.size)]
 
     /** [body], made with [id], as the view draws it with [mesh]. */
     fun sceneBody(id: BodyId, body: Body, mesh: BodyMesh): SceneBody {
-        val (colour, faces) = coloursOf(id)
-        return SceneBody(id.value, body, mesh, colour, faces)
+        val chosen = chosenFor(id) ?: return SceneBody(id.value, body, mesh, paletteOf(id))
+        return SceneBody(
+            id.value,
+            body,
+            mesh,
+            chosen.body?.let { rgbOf(it.base) } ?: paletteOf(id),
+            chosen.faces.mapValues { rgbOf(it.value.base) },
+            chosen.body?.finish() ?: Finish.PLAIN,
+            chosen.faces.mapValues { it.value.finish() },
+        )
     }
 
     private fun rgbOf(colour: Colour) = Rgb(colour.red, colour.green, colour.blue)
+
+    /** How this material answers light, as the view draws it: the plain finish where it is a colour alone. */
+    private fun Material.finish(): Finish = if (this == Material(base)) {
+        Finish.PLAIN
+    } else {
+        Finish(metallic.coerceIn(0.0, 1.0), roughness.coerceIn(0.0, 1.0), rgbOf(emissive), opacity.coerceIn(0.0, 1.0))
+    }
 }

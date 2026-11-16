@@ -231,8 +231,10 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
 
     /**
      * Spans of the parameter with a proven bound on how far the tangent turns over each. The map to the surface
-     * stretches the spine by at most 1 + δ and shrinks it by at most 1 - δ, δ the offset times the surface's curvature,
-     * and adds the surface's own bending, so its curvature is at most `((1 + δ)κ + k(1 + 3δ)) / (1 - δ)²`.
+     * stretches the spine by at most 1 + δ and shrinks it by at most 1 - ε, each the offset times the surface's
+     * curvature on its own side ([leaning]), and adds the surface's own bending, so its curvature is at most
+     * `((1 + δ)κ + k(1 + 3 max(δ, ε))) / (1 - ε)²`. A ball inside a hollow is only stretched onto it, however near it
+     * comes to filling the hollow; one over a ridge is shrunk, to nothing where the ridge is as sharp as the ball.
      */
     internal fun pieces(): List<Triple<Double, Double, Double>> {
         val (low, high) = spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
@@ -241,21 +243,21 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
             val (from, to) = low + (high - low) * index / PIECES to low + (high - low) * (index + 1) / PIECES
             val (p, q) = point(from) to point(to)
             val bending = surface.curvatureBound((p + q) / 2.0, p.distanceTo(q))
-            val offset = maxOf(abs(offset(from)), abs(offset(to)))
-            val stretch = offset * maxOf(turning(spine.point(from)), turning(spine.point(to))) * HESSIAN_MARGIN
-            val curvature =
-                ((1 + stretch) * spine.curvatureBound() + bending * (1 + THIRD_ORDER * stretch)) / ((1 - stretch) * (1 - stretch))
-            Triple(from, to, if (stretch < 1.0) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
+            val ends = listOf(from, to).map(::leaning)
+            val shrink = ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * HESSIAN_MARGIN
+            val stretch = ends.maxOf { -it.start }.coerceAtLeast(0.0) * HESSIAN_MARGIN
+            val curvature = ((1 + stretch) * spine.curvatureBound() + bending * (1 + THIRD_ORDER * maxOf(stretch, shrink))) /
+                ((1 - shrink) * (1 - shrink))
+            Triple(from, to, if (shrink < 1.0) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
         }
     }
 
     /**
-     * How fast the surface's normal turns as the spine's point moves: the distance function's second derivatives there,
-     * bounded by their largest row sum. The map onto the surface shrinks or stretches the spine by that times the offset.
+     * How the map onto the surface scales the spine's motion at [t], less one: between the least and the greatest
+     * eigenvalue of the distance function's second derivatives there times the offset, with its sign. More than nothing
+     * shrinks, on the side the surface bulges toward; less stretches, inside where it is hollow.
      */
-    private fun turning(at: Vec3): Double = surface.hessian(at).let { h ->
-        listOf(h.row0, h.row1, h.row2).maxOf { abs(it.x) + abs(it.y) + abs(it.z) }
-    }
+    private fun leaning(t: Double) = (surface.hessian(spine.point(t)) * offset(t)).symmetricEigenRange()
 
     override fun toString(): String = "ContactCurve($spine on ${surface::class.simpleName})"
 

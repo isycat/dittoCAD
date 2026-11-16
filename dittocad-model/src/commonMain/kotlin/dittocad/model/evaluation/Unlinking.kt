@@ -122,7 +122,7 @@ private fun profileOf(link: Link): ProfileDefinition? = when (link) {
 private fun frozenOutline(feature: FeatureId, link: Link, evaluation: Evaluation): ProfileDefinition.Frozen? = when (link) {
     is Link.Face -> (evaluation.outcomes[feature] as? FeatureOutcome.Done)?.swept
     is Link.Sketch -> evaluation.sketches[link.sketch]?.let { solved ->
-        val regions = (solved.regions as? Outcome.Done)?.value.orEmpty().filter { link.regions == null || it.name in link.regions }
+        val regions = (solved.regions as? Outcome.Done)?.value.orEmpty().swept(link.regions)
         regions.takeIf { it.isNotEmpty() }?.let { found -> frozen(found.map { solved.frame to it.profile }) }
     }
     is Link.Plane -> null

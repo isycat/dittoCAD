@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicLong
  * result, and [deliver] hands it the new one when it comes. Waiting even part of a frame for a quick result held each
  * frame of a chamfer edit back about 12 ms while the view turned (2026-11-13). A run started later supersedes the
  * earlier ones: one not yet started is skipped, and the result of one under way is dropped, so a quick run of edits
- * evaluates the latest. The work runs on [engine], the engine's own thread unless a test steps through it, when a
+ * evaluates the latest. A fault that stops a run is handed over as its result is: the window never waits on a run that
+ * will not end. The work runs on [engine], the engine's own thread unless a test steps through it, when a
  * result done before the run returns is shown at once.
  */
 class EngineThread(
@@ -27,9 +28,9 @@ class EngineThread(
 ) : Evaluations {
     private val latest = AtomicLong()
 
-    override fun <T : Any> run(work: () -> T, done: (T) -> Unit) = start(work, done, apart = false)
+    override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = false)
 
-    override fun <T : Any> runApart(work: () -> T, done: (T) -> Unit) = start(work, done, apart = true)
+    override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true)
 
     override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
         CompletableFuture.supplyAsync(work, besides).whenComplete { value, failure ->
@@ -40,19 +41,19 @@ class EngineThread(
         }
     }
 
-    private fun <T : Any> start(work: () -> T, done: (T) -> Unit, apart: Boolean) {
+    private fun <T : Any> start(work: () -> T, done: (Result<T>) -> Unit, apart: Boolean) {
         val ticket = latest.incrementAndGet()
-        val result = CompletableFuture.supplyAsync({ if (latest.get() == ticket) work() else null }, engine)
+        val result = CompletableFuture.supplyAsync({ if (latest.get() == ticket) ended(work) else null }, engine)
         // Done already only where the engine runs work as it is given it, as a test's does.
-        if (!apart && result.isDone) {
+        if (!apart && result.isDone && !result.isCompletedExceptionally) {
             result.join()?.let(done)
             return
         }
-        // What a later run superseded is never handed over, its failure included: the later run stands for it.
+        // What a later run superseded is never handed over, its fault included: the later run stands for it.
         result.whenComplete { value, failure ->
             if (latest.get() == ticket && (value != null || failure != null)) {
                 deliver {
-                    // A failure in the engine is the UI thread's to raise, as it would be had the work run there.
+                    // What is no exception, as memory running out, is the UI thread's to raise.
                     if (failure != null) throw failure.cause ?: failure
                     if (latest.get() == ticket) value?.let(done)
                 }

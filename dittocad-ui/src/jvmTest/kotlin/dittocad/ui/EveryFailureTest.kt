@@ -45,7 +45,7 @@ class EveryFailureTest {
 
     /** One element that fails, by what is wrong with it, each put on a block with a post beside it, and where it shows. */
     private val failing: Map<String, Pair<FeatureDefinition, Where>> = mapOf(
-        "a fillet too large" to (BlendFeature(listOf(edge("F1.side0", "F1.top"), edge("F1.side2", "F1.top")), "30 mm") to Where.POINT),
+        "a fillet too large" to (BlendFeature(listOf(edge("F1.side0", "F1.top"), edge("F1.side2", "F1.top")), "300 mm") to Where.POINT),
         "a fillet of an edge that is gone" to (BlendFeature(listOf(edge("F9.side0", "F9.top")), "2 mm") to Where.NOWHERE),
         "a fillet whose size has no value" to (BlendFeature(listOf(edge("F1.side0", "F1.top")), "roundness") to Where.FACES),
         "a shell thicker than its block" to (ShellFeature("40 mm", open = listOf(FaceReference("F1.top"))) to Where.POINT),

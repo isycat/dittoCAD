@@ -51,8 +51,9 @@ internal fun splitting(
     val pieces = LinkedHashMap<BodyId, Body>()
     val derived = LinkedHashMap<BodyId, Derivation>()
     val decisions = ArrayList<TargetDecision>()
-    for (id in bodies.keys.sorted().filter { it.creator != feature }) {
-        val body = bodies.getValue(id)
+    val met = bodies.having("crossed by ${feature.value}", meeting(feature, cutting, frame, tolerance))
+    for (id in met.keys.sorted()) {
+        val body = met.getValue(id)
         val reason = reasonFor(id, body, cutting.targets, frame, tolerance)
         val split = if (reason?.included == false) {
             null
@@ -77,6 +78,16 @@ internal fun splitting(
     }
     val targets = TargetResolution(decisions.filter { it.reason.recorded })
     return Outcome.Done(Forked(pieces, targets.targets, derived, targets))
+}
+
+/**
+ * Whether the cutting plane [feature] in [frame] has anything to do with a body, as [cutting]'s targets and where
+ * the body lies decide: of a body it passes by, only that it still does is noted, so it may change, and others come, as
+ * long as none comes to cross the plane, and the plane is not made again for an edit of a volume apart from it.
+ */
+private fun meeting(feature: FeatureId, cutting: Cutting, frame: Frame, tolerance: Tolerance): (BodyId, Body) -> Boolean = { id, body ->
+    id.creator != feature &&
+        reasonFor(id, body, cutting.targets, frame, tolerance).let { it == null || it.included || it == TargetReason.EXCLUDED }
 }
 
 /** Why body [id] is or is not split, where its targets or its place decide that; null where splitting it tells. */

@@ -151,7 +151,7 @@ class DatumPickingTest {
         waitForIdle()
         // With something picked the bar offers what acts on it, not what makes something new (owner report 288).
         onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(ACTION_BAR))).assertDoesNotExist()
-        onNode(hasContentDescription("Construction point here", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
+        onNode(hasContentDescription("Point at vertex", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
         waitForIdle()
         assertEquals(
             Datum.Point(listOf("0 mm", "0 mm", "20 mm")),

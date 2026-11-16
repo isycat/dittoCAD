@@ -48,7 +48,59 @@ sealed interface Placement {
  * the relations' Jacobian at the solution gives the remaining freedom and the directions it allows.
  */
 class AssemblySolver(private val tolerance: Double = 1e-9) {
+    /** How many times the relations were measured, at any placement: what solving cost. */
+    internal var measured = 0
+        private set
+
+    /**
+     * [assembly] placed: the parts its fixed relations hold together placed as one, without solving, and the sets of
+     * parts the other relations hold each solved on its own, so a part no edit reaches costs nothing to place.
+     */
     fun place(assembly: Assembly): Placement {
+        val rigid = Rigid.of(assembly, tolerance) ?: return placeWhole(assembly)
+        return joined(rigid, rigid.pieces().map(::placePiece))
+    }
+
+    /** [piece] placed: where nothing holds its parts and each stands fast, as it stands, measuring nothing. */
+    private fun placePiece(piece: Assembly): Placement =
+        if (piece.relations.isEmpty() && piece.placements.keys.all { it in piece.grounded }) {
+            Placement.Solved(piece.placements, 0, emptyMap(), emptyList())
+        } else {
+            placeWhole(piece)
+        }
+
+    /**
+     * Moves the point [grabbed] of [part], in the part's coordinates, as near [target] as the relations allow, then
+     * holds every relation exactly; a limit the motion would pass stops it at the limit. Only the parts held to it move.
+     */
+    fun drag(assembly: Assembly, part: PartId, grabbed: Vec3, target: Vec3): Placement {
+        val rigid = Rigid.of(assembly, tolerance) ?: return dragWhole(assembly, part, grabbed, target)
+        val root = rigid.rootOf.getValue(part)
+        val held = rigid.offsetOf.getValue(part).point(grabbed)
+        return joined(
+            rigid,
+            rigid.pieces().map { piece -> if (root in piece.placements) dragWhole(piece, root, held, target) else placePiece(piece) },
+        )
+    }
+
+    /** The placements of [rigid]'s pieces, [placed] each on its own, as one placement of all its parts. */
+    private fun joined(rigid: Rigid, placed: List<Placement>): Placement {
+        val roots = placed.fold(emptyMap<PartId, Transform>()) { all, piece -> all + piece.placements }
+        val placements = rigid.expanded(roots)
+        val conflicts = placed.filterIsInstance<Placement.Conflict>()
+        if (conflicts.isNotEmpty()) {
+            return Placement.Conflict(placements, rigid.original(conflicts.flatMap { it.conflicting }), conflicts.maxOf { it.residual })
+        }
+        val solved = placed.filterIsInstance<Placement.Solved>()
+        return Placement.Solved(
+            placements,
+            solved.sumOf { it.freedom },
+            solved.fold(emptyMap()) { all, piece -> all + piece.motions },
+            rigid.original(solved.flatMap { it.redundant }) + rigid.closing,
+        )
+    }
+
+    private fun placeWhole(assembly: Assembly): Placement {
         val solved = relax(assembly, assembly.placements, emptyList())
         if (solved.residual > tolerance) {
             return Placement.Conflict(solved.placements, conflictingSet(assembly), solved.residual)
@@ -56,18 +108,14 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
         return analyse(assembly, solved.placements)
     }
 
-    /**
-     * Moves the point [grabbed] of [part], in the part's coordinates, as near [target] as the relations allow, then
-     * holds every relation exactly; a limit the motion would pass stops it at the limit.
-     */
-    fun drag(assembly: Assembly, part: PartId, grabbed: Vec3, target: Vec3): Placement {
+    private fun dragWhole(assembly: Assembly, part: PartId, grabbed: Vec3, target: Vec3): Placement {
         val goals = listOf(Goal(part, grabbed, target))
         fun pulled(within: Assembly) =
             relax(within, relax(within, assembly.placements, goals, RELAXED_WEIGHT).placements, emptyList()).placements
         val unstopped = pulled(assembly)
         val stops = assembly.limits.mapNotNull { stopFor(it, unstopped) } + assembly.slides.mapNotNull { stopFor(it, unstopped) }
         val placements = if (stops.isEmpty()) unstopped else pulled(assembly.copy(relations = assembly.relations + stops))
-        return place(assembly.copy(placements = placements))
+        return placeWhole(assembly.copy(placements = placements))
     }
 
     /** Likely relations between two selected references, the best fit to their current placement first. */
@@ -119,6 +167,7 @@ class AssemblySolver(private val tolerance: Double = 1e-9) {
     private class Residuals(val relations: DoubleArray, val all: DoubleArray)
 
     private fun residuals(assembly: Assembly, placements: Map<PartId, Transform>, goals: List<Goal>, goalWeight: Double): Residuals {
+        measured++
         val relations = assembly.relations.flatMap { residualsOf(it, placements) }.toDoubleArray()
         val goalTerms = goals.flatMap { goal ->
             val reached = placements.getValue(goal.part).point(goal.grabbed) - goal.target

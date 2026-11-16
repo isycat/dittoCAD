@@ -16,10 +16,10 @@ import kotlin.test.assertNull
  * what was picked stays picked, and the heads-up says why. A value typed into what was made that fails is kept.
  */
 class FailedMakingTest {
-    /** A plate 1 mm thick, its top edge picked: a 2 mm chamfer of it cannot be made. */
-    private fun thin(): Session {
-        val (part, _) = Part().adding("b", CodeFeature("volume(\"b\", box(40.mm, 30.mm, 1.mm))\n"))
-        val session = Session(part, "thin")
+    /** A cube half a millimetre across, a top edge picked: a 2 mm chamfer leaves nothing of it, and cannot be made. */
+    private fun small(): Session {
+        val (part, _) = Part().adding("b", CodeFeature("volume(\"b\", box(0.5.mm, 0.5.mm, 0.5.mm))\n"))
+        val session = Session(part, "small")
         val edge = Pickables(session.view.shown).edges.map { it.key }.first { key -> key.faces.any { it.value.endsWith(".top") } }
         session.view.select(Selection.Edges(listOf(edge)))
         return session
@@ -27,7 +27,7 @@ class FailedMakingTest {
 
     @Test
     fun aChamferThatFailsAsItIsMadeIsNotKept() {
-        val session = thin()
+        val session = small()
         val picked = session.view.selection
         BlendShape.entries.forEach { shape ->
             session.blend(Blended((picked as Selection.Edges).edges), shape)
@@ -48,7 +48,7 @@ class FailedMakingTest {
         val chamfer = session.part.features.last()
         session.change(
             session.part.updating(chamfer.id) {
-                it.copy(definition = (it.definition as BlendFeature).copy(size = "50 mm"))
+                it.copy(definition = (it.definition as BlendFeature).copy(size = "500 mm"))
             },
         )
         assertEquals(2, session.part.features.size, "kept, the value the user's to fix")

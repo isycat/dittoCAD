@@ -13,7 +13,9 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.MoveFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
@@ -65,7 +67,13 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     is ImportedFeature -> copy(origin = plus(origin, by))
     // A turn about a line through a point moves with that point; about the model's geometry, it follows that.
     is FaceTurnFeature -> (about as? TurnAxis.Principal)?.let { copy(about = it.copy(origin = plus(it.origin, by))) } ?: this
-    is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature -> this
+    // A move carries by lengths, the same from anywhere; a rotation about a line through a point moves with that point.
+    is MoveFeature -> copy(
+        about = (about as? TurnAxis.Principal)?.let { it.copy(origin = plus(it.origin, by)) } ?: about,
+        pivot = plus(pivot, by),
+    )
+    // An instance stands where its element does, wherever the instance is listed.
+    is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature, is InstanceFeature -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {

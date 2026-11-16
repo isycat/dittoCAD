@@ -8,8 +8,10 @@ import dittocad.viewport.ModelFrame
 import dittocad.viewport.Scene
 import kotlinx.coroutines.runBlocking
 import java.awt.Component
+import java.awt.Frame
 import java.awt.Rectangle
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * The [ModelView] drawn straight onto [surface]'s own native surface: a window's, or a canvas's. The GPU presents each
@@ -37,6 +39,15 @@ class SurfaceView(private val surface: Component) {
     private val window = SwingWindowSubsystem(providedCanvas = surface, makeFocusable = false)
     private var view: ModelView? = null
 
+    /** The GPU the frames are drawn with, once the first is. */
+    private var backend: RenderBackendWgpu4k? = null
+
+    /** Shows the frame shown last again a little later, where its surface gave nothing to draw it into. */
+    private val later = Executors.newSingleThreadScheduledExecutor { Thread(it, "kool again").apply { isDaemon = true } }
+
+    /** How many more times the frame shown last is tried by itself; all of them again once a frame is presented. */
+    private var tries = TRIES
+
     /** The scene of the frame presented last. */
     private var scene: Scene? = null
 
@@ -51,6 +62,13 @@ class SurfaceView(private val surface: Component) {
     /** How many frames have been presented, and how many changes of what is shown were asked for. */
     val presents: Int get() = driver.presents
     val changes: Int get() = driver.changes
+
+    /** How many frames the surface gave nothing to draw into, as while its window changes size: each was shown again. */
+    val skipped: Int get() = backend?.framesSkipped ?: 0
+
+    /** How many times the GPU has refused something asked of it, and what it refused last: none, where all is well. */
+    val refusals: Int get() = backend?.uncapturedErrors ?: 0
+    val lastRefusal: String? get() = backend?.lastUncapturedError
 
     /**
      * Shows [frame] in the rectangle [at] of the surface, in its pixels, or over all of it where [at] is null: presented
@@ -76,8 +94,9 @@ class SurfaceView(private val surface: Component) {
         thread.execute(::warmIfPending)
     }
 
-    /** Whether the surface shows, with a size: whether anything can be presented on it. */
-    private fun showing() = surface.isShowing && surface.width > 0 && surface.height > 0
+    /** Whether the surface shows, with a size, its window not minimized: whether anything can be presented on it. */
+    private fun showing() = surface.isShowing && surface.width > 0 && surface.height > 0 &&
+        (surface as? Frame)?.let { it.extendedState and Frame.ICONIFIED != 0 } != true
 
     /** Draws the warm-up where it is asked for and the surface shows; else leaves it for the first frame presented. */
     private fun warmIfPending() {
@@ -101,11 +120,23 @@ class SurfaceView(private val surface: Component) {
     /** Presents the frame shown last again: the surface lost what it showed, or has only now come to be. */
     fun again() = driver.again()
 
-    /** Draws [shown] and presents it; false where the surface is not showing or has no size yet. */
+    /**
+     * Draws [shown] and presents it; false where the surface is not showing, has no size yet, or gave nothing to draw
+     * into, as it does while its window is changing size. Such a frame is shown again by itself shortly after, a few
+     * times at most: a window that has stopped changing size gives its texture again, and one made visible or given a
+     * size shows its frame again in any case.
+     */
     private fun present(shown: Shown): Boolean {
         if (!showing()) return false
         warmIfPending()
-        return watch.over { presentOn(shown) }
+        return watch.over { presentOn(shown) }.also { presented ->
+            if (presented) {
+                tries = TRIES
+            } else if (tries > 0) {
+                tries--
+                later.schedule(driver::again, AGAIN_MILLIS, TimeUnit.MILLISECONDS)
+            }
+        }
     }
 
     private fun presentOn(shown: Shown): Boolean {
@@ -133,7 +164,8 @@ class SurfaceView(private val surface: Component) {
                 window.renderFrame()
             }
             window.renderFrame()
-            true
+            tellRefusals()
+            backend?.isLastFramePresented != false
         }.also { if (!it) return false }
         stats?.count(driver.changeInterval)
         if (shown.frame.scene !== scene) {
@@ -141,6 +173,18 @@ class SurfaceView(private val surface: Component) {
             shown.shown()
         }
         return true
+    }
+
+    /** How many of the GPU's refusals have been written to the error stream. */
+    private var told = 0
+
+    /** Writes what the GPU refused since last asked to the error stream: the frame goes on, and nothing is lost unsaid. */
+    private fun tellRefusals() {
+        val gpu = backend ?: return
+        val refused = gpu.uncapturedErrors
+        if (refused == told) return
+        told = refused
+        System.err.println("dittoCAD: the GPU refused what a frame asked of it ($refused so far): ${gpu.lastUncapturedError}")
     }
 
     /** The surface in its pixels: what lies inside a window's borders, at the scale of its screen. */
@@ -165,10 +209,17 @@ class SurfaceView(private val surface: Component) {
                 httpCacheDir = System.getProperty("java.io.tmpdir") + "/dittocad-kool-http",
             ),
         )
+        backend = context.backend as? RenderBackendWgpu4k
         return ModelView().also {
             context.scenes += it.kool
             view = it
         }
+    }
+
+    private companion object {
+        /** How many times a frame its surface gave no texture for is shown again by itself, and how long after each. */
+        const val TRIES = 40
+        const val AGAIN_MILLIS = 25L
     }
 
     /** A frame and where on the surface it is shown. */

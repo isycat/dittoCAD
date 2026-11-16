@@ -64,6 +64,8 @@ class Workspace(
     val modelDrawing: ModelDrawing? = null,
     /** The platform's six-axis controllers, where it reads them. */
     val motion: MotionInput? = null,
+    /** Where the platform serves dittoCAD to MCP clients, where it can. */
+    mcpHost: McpHost? = null,
 ) {
     var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
@@ -73,6 +75,12 @@ class Workspace(
 
     /** The menus, palettes and questions open over the window. */
     val popups = OpenPopups()
+
+    /** The tool hold menu open, if one is (docs/ux-standards.md §3). */
+    val holdMenus = HoldMenus()
+
+    /** The tool key held down, if one is (docs/ux-standards.md §2). */
+    val heldKeys = HeldKeys()
 
     /** What was copied last, of whatever kind, to paste where it can go. */
     var copied: Copied? by mutableStateOf(null)
@@ -113,8 +121,14 @@ class Workspace(
 
     /** The offer to open dittoCAD's files on a double click, made as the window opens. */
     val fileTypes = FileTypesOffer(preferences, fileOpeners)
+
+    /** dittoCAD served to MCP clients, off unless turned on in Settings. */
+    val mcp = Mcp(preferences, mcpHost) { this }
     private val documentFiles = documentFiles
     val commands: List<Command> = Commands.STANDARD
+
+    /** What the selection in front offers in the action bar, as last asked ([Offers]). */
+    internal val offers = Offers()
     val files: PartFiles? = documentFiles?.let { PartFiles(this, it, preferences) }
 
     /**

@@ -283,7 +283,7 @@ private fun radiusOf(point: Vec3, axis: Pair<Vec3, Vec3>): Double {
  * A term for [number], written as [expression] with [parameters], a quantity of [dimension]: the parameter it names,
  * the number itself, or null for a formula, which a drag cannot set.
  */
-private fun numberTermOf(
+internal fun numberTermOf(
     number: Target,
     expression: String,
     parameters: Map<String, Quantity>,
@@ -339,6 +339,6 @@ internal fun Handle.owning(owns: (FeatureId?, String) -> Boolean): Handle {
     ) {
         this
     } else {
-        Handle(name, at, direction, length, Moves.Numbers(kept), axis, start, lying, free, gizmoAxis, reach, says)
+        Handle(name, at, direction, length, Moves.Numbers(kept), axis, start, lying, free, gizmoAxis, reach, says, ring)
     }
 }

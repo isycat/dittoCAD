@@ -30,17 +30,17 @@ import dittocad.viewport.Camera
  * colour of the axis square to it, the one aimed at the clearest. The size it would make is heads-up.
  */
 @Composable
-fun ReachOverlay(reaching: Reaching, camera: Camera, width: Int, height: Int, planesHalf: Double) {
+fun ReachOverlay(reaching: Reaching, camera: () -> Camera, width: Int, height: Int, planesHalf: Double) {
     val colors = MaterialTheme.colorScheme
     val colour = colors.tertiary
-    val foot = onScreen(reaching.handle, camera, width, height)?.at
+    val foot = onScreen(reaching.handle, camera(), width, height)?.at
     val toward = reaching.toward
     val measurer = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelMedium
     Canvas(Modifier.fillMaxSize()) {
         if (reaching.planes) {
             OriginPlane.entries.forEach { plane ->
-                val corners = plane.corners(planesHalf).map { camera.project(it, width, height)?.pixel ?: return@forEach }
+                val corners = plane.corners(planesHalf).map { camera().project(it, width, height)?.pixel ?: return@forEach }
                     .map { Offset(it.x.toFloat(), it.y.toFloat()) }
                 val aimed = toward?.plane == plane
                 val outline = Path().apply {

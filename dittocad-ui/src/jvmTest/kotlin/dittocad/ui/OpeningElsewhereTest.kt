@@ -20,8 +20,8 @@ class OpeningElsewhereTest {
     private class Held : Evaluations {
         val waiting = ArrayDeque<() -> Unit>()
 
-        override fun <T : Any> run(work: () -> T, done: (T) -> Unit) {
-            waiting.addLast { done(work()) }
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
+            waiting.addLast { done(ended(work)) }
         }
 
         fun deliver() {

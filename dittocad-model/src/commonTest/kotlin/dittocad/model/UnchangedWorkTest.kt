@@ -20,6 +20,8 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.TargetMode
+import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Reach
@@ -135,6 +137,71 @@ class UnchangedWorkTest {
     }
 
     @Test
+    fun aRenameComputesNothingAndWhatFailsNamesTheVolumeAsItIsNowCalled() {
+        val part = brackets(BRACKETS)
+        val evaluator = Evaluator()
+        evaluator.evaluate(part)
+        assertEquals(Work(0, 0, 0, 0), evaluator.work(part.changing(2) { it.copy(name = "base plate") }), "a plate renamed")
+        // A cut set to act on the first plate alone, the plate suppressed: what the cut says names it.
+        val listed = Operation.Cut(TargetScope(TargetMode.LISTED, include = listOf(BodyId("F2"))))
+        val (cutting, cut) = part.adding("slot", ExtrudeFeature(ProfileDefinition.Circle("2 mm"), "30 mm", operation = listed))
+        val gone = cutting.changing(2) { it.copy(suppressed = true) }
+        val said = { edited: Part -> "${evaluator.evaluate(edited).problems.single { it.feature == cut }.said}" }
+        assertEquals("\"plate 1\" is not there for it to act on", said(gone))
+        assertEquals("\"base plate\" is not there for it to act on", said(gone.changing(2) { it.copy(name = "base plate") }))
+    }
+
+    @Test
+    fun aReorderOrARemovalHoldsAgainstTheVolumesOnlyTheResultsWhoseVolumesItChanged() {
+        // On a part twice as large the same edit holds as many results again: the rest are held against what changed.
+        val checked = listOf(10, 20).map { count ->
+            val part = brackets(count)
+            val evaluator = Evaluator()
+            evaluator.evaluate(part)
+            listOf(
+                part.changing(2) { it.copy(priority = 1) },
+                part.copy(features = part.features.filterNot { it.id == FeatureId("F5") }),
+            ).map { edited ->
+                evaluator.evaluate(part)
+                val before = evaluator.resultsChecked
+                assertEquals(volumes(Evaluator(), edited), volumes(evaluator, edited), "as a fresh evaluation makes it")
+                evaluator.resultsChecked - before
+            }
+        }
+        assertEquals(checked[0], checked[1], "the first plate given a later place, a chamfer taken away: $checked")
+    }
+
+    /** Random reorders and removals, each evaluated on from the last, make at every step what an evaluation from nothing makes. */
+    @Test
+    fun anyRunOfReordersAndRemovalsMakesWhatAFreshEvaluationMakes() {
+        val random = Random(SEED + 1)
+        val evaluator = Evaluator()
+        val start = brackets(4)
+        (1..EDITS).fold(start) { before, step ->
+            val ids = before.features.map { it.id }
+            val part = when (random.nextInt(4)) {
+                0 -> before.changing(ids.random(random).value.drop(1).toInt()) { it.copy(priority = random.nextInt(5) - 2) }
+                1 -> before.copy(features = before.features.filterNot { it.id == ids.random(random) })
+                2 -> start.copy(features = start.features.filter { it.id in ids || random.nextBoolean() })
+                else -> before.copy(features = before.features.map { it.copy(priority = random.nextInt(3) - 1) })
+            }
+            val evaluated = evaluator.evaluate(part)
+            val fresh = Evaluator().evaluate(part)
+            assertEquals(fresh.order, evaluated.order, "the order after edit $step")
+            val said = { evaluation: Evaluation -> evaluation.problems.map { "${it.feature}: ${it.said}" } }
+            assertEquals(said(fresh), said(evaluated), "the problems after edit $step")
+            assertEquals(
+                fresh.bodies.mapValues { it.value.properties.volume },
+                evaluated.bodies.mapValues { it.value.properties.volume },
+                "the volumes after edit $step",
+            )
+            assertEquals(fresh.bodies.mapValues { it.value.faces.size }, evaluated.bodies.mapValues { it.value.faces.size }, "faces, $step")
+            assertEquals(fresh.outcomes.mapValues { it.value::class }, evaluated.outcomes.mapValues { it.value::class }, "outcomes, $step")
+            part
+        }
+    }
+
+    @Test
     fun anEditWritesOutOnlyTheKeysOfWhatItChanges() {
         val part = brackets(BRACKETS)
         val evaluator = Evaluator()
@@ -154,8 +221,8 @@ class UnchangedWorkTest {
         val right = pocket.copy(points = pocket.points.map { it.copy(x = it.x + 1) })
         val moved = thicker.changing(3) { it.copy(definition = SketchFeature(right)) }
         assertEquals(2, keys(moved), "a sketch's point: the sketch's and its cut's")
-        // What an element says names what it reads as the user calls it: the chamfer of the plate reads the plate's name.
-        assertEquals(1, keys(moved.changing(2) { it.copy(name = "base plate") }), "a plate's name: its chamfer's")
+        // A name decides only what is said, and nothing here says anything.
+        assertEquals(0, keys(moved.changing(2) { it.copy(name = "base plate") }), "a plate's name: none")
     }
 
     /** A run of edits of every kind, each evaluated on from the last, makes at every step what an evaluation from nothing makes. */
@@ -230,7 +297,7 @@ class UnchangedWorkTest {
     fun whatDecidesTheOrderWorksItOutAgainAndWhatDoesNotKeepsIt() {
         val start = brackets(BRACKETS)
         val evaluator = Evaluator()
-        evaluator.evaluate(start)
+        val first = evaluator.evaluate(start)
         val (grouped, group) = start.addingElement("group")
         val pocket = (start.feature(FeatureId("F3")).definition as SketchFeature).sketch
         val edits: List<Triple<String, Int, (Part) -> Part>> = listOf(
@@ -253,16 +320,19 @@ class UnchangedWorkTest {
                 (11..15).fold(part.copy(elements = grouped.elements)) { moved, id -> moved.changing(id) { it.copy(element = group) } }
             },
         )
-        edits.fold(start) { before, (what, orders, edit) ->
+        edits.fold(start to first) { (before, last), (what, orders, edit) ->
             val part = edit(before)
             val worked = evaluator.ordersWorked
             val evaluated = evaluator.evaluate(part)
             assertEquals(orders, evaluator.ordersWorked - worked, "orders worked out for $what")
             val fresh = Evaluator().evaluate(part)
             assertEquals(fresh.order, evaluated.order, "the order after $what")
+            // The part's own order is handed on, the very same one while it stands, so what reads it reads it once.
+            assertEquals(fresh.orders[null]?.steps, evaluated.orders[null]?.steps, "the part's order handed on after $what")
+            assertEquals(orders == 0, evaluated.orders[null] === last.orders[null], "the same order handed on after $what")
             assertEquals(fresh.problems.map { "${it.feature}: ${it.said}" }, evaluated.problems.map { "${it.feature}: ${it.said}" }, what)
             assertEquals(volumes(Evaluator(), part), evaluated.bodies.mapValues { it.value.properties.volume }, "the volumes after $what")
-            part
+            part to evaluated
         }
     }
 

@@ -26,7 +26,9 @@ import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.InstanceFeature
 import dittocad.model.document.MirrorFeature
+import dittocad.model.document.MoveFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
@@ -53,8 +55,16 @@ sealed interface Selection {
 
     data class Vertices(val vertices: List<VertexKey>) : Selection
 
-    /** Faces, edges and vertices picked together, as a selection of more than one of those kinds holds them. */
-    data class Mixed(val faces: List<FaceKey>, val edges: List<EdgeKey>, val vertices: List<VertexKey>) : Selection
+    /**
+     * Faces, edges and vertices picked together, as a selection of more than one of those kinds holds them, and the
+     * construction geometry picked with them, by the feature that makes it (docs/ux-standards.md §1).
+     */
+    data class Mixed(
+        val faces: List<FaceKey>,
+        val edges: List<EdgeKey>,
+        val vertices: List<VertexKey>,
+        val datums: List<FeatureId> = emptyList(),
+    ) : Selection
 
     data class Body(val id: BodyId) : Selection
 
@@ -141,7 +151,7 @@ fun featureOf(selection: Selection): FeatureId? = when (selection) {
 /** [selection] in words, for the status line: "Top face of plate", "3 faces", "Volume block", "Element through hole". */
 fun describe(session: Session, selection: Selection): String? = when (selection) {
     Selection.Empty -> null
-    // Named as a person says them (the owner's audit): "Top face of block", "Edge between the top and front faces of block".
+    // Named as a person says them (the owner's audit): "Top face of block", "Edge between top and front faces of block".
     is Selection.Faces -> selection.faces.singleOrNull()?.let { faceInWords(session, it) } ?: "${selection.faces.size} faces"
     is Selection.Edges -> selection.edges.singleOrNull()?.let { edgeInWords(session, it) } ?: "${selection.edges.size} edges"
     is Selection.Vertices -> selection.vertices.singleOrNull()?.let { vertexInWords(session, it) } ?: "${selection.vertices.size} vertices"
@@ -149,6 +159,7 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
         selection.faces.size to ("face" to "faces"),
         selection.edges.size to ("edge" to "edges"),
         selection.vertices.size to ("vertex" to "vertices"),
+        selection.datums.size to ("construction" to "constructions"),
     ).filter { it.first > 0 }.joinToString(", ") { (count, words) -> "$count ${if (count == 1) words.first else words.second}" }
     is Selection.Body -> "Volume ${bodyName(session, selection.id.value)}"
     is Selection.Bodies -> "Volumes ${namesOf(session, selection)}"
@@ -159,23 +170,14 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
 }
 
 /** [face] in words: "Top face of plate", "Cylindrical face of boss", "Face of plate". */
-private fun faceInWords(session: Session, face: FaceKey): String {
-    val kind = sideOf(face) ?: surfaceKind(face).takeIf { face.face.surface !is Plane }
-    return (kind?.let { "${it.replaceFirstChar(Char::uppercase)} face" } ?: "Face") + " of ${bodyName(session, face.body)}"
-}
+private fun faceInWords(session: Session, face: FaceKey): String = "${faceWords(face)} of ${bodyName(session, face.body)}"
 
-/** [edge] in words: "Edge between the top and front faces of plate". */
-private fun edgeInWords(session: Session, edge: EdgeKey): String {
-    val sides = sidesOf(session, edge.body, edge.faces).takeIf { it.size == 2 }
-    return edgeKind(edge).replaceFirstChar(Char::uppercase) + sides?.let { " between the ${spoken(it)} faces" }.orEmpty() +
-        " of ${bodyName(session, edge.body)}"
-}
+/** [edge] in words: "Edge between top and front faces of plate". */
+private fun edgeInWords(session: Session, edge: EdgeKey): String = "${edgeWords(session, edge)} of ${bodyName(session, edge.body)}"
 
-/** [vertex] in words: "Vertex at the top, front and left of plate". */
-private fun vertexInWords(session: Session, vertex: VertexKey): String {
-    val sides = sidesOf(session, vertex.body, vertex.faces).takeIf { it.size > 1 }
-    return "Vertex" + sides?.let { " at the ${spoken(it)}" }.orEmpty() + " of ${bodyName(session, vertex.body)}"
-}
+/** [vertex] in words: "Vertex at top, front and left of plate". */
+private fun vertexInWords(session: Session, vertex: VertexKey): String =
+    "${vertexWords(session, vertex)} of ${bodyName(session, vertex.body)}"
 
 /** What an edge is, in words: a straight edge, a circle, an arc, or an edge along some other curve. */
 fun edgeKind(edge: EdgeKey): String = when (edge.edge.curve) {
@@ -219,6 +221,6 @@ internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is FaceDeleteFeature -> faces.map { it.value }.toSet()
     is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,
     is RevolveFeature, is BlendFeature, is ShellFeature, is PlaneCutFeature,
-    is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature,
+    is ImportedFeature, is ConstructionFeature, is SketchFeature, is SweepFeature, is InstanceFeature, is MoveFeature,
     -> emptySet()
 }
