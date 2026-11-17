@@ -4,7 +4,6 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
-import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -12,7 +11,6 @@ import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
-import dittocad.kernel.topology.locate
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
@@ -437,8 +435,8 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
     val surface = face.face.surface
     val normal = surface.normal(surface.parameters(handle.at))
     val moves = abs(surface.signedDistance(handle.at)) <= ON_FACE && abs(normal dot handle.direction) >= ALONG_NORMAL
-    val middle = mesh?.let { middleOf(face.face, it) }
-    val onFace = face.face.locate(handle.at, Tolerance.DEFAULT) != Containment.OUTSIDE
+    val middle = mesh?.let { Located.middleOf(face.face, it) { middleOf(face.face, it) } }
+    val onFace = Located.on(face.face, handle.at) != Containment.OUTSIDE
     when {
         !moves -> null
         // A radius's handle stays on the edge of the circle as seen, where it is on the face: a curved face's middle
@@ -489,7 +487,7 @@ internal fun middleOf(face: Face, mesh: FaceMesh): Vec3? {
     val centre = triangles.fold(Vec3.ZERO) { sum, (a, b, c) -> sum + (a + b + c) * (((b - a) cross (c - a)).length / (CORNERS * area)) }
     val surface = face.surface
     val onSurface = surface.point(surface.parameters(centre))
-    return if (face.locate(onSurface, Tolerance.DEFAULT) != Containment.OUTSIDE) {
+    return if (Located.on(face, onSurface) != Containment.OUTSIDE) {
         onSurface
     } else {
         triangles.map { closestOn(onSurface, it) }.minByOrNull { it.distanceTo(onSurface) }

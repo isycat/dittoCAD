@@ -587,6 +587,7 @@ private class ViewportGestures(private val session: Session, private val picture
     // The part picked whole that the primary button went down on, with the document looked at whole, which the drag moves.
     private var draggingPart: PartDrag? = null
     private var passing = false
+    private var turning = false
 
     // Whether the button held went down on nothing of an open sketch, so the drag draws a box to pick in.
     private var boxing = false
@@ -631,6 +632,8 @@ private class ViewportGestures(private val session: Session, private val picture
             followCtrl(event)
             // Alt held while a part is dragged lets it pass through others, while it is held.
             passing = event.keyboardModifiers.isAltPressed
+            // Ctrl held while a part free of joints is dragged turns it, while it is held.
+            turning = event.keyboardModifiers.isCtrlPressed
             when (event.type) {
                 PointerEventType.Press -> if (held == null && !change.isConsumed) {
                     pressedAt = change.uptimeMillis
@@ -760,6 +763,7 @@ private class ViewportGestures(private val session: Session, private val picture
                     checkNotNull(draggingPart),
                     aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second),
                     passing,
+                    turning,
                 )
             }
             boxing -> session.view.sketch.box = SketchBox(start, at)
@@ -824,6 +828,7 @@ private class ViewportGestures(private val session: Session, private val picture
     }
 
     private fun drag(button: PointerButton, by: Offset, height: Int) {
+        session.view.viewSteps++
         session.view.camera = if (button == PointerButton.Primary) {
             // About one point for the whole drag, found as it starts.
             val about = pivot ?: orbitPivot(session, picture().aim, session.view.orbitAbout, start).also { pivot = it }

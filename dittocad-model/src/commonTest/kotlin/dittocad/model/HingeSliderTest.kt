@@ -130,6 +130,34 @@ class HingeSliderTest {
         assertEquals(15.0, high.point(grabbed).z - low.point(grabbed).z, 0.05)
     }
 
+    /** [document] with its joint held at [at], placed so it holds. */
+    private fun heldAt(document: Document, at: String): Document {
+        val held = document.copy(joints = document.joints.map { it.copy(at = at) })
+        val placed = Joining.placed(held, bodies(held), emptyMap())
+        assertEquals(emptyMap(), placed.problems)
+        return Joining.placing(held, placed.placements)
+    }
+
+    @Test
+    fun aHingeHeldAtAnAngleTurnsThatFarAndASliderHeldAtATravelSlidesThatFar() {
+        val hinge = joined(JointKind.HINGE, "0 deg", "90 deg")
+        val side = Vec3(105.0, 50.0, 30.0)
+        val axisPoint = Vec3(100.0, 50.0, 30.0)
+        fun angleOf(document: Document) = Joining.placementOf(document, p2).let { at ->
+            (at.point(side) - at.point(axisPoint)).let { atan2(it.y, it.x) }
+        }
+        var turned = angleOf(heldAt(hinge, "60 deg")) - angleOf(heldAt(hinge, "15 deg"))
+        while (turned < 0) turned += 2 * PI
+        while (turned > PI) turned -= 2 * PI
+        assertEquals(PI / 4, kotlin.math.abs(turned), 1e-6, "45 degrees between 15 and 60")
+        val slider = joined(JointKind.SLIDER, "-5 mm", "10 mm")
+        val grabbed = Vec3(100.0, 50.0, 30.0)
+        val travel =
+            Joining.placementOf(heldAt(slider, "8 mm"), p2).point(grabbed).z -
+                Joining.placementOf(heldAt(slider, "-2 mm"), p2).point(grabbed).z
+        assertEquals(10.0, kotlin.math.abs(travel), 1e-6)
+    }
+
     private companion object {
         const val TURN_STEPS = 12
     }

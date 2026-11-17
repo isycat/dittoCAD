@@ -197,6 +197,8 @@ internal fun withRelationSizes(
     shown: Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>,
 ): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
     val related = relationSizes(session)
+    // Nothing related, as almost always: what was shown, as it was, with no new list or setter for each frame it turns.
+    if (related.isEmpty()) return shown
     val (sizes, set) = shown
     return sizes + related.map { it.first } to { size, expression ->
         related.firstOrNull { it.first.key == size.key }?.second?.invoke(expression) ?: set(size, expression)

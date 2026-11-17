@@ -16,7 +16,11 @@ import dittocad.model.evaluation.solvedFirst
  * element where it is taken in, then those that do not apply, by priority; and among them each row solved before any
  * applies, as a sketch, after what it builds on and before what builds on it (owner report 458).
  */
-fun Session.listed(scope: ElementId?): List<Selection> = part.rowsAt(scope, part.appliedAt(scope, evaluation.order.map(OrderStep::Apply)))
+fun Session.listed(scope: ElementId?): List<Selection> {
+    val part = part
+    val evaluation = evaluation
+    return listings.of(part, evaluation, scope) { part.rowsAt(scope, part.appliedAt(scope, evaluation.order.map(OrderStep::Apply))) }
+}
 
 /** The rows of level [scope] that [steps], a whole order or one level's, apply or take in, in that order. */
 internal fun Part.appliedAt(scope: ElementId?, steps: List<OrderStep>): List<Selection> {
@@ -102,7 +106,7 @@ internal fun Part.solvedFirst(item: Selection): Boolean = item is Selection.Feat
 /** The level [item] stands at: the element it is in, or the part's own, and the sketch it lies in where it does. */
 internal fun Part.levelOf(item: Selection): Into? = when (item) {
     is Selection.Feature -> featureOrNull(item.id)?.let { Into(it.element, (it.definition as? SketchFeature)?.sketch?.parent) }
-    is Selection.Element -> elements.firstOrNull { it.id == item.id }?.let { Into(it.parent) }
+    is Selection.Element -> elementsById[item.id]?.let { Into(it.parent) }
     else -> null
 }
 

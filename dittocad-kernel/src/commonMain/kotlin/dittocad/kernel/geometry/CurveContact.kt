@@ -31,6 +31,13 @@ private const val GOLDEN = 0.6180339887498949
 
 /** The contact of [curve] between [start] and [end] with [surface]. */
 fun curveSurfaceContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): CurveContact {
+    val crossed = if (curve is Line && surface is BSplineSurface) lineSplineRoots(curve, start, end, surface, tolerance) else null
+    return crossed?.let { CurveContact(withinSpan(it, curve, start, end, tolerance).sorted(), false) }
+        ?: searchedContact(curve, start, end, surface, tolerance)
+}
+
+/** The contact by the curve's own roots where it has them, a closed form where the pair has one, and else a search along the curve. */
+private fun searchedContact(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): CurveContact {
     val onSurface = (0..SPAN_SAMPLES).all { index ->
         val t = start + (end - start) * index / SPAN_SAMPLES
         abs(surface.signedDistance(curve.point(t))) <= tolerance.linear

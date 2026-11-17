@@ -34,8 +34,14 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
     private val growingSizes = ArrayList<Int>()
     private val growingSeconds = ArrayList<Int>()
 
+    // How many levels below the root the tree goes.
+    private var deepest = 0
+
+    /** How deep a search's stack of nodes waiting grows at most: each node taken off it puts two on, a level down. */
+    val stackDepth: Int get() = deepest + 2
+
     init {
-        if (count > 0) build(0, count)
+        if (count > 0) build(0, count, 0)
     }
 
     // The nodes as flat arrays once built, so looking things up boxes and allocates nothing.
@@ -47,17 +53,20 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
 
     /**
      * Each item whose box comes within [reach] of [ray] at its distance along the ray: [reach] the width a pick reaches
-     * there, which grows with the distance in a perspective view and is the same everywhere in a parallel one.
+     * there, which grows with the distance in a perspective view and is the same everywhere in a parallel one. Returns how
+     * many nodes it looked at.
      */
-    fun near(ray: Ray, reach: Reach, each: Found) {
-        if (count == 0) return
+    fun near(ray: Ray, reach: Reach, each: Found, pending: IntArray = IntArray(stackDepth)): Int {
+        if (count == 0) return 0
+        require(pending.size >= stackDepth) { "a stack of ${pending.size} for a tree that needs $stackDepth" }
         // Nodes still to look at, as a stack of indices: a lookup boxes nothing. Each node looked at leaves at most one
-        // more than it took, so the stack is never deeper than the tree, which halves and is under 64 deep.
-        val pending = IntArray(minOf(firsts.size, STACK))
+        // more than it took, so the stack is never deeper than the tree, a few dozen numbers.
         var size = 1
+        var visited = 0
         pending[0] = 0
         while (size > 0) {
             val node = pending[--size]
+            visited++
             if (!passes(ray, reach, node)) continue
             val second = seconds[node]
             if (second < 0) {
@@ -67,6 +76,7 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
                 pending[size++] = second
             }
         }
+        return visited
     }
 
     /** Whether any point of [node]'s box may lie within reach of [ray]: judged by the ball round the box, generously. */
@@ -89,7 +99,8 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
     private fun centre(base: Int, axis: Int) = (nodeLows[base + axis] + nodeHighs[base + axis]) / 2
 
     /** The node for items [from] until [until] of [order], made with its children; its index. */
-    private fun build(from: Int, until: Int): Int {
+    private fun build(from: Int, until: Int, level: Int): Int {
+        deepest = max(deepest, level)
         val node = growingFirsts.size
         val box = DoubleArray(AXES) { Double.POSITIVE_INFINITY } to DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
         for (at in from until until) {
@@ -109,8 +120,8 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
             val axis = (0 until AXES).maxBy { box.second[it] - box.first[it] }
             Halving(lows, highs).halve(order, from, until, axis)
             val half = (from + until) / 2
-            build(from, half)
-            growingSeconds[node] = build(half, until)
+            build(from, half, level + 1)
+            growingSeconds[node] = build(half, until, level + 1)
         }
         return node
     }
@@ -120,7 +131,6 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
     companion object {
         private const val AXES = 3
         private const val LEAF = 8
-        private const val STACK = 128
 
         // How much wider than the pick's reach a box may pass: the reach is worked out at the box's far side.
         private const val SLACK = 1.5

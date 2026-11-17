@@ -3,6 +3,7 @@ package dittocad.kernel.boolean
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -36,7 +37,13 @@ import kotlin.math.abs
  * only as nearly as [own] allows, the tolerance the work was asked at: where the solids are worked on more coarsely,
  * for the accuracy of a file, that joins what one solid meets of the other, and not a solid's own short edge to a point.
  */
-internal class Arrangement(target: Body, tool: Body, private val tolerance: Tolerance, own: Tolerance = tolerance) {
+internal class Arrangement(
+    target: Body,
+    tool: Body,
+    private val tolerance: Tolerance,
+    own: Tolerance = tolerance,
+    private val going: () -> Boolean = { true },
+) {
     private val vertices = VertexTable(tolerance)
     private val registry = EdgeRegistry(tolerance, own)
     private val canonical = target.vertices.associateWith { vertices.unify(it, own.linear) } +
@@ -190,10 +197,13 @@ internal class Arrangement(target: Body, tool: Body, private val tolerance: Tole
         face.edges.flatMap { edge -> pieces.getValue(edge).flatMap { listOf(it.edge.startVertex, it.edge.endVertex) } }.distinct()
     }
 
-    private fun meetingOf(face: Face, other: Face): SurfaceIntersection = if (coincident(face, other, tolerance)) {
-        SurfaceIntersection.Coincident
-    } else {
-        intersect(face.surface, other.surface, tolerance, overlap(face.extent, other.extent))
+    private fun meetingOf(face: Face, other: Face): SurfaceIntersection {
+        whileWanted(going)
+        return if (coincident(face, other, tolerance)) {
+            SurfaceIntersection.Coincident
+        } else {
+            intersect(face.surface, other.surface, tolerance, overlap(face.extent, other.extent), going)
+        }
     }
 
     /**

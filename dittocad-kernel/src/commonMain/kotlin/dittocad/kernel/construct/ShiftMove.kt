@@ -17,6 +17,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.bending
 import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.roundThrough
 import dittocad.kernel.geometry.runsAlong
 import dittocad.kernel.math.Transform
@@ -163,8 +164,10 @@ internal class ShiftMove(
 
     /**
      * Where [third] crosses the line a round of middle line [spine] touches [on] along, the foot of each point of [spine]
-     * on [on], from the foot nearest [near], by secant steps along [spine]: none where the round has no middle line of its
-     * own, or the steps do not settle on [third].
+     * on [on]: the first crossing from the foot nearest [near], the way along [spine] that [third] comes nearer, by
+     * strides that double until one passes it. A hole that only nicks the round crosses that line twice close together,
+     * and steps that sought any crossing landed on the other one, a corner put where its neighbour belongs. None where
+     * the round has no middle line of its own, or [third] draws away again before it is crossed.
      */
     private fun crossingAlong(spine: Curve?, on: Surface, third: Surface, near: Vec3): Vec3? {
         if (spine == null) return null
@@ -172,11 +175,15 @@ internal class ShiftMove(
         val off = { t: Double -> third.signedDistance(foot(t)) }
         val start = spine.parameter(near)
         val step = SECANT / spine.derivative(start).length
-        val (found, _) = (0 until CROSSING_STEPS).fold(start to start + step) { (before, at), _ ->
-            val (was, now) = off(before) to off(at)
-            if (now == was) before to at else at to at - now * (at - before) / (now - was)
+        val here = off(start)
+        val way = if ((off(start + step) - here) * here < 0.0) step else -step
+        val strides = generateSequence(Triple(start, here, way)) { (t, _, stride) -> Triple(t + stride, off(t + stride), stride * 2) }
+            .take(CROSSING_STRIDES).zipWithNext()
+            .takeWhile { (from, to) -> from.second * to.second <= 0.0 || abs(to.second) < abs(from.second) }
+        val found = strides.firstOrNull { (from, to) -> from.second * to.second <= 0.0 }?.let { (from, to) ->
+            if (from.second == 0.0) from.first else monotoneRoot(off, from.first, to.first, from.second, to.second)
         }
-        return foot(found).takeIf { it.isFinite && abs(third.signedDistance(it)) <= tolerance.linear }
+        return found?.let(foot)?.takeIf { it.isFinite && abs(third.signedDistance(it)) <= tolerance.linear }
     }
 
     /** Where [on] crosses [line], from the point of it nearest [near]: none where the line runs along it. */
@@ -275,8 +282,11 @@ internal class ShiftMove(
         // Newton steps along a line to where a surface crosses it.
         const val CROSSING_STEPS = 8
 
-        // How far along a round's middle line, in millimetres, the search for where a face crosses it takes its first step.
+        // How far along a round's middle line, in millimetres, the search for where a face crosses it takes its first stride.
         const val SECANT = 0.01
+
+        // How many strides, each twice the last, that search takes: past them a crossing is metres off.
+        const val CROSSING_STRIDES = 24
     }
 }
 
@@ -307,8 +317,10 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()
     // A flat face a round runs into is the round's side, not a round: it goes as a piece of the face moved, or stays.
     val alike = { one: Face, other: Face -> coincident(one, other, tolerance) || oneRound(one, other, tolerance) }
+    // A fillet laid along a round that goes rides on it wherever it lies, near the face moved or far ([rides]).
+    val rides = { carried: Face, other: Face -> rides(other, carried.takeUnless(pieces::contains), beside, tolerance) }
     val joins = { carried: Face, edge: Edge, other: Face ->
-        (other.surface !is Plane || other in pieces) && (other in around || alike(carried, other)) &&
+        (other.surface !is Plane || other in pieces) && (other in around || alike(carried, other) || rides(carried, other)) &&
             smoothAlong(edge, carried, other, tolerance) && parted(edge, other)
     }
     // The pieces that meet the face at a corner, with no boundary between them to see, are the face to whoever picks it,
@@ -346,24 +358,8 @@ private class Remaking(
     private val sides: Map<Face, List<Pair<Edge, Face>>> = rounds.associateWith { round ->
         val whole = rounds.filter { it === round || coincident(it, round, tolerance) || oneRound(it, round, tolerance) }
         whole.flatMap { piece ->
-            beside(piece).filter { (edge, other) -> other !in whole && lengthwise(edge, piece, other) }
-        }.distinctBy { it.second }
-    }
-
-    /** Whether [round] runs smoothly into [other] along [edge] and along its own length there, not across its end. */
-    private fun lengthwise(edge: Edge, round: Face, other: Face): Boolean {
-        if (!smoothAlong(edge, round, other, tolerance)) return false
-        val uv = round.surface.parameters(edge.midpoint)
-        val runs = when (val surface = round.surface) {
-            is Cylinder -> surface.frame.z
-            is Cone -> surface.derivatives(uv).second.normalized()
-            is Torus -> surface.derivatives(uv).first.normalized()
-            is Pipe -> surface.spine.derivative(uv.x).normalized()
-            // A file's round written as a B-spline runs the way it bends least; a patch that bends alike both ways runs every way.
-            is BSplineSurface -> surface.bending(edge.midpoint).takeIf { it.runs }?.along ?: return true
-            else -> return true
-        }
-        return abs(edge.curve.derivative((edge.start + edge.end) / 2).normalized() dot runs) > LENGTHWISE
+            beside(piece).filter { (edge, other) -> other !in whole && lengthwise(edge, piece, other, tolerance) }
+        }.distinctBy { it.second }.let { found -> if (round.surface is Cylinder) outermost(round, found) else found }
     }
 
     /** The rounds that cannot go whole: those a face that stays holds where the move would part them, and those that run along such a round. */
@@ -416,12 +412,53 @@ private class Remaking(
         listOf(round.edges.first().midpoint),
         listOf(round.name) + sides.getValue(round).map { it.second.name },
     )
-
-    private companion object {
-        // The cosine of half a right angle: an edge nearer a round's length than its girth runs along it.
-        const val LENGTHWISE = 0.7071067811865476
-    }
 }
+
+/** Whether [round] runs smoothly into [other] along [edge] and along its own length there, not across its end. */
+private fun lengthwise(edge: Edge, round: Face, other: Face, tolerance: Tolerance): Boolean {
+    if (!smoothAlong(edge, round, other, tolerance)) return false
+    val uv = round.surface.parameters(edge.midpoint)
+    val runs = when (val surface = round.surface) {
+        is Cylinder -> surface.frame.z
+        is Cone -> surface.derivatives(uv).second.normalized()
+        is Torus -> surface.derivatives(uv).first.normalized()
+        is Pipe -> surface.spine.derivative(uv.x).normalized()
+        // A file's round written as a B-spline runs the way it bends least; a patch that bends alike both ways runs every way.
+        is BSplineSurface -> surface.bending(edge.midpoint).takeIf { it.runs }?.along ?: return true
+        else -> return true
+    }
+    return abs(edge.curve.derivative((edge.start + edge.end) / 2).normalized() dot runs) > LENGTHWISE
+}
+
+/**
+ * Those of [found], the faces a cylinder [round] runs smoothly into along its length, that it runs between: the ones
+ * at either end of its arc. A fillet laid later along a line a flat face cut the round on runs into it along its
+ * length too, part way round the arc: it rides on the round, and is no side of it.
+ */
+private fun outermost(round: Face, found: List<Pair<Edge, Face>>): List<Pair<Edge, Face>> {
+    val normals = found.map { (edge, _) -> round.normalAt(edge.midpoint) }
+    val (first, last) = found.indices.flatMap { i -> found.indices.filter { it > i }.map { i to it } }
+        .maxByOrNull { (i, j) -> normals[i].distanceTo(normals[j]) } ?: return found
+    val ends = listOf(normals[first], normals[last])
+    return found.filterIndexed { at, _ -> ends.any { normals[at].distanceTo(it) <= SAME_END } }
+}
+
+/**
+ * Whether [other] is a fillet riding on the cylinder [round], of the faces [beside] it, each with the edge it lies
+ * across: one the round runs smoothly into along its length part way round its arc. No face rides on no round, nor on
+ * one that is no cylinder.
+ */
+private fun rides(other: Face, round: Face?, beside: (Face) -> List<Pair<Edge, Face>>, tolerance: Tolerance): Boolean {
+    if (round?.surface !is Cylinder) return false
+    val along = beside(round).filter { (edge, face) -> lengthwise(edge, round, face, tolerance) }.distinctBy { it.second }
+    return along.any { it.second === other } && outermost(round, along).none { it.second === other }
+}
+
+// The cosine of half a right angle: an edge nearer a round's length than its girth runs along it.
+private const val LENGTHWISE = 0.7071067811865476
+
+// How far apart, as unit normals, two rails of a cylinder may lie that are at one end of its arc.
+private const val SAME_END = 1e-4
 
 /** The cylinder or torus [this] face stands for, where it is a round written as a B-spline. */
 internal fun Face.writtenRound(tolerance: Tolerance): Surface? =

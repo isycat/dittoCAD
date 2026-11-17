@@ -49,6 +49,21 @@ class PointerRateTest {
         assertTrue(picks in 1..FRAMES, "$EVENTS events over ${EVENTS}ms: $picks looks, at most $FRAMES")
     }
 
+    @Test
+    fun theViewTurnedByAThousandHertzMouseTurnsAtMostOnceAFrame() = uiTest {
+        setContent { App(Workspace(sample)) }
+        onNodeWithContentDescription("model view").performMouseInput {
+            // From the corner, off the model, so the press turns the view rather than taking a face.
+            moveTo(Offset(width * 0.05f, height * 0.9f))
+            press()
+            repeat(EVENTS) { moveBy(Offset(if (it % 2 == 0) STEP else -STEP * 0.5f, 0.1f), delayMillis = 1) }
+            release()
+        }
+        waitForIdle()
+        val steps = sample.view.viewSteps
+        assertTrue(steps in 1..FRAMES, "$EVENTS events over ${EVENTS}ms: the view turned $steps times, at most $FRAMES")
+    }
+
     private companion object {
         const val EVENTS = 2000
         const val STEP = 0.4f

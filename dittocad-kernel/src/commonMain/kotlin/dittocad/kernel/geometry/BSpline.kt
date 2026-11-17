@@ -1709,11 +1709,14 @@ data class BSplineSurface(
     }
 
     /**
-     * Whether the segment from [origin] along unit [direction] for [length] may come within [margin] of the surface:
-     * false proves it does not, with no search of the surface.
+     * The pieces the segment from [origin] along unit [direction] for [length] may come within [margin] of, each by
+     * the least and most of its parameters: none proves it comes that near no part of the surface, with no search of it.
      */
-    internal fun mayMeet(origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean =
-        pieceTree.meeting(origin, direction, length, margin).isNotEmpty()
+    internal fun piecesMet(origin: Vec3, direction: Vec3, length: Double, margin: Double): List<Pair<Vec2, Vec2>> =
+        pieceTree.meeting(origin, direction, length, margin).map { at ->
+            val (i, j) = basisU.pieces[at / basisV.pieces.size] to basisV.pieces[at % basisV.pieces.size]
+            Vec2(knotsU[i], knotsV[j]) to Vec2(knotsU[i + 1], knotsV[j + 1])
+        }
 
     private companion object {
         const val NEAREST_STEPS = 24

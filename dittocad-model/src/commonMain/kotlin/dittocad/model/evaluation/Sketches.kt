@@ -38,7 +38,8 @@ import kotlin.math.atan2
 
 /**
  * Where a solved sketch's points and the radii of its circles and arcs are, in its plane, the points each curve a
- * formula draws runs through, from its start to its end, and the spline through them that bounds its regions.
+ * formula draws runs through, from its start to its end, and the spline through them that bounds its regions; and the
+ * [wholes] that splines on an edge or offset run along, which they can be extended to.
  */
 class SketchGeometry(
     val points: Map<SketchPointId, Vec2>,
@@ -46,6 +47,7 @@ class SketchGeometry(
     val traces: Map<SketchCurveId, List<Vec2>> = emptyMap(),
     val splines: Map<SketchCurveId, BSplineCurve> = emptyMap(),
     val texts: Map<String, TextPlace> = emptyMap(),
+    val wholes: Map<SketchCurveId, BSplineCurve> = emptyMap(),
 )
 
 /**
@@ -167,7 +169,7 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
             angle(text.angle, "text ${text.id}'s angle", parameters),
         )
     }
-    val geometry = SketchGeometry(points, radii, traces, splines, texts)
+    val geometry = SketchGeometry(points, radii, traces, splines, texts, setup.wholeShapes(points))
     // Constraints met only by drawing a line down to nothing, as level and upright on one line, cannot all hold.
     val collapsing = (solution as? SketchSolution.Solved)?.let { collapsingConstraints(sketch, points) }.orEmpty()
     return when {
@@ -416,14 +418,22 @@ private class Setup(
             spline.id to if (shape == null) {
                 shapeOf(spline, points[spline.start])
             } else {
-                val by = shape.anchor?.let { points.getValue(pointIds[it]) - shape.at } ?: Vec2(0.0, 0.0)
-                val moved = shape.whole.copy(points = shape.whole.points.map { it + Vec3(by.x, by.y, 0.0) })
+                val moved = movedWhole(shape, points)
                 val (s, t) = listOf(spline.start, spline.end).map { end ->
                     points.getValue(end).let { moved.parameter(Vec3(it.x, it.y, 0.0)) }
                 }
                 if (s < t) moved.between(s, t) else moved
             }
         }
+
+    /** The whole shape of each spline on an edge or offset, moved with what moves it, the points solved at [points]: what it can run along. */
+    fun wholeShapes(points: Map<SketchPointId, Vec2>): Map<SketchCurveId, BSplineCurve> =
+        derived.mapValues { (_, shape) -> movedWhole(shape, points) }
+
+    private fun movedWhole(shape: DerivedShape, points: Map<SketchPointId, Vec2>): BSplineCurve {
+        val by = shape.anchor?.let { points.getValue(pointIds[it]) - shape.at } ?: Vec2(0.0, 0.0)
+        return shape.whole.copy(points = shape.whole.points.map { it + Vec3(by.x, by.y, 0.0) })
+    }
 
     // The points the edges curves use already hold, so curves meeting at a corner of the model hold it once; filled as
     // the relations are built, so declared before them.

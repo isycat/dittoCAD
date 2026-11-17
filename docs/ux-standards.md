@@ -292,6 +292,10 @@ Held by SelectionGroupTest.
   undo. An over-constrained sketch says how many constraints cannot all hold. Its list names them, lit in the
   drawing as the pointer passes, each with Delete, and the points stay where they were drawn. Constraints that
   repeat others are counted and listed the same way (SketchFixesTest, FreeListTest, SketchSolverTest).
+- **A tangent arc goes on from a line's or an arc's end.** With the Line tool, a drag from the chain's end draws an arc
+  that leaves the line smoothly, to where it is let go, and the chain goes on from there; the Arc tool's third way,
+  Tangent arc (Shift+A), does the same by clicks: the end, then where the arc ends. Each arc is held touching what it
+  starts from. A click that starts none, or an end straight on from the start, says why there (TangentArcTest).
 - **A slot is three clicks.** The Slot tool takes the two centres and then a side: it draws both sides, touching both
   round ends, the ends as round as each other, and a construction line from centre to centre, held level or upright
   where drawn within a few degrees of it. Its length and then its width show as the pointer moves (SlotToolTest).
@@ -404,6 +408,18 @@ they cross, and the cut follows the offset's size (UseEdgeToolTest).
 A spline is trimmed as any curve is: the stretch between the crossings either side of the trim goes, and what is left
 keeps the spline's very shape, ending exactly where what cut it crosses it, by a line, an arc or another spline. A piece
 of a spline on an edge stays on the edge (SplineTrimTest, UseEdgeToolTest).
+
+Trim's hold menu has its other ways, Split and Extend. A split parts the curve clicked in two at the nearest place on
+it, keeping its very shape: a line two in one line, an arc two arcs, a circle two halves, a spline two stretches of it,
+a piece of an edge's spline still on the edge. An extend lengthens the curve clicked from its end nearer the click, on
+along its line, its circle or the edge's or offset's shape it is a piece of, to exactly where the next curve crosses
+that way, and holds it there; a piece of an edge nothing crosses runs on to the edge's end. A spline of its own shape
+runs on by its end's own cubic, so it is unchanged where it was. Where the end lands on another curve's end, it is
+made one with that point. A fix, a dimension or a length held equal that kept the end where it was goes with the
+extend, and the heads-up place says so ("Extend, without the dimension that held its end"). A circle and an end joined
+to another curve are not extended, and the click says why there and what to do instead. Trim, Split and Extend keep
+each piece construction or not as its curve was, whether construction drawing is on or off (SplitExtendTest,
+UseEdgeToolTest).
 
 The inside of every closed loop is a region to pick, a loop drawn inside the outline included, however many loops lie
 round it: a circle inside the outline is picked and extruded alone. With nothing picked, the sketch swept whole leaves

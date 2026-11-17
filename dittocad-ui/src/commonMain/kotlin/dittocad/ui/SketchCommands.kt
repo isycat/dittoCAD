@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.HorizontalRule
+import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.LineStyle
 import androidx.compose.material.icons.outlined.LinearScale
 import androidx.compose.material.icons.outlined.Link
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.RoundedCorner
 import androidx.compose.material.icons.outlined.SaveAs
 import androidx.compose.material.icons.outlined.SquareFoot
+import androidx.compose.material.icons.outlined.Start
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.TextFields
@@ -361,10 +363,12 @@ object SketchCommands {
         SketchTool.LINE -> Icons.AutoMirrored.Outlined.ShowChart
         SketchTool.RECTANGLE, SketchTool.CENTRE_RECTANGLE -> Icons.Outlined.CropSquare
         SketchTool.CIRCLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS -> Icons.Outlined.RadioButtonUnchecked
-        SketchTool.ARC, SketchTool.ARC_3_POINTS -> Icons.Outlined.Looks
+        SketchTool.ARC, SketchTool.ARC_3_POINTS, SketchTool.TANGENT_ARC -> Icons.Outlined.Looks
         SketchTool.SLOT -> Icons.Outlined.Crop75
         SketchTool.TEXT -> Icons.Outlined.TextFields
         SketchTool.TRIM -> Icons.AutoMirrored.Outlined.Backspace
+        SketchTool.SPLIT -> Icons.Outlined.HorizontalSplit
+        SketchTool.EXTEND -> Icons.Outlined.Start
         SketchTool.FILLET -> Icons.Outlined.RoundedCorner
         SketchTool.CHAMFER -> Glyphs.Chamfer
         SketchTool.OFFSET -> Icons.Outlined.FilterNone

@@ -189,7 +189,8 @@ private fun Body.leavingCrossings(start: Face, p: Vec3, direction: Vec3, toleran
  */
 private fun Face.mayMeet(origin: Vec3, direction: Vec3, span: Pair<Double, Double>, tolerance: Tolerance): Boolean =
     when (val shape = surface) {
-        is BSplineSurface -> shape.mayMeet(origin + direction * span.first, direction, span.second - span.first, tolerance.linear)
+        is BSplineSurface ->
+            shape.piecesMet(origin + direction * span.first, direction, span.second - span.first, tolerance.linear).isNotEmpty()
         is OffsetSurface -> shape.mayMeet(origin + direction * span.first, direction, span.second - span.first, tolerance.linear)
         else -> true
     }

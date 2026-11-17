@@ -210,9 +210,10 @@ class BSplineWorkTest {
     }
 
     /**
-     * A ray is asked how far it lies from a B-spline surface where it nears the surface, not all along: the search for
-     * a point's nearest says how clear of the surface the point lies, and the ray is not asked again within that. Asked
-     * at each of the six hundred knots of its eighty millimetres, the ray through the dome takes 15,595 evaluations.
+     * A ray is asked where it crosses a B-spline surface over the surface's parameters, in the pieces it comes near: each
+     * is asked its middle and corners, fifty of them by a ray that passes the dome, and a crossing is stepped to. Asked
+     * how far it lies from the surface at each of the six hundred knots of its eighty millimetres, the ray through the
+     * dome took 15,595 evaluations; asked only where it nears the surface, 640.
      */
     @Test
     fun aRayIsAskedItsDistanceFromASurfaceOnlyWhereItNearsIt() {
@@ -389,8 +390,8 @@ class BSplineWorkTest {
 
         /** How long a ray is asked where it meets the dome, and the evaluations that takes at most, through it and past it. */
         const val RAY = 80.0
-        const val RAY_THROUGH = 640L
-        const val RAY_PAST = 90L
+        const val RAY_THROUGH = 170L
+        const val RAY_PAST = 330L
         const val SEARCHES_ACROSS = 20
 
         /** How far off the dome a point is searched from, on either side: three eighths of the way to where its normals meet. */

@@ -6,6 +6,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.baseOf
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Ray
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.VertexKey
@@ -45,6 +46,23 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
 
         /** The index in [edges] of the edge piece [piece] is of. */
         fun edgeOf(piece: Int): Int = pieceEdges[piece]
+
+        /** The box about its edges as drawn, which holds its corners too: lowest x, y, z, then highest; null without edges. */
+        val box: DoubleArray? by lazy {
+            if (edges.none { it.points.isNotEmpty() }) return@lazy null
+            val box = DoubleArray(2 * AXES) { if (it < AXES) Double.POSITIVE_INFINITY else Double.NEGATIVE_INFINITY }
+            for (drawn in edges) {
+                for (point in drawn.points) {
+                    box[0] = minOf(box[0], point.x)
+                    box[1] = minOf(box[1], point.y)
+                    box[2] = minOf(box[2], point.z)
+                    box[AXES] = maxOf(box[AXES], point.x)
+                    box[AXES + 1] = maxOf(box[AXES + 1], point.y)
+                    box[AXES + 2] = maxOf(box[AXES + 2], point.z)
+                }
+            }
+            box
+        }
     }
 
     /** The edges, faces and vertices indexed, and the vertices, pieces of edges and candidates weighed for a pick. */
@@ -56,6 +74,26 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         previous?.kept?.get(body.id)?.takeIf { it.body.mesh === body.mesh && it.body.body === body.body } ?: picksOf(body)
     }
     private val kept: Map<String, BodyPicks> = byBody.associateBy { it.body.id }
+
+    // The bodies with edges, in a tree of their boxes: a pick asks after the bodies near the pointer, not every one.
+    private val drawn: IntArray by lazy { byBody.indices.filter { byBody[it].box != null }.toIntArray() }
+    private val bodyTree by lazy {
+        val lows = DoubleArray(drawn.size * AXES)
+        val highs = DoubleArray(drawn.size * AXES)
+        drawn.forEachIndexed { entry, at ->
+            val box = checkNotNull(byBody[at].box)
+            box.copyInto(lows, entry * AXES, 0, AXES)
+            box.copyInto(highs, entry * AXES, AXES, 2 * AXES)
+        }
+        SightTree(lows, highs)
+    }
+
+    /** Hands [each] the bodies whose boxes [ray] passes within [within] of, in the scene's order. */
+    private inline fun nearBodies(ray: Ray, within: SightTree.Reach, each: (BodyPicks) -> Unit) {
+        val bodies = Gathered()
+        work.add(bodyTree.near(ray, within, bodies, bodies.stackFor(bodyTree)))
+        bodies.sortedEach { each(byBody[drawn[it]]) }
+    }
 
     val edges: List<Drawn> by lazy { byBody.flatMap { it.edges } }
 
@@ -99,6 +137,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             body.pieceTree
             yield()
         }
+        bodyTree
     }
 
     /** The faces [edge] bounds. */
@@ -133,10 +172,12 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     ): Sequence<VertexKey> {
         val ray = aim.rayAt(pixel)
         val within = aim.widthAt(vertexReach)
-        val near = byBody.flatMap { body ->
-            val found = ArrayList<Int>()
-            body.cornerTree.near(ray, within) { found += it }
-            found.sorted().map { body.corners[it] }
+        val found = Gathered()
+        val near = ArrayList<Map.Entry<VertexKey, List<FaceKey>>>()
+        nearBodies(ray, within) { body ->
+            found.clear()
+            work.add(body.cornerTree.near(ray, within, found, found.stackFor(body.cornerTree)))
+            found.sortedEach { near += body.corners[it] }
         }
         return near.also { work.add(it.size) }
             .filter { (_, faces) -> faces.any(reach) }
@@ -167,10 +208,14 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     ): Sequence<EdgeKey> {
         val ray = aim.rayAt(pixel)
         val within = aim.widthAt(edgeReach)
-        val near = byBody.flatMap { body ->
-            val found = HashSet<Int>()
-            body.pieceTree.near(ray, within) { found += body.edgeOf(it) }
-            found.sorted().map { body.edges[it] }
+        val found = Gathered()
+        val near = ArrayList<Drawn>()
+        nearBodies(ray, within) { body ->
+            found.clear()
+            work.add(body.pieceTree.near(ray, within, found, found.stackFor(body.pieceTree)))
+            // Each edge once, however many of its pieces pass near.
+            found.edgesOf(body::edgeOf)
+            found.sortedEach { near += body.edges[it] }
         }
         return near.filter { it.faces.any(reach) }.flatMap { drawn ->
             work.add(drawn.points.size)
@@ -365,3 +410,50 @@ internal fun closestToRay(a: Vec3, b: Vec3, origin: Vec3, direction: Vec3): Vec3
 }
 
 private const val PARALLEL_SEGMENT = 1e-12
+
+/**
+ * The items a tree search finds, gathered in a growing array of plain numbers: a list of them boxed each, and one was
+ * made for each body the pointer's ray was asked of, found anything or not, every frame it moved.
+ */
+private class Gathered : SightTree.Found {
+    private var items = IntArray(INITIAL)
+    private var size = 0
+    private var stack = IntArray(INITIAL)
+
+    /** A stack for searching [tree], kept from one search to the next. */
+    fun stackFor(tree: SightTree): IntArray {
+        if (stack.size < tree.stackDepth) stack = IntArray(tree.stackDepth)
+        return stack
+    }
+
+    override fun item(index: Int) {
+        if (size == items.size) items = items.copyOf(size * 2)
+        items[size++] = index
+    }
+
+    fun clear() {
+        size = 0
+    }
+
+    /** Each item made the edge [edgeOf] says it is a piece of, each edge kept once. */
+    fun edgesOf(edgeOf: (Int) -> Int) {
+        for (at in 0 until size) items[at] = edgeOf(items[at])
+        items.sort(0, size)
+        var kept = 0
+        for (at in 0 until size) if (kept == 0 || items[kept - 1] != items[at]) items[kept++] = items[at]
+        size = kept
+    }
+
+    /** Hands [each] the items in order. */
+    inline fun sortedEach(each: (Int) -> Unit) {
+        items.sort(0, size)
+        for (at in 0 until size) each(items[at])
+    }
+
+    private companion object {
+        const val INITIAL = 16
+    }
+}
+
+/** Axes of space. */
+private const val AXES = 3

@@ -44,6 +44,8 @@ the distinction matters, never the everyday word.
   drawn larger.
 - **profile**, **region**: a closed area a sketch's curves bound, the thing extruded, revolved or swept. "Region" is
   one such area; "profile" is what an operation takes (one or more regions).
+- **tangent arc**: an arc drawn on from the end of a line or an arc, leaving it smoothly; it is held **touching** it
+  there, the constraint's word. Never "fillet arc", "continuing arc".
 - **path**: the curves a sweep or a pattern follows.
 - **equation curve**: a sketch curve a formula draws, y of x, x and y of t, or r of t, from its anchor. Listed as
   "Curve y = ...". Never "spline", "function curve" or "equation-driven curve".

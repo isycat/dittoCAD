@@ -3,7 +3,9 @@ package dittocad.ui
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
@@ -86,6 +88,9 @@ class PartView(internal val session: Session) {
     /** How many steps handle drags have taken, each an edit: once a frame at most, however fast the pointer reports. */
     internal var handleSteps = 0
 
+    /** How many times a drag on the model has turned or moved the view: once a frame at most, however fast it reports. */
+    internal var viewSteps = 0
+
     /** A held handle's steps, each an edit, at most once a frame, the pointer's latest place winning. */
     internal val handleFrames = PerFrame()
 
@@ -112,7 +117,7 @@ class PartView(internal val session: Session) {
      * The operation whose tool volume is drawn: the one being edited in its context, else a cut, join or intersection
      * selected, or the one whose tool volume something picked is on.
      */
-    private val toolShown: FeatureId? by derivedStateOf {
+    private val toolShown: FeatureId? by derivedStateOf(structuralEqualityPolicy()) {
         when {
             !inPart -> null
             operation != null -> operation
@@ -131,7 +136,9 @@ class PartView(internal val session: Session) {
      * Every part's bodies as the viewport draws them: the part being edited with the element being edited in its place,
      * the other parts' bodies around it, each under an id of its own, and the tool volume of an operation shown.
      */
-    val drawing: Drawing by derivedStateOf {
+    // The same drawing made again counts as no change: what is worked out from it, as which bodies each feature made,
+    // is not worked out again for a pick that leaves it as it was (each face picked did, on 58 volumes).
+    val drawing: Drawing by derivedStateOf(referentialEqualityPolicy()) {
         val tool = toolShown
         // What it is made of, each as itself: the scenes evaluation made, and what of them is drawn.
         val made = listOf(
@@ -195,7 +202,7 @@ class PartView(internal val session: Session) {
     val shown: Scene get() = drawing.scene
 
     /** What the viewport paints: [shown], and beside a failure what of the last good result it changed, faded. */
-    val painted: Scene by derivedStateOf { session.withLastGood(drawing.scene) }
+    val painted: Scene by derivedStateOf(referentialEqualityPolicy()) { session.withLastGood(drawing.scene) }
 
     /**
      * [PartView.reaches] for the view as it is now, read once: asking it of every face of a scene reads nothing more of
@@ -327,8 +334,8 @@ class PartView(internal val session: Session) {
     /** The faces an open edit context lights as last worked out, with the scene, part, evaluation and context. */
     internal var contextLast: Pair<List<Any?>, List<FaceKey>>? = null
 
-    /** The faces a selection lights as last worked out, with the scene, part and selection they were worked out for. */
-    internal var highlightedLast: Pair<Triple<Scene, Part, Selection>, List<FaceKey>>? = null
+    /** The faces each selection lights, worked out for the scene and part as they are. */
+    internal val highlighted = HighlightedFaces()
 
     /** The box about what a selection picks as last worked out, with what it was worked out for: see `pickedBounds`. */
     internal var boundsLast: Pair<Triple<Scene, Part, Selection>, Aabb?>? = null

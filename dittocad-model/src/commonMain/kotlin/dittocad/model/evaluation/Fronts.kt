@@ -29,6 +29,9 @@ internal class Kept<K : Any, V : Any> {
         return make().also { last[owner] = Entry(of, it) }
     }
 
+    /** Whether anything was made for [owner] and is kept. */
+    operator fun contains(owner: Any): Boolean = owner in last
+
     /** Forgets every owner but those [kept], once they are most of what is held. */
     fun keepFor(count: Int, kept: (Any) -> Boolean) {
         if (last.size > 2 * count + SPARE) last.keys.retainAll(kept)

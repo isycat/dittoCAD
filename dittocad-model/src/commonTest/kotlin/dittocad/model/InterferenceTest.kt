@@ -6,6 +6,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.ClashAnswer
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Interference
 import kotlin.test.Test
@@ -51,5 +52,15 @@ class InterferenceTest {
         assertEquals(0, meeting.bodiesPlaced, "nor until the pair is asked")
         meeting.clashOf(meeting.pairs.single())
         assertEquals(2, meeting.bodiesPlaced)
+    }
+
+    /** A pair whose answer was wanted no more before it was had is said to be so: never taken for parts clear of each other. */
+    @Test
+    fun aPairDroppedOnTheWayIsNotSaidToBeClear() {
+        val bodies = { part: PartId -> Evaluator().evaluate(document.part(part)).bodies.values }
+        val meeting = Interference.candidates(document, bodies, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0))))
+        assertEquals(ClashAnswer.Dropped, meeting.asked(meeting.pairs.single()) { false })
+        val compared = meeting.asked(meeting.pairs.single()) as ClashAnswer.Compared
+        assertEquals(500.0, compared.clash?.volume ?: 0.0, 1e-6)
     }
 }

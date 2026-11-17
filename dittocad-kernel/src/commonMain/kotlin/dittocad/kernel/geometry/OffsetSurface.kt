@@ -118,7 +118,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     /** Whether the segment from [origin] along unit [direction] for [length] may come within [margin] of the surface. */
     internal fun mayMeet(origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean =
-        base.mayMeet(origin, direction, length, margin + abs(distance))
+        base.piecesMet(origin, direction, length, margin + abs(distance)).isNotEmpty()
 
     private fun grown(box: Aabb): Aabb = abs(distance).let { Vec3(it, it, it) }.let { Aabb(box.min - it, box.max + it) }
 

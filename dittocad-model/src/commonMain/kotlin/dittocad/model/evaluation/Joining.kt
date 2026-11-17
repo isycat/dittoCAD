@@ -147,7 +147,8 @@ object Joining {
         if (joint.holds.stops && joint.at == null) return@flatMapIndexed emptyList()
         try {
             if (joint.holds.limits) {
-                Hinging.relationsOf(joint, endsOf(joint, made), placements).map { index to it }
+                val at = joint.at?.let { valueOf(joint, it, parameters) }
+                Hinging.relationsOf(joint, endsOf(joint, made), placements, at).map { index to it }
             } else {
                 listOf(index to relationOf(joint, made, parameters, placements))
             }
@@ -170,7 +171,7 @@ object Joining {
         val turns = mutableListOf<AngleLimit>()
         val slides = mutableListOf<LinearLimit>()
         document.joints.forEachIndexed { index, joint ->
-            if (joint.holds.limits && joint.value != joint.upTo) {
+            if (joint.holds.limits && joint.value != joint.upTo && joint.at == null) {
                 try {
                     val (low, high) = listOf(joint.value, joint.upTo).map { valueOf(joint, it, parameters) }.sorted()
                     Hinging.limitOf(joint, endsOf(joint, made), placements, low, high)?.let {

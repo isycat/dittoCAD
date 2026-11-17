@@ -56,14 +56,7 @@ fun SketchPicksInspector(session: Session, feature: FeatureId, sketch: SketchDef
     }
     if (curves.isNotEmpty()) {
         val all = sketch.curves.filter { it.id in curves }.all { it.construction }
-        Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Construction", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(
-                checked = all,
-                onCheckedChange = { session.editSketch(feature) { it.asConstruction(curves) } },
-                modifier = Modifier.pointerTarget().testTag(CONSTRUCTION_SWITCH),
-            )
-        }
+        SwitchField("Construction", all, { session.editSketch(feature) { it.asConstruction(curves) } }, tag = CONSTRUCTION_SWITCH)
     }
     val regions = picked.filterIsInstance<SketchItem.Region>().map { it.name }
     if (solved != null && regions.isNotEmpty()) RegionsSection(session, feature, solved, regions)

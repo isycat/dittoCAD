@@ -293,10 +293,15 @@ private fun DocumentInspector(session: Session) {
     DecimalsRow(session)
     JointsSection(session)
     val clashes = session.clashes()
-    if (clashes.isNotEmpty()) {
+    val comparing = session.stillComparing()
+    val refused = session.notCompared()
+    if (clashes.isNotEmpty() || comparing != null || refused.isNotEmpty()) {
         Heading("Clashes")
         // Each clash picks its two parts, drawing it alone in full.
         clashes.forEach { clash -> TextButton(onClick = { session.showClash(clash) }) { Text(session.clashInWords(clash)) } }
+        // What was not compared is said, never passed over as parts clear of each other.
+        comparing?.let { ReadOnlyRow("Clashes", it) }
+        refused.forEach { ReadOnlyRow("Clashes", it) }
     }
 }
 
@@ -333,6 +338,10 @@ private fun JointsSection(session: Session) {
                 expressionCheck(session.evaluation.parameters.ofDocument, if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE)
             NumberField("From", joint.value, check, { set(joint.copy(value = it)) })
             NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
+            Choice("Moves", listOf(false, true), joint.at != null, { if (it) "Held at a size" else "Freely between them" }) {
+                session.drive(index, if (it) joint.value else null)
+            }
+            joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
         }
         if (joint.holds.sized) {
             val dimension = if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE
@@ -354,10 +363,14 @@ private fun JointsSection(session: Session) {
         }
         joined.problems[index]?.let { FailureCard(Failure("${joint.name} does not hold", it.message, hint = it.remedy)) }
         if (index in joined.redundant) Caption(REDUNDANT)
-        if (joint.holds.stops) session.view.stopped?.let { Caption(it) }
+        if (joint.holds.stops || joint.holds.limits) session.view.stopped?.let { Caption(it) }
         val scope = rememberCoroutineScope()
         InspectorButtons {
-            if (joint.holds.stops) InspectorAction(SWEEP, Icons.Outlined.PlayArrow) { scope.launch { session.sweep(index) } }
+            if (joint.holds.stops ||
+                (joint.holds.limits && joint.value != joint.upTo)
+            ) {
+                InspectorAction(SWEEP, Icons.Outlined.PlayArrow) { scope.launch { session.sweep(index) } }
+            }
             DeleteButton("Delete this joint; the parts it held move freely") {
                 session.setJoints(joints.filterIndexed { at, _ -> at != index })
             }
@@ -406,14 +419,9 @@ private fun ElementInspector(session: Session, element: Element) {
     // Its volumes one solid wherever they meet, or each its own, the tooltip saying which; an instance's as its source's.
     if (source == null) {
         HoverTooltip(tooltip = { Tip(COMBINE_CHILDREN_TIP) }) {
-            Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(COMBINE_CHILDREN, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                Switch(
-                    checked = element.joined,
-                    onCheckedChange = { session.setJoined(element.id, it) },
-                    modifier = Modifier.pointerTarget().testTag("$COMBINE_CHILDREN_TAG:${element.id.value}"),
-                )
-            }
+            SwitchField(COMBINE_CHILDREN, element.joined, {
+                session.setJoined(element.id, it)
+            }, tag = "$COMBINE_CHILDREN_TAG:${element.id.value}")
         }
     }
     SnapLinksSection(session, session.active, HandleOwner.Element(element.id))
@@ -1400,26 +1408,14 @@ private fun Targets(session: Session, feature: FeatureId, targets: TargetScope?)
     if (rows.isEmpty()) return
     Heading("Volumes")
     rows.forEach { decision ->
-        Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    bodyName(session, decision.body.value),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (decision.included) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    whyActsOn(decision.reason),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("$ACTS_ON_WHY:${decision.body.value}"),
-                )
-            }
-            Switch(
-                checked = decision.included,
-                onCheckedChange = { session.setActsOn(feature, decision.body, it) },
-                modifier = Modifier.pointerTarget().testTag("$ACTS_ON:${decision.body.value}"),
-            )
-        }
+        SwitchField(
+            bodyName(session, decision.body.value),
+            decision.included,
+            { session.setActsOn(feature, decision.body, it) },
+            tag = "$ACTS_ON:${decision.body.value}",
+            note = { Caption(whyActsOn(decision.reason), Modifier.testTag("$ACTS_ON_WHY:${decision.body.value}")) },
+            dim = !decision.included,
+        )
     }
 }
 

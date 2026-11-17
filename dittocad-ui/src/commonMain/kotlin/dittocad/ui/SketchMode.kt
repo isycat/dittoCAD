@@ -45,9 +45,18 @@ enum class SketchTool(
     CIRCLE_3_POINTS("Circle from 3 points", places = true, listed = false, way = "Circle from &3 points", types = false),
     ARC("Arc", places = true, way = "Arc by c&entre"),
     ARC_3_POINTS("Arc from 3 points", places = true, listed = false, way = "Arc from &3 points", types = false),
+
+    /** Draws an arc on from the end of a line or an arc, touching it there, and on from each arc's end. */
+    TANGENT_ARC("Tangent arc", places = true, listed = false, way = "&Tangent arc", types = false),
     SLOT("Slot", places = true, types = false),
     TEXT("Text", places = true, types = false),
-    TRIM("Trim"),
+    TRIM("Trim", way = "&Trim"),
+
+    /** Parts the curve clicked in two at the point clicked, by the trim tool's hold menu. */
+    SPLIT("Split", listed = false, way = "&Split at a point"),
+
+    /** Lengthens the curve clicked from its end nearer the click to the next curve on, by the trim tool's hold menu. */
+    EXTEND("Extend", listed = false, way = "&Extend to the next curve"),
     FILLET("Fillet"),
     CHAMFER("Chamfer"),
 
@@ -144,7 +153,10 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var taking: Taking by mutableStateOf(Taking.KEPT)
         private set
 
-    /** Whether a line tool taken for one use keeps drawing joined lines until Escape or another tool; the setting's, on at first. */
+    /**
+     * Whether a line or tangent arc tool taken for one use keeps drawing the chain on until Escape or another tool; the
+     * setting's, on at first.
+     */
     var lineRepeats: Boolean by mutableStateOf(true)
 
     /**
@@ -200,6 +212,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** With a tool that places points, where a click would place the next: on a point, held on a curve, or free. */
     var snap: Placed? by mutableStateOf(null)
 
+    /** Where a drag with the Line tool from its chain's end is, on the screen, drawing a tangent arc: null while none is. */
+    var arcing: androidx.compose.ui.geometry.Offset? by mutableStateOf(null)
+
     /** With the trim tool, the piece of the curve under the pointer a click would take. */
     var trimming: TrimPiece? by mutableStateOf(null)
 
@@ -238,15 +253,18 @@ class SketchMode(private val changed: () -> Unit = {}) {
             it.finish()
         }
         patterning = null
+        // A line's chain goes on as a tangent arc from its end, and an arc's as a line, when the other tool is taken.
+        val chained = placed.lastOrNull().takeIf { setOf(tool, next) == CHAINING }
         tool = next
         this.taking = taking
         arming = null
-        placed = emptyList()
+        placed = listOfNotNull(chained)
         chainedFrom = null
         typed = null
         arcRadius = null
         hovered = null
         trimming = null
+        arcing = null
     }
 
     /** The tool's key is still down at the long-press time: the tool stays while it is held, used as often as wanted. */
@@ -261,7 +279,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /** The tool drew a whole curve: a tool taken for one use ends, but for a line that repeats as the setting says. */
     fun drawn() {
-        if (taking == Taking.ONCE && !(tool == SketchTool.LINE && lineRepeats)) use(SketchTool.SELECT)
+        if (taking == Taking.ONCE && !(tool in CHAINING && lineRepeats)) use(SketchTool.SELECT)
     }
 
     /** Waits for what a constraint of [kind] needs, picking with the selection tool; null stops waiting. */
@@ -341,3 +359,6 @@ private fun direction(angle: Double) = Vec2(cos(angle), sin(angle))
 // How finely a circle or an arc is drawn and picked, and how nearly along the plane a view must look to find no point on it.
 private const val STEPS = 72
 private const val GRAZING = 1e-9
+
+// The tools whose chains go on into each other's.
+private val CHAINING = setOf(SketchTool.LINE, SketchTool.TANGENT_ARC)

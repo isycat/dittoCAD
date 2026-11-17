@@ -79,6 +79,46 @@ fun BSplineCurve.splitAt(t: Double): Pair<BSplineCurve, BSplineCurve> {
 }
 
 /**
+ * [this] curve run on to [t]: past its end where [t] is after it, back past its start where it is before, each by its
+ * end span's own polynomial carried on, so the curve is unchanged where it was. The new stretch is that span's piece of
+ * the curve, written as a Bézier from the span's start to [t] by de Casteljau's steps at the share [t] is of the span,
+ * past 1 (The NURBS Book, A5.6), on the weighted points of a rational curve. [t] within it gives the curve itself.
+ */
+fun BSplineCurve.extendedTo(t: Double): BSplineCurve = when {
+    t > to -> runOn(t)
+    t < from -> (from + to).let { about -> reversed(about).runOn(about - t).reversed(about) }
+    else -> this
+}
+
+/** [this] curve run on past its end to [t], after it. */
+private fun BSplineCurve.runOn(t: Double): BSplineCurve {
+    val spanStart = knots.last { it < to }
+    val span = between(spanStart, to)
+    val share = (t - spanStart) / (to - spanStart)
+    val net = span.points.mapIndexed { i, q -> (span.weights?.get(i) ?: 1.0).let { w -> doubleArrayOf(q.x * w, q.y * w, q.z * w, w) } }
+    val levels = generateSequence(net) { level ->
+        level.zipWithNext { a, b -> DoubleArray(WEIGHED) { a[it] + (b[it] - a[it]) * share } }.takeIf { it.isNotEmpty() }
+    }.toList()
+    val tail = levels.map { it.first() }
+    val tailPoints = tail.map { Vec3(it[0] / it[WEIGHT], it[1] / it[WEIGHT], it[2] / it[WEIGHT]) }
+    val tailWeights = tail.map { it[WEIGHT] }
+    if (spanStart <= from) {
+        return BSplineCurve(degree, List(degree + 1) { from } + List(degree + 1) { t }, tailPoints, tailWeights.takeIf { weights != null })
+    }
+    val head = between(from, spanStart)
+    return BSplineCurve(
+        degree,
+        head.knots.dropLast(1) + List(degree + 1) { t },
+        head.points + tailPoints.drop(1),
+        weights?.let { head.weights.orEmpty() + tailWeights.drop(1) },
+    )
+}
+
+/** [this] curve run the other way: a parameter u of it is [about] - u of the curve. */
+private fun BSplineCurve.reversed(about: Double): BSplineCurve =
+    BSplineCurve(degree, knots.reversed().map { about - it }, points.reversed(), weights?.reversed())
+
+/**
  * The arc of the ellipse about [centre] with half axes [x] and [y], from angle [from] to [to] anticlockwise, as a
  * rational quadratic: a piece for each quarter turn or less, its middle control point where the tangents at its ends
  * meet, weighed by the cosine of half its turn (The NURBS Book, A7.1).

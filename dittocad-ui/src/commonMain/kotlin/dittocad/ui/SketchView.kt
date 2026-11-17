@@ -146,6 +146,7 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
             ways.forEach { way -> wayArrow(at, way, screen, palette.free) }
         }
         preview(mode, screen, palette.free)
+        tangentArcPreview(mode, sketch, solved)?.let { polyline(it.mapNotNull(screen), palette.free, STROKE.toPx(), dashed = true) }
         // With the trim tool, the piece a click would take is shown in the error colour, bold.
         mode.trimming?.let { piece -> polyline(trimmedPoints(sketch, solved, piece).mapNotNull(screen), palette.conflict, BOLD.toPx()) }
     }
@@ -166,6 +167,14 @@ private fun freeWays(sketch: SketchDefinition, solved: SolvedSketch, mode: Sketc
         }
     }
     return (pointsOf(mode.hovered) + mode.picked.flatMap(pointsOf)).mapNotNull { id -> motions[id]?.let { id to it } }.toMap()
+}
+
+/** The tangent arc the next click would draw, from where it starts to the pointer; null with any other tool or no start. */
+private fun tangentArcPreview(mode: SketchMode, sketch: SketchDefinition, solved: SolvedSketch): List<Vec2>? {
+    if (mode.tool != SketchTool.TANGENT_ARC && mode.arcing == null) return null
+    val from = mode.placed.lastOrNull() as? Placed.OnPoint ?: return null
+    val start = tangentStart(sketch, solved, from.id) ?: return null
+    return mode.pointer?.let { tangentArcPoints(start, it, CIRCLE_STEPS) }
 }
 
 /** A double-headed arrow through the free point [at] along [way], one of the ways it can go, in [colour]. */
@@ -193,8 +202,9 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
     when (mode.tool) {
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.USE_EDGE,
-        SketchTool.TEXT,
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND, SketchTool.FILLET, SketchTool.CHAMFER,
+        SketchTool.OFFSET, SketchTool.USE_EDGE,
+        SketchTool.TEXT, SketchTool.TANGENT_ARC,
         -> Unit
         SketchTool.LINE -> placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
@@ -626,12 +636,37 @@ class SketchPointer(
             } else {
                 draw { heldAtTypedRadius(it.withArc(before[0], before[1], placed), mode) }
             }
-            SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.TRIM -> reshape(at)
+            SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND -> reshape(at)
             SketchTool.TEXT -> write(placed)
             SketchTool.SLOT -> if (before.size < 2) mode.placed = before + placed else draw { it.withSlot(before[0], before[1], placed.at) }
             SketchTool.CENTRE_RECTANGLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS ->
                 otherWay(before, placed)
+            SketchTool.TANGENT_ARC -> tangentArc(before.firstOrNull(), placed)
         }
+    }
+
+    /**
+     * A click placing [placed] with the tangent arc: the first on the end of a line or an arc, where it starts; the next
+     * where it ends, drawn touching what it starts from, and going on from there as a line does. A click that cannot
+     * says why there.
+     */
+    private fun tangentArc(from: Placed?, placed: Placed) {
+        val sketch = sketch ?: return
+        val solved = solved ?: return
+        val at = lifted(solved.frame, placed.at)
+        val start = startOf(from ?: placed, sketch, solved) ?: return session.refuse(noTangentStart(at)).also { mode.placed = emptyList() }
+        session.view.refused = null
+        if (from == null) {
+            mode.placed = listOf(placed)
+            return
+        }
+        var end: SketchPointId? = null
+        session.editSketch(feature) { drawn ->
+            drawn.withTangentArc(start, placed)?.let { (next, id) -> marked(drawn, next).also { end = id } } ?: drawn
+        }
+        if (end == null) return session.refuse(tangentArcInLine(at))
+        mode.placed = if (placed is Placed.Free) listOfNotNull(end?.let { Placed.OnPoint(it, placed.at) }) else emptyList()
+        mode.drawn()
     }
 
     /** A text written from [placed], picked so the inspector shows it to type what it says (report 509). */
@@ -697,7 +732,7 @@ class SketchPointer(
 
     /**
      * A click at [at] with a tool that reshapes what is drawn: a fillet rounds the corner there where two lines meet, at
-     * a radius that always fits, a dimension to set; a chamfer cuts it off, as far back along each line, a dimension too; a trim takes away the piece of the curve there.
+     * a radius that always fits, a dimension to set; a chamfer cuts it off, as far back along each line, a dimension too; a trim takes away the piece of the curve there; a split parts it there, an extend lengthens it.
      */
     private fun reshape(at: Offset) {
         val solved = solved ?: return
@@ -713,9 +748,31 @@ class SketchPointer(
                 val distance = startingChamfer(solved, it)
                 draw { drawn -> drawn.chamfered(solved, it, distance, startingSize(distance)) ?: drawn }
             }
-        } else {
-            trimAt(at)?.let { piece -> draw { it.trimmed(solved, piece) } }
+        } else if (mode.tool == SketchTool.TRIM) {
+            trimAt(at)?.let { piece -> reshaped { it.trimmed(solved, piece) } }
             mode.trimming = null
+        } else {
+            onPlane(at)?.let { on -> lengthenOrPart(sketch, solved, curveAt(at), on) }
+        }
+    }
+
+    /** A click at [on] with the split or the extend tool, on [curve]: that curve parted there or lengthened; or why not, said there. */
+    private fun lengthenOrPart(sketch: SketchDefinition, solved: SolvedSketch, curve: SketchCurveId?, on: Vec2) {
+        val at = lifted(solved.frame, on)
+        if (mode.tool == SketchTool.SPLIT) {
+            val place = curve?.let { splitPlace(sketch, solved, it, on) } ?: return session.refuse(notSplit(at, curve == null))
+            session.view.refused = null
+            reshaped { it.split(solved, place) }
+        } else {
+            when (val extension = curve?.let { extension(sketch, solved, it, on) }) {
+                null -> session.refuse(noCurveToExtend(at))
+                is Extension.Refused -> session.refuse(notExtended(extension, at))
+                is Extension.To -> {
+                    session.view.refused = null
+                    extendDropped(sketch.heldAgainst(extension))?.let(session.view::announce)
+                    reshaped { it.extended(extension) }
+                }
+            }
         }
     }
 
@@ -814,6 +871,13 @@ class SketchPointer(
         mode.drawn()
     }
 
+    /** [change] made to what is drawn, its pieces construction where the curves they come from are, whatever is drawn now. */
+    private fun reshaped(change: (SketchDefinition) -> SketchDefinition) {
+        session.editSketch(feature, change)
+        mode.placed = emptyList()
+        mode.drawn()
+    }
+
     /** [after], drawn from [before]: while construction drawing is on, the curves drawn are construction curves. */
     private fun marked(before: SketchDefinition, after: SketchDefinition): SketchDefinition {
         if (!mode.construction) return after
@@ -830,11 +894,25 @@ class SketchPointer(
     private fun planeGrab(at: Offset): Boolean {
         val solved = solved ?: return false
         val sketch = sketch ?: return false
-        if (mode.tool != SketchTool.SELECT || mode.arming != null) return false
+        if (mode.arming != null) return false
+        if (mode.tool == SketchTool.LINE) return arcFrom(at, sketch, solved)
+        if (mode.tool != SketchTool.SELECT) return false
         val item = itemAt(at)
         val from = onPlane(at) ?: return false
         mode.dragged = radiusAt(item, from, sketch, solved) ?: pointsAt(item, from, sketch, solved) ?: return false
         session.beginGesture()
+        return true
+    }
+
+    /** Where a tangent arc from [placed] starts: the end of a line or an arc there; null where it is no such end. */
+    private fun startOf(placed: Placed, sketch: SketchDefinition, solved: SolvedSketch): TangentStart? =
+        (placed as? Placed.OnPoint)?.let { tangentStart(sketch, solved, it.id) }
+
+    /** A press at [at] with the Line tool on its chain's end, where a line or an arc ends: a drag from it draws a tangent arc. */
+    private fun arcFrom(at: Offset, sketch: SketchDefinition, solved: SolvedSketch): Boolean {
+        val end = mode.placed.lastOrNull() as? Placed.OnPoint ?: return false
+        if (pointAt(at) != end.id || tangentStart(sketch, solved, end.id) == null) return false
+        mode.arcing = at
         return true
     }
 
@@ -863,6 +941,11 @@ class SketchPointer(
     fun dragTo(at: Offset) = space?.dragTo(at) ?: planeDragTo(at)
 
     private fun planeDragTo(at: Offset) {
+        if (mode.arcing != null) {
+            mode.arcing = at
+            mode.pointer = onPlane(at)
+            return
+        }
         val drag = mode.dragged ?: return
         val pointer = onPlane(at) ?: return
         drag.radius?.let { round ->
@@ -898,6 +981,13 @@ class SketchPointer(
     fun drop() = space?.drop() ?: planeDrop()
 
     private fun planeDrop() {
+        mode.arcing?.let { to ->
+            mode.arcing = null
+            // Let go where it was pressed, it was a click on the chain's end, which ends nothing.
+            val from = mode.placed.lastOrNull()
+            placedAt(to)?.takeIf { from != null && it.at.distanceTo(from.at) > 0.0 }?.let { tangentArc(from, it) }
+            return
+        }
         val drag = mode.dragged ?: return
         mode.dragged = null
         val held = drag.starts.keys.singleOrNull()?.let { point ->

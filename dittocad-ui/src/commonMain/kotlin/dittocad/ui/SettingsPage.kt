@@ -123,33 +123,17 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
     }
     Heading("Code", Modifier.padding(top = 24.dp))
     CodeThemeRow(workspace)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Offer top-level vals as controls", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(
-            checked = workspace.viewing.offerValues,
-            onCheckedChange = { workspace.viewing.offerValues(it, workspace.documents) },
-            modifier = Modifier.testTag(OFFER_VALUES),
-        )
+    SwitchRow("Offer top-level vals as controls", workspace.viewing.offerValues, OFFER_VALUES) {
+        workspace.viewing.offerValues(it, workspace.documents)
     }
     Heading("Modelling", Modifier.padding(top = 24.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("One sweep per separate region", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(
-            checked = workspace.modelling.splitsRegions,
-            onCheckedChange = { workspace.modelling.splitsRegions(it, workspace.documents) },
-            modifier = Modifier.testTag(SPLIT_REGIONS_SWITCH),
-        )
+    SwitchRow("One sweep per separate region", workspace.modelling.splitsRegions, SPLIT_REGIONS_SWITCH) {
+        workspace.modelling.splitsRegions(it, workspace.documents)
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Line tool repeats", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(
-            checked = workspace.modelling.lineRepeats,
-            onCheckedChange = { workspace.modelling.lineRepeats(it, workspace.documents) },
-            modifier = Modifier.testTag(LINE_REPEATS_SWITCH),
-        )
+    SwitchRow("Line tool repeats", workspace.modelling.lineRepeats, LINE_REPEATS_SWITCH) {
+        workspace.modelling.lineRepeats(it, workspace.documents)
     }
-    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Link when snapping", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    SettingRow("Link when snapping") {
         Dropdown(
             SnapLinking.entries.map { DropdownOption(it, it.label) },
             workspace.modelling.linking,
@@ -159,18 +143,12 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
     }
     if (workspace.fileTypes.possible) {
         Heading("Files", Modifier.padding(top = 24.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Offer to open dittoCAD's files on a double click",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
-                checked = workspace.fileTypes.offering,
-                onCheckedChange = workspace.fileTypes::offering,
-                modifier = Modifier.testTag(OFFER_FILE_TYPES_SWITCH),
-            )
-        }
+        SwitchRow(
+            "Offer to open dittoCAD's files on a double click",
+            workspace.fileTypes.offering,
+            OFFER_FILE_TYPES_SWITCH,
+            workspace.fileTypes::offering,
+        )
     }
     workspace.reporting?.let { reporting ->
         Heading("Bug reports", Modifier.padding(top = 24.dp))
@@ -183,30 +161,18 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
     }
     if (workspace.mcp.possible) {
         Heading("MCP", Modifier.padding(top = 24.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(MCP_LABEL, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(
-                checked = workspace.mcp.serving,
-                onCheckedChange = workspace.mcp::serve,
-                modifier = Modifier.testTag(MCP_SWITCH),
-            )
-        }
+        SwitchRow(MCP_LABEL, workspace.mcp.serving, MCP_SWITCH, workspace.mcp::serve)
         Caption(MCP_CAPTION)
         workspace.mcp.address?.let { Caption("Address: $it") }
     }
     Heading("Panels", Modifier.padding(top = 24.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Inspector with nothing selected", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(
-            checked = workspace.panels.inspectorAlways,
-            onCheckedChange = workspace.panels::inspectorAlways,
-            modifier = Modifier.testTag(INSPECTOR_ALWAYS_SWITCH),
-        )
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Panel layout", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") }
-    }
+    SwitchRow(
+        "Inspector with nothing selected",
+        workspace.panels.inspectorAlways,
+        INSPECTOR_ALWAYS_SWITCH,
+        workspace.panels::inspectorAlways,
+    )
+    SettingRow("Panel layout") { OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") } }
 }
 
 @Composable
@@ -321,8 +287,7 @@ private fun CodeThemeRow(workspace: Workspace) {
     var failure by remember { mutableStateOf<String?>(null) }
     // The machine's JetBrains scheme is looked for as the settings open, off the window's thread.
     LaunchedEffect(themes) { themes.look() }
-    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Code theme", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    SettingRow("Code theme") {
         Dropdown(
             themes.choices.map { DropdownOption(it.id, if (it.detail.isEmpty()) it.label else "${it.label} · ${it.detail}") },
             themes.chosen,
@@ -428,8 +393,7 @@ private fun SchemeRow(
     onRemove: () -> Unit,
     onRestore: (RemovedScheme) -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Scheme", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+    SettingRow("Scheme") {
         Dropdown(
             keymap.schemes.map { DropdownOption(it.name, it.name) },
             keymap.scheme.name,
@@ -508,7 +472,7 @@ private fun KeysChip(text: String, muted: Boolean, onClick: () -> Unit) {
         modifier = Modifier.height(CHIP_HEIGHT),
     ) {
         Box(Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-            Text(text, style = MaterialTheme.typography.labelLarge, color = if (muted) colors.outline else colors.onSurface)
+            Text(text, style = MaterialTheme.typography.labelLarge, color = if (muted) colors.onSurfaceVariant else colors.onSurface)
         }
     }
 }

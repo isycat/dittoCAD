@@ -25,6 +25,13 @@ interface Evaluations {
     fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = done(work())
 
     /**
+     * Runs [work] behind everything else, and hands its result to [done] on the UI thread: work nobody asked for and
+     * nobody waits on, as the search for clashes, which may take the kernel minutes. It holds up neither an evaluation
+     * nor what the window asks aside ([runAside]).
+     */
+    fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = runAside(work, done)
+
+    /**
      * Whether [runAside] runs beside the engine, on a thread of its own. Where it does not, it runs on the caller's
      * thread, and work nobody asked for and nobody waits on, as the search for clashes, is not started there: it would
      * hold up whatever started it.

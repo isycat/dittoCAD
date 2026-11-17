@@ -98,6 +98,8 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
  */
 internal class Did {
     var computations = 0
+    var ahead = 0
+    var builtAhead = 0
     var sketchesDrawn = 0
     var resultsChecked = 0
     var ordersWorked = 0

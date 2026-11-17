@@ -70,6 +70,13 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Conventional Commits, imperative, subject under about 60 characters.
 - Files the owner provides (art, sources, documents) are committed exactly as given; clean-ups touch only files you
   wrote, named one by one.
+- Before every push that changes the kernel (`dittocad-kernel`), run the kernel gate and push only on `KERNEL GATE OK`:
+  `tools/kernel-gate.sh <folder of cut files> <door stop STEP file>`. It cuts four public files (key ring, cup, beer
+  bottle, motor encoder) and fails unless every cut is sound, then counts the cells the door stop's move ranges search
+  (Body10 faces 3 and 4) and fails past their ceilings. About three minutes. The files stay out of the repo: the cut
+  files are the cut bench's (CC-BY-3.0), the door stop is the owner's
+  (`/mnt/project-files/magnet-door-unstop-ajarifier.step` in cloud sessions). A ceiling moves only with a measurement
+  that says why.
 - Before every push to `dev`, run `tools/check-submodules.sh`: each submodule commit `dev` points at must be on its
   remote (kool's on its `dittocad` branch), and never behind what `origin/dev` points at. After a rebase, run
   `git submodule update` before `git add -A`, or the old pointer is staged back.

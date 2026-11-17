@@ -5,11 +5,13 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.curvatureBound
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -26,6 +28,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -125,6 +128,53 @@ class ClosedPatchTest {
     }
 
     /**
+     * A ray at the point the patch closes to, or just beside it, is answered: the patches about the point never grow
+     * flat, and halving them went on until their size was nothing, 57,730 evaluations here and past the stack's depth on
+     * a file's corner, which stopped every cut of that file. Halving ends well under the tolerance.
+     */
+    @Test
+    fun aRayAtThePointThePatchClosesToIsAnswered() {
+        val way = Vec3(0.2, 0.1, -1.0).normalized()
+        val inward = Vec3(cos(turn / 2), sin(turn / 2), 0.0)
+        listOf(foot, foot + inward * 1e-7, foot + inward * 1e-3).forEach { aim ->
+            val before = patch.evaluations
+            val met = curveSurfaceContact(Line(aim - way * RAY, way), 0.0, 2 * RAY, patch, Tolerance.DEFAULT).parameters
+            assertTrue(patch.evaluations - before <= RAY_AT_POINT, "the ray at $aim took ${patch.evaluations - before} evaluations")
+            assertTrue(met.size <= 1 && met.all { abs(it - RAY) <= 1e-2 }, "the ray at $aim meets the patch at $met")
+        }
+        val clear = foot + inward * 1.0
+        val on = patch.point(patch.parameters(clear + Vec3.Z * 0.1))
+        val met = curveSurfaceContact(Line(on - way * RAY, way), 0.0, 2 * RAY, patch, Tolerance.DEFAULT).parameters
+        assertEquals(1, met.size, "the ray at $on, clear of the point: $met")
+        assertNear(RAY, met.single(), 1e-6, "where it meets the patch")
+    }
+
+    /**
+     * A cut beside the point is found, in a few hundred cells. The patch's side borders end at the point, and the slope
+     * leading off them there is nothing but rounding: the surface carried on past them lay any way at all, a millimetre
+     * apart between neighbouring parameters, and the search halved it to its limit of cells or the stack's depth, which
+     * refused moves of the faces beside such a corner on the owner's door stop.
+     */
+    @Test
+    fun aCutBesideThePointIsFoundInAFewCells() {
+        val region = Aabb(foot - Vec3(8.0, 8.0, 8.0), foot + Vec3(8.0, 8.0, 8.0))
+        val tilted = Vec3(0.3, 0.2, 1.0).normalized()
+        val cuts = listOf(
+            Frame.fromZ(foot + Vec3.Z * 0.2, Vec3.Z),
+            Frame.fromZ(foot - Vec3.Y * 0.2, Vec3.Y),
+            Frame.fromZ(foot + Vec3(0.0, -0.5, 0.3), tilted),
+        )
+        cuts.forEach { frame ->
+            val plane = Plane(frame)
+            val before = TracingWork.cells
+            val found = intersect(plane, patch, Tolerance.DEFAULT, region)
+            val cut = assertIs<SurfaceIntersection.Curves>(found, "the cut through ${frame.origin}")
+            assertTrue(TracingWork.cells - before <= CELLS_BESIDE, "${TracingWork.cells - before} cells looked at")
+            assertTrue(cut.curves.isNotEmpty(), "the cut through ${frame.origin} has a curve")
+        }
+    }
+
+    /**
      * Its area is the torus's own: the tube's radius times the distance from the axis, over a quarter of the tube and
      * the turn. The mesh keeps within its tolerance of the surface all the way to the point; its triangles beside the
      * point, where the surface turns round the axis without bound, lean, so its area is the surface's and a little more.
@@ -156,6 +206,13 @@ class ClosedPatchTest {
 
     private companion object {
         const val CORNERS = 3
+        const val RAY = 3.0
+
+        /** The most cells a cut beside the point looks at; the most measured is 274. */
+        const val CELLS_BESIDE = 1000L
+
+        /** The most evaluations a ray at the point takes; the most measured is 14,436. */
+        const val RAY_AT_POINT = 20_000L
 
         /** The most cells a cut through the point looks at before it is refused; the most measured is 3994. */
         const val CELLS_TO_REFUSE = 8000L

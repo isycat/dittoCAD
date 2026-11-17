@@ -13,7 +13,6 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
-import dittocad.kernel.topology.locate
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -140,7 +139,7 @@ private fun placeScore(size: Annotation, over: (Vec3) -> Over, up: Vec3): Double
 private fun outward(face: Face, plane: Plane, edge: Edge): Vec3 {
     val across = ((edge.endVertex.position - edge.startVertex.position) cross plane.frame.z).normalized()
     val probe = edge.midpoint + across * (chordOf(edge) * PROBE)
-    return if (face.locate(probe, Tolerance.DEFAULT) == Containment.OUTSIDE) across else -across
+    return if (Located.on(face, probe) == Containment.OUTSIDE) across else -across
 }
 
 /** [circle]'s axis as a key: its direction, the same either way along it, and where it passes the plane square to it through the origin. */
@@ -175,7 +174,7 @@ private const val KEY = 1e-6
 
 /** Whether [point] is on [face]: on its surface, and within its bounds. */
 internal fun onFaceOf(face: FaceKey): (Vec3) -> Boolean = { point ->
-    abs(face.face.surface.signedDistance(point)) <= ON_FACE && face.face.locate(point, Tolerance.DEFAULT) != Containment.OUTSIDE
+    abs(face.face.surface.signedDistance(point)) <= ON_FACE && Located.on(face.face, point) != Containment.OUTSIDE
 }
 
 /** Whether size [a] measures what span [b] does: as long, the same way. */

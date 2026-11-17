@@ -1,0 +1,138 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+
+/**
+ * Where [line] crosses a B-spline [surface] between [start] and [end], found over the surface's own parameters: of the
+ * pieces the line comes near, a patch is halved until it is nearly flat and the line passes well across it, and the one
+ * crossing it may hold is stepped to over its parameters, each step an evaluation of the surface. A ray cast through a
+ * thread's flank asked its distance from the flank every eighth of a millimetre along, each a search for the nearest
+ * point. Null where the line runs along a patch too nearly to tell a crossing from a touch, or a step does not settle:
+ * there the distance along the line is searched as along any curve.
+ */
+internal fun lineSplineRoots(line: Line, start: Double, end: Double, surface: BSplineSurface, tolerance: Tolerance): List<Double>? {
+    val speed = line.direction.length
+    val search = LineOnSpline(line.point(start), line.direction / speed, (end - start) * speed, surface, tolerance.linear * FINE)
+    val pieces = surface.piecesMet(search.origin, search.along, search.length, tolerance.linear)
+    val found = pieces.flatMap { (low, high) -> search.piece(low, high) ?: return null }.sorted()
+    val apart = found.filterIndexed { index, at -> index == 0 || at - found[index - 1] > tolerance.linear }
+    return apart.map { start + it / speed }
+}
+
+/** The share of the tolerance a patch is halved down to: one still not flat there lies about a point the surface closes to. */
+private const val FINE = 1e-3
+
+/**
+ * The search of one segment, from [origin] [along] a unit way for [length], against [surface], in patches no smaller
+ * than [least]: crossings are distances along it.
+ */
+private class LineOnSpline(
+    val origin: Vec3,
+    val along: Vec3,
+    val length: Double,
+    private val surface: BSplineSurface,
+    private val least: Double,
+) {
+    private val across = along.anyPerpendicular().normalized()
+    private val aside = along cross across
+    private var asked = 0
+
+    /** A patch of parameters from [low] to [high], with the surface's points at its corners: at both least, most u, most v, both most. */
+    private class Patch(val low: Vec2, val high: Vec2, val corners: List<Vec3>)
+
+    /** The crossings in the piece of parameters from [low] to [high]; null where they cannot be told. */
+    fun piece(low: Vec2, high: Vec2): List<Double>? =
+        patch(Patch(low, high, listOf(low, Vec2(high.x, low.y), Vec2(low.x, high.y), high).map(surface::point)))
+
+    private fun patch(patch: Patch): List<Double>? {
+        val middle = (patch.low + patch.high) * HALF
+        val centre = surface.point(middle)
+        val reach = patch.corners.maxOf { it.distanceTo(centre) }
+        val clear = centre.distanceTo(origin + along * ((centre - origin) dot along).coerceIn(0.0, length))
+        val bend = if (clear > reach * FAR) Double.POSITIVE_INFINITY else surface.curvatureBound(centre, reach)
+        val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
+        asked += 1
+        return when {
+            clear > radius -> emptyList()
+            bend * radius <= FLAT && abs(surface.normal(middle) dot along) > PI * bend * radius + ACROSS ->
+                crossing(middle, patch.low, patch.high)
+            asked > MOST || reach <= least -> null
+            else -> halves(patch).takeIf { parted -> parted.none { it.low == patch.low && it.high == patch.high } }
+                ?.flatMap { patch(it) ?: return null }
+        }
+    }
+
+    /** The patch in two, across the way it is longer: itself where its parameters that way are too near to part. */
+    private fun halves(patch: Patch): List<Patch> {
+        val (low, high) = patch.low to patch.high
+        val middle = (low + high) * HALF
+        val (c00, c10, c01, c11) = patch.corners
+        return if (maxOf(c00.distanceTo(c10), c01.distanceTo(c11)) >= maxOf(c00.distanceTo(c01), c10.distanceTo(c11))) {
+            val (under, over) = surface.point(Vec2(middle.x, low.y)) to surface.point(Vec2(middle.x, high.y))
+            listOf(
+                Patch(low, Vec2(middle.x, high.y), listOf(c00, under, c01, over)),
+                Patch(Vec2(middle.x, low.y), high, listOf(under, c10, over, c11)),
+            )
+        } else {
+            val (before, after) = surface.point(Vec2(low.x, middle.y)) to surface.point(Vec2(high.x, middle.y))
+            listOf(
+                Patch(low, Vec2(high.x, middle.y), listOf(c00, c10, before, after)),
+                Patch(Vec2(low.x, middle.y), high, listOf(before, after, c01, c11)),
+            )
+        }
+    }
+
+    /**
+     * The line's crossing of the patch from [low] to [high], stepped to from [from] by Newton's method over the
+     * parameters: none where it settles outside the patch, a neighbour's to find; null where it does not settle.
+     */
+    private fun crossing(from: Vec2, low: Vec2, high: Vec2): List<Double>? {
+        val slack = (high - low) * EDGE
+        val steps = generateSequence(from to Double.MAX_VALUE) { (uv, _) ->
+            val off = surface.point(uv) - origin
+            val (du, dv) = surface.derivatives(uv)
+            val (a, b) = (across dot du) to (across dot dv)
+            val (c, d) = (aside dot du) to (aside dot dv)
+            val (f, g) = (across dot off) to (aside dot off)
+            val determinant = a * d - b * c
+            val step = Vec2((d * f - b * g) / determinant, (a * g - c * f) / determinant)
+            val next = (uv - step).takeIf { it.isFinite }?.let { held(it, low - slack * WANDER, high + slack * WANDER) }
+            next?.let { it to (du * step.x + dv * step.y).length }
+        }
+        val settled = steps.drop(1).take(STEPS).firstOrNull { (uv, moved) -> moved <= SETTLED * (1.0 + surface.point(uv).largestComponent) }
+        return settled?.let { (uv, _) ->
+            val inside = uv.x >= low.x - slack.x && uv.x <= high.x + slack.x && uv.y >= low.y - slack.y && uv.y <= high.y + slack.y
+            listOfNotNull(((surface.point(uv) - origin) dot along).takeIf { inside })
+        }
+    }
+
+    /** [uv] kept within the surface's parameters and between [low] and [high]. */
+    private fun held(uv: Vec2, low: Vec2, high: Vec2): Vec2 = Vec2(
+        uv.x.coerceIn(maxOf(low.x, surface.spanU.start), minOf(high.x, surface.spanU.endInclusive)),
+        uv.y.coerceIn(maxOf(low.y, surface.spanV.start), minOf(high.y, surface.spanV.endInclusive)),
+    )
+
+    private companion object {
+        const val HALF = 0.5
+        const val TRUSTED = 0.5
+        const val FAR = 2.0
+        const val FLAT = 0.05
+
+        /** The least sine of the angle at which a line crosses a patch that its crossing is stepped to in. */
+        const val ACROSS = 0.05
+
+        /** The most patches one line is asked of before its distance is searched instead. */
+        const val MOST = 4_000
+
+        /** The share of a patch's width past its border a crossing still counts as its own: two neighbours' are one. */
+        const val EDGE = 1e-9
+
+        /** How many times that share a step may wander past the border on its way. */
+        const val WANDER = 1e9
+        const val STEPS = 20
+        const val SETTLED = 1e-12
+    }
+}

@@ -13,7 +13,7 @@ import kotlinx.coroutines.delay
  */
 internal fun Session.drive(index: Int, written: String?) {
     val joints = document.joints
-    val joint = joints.getOrNull(index)?.takeIf { it.holds.stops } ?: return
+    val joint = joints.getOrNull(index)?.takeIf { it.holds.stops || it.holds.limits } ?: return
     setJoints(joints.toMutableList().also { it[index] = joint.copy(at = written) }, index)?.let(::refuse)
 }
 
@@ -22,7 +22,7 @@ internal fun Session.drive(index: Int, written: String?) {
  * view redraws; afterwards it is as it was, held or free, and the sweep is no edit to undo.
  */
 internal suspend fun Session.sweep(index: Int) {
-    val joint = document.joints.getOrNull(index)?.takeIf { it.holds.stops } ?: return
+    val joint = document.joints.getOrNull(index)?.takeIf { it.holds.stops || it.holds.limits } ?: return
     val parameters = evaluation.parameters.ofDocument
     val (from, to) = listOf(joint.value, joint.upTo).map {
         (evaluateExpression(it, parameters) as? Checked.Accepted)?.value?.value ?: return

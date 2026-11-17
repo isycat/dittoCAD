@@ -31,7 +31,7 @@ class BSplineClearTest {
     )
 
     /** A ray along y from [x] and [z], through the ramp's box from side to side. */
-    private fun mayMeet(x: Double, z: Double) = ramp.mayMeet(Vec3(x, -2.0, z), Vec3.Y, LENGTH, Tolerance.DEFAULT.linear)
+    private fun mayMeet(x: Double, z: Double) = ramp.piecesMet(Vec3(x, -2.0, z), Vec3.Y, LENGTH, Tolerance.DEFAULT.linear).isNotEmpty()
 
     @Test
     fun aRayThroughTheSurfacesBoxButOffItsPiecesIsClear() {
@@ -52,7 +52,7 @@ class BSplineClearTest {
         assertTrue(meeting.size > STEPS, "rays meet the ramp: ${meeting.size}")
         assertTrue(meeting.size < rays.size, "rays pass beyond the ramp's ends")
         meeting.forEach { from ->
-            assertTrue(ramp.mayMeet(from, down, LENGTH, Tolerance.DEFAULT.linear), "the ray from $from meets the ramp")
+            assertTrue(ramp.piecesMet(from, down, LENGTH, Tolerance.DEFAULT.linear).isNotEmpty(), "the ray from $from meets the ramp")
         }
     }
 }

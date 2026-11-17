@@ -79,6 +79,10 @@ internal fun platesTimings(): List<Timing> {
         evaluator.evaluate(part)
         evaluator.computations - before
     }
+    val inOrder = Evaluator(tasks = SideBySide).let { evaluator ->
+        evaluator.evaluate(part)
+        evaluator.computations - evaluator.computedAhead
+    }
     val meshed = opened.bodies.values.sumOf { body -> Tessellator(CHORD).mesh(body).orThrow().faces.sumOf { it.triangles.size / CORNERS } }
     val computed = { count: Int, most: Long -> Counted("features computed", count.toLong(), most) }
     val opening = "open the $PLATES-plate, ${PLATES * HOLES}-hole part: evaluate its $features features, cold"
@@ -86,6 +90,14 @@ internal fun platesTimings(): List<Timing> {
     return listOf(
         time(opening, warmups = 1, runs = 3, work = computed(recomputed(Evaluator(), Part(), part), OPEN_MOST)) {
             Evaluator().evaluate(part)
+        },
+        time(
+            "open it, each plate's features made side by side on every processor",
+            1,
+            3,
+            Counted("features computed in order", inOrder.toLong(), 0L),
+        ) {
+            Evaluator(tasks = SideBySide).evaluate(part)
         },
         time("open it: mesh its ${opened.bodies.size} volumes, 0.02 mm chord", 1, 3, Counted("triangles", meshed.toLong(), MESH_MOST)) {
             opened.bodies.values.forEach { Tessellator(CHORD).mesh(it).orThrow() }

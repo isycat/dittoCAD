@@ -205,12 +205,9 @@ internal fun stepReportFor(args: Array<String>): String? = when (args.getOrNull(
         args[3].toLong(),
         args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
     )
+    "stepRangeGate" -> stepRangeGateReport(args[2], args[3], args.drop(CUT_ONLY))
     "stepDrag" -> stepDragReport(args[2], args[3].toLong(), solidsNamed(args[CUT_ONLY]), args[CUT_ONLY + 1].toDouble())
-    "stepMeet" -> stepMeetReport(
-        args[2],
-        args[3].toLong(),
-        args.getOrNull(CUT_ONLY).orEmpty().split(',').mapNotNull(String::toIntOrNull).toSet(),
-    )
+    "stepMeet" -> stepMeetReport(args[2], args[3].toLong(), solidsNamed(args.getOrNull(CUT_ONLY).orEmpty()))
     "stepFace" -> stepFaceReport(
         args[2],
         args[3].toLong(),

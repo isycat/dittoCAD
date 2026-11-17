@@ -28,6 +28,10 @@ private const val ROUND = 0.5
 private const val HOLE = 4.0
 private const val HOLE_AT = 17.0
 
+// Where a hole stands that only nicks the round: it crosses the line the round touches the wall along twice, 0.65 mm apart.
+private const val NICK_AT = 23.3
+private const val NICK_MOVE = 0.5
+
 // The Wabeco plate's draft, one degree, as the slope of its cones.
 private const val DRAFT = 0.017455064928217624
 
@@ -44,7 +48,7 @@ private const val FILE_RESOLUTION = 0.0015411169065072672
  */
 class SlottedPlatePullTest {
     /** A disc [HIGH] tall whose wall leans in by [DRAFT], its top rim rounded [ROUND], two holes narrowing upwards through that round. */
-    private fun plate(): Body {
+    private fun plate(holeAt: Double = HOLE_AT): Body {
         val outline = ProfileLoop.Path(
             Vec2(0.0, 0.0),
             listOf(Segment.LineTo(Vec2(RADIUS + HIGH * DRAFT, 0.0)), Segment.LineTo(Vec2(RADIUS, HIGH)), Segment.LineTo(Vec2(0.0, HIGH))),
@@ -58,7 +62,7 @@ class SlottedPlatePullTest {
             Vec2(0.0, 0.0),
             listOf(Segment.LineTo(Vec2(HOLE, 0.0)), Segment.LineTo(Vec2(HOLE - rise * DRAFT, rise)), Segment.LineTo(Vec2(0.0, rise))),
         )
-        return listOf(Vec2(HOLE_AT, 0.0), Vec2(-HOLE_AT, 0.0)).foldIndexed(rounded) { i, body, at ->
+        return listOf(Vec2(holeAt, 0.0), Vec2(-holeAt, 0.0)).foldIndexed(rounded) { i, body, at ->
             val frame = Frame(Vec3(at.x, at.y, -1.0), Vec3.X, Vec3.Z)
             val hole = Solids.revolve(Profile(bore), frame, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), 2 * PI, "hole$i")
             Booleans.subtract(body, hole.orThrow()).orThrow()
@@ -79,6 +83,25 @@ class SlottedPlatePullTest {
                 val nearest = back.vertices.minOf { it.position.distanceTo(vertex.position) }
                 assertTrue(nearest <= FILE_RESOLUTION, "the top moved $by and back: a corner at ${vertex.position} is $nearest off")
             }
+        }
+    }
+
+    /**
+     * A hole that only nicks the round crosses the line the round touches the wall along twice, close together. Each
+     * corner is the crossing its own side of the hole: sought as any crossing from the round's foot, one was put where
+     * its neighbour belongs, and the top moved half a millimetre and back left a corner 0.011 mm off with no finding.
+     */
+    @Test
+    fun aHoleThatNicksTheRoundKeepsEachCornerOnItsOwnSide() {
+        val body = plate(NICK_AT)
+        val top = body.faces.single { face -> face.surface is Plane && face.edges.all { abs(it.midpoint.z - HIGH) < 1e-9 } }.name
+        val resolution = Tolerance(linear = FILE_RESOLUTION)
+        val moved = Shells.moveFace(body, top, NICK_MOVE, resolution).orThrow()
+        assertEquals(emptyList(), BodyCheck.findings(moved, resolution).map { it.message }, "the top moved: the check")
+        val back = Shells.moveFace(moved, top, -NICK_MOVE, resolution).orThrow()
+        body.vertices.forEach { vertex ->
+            val nearest = back.vertices.minOf { it.position.distanceTo(vertex.position) }
+            assertTrue(nearest <= FILE_RESOLUTION, "the top moved and back: a corner at ${vertex.position} is $nearest off")
         }
     }
 }

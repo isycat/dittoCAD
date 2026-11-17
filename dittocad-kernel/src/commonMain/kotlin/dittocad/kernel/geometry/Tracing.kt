@@ -226,15 +226,17 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     /**
      * The surface past the border whose parameters are [at]: each point of the border carried straight on across it,
      * within the surface's slope there, by the sheet's second parameter. [slopes] gives the slope leading off the
-     * surface and the border's own. A border drawn into one point carries nothing on.
+     * surface and the border's own. A border drawn into one point carries nothing on, nor does one where
+     * the slope leading off it is no more than its point's rounding, as beside a point the surface closes to.
      */
     private fun past(surface: Surface, at: (Double) -> Vec2, slopes: (Pair<Vec3, Vec3>) -> Pair<Vec3, Vec3>): Sheet = Sheet(
         point = { st ->
             val (off, along) = slopes(surface.derivatives(at(st.x)))
+            val from = surface.point(at(st.x))
             (along dot along).takeIf { it > 0.0 }
                 ?.let { off - along * ((off dot along) / it) }
-                ?.takeIf { it.length > 0.0 }
-                ?.let { surface.point(at(st.x)) + it.normalized() * st.y }
+                ?.takeIf { it.length > from.largestComponent * LEADING_OFF }
+                ?.let { from + it.normalized() * st.y }
         },
         normal = { st -> surface.normal(at(st.x)) },
         bend = bendFrom(surface) { st -> at(st.x) },
@@ -276,10 +278,14 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
             radius * turn <= FLAT && angle > spread && angle < PI - spread ->
                 listOf(Found.Crossing(cube(centre, radius), sheet.seed?.let { seed -> { seed(middle, radius) } }))
             sheet.seed != null && reach <= closing && surface.closesWithin(centre, closing) -> throughClosing(centre)
-            reach <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { sheet.seed != null })
-            else -> halved(sheet, low, high).flatMap { patch(formed, surface, sheet, it) }
+            reach <= smallest -> unresolved(sheet, centre)
+            else -> halved(sheet, low, high).takeIf { corners !in it }?.flatMap { patch(formed, surface, sheet, it) }
+                ?: unresolved(sheet, centre)
         }
     }
+
+    /** A patch about [centre] too small to halve and still not told: nothing where it lies past a border, where nothing touches. */
+    private fun unresolved(sheet: Sheet, centre: Vec3): List<Found> = listOfNotNull(Found.Unresolved(centre).takeIf { sheet.seed != null })
 
     /** The middle of the patch between [low] and [high] and how far off it its corners lie; null where it has no points. */
     private fun spanned(sheet: Sheet, low: Vec2, high: Vec2): Pair<Vec3, Double>? = sheet.point((low + high) * HALF)?.let { centre ->
@@ -444,6 +450,9 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
          * more; two million, the limit before, were most of a minute of a delete on a file's solid before it was refused.
          */
         const val MAX_CELLS = 200_000
+
+        /** The least slope leading off a border, as a share of its point's size, that says which way that is. */
+        const val LEADING_OFF = 1e-9
         const val CORNERS = 8
         const val SEED_CLEAR = 4
         const val HALF = 0.5

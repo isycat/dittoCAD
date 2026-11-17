@@ -13,6 +13,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -950,28 +951,14 @@ internal class Resurfacing(
     private fun respanned(edge: Edge, between: Pair<Face, Face>, ends: Pair<Vec3, Vec3>, stays: Boolean): Triple<Curve, Double, Double> {
         val (a, b) = between
         val (start, end) = ends
-        return (if (stays) kept(edge, start, end) ?: parting(edge, a, b, start, end) else null) ?: spanned(edge, a, b, start, end)
-    }
-
-    /**
-     * A straight [edge] that parts two pieces of one surface, [a] and [b], as a file parts a flat face where the
-     * sweep that made it turns from a straight to an arc: a line from its moved corner [start] to [end], where it still
-     * lies on the surface. The two pieces do not meet along any one line; where the corners go, the line goes, as far
-     * along the wall beside it as the round end slides (a slot's tapered wall moved slides its end many times as far).
-     */
-    private fun parting(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? {
-        val surface = a.surface.takeIf { edge.curve is Line && it.coincidesWith(b.surface, tolerance, edge.midpoint) } ?: return null
-        val length = start.distanceTo(end)
-        if (length <= tolerance.linear) return null
-        val line = Line(start, (end - start) * (1.0 / length))
-        return Triple<Curve, Double, Double>(line, 0.0, length).takeIf {
-            abs(surface.signedDistance(line.point(length / 2))) <=
-                tolerance.linear
-        }
+        return (if (stays) kept(edge, start, end) ?: parting(edge, a, b, ends, tolerance) else null) ?: spanned(edge, a, b, start, end)
     }
 
     /** Where faces [a] and [b]'s offsets meet near [edge], from [start] to [end], running the way [edge] ran. */
-    private fun met(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> {
+    private fun met(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> =
+        kept(edge, start, end)?.takeIf { fittedStill(a, b, surfaces) } ?: searched(edge, a, b, start, end)
+
+    private fun searched(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> {
         val (first, second) = surfaces.getValue(a) to surfaces.getValue(b)
         val middle = (0 until MEETING_STEPS).fold(edge.midpoint) { q, _ ->
             q - leastSquares(listOf(first.gradient(q), second.gradient(q)), listOf(first.signedDistance(q), second.signedDistance(q)))
@@ -1150,6 +1137,32 @@ internal class Began(whole: Body) {
         const val OTHER_WAYS = 2
     }
 }
+
+/**
+ * A straight [edge] that parts two pieces of one surface, [a] and [b], as a file parts a flat face where the
+ * sweep that made it turns from a straight to an arc: a line between its moved corners, [ends], where it still
+ * lies on the surface. The two pieces do not meet along any one line; where the corners go, the line goes, as far
+ * along the wall beside it as the round end slides (a slot's tapered wall moved slides its end many times as far).
+ */
+private fun parting(edge: Edge, a: Face, b: Face, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Triple<Curve, Double, Double>? {
+    val (start, end) = ends
+    val surface = a.surface.takeIf { edge.curve is Line && it.coincidesWith(b.surface, tolerance, edge.midpoint) } ?: return null
+    val length = start.distanceTo(end)
+    if (length <= tolerance.linear) return null
+    val line = Line(start, (end - start) * (1.0 / length))
+    return Triple<Curve, Double, Double>(line, 0.0, length).takeIf {
+        abs(surface.signedDistance(line.point(length / 2))) <=
+            tolerance.linear
+    }
+}
+
+/**
+ * Whether [a] and [b] both lie on the surfaces they had, by [surfaces], one of them a file's B-spline: they meet where
+ * they met, and an edge between them that its own line still spans is not searched for again. Two of a file's fillets
+ * end to end all but touch along their seam, and a search for where they cross there is long and finds nothing.
+ */
+private fun fittedStill(a: Face, b: Face, surfaces: Map<Face, Surface>): Boolean =
+    surfaces[a] === a.surface && surfaces[b] === b.surface && (a.surface is BSplineSurface || b.surface is BSplineSurface)
 
 /**
  * Whether [a] and [b] meet smoothly along [edge]: at its middle their normals are one, or lie so near that either

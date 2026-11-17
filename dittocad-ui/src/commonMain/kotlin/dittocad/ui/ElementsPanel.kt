@@ -287,9 +287,9 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                         is ListRow.OfAssembly -> AssemblyRow(session, row) { folded[row.fold] = row.open }
                         is ListRow.OfDrawing -> DrawingRow(row.drawing) { openDrawing(row.drawing.id) }
                         is ListRow.OfElement ->
-                            ElementRow(session, row.element, row.depth, row.open, row.relation) { opened[row.element.id] = !row.open }
+                            ElementRow(session, row.element, row.depth, row.open) { opened[row.element.id] = !row.open }
                         is ListRow.OfVolume -> {
-                            VolumeRowOf(session, row.id, row.depth, row.relation)
+                            VolumeRowOf(session, row.id, row.depth)
                             // The sketch open lists what it is composed of under its own row.
                             SketchElementRows(session, row.id, STEP * row.depth)
                         }
@@ -475,13 +475,13 @@ private sealed interface ListRow {
         val shown: ListRow get() = generateSequence(row) { (it as? Proxied)?.row }.last()
     }
 
-    data class OfElement(val element: Element, val depth: Int, val open: Boolean, val relation: RowRelation?) : ListRow {
+    data class OfElement(val element: Element, val depth: Int, val open: Boolean) : ListRow {
         override val key get() = "element:${element.id.value}"
         override val stands get() = Selection.Element(element.id)
     }
 
     /** A volume's row, a sketch's among them, [depth] steps in. */
-    data class OfVolume(val id: FeatureId, val depth: Int, val relation: RowRelation?) : ListRow {
+    data class OfVolume(val id: FeatureId, val depth: Int) : ListRow {
         override val key get() = "volume:${id.value}"
         override val stands get() = Selection.Feature(id)
     }
@@ -504,6 +504,7 @@ private sealed interface ListRow {
  * element [opened] in it, a cutting plane's pieces after it, those of a side [folded] left out, then the drawings.
  */
 private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String, Boolean>): List<ListRow> {
+    PanelWork.seen(LISTED)
     val listing = listing()
     val pieces = evaluation.derived.entries.groupBy { it.value.by }
 
@@ -511,7 +512,7 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
     // in a row of its own, folded open; the features that act on one piece alone stand under it.
     fun pieceRows(piece: BodyId, depth: Int, edits: List<Feature>): List<ListRow> =
         listOf(ListRow.OfPiece(piece, bodyName(this, piece.value), depth)) +
-            edits.filter { pieceOf(it) == piece }.map { ListRow.OfVolume(it.id, depth + 1, null) }
+            edits.filter { pieceOf(it) == piece }.map { ListRow.OfVolume(it.id, depth + 1) }
     fun piecesOf(plane: FeatureId, depth: Int, edits: List<Feature>): List<ListRow> = pieces[plane].orEmpty()
         .groupBy { (id, derivation) -> derivation.side?.let { derivation.from to it } ?: id }
         .flatMap { (side, members) ->
@@ -531,7 +532,7 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
             is ScopeRow.Element -> (opened[row.element.id] == true).let { open ->
                 // An instance lists all its source holds, however deep, as the source does.
                 val source = row.element.link?.source?.takeIf { it in part.elementsById && row.element.id !in part.within(it) }
-                listOf(ListRow.OfElement(row.element, depth, open, row.relation)) + when {
+                listOf(ListRow.OfElement(row.element, depth, open)) + when {
                     !open -> emptyList()
                     source != null -> level(source, depth + 1).map { ListRow.Proxied(it, row.element.id) }
                     else -> level(row.element.id, depth + 1)
@@ -539,7 +540,7 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
             }
             // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
             is ScopeRow.Volume ->
-                listOf(ListRow.OfVolume(row.id, depth + row.inset, row.relation)) + piecesOf(row.id, depth + row.inset + 1, row.pieceEdits)
+                listOf(ListRow.OfVolume(row.id, depth + row.inset)) + piecesOf(row.id, depth + row.inset + 1, row.pieceEdits)
         }
     }
 
@@ -604,13 +605,13 @@ private fun Session.listing(): Listing {
 
 /** A row a level of the elements panel lists, compared by value. */
 private sealed interface ScopeRow {
-    data class Element(val element: dittocad.model.document.Element, val relation: RowRelation?) : ScopeRow
+    data class Element(val element: dittocad.model.document.Element) : ScopeRow
 
     /**
      * A row of a feature, with the edits of single pieces its pieces carry under them, [inset] steps further in than the
      * level for each row it lies inside, as a sketch in a sketch.
      */
-    data class Volume(val id: FeatureId, val relation: RowRelation?, val pieceEdits: List<Feature>, val inset: Int = 0) : ScopeRow
+    data class Volume(val id: FeatureId, val pieceEdits: List<Feature>, val inset: Int = 0) : ScopeRow
 }
 
 /** The rows the level of [scope] lists, in order. */
@@ -618,8 +619,6 @@ private fun Session.scopeRows(scope: ElementId?): List<ScopeRow> {
     val part = part
     // In the order the list shows them, a row lying inside another, as a sketch in a sketch, right after it a step further in.
     val listed = listed(scope)
-    // What the row selected at this level builds on, and what builds on it, marked on their rows.
-    val relations = relations(scope)
     val listedIds = listed.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
     // Looked up by id, never by scanning: a part of thousands of volumes lists them on every edit, as each frame of a drag.
     val parentOf = { id: FeatureId -> (part.featureOrNull(id)?.definition as? SketchFeature)?.sketch?.parent?.takeIf(listedIds::contains) }
@@ -633,9 +632,9 @@ private fun Session.scopeRows(scope: ElementId?): List<ScopeRow> {
         item is Selection.Feature && (item.id in pieceEditIds || item.id in faceEditIds)
     }.mapNotNull { item ->
         when (item) {
-            is Selection.Element -> part.elementsById[item.id]?.let { ScopeRow.Element(it, relations[item]) }
+            is Selection.Element -> part.elementsById[item.id]?.let(ScopeRow::Element)
             is Selection.Feature -> part.featureOrNull(item.id)?.let { feature ->
-                ScopeRow.Volume(feature.id, relations[item], pieceEdits, levelOf(feature.id))
+                ScopeRow.Volume(feature.id, pieceEdits, levelOf(feature.id))
             }
             else -> null
         }
@@ -643,8 +642,9 @@ private fun Session.scopeRows(scope: ElementId?): List<ScopeRow> {
 }
 
 @Composable
-private fun ElementRow(session: Session, element: Element, depth: Int, open: Boolean, relation: RowRelation?, toggle: () -> Unit) {
+private fun ElementRow(session: Session, element: Element, depth: Int, open: Boolean, toggle: () -> Unit) {
     SideEffect { PanelWork.seen("ElementRow") }
+    val relation = relationOf(session, Selection.Element(element.id)).value
     // All the row says of the element, read by value: a part made anew, as each step of a drag, composes the row again
     // only where what it says changed.
     val state = remember(session, element.id) { derivedStateOf(structuralEqualityPolicy()) { session.elementRowState(element.id) } }.value
@@ -718,17 +718,35 @@ private fun Session.elementRowState(id: ElementId): ElementRowState {
  * they were.
  */
 @Composable
-private fun VolumeRowOf(session: Session, id: FeatureId, depth: Int, relation: RowRelation?) {
+private fun VolumeRowOf(session: Session, id: FeatureId, depth: Int) {
     val said = remember(session, id) {
         derivedStateOf(structuralEqualityPolicy()) { session.part.featureOrNull(id)?.let { it to session.rowState(it) } }
     }
-    VolumeRow(session, said, depth, relation)
+    VolumeRow(session, said, depth, relationOf(session, Selection.Feature(id)))
+}
+
+/**
+ * How [row] stands to the row selected at its level, read by the row itself: picking a row changes what a few rows say,
+ * never which rows are listed, so the list is not made again for it, and only the rows whose mark changes compose.
+ */
+@Composable
+private fun relationOf(session: Session, row: Selection): State<RowRelation?> = remember(session, row) {
+    derivedStateOf(structuralEqualityPolicy()) {
+        val part = session.part
+        val scope = when (row) {
+            is Selection.Feature -> part.featureOrNull(row.id)?.element
+            is Selection.Element -> part.elementsById[row.id]?.parent
+            else -> null
+        }
+        session.relations(scope)[row]
+    }
 }
 
 /** The row of a volume, as [said]: its feature and all the row says of it, compared by value. */
 @Composable
-private fun VolumeRow(session: Session, said: State<Pair<Feature, RowState>?>, depth: Int, relation: RowRelation?) {
+private fun VolumeRow(session: Session, said: State<Pair<Feature, RowState>?>, depth: Int, related: State<RowRelation?>) {
     val (feature, state) = said.value ?: return
+    val relation = related.value
     SideEffect { PanelWork.seen("VolumeRow") }
     val (problem, why, shown, hidden) = state
     val sketch = feature.definition is SketchFeature
@@ -1161,3 +1179,6 @@ const val ROW_END = "row-end"
 /** The link an edit's row ends in, to the volume it edits, and its tooltip. */
 const val EDITED_LINK = "edited-link"
 private const val EDITED_LINK_TITLE = "Show what it edits"
+
+/** What [PanelWork] counts each time the rows are listed anew. */
+internal const val LISTED = "ListRows"

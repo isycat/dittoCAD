@@ -7,6 +7,7 @@ import dittocad.kernel.mesh.FaceMesh
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.nextUp
 
 /**
  * Finds the face under the pointer: the nearest place a ray meets the display meshes, which is the face the viewport
@@ -27,9 +28,18 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     private val faces: List<Triple<FaceKey, FaceMesh, Aabb>> = bodies.flatMap { it.faces }
 
+    // Where each body's faces start in the scene's order, and the bodies with faces in a tree of their boxes: a ray asks
+    // after the bodies it passes through, not after every body there is.
+    private val starts: IntArray = bodies.runningFold(0) { at, body -> at + body.faces.size }.toIntArray()
+    private val drawn: IntArray = bodies.indices.filter { bodies[it].bounds != null }.toIntArray()
+    private val bodyTree = BoxTree(drawn.map { checkNotNull(bodies[it].bounds) })
+
     /** A body's faces, bounded, and in a tree a ray finds those it passes through by. */
     private class BodyFaces(val mesh: BodyMesh, val faces: List<Triple<FaceKey, FaceMesh, Aabb>>) {
         val tree = BoxTree(faces.map { it.third })
+
+        // About all its faces; null for a body with none.
+        val bounds: Aabb? = faces.map { it.third }.reduceOrNull(Aabb::union)
 
         // A large face's triangles in a tree of their own, made the first time a ray reaches the face.
         private val triangleTrees = arrayOfNulls<BoxTree>(faces.size)
@@ -72,27 +82,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
     /** The face [ray] meets first and how far along the ray it meets it, or null where it meets none. */
     fun hitAt(ray: Ray): Pair<FaceKey, Double>? {
-        var nearest = Double.POSITIVE_INFINITY
-        var found: FaceKey? = null
-        // The scene's order of the face found, so that of two met at the same distance the earlier is, as it always was.
-        var foundAt = Int.MAX_VALUE
-        var first = 0
-        for (body in bodies) {
-            val start = first
-            val visited = body.tree.entered(ray, { nearest }) { index ->
-                val (key, mesh, _) = body.faces[index]
-                val distance = nearestHit(ray, mesh, tree = body.trianglesOf(index, work))
-                val tieBefore = distance == nearest && start + index < foundAt
-                if (distance < nearest || (tieBefore && distance.isFinite())) {
-                    nearest = distance
-                    found = key
-                    foundAt = start + index
-                }
-            }
-            work.add(visited)
-            first += body.faces.size
-        }
-        return found?.let { it to nearest }
+        val search = FaceSearch(ray, TriangleSearch(ray))
+        work.add(BodySearch(search).run(ray))
+        return search.found?.let { it to search.nearest }
     }
 
     /**
@@ -100,15 +92,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
      * it finds, and never looks past [limit].
      */
     fun meetsBefore(ray: Ray, limit: Double): Boolean {
-        var met = false
-        for (body in bodies) {
-            val visited = body.tree.entered(ray, { if (met) Double.NEGATIVE_INFINITY else limit }) { index ->
-                if (!met && nearestHit(ray, body.faces[index].second, limit, body.trianglesOf(index, work)) < limit) met = true
-            }
-            work.add(visited)
-            if (met) return true
-        }
-        return false
+        val search = MeetSearch(ray, limit, TriangleSearch(ray))
+        work.add(BodySearch(search).run(ray))
+        return search.met
     }
 
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
@@ -116,32 +102,143 @@ class Picking(scene: Scene, previous: Picking? = null) {
         if (entry(ray, bounds).isInfinite()) null else nearestHit(ray, mesh).takeIf { it.isFinite() }?.let { key to it }
     }.sortedBy { it.second }
 
+    // A ray's search is one object, its limit and what it finds kept in fields, each tree's stack kept with it: as
+    // lambdas, every body and every face a ray reached made closures and boxes of their own, a frame's garbage.
+
+    /** A search through the bodies a ray passes, each body reached handed to [visit]. */
+    private interface BodyVisits {
+        /** How far the search of bodies may still go. */
+        fun reach(): Double
+
+        /** Searches the faces of body [at] in the scene's order. */
+        fun visit(at: Int)
+    }
+
+    /** The bodies a ray passes through, searched in the tree of their boxes, each handed to [visits] as it is reached. */
+    private inner class BodySearch(private val visits: BodyVisits) :
+        BoxTree.Within,
+        BoxTree.Found {
+        fun run(ray: Ray) = bodyTree.entered(ray, this, this, IntArray(bodyTree.stackDepth))
+
+        override fun now() = visits.reach()
+
+        override fun item(index: Int) = visits.visit(drawn[index])
+    }
+
     /**
-     * How far along [ray] it first meets [mesh], or infinity; any distance below [enough] is answered at once. Where [tree]
-     * holds the mesh's triangles, it looks only at those whose boxes the ray enters before the nearest met so far.
+     * The nearest face a ray meets: the trees are searched no further than the nearest met so far, and a box entered
+     * at just that distance is looked into, as it may hold a face earlier in the scene met as near.
      */
-    private fun nearestHit(ray: Ray, mesh: FaceMesh, enough: Double = Double.NEGATIVE_INFINITY, tree: BoxTree? = null): Double {
+    private inner class FaceSearch(private val ray: Ray, private val triangles: TriangleSearch) :
+        BoxTree.Within,
+        BoxTree.Found,
+        BodyVisits {
+        private var stack = IntArray(STACK)
+        private lateinit var body: BodyFaces
+        var nearest = Double.POSITIVE_INFINITY
+        var found: FaceKey? = null
+
+        // The scene's order of the face found, so that of two met at the same distance the earlier is, as it always was.
+        var foundAt = Int.MAX_VALUE
+        private var start = 0
+
+        override fun now() = nearest.nextUp()
+
+        override fun reach() = now()
+
+        override fun visit(at: Int) {
+            body = bodies[at]
+            start = starts[at]
+            stack = stackOf(stack, body.tree)
+            work.add(body.tree.entered(ray, this, this, stack))
+        }
+
+        override fun item(index: Int) {
+            val distance = triangles.nearest(body.faces[index].second, body.trianglesOf(index, work))
+            val tieBefore = distance == nearest && start + index < foundAt
+            if (distance < nearest || (tieBefore && distance.isFinite())) {
+                nearest = distance
+                found = body.faces[index].first
+                foundAt = start + index
+            }
+        }
+    }
+
+    /** Whether a ray meets any face before [limit]: once one is met, the search stops. */
+    private inner class MeetSearch(private val ray: Ray, private val limit: Double, private val triangles: TriangleSearch) :
+        BoxTree.Within,
+        BoxTree.Found,
+        BodyVisits {
+        private var stack = IntArray(STACK)
+        private lateinit var body: BodyFaces
+        var met = false
+
+        override fun now() = if (met) Double.NEGATIVE_INFINITY else limit
+
+        override fun reach() = now()
+
+        override fun visit(at: Int) {
+            body = bodies[at]
+            stack = stackOf(stack, body.tree)
+            work.add(body.tree.entered(ray, this, this, stack))
+        }
+
+        override fun item(index: Int) {
+            if (!met && triangles.nearest(body.faces[index].second, body.trianglesOf(index, work), limit) < limit) met = true
+        }
+    }
+
+    /** How far along a ray it first meets a face's mesh, searched in the face's triangle tree where it has one. */
+    private inner class TriangleSearch(private val ray: Ray) :
+        BoxTree.Within,
+        BoxTree.Found {
+        private var stack = IntArray(STACK)
+        private var mesh: FaceMesh? = null
+        private var enough = Double.NEGATIVE_INFINITY
+        private var nearest = Double.POSITIVE_INFINITY
+
+        /** How far along the ray it first meets [mesh], or infinity; any distance below [enough] is answered at once. */
+        fun nearest(mesh: FaceMesh, tree: BoxTree?, enough: Double = Double.NEGATIVE_INFINITY): Double {
+            if (tree == null) return nearestHit(ray, mesh, enough)
+            this.mesh = mesh
+            this.enough = enough
+            nearest = Double.POSITIVE_INFINITY
+            stack = stackOf(stack, tree)
+            work.add(tree.entered(ray, this, this, stack))
+            return nearest
+        }
+
+        override fun now() = if (nearest < enough) Double.NEGATIVE_INFINITY else nearest
+
+        override fun item(index: Int) {
+            val on = checkNotNull(mesh)
+            val t = index * CORNERS
+            nearest =
+                min(nearest, hit(ray, on.positions[on.triangles[t]], on.positions[on.triangles[t + 1]], on.positions[on.triangles[t + 2]]))
+        }
+    }
+
+    /** How far along [ray] it first meets [mesh], each of its triangles tried, or infinity; any below [enough] at once. */
+    private fun nearestHit(ray: Ray, mesh: FaceMesh, enough: Double = Double.NEGATIVE_INFINITY): Double {
         var nearest = Double.POSITIVE_INFINITY
 
         // Read one by one: a triple of them would box each, for every triangle of every face a ray passes.
         fun at(t: Int) = mesh.positions[mesh.triangles[t]]
-        if (tree == null) {
-            work.add(mesh.triangles.size / CORNERS)
-            for (t in mesh.triangles.indices step CORNERS) {
-                nearest = min(nearest, hit(ray, at(t), at(t + 1), at(t + 2)))
-                if (nearest < enough) return nearest
-            }
-            return nearest
-        }
-        val visited = tree.entered(ray, { if (nearest < enough) Double.NEGATIVE_INFINITY else nearest }) { triangle ->
-            val t = triangle * CORNERS
+        work.add(mesh.triangles.size / CORNERS)
+        for (t in mesh.triangles.indices step CORNERS) {
             nearest = min(nearest, hit(ray, at(t), at(t + 1), at(t + 2)))
+            if (nearest < enough) return nearest
         }
-        work.add(visited)
         return nearest
     }
 
     private companion object {
+        // A search's stack to start with: deep enough for a tree of a few hundred thousand boxes, made deeper where one is.
+        const val STACK = 24
+
+        /** [stack], or a deeper one where [tree] needs it. */
+        fun stackOf(stack: IntArray, tree: BoxTree) = if (stack.size >= tree.stackDepth) stack else IntArray(tree.stackDepth)
+
         // Rays parallel to a triangle's plane, to within this, miss it.
         const val PARALLEL = 1e-12
 

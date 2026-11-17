@@ -30,6 +30,9 @@ internal class BoxTree(boxes: List<Aabb>) {
     private val order = IntArray(count) { it }
     private var growing: Growing? = Growing()
 
+    /** How many levels below the root the tree goes. */
+    private var deepest = 0
+
     init {
         boxes.forEachIndexed { index, box ->
             lows[index * AXES] = box.min.x
@@ -39,7 +42,7 @@ internal class BoxTree(boxes: List<Aabb>) {
             highs[index * AXES + 1] = box.max.y
             highs[index * AXES + 2] = box.max.z
         }
-        if (count > 0) build(0, count, growing!!)
+        if (count > 0) build(0, count, growing!!, 0)
     }
 
     private val nodeLows = growing!!.lows.toDoubleArray()
@@ -47,6 +50,9 @@ internal class BoxTree(boxes: List<Aabb>) {
     private val firsts = growing!!.firsts.toIntArray()
     private val sizes = growing!!.sizes.toIntArray()
     private val seconds = growing!!.seconds.toIntArray().also { growing = null }
+
+    /** How deep a search's stack of nodes waiting grows at most: each node taken off it puts two on, a level down. */
+    val stackDepth: Int get() = deepest + 2
 
     /** How many nodes the tree has: what one lookup visits at most. */
     val nodes: Int get() = firsts.size
@@ -56,10 +62,10 @@ internal class BoxTree(boxes: List<Aabb>) {
      * the item is reached: [within] is asked again before each node, so it may shrink as [each] finds nearer things.
      * Returns how many nodes it looked at.
      */
-    fun entered(ray: Ray, within: Within, each: Found): Int {
+    fun entered(ray: Ray, within: Within, each: Found, pending: IntArray = IntArray(minOf(firsts.size, STACK))): Int {
         if (count == 0) return 0
-        // Nodes waiting are at most two a level, and a halving tree of any size that fits in memory is under 64 deep.
-        val pending = IntArray(minOf(firsts.size, STACK))
+        // Nodes waiting are at most two a level, and a halving tree of any size that fits in memory is under 64 deep: a
+        // search that asks often brings a stack of [STACK] of its own, kept from one search to the next.
         var size = 1
         var visited = 0
         pending[0] = 0
@@ -103,7 +109,8 @@ internal class BoxTree(boxes: List<Aabb>) {
     }
 
     /** The node for items [from] until [until] of [order], made with its children; its index. */
-    private fun build(from: Int, until: Int, growing: Growing): Int {
+    private fun build(from: Int, until: Int, growing: Growing, level: Int): Int {
+        deepest = max(deepest, level)
         val node = growing.firsts.size
         val low = DoubleArray(AXES) { Double.POSITIVE_INFINITY }
         val high = DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
@@ -124,8 +131,8 @@ internal class BoxTree(boxes: List<Aabb>) {
             val axis = (0 until AXES).maxBy { high[it] - low[it] }
             Halving(lows, highs).halve(order, from, until, axis)
             val half = (from + until) / 2
-            build(from, half, growing)
-            growing.seconds[node] = build(half, until, growing)
+            build(from, half, growing, level + 1)
+            growing.seconds[node] = build(half, until, growing, level + 1)
         }
         return node
     }
@@ -139,15 +146,17 @@ internal class BoxTree(boxes: List<Aabb>) {
         val seconds = ArrayList<Int>()
     }
 
-    private companion object {
-        const val AXES = 3
-        const val LEAF = 4
+    companion object {
+        private const val AXES = 3
+        private const val LEAF = 4
+
+        /** The deepest a search's stack of nodes waiting may grow. */
         const val STACK = 128
 
         // Rays parallel to a box's sides, to within this, enter it only from within its slab.
-        const val PARALLEL = 1e-12
+        private const val PARALLEL = 1e-12
 
-        fun dittocad.kernel.math.Vec3.axis(axis: Int): Double = when (axis) {
+        private fun dittocad.kernel.math.Vec3.axis(axis: Int): Double = when (axis) {
             0 -> x
             1 -> y
             else -> z

@@ -22,6 +22,7 @@ import dittocad.viewport.EdgeKey
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -193,43 +194,79 @@ class UseEdgeToolTest {
         )
     }
 
+    /** The bulge used from the edge, a line square across its middle, and the stretch from its start to the line trimmed. */
+    private inner class Trimmed {
+        val sketch: dittocad.model.document.FeatureId
+        val shape: BSplineCurve
+        val middle: Vec2
+        val start: Vec2
+
+        init {
+            val (body, solid) = part.evaluation.bodies.entries.single()
+            val top = solid.faces.single { face ->
+                (face.surface as? dittocad.kernel.geometry.Plane)?.let { kotlin.math.abs(it.frame.origin.z - 5.0) < 1e-9 } == true
+            }
+            part.newSketch(faceLink = dittocad.model.evaluation.linkTo(body, top.name))
+            assertTrue(workspace.answerQuestion("U"))
+            sketch = checkNotNull(part.view.sketch.feature)
+            val bulging = definition().curves.single {
+                it is SketchCurve.Spline && solved().geometry.splines.getValue(it.id).point(0.5).y > 31.0
+            }
+            // A line square across the bulge at its middle.
+            shape = solved().geometry.splines.getValue(bulging.id)
+            val (centre, runs) = shape.point((shape.from + shape.to) / 2) to shape.derivative((shape.from + shape.to) / 2)
+            middle = Vec2(centre.x, centre.y)
+            val across = Vec2(-runs.y, runs.x) * (10.0 / kotlin.math.hypot(runs.x, runs.y))
+            part.editSketch(sketch) { drawn ->
+                val (withA, a) = (middle + across).let { drawn.addingPoint(it.x, it.y) }
+                val (withB, b) = (middle - across).let { withA.addingPoint(it.x, it.y) }
+                withB.addingCurve { SketchCurve.Line(it, a, b) }.first
+            }
+            start = solved().geometry.points.getValue(bulging.ends.first())
+            val at = shape.point(shape.from + (shape.to - shape.from) * 0.25).let { Vec2(it.x, it.y) }
+            val piece = checkNotNull(trimPiece(definition(), solved(), bulging.id, at))
+            part.editSketch(sketch) { it.trimmed(solved(), piece) }
+        }
+
+        fun definition() = (part.part.feature(sketch).definition as SketchFeature).sketch
+
+        fun solved() = part.evaluation.sketches.getValue(sketch)
+
+        fun left() = definition().curves.filterIsInstance<SketchCurve.Spline>().single { it.piece != null }
+
+        fun assertOnTheEdge(spline: SketchCurve.Spline) {
+            val kept = solved().geometry.splines.getValue(spline.id)
+            (0..20).map { kept.from + (kept.to - kept.from) * it / 20 }.forEach { t ->
+                val p = kept.point(t)
+                assertTrue(shape.point(shape.parameter(p)).distanceTo(p) < 1e-9, "the edge's own shape: $p")
+            }
+        }
+    }
+
     @Test
     fun aSplineOnAnEdgeTrimmedKeepsThePieceOnTheEdge() {
-        val (body, solid) = part.evaluation.bodies.entries.single()
-        val top = solid.faces.single { face ->
-            (face.surface as? dittocad.kernel.geometry.Plane)?.let { kotlin.math.abs(it.frame.origin.z - 5.0) < 1e-9 } == true
-        }
-        part.newSketch(faceLink = dittocad.model.evaluation.linkTo(body, top.name))
-        assertTrue(workspace.answerQuestion("U"))
-        val sketch = checkNotNull(part.view.sketch.feature)
-        val definition = { (part.part.feature(sketch).definition as SketchFeature).sketch }
-        val solved = { part.evaluation.sketches.getValue(sketch) }
-        val bulging = definition().curves.single {
-            it is SketchCurve.Spline && solved().geometry.splines.getValue(it.id).point(0.5).y > 31.0
-        }
-        // A line square across the bulge at its middle.
-        val shape = solved().geometry.splines.getValue(bulging.id)
-        val (middle, runs) = shape.point((shape.from + shape.to) / 2) to shape.derivative((shape.from + shape.to) / 2)
-        val across = Vec2(-runs.y, runs.x) * (10.0 / kotlin.math.hypot(runs.x, runs.y))
-        part.editSketch(sketch) { drawn ->
-            val (withA, a) = (Vec2(middle.x, middle.y) + across).let { drawn.addingPoint(it.x, it.y) }
-            val (withB, b) = (Vec2(middle.x, middle.y) - across).let { withA.addingPoint(it.x, it.y) }
-            withB.addingCurve { SketchCurve.Line(it, a, b) }.first
-        }
-        val start = solved().geometry.points.getValue(bulging.ends.first())
-        val at = shape.point(shape.from + (shape.to - shape.from) * 0.25).let { Vec2(it.x, it.y) }
-        val piece = checkNotNull(trimPiece(definition(), solved(), bulging.id, at))
-        part.editSketch(sketch) { it.trimmed(solved(), piece) }
-        assertEquals(emptySet(), solved().conflicting, "${solved().problem}")
-        val left = definition().curves.filterIsInstance<SketchCurve.Spline>().single { it.piece != null }
-        assertTrue(definition().constraints.any { it is SketchConstraint.UsesEdge && it.curve == left.id }, "still on the edge")
-        val kept = solved().geometry.splines.getValue(left.id)
-        (0..20).map { kept.from + (kept.to - kept.from) * it / 20 }.forEach { t ->
-            val p = kept.point(t)
-            assertTrue(shape.point(shape.parameter(p)).distanceTo(p) < 1e-9, "the edge's own shape: $p")
-        }
-        val ends = left.ends.map { solved().geometry.points.getValue(it) }
-        assertTrue(ends.none { it.distanceTo(start) < 1e-6 }, "the stretch from the bulge's start to the line is gone: $ends")
-        assertTrue(ends.any { it.distanceTo(Vec2(middle.x, middle.y)) < 1e-9 }, "it ends where the line crosses it: $ends")
+        val trimmed = Trimmed()
+        val solved = trimmed.solved()
+        assertEquals(emptySet(), solved.conflicting, "${solved.problem}")
+        val left = trimmed.left()
+        assertTrue(trimmed.definition().constraints.any { it is SketchConstraint.UsesEdge && it.curve == left.id }, "still on the edge")
+        trimmed.assertOnTheEdge(left)
+        val ends = left.ends.map { solved.geometry.points.getValue(it) }
+        assertTrue(ends.none { it.distanceTo(trimmed.start) < 1e-6 }, "the stretch from the bulge's start to the line is gone: $ends")
+        assertTrue(ends.any { it.distanceTo(trimmed.middle) < 1e-9 }, "it ends where the line crosses it: $ends")
+    }
+
+    @Test
+    fun aPieceOfAnEdgeExtendedRunsOnAlongTheEdgeAsFarAsItGoes() {
+        val trimmed = Trimmed()
+        val left = trimmed.left()
+        val near = trimmed.middle + (trimmed.start - trimmed.middle) * 0.1
+        val extension = assertIs<Extension.To>(extension(trimmed.definition(), trimmed.solved(), left.id, near))
+        part.editSketch(trimmed.sketch) { it.extended(extension) }
+        val solved = trimmed.solved()
+        assertEquals(emptySet(), solved.conflicting, "${solved.problem}")
+        val ends = left.ends.map { solved.geometry.points.getValue(it) }
+        assertTrue(ends.any { it.distanceTo(trimmed.start) < 1e-9 }, "back to where the edge starts: $ends")
+        trimmed.assertOnTheEdge(trimmed.definition().curves.filterIsInstance<SketchCurve.Spline>().single { it.id == left.id })
     }
 }

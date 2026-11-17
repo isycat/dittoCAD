@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
@@ -13,12 +14,24 @@ import dittocad.model.document.PartId
 /** Parts [a] and [b] taking up the same space, [volume] cubic millimetres of it, where [overlap] is, in the document. */
 data class Clash(val a: PartId, val b: PartId, val volume: Double, val overlap: List<Body>)
 
+/** What asking whether two parts clash came to: never a guess where they were not compared to the end. */
+sealed interface ClashAnswer {
+    /** Compared to the end: [clash] where the two take up the same space, null where they do not. */
+    data class Compared(val clash: Clash?) : ClashAnswer
+
+    /** Not compared: whoever asked wanted the answer no more before it was had. */
+    data object Dropped : ClashAnswer
+
+    /** Not compared: the kernel could not intersect two of their bodies, as [failure] says. */
+    data class Refused(val failure: Failure) : ClashAnswer
+}
+
 /** Where a document's parts, placed, take up the same space. */
 object Interference {
     /**
      * Each two of [document]'s parts whose bodies, as [bodiesOf] gives them in each part's own coordinates, placed as
      * [placements] says, overlap by more than [least] cubic millimetres: touching is no clash. Bodies whose boxes do not
-     * meet are not compared; a pair the kernel cannot intersect is left out.
+     * meet are not compared; a pair the kernel cannot intersect is left out here, and said by [Candidates.asked].
      */
     fun of(
         document: Document,
@@ -73,18 +86,26 @@ object Interference {
         }
 
         /** Where the two parts of [pair] take up the same space by more than [least] cubic millimetres; null where they do not. */
-        fun clashOf(pair: Pair<PartId, PartId>, least: Double = LEAST): Clash? =
-            clashOf(pair.first, pair.second, placedOf(pair.first), placedOf(pair.second), least)
-    }
+        fun clashOf(pair: Pair<PartId, PartId>, least: Double = LEAST): Clash? = (asked(pair, least) as? ClashAnswer.Compared)?.clash
 
-    private fun clashOf(a: PartId, b: PartId, ones: List<Body>, others: List<Body>, least: Double): Clash? {
-        val overlap = ones.flatMap { one ->
-            others.filter { it.bounds.overlaps(one.bounds) }.mapNotNull { other ->
-                (Booleans.intersect(one, other) as? Outcome.Done)?.value?.takeIf { !it.isEmpty }
+        /**
+         * Whether the two parts of [pair] take up the same space by more than [least] cubic millimetres, for as long as
+         * [going] says the answer is wanted, asked through the kernel's work: a pair dropped on the way, or one the
+         * kernel cannot intersect, is said to be so, never taken for parts that are clear of each other.
+         */
+        fun asked(pair: Pair<PartId, PartId>, least: Double = LEAST, going: () -> Boolean = { true }): ClashAnswer {
+            val (a, b) = pair
+            val overlap = placedOf(a).flatMap { one ->
+                placedOf(b).filter { it.bounds.overlaps(one.bounds) }.mapNotNull { other ->
+                    when (val met = Booleans.intersect(one, other, going = going) ?: return ClashAnswer.Dropped) {
+                        is Outcome.Done -> met.value.takeIf { !it.isEmpty }
+                        is Outcome.Failed -> return ClashAnswer.Refused(met.failure)
+                    }
+                }
             }
+            val volume = overlap.sumOf { MassProperties.of(it).volume }
+            return ClashAnswer.Compared(Clash(a, b, volume, overlap).takeIf { volume > least })
         }
-        val volume = overlap.sumOf { MassProperties.of(it).volume }
-        return Clash(a, b, volume, overlap).takeIf { volume > least }
     }
 
     // Overlaps smaller than this, in cubic millimetres, are faces touching, not a clash.

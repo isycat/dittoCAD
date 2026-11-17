@@ -20,12 +20,8 @@ import java.util.concurrent.atomic.AtomicLong
 class EngineThread(
     private val deliver: (() -> Unit) -> Unit = { EventQueue.invokeLater(it) },
     private val engine: Executor = Executors.newSingleThreadExecutor { Thread(it, ENGINE).apply { isDaemon = true } },
-    private val besides: Executor = Executors.newSingleThreadExecutor {
-        Thread(it, BESIDES).apply {
-            isDaemon = true
-            priority = Thread.MIN_PRIORITY
-        }
-    },
+    private val besides: Executor = idle(BESIDES),
+    private val behind: Executor = idle(BEHIND),
 ) : Evaluations {
     private val latest = AtomicLong()
 
@@ -35,8 +31,12 @@ class EngineThread(
 
     override val hasBesides: Boolean get() = true
 
-    override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
-        CompletableFuture.supplyAsync(work, besides).whenComplete { value, failure ->
+    override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = handed(work, done, besides)
+
+    override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(work, done, behind)
+
+    private fun <T : Any> handed(work: () -> T, done: (T) -> Unit, on: Executor) {
+        CompletableFuture.supplyAsync(work, on).whenComplete { value, failure ->
             deliver {
                 if (failure != null) throw failure.cause ?: failure
                 done(value)
@@ -72,5 +72,16 @@ class EngineThread(
 
         /** The name of the thread that works out what the window asks about the model beside the engine. */
         const val BESIDES = "dittoCAD measures"
+
+        /** The name of the thread that works out what nobody waits on, as where parts clash. */
+        const val BEHIND = "dittoCAD clashes"
+
+        // A thread of its own at the least priority: its work never takes a core the window or the engine wants.
+        private fun idle(name: String): Executor = Executors.newSingleThreadExecutor {
+            Thread(it, name).apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+            }
+        }
     }
 }

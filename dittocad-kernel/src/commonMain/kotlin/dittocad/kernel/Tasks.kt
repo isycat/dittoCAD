@@ -7,9 +7,14 @@ package dittocad.kernel
 interface Tasks {
     fun <T> all(work: List<() -> T>): List<T>
 
+    /** Whether the pieces run side by side: work done only so that it can be shared out is not done where they do not. */
+    val sideBySide: Boolean get() = true
+
     companion object {
         /** One after another, as on a platform without threads. */
         val ONE_BY_ONE: Tasks = object : Tasks {
+            override val sideBySide: Boolean get() = false
+
             override fun <T> all(work: List<() -> T>): List<T> = work.map { it() }
         }
     }

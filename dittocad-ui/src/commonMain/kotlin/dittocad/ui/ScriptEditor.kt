@@ -437,7 +437,15 @@ fun ScriptEditor(
                 buildAnnotatedString {
                     numbers.forEachIndexed { row, number ->
                         val caretNumber = palette?.lineNumberCaret ?: foreground
-                        val style = SpanStyle(color = if (number == caretLine) caretNumber else palette?.lineNumber ?: colors.outline)
+                        val style = SpanStyle(
+                            color = if (number ==
+                                caretLine
+                            ) {
+                                caretNumber
+                            } else {
+                                palette?.lineNumber ?: colors.onSurfaceVariant
+                            },
+                        )
                         if (number != null) withStyle(style) { append(number.toString()) }
                         if (row < numbers.lastIndex) append('\n')
                     }

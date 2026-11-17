@@ -47,6 +47,7 @@ browser loads the compiler's own ES modules and Wasm, with Skia and js-joda besi
 ./gradlew :dittocad-web:serve          that site at http://localhost:8080, through the JDK's own file server
 ./gradlew :dittocad-bench:bench        timings, written to dittocad-bench/build/bench/results.md
 ./gradlew :dittocad-bench:stepDrawingBench -Pstep=<file>   the work of drawing a STEP file, counted, into build/bench/step-drawing.md
+tools/kernel-gate.sh <cut files> <door stop>   before a kernel push: four public files cut sound, the door stop's move ranges counted
 ```
 
 Fast rounds while working, with the Gradle daemon (not `--no-daemon`): the first build in a fresh daemon takes 15 to

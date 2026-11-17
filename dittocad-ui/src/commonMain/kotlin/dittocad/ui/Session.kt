@@ -116,6 +116,10 @@ class Session(
 
     /** How the rows of the level open stand to the one selected, as last worked out ([relations]). */
     internal val related = Related()
+
+    /** Each level's rows as the elements panel lists them, for the part as it is ([Listings]). */
+    internal val listings = Listings()
+
     internal val filesRead: Int get() = evaluator.filesRead
 
     // There is no element outside a part: a document without one gets an empty part to work in.
@@ -692,34 +696,37 @@ class Session(
     internal val placing: JointPlacing? get() = evaluated.placing
 
     /**
-     * Finds where [made]'s parts clash, as the last evaluation made them, beside the engine ([Evaluations.runAside]),
+     * Finds where [made]'s parts clash, as the last evaluation made them, behind the engine ([Evaluations.runBehind]),
      * one pair of parts at a time ([Clashing.Search]): never on the interface thread, never holding up an evaluation,
-     * an opening or a pick, however long the kernel's intersections take. What the window asks aside meanwhile, as how
-     * far a face can move, goes between two pairs, and an edit drops the search for one of its own. Where nothing runs
-     * beside the engine ([Evaluations.hasBesides]), the search waits for [searchClashes]: an opening never waits for it.
+     * an opening, a pick or what the window asks aside, however long the kernel's intersections take. It runs once for
+     * each change of the model and then stops: a pair of two parts unchanged, standing where they stood, keeps the
+     * answer it had, so an edit asks only the pairs of what it changed, and turning the view, hovering and picking ask
+     * none. A later search drops this one, the pair it is in the middle of included. Where nothing runs beside the
+     * engine ([Evaluations.hasBesides]), the search waits for [searchClashes]: an opening never waits for it.
      */
     private fun findClashes(made: Document) {
+        clashSearch?.drop()
+        clashSearch = null
         if (made.parts.size < 2) {
-            clashSearch = null
             clashing = null
             return
         }
         val placing = evaluated.placing ?: return
         val parts = evaluated.parts
-        val search = Clashing.Search(made, { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }, placing)
-        clashSearch = search.takeUnless { it.answeredBy(clashing) }
+        val search = Clashing.Search(made, { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }, placing, clashing)
+        if (search.done) {
+            clashing = search.found()
+            return
+        }
+        clashSearch = search
 
-        // One pair aside after another while it is the search wanted, then its clashes shown.
+        // One pair behind after another while it is the search wanted, what is found shown once only the long pairs are left.
         fun searchOn(asked: Clashing.Search) {
             if (clashSearch !== asked) return
-            if (!asked.done) return evaluations.runAside(asked::step, ::searchOn)
-            evaluations.runAside(asked::finished) { found ->
-                if (clashSearch !== asked) return@runAside
-                clashSearch = null
-                clashing = found
-            }
+            if (asked.settling) clashing = asked.found()
+            if (asked.done) clashSearch = null else evaluations.runBehind(asked::step, ::searchOn)
         }
-        if (evaluations.hasBesides) clashSearch?.let(::searchOn)
+        if (evaluations.hasBesides) searchOn(search)
     }
 
     /**

@@ -1,5 +1,7 @@
 package dittocad.bench
 
+import dittocad.kernel.Tasks
+
 /**
  * One timed operation: the median and the fastest of its runs, after warm-up runs the JIT compiles on; where it is
  * guarded from growing back, the [work] one run does, as its own objects count it, and the most it may do, [ceiling].
@@ -7,6 +9,11 @@ package dittocad.bench
  */
 internal class Timing(val name: String, val runs: Int, val medianMillis: Double, val bestMillis: Double, val work: Counted? = null) {
     val over: Boolean get() = work != null && work.count > work.ceiling
+}
+
+/** Work that shares nothing, run side by side on the JVM's common pool, as the app runs it. */
+internal object SideBySide : Tasks {
+    override fun <T> all(work: List<() -> T>): List<T> = work.parallelStream().map { it() }.toList()
 }
 
 /** The [count] of [what] one run of an operation does, and the most it may do, [ceiling]. */

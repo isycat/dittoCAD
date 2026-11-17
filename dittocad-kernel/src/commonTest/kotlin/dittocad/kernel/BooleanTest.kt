@@ -7,6 +7,8 @@ import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class BooleanTest {
@@ -26,6 +28,23 @@ class BooleanTest {
             box(10.0, 10.0, 10.0, Vec3(5.0, 5.0, 5.0), "other"),
         ).orThrow()
         assertSolid(result, 125.0, 150.0, faces = 6, centroid = Vec3(7.5, 7.5, 7.5))
+    }
+
+    /**
+     * An intersection nobody waits on stops where it is told it is wanted no more, asked as each pair of faces is met:
+     * no outcome then, and never a failure. A search for where parts clash drops a pair so (Wabeco's bore against its
+     * thread ran 45 s with no way to stop it).
+     */
+    @Test
+    fun anIntersectionWantedNoMoreIsDroppedOnTheWay() {
+        val one = box(10.0, 10.0, 10.0)
+        val other = box(10.0, 10.0, 10.0, Vec3(5.0, 5.0, 5.0), "other")
+        var asks = 0
+        val whole = Booleans.intersect(one, other) { ++asks > 0 }
+        assertSolid(assertNotNull(whole).orThrow(), 125.0, 150.0, faces = 6, centroid = Vec3(7.5, 7.5, 7.5))
+        assertTrue(asks > 1, "asked through the work: $asks")
+        var left = asks / 2
+        assertNull(Booleans.intersect(one, other) { left-- > 0 }, "dropped half way")
     }
 
     @Test

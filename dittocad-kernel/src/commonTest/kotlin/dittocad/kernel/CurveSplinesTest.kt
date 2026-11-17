@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.SplineCrossings
 import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.between
+import dittocad.kernel.geometry.extendedTo
 import dittocad.kernel.geometry.offsetInPlane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -116,5 +117,38 @@ class CurveSplinesTest {
             assertTrue(gap < 1e-4, "within the tolerance: $gap")
         }
         assertTrue(abs(spline.point(spline.to).distanceTo(spiral.point(4 * PI))) < 1e-12, "ends where it ends")
+    }
+
+    @Test
+    fun aSplineRunsOnByItsEndSpansOwnPolynomialAndIsUnchangedWhereItWas() {
+        // Two cubic spans: on past its end it is the second span's cubic, back past its start the first's.
+        val spline = BSplineCurve(
+            3,
+            listOf(0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0),
+            listOf(Vec3(0.0, 0.0, 0.0), Vec3(1.0, 2.0, 0.0), Vec3(3.0, 3.0, 0.0), Vec3(5.0, 1.0, 0.0), Vec3(6.0, -1.0, 0.0)),
+        )
+        val longer = spline.extendedTo(3.0).extendedTo(-0.5)
+        assertEquals(-0.5, longer.from)
+        assertEquals(3.0, longer.to)
+        (0..40).map { 2.0 * it / 40 }.forEach { t -> assertTrue(longer.point(t).distanceTo(spline.point(t)) < 1e-12, "unchanged at $t") }
+        // A cubic is fixed by its value and three derivatives at a point: the run on matches the span's own there.
+        val (end, start) = spline.between(1.0, 2.0) to spline.between(0.0, 1.0)
+        fun cubicAt(piece: BSplineCurve, t: Double): Vec3 {
+            val s = (t - piece.from) / (piece.to - piece.from)
+            val u = 1 - s
+            val w = listOf(u * u * u, 3 * u * u * s, 3 * u * s * s, s * s * s)
+            return piece.points.zip(w).fold(Vec3(0.0, 0.0, 0.0)) { sum, (q, b) -> sum + q * b }
+        }
+        listOf(2.25, 2.5, 3.0).forEach { t -> assertTrue(longer.point(t).distanceTo(cubicAt(end, t)) < 1e-9, "on past the end at $t") }
+        listOf(-0.5, -0.25).forEach { t -> assertTrue(longer.point(t).distanceTo(cubicAt(start, t)) < 1e-9, "back past the start at $t") }
+        assertEquals(spline, spline.extendedTo(1.5), "within it, the curve itself")
+    }
+
+    @Test
+    fun aCirclesArcRunsOnRoundItsCircle() {
+        val arc = Circle(frame, 7.0).asSpline(0.0, 1.0, 1e-3)
+        val longer = arc.extendedTo(arc.to + (arc.to - arc.from) * 0.5)
+        samples(longer).forEach { p -> assertEquals(7.0, p.distanceTo(frame.origin), 1e-9) }
+        assertTrue(longer.point(longer.to).distanceTo(arc.point(arc.to)) > 1.0, "it runs on")
     }
 }

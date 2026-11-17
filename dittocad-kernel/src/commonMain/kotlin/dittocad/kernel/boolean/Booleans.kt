@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.unlessDropped
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -40,6 +41,17 @@ object Booleans {
 
     fun intersect(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) =
         apply(BooleanKind.INTERSECTION, target, tool, tolerance)
+
+    /**
+     * [intersect] for as long as [going] says the result is still wanted, asked before each pair of faces is met and
+     * through each trace of two surfaces: null where it was dropped on the way, as a search nobody waits on is.
+     */
+    fun intersect(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT, going: () -> Boolean): Outcome<Body>? =
+        unlessDropped {
+            outcomeOf {
+                BooleanOperation(BooleanKind.INTERSECTION, target, tool, tolerance.over(target, tool), tolerance, going = going).run()
+            }
+        }
 
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         apply(kind, target, tool, tolerance, emptySet())
@@ -115,6 +127,7 @@ private class BooleanOperation(
     val spreading: Boolean = true,
     /** Names whose faces stay apart from faces of other names on one surface, as the target's own do ([Simplifier]). */
     val apart: Set<FaceName> = emptySet(),
+    val going: () -> Boolean = { true },
 ) {
     /** What the tool holds of the target, lump by lump, each closed by the tool's faces within the target. Known once [run]. */
     var taken: List<Body> = emptyList()
@@ -122,7 +135,7 @@ private class BooleanOperation(
 
     fun run(): Body {
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
-        val arrangement = Arrangement(target, tool, tolerance, asked)
+        val arrangement = Arrangement(target, tool, tolerance, asked, going)
         BooleanWork.count(arrangement.pairs)
         val targetPieces = target.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
         val toolPieces = tool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }

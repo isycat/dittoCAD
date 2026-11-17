@@ -92,15 +92,11 @@ sealed interface Selection {
 
 /**
  * The faces [selection] shows highlighted in what [session]'s view draws: those picked, a body's, those a feature made,
- * those the features of an element and the elements in it made, or a part's.
+ * those the features of an element and the elements in it made, or a part's. Asked several times a frame, as the
+ * marks, the sizes and the layers are drawn: worked out once for the scene, the part and the selection as they are.
  */
-fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> {
-    // Asked several times a frame, as the marks, the sizes and the layers are drawn: worked out once for the scene, the
-    // part and the selection as they are.
-    val key = Triple(session.view.shown, session.part, selection)
-    session.view.highlightedLast?.takeIf { it.first == key }?.let { return it.second }
-    return highlightedFacesOf(session, selection).also { session.view.highlightedLast = key to it }
-}
+fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> =
+    session.view.highlighted.of(session.view.shown, session.part, selection) { highlightedFacesOf(session, selection) }
 
 private fun highlightedFacesOf(session: Session, selection: Selection): List<FaceKey> {
     val faces = session.view.shown.faces

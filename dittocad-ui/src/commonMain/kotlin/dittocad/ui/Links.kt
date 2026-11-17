@@ -127,7 +127,7 @@ fun SketchRow(label: String, session: Session, sketch: FeatureId) {
             Text(
                 found?.name ?: session.nameOf(sketch),
                 style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
-                color = if (found != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                color = if (found != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag(SKETCH_LINK).pointerTarget().clickable(enabled = found != null) {

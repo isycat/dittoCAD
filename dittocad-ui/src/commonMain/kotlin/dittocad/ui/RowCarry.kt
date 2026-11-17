@@ -291,10 +291,12 @@ internal fun Session.stepped(up: Boolean): Pair<Selection, RowPlace?>? =
 private fun Session.neighbour(up: Boolean): Pair<Selection, Selection>? {
     val item = view.selection.rows.singleOrNull()?.takeIf { it is Selection.Feature || it is Selection.Element } ?: return null
     val level = part.levelOf(item) ?: return null
-    val rows = listed(level.element).filter { part.levelOf(it) == level }.let { all ->
-        // An edit of a volume's own faces is listed with that volume, in no row of its own to stand beside.
-        val ids = all.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
-        all.filterNot { row -> row is Selection.Feature && part.featureOrNull(row.id)?.let { editedBy(it) in ids } == true }
+    val rows = listings.of(part, evaluation, level) {
+        listed(level.element).filter { part.levelOf(it) == level }.let { all ->
+            // An edit of a volume's own faces is listed with that volume, in no row of its own to stand beside.
+            val ids = all.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
+            all.filterNot { row -> row is Selection.Feature && part.featureOrNull(row.id)?.let { editedBy(it) in ids } == true }
+        }
     }
     val beside = rows.getOrNull(rows.indexOf(item).takeIf { it >= 0 }?.let { if (up) it - 1 else it + 1 } ?: return null) ?: return null
     return item to beside
@@ -350,9 +352,12 @@ internal fun Part.leastRanked(
     placings: Placings,
 ): Pair<Part, ScopeOrder> {
     val ordered = { part: Part -> placings.ordered(part, scope, evaluation) }
+    // Each looked up in a set: a level of a thousand rows, compared list against list, was a million comparisons a try.
+    val wantedSet = wanted.toHashSet()
     val kept = { (_, order): Pair<Part, ScopeOrder> ->
-        val got = order.steps.map(::rowOf).filter { it in wanted }
-        got == wanted.filter { it in got }
+        val got = order.steps.map(::rowOf).filter(wantedSet::contains)
+        val gotSet = got.toHashSet()
+        got == wanted.filter(gotSet::contains)
     }
     val at = wanted.indexOf(item)
     val before = wanted.take(at).map(::priorityOf)
@@ -399,9 +404,8 @@ internal class Placings {
 }
 
 // The part with each of [rows] moved [by] priorities up, keeping their order among themselves.
-private fun Part.shifting(rows: Set<Selection>, by: Int): Part = rows.fold(this) { part, row ->
-    part.withPriority(
-        row,
-        part.priorityOf(row) + by,
-    )
-}
+private fun Part.shifting(rows: Set<Selection>, by: Int): Part = copy(
+    // In one pass over the part, not one for each row shifted.
+    features = features.map { if (Selection.Feature(it.id) in rows) it.copy(priority = it.priority + by) else it },
+    elements = elements.map { if (Selection.Element(it.id) in rows) it.copy(priority = it.priority + by) else it },
+)

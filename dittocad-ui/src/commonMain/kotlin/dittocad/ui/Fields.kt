@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -249,6 +251,9 @@ internal val NAME = Regex("""[A-Za-z_][A-Za-z0-9_]*""")
 
 // Every field is this tall at least, with its text this far in from its sides.
 internal val FIELD_HEIGHT = 30.dp
+
+/** The room above and below each row of an inspector: a field's, a choice's, a switch's. */
+internal val ROW_GAP = 3.dp
 internal val FIELD_INSET = 8.dp
 
 /** Whether what is typed in a field can be taken, and what it comes to. */

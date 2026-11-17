@@ -359,11 +359,12 @@ private const val PARALLEL = 1e-12
  * copies share ends with its copy, on and on, as the copies of one chain or loop do; a circle's copy alone.
  */
 fun offsetChain(sketch: SketchDefinition, index: Int): List<Int> {
-    val offsets = sketch.constraints.withIndex().filter { it.value is SketchConstraint.Offset }
-        .associate { (at, constraint) -> at to (constraint as SketchConstraint.Offset).curve }
+    val held = sketch.constraints.withIndex().filter { it.value is SketchConstraint.Offset }
+        .associate { (at, constraint) -> at to constraint as SketchConstraint.Offset }
+    val offsets = held.mapValues { it.value.curve }
     if (index !in offsets) return listOf(index)
     val ends = sketch.curves.associate { it.id to it.ends.toSet() }
-    val joints = jointsOf(sketch, offsets.values.toSet())
+    val joints = jointsOf(sketch, held.values)
     val chain = generateSequence(setOf(index)) { reached ->
         val copiesEnds = reached.flatMap { ends[offsets.getValue(it)].orEmpty() }.toSet()
         // Joined round a corner, a copy's chain runs on through the arc that joins it to the next.
@@ -375,13 +376,16 @@ fun offsetChain(sketch: SketchDefinition, index: Int): List<Int> {
 }
 
 /**
- * The arcs of [sketch] that join the copies [copies] of offsets round a corner: an arc no offset made, from the end of
- * one copy to the end of another.
+ * The arcs of [sketch] that join the copies of [offsets] round a corner: an arc no offset made, from the end of one copy
+ * to the end of another, round the corner of the curves they copy.
  */
-private fun jointsOf(sketch: SketchDefinition, copies: Set<SketchCurveId>): List<SketchCurveId> {
+private fun jointsOf(sketch: SketchDefinition, offsets: Collection<SketchConstraint.Offset>): List<SketchCurveId> {
+    val copies = offsets.map { it.curve }.toSet()
+    val froms = offsets.map { it.from }.toSet()
     val copyEnds = sketch.curves.filter { it.id in copies }.flatMap { it.ends }.toSet()
+    val corners = sketch.curves.filter { it.id in froms }.flatMap { it.ends }.toSet()
     return sketch.curves.filterIsInstance<SketchCurve.Arc>().filter {
-        it.id !in copies && it.start in copyEnds && it.end in copyEnds
+        it.id !in copies && it.start in copyEnds && it.end in copyEnds && it.centre in corners
     }.map { it.id }
 }
 
@@ -435,6 +439,6 @@ fun SketchDefinition.offsetAgain(solved: SolvedSketch, index: Int, flip: Boolean
     }
     // The copies go, and the arcs that join them round corners.
     val copies = chain.map { it.curve }
-    val removed = without((copies + jointsOf(this, copies.toSet())).map { SketchItem.Curve(it) })
+    val removed = without((copies + jointsOf(this, chain)).map { SketchItem.Curve(it) })
     return removed.offset(solved, froms, inward = outward == flip, at = at ?: OffsetDistance(distance, first.value))
 }

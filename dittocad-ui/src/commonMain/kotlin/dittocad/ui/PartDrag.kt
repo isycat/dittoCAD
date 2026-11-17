@@ -16,8 +16,11 @@ import dittocad.viewport.Ray
  * follows the pointer over the plane through [through], where it was grabbed as drawn, square to [facing], the view.
  * A face of it within [reach] millimetres of one it fits snaps there, and [snapped] is the joint that would hold it.
  */
-internal class PartDrag(val part: PartId, val grabbed: Vec3, val through: Vec3, val facing: Vec3, val reach: Double) {
+internal class PartDrag(val part: PartId, var grabbed: Vec3, val through: Vec3, val facing: Vec3, val reach: Double) {
     var snapped: Joint? = null
+
+    /** Where the pointer last met the drag's plane while the part was turned, as drawn; null while it is not turned. */
+    var turnedFrom: Vec3? = null
 
     /** The pairs of parts, this one among them, already in each other's space as the drag began: left to pass. */
     var already: Set<Set<PartId>>? = null
@@ -57,12 +60,14 @@ internal fun millimetresPerPixel(camera: Camera, width: Int, height: Int, at: Ve
  * then, where a face of it comes within its reach of a face of another part it fits, taken onto that face (a joint
  * inferred from geometry, [Snapping]), which letting go offers.
  */
-internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false) {
+internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false, turning: Boolean = false) {
     val across = ray.direction dot drag.facing
     if (kotlin.math.abs(across) < EDGE_ON) return
     val seen = ray.origin + ray.direction * (((drag.through - ray.origin) dot drag.facing) / across)
     val target = (joined().placements[active] ?: Transform.IDENTITY).point(seen)
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
+    if (turning && turnPart(drag, seen, through, bodies)) return
+    drag.turnedFrom = null
     val origins = { part: PartId, element: dittocad.model.document.ElementId? -> resultOf(part).evaluation.offsetOf(element) }
     val pull = Pull(drag.part, drag.grabbed, target)
     val parameters = evaluation.parameters.ofDocument
@@ -74,9 +79,44 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
     val hit = if (passing) null else runsInto(drag, next, bodies)
     drag.blocked = hit != null
     view.partDragSays = partDragWords(drag, snap?.joint, hit, passing)
-    if (hit != null) return
-    drag.snapped = snap?.joint
-    changeDocument(Joining.placing(document, next))
+    if (hit == null) {
+        drag.snapped = snap?.joint
+        changeDocument(Joining.placing(document, next))
+    }
+}
+
+/**
+ * [drag]'s part, free of joints, turned about the view's direction through its middle as the pointer goes round it,
+ * from where it last was to [seen]; returns whether it was one to turn. Afterwards it is held where the pointer is.
+ */
+private fun Session.turnPart(
+    drag: PartDrag,
+    seen: Vec3,
+    through: Boolean,
+    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+): Boolean {
+    val held = document.joints.any { !it.holds.stops && (it.a.part == drag.part || it.b.part == drag.part) }
+    val own = bodies(drag.part).takeUnless { held || it.isEmpty() } ?: return false
+    val seenFrom = (joined().placements[active] ?: Transform.IDENTITY)
+    val at = Joining.placementOf(document, drag.part)
+    val middle = own.map { it.bounds }.reduce { all, next -> all.union(next) }.center.let(at::point)
+    val from = drag.turnedFrom ?: seen
+    drag.turnedFrom = seen
+    val axis = seenFrom.direction(drag.facing).normalized()
+    val (a, b) = listOf(from, seen).map { seenFrom.point(it) - middle }.map { it - axis * (it dot axis) }
+    val angle = if (a.length < EDGE_ON || b.length < EDGE_ON) 0.0 else kotlin.math.atan2((a cross b) dot axis, a dot b)
+    val turned = Transform.rotation(axis, angle, middle) after at
+    val next = mapOf(drag.part to turned)
+    val hit = if (view.dragThrough || through) null else runsInto(drag, next, bodies)
+    drag.blocked = hit != null
+    view.partDragSays =
+        "Turning ${document.part(drag.part).name}" to
+        (hit?.let { "Stopped: runs into ${document.part(it.second).name}. $HOLD_TO_PASS" } ?: HOLD_TO_PASS)
+    if (hit == null) {
+        drag.grabbed = turned.inverse().point(seenFrom.point(seen))
+        changeDocument(Joining.placing(document, next))
+    }
+    return true
 }
 
 /** What the heads-up place says of [drag]: what it snaps to or the part, and how a key changes what it runs into. */
@@ -85,7 +125,7 @@ private fun Session.partDragWords(drag: PartDrag, snapped: Joint?, hit: Pair<Par
     val note = when {
         passing -> PASSING
         hit != null -> "Stopped: runs into ${document.part(hit.second).name}. $HOLD_TO_PASS"
-        else -> HOLD_TO_PASS
+        else -> "$HOLD_TO_PASS, Ctrl to turn"
     }
     return said to note
 }

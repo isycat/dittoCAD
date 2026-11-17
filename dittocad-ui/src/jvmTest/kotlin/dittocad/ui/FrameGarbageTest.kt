@@ -1,0 +1,130 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performMouseInput
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import java.lang.management.ManagementFactory
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * What a frame of the interface costs the garbage collector while the view is turned or the pointer moves over the
+ * model, on every thread together, counted in bytes, never timed: each collection the garbage brings stops or slows
+ * the window, and on the owner's Wabeco part G1's young collections were its dropped frames (frame pacing baseline,
+ * 2026-11-17). The model drawn on the GPU is FrameAllocationTest's; this is the rest of the window.
+ */
+@OptIn(ExperimentalTestApi::class)
+class FrameGarbageTest {
+    @Test
+    fun turningTheViewAllocatesLittleAFrame() = turning(picked = false, TURN_BYTES)
+
+    /** A face picked, its sizes and handles follow the view: placed again each frame, casting rays to keep clear. */
+    @Test
+    fun turningTheViewWithAFacePickedAllocatesLittleAFrame() = turning(picked = true, TURN_PICKED_BYTES)
+
+    private fun turning(picked: Boolean, budget: Long) = uiTest {
+        val session = blocks()
+        if (picked) session.view.select(session.scene.faces.first())
+        val workspace = Workspace(session)
+        setContent { App(workspace) }
+        settle()
+        val camera = session.view.camera
+        var step = 0
+        val each = perFrame {
+            session.view.camera = camera.orbited(ORBIT * ++step, 0.0)
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+        }
+        println("turning the view of $VOLUMES volumes, a face picked $picked: $each bytes a frame")
+        assertTrue(each < budget, "a frame of the view turning, a face picked $picked, allocates $each bytes, over $budget")
+    }
+
+    @Test
+    fun hoveringTheModelAllocatesLittleAFrame() = uiTest {
+        val session = blocks()
+        val workspace = Workspace(session)
+        setContent { App(workspace) }
+        settle()
+        val view = onNodeWithContentDescription("model view")
+        val size = view.fetchSemanticsNode().size
+        var step = 0
+        // The moves of each run handed over at once, a frame apart, as the window gets them: asked one at a time,
+        // finding the view again for each made the test's own garbage several times the window's.
+        val sweep = { moves: Int ->
+            view.performMouseInput {
+                repeat(moves) {
+                    // Back and forth across the blocks, a few pixels a frame, as a hand moves the mouse.
+                    val x = size.width * (0.2f + 0.6f * ((++step % SWEEP) / SWEEP.toFloat()))
+                    moveTo(Offset(x, size.height * 0.5f), delayMillis = FRAME_MILLIS)
+                }
+            }
+            waitForIdle()
+        }
+        sweep(WARM_UP)
+        val looked = session.view.hoverPicks
+        val start = allocated()
+        sweep(FRAMES)
+        val each = (allocated() - start) / FRAMES
+        assertTrue(session.view.hoverPicks - looked >= FRAMES / 2, "the pointer was looked under ${session.view.hoverPicks - looked} times")
+        println("hovering over $VOLUMES volumes: $each bytes a frame")
+        assertTrue(each < HOVER_BYTES, "a frame of the pointer moving over the model allocates $each bytes, over $HOVER_BYTES")
+    }
+
+    /** The bytes every thread allocates for each run of [frame], once [WARM_UP] runs have let the JIT compile it. */
+    private fun perFrame(frame: () -> Unit): Long {
+        repeat(WARM_UP) { frame() }
+        val start = allocated()
+        repeat(FRAMES) { frame() }
+        return (allocated() - start) / FRAMES
+    }
+
+    private fun allocated(): Long {
+        val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        return threads.getThreadAllocatedBytes(threads.allThreadIds).filter { it > 0 }.sum()
+    }
+
+    /** [VOLUMES] blocks in rows of ten, as many as the owner's Wabeco support meshes. */
+    private fun blocks(): Session {
+        var part = Part()
+        repeat(VOLUMES) { i ->
+            val at = listOf("${i % ROW * 30} mm", "${i / ROW * 30} mm", "0 mm")
+            part = part.adding("block $i", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm", origin = at)).first
+        }
+        return Session(part, "blocks")
+    }
+
+    private fun ComposeUiTest.settle() {
+        repeat(3) { mainClock.advanceTimeByFrame() }
+        waitForIdle()
+    }
+
+    private companion object {
+        const val VOLUMES = 58
+        const val ROW = 10
+        const val ORBIT = 0.01
+        const val SWEEP = 40
+        const val WARM_UP = 500
+        const val FRAMES = 300
+        const val FRAME_MILLIS = 16L
+
+        /**
+         * The most a frame of the view turning may allocate, about 1.5 times what was measured on 2026-11-17: 12.6 KB with
+         * nothing picked, the view cube, Compose's snapshots and the test's own (34 KB while the view cube made lists, points and paths each
+         * frame); 135 KB with a face picked, its sizes and handles placed again for the view (260 KB before the face
+         * lookups were kept and the rays' searches stopped boxing).
+         */
+        const val TURN_BYTES = 19_000L
+        const val TURN_PICKED_BYTES = 200_000L
+
+        /**
+         * The most a frame of the pointer moving may allocate, the test's own mouse events counted, about 12 KB of it:
+         * 30 KB measured on 2026-11-17, from 50 KB while each body the pointer's ray was asked of made lists of its own.
+         */
+        const val HOVER_BYTES = 45_000L
+    }
+}

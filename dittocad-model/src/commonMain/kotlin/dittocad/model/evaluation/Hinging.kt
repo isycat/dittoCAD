@@ -17,8 +17,16 @@ import dittocad.model.document.PartId
  * the first end's axis, from the first end's axis origin to the second's.
  */
 internal object Hinging {
-    /** The relations [joint], a hinge or a slider between [ends], holds, its parts placed as [placements] says. */
-    fun relationsOf(joint: Joint, ends: Pair<Reference, Reference>, placements: Map<PartId, Transform>): List<Relation> {
+    /**
+     * The relations [joint], a hinge or a slider between [ends], holds, its parts placed as [placements] says; held [at]
+     * an angle turned or a travel slid, where it is given, as its limits measure them.
+     */
+    fun relationsOf(
+        joint: Joint,
+        ends: Pair<Reference, Reference>,
+        placements: Map<PartId, Transform>,
+        at: Double? = null,
+    ): List<Relation> {
         val (a, b) = axesOf(joint, ends)
         val (one, other) = placedOf(a, placements) to placedOf(b, placements)
         val kept = if (joint.holds == JointKind.HINGE) {
@@ -30,7 +38,15 @@ internal object Hinging {
             val world = one.direction(square)
             Relation.Parallel(Reference.Axis(a.part, a.origin, square), Reference.Axis(b.part, b.origin, other.inverse().direction(world)))
         }
-        return listOf(Relation.Concentric(a, b), kept)
+        val driven = at?.let { value ->
+            if (joint.holds == JointKind.HINGE) {
+                val turned = Transform.rotation(a.direction, value).direction(xSquareTo(a.direction))
+                Relation.Parallel(Reference.Axis(a.part, a.origin, turned), Reference.Axis(b.part, b.origin, xSquareTo(b.direction)))
+            } else {
+                Relation.Offset(Reference.PlaneFace(a.part, a.origin, a.direction), Reference.Point(b.part, b.origin), value)
+            }
+        }
+        return listOfNotNull(Relation.Concentric(a, b), kept, driven)
     }
 
     /** How far [joint] may turn or slide, from [low] to [high] in radians or millimetres; an [AngleLimit] or a [LinearLimit]. */

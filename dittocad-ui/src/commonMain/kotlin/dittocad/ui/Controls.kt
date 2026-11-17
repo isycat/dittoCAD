@@ -94,13 +94,12 @@ fun controlCheck(control: Control): (String) -> FieldCheck = { text ->
 @Composable
 fun ControlRow(control: Control, set: (ControlValue) -> Unit) {
     when (val type = control.type) {
-        ControlType.Truth -> Row(
-            Modifier.fillMaxWidth().padding(vertical = 3.dp).testTag("$CONTROL_ROW:${control.id.value}"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(control.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            Switch(checked = control.value == TRUE, onCheckedChange = { set(if (it) TRUE else FALSE) })
-        }
+        ControlType.Truth -> SwitchField(
+            control.label,
+            control.value == TRUE,
+            { set(if (it) TRUE else FALSE) },
+            Modifier.testTag("$CONTROL_ROW:${control.id.value}"),
+        )
         is ControlType.Choice -> {
             val chosen = (control.value as? ControlValue.Entry)?.name
             if (type.entries.size <= CHOICES_IN_A_ROW) {

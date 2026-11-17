@@ -329,4 +329,44 @@ class JoinTest {
         assertEquals(30.0, axisNow().x, 1e-6)
         session.endGesture()
     }
+
+    @Test
+    fun aHingeHeldAtAnAngleTurnsThePinAndASweepLeavesItAsItWas() {
+        session.view.select(round("P1"))
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        val hinge = session.document.joints.single().copy(holds = JointKind.HINGE, value = "0 deg", upTo = "90 deg")
+        assertNull(session.setJoints(listOf(hinge)))
+        session.drive(0, "30 deg")
+        assertEquals("30 deg", session.document.joints.single().at)
+        assertNull(session.joined().problems[0])
+        val held = session.document
+        kotlinx.coroutines.runBlocking { session.sweep(0) }
+        assertEquals(held, session.document, "a sweep leaves it as it was")
+    }
+
+    @Test
+    fun aPinFreeOfJointsDraggedWithCtrlTurnsAboutItsMiddleAsThePointerGoesRound() {
+        session.view.select(Selection.Part(p2))
+        val pin = round("P2")
+        val middle = faceMiddle(pin)
+        val facing = Vec3(0.0, 0.0, -1.0)
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing) { 0.1 })
+        val axis = (pin.face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, middle.z) }
+        val ray = { x: Double, y: Double -> Ray(axis + Vec3(x, y, 200.0), -facing) }
+        // Round its axis from +X to +Y, Ctrl held: a quarter turn, its axis where it was.
+        session.dragPart(drag, ray(20.0, 0.0), turning = true)
+        session.dragPart(drag, ray(14.0, 14.0), turning = true)
+        session.dragPart(drag, ray(0.0, 20.0), turning = true)
+        val placed = dittocad.model.evaluation.Joining.placementOf(session.document, p2)
+        assertEquals(1.0, placed.direction(Vec3.X).y, 1e-6, "turned a quarter turn: ${placed.direction(Vec3.X)}")
+        val now = (round("P2").face.surface as Cylinder).frame.origin
+        assertEquals(axis.x, now.x, 1e-6)
+        assertEquals(axis.y, now.y, 1e-6)
+        assertEquals("Turning Pin", session.view.partDragSays?.first)
+        // Ctrl let go, it follows the pointer again from where it is held, without a jump.
+        session.dragPart(drag, ray(0.0, 20.0))
+        assertEquals(axis.x, (round("P2").face.surface as Cylinder).frame.origin.x, 1e-6)
+        session.endGesture()
+    }
 }

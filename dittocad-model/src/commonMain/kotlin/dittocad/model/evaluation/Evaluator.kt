@@ -114,7 +114,9 @@ import dittocad.code.units.Unit as MeasureUnit
  * its own, so evaluating one leaves another's as it was; a part gone from its document takes its cache with it. Code
  * features run through [scripts], the front end of the language their source is written in; an evaluator without one
  * reports each code feature as a problem. The files a part imports are read through [tasks]: side by side where the
- * platform has threads.
+ * platform has threads. So are the chains of a part's steps that read nothing of each other made, the first time the
+ * part is evaluated ([Ahead]): what each makes apart is kept as any result is, and the evaluation, in the part's order
+ * as ever, takes it where what it saw of the volumes holds among them all.
  */
 class Evaluator(
     private val tolerance: Tolerance = Tolerance.DEFAULT,
@@ -123,6 +125,7 @@ class Evaluator(
 ) {
     private val parts = HashMap<PartId, PartEvaluator>()
     private var computedByGoneParts = 0
+    private var aheadByGoneParts = 0
     private var builtByGoneParts = 0
     private var readByGoneParts = 0
 
@@ -131,6 +134,9 @@ class Evaluator(
 
     /** Features computed rather than taken from the cache, over this evaluator's lifetime. */
     val computations: Int get() = computedByGoneParts + parts.values.sumOf { it.did.computations }
+
+    /** Of [computations], those made of chains apart, ahead of the evaluations that took them: all of them on a part first opened. */
+    val computedAhead: Int get() = aheadByGoneParts + parts.values.sumOf { it.did.ahead }
 
     /** How many times a sketch's regions were found on the plane it lies in, over the evaluator's life: once while neither changes. */
     val sketchesDrawn: Int get() = parts.values.sumOf { it.did.sketchesDrawn }
@@ -209,6 +215,7 @@ class Evaluator(
         parts.keys.filterNot { it in kept }.forEach { gone ->
             parts.remove(gone)?.let {
                 computedByGoneParts += it.did.computations
+                aheadByGoneParts += it.did.ahead
                 builtByGoneParts += it.instructionsBuilt
                 readByGoneParts += it.filesRead
             }
@@ -219,18 +226,18 @@ class Evaluator(
 }
 
 /** One part's evaluations and their caches. */
-private class PartEvaluator(private val tolerance: Tolerance, private val scripts: Frontend?, tasks: Tasks) {
+private class PartEvaluator(val tolerance: Tolerance, private val scripts: Frontend?, val tasks: Tasks) {
     /**
      * What each feature made, by all that decides it but the bodies it was given: of those, each result keeps what its
      * computation saw, and stands while that holds.
      */
-    private val cache = HashMap<String, MutableList<Remembered<Computed>>>()
+    val cache = HashMap<String, MutableList<Remembered<Computed>>>()
     private val elementResults = HashMap<String, Pair<List<Any?>, Model>>()
     private val sketchResults = HashMap<String, SketchComputed>()
 
     // Sketches solved anew where the edges their curves use lie, by their key and those places.
     private val usedSolves = HashMap<String, SketchSolve?>()
-    private val instructions = InstructionCache(tolerance)
+    val instructions = InstructionCache(tolerance)
 
     /**
      * The cache keys each of the last few evaluations used, the latest last: what they made is kept, so undoing as many
@@ -266,7 +273,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private val steps = Steps()
     private var states = 0
 
-    val instructionsBuilt: Int get() = instructions.builds
+    val instructionsBuilt: Int get() = instructions.builds + did.builtAhead
 
     fun evaluate(
         given: Part,
@@ -293,6 +300,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         }
         val problems = scope.problems + placements.problems + datumProblems
         stepFiles.readFor(part)
+        if (!passing && tasks.sideBySide) ahead(part, shared, links, run(false)::faceMakersOf, superseded)
         return try {
             // Cuts are held back once: where that does not come to what the order makes, every step goes in its place.
             try {
@@ -2080,6 +2088,48 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         fun problemOf(failure: Failure) =
             Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix, fault = failure.trace)
     }
+}
+
+/**
+ * [part]'s chains of steps each made in an evaluator of its own, side by side, and what they made kept in this one for
+ * its evaluation in order to find; the chains whose volumes meet are then made again together, from what each made
+ * alone. Nothing is done where the part has no chains to make apart ([Ahead.chainsOf]), nor kept of a request
+ * [superseded] on the way.
+ */
+private fun PartEvaluator.ahead(
+    part: Part,
+    shared: List<Parameter>,
+    links: Map<FeatureId, Set<FeatureId>>,
+    makers: (Feature) -> List<FeatureId>,
+    superseded: () -> Boolean,
+) {
+    val chains = Ahead.chainsOf(part, makers) { it in fronts.stepKeys } ?: return
+    val apart = { chain: Chain, from: List<PartEvaluator> ->
+        {
+            PartEvaluator(tolerance, null, Tasks.ONE_BY_ONE).let { alone ->
+                from.forEach(alone::take)
+                alone to alone.evaluate(chain.part, shared, links, false, superseded)
+            }
+        }
+    }
+    val alone = tasks.all(chains.map { apart(it, emptyList()) })
+    val made = alone.map { it.second ?: return }
+    val meeting = Ahead.meeting(chains, made, tolerance.linear).filter { it.size > 1 }
+    val together = tasks.all(
+        meeting.map { met -> apart(Ahead.together(part, met.flatMap { chains[it].steps }), met.map { alone[it].first }) },
+    )
+    (alone + together).forEach { (evaluator, _) ->
+        take(evaluator)
+        did.computations += evaluator.did.computations
+        did.ahead += evaluator.did.computations
+        did.builtAhead += evaluator.instructions.builds
+    }
+}
+
+/** Keeps what [other] made of each step as results of this one's own, to stand where what they saw of the volumes holds. */
+private fun PartEvaluator.take(other: PartEvaluator) = other.cache.forEach { (given, results) ->
+    val kept = cache.getOrPut(given, ::ArrayList)
+    results.filter { result -> kept.none { it.key == result.key } }.forEach { kept += Remembered(it.key, it.seen, it.made, it.named) }
 }
 
 /**

@@ -36,15 +36,34 @@ internal fun ballHandlesOf(feature: Feature, parameters: Map<String, Quantity>, 
  */
 internal fun clearOfAxes(camera: Camera): Vec3 {
     val (right, up) = camera.right to camera.up
-    val drawn = listOf(Vec3.X, Vec3.Y, Vec3.Z).map { it.dot(right) to it.dot(up) }
-        .map { (x, y) -> Triple(x, y, hypot(x, y)) }.filter { it.third > SEEN_END_ON }
-    val ways = (0 until WAYS).map { 2 * PI * it / WAYS }
-    val best = ways.maxBy { angle ->
+    // Each model axis as drawn, read one at a time: as lists of pairs and triples, asked again every frame the view
+    // turns with a ball picked, they were garbage of their own.
+    var best = 0.0
+    var bestScore = Double.NEGATIVE_INFINITY
+    for (way in 0 until WAYS) {
+        val angle = 2 * PI * way / WAYS
         val (x, y) = cos(angle) to sin(angle)
-        val apart = drawn.minOfOrNull { (ax, ay, length) -> 1 - abs(x * ax + y * ay) / length } ?: 1.0
-        apart + UP_RIGHT * (x + y)
+        var apart = Double.POSITIVE_INFINITY
+        for (axis in 0 until 3) {
+            val ax = right.along(axis)
+            val ay = up.along(axis)
+            val length = hypot(ax, ay)
+            if (length > SEEN_END_ON) apart = minOf(apart, 1 - abs(x * ax + y * ay) / length)
+        }
+        val score = (if (apart.isInfinite()) 1.0 else apart) + UP_RIGHT * (x + y)
+        if (score > bestScore) {
+            bestScore = score
+            best = angle
+        }
     }
     return right * cos(best) + up * sin(best)
+}
+
+/** This vector's part along model axis [axis]: what the axis's unit vector, dotted with it, gives. */
+private fun Vec3.along(axis: Int): Double = when (axis) {
+    0 -> x
+    1 -> y
+    else -> z
 }
 
 // The ways out a ball's radius handle is tried along, round the screen; an axis drawn shorter than this share of its

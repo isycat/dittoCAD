@@ -38,7 +38,6 @@ class MadeFacesTest {
         repeat(TURNS) {
             MadeFaces.of(scene).of(chamfer)
             highlightedFaces(session, Selection.Feature(blocks[it % BLOCKS]))
-            session.view.highlightedLast = null
         }
         assertEquals(asked, MadeFaces.work.count, "faces read again while the scene stayed the same")
         // What each finds is what asking every face finds.
