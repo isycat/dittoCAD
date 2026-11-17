@@ -984,8 +984,8 @@ data class Document(
         // placed reflected in a plane, as a mirror unlinked stands. Version 93 a turn about a line fixed where it lay.
         // Version 94 a construction point midway between corners, or at an edge's middle, following them. Version 95
         // ball joints. Version 96 parts imported from another document, linked to it. Version 98 sketches drawn in space,
-        // held to the model's faces, edges and axes.
-        const val VERSION = 98
+        // held to the model's faces, edges and axes. Version 99 hinge and slider joints, with limits.
+        const val VERSION = 99
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

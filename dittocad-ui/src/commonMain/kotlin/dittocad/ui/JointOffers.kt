@@ -16,7 +16,7 @@ import kotlin.math.abs
 internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
     if (view.inPart) return
     snapped?.let {
-        view.jointOffer = it.copy(name = freeName(JOINT, document.joints.map { joint -> joint.name }))
+        view.jointOffer = inferredOnAxis(it.copy(name = freeName(JOINT, document.joints.map { joint -> joint.name })))
         return
     }
     val faces = view.shown.faces.filterNot { it.body.startsWith(CLASH) }
@@ -27,14 +27,14 @@ internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
         .minByOrNull { it.third.second }
         ?: return
     val (other, one, fit) = best
-    view.jointOffer = Joint(freeName(JOINT, document.joints.map { it.name }), partFaceOf(other), partFaceOf(one), fit.first)
+    view.jointOffer = inferredOnAxis(Joint(freeName(JOINT, document.joints.map { it.name }), partFaceOf(other), partFaceOf(one), fit.first))
 }
 
 /** Makes the joint offered, placing the parts so it holds, or says why it cannot. */
 internal fun Session.acceptJointOffer() {
     val offer = view.jointOffer ?: return
     view.jointOffer = null
-    setJoints(document.joints + offer, document.joints.size)?.let(::refuse)
+    setJoints(document.joints + inferredOnAxis(offer), document.joints.size)?.let(::refuse)
 }
 
 /** The two parts picked whole while the document is looked at whole, as rows: what a joint at their origins holds. */

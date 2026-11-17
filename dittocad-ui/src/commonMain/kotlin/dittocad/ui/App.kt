@@ -728,11 +728,17 @@ private fun Confirmation(title: String, question: String, detail: String, answer
 /** Marks the questions asked over the window. */
 const val CONFIRMATION = "confirmation"
 
-/** Every command, those not available now greyed out, the selection's actions first, each with its menu, icon and keys. */
+/**
+ * Every command, those not available now greyed out, the selection's actions first, then those run from it last, each
+ * with its menu, icon and keys.
+ */
 @Composable
 private fun Palette(workspace: Workspace) {
+    val list = workspace.paletteList?.let(workspace.quickLists::at)
     val (forSelection, rest) = workspace.commands.partition { it.forSelection && it.available(workspace) }
-    val items = (forSelection + rest).map { command ->
+    val listed = list?.commands?.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }
+        ?: (forSelection + workspace.recentCommands.first(rest) { it.id })
+    val items = listed.map { command ->
         val look = command.lookIn(workspace)
         PaletteItem(
             look.title,
@@ -740,13 +746,23 @@ private fun Palette(workspace: Workspace) {
             icon = look.icon,
             shortcut = workspace.keymap.keysFor(command.id),
             enabled = command.available(workspace),
-        ) { workspace.runCommand(command.id) }
+        ) {
+            workspace.recentCommands.ran(command.id)
+            workspace.runCommand(command.id)
+        }
     }
-    val found = workspace.front?.let(::partItems).orEmpty()
-    ClosesOnEscape { workspace.paletteOpen = false }
-    CommandPalette(items + found, onDismiss = {
+    val found = if (list == null) workspace.front?.let(::partItems).orEmpty() else emptyList()
+    val close = {
         workspace.paletteOpen = false
-    }, placeholder = "Search commands, elements, features and parameters")
+        workspace.paletteList = null
+    }
+    ClosesOnEscape(close)
+    CommandPalette(
+        items + found,
+        onDismiss = close,
+        placeholder =
+        list?.let { "Search ${it.name}" } ?: "Search commands, elements, features and parameters",
+    )
 }
 
 /**

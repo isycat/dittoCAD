@@ -320,7 +320,18 @@ private fun JointsSection(session: Session) {
         }
         // Stops stay stops, and a joint that holds the parts stays one.
         val kinds = JointKind.entries.filter { it.stops == joint.holds.stops }
-        Choice("Holds", kinds, joint.holds, { it.word.replaceFirstChar(Char::uppercase) }) { set(joint.copy(holds = it)) }
+        Choice("Holds", kinds, joint.holds, { it.word.replaceFirstChar(Char::uppercase) }) { kind ->
+            // A hinge or a slider starts free, its limits both nothing, in its own kind of size.
+            val none = if (kind.length) startingSize(0.0) else Units.written.angle(0.0)
+            set(if (kind.limits && kind != joint.holds) joint.copy(holds = kind, value = none, upTo = none) else joint.copy(holds = kind))
+        }
+        if (joint.holds.limits) {
+            // Limits the same are none: it turns or slides freely.
+            val check =
+                expressionCheck(session.evaluation.parameters.ofDocument, if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE)
+            NumberField("From", joint.value, check, { set(joint.copy(value = it)) })
+            NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
+        }
         if (joint.holds.sized) {
             val dimension = if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE
             val check = expressionCheck(session.evaluation.parameters.ofDocument, dimension)

@@ -75,6 +75,9 @@ class Workspace(
         private set
     var paletteOpen: Boolean by mutableStateOf(false)
 
+    /** The quick list the palette is open on, by its number, its commands alone listed; null for every command. */
+    var paletteList: Int? by mutableStateOf(null)
+
     /** The menus, palettes and questions open over the window. */
     val popups = OpenPopups()
 
@@ -115,6 +118,12 @@ class Workspace(
     var opened: (OpenTime) -> Unit = {}
 
     val keymap = Keymap(preferences)
+
+    /** The commands last run from the palette, listed first there. */
+    val recentCommands = RecentCommands(preferences)
+
+    /** The user's quick lists, each opening the palette on its commands alone. */
+    val quickLists = QuickLists(preferences)
     val panels = PanelPlaces(preferences)
     val viewing = Viewing(preferences)
     val motionSettings = MotionSettings(preferences)

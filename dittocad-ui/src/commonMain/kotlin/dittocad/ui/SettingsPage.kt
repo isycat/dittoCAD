@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -76,6 +77,7 @@ private class Conflict(val command: String, val keys: String, val holder: String
 enum class SettingsSection(val title: String, val icon: ImageVector) {
     GENERAL("General", Icons.Outlined.Tune),
     KEYBINDINGS("Keybindings", Icons.Outlined.Keyboard),
+    QUICK_LISTS("Quick lists", Icons.AutoMirrored.Outlined.PlaylistPlay),
 }
 
 /**
@@ -98,13 +100,14 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
         when (section) {
             SettingsSection.GENERAL -> GeneralSettings(workspace)
             SettingsSection.KEYBINDINGS -> KeySettings(workspace)
+            SettingsSection.QUICK_LISTS -> QuickListSettings(workspace)
         }
     }
 }
 
 /** One page of the settings, as wide as the start page at most; the rail names it. */
 @Composable
-private fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
     HintedColumn(Modifier.fillMaxSize(), Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp), content = content)
     }
@@ -370,7 +373,9 @@ private fun KeyRow(
         Box(Modifier.width(ICON_COLUMN)) {
             command.icon?.let { Icon(it, null, Modifier.size(ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
-        Text(command.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        // A quick list is listed under the name the user gave it.
+        val title = if (command in QuickLists.COMMANDS) command.lookIn(workspace).title else command.title
+        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Caption(command.category, Modifier.width(CATEGORY_COLUMN))
         // Where the keys act, any of the scopes, at least one (report 366).
         Row(Modifier.width(SCOPES_COLUMN).testTag(KEY_SCOPES)) {

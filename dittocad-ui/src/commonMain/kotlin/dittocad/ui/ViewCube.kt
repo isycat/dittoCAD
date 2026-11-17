@@ -155,37 +155,35 @@ fun ViewCube(
     }
     Canvas(modifier.size(CUBE_SIZE).testTag(VIEW_CUBE).semantics { contentDescription = "view cube" }.then(input)) {
         val camera = seen()
+        // The camera's turn worked out once a frame, not for each of the hundred or so points drawn.
+        val sight = CubeSight(camera, size)
         // Each axis's letter where the cube is in front of it goes first, for the cube to cover.
         val letters = AXES.mapIndexed { index, (direction, _, _) ->
             val tip = CORNER + direction * (AXIS_LENGTH + LETTER_GAP)
             val layout = letterLayouts[index]
-            Triple(
-                hidden(tip, camera.facing),
-                layout,
-                cubePoint(camera, size, tip) - Offset(layout.size.width / 2f, layout.size.height / 2f),
-            )
+            Triple(hidden(tip, sight.facing), layout, sight.point(tip) - Offset(layout.size.width / 2f, layout.size.height / 2f))
         }
         letters.filter { it.first }.forEach { (_, layout, at) -> drawText(layout, topLeft = at) }
-        visibleFaces(camera).forEach { face ->
-            val quad = face.onScreen(camera, size)
-            CELLS.forEach { (column, row) ->
-                val cell = quad.cell(column, row)
-                val lit = face.viewOf(column, row) == hovered
-                drawPath(cell, if (lit) colors.primary.copy(alpha = LIT) else colors.surfaceContainerHighest)
+        visibleFaces(sight.facing).forEach { face ->
+            val quad = face.onScreen(sight)
+            // The face in one, and over it only the cell the pointer lights: its nine cells are one colour otherwise.
+            val outline = quad.outline()
+            drawPath(outline, colors.surfaceContainerHighest)
+            CELLS.firstOrNull { (column, row) -> face.viewOf(column, row) == hovered }?.let { (column, row) ->
+                drawPath(quad.cell(column, row), colors.primary.copy(alpha = LIT))
             }
-            drawPath(quad.outline(), colors.outline, style = Stroke(EDGE.toPx()))
+            drawPath(outline, colors.outline, style = Stroke(EDGE.toPx()))
             val layout = faceLayouts.getValue(face)
             withTransform({ transform(quad.labelMatrix(layout.size.width.toFloat(), layout.size.height.toFloat())) }) {
-                drawText(layout, alpha = colors.onSurfaceVariant.alpha * face.legibility(camera))
+                drawText(layout, alpha = colors.onSurfaceVariant.alpha * face.legibility(sight.facing))
             }
         }
-        // Over the cube, fainter where the cube is in front of it, so every axis shows from any side.
+        // Over the cube, fainter where the cube is in front of it, so every axis shows from any side: each stretch
+        // the cube hides or not drawn as one line.
         AXES.forEach { (direction, colour, _) ->
-            for (step in 0 until AXIS_STEPS) {
-                val (from, to) = step * AXIS_LENGTH / AXIS_STEPS to (step + 1) * AXIS_LENGTH / AXIS_STEPS
-                val faint = hidden(CORNER + direction * ((from + to) / 2), camera.facing)
-                val ends = listOf(from, to).map { cubePoint(camera, size, CORNER + direction * it) }
-                drawLine(colour.copy(alpha = if (faint) BEHIND else 1f), ends[0], ends[1], AXIS.toPx())
+            axisStretches(direction, sight.facing).forEach { (from, to, faint) ->
+                val (start, end) = sight.point(CORNER + direction * from) to sight.point(CORNER + direction * to)
+                drawLine(colour.copy(alpha = if (faint) BEHIND else 1f), start, end, AXIS.toPx())
             }
         }
         letters.filterNot { it.first }.forEach { (_, layout, at) -> drawText(layout, topLeft = at) }
@@ -268,10 +266,10 @@ private class CubeFace(val normal: CubeView, val right: CubeView, val up: CubeVi
     /** The view the cell in [column] and [row] stands for, counting from the label's top left: a corner, an edge or the face. */
     fun viewOf(column: Int, row: Int): CubeView = normal + right * (column - 1) + up * (1 - row)
 
-    fun legibility(camera: Camera): Float = (normal.direction dot camera.facing).toFloat().times(LEGIBILITY).coerceIn(0f, 1f)
+    fun legibility(facing: Vec3): Float = (normal.direction dot facing).toFloat().times(LEGIBILITY).coerceIn(0f, 1f)
 
-    fun onScreen(camera: Camera, size: Size): Quad {
-        fun point(p: Vec3) = cubePoint(camera, size, p)
+    fun onScreen(sight: CubeSight): Quad {
+        fun point(p: Vec3) = sight.point(p)
         val origin = point(normal.direction - right.direction + up.direction)
         return Quad(
             origin,
@@ -318,11 +316,37 @@ private class Quad(val origin: Offset, val across: Offset, val down: Offset) {
     }
 }
 
-/** Where [p], in the cube's own units (the cube from -1 to 1), is drawn in an image of [size] as [camera] turns it. */
-private fun cubePoint(camera: Camera, size: Size, p: Vec3): Offset {
-    val centre = Offset(size.width / 2, size.height / 2)
-    val scale = size.minDimension / 2 / sqrt(3f) * CUBE_FILL
-    return camera.onScreen(p).let { centre + Offset(it.x.toFloat(), -it.y.toFloat()) * scale }
+/** How [camera] turns the cube in an image of [size]: its ways right, up and towards the viewer, worked out once. */
+private class CubeSight(camera: Camera, size: Size) {
+    val facing = camera.facing
+    private val right = camera.right
+    private val up = camera.up
+    private val centre = Offset(size.width / 2, size.height / 2)
+    private val scale = size.minDimension / 2 / sqrt(3f) * CUBE_FILL
+
+    /** Where [p], in the cube's own units (the cube from -1 to 1), is drawn. */
+    fun point(p: Vec3): Offset = centre + Offset((p dot right).toFloat(), -(p dot up).toFloat()) * scale
+}
+
+/**
+ * The axis along [direction] from the cube's corner, in [AXIS_STEPS] steps, as runs of steps the cube hides from a view
+ * from [facing] or not: from and to, in the cube's units along it, and whether hidden.
+ */
+private fun axisStretches(direction: Vec3, facing: Vec3): List<Triple<Double, Double, Boolean>> {
+    val stretches = mutableListOf<Triple<Double, Double, Boolean>>()
+    for (step in 0 until AXIS_STEPS) {
+        val (from, to) = step * AXIS_LENGTH / AXIS_STEPS to (step + 1) * AXIS_LENGTH / AXIS_STEPS
+        val faint = hidden(CORNER + direction * ((from + to) / 2), facing)
+        val last = stretches.lastOrNull()
+        if (last != null &&
+            last.third == faint
+        ) {
+            stretches[stretches.size - 1] = Triple(last.first, to, faint)
+        } else {
+            stretches += Triple(from, to, faint)
+        }
+    }
+    return stretches
 }
 
 private fun polygon(corners: List<Offset>) = Path().apply {
@@ -331,12 +355,14 @@ private fun polygon(corners: List<Offset>) = Path().apply {
     close()
 }
 
-private fun visibleFaces(camera: Camera): List<CubeFace> = FACES.filter { (it.normal.direction dot camera.facing) > FACING }
+private fun visibleFaces(facing: Vec3): List<CubeFace> = FACES.filter { (it.normal.direction dot facing) > FACING }
 
 /** The view under [at] on a cube drawn [width] by [height] pixels, or null where no face is. */
 internal fun viewAt(camera: Camera, at: Offset, width: Float, height: Float): CubeView? =
-    visibleFaces(camera).firstNotNullOfOrNull { face ->
-        face.onScreen(camera, Size(width, height)).fractionsAt(at)?.let { (u, v) -> face.viewOf(band(u), band(v)) }
+    CubeSight(camera, Size(width, height)).let { sight ->
+        visibleFaces(sight.facing).firstNotNullOfOrNull { face ->
+            face.onScreen(sight).fractionsAt(at)?.let { (u, v) -> face.viewOf(band(u), band(v)) }
+        }
     }
 
 private fun band(fraction: Float): Int = BANDS.indexOfFirst { (from, to) -> fraction in from..to }.coerceAtLeast(0)

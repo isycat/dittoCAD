@@ -21,7 +21,12 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     override val periodV: Double? get() = base.periodV
 
-    override fun point(uv: Vec2): Vec3 = base.point(uv) + base.normal(uv) * distance
+    override fun point(uv: Vec2): Vec3 = jet?.takeIf { it.first == uv }?.second
+        ?.let { at -> (at.du cross at.dv).takeIf { it.length > crossFloor }?.let { at.point + it.normalized() * distance } }
+        ?: (base.point(uv) + base.normal(uv) * distance)
+
+    /** The base at the parameters the offset's derivatives were last asked at: its point there is most often asked for next. */
+    private var jet: Pair<Vec2, BSplineSurface.Curved>? = null
 
     /** The base's normal, turned where the offset has passed a centre of curvature one way and not the other. */
     override fun normal(uv: Vec2): Vec3 = base.normal(uv) * side(uv)
@@ -50,7 +55,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
 
     /** The base's derivatives and its normal's: the normal of unit length turns square to itself. */
     override fun derivatives(uv: Vec2): Pair<Vec3, Vec3> {
-        val at = base.curved(uv)
+        val at = jet?.takeIf { it.first == uv }?.second ?: base.curved(uv).also { jet = uv to it }
         val cross = at.du cross at.dv
         val length = cross.length
         if (length == 0.0) return at.du to at.dv

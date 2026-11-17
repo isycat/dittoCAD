@@ -14,8 +14,10 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PartId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.render.Offscreen
@@ -36,11 +38,14 @@ import dittocad.ui.applyTool
 import dittocad.ui.chamferPickedEdge
 import dittocad.ui.dragPickedFace
 import dittocad.ui.editSketch
+import dittocad.ui.frame
 import dittocad.ui.lifted
 import dittocad.ui.newSketch
 import dittocad.ui.sketchOf
 import dittocad.ui.update
 import dittocad.ui.withCircle
+import dittocad.viewport.Camera
+import dittocad.viewport.Picking
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
@@ -51,6 +56,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import kotlin.math.abs
 
 private const val UI_WIDTH = 1443
 private const val UI_HEIGHT = 900
@@ -76,6 +82,9 @@ private const val EDGE_TRIES = 12
  * [SHOW_SECONDS] on Wabeco, opened as 58 parts, and the check ran to the deploy's limit.
  */
 private const val EDGE_TRY_SECONDS = 3L
+
+/** How much nearer the eye than an edge's middle, as a share of its distance, a face may be met and the edge still be seen. */
+private const val SEEN_SLACK = 1e-4
 
 /** The share of the middle of the window the model must cover, in coloured pixels. */
 private const val COVERED = 0.01
@@ -280,28 +289,21 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         // applied first, as Enter does, so the double click is a plain one (the check found nothing selected without).
         step("applying the chamfer waiting in its own context") { session.applyTool() }
         session.view.operation?.let { fail("$name: the chamfer's own context is still open after Apply: $it") }
-        // A file of several parts opens looked at whole, where a click picks a part and never an edge: the largest part,
-        // the one the view shows most of, is entered first, as a double click on it does. Each edge tried in the whole,
-        // or on a part a few pixels across, took the full wait (Wabeco, opened as 58 parts).
-        if (!session.view.inPart) {
-            val largest = session.document.parts.maxBy { part ->
-                session.resultOf(part.id).scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)?.size?.length ?: 0.0
-            }
-            step("entering the largest part") { session.view.enterPart(largest.id) }
-            frame("the frame in the part")
-        }
         val bounds = step("finding the model view") {
             scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.firstOrNull { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(MODEL_VIEW)
             }?.boundsInRoot
         } ?: fail("$name: no model view")
+        enterMostSeenPart(session, bounds.width.toInt(), bounds.height.toInt())
         // Where a click picks an edge: the middle of an edge, longest on the screen first, tried with a single click,
         // since a short edge's middle is within reach of its corners and picks one of them (the check found the chamfer
         // selected so: a double click on a corner climbs to what made it).
         val candidates = step("finding the edges longest on the screen") {
             val camera = session.view.camera
             val (width, height) = bounds.width.toInt() to bounds.height.toInt()
-            session.scene.faces.flatMap { it.face.edges }.distinct().mapNotNull { edge ->
+            // Only an edge whose middle the view shows, no face of any part nearer the eye there: what a user would click.
+            val picking = Picking(session.view.drawing.scene)
+            session.scene.faces.flatMap { it.face.edges }.distinct().filter { seen(picking, camera, it.midpoint) }.mapNotNull { edge ->
                 val ends = listOf(edge.startVertex.position, edge.endVertex.position, edge.midpoint)
                     .map { camera.project(it, width, height)?.pixel ?: return@mapNotNull null }
                 val middle = Offset(ends[2].x.toFloat(), ends[2].y.toFloat())
@@ -333,6 +335,36 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         if (!settles("the edge's chain selected") { session.view.selection is Selection.Edges }) {
             fail("$name: a double click on an edge selected ${session.view.selection}, not its chain of edges")
         }
+    }
+
+    /**
+     * The part of a file of several parts the view shows most of entered and framed, as a user double-clicks one and
+     * presses F, where the document is looked at whole: there a click picks a part and never an edge. Each edge tried in
+     * the whole took the full wait (Wabeco, opened as 58 parts); the RC buggy's largest part, a long rod, lay behind
+     * others.
+     */
+    private fun enterMostSeenPart(session: Session, width: Int, height: Int) {
+        if (session.view.inPart) return
+        // The part whose edges the view shows longest where nothing is in front of them, as a user picks one to work on.
+        val part = step("finding the part seen most") {
+            val camera = session.view.camera
+            val scene = session.view.drawing.scene
+            val picking = Picking(scene)
+            val ids = session.document.parts.map { it.id }.toSet()
+            scene.bodies.maxBy { body ->
+                body.body.edges.filter { seen(picking, camera, it.midpoint) }.maxOfOrNull { edge ->
+                    val ends = listOf(edge.startVertex.position, edge.endVertex.position).map { camera.project(it, width, height)?.pixel }
+                    if (ends.any { it == null }) 0.0 else ends[0]!!.distanceTo(ends[1]!!)
+                } ?: 0.0
+            }.id.substringBefore(PART_MARK).let(::PartId).takeIf { it in ids } ?: session.active
+        }
+        step("entering the part seen most, framed") {
+            session.view.enterPart(part)
+            session.evaluation.bodies.keys.firstOrNull()?.let { session.view.select(Selection.Body(it)) }
+            session.view.frame()
+            session.view.select(Selection.Empty)
+        }
+        frame("the frame in the part")
     }
 
     /**
@@ -629,3 +661,12 @@ private fun sameImage(a: Image, b: Image): Boolean {
     val (pa, pb) = pixelsOf(a) to pixelsOf(b)
     return middle().all { (x, y) -> pa.getColor(x, y) == pb.getColor(x, y) }
 }
+
+/** Whether the view shows [point]: no face of what [picking] holds lies nearer the eye along the line of sight to it. */
+private fun seen(picking: Picking, camera: Camera, point: Vec3): Boolean {
+    val (ray, along) = camera.sightOf(point)
+    return (picking.hitAt(ray)?.second ?: Double.POSITIVE_INFINITY) >= along - SEEN_SLACK * maxOf(1.0, abs(along))
+}
+
+/** What tells a part's id from its body's in the ids of the bodies the view draws of parts not being edited. */
+private const val PART_MARK = ":"

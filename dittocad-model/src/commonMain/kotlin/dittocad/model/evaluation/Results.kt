@@ -268,6 +268,16 @@ class Evaluation(
     }
 
     /**
+     * This evaluation with the sketches [sketched] solved, in the plane and in space, over its own: as a drag in an open
+     * sketch shows it, the sketch solved anew and the volumes it is swept into as they were until the drag ends.
+     */
+    fun withSketchesOf(sketched: Evaluation): Evaluation = Evaluation(
+        order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches + sketched.sketches, scripts, featureBodies,
+        datums, scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder = false,
+        spaceSketches = spaceSketches + sketched.spaceSketches,
+    )
+
+    /**
      * Whether parameter [name] is [feature]'s own: a parameter of the part that feature alone reads, no other feature
      * and no other parameter, so a drag of what it sizes may set it without changing anything else (report 281).
      */

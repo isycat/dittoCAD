@@ -78,15 +78,12 @@ fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>): Cut {
     // square root of the drawing's error of it: that is the corner, no crossing.
     val touching = margin / sqrt(SIZE_MARGIN)
     // Only curves whose boxes meet can: a drawing of many shapes apart looks at each with its neighbours alone.
-    val boxes = pieces.map(::boxOf)
-    val found = pieces.indices.flatMap { i ->
-        pieces.indices.drop(i + 1).filter { j -> boxes[i].meets(boxes[j], margin) }.flatMap { j ->
-            RegionWork.pairs++
-            val shared = (ends[i] intersect ends[j]).map { corners[it] }
-            meetingsOf(pieces[i], pieces[j], margin)
-                .filter { it.x.isFinite() && it.y.isFinite() && shared.none { corner -> corner.distanceTo(it) <= touching } }
-                .map { Found(i, j, it) }
-        }
+    val found = meetingPairs(pieces.map(::boxOf), margin).flatMap { (i, j) ->
+        RegionWork.pairs++
+        val shared = (ends[i] intersect ends[j]).map { corners[it] }
+        meetingsOf(pieces[i], pieces[j], margin)
+            .filter { it.x.isFinite() && it.y.isFinite() && shared.none { corner -> corner.distanceTo(it) <= touching } }
+            .map { Found(i, j, it) }
     }
     // Each meeting is a corner: one there already, or a new one, and the curves it lies inside are cut there.
     val start = Triple(corners, List(curves.size) { emptySet<Int>() }, emptyList<Pair<Int, Int>>())
@@ -299,11 +296,13 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
         val back = leaving.indexOf(Way(way.curve, !way.forward))
         return leaving[(back - 1 + leaving.size) % leaving.size]
     }
-    val cycles = generateSequence(emptySet<Way>() to emptyList<List<Way>>()) { (used, found) ->
-        val first = ways.firstOrNull { it !in used } ?: return@generateSequence null
-        val cycle = generateSequence(first) { way -> next(way).takeIf { it != first } }.take(ways.size).toList()
-        (used + cycle) to (found + listOf(cycle))
-    }.last().second
+    // Each way walked once, round the first cycle it lies on.
+    val used = HashSet<Way>()
+    val cycles = ways.mapNotNull { first ->
+        first.takeIf { it !in used }?.let {
+            generateSequence(first) { way -> next(way).takeIf { it != first } }.take(ways.size).toList().also(used::addAll)
+        }
+    }
     val paths = cycles.map { cycle ->
         ProfileLoop.Path(corners[from(cycle.first())], cycle.map { pieceOf(curves[it.curve], it.forward, corners) }) to cycle
     }
@@ -316,13 +315,22 @@ private fun drawingsOf(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, a
         )
     }
     // A piece is the outline and the faces it reaches through the curves they share.
+    return drawingsFrom(paths, curves.size)
+}
+
+/**
+ * The drawings [paths] make, of [count] curves: each outline, gone round clockwise, with the faces it reaches through
+ * the curves they share. The curves each face goes round are one piece, and faces that share a curve are of one piece.
+ */
+private fun drawingsFrom(paths: List<Pair<ProfileLoop.Path, List<Way>>>, count: Int): List<Drawing> {
     val faces = paths.filter { it.first.signedArea() > 0.0 }
+    val piece = IntArray(count) { it }
+    fun root(of: Int): Int = if (piece[of] == of) of else root(piece[of]).also { piece[of] = it }
+    faces.forEach { (_, face) -> face.zipWithNext { a, b -> piece[root(b.curve)] = root(a.curve) } }
+    val facesOf = faces.indices.groupBy { root(faces[it].second.first().curve) }
     return paths.filter { it.first.signedArea() < 0.0 }.map { (outline, cycle) ->
-        val reached = generateSequence(cycle.map { it.curve }.toSet()) { joined ->
-            val more = faces.map { it.second.map(Way::curve) }.filter { it.any(joined::contains) }.flatten().toSet() + joined
-            more.takeIf { it.size > joined.size }
-        }.last()
-        Drawing(faces.filter { (_, face) -> face.any { it.curve in reached } }.map { it.first }, outline.reversed())
+        val reached = cycle.map { root(it.curve) }.toSet().flatMap { facesOf[it].orEmpty() }.sorted()
+        Drawing(reached.map { faces[it].first }, outline.reversed())
     }
 }
 
@@ -412,16 +420,15 @@ private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
     val pieces = curves.map { pieceOfDrawn(it, corners) }
     val ends = curves.map(::endsOfDrawn)
     val size = pieces.maxOfOrNull(::extent) ?: return
-    pieces.forEachIndexed { i, a ->
-        pieces.indices.drop(i + 1).forEach { j ->
-            meeting(a, pieces[j], ends[i].any(ends[j]::contains), size * SIZE_MARGIN)?.let { at ->
-                fail(
-                    FailureKind.INVALID_INPUT,
-                    "two curves of the drawing cross",
-                    at = listOf(lifted(frame, at)),
-                    remedy = "move them apart, or end them at a shared corner",
-                )
-            }
+    meetingPairs(pieces.map(::boxOf), size * SIZE_MARGIN).forEach { (i, j) ->
+        RegionWork.pairs++
+        meeting(pieces[i], pieces[j], ends[i].any(ends[j]::contains), size * SIZE_MARGIN)?.let { at ->
+            fail(
+                FailureKind.INVALID_INPUT,
+                "two curves of the drawing cross",
+                at = listOf(lifted(frame, at)),
+                remedy = "move them apart, or end them at a shared corner",
+            )
         }
     }
 }
@@ -433,8 +440,34 @@ internal object RegionWork {
 
 /** The box round a piece, from its lowest corner to its highest. */
 private class PieceBox(val low: Vec2, val high: Vec2) {
+    fun holds(at: Vec2) = at.x in low.x..high.x && at.y in low.y..high.y
+
     fun meets(other: PieceBox, margin: Double) = low.x <= other.high.x + margin && other.low.x <= high.x + margin &&
         low.y <= other.high.y + margin && other.low.y <= high.y + margin
+}
+
+/**
+ * The pairs of [boxes], by index, the lower first, that meet within [margin], in order: swept along x, so each box is
+ * tried only against those that reach as far along as it starts, never against every other.
+ */
+private fun meetingPairs(boxes: List<PieceBox>, margin: Double): List<Pair<Int, Int>> {
+    val byStart = boxes.indices.sortedBy { boxes[it].low.x }
+    val pairs = ArrayList<Pair<Int, Int>>()
+    byStart.forEachIndexed { at, i ->
+        for (k in at + 1 until byStart.size) {
+            val j = byStart[k]
+            if (boxes[j].low.x > boxes[i].high.x + margin) break
+            if (boxes[i].meets(boxes[j], margin)) pairs += minOf(i, j) to maxOf(i, j)
+        }
+    }
+    return pairs.sortedWith(compareBy({ it.first }, { it.second }))
+}
+
+private fun boxOfLoop(loop: ProfileLoop): PieceBox = when (loop) {
+    is ProfileLoop.Round -> PieceBox(loop.centre - Vec2(loop.radius, loop.radius), loop.centre + Vec2(loop.radius, loop.radius))
+    is ProfileLoop.Path -> piecesOf(loop).map(::boxOf).let { boxes ->
+        PieceBox(Vec2(boxes.minOf { it.low.x }, boxes.minOf { it.low.y }), Vec2(boxes.maxOf { it.high.x }, boxes.maxOf { it.high.y }))
+    }
 }
 
 private fun boxOf(piece: Piece): PieceBox = when (piece) {
@@ -634,10 +667,12 @@ private fun circleCircle(a: Vec2, ra: Double, b: Vec2, rb: Double): List<Vec2> {
  * as its holes, filled where the drawing lies inside an even number of others.
  */
 private fun nested(drawings: List<Drawing>): List<Region> {
+    // Only an outline whose box holds a point can hold it: a drawing of many shapes apart tries each with its own.
+    val boxes = drawings.map { boxOfLoop(it.outline) }
     val containers = drawings.map { inner ->
+        val at = sample(inner.outline)
         drawings.indices.filter {
-            drawings[it] !== inner &&
-                contains(drawings[it].outline, sample(inner.outline))
+            drawings[it] !== inner && boxes[it].holds(at) && contains(drawings[it].outline, at)
         }
     }
     val depth = containers.map { it.size }

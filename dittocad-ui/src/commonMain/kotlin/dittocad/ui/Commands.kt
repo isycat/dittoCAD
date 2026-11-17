@@ -354,7 +354,10 @@ object Commands {
             Icons.Outlined.Visibility,
             available = { it.hasPart { session -> session.view.hidesAny } },
         ) { it.session.view.showAll() },
-        Command(PALETTE, "Command palette", VIEW, Icons.Outlined.Search) { it.paletteOpen = !it.paletteOpen },
+        Command(PALETTE, "Command palette", VIEW, Icons.Outlined.Search) {
+            it.paletteOpen = !it.paletteOpen || it.paletteList != null
+            it.paletteList = null
+        },
         Command(
             PREVIOUS,
             "Previous selection",
@@ -700,7 +703,8 @@ object Commands {
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.session.view.turning = view.direction
         }
-    } + SelectionGroups.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL + RoleCommands.ALL +
+    } + SelectionGroups.COMMANDS + QuickLists.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL +
+        RoleCommands.ALL +
         ReportCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */

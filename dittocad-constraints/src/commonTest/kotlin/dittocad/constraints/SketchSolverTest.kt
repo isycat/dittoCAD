@@ -158,7 +158,7 @@ class SketchSolverTest {
 
     /**
      * A sketch of many shapes is solved a piece at a time: one point of one square dragged steps that square's eight
-     * unknowns alone, and the 49 that hold already take no step (owner, performance; counted, never timed).
+     * unknowns alone, and the 49 as they were are taken as the last solve left them (owner, performance; counted, never timed).
      */
     @Test
     fun aDragInOneOfManyShapesStepsThatShapeAlone() {
@@ -169,6 +169,7 @@ class SketchSolverTest {
         val dragged = SketchSolver()
         val solved = assertIs<SketchSolution.Solved>(dragged.solve(squares(nudged = 5)))
         assertTrue(dragged.work.steps > 0, "the dragged square steps")
+        assertEquals(1, dragged.work.piecesSolved, "the 49 squares as they were are taken as they were solved")
         assertEquals(8, dragged.work.largestStep, "no step solves for more than one square's unknowns")
         assertTrue(dragged.work.unknownsStepped <= 8L * dragged.work.steps, "${dragged.work.unknownsStepped}")
         assertNear(solved.points[4].y, solved.points[5].y)

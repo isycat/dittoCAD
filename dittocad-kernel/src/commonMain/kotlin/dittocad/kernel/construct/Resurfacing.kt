@@ -4,6 +4,7 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.boundedArea
 import dittocad.kernel.check.misses
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -200,6 +201,9 @@ internal class Resurfacing(
      */
     private val lost = HashMap<Vertex, FailureException>()
 
+    /** Corners of five faces or more whose offsets do not meet at one point: a face of each is taken to a corner of its own. */
+    private val fanned = HashSet<Vertex>()
+
     /** How near [end]'s moved corner an edge's curve ends: a file's loose corner that stays is held as loosely as the file held it. */
     private fun reachOf(end: Vertex): Double =
         maxOf(tolerance.linear * ENDS, given.loose[end]?.takeIf { vertices.getValue(end) === end } ?: 0.0)
@@ -216,6 +220,8 @@ internal class Resurfacing(
                     ?.takeIf { touching.onCurves(vertex, it) }
                     ?.let(::Vertex)
                     ?: Vertex(vertex.position).also { unmet += vertex }
+            splitting && facesAt.getValue(vertex).size in CornerSplits.PEELED ->
+                outcomeOf { meeting(vertex) }.orNull()?.let(::Vertex) ?: Vertex(vertex.position).also { fanned += vertex }
             splitting && facesAt.getValue(vertex).size == CORNER -> try {
                 Vertex(meeting(vertex))
             } catch (refused: FailureException) {
@@ -277,30 +283,20 @@ internal class Resurfacing(
             )
         }
         val change = change() ?: return placed()
-        return when (val changed = outcomeOf { onward(change).result() }) {
+        val first = outcomeOf { onward(change).result() }
+        // A change that may be made more ways than one is made the first way that leaves a body.
+        val other = change.others.takeIf { first is Outcome.Failed }.orEmpty()
+            .firstNotNullOfOrNull { way -> outcomeOf { onward(way()).result() }.orNull() }
+        return when (val changed = other?.let { Outcome.Done(it) } ?: first) {
             is Outcome.Done -> changed.value
-            // What stopped the body once the change was made is said with it, and where: of changes made one inside
-            // another, the first, and what the last of them ran into.
-            is Outcome.Failed -> changed.failure.let { inner ->
-                // What names the faces that ran into each other, or the edge that would close or cross, is said as found.
-                if (listOf(WallCrossings.RUN_INTO, MEETS_ANEW).any(inner.message::startsWith)) throw FailureException(inner)
-                val found = generateSequence(inner.message) { said ->
-                    REFUSALS.firstNotNullOfOrNull { refusal -> said.removePrefix("$refusal: ").takeIf { it != said } }
-                }.last()
-                val said = if (found in REFUSALS) change.refusal else "${change.refusal}: $found"
-                fail(FailureKind.UNSUPPORTED_GEOMETRY, said, (change.at + inner.at).distinct(), (change.faces + inner.faces).distinct())
-            }
+            is Outcome.Failed -> change.refused(changed.failure, listOf(WallCrossings.RUN_INTO, MEETS_ANEW), REFUSALS)
         }
     }
 
-    /**
-     * A change in how the faces meet that the move brings, the body with it made, with the edges it made that lie on no
-     * curve yet, and what is said where it cannot be.
-     */
-    private class Change(val refusal: String, val at: List<Vec3>, val faces: List<FaceName>, val made: () -> Pair<Body, Set<Edge>>)
-
     /** The move begun again on the body [change] makes. */
-    private fun onward(change: Change): Resurfacing = change.made().let { (changed, made) ->
+    private fun onward(change: Change): Resurfacing = onward(change.made())
+
+    private fun onward(way: Pair<Body, Set<Edge>>): Resurfacing = way.let { (changed, made) ->
         Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole, given, Rejoined(rejoined, rejoinedAt))
     }
 
@@ -311,7 +307,9 @@ internal class Resurfacing(
     fun meetsAsItDid(): Boolean = change() == null
 
     /** Whether every change the move brings to how the faces meet can be made: the moved body is not built or checked. */
-    fun settles(): Boolean = change()?.let { onward(it).settles() } ?: true
+    fun settles(): Boolean = change()?.let { change ->
+        onward(change).settles() || change.others.any { way -> tried { onward(way()).settles() } == true }
+    } ?: true
 
     /**
      * The first change the move brings to how the body's faces meet, the rest found once it is made: corners whose faces
@@ -331,6 +329,7 @@ internal class Resurfacing(
         val flips = if (quiet && collapses.isEmpty()) flipping() else emptyList()
         val shut = closed.ifEmpty { if (changing) emptySet() else closedBetween(flips) }
         return when {
+            fanned.isNotEmpty() -> peeled(fanned.first())
             unmet.isNotEmpty() -> Change(
                 UNMET,
                 unmet.map { it.position },
@@ -353,6 +352,14 @@ internal class Resurfacing(
             }
             else -> null
         }
+    }
+
+    /** The change that takes one face off [corner], of five faces or more, to a corner of its own, each way it may be ([CornerSplits.peels]). */
+    private fun peeled(corner: Vertex): Change {
+        val faces = facesAt.getValue(corner).map { it.name }
+        val ways = CornerSplits.peeling(body, corner, ::splitCorner, tolerance)
+        val refused = { fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(corner.position), faces) }
+        return Change(UNMET, listOf(corner.position), faces, ways.drop(1), ways.firstOrNull() ?: refused)
     }
 
     /** The change that takes in the steps a flat face has moved past ([StepsPassed]): their walls and floors go. */
@@ -730,7 +737,8 @@ internal class Resurfacing(
      * [fourth] face, moved, keeps that point, judged by its whole surface; null where they do not meet.
      */
     private fun splitCorner(three: List<Face>, fourth: Face): Pair<Vec3, Boolean>? {
-        val corner = facesAt.entries.first { (vertex, faces) -> vertex in unmet && faces.containsAll(three + fourth) }.key
+        val split = unmet + fanned
+        val corner = facesAt.entries.first { (vertex, faces) -> vertex in split && faces.containsAll(three + fourth) }.key
         val moved = three.map(surfaces::getValue)
         val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses: steps towards where
@@ -1220,3 +1228,30 @@ private const val UNCLOSED = "a closed edge moved onto a curve that does not clo
 
 /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
 private const val ENDS = 10.0
+
+/**
+ * A change in how the faces meet that the move brings, the body with it made, with the edges it made that lie on no
+ * curve yet, and what is said where it cannot be.
+ */
+private class Change(
+    val refusal: String,
+    val at: List<Vec3>,
+    val faces: List<FaceName>,
+    val others: List<() -> Pair<Body, Set<Edge>>> = emptyList(),
+    val made: () -> Pair<Body, Set<Edge>>,
+) {
+    /**
+     * What stopped the body once the change was made, [inner], said with the change, and where: of changes made one
+     * inside another, the first, and what the last of them ran into. What begins as one of [asFound] is said as found;
+     * [refusals] are what a change says of itself.
+     */
+    fun refused(inner: Failure, asFound: List<String>, refusals: List<String>): Nothing {
+        // What names the faces that ran into each other, or the edge that would close or cross, is said as found.
+        if (asFound.any(inner.message::startsWith)) throw FailureException(inner)
+        val found = generateSequence(inner.message) { said ->
+            refusals.firstNotNullOfOrNull { refusal -> said.removePrefix("$refusal: ").takeIf { it != said } }
+        }.last()
+        val said = if (found in refusals) refusal else "$refusal: $found"
+        fail(FailureKind.UNSUPPORTED_GEOMETRY, said, (at + inner.at).distinct(), (faces + inner.faces).distinct())
+    }
+}

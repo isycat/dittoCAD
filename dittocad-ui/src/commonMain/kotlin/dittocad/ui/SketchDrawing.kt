@@ -30,14 +30,7 @@ fun SketchDefinition.withLine(from: Placed, to: Placed): Pair<SketchDefinition, 
     val (withStart, start) = pointAt(from)
     val (withEnd, end) = withStart.pointAt(to)
     val (withLine, line) = withEnd.addingCurve { SketchCurve.Line(it, start, end) }
-    val along = to.at - from.at
-    val angle = abs(atan2(along.y, along.x)) * DEGREES
-    val held = when {
-        angle < SNAP_DEGREES || angle > HALF_TURN - SNAP_DEGREES -> SketchConstraint.Horizontal(line)
-        abs(angle - QUARTER_TURN) < SNAP_DEGREES -> SketchConstraint.Vertical(line)
-        else -> null
-    }
-    return (held?.let(withLine::constrained) ?: withLine) to end
+    return (levelOrUpright(line, to.at - from.at)?.let(withLine::constrained) ?: withLine) to end
 }
 
 /**
@@ -103,9 +96,87 @@ fun SketchDefinition.withArc(centre: Placed, start: Placed, end: Placed): Sketch
     return withEnd.addingCurve { SketchCurve.Arc(it, middle, first, last, radius) }.let { (next, id) -> next.heldAt(centre, id) }
 }
 
+/**
+ * A slot, its round ends around [first] and [second] and as wide as [side] lies off the line between them: a line along
+ * each side, touching both ends, the ends as round as each other, and a construction line from centre to centre, held
+ * level or upright where drawn within a few degrees of it. Nothing where the centres or the width come to nothing.
+ */
+fun SketchDefinition.withSlot(first: Placed, second: Placed, side: Vec2): SketchDefinition {
+    val along = (second.at - first.at).takeIf { it.length > 0.0 }?.let { it * (1 / it.length) } ?: return this
+    val across = Vec2(-along.y, along.x)
+    val half = abs((side - first.at) dot across).takeIf { it > 0.0 } ?: return this
+    val (withNear, near) = centreAt(first)
+    val (withFar, far) = withNear.centreAt(second)
+    val (withCentres, centres) = withFar.addingCurve { SketchCurve.Line(it, near, far, construction = true) }
+    // The corners, round from the near end's left: along the left side, round the far end, back along the right.
+    val (withCorners, corners) = listOf(
+        first.at + across * half,
+        second.at + across * half,
+        second.at - across * half,
+        first.at - across * half,
+    )
+        .fold(withCentres to emptyList<SketchPointId>()) { (sketch, made), at ->
+            sketch.addingPoint(at.x, at.y).let { (next, id) ->
+                next to
+                    made + id
+            }
+        }
+    val (nearLeft, farLeft, farRight, nearRight) = corners
+    val (withLeft, left) = withCorners.addingCurve { SketchCurve.Line(it, nearLeft, farLeft) }
+    val (withRight, right) = withLeft.addingCurve { SketchCurve.Line(it, farRight, nearRight) }
+    val (withFarEnd, farEnd) = withRight.addingCurve { SketchCurve.Arc(it, far, farRight, farLeft, half) }
+    val (withNearEnd, nearEnd) = withFarEnd.addingCurve { SketchCurve.Arc(it, near, nearLeft, nearRight, half) }
+    val level = levelOrUpright(centres, second.at - first.at)
+    return (
+        listOf(
+            SketchConstraint.Tangent(left, farEnd, farLeft),
+            SketchConstraint.Tangent(left, nearEnd, nearLeft),
+            SketchConstraint.Tangent(right, farEnd, farRight),
+            SketchConstraint.Tangent(right, nearEnd, nearRight),
+            SketchConstraint.Equal(nearEnd, farEnd),
+        ) + listOfNotNull(level)
+        ).fold(withNearEnd) { sketch, constraint -> sketch.constrained(constraint) }
+        .heldAt(first, nearEnd).heldAt(second, farEnd)
+}
+
+/**
+ * A slot's width square across it at [side], from centres [first] to [second]: from the far side, as far off the line
+ * between the centres, to [side]. Null where the centres are one.
+ */
+fun slotAcross(first: Vec2, second: Vec2, side: Vec2): Pair<Vec2, Vec2>? {
+    val along = (second - first).takeIf { it.length > 0.0 }?.let { it * (1 / it.length) } ?: return null
+    val foot = first + along * ((side - first) dot along)
+    return foot * 2.0 - side to side
+}
+
+/** The outline of the slot [withSlot] would draw, round from the near end's left, closed, in short steps round its ends. */
+fun slotOutline(first: Vec2, second: Vec2, side: Vec2): List<Vec2> {
+    val along = (second - first).takeIf { it.length > 0.0 }?.let { it * (1 / it.length) } ?: return emptyList()
+    val across = Vec2(-along.y, along.x)
+    val half = abs((side - first) dot across)
+    val start = atan2(across.y, across.x)
+    fun end(centre: Vec2, from: Double) = (0..SLOT_STEPS).map { step ->
+        (from + PI * step / SLOT_STEPS).let { centre + Vec2(kotlin.math.cos(it), kotlin.math.sin(it)) * half }
+    }
+    return end(first, start) + end(second, start + PI) + (first + across * half)
+}
+
+/** [line], drawn [along], held level or upright where it lies within a few degrees of either; else nothing. */
+private fun levelOrUpright(line: SketchCurveId, along: Vec2): SketchConstraint? {
+    val angle = abs(atan2(along.y, along.x)) * DEGREES
+    return when {
+        angle < SNAP_DEGREES || angle > HALF_TURN - SNAP_DEGREES -> SketchConstraint.Horizontal(line)
+        abs(angle - QUARTER_TURN) < SNAP_DEGREES -> SketchConstraint.Vertical(line)
+        else -> null
+    }
+}
+
 // How near level or upright a line is held so, and a rectangle's sides.
 private const val SNAP_DEGREES = 2.0
 private const val DEGREES = 180.0 / PI
 private const val QUARTER_TURN = 90.0
 private const val HALF_TURN = 180.0
 private const val RECTANGLE_SIDES = 4
+
+// How finely a slot's ends are drawn while it is placed.
+private const val SLOT_STEPS = 24

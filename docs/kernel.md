@@ -257,8 +257,12 @@ a new corner, and an edge made anew between two corners that all but meet runs s
 (`Resurfacing.lyingStill`). A fillet laid over another after it rounds an edge of it, and has it for a side, while the
 earlier one does not have the later one for a side of its own: by that the two are told apart (`Rounds.withLater`). The
 earlier one cannot come off and leave the later one as it is, so it goes with the later one's chain
-(`Heals.wholeOf`), and asked for together the later comes off first (`Rounds.remove`). Laying the later one back on
-the edges left is a gap. Where a fillet ran out on a face the two it rounded never met, the corners it
+(`Heals.wholeOf`), and asked for together the later comes off first, chain after chain where they will not come off at
+once (`Rounds.remove`). Laying the later one back on the edges left is a gap. A fillet whose end stands on three faces
+at once, as an upright one over a floor, the fillet at the floor's edge and the round below it, closes to a corner of
+five faces that meet at no one point: one face of it is taken to a corner of its own, a new edge between the two either
+side of it, and what is left splits again; each way of taking one off is tried until one leaves a body, at corners of
+five or six faces (`CornerSplits.peeling`, `RoundOverACreaseTest`). Where a fillet ran out on a face the two it rounded never met, the corners it
 leaves change how the faces meet (a corner splits, an edge flips) and are met anew after that change as before it.
 Where the gap needs no new corner it is filled as it stands (`Fills`): a loop of its rim that is a
 hole in a face that stays goes, and where the rim cuts across an edge between two faces that stay, as a pocket open to

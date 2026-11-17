@@ -114,7 +114,11 @@ class SketchSolve(
     val redundant: Set<Int>,
     val conflicting: Set<Int>,
 ) {
-    fun on(frame: Frame): SolvedSketch = SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry, frame))
+    // The last frame it was placed in and what it was there: shown and swept in one frame, its regions are found once.
+    private var placed: SolvedSketch? = null
+
+    fun on(frame: Frame): SolvedSketch = placed?.takeIf { it.frame == frame }
+        ?: SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry, frame)).also { placed = it }
 }
 
 /**

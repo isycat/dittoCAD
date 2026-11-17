@@ -41,9 +41,18 @@ data class PartFace(val part: PartId, val face: FaceReference) {
     }
 }
 
-/** How a joint holds two parts: by the word it is called, and whether it holds to a [length] or an angle it is given. */
+/**
+ * How a joint holds two parts: by the word it is called, and whether it holds to a [length] or an angle it is given; or,
+ * where it [limits], the one way it leaves the parts free to move kept between a [length] or angle and another.
+ */
 @Serializable
-enum class JointKind(val word: String, val sized: Boolean = false, val length: Boolean = false, val stops: Boolean = false) {
+enum class JointKind(
+    val word: String,
+    val sized: Boolean = false,
+    val length: Boolean = false,
+    val stops: Boolean = false,
+    val limits: Boolean = false,
+) {
     /** Two flat faces against each other, facing. */
     @SerialName("mate")
     MATE("mate"),
@@ -75,6 +84,20 @@ enum class JointKind(val word: String, val sized: Boolean = false, val length: B
     /** A round face resting on a flat face, touching it along a line. */
     @SerialName("tangent")
     TANGENT("tangent"),
+
+    /**
+     * Two round faces, or origins' Z axes, on one axis, the parts free only to turn about it, not to slide along it: a
+     * hinge, turned from where it was made no less than its value and no more than its upTo, where the two differ.
+     */
+    @SerialName("hinge")
+    HINGE("hinge", limits = true),
+
+    /**
+     * Two round faces, or origins' Z axes, on one axis, the parts free only to slide along it, not to turn about it: a
+     * slider, slid from where it was made no less than its value and no further than its upTo, where the two differ.
+     */
+    @SerialName("slider")
+    SLIDER("slider", length = true, limits = true),
 
     /** Two parts held as one, as they stand. */
     @SerialName("fixed")

@@ -274,14 +274,19 @@ object Rounds {
      */
     fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
         val all = withSwept(body, tolerance)
-        val asked = chainsOf(all, faces).flatten()
+        val chains = chainsOf(all, faces)
+        val asked = chains.flatten()
+        val named = { rounds: List<Round> -> rounds.mapTo(HashSet()) { it.face } }
         // A fillet laid over another comes off before it, as it was put on after it: the one under it is then whole again.
         val first = laterThan(all, asked).flatMapTo(HashSet()) { it.chain + it.face }
         val over = asked.filter { it.face in first }
-        if (over.isEmpty() || over.size == asked.size) {
-            removed(body, asked, tolerance)
-        } else {
-            remove(removed(body, over, tolerance), asked.mapTo(HashSet()) { it.face } - first, tolerance).orFail()
+        when {
+            over.isNotEmpty() && over.size < asked.size ->
+                remove(remove(body, named(over), tolerance).orFail(), named(asked) - first, tolerance).orFail()
+            // Chains that will not come off at once come off one after another, each read anew on what the last left.
+            chains.size > 1 -> outcomeOf { removed(body, asked, tolerance) }.orNull()
+                ?: remove(remove(body, named(chains.first()), tolerance).orFail(), named(chains.drop(1).flatten()), tolerance).orFail()
+            else -> removed(body, asked, tolerance)
         }
     }
 

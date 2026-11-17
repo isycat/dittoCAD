@@ -35,6 +35,7 @@ internal class CornerSplits(
     private val corners: Collection<Vertex>,
     private val placed: (List<Face>, Face) -> Pair<Vec3, Boolean>?,
     private val tolerance: Tolerance,
+    private val peeled: Int = 0,
 ) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
@@ -71,8 +72,44 @@ internal class CornerSplits(
         )
     }
 
+    /**
+     * The ways a corner of five faces or more may be split: one face of it, B, taken to a corner of its own with A and
+     * C either side of it, a new edge on A and C between that and the corner left to the rest, which splits again in
+     * its turn. A fillet that ended on several faces at once leaves such a corner when it closes. Each way is the
+     * number to make this with as [peeled], those whose new corner every other face keeps first.
+     */
+    private fun peels(corner: Vertex): List<Int> {
+        val round = round(corner)
+        return round.indices.mapNotNull { at ->
+            val (three, rest) = peelAt(round, at)
+            val found = rest.map { tried { placed(three, it) } }
+            at.takeIf { found.none { it == null || it.first.distanceTo(corner.position) <= tolerance.linear } }
+                ?.let { it to found.all { kept -> kept?.second == true } }
+        }.sortedByDescending { it.second }.map { it.first }
+    }
+
+    private fun peelAt(round: List<Face>, at: Int): Pair<List<Face>, List<Face>> =
+        round.indices.map { round[(at + it) % round.size] }.let { it.take(CORNER) to it.drop(CORNER) }
+
+    private fun peel(corner: Vertex, round: List<Face>) {
+        val (three, rest) = peelAt(round, peeled)
+        val (a, b, c) = three
+        val found = tried { placed(three, rest.first()) }?.first ?: refuse(corner)
+        val one = Vertex(found)
+        edgesAt(corner).filter { b in facesOf.getValue(it) }.forEach { endsAt[it to corner] = one }
+        val chord = found - corner.position
+        val made = Edge(Line(corner.position, chord.normalized()), 0.0, chord.length, corner, one)
+        between += made
+        listOf(a, c).forEach { face ->
+            val coming = face.loops.flatMap { it.coedges }.first { it.endVertex === corner }
+            // Coming in beside B it arrives at the new corner, and the new edge takes it back to the one left.
+            after[coming] = Coedge(made, b !in facesOf.getValue(coming.edge))
+        }
+    }
+
     private fun split(corner: Vertex) {
         val round = round(corner)
+        if (round.size > SPLIT) return peel(corner, round)
         val splits = listOf(0, 1).mapNotNull { i ->
             val (a, b, c, d) = listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }
             // A search that runs off where nothing meets places no corner.
@@ -110,11 +147,11 @@ internal class CornerSplits(
     private fun round(corner: Vertex): List<Face> {
         val faces = facesAt.getValue(corner)
         val edges = edgesAt(corner)
-        if (faces.size != SPLIT || edges.size != SPLIT) refuse(corner)
+        if (faces.size < SPLIT || edges.size != faces.size) refuse(corner)
         return generateSequence(faces.first() to edges.first { faces.first() in facesOf.getValue(it) }) { (face, edge) ->
             val next = facesOf.getValue(edge).single { it !== face }
             next to edges.single { it !== edge && next in facesOf.getValue(it) }
-        }.take(SPLIT).map { it.first }.toList().also { if (it.distinct().size != SPLIT) refuse(corner) }
+        }.take(faces.size).map { it.first }.toList().also { if (it.distinct().size != faces.size) refuse(corner) }
     }
 
     private fun edgesAt(corner: Vertex): List<Edge> = body.edges.filter { it.startVertex === corner || it.endVertex === corner }
@@ -129,5 +166,21 @@ internal class CornerSplits(
     companion object {
         /** The faces at a corner that splits. */
         const val SPLIT = 4
+
+        /** [body] with one face taken off [corner] to a corner of its own, and the edge made, each way it may be ([peels]). */
+        fun peeling(
+            body: Body,
+            corner: Vertex,
+            placed: (List<Face>, Face) -> Pair<Vec3, Boolean>?,
+            tolerance: Tolerance,
+        ): List<() -> Pair<Body, Set<Edge>>> = CornerSplits(body, listOf(corner), placed, tolerance).peels(corner).map { at ->
+            { CornerSplits(body, listOf(corner), placed, tolerance, at).let { it.result() to it.made } }
+        }
+
+        /** How many faces a corner has that splits a face at a time: more are a face closed to a point, and the ways to try too many. */
+        val PEELED = 5..6
+
+        /** The faces at a corner taken off one that splits. */
+        private const val CORNER = 3
     }
 }

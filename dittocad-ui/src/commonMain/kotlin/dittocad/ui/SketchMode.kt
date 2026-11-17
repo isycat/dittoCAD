@@ -43,6 +43,7 @@ enum class SketchTool(
     CIRCLE_3_POINTS("Circle from 3 points", places = true, listed = false, way = "Circle from &3 points", types = false),
     ARC("Arc", places = true, way = "Arc by c&entre"),
     ARC_3_POINTS("Arc from 3 points", places = true, listed = false, way = "Arc from &3 points", types = false),
+    SLOT("Slot", places = true, types = false),
     TEXT("Text", places = true, types = false),
     TRIM("Trim"),
     FILLET("Fillet"),

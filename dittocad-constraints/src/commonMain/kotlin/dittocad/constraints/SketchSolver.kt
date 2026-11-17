@@ -1,6 +1,8 @@
 package dittocad.constraints
 
 import dittocad.kernel.math.Vec2
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -116,6 +118,9 @@ sealed interface SketchSolution {
  * together, so a drag that moves one piece of a large sketch steps only that piece (owner, performance).
  */
 class SolverWork {
+    /** The pieces solved, rather than found as an earlier solve left them. */
+    var piecesSolved: Int = 0
+        internal set
     var steps: Int = 0
         internal set
     var unknownsStepped: Long = 0
@@ -144,39 +149,89 @@ class SketchSolver(
     val work: SolverWork = SolverWork(),
 ) {
     fun solve(system: SketchSystem): SketchSolution {
-        val pieces = piecesOf(system).map { piece -> piece to relaxPiece(system, piece) }
-        val values = Unknowns.start(system)
-        pieces.forEach { (piece, relaxed) -> piece.unknowns.copyInto(relaxed.relaxed.values, values) }
+        val start = Unknowns.start(system)
+        val keyed = piecesOf(system).map { piece -> piece to piece.keyIn(system, start, tolerance to stepsPerUnknown) }
+        val pieces = keyed.map { (piece, key) ->
+            piece to (KeptPieces.find(key) ?: solvedPiece(system, piece).also { work.piecesSolved++ })
+        }
+        KeptPieces.keep(keyed.indices.associate { keyed[it].second to pieces[it].second })
+        val values = start.copyOf()
+        pieces.forEach { (piece, solved) -> piece.unknowns.place(solved.values, values) }
         val (points, radii) = Unknowns.split(system, values)
-        val unsettled = pieces.filter { (_, it) -> !it.relaxed.settled || it.conflicting == null }
-        val conflicting = pieces.filter { (_, it) -> it.relaxed.residual > tolerance }
+        val results = pieces.map { it.second }
+        val unsettled = results.filter { !it.relaxed.settled || it.relaxed.conflicting == null }
+        val conflicting = results.filter { it.relaxed.residual > tolerance }
         return when {
-            unsettled.isNotEmpty() -> SketchSolution.Unsettled(points, radii, unsettled.maxOf { (_, it) -> it.limit })
+            unsettled.isNotEmpty() -> SketchSolution.Unsettled(points, radii, unsettled.maxOf { it.relaxed.limit })
             conflicting.isNotEmpty() -> SketchSolution.Conflict(
                 points,
                 radii,
-                conflicting.flatMap { (_, it) -> it.conflicting.orEmpty() }.sorted(),
-                sqrt(conflicting.sumOf { (_, it) -> it.relaxed.residual * it.relaxed.residual }),
+                conflicting.flatMap { it.relaxed.conflicting.orEmpty() }.sorted(),
+                sqrt(conflicting.sumOf { it.relaxed.residual * it.relaxed.residual }),
             )
-            else -> pieces.map { (piece, _) -> analyse(system, piece, values) }.fold(
-                SketchSolution.Solved(points, radii, 0, emptySet(), emptySet(), emptyList()),
-            ) { sum, part ->
-                sum.copy(
-                    freedom = sum.freedom + part.freedom,
-                    freePoints = sum.freePoints + part.freePoints,
-                    freeRadii = sum.freeRadii + part.freeRadii,
-                    redundant = (sum.redundant + part.redundant).sorted(),
-                    motions = sum.motions + part.motions,
+            else -> results.mapNotNull { it.analysis }.let { parts ->
+                SketchSolution.Solved(
+                    points,
+                    radii,
+                    freedom = parts.sumOf { it.freedom },
+                    freePoints = parts.flatMapTo(HashSet()) { it.freePoints },
+                    freeRadii = parts.flatMapTo(HashSet()) { it.freeRadii },
+                    redundant = parts.flatMap { it.redundant }.sorted(),
+                    motions = parts.flatMap { it.motions.entries }.associate { it.key to it.value },
                 )
             }
         }
     }
 
+    /**
+     * A piece solved: where its unknowns ended up, in its own order, how relaxing went, and, where its relations hold,
+     * what it leaves free.
+     */
+    private class SolvedPiece(val values: DoubleArray, val relaxed: PieceRelaxed, val analysis: Analysis?)
+
+    /** What a piece leaves free and repeats, as [SketchSolution.Solved] says it of the whole sketch. */
+    private class Analysis(
+        val freedom: Int,
+        val freePoints: Set<Int>,
+        val freeRadii: Set<Int>,
+        val redundant: List<Int>,
+        val motions: Map<Int, List<Vec2>>,
+    )
+
+    private fun solvedPiece(system: SketchSystem, piece: Piece): SolvedPiece {
+        val relaxed = relaxPiece(system, piece)
+        val holds = relaxed.settled && relaxed.conflicting != null && relaxed.residual <= tolerance
+        return SolvedPiece(
+            piece.unknowns.taken(relaxed.values),
+            relaxed,
+            if (holds) analyse(system, piece, relaxed.values) else null,
+        )
+    }
+
     /** One piece of a sketch: the unknowns its relations, by index, tie together. */
-    private class Piece(val unknowns: Unknowns, val relations: List<Int>)
+    private class Piece(val unknowns: Unknowns, val relations: List<Int>) {
+        /**
+         * All solving this piece of [system] reads, drawn at [start]: its relations, its unknowns and where they start,
+         * where the fixed points its relations read stand, and how it is [solving]. Two pieces with one key solve alike.
+         */
+        fun keyIn(system: SketchSystem, start: DoubleArray, solving: Pair<Double, Int>): PieceKey {
+            val read = relations.flatMap { readsOf(system.relations[it]).first }.filter { it in system.fixed }.distinct().sorted()
+            return PieceKey(
+                relations.map { system.relations[it] },
+                unknowns.coordinates,
+                unknowns.taken(start).toList() + read.flatMap { listOf(start[2 * it], start[2 * it + 1]) },
+                read,
+                solving,
+            )
+        }
+    }
 
     /** A piece relaxed within [limit] steps, and where its relations do not hold, a smallest set of them that cannot. */
-    private class PieceRelaxed(val relaxed: Relaxed, val conflicting: List<Int>?, val limit: Int)
+    private class PieceRelaxed(val relaxed: Relaxed, val conflicting: List<Int>?, val limit: Int) {
+        val settled get() = relaxed.settled
+        val residual get() = relaxed.residual
+        val values get() = relaxed.values
+    }
 
     private fun relaxPiece(system: SketchSystem, piece: Piece): PieceRelaxed {
         val limit = stepsPerUnknown * (piece.unknowns.count + 1)
@@ -265,7 +320,7 @@ class SketchSolver(
         return matrix
     }
 
-    private fun analyse(system: SketchSystem, piece: Piece, values: DoubleArray): SketchSolution.Solved {
+    private fun analyse(system: SketchSystem, piece: Piece, values: DoubleArray): Analysis {
         val unknowns = piece.unknowns
         val jacobian = jacobian(system, unknowns, values, piece.relations)
         val space = rowSpace(jacobian)
@@ -277,16 +332,13 @@ class SketchSolver(
             .map { piece.relations[it] }
         // What can move, from the projection onto the directions the relations leave free: no basis of them is needed.
         val moving = (0 until unknowns.count).filter { space.nullProjection(it, it) > FREE * FREE }
-        val (points, radii) = Unknowns.split(system, values)
         val motions = unknowns.points().associateWith { point ->
             val x = unknowns.column(2 * point)
             val y = unknowns.column(2 * point + 1)
             val spread = { a: Int?, b: Int? -> if (a == null || b == null) 0.0 else space.nullProjection(a, b) }
             motionOf(spread(x, x), spread(x, y), spread(y, y))
         }.filterValues { it.isNotEmpty() }
-        return SketchSolution.Solved(
-            points,
-            radii,
+        return Analysis(
             freedom = jacobian.columns - independent.size,
             freePoints = moving.mapNotNull { unknowns.pointOf(it) }.toSet(),
             freeRadii = moving.mapNotNull { unknowns.radiusOf(it) }.toSet(),
@@ -332,6 +384,25 @@ class SketchSolver(
             }
         }
 
+    /**
+     * The pieces the last few sketches solved to, by what they were solved from: a drag moves a piece or a few of a large
+     * sketch, and the rest, as they were, are taken as they were solved, neither relaxed nor analysed again.
+     */
+    @OptIn(ExperimentalAtomicApi::class)
+    private object KeptPieces {
+        private val solves = AtomicReference(emptyList<Map<PieceKey, SolvedPiece>>())
+
+        fun find(key: PieceKey): SolvedPiece? = solves.load().firstNotNullOfOrNull { it[key] }
+
+        fun keep(solve: Map<PieceKey, SolvedPiece>) {
+            val kept = solves.load()
+            solves.store((listOf(solve) + kept).take(KEPT_SOLVES))
+        }
+
+        // As many sketches as are commonly solved in turn, a sketch and those it is drawn on or beside.
+        private const val KEPT_SOLVES = 8
+    }
+
     private companion object {
         const val STEPS_PER_UNKNOWN = 25
         const val INITIAL_DAMPING = 1e-3
@@ -370,8 +441,14 @@ private class Unknowns(private val system: SketchSystem, private val free: List<
     fun moved(values: DoubleArray, step: DoubleArray): DoubleArray =
         values.copyOf().also { moved -> free.forEachIndexed { column, coordinate -> moved[coordinate] += step[column] } }
 
-    /** [into] with the unknowns as [from] has them. */
-    fun copyInto(from: DoubleArray, into: DoubleArray) = free.forEach { into[it] = from[it] }
+    /** The unknowns' coordinates, in order. */
+    val coordinates: List<Int> get() = free
+
+    /** The unknowns' values in [values], in order. */
+    fun taken(values: DoubleArray): DoubleArray = DoubleArray(free.size) { values[free[it]] }
+
+    /** [into] with the unknowns at [taken], given in order. */
+    fun place(taken: DoubleArray, into: DoubleArray) = free.forEachIndexed { at, coordinate -> into[coordinate] = taken[at] }
 
     companion object {
         /** Every coordinate as the sketch gives it. */
@@ -387,6 +464,16 @@ private class Unknowns(private val system: SketchSystem, private val free: List<
                 system.radii.indices.map { values[2 * system.points.size + it] }
     }
 }
+
+/** What a piece of a sketch is solved from, all of it: two pieces with one key solve alike, so one is solved once. */
+private data class PieceKey(
+    val relations: List<SketchRelation>,
+    val coordinates: List<Int>,
+    val values: List<Double>,
+    val fixed: List<Int>,
+    /** The solver's tolerance and steps for each unknown. */
+    val solving: Pair<Double, Int>,
+)
 
 /** The points and radii, by index, [relation] reads. */
 private fun readsOf(relation: SketchRelation): Pair<List<Int>, List<Int>> = when (relation) {

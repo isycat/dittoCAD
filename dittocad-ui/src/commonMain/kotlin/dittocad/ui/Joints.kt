@@ -12,6 +12,7 @@ import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.AxisInference
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joined
 import dittocad.model.evaluation.Joining
@@ -60,7 +61,7 @@ internal fun Session.join() {
         else -> JointKind.PARALLEL
     }
     val name = freeName(JOINT, document.joints.map { it.name })
-    val problem = setJoints(document.joints + Joint(name, a, b, holds), document.joints.size)
+    val problem = setJoints(document.joints + inferredOnAxis(Joint(name, a, b, holds)), document.joints.size)
     if (problem == null) view.select(Selection.Empty) else refuse(problem)
 }
 
@@ -85,6 +86,28 @@ internal fun Session.addStops() {
         Joint(freeName(TURN, document.joints.map { it.name }), a, b, JointKind.TURN_STOPS, Units.written.angle(0.0), far)
     }
     setJoints(document.joints + stops, document.joints.size)?.let(::refuse) ?: view.select(Selection.Empty)
+}
+
+/**
+ * [joint], where it holds two round faces on one axis, made a hinge where, so placed, the parts touch across the axis
+ * too, or a slider where they touch along it ([AxisInference]); else as it is.
+ */
+internal fun Session.inferredOnAxis(joint: Joint): Joint {
+    val kind = axisKindOf(joint) ?: return joint
+    val none = if (kind.length) startingSize(0.0) else Units.written.angle(0.0)
+    return joint.copy(holds = kind, value = none, upTo = none)
+}
+
+/** What [joint], concentric, would hold as once placed: a hinge or a slider, or null where neither or it is not concentric. */
+private fun Session.axisKindOf(joint: Joint): JointKind? {
+    val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
+    val face = bodies(joint.a.part).flatMap { it.faces }.firstOrNull { it.name.value == joint.a.face.value }
+    val axis = (face?.surface as? Cylinder)?.frame?.z?.takeIf { joint.holds == JointKind.CONCENTRIC } ?: return null
+    val next = document.copy(joints = document.joints + joint)
+    val joined = JointPlacing.of(next, { resultOf(it).evaluation }, null).joined.takeIf { it.problems.isEmpty() } ?: return null
+    val placed = Joining.placing(next, joined.placements)
+    val world = Joining.placementOf(placed, joint.a.part).direction(axis)
+    return AxisInference.heldOn(placed, bodies, joint.a.part, joint.b.part, world).takeIf { it != JointKind.CONCENTRIC }
 }
 
 /** The way [key] runs: a flat face's normal, a round face's axis; null for any other. */

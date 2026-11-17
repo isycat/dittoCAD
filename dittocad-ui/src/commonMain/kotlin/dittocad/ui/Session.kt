@@ -584,7 +584,9 @@ class Session(
         // What the engine needs of the window's state is read here, never by the engine.
         val drawn = drawingsShown
         val notation = Units.onModel
-        running({ evaluate(next, before, drawn, notation, dragging) }) { ended ->
+        // A drag in an open sketch solves the sketch at each step, and sweeps what it draws only when it ends.
+        val sketching = view.sketch.feature.takeIf { dragging }
+        running({ evaluate(next, before, drawn, notation, dragging, sketching) }) { ended ->
             if (asked != revision) return@running
             val result = ended.getOrElse { return@running stopped(it) }
             targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
@@ -712,7 +714,14 @@ class Session(
      * parameters changed. A step of a drag, [dragging], evaluates a part in passing ([Evaluator.evaluate]); what that
      * left out of its order is evaluated again once the drag is over.
      */
-    private fun evaluate(next: Document, previous: Evaluated?, drawn: Set<DrawingId>, notation: Notation, dragging: Boolean): Evaluated {
+    private fun evaluate(
+        next: Document,
+        previous: Evaluated?,
+        drawn: Set<DrawingId>,
+        notation: Notation,
+        dragging: Boolean,
+        sketching: FeatureId? = null,
+    ): Evaluated {
         val start = TimeSource.Monotonic.markNow()
         // Every part's files at once, on every processor, before the parts are evaluated one by one: part of making them.
         val reading = TimeSource.Monotonic.markNow()
@@ -725,7 +734,11 @@ class Session(
             val kept = previous?.parts?.get(part.id)?.takeIf {
                 it.shared == next.parameters && (dragging || it.atRest) && it.part.copy(name = part.name, assembly = part.assembly) == part
             }?.let { if (it.part == part && it.colours == index) it else reshown(it, part, index) }
-            part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)).also { partsEvaluated++ })
+            val before = previous?.parts?.get(part.id)
+            part.id to (
+                kept ?: (sketchedAlone(next, part, sketching, before) ?: evaluatePart(next, part, index, dragging, before))
+                    .also { partsEvaluated++ }
+                )
         }
         val parts = next.parts.mapNotNull { part -> made[next.sourceOf(part.id)]?.let { part.id to it } }.toMap()
         val drawingsMade = next.drawings.filter { it.id in drawn }.associate { drawing ->
@@ -806,6 +819,33 @@ class Session(
             Meshes(meshes, sources),
             painting,
             made,
+        )
+    }
+
+    /**
+     * [part] as a step of a drag in its open sketch [sketching] shows it: the sketch, and what comes before it, evaluated
+     * anew, and the steps from the first that reads it on, as its extrudes, as [previous] left them, neither evaluated nor
+     * meshed again until the drag ends (owner, performance: a drag step fits in a frame). Its result is not at rest, so
+     * the drag's end evaluates the whole part. Null where no sketch of [part] is open, or nothing reads it.
+     */
+    private fun sketchedAlone(document: Document, part: Part, sketching: FeatureId?, previous: PartResult?): PartResult? {
+        val sketch = sketching?.takeIf { part.featureOrNull(it) != null } ?: return null
+        val order = previous?.evaluation?.order ?: return null
+        // From the first step that sweeps or reads the sketch on, all is held back: none of it can move the sketch.
+        val first = order.indexOfFirst { part.featureOrNull(it)?.definition?.sketchesRead?.contains(sketch) == true }
+            .takeIf { it >= 0 } ?: return null
+        val held = order.drop(first).toSet()
+        val drawn = part.copy(features = part.features.filter { it.id !in held })
+        val sketched = evaluator.evaluate(document.copy(parts = document.parts.map { if (it.id == part.id) drawn else it }), part.id, true)
+        return PartResult(
+            part,
+            document.parameters,
+            previous.evaluation.withSketchesOf(sketched),
+            previous.scene,
+            previous.colours,
+            previous.meshes,
+            previous.painting,
+            previous.making,
         )
     }
 

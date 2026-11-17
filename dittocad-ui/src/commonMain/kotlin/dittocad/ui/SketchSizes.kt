@@ -295,6 +295,11 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS, SketchTool.TEXT,
         -> emptyList()
         SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })
+        // A slot's length from centre to centre, then its width, square across it through the pointer.
+        SketchTool.SLOT -> when (placed.size) {
+            1 -> listOf(length(placed[0], pointer))
+            else -> listOfNotNull(slotAcross(placed[0], placed[1], pointer)?.let { (from, to) -> length(from, to) })
+        }
         // Each side set off away from the rectangle, outside the shape it measures.
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
             val turn = Vec2(pointer.x, corner.y)

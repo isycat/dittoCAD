@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Commit
 import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCut
+import androidx.compose.material.icons.outlined.Crop75
 import androidx.compose.material.icons.outlined.CropSquare
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
@@ -324,6 +325,7 @@ object SketchCommands {
         SketchTool.RECTANGLE, SketchTool.CENTRE_RECTANGLE -> Icons.Outlined.CropSquare
         SketchTool.CIRCLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS -> Icons.Outlined.RadioButtonUnchecked
         SketchTool.ARC, SketchTool.ARC_3_POINTS -> Icons.Outlined.Looks
+        SketchTool.SLOT -> Icons.Outlined.Crop75
         SketchTool.TEXT -> Icons.Outlined.TextFields
         SketchTool.TRIM -> Icons.AutoMirrored.Outlined.Backspace
         SketchTool.FILLET -> Icons.Outlined.RoundedCorner

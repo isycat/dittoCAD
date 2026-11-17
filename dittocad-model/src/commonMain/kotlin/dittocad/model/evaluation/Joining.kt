@@ -143,12 +143,16 @@ object Joining {
         parameters: Map<String, Quantity>,
         problems: MutableMap<Int, Problem>,
         placements: Map<PartId, Transform>,
-    ): List<Pair<Int, Relation>> = document.joints.mapIndexedNotNull { index, joint ->
-        if (joint.holds.stops && joint.at == null) return@mapIndexedNotNull null
+    ): List<Pair<Int, Relation>> = document.joints.flatMapIndexed { index, joint ->
+        if (joint.holds.stops && joint.at == null) return@flatMapIndexed emptyList()
         try {
-            index to relationOf(joint, made, parameters, placements)
+            if (joint.holds.limits) {
+                Hinging.relationsOf(joint, endsOf(joint, made), placements).map { index to it }
+            } else {
+                listOf(index to relationOf(joint, made, parameters, placements))
+            }
         } catch (refused: Refused) {
-            null.also { problems[index] = refused.problem }
+            emptyList<Pair<Int, Relation>>().also { problems[index] = refused.problem }
         }
     }
 
@@ -166,6 +170,16 @@ object Joining {
         val turns = mutableListOf<AngleLimit>()
         val slides = mutableListOf<LinearLimit>()
         document.joints.forEachIndexed { index, joint ->
+            if (joint.holds.limits && joint.value != joint.upTo) {
+                try {
+                    val (low, high) = listOf(joint.value, joint.upTo).map { valueOf(joint, it, parameters) }.sorted()
+                    Hinging.limitOf(joint, endsOf(joint, made), placements, low, high)?.let {
+                        if (it is AngleLimit) turns += it else slides += it as LinearLimit
+                    }
+                } catch (refused: Refused) {
+                    problems[index] = refused.problem
+                }
+            }
             if (!joint.holds.stops || joint.at != null) return@forEachIndexed
             try {
                 val (a, b) = endsOf(joint, made)
@@ -234,7 +248,7 @@ object Joining {
     }
 
     /** Why a joint holds nothing, thrown where that is found. */
-    private class Refused(val problem: Problem) : Exception(problem.message)
+    internal class Refused(val problem: Problem) : Exception(problem.message)
 
     /** What [joint] holds, as a relation between its parts' faces; [Refused] where it cannot be made. */
     private fun relationOf(joint: Joint, made: Made, parameters: Map<String, Quantity>, placements: Map<PartId, Transform>): Relation {
@@ -318,7 +332,7 @@ object Joining {
         } else {
             refused(joint, "it holds two balls at one centre, and a face of it is not a ball", "join ball faces, or origins")
         }
-        JointKind.SLIDE_STOPS, JointKind.TURN_STOPS, JointKind.TANGENT, JointKind.FIXED ->
+        JointKind.SLIDE_STOPS, JointKind.TURN_STOPS, JointKind.TANGENT, JointKind.FIXED, JointKind.HINGE, JointKind.SLIDER ->
             error("${joint.holds.word} is held apart, not here")
         JointKind.PERPENDICULAR -> {
             val one = axisOf(a) ?: refused(joint, NO_AXIS, FLAT)
@@ -332,9 +346,9 @@ object Joining {
         }
     }
 
-    private fun refused(joint: Joint, why: String, fix: String): Nothing = throw Refused(Problem("${joint.name}: $why", remedy = fix))
+    internal fun refused(joint: Joint, why: String, fix: String): Nothing = throw Refused(Problem("${joint.name}: $why", remedy = fix))
 
-    private fun axisOf(reference: Reference): Reference.Axis? = when (reference) {
+    internal fun axisOf(reference: Reference): Reference.Axis? = when (reference) {
         is Reference.Axis -> reference
         is Reference.PlaneFace -> Reference.Axis(reference.part, reference.origin, reference.normal)
         is Reference.Point -> null

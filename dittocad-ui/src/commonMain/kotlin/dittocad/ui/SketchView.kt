@@ -208,6 +208,11 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
         }
         SketchTool.CENTRE_RECTANGLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS ->
             otherWayPreview(mode, screen, colour, width)
+        SketchTool.SLOT -> when (placed.size) {
+            1 -> drawLineOrNothing(screen(placed[0]), screen(pointer), colour, width, dashed = true)
+            2 -> polyline(slotOutline(placed[0], placed[1], pointer).mapNotNull(screen), colour, width, dashed = true)
+            else -> Unit
+        }
         SketchTool.ARC -> when (placed.size) {
             1 -> drawLineOrNothing(screen(placed[0]), screen(pointer), colour, width, dashed = true)
             2 -> {
@@ -608,6 +613,7 @@ class SketchPointer(
             }
             SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.TRIM -> reshape(at)
             SketchTool.TEXT -> write(placed)
+            SketchTool.SLOT -> if (before.size < 2) mode.placed = before + placed else draw { it.withSlot(before[0], before[1], placed.at) }
             SketchTool.CENTRE_RECTANGLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS ->
                 otherWay(before, placed)
         }
