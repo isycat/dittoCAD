@@ -49,11 +49,19 @@ import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 
-/** Keeps [body] out of [feature]'s targets whatever the geometry, or lets the geometry decide again. */
-fun Session.toggleExclude(feature: FeatureId, body: BodyId) = update(feature) { current ->
+/**
+ * [feature] set to act on [body], or not, whatever stands there: one kept out is let in again, or one its tool volume
+ * only touches let in by an include; one let in by an include is let go, or one it meets kept out by an exclude.
+ */
+fun Session.setActsOn(feature: FeatureId, body: BodyId, on: Boolean) = update(feature) { current ->
     val scope = current.definition.targets ?: return@update current
-    val toggled = scope.copy(exclude = if (body in scope.exclude) scope.exclude - body else scope.exclude + body)
-    current.copy(definition = current.definition.withTargets(toggled))
+    val set = when {
+        on && body in scope.exclude -> scope.copy(exclude = scope.exclude - body)
+        on -> scope.copy(include = scope.include + body)
+        body in scope.include -> scope.copy(include = scope.include - body)
+        else -> scope.copy(exclude = scope.exclude + body)
+    }
+    current.copy(definition = current.definition.withTargets(set))
 }
 
 /** [document] with what [changes] set, of [feature] or of no feature, as [dragTo] sets them. */
@@ -292,7 +300,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
                 is Datum.Point -> datum.copy(origin = datum.origin.with(axis))
                 is Datum.ThroughPoints -> datum.copy(points = listOf(datum.origin.with(axis)) + datum.points.drop(1))
                 // Placed in its face's axes, a plane on a face has no world origin a handle moves.
-                is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between -> datum
+                is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Through -> datum
             },
         )
         is CodeFeature -> copy(origin = origin.with(axis))

@@ -13,25 +13,34 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec2
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.render.Offscreen
 import dittocad.render.ReadbackImage
 import dittocad.ui.App
+import dittocad.ui.ConstraintKind
 import dittocad.ui.DesktopFiles
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelDrawing
 import dittocad.ui.Picked
+import dittocad.ui.Placed
 import dittocad.ui.Selection
+import dittocad.ui.Session
+import dittocad.ui.SketchCommands
 import dittocad.ui.SketchItem
 import dittocad.ui.Workspace
 import dittocad.ui.applyTool
 import dittocad.ui.chamferPickedEdge
 import dittocad.ui.dragPickedFace
 import dittocad.ui.editSketch
+import dittocad.ui.lifted
 import dittocad.ui.newSketch
 import dittocad.ui.sketchOf
 import dittocad.ui.update
+import dittocad.ui.withCircle
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
@@ -88,9 +97,23 @@ internal const val NANOS_PER_MILLI = 1_000_000L
 // The sketch check: how far either way of the view's middle its line runs, as a share of the view's distance; how
 // many pixels, of every fourth looked at, a sketch selected must add in the picked colour; how near a pixel must be.
 private const val SKETCH_REACH = 0.25
+
+// The circles of the sketch tools' check: the first's radius this share of the camera's distance, the offset moved out
+// in this many steps of this share of the radius each, and frames enough between clicks for no two to be a double click.
+private const val CIRCLE_REACH = 0.05
+private const val OFFSET_STEPS = 3
+private const val OFFSET_SHARE = 0.15
+private const val APART_FRAMES = 30
 private const val DRAWN_PIXELS = 40
 private const val PICKED_TOLERANCE = 0.1f
 private const val NAME = "Name"
+
+// Set, the check also uses the sketch's tools as a user clicks them (Touching, right click, Offset).
+private const val SKETCH_TOOLS_CHECK = "DITTOCAD_UI_CHECK_SKETCH_TOOLS"
+
+// The second circle's rim, and empty space for a right click, in the first circle's radii from the view's middle.
+private const val SECOND_RIM = 2.5
+private const val EMPTY_AWAY = 4
 private const val SUPPRESS = "Suppress"
 private const val MODEL_VIEW = "model view"
 
@@ -196,6 +219,8 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         val edited = edits()
         edgeChainCheck()
         sketchChecks()
+        // Not yet seen to pass in the window: kept out of the check every build runs until it is, and run only when asked.
+        if (System.getenv(SKETCH_TOOLS_CHECK) != null) sketchToolChecks()
         println(
             "UI check: $name opened, drew ${"%.1f".format(covered(after) * PERCENT)}% coloured, clicked, hovered, orbited$edited, " +
                 "double-clicked an edge, checked a sketch's picks and drawing",
@@ -344,6 +369,108 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         if (after >= none + DRAWN_PIXELS) fail("$name: a deselected sketch is still drawn ($after picked-colour pixels, $none before)")
     }
 
+    /**
+     * A sketch's tools as a user clicks them: two circles made touching with the Touching tool, which waits for more
+     * until a right click ends it; then the Offset tool on a circle, whose copy follows the pointer out until a click
+     * places it (owner reports 504, 538 and 540).
+     */
+    private fun sketchToolChecks() {
+        val session = workspace.front ?: fail("$name: no part to sketch in")
+        val bounds = modelViewBounds()
+        val (sketch, radius) = step("a new sketch with two circles") {
+            session.newSketch()
+            val sketch = checkNotNull(session.view.sketch.feature) { "the new sketch did not open" }
+            val target = session.view.camera.target
+            val r = session.view.camera.distance * CIRCLE_REACH
+            session.editSketch(sketch) {
+                it.withCircle(Placed.Free(Vec2(target.x - 2 * r, target.y)), Vec2(target.x - r, target.y))
+                    .withCircle(Placed.Free(Vec2(target.x + 2 * r, target.y)), Vec2(target.x + SECOND_RIM * r, target.y))
+            }
+            sketch to r
+        }
+        val target = session.view.camera.target
+        fun pixel(x: Double, y: Double): Offset = step("finding a point of the sketch") {
+            val solved = checkNotNull(session.evaluation.sketches[sketch]) { "the sketch is not solved" }
+            val at =
+                checkNotNull(session.view.camera.project(lifted(solved.frame, Vec2(x, y)), bounds.width.toInt(), bounds.height.toInt()))
+            bounds.topLeft + Offset(at.pixel.x.toFloat(), at.pixel.y.toFloat())
+        }
+        if (!settles("the circles drawn") { session.evaluation.sketches[sketch]?.geometry?.radii?.size == 2 }) {
+            fail("$name: the two circles drawn in a new sketch were not solved")
+        }
+        step("taking Touching") { workspace.runCommand(SketchCommands.constraintCommand(ConstraintKind.TANGENT)) }
+        clickAt(pixel(target.x - 2 * radius, target.y + radius), "the first circle's rim")
+        clickAt(pixel(target.x + 2 * radius, target.y + radius / 2), "the second circle's rim")
+        val touching = settles("the circles made touching") {
+            sketchOf(session, sketch)?.constraints?.any { it is SketchConstraint.RoundsTouching } == true
+        }
+        if (!touching) fail("$name: Touching on two circles' rims made ${sketchOf(session, sketch)?.constraints}")
+        if (step("Touching waiting") { session.view.sketch.arming } == null) fail("$name: Touching stopped after one use")
+        clickAt(pixel(target.x, target.y - EMPTY_AWAY * radius), "empty space, with the right button", PointerButton.Secondary)
+        if (step("Touching ended") { session.view.sketch.arming } != null) fail("$name: a right click did not end Touching")
+        offsetCheck(session, sketch, ::pixel)
+        step("closing the sketch") { session.view.sketch.open(null) }
+    }
+
+    /** The Offset tool on the bigger circle of [sketch]: its copy follows the pointer out until a click places it. */
+    private fun offsetCheck(session: Session, sketch: FeatureId, pixel: (Double, Double) -> Offset) {
+        step("taking Offset with nothing picked") {
+            session.view.sketch.picked = emptyList()
+            workspace.runCommand(SketchCommands.OFFSET)
+        }
+        val solvedRadius = step("the first circle's radius") { session.evaluation.sketches[sketch]?.geometry?.radii?.values?.max() }
+            ?: fail("$name: no circle to offset")
+        val rim = step("the bigger circle") {
+            val solved = checkNotNull(session.evaluation.sketches[sketch])
+            val sketched = checkNotNull(sketchOf(session, sketch))
+            val curve = sketched.curves.first { solved.geometry.radii[it.id] == solvedRadius }
+            checkNotNull(curve.centre?.let(solved.geometry.points::get))
+        }
+        clickAt(pixel(rim.x, rim.y + solvedRadius), "the circle to offset")
+        if (step("the offset following") { session.view.sketch.offsetting } ==
+            null
+        ) {
+            fail("$name: a click with Offset made no offset to place")
+        }
+        repeat(OFFSET_STEPS) { i ->
+            step("moving the offset out, ${i + 1} of $OFFSET_STEPS") {
+                move(pixel(rim.x, rim.y + solvedRadius * (1 + (i + 1) * OFFSET_SHARE)), pressed = false)
+            }
+            frame("the frame after offset move ${i + 1}")
+        }
+        val out = rim.y + solvedRadius * (1 + OFFSET_STEPS * OFFSET_SHARE)
+        clickAt(pixel(rim.x, out), "where the offset goes")
+        val placed = step("the offset placed") {
+            val definition = checkNotNull(sketchOf(session, sketch))
+            val solved = checkNotNull(session.evaluation.sketches[sketch])
+            val offset = definition.constraints.filterIsInstance<SketchConstraint.Offset>().singleOrNull()
+            Triple(session.view.sketch.offsetting, offset, offset?.let { solved.geometry.radii[it.curve] })
+        }
+        val (still, offset, copyRadius) = placed
+        if (still != null || offset == null) fail("$name: the click did not place the offset: $offset")
+        val wanted = out - rim.y
+        if (copyRadius == null || kotlin.math.abs(copyRadius - wanted) > wanted * OFFSET_SHARE) {
+            fail("$name: the offset did not follow the pointer: radius $copyRadius, the pointer $wanted from the centre")
+        }
+    }
+
+    private fun modelViewBounds() = step("finding the model view") {
+        scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(MODEL_VIEW)
+        }?.boundsInRoot
+    } ?: fail("$name: no model view")
+
+    /** A click at [at], on [what], the pointer moved there first, with frames between as a user's would have. */
+    private fun clickAt(at: Offset, what: String, button: PointerButton = PointerButton.Primary) {
+        step("moving to $what") { move(at, pressed = false) }
+        frame("the frame over $what")
+        step("a click on $what") {
+            press(at, button)
+            release(at, button)
+        }
+        repeat(APART_FRAMES) { frame("the frame after the click on $what") }
+    }
+
     /** Frames until [done], within [SHOW_SECONDS]; whether it came. */
     private fun settles(what: String, done: () -> Boolean): Boolean {
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SHOW_SECONDS)
@@ -362,20 +489,23 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
         .toSet()
 
-    private fun press(at: Offset) = scene.sendPointerEvent(
+    private fun press(at: Offset, button: PointerButton = PointerButton.Primary) = scene.sendPointerEvent(
         PointerEventType.Press,
         at,
         timeMillis = time / NANOS_PER_MILLI,
-        buttons = PointerButtons(isPrimaryPressed = true),
-        button = PointerButton.Primary,
+        buttons = PointerButtons(
+            isPrimaryPressed = button == PointerButton.Primary,
+            isSecondaryPressed = button == PointerButton.Secondary,
+        ),
+        button = button,
     )
 
-    private fun release(at: Offset) = scene.sendPointerEvent(
+    private fun release(at: Offset, button: PointerButton = PointerButton.Primary) = scene.sendPointerEvent(
         PointerEventType.Release,
         at,
         timeMillis = time / NANOS_PER_MILLI,
         buttons = PointerButtons(),
-        button = PointerButton.Primary,
+        button = button,
     )
 
     private fun move(at: Offset, pressed: Boolean) = scene.sendPointerEvent(

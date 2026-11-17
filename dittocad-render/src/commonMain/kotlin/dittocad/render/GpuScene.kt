@@ -74,7 +74,7 @@ internal object EdgeEnd : Struct("EdgeEnd", MemoryLayout.TightlyPacked) {
 }
 
 /** Edges as the GPU's own lines, one pixel wide, in one colour. */
-private fun edgeShader() = KslShader("dittoCAD edges", PipelineConfig(cullMethod = CullMethod.NO_CULLING, isWriteDepth = false)) {
+internal fun edgeShader() = KslShader("dittoCAD edges", PipelineConfig(cullMethod = CullMethod.NO_CULLING, isWriteDepth = false)) {
     vertexStage {
         main {
             outPosition set cameraData().viewProjMat * modelMatrix().matrix * float4Value(vertexAttrib(EdgeEnd.at), 1f.const)
@@ -99,7 +99,7 @@ private const val TO_LIGHT = "uToLight"
  * Flat shading from the eye, both sides lit: each 8-bit channel is the face's times the light, rounded down, as the
  * reference rasterizer writes it.
  */
-private fun shadingShader() = KslShader(
+internal fun shadingShader() = KslShader(
     "dittoCAD shading",
     PipelineConfig(cullMethod = CullMethod.NO_CULLING, depthBias = FACE_OFFSET, depthBiasSlope = FACE_OFFSET),
 ) {

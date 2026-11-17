@@ -11,6 +11,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.diagnostics.whileWanted
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
@@ -694,8 +695,27 @@ internal class Resurfacing(
      * is where they meet when they are planes and moves it along the shared normal where they meet smoothly, then
      * Gauss–Newton steps on the moved surfaces themselves.
      */
-    private fun meeting(vertex: Vertex): Vec3 =
-        within(touching.corner(vertex, facesAt.getValue(vertex)) ?: meeting(facesAt.getValue(vertex), vertex.position), vertex.position)
+    private fun meeting(vertex: Vertex): Vec3 = within(
+        touching.corner(vertex, facesAt.getValue(vertex)) ?: alongKept(vertex) ?: meeting(facesAt.getValue(vertex), vertex.position),
+        vertex.position,
+    )
+
+    /**
+     * Where the one face of [vertex]'s three that moves crosses the smooth edge between the two that stay: they touch
+     * along that edge alone, though they lie within the tolerance of each other a long way either side of it, so a
+     * corner found by steps onto all three may settle that far off it (a file's round written as a B-spline beside a
+     * cylinder it runs on from, at a flat face pulled). None where no such edge is there or the face does not cross it.
+     */
+    private fun alongKept(vertex: Vertex): Vec3? {
+        val faces = facesAt.getValue(vertex)
+        if (faces.size != CORNER || faces.count(::stays) != 2 || move.cornerCarried(faces, vertex.position) != null) return null
+        val kept = edgesAt.getValue(vertex).firstOrNull { edge ->
+            facesOf.getValue(edge).let { pair -> pair.size == 2 && pair.all(::stays) && smoothAlong(edge, pair[0], pair[1]) }
+        } ?: return null
+        val moved = faces.map(surfaces::getValue)
+        return crossingOn(kept.curve, surfaces.getValue(faces.single { !stays(it) }), vertex.position)
+            ?.takeIf { at -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+    }
 
     /**
      * [found], where faces that met [near] now meet, if it can be told to lie on them as nearly as the tolerance asks.
@@ -901,7 +921,7 @@ internal class Resurfacing(
      */
     private fun carried(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
         (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b)) move.smooth(edge, a, b, start, end) else null)
-            ?.let { spanOf(it, start, end, edge.isClosed) }
+            ?.let { spanOf(it, start, end, edge.isClosed, tolerance) }
 
     /**
      * [edge]'s own curve from [start] to [end], the way it ran; null where the curve does not reach both, or they have
@@ -911,8 +931,11 @@ internal class Resurfacing(
     private fun kept(edge: Edge, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? = if (edge.isClosed && edge.curve.period == null) {
         Triple(edge.curve, edge.start, edge.end).takeIf { start.distanceTo(edge.startVertex.position) <= tolerance.linear }
     } else {
-        spanOf(edge.curve, start, end, edge.isClosed).takeIf { (curve, from, to) ->
-            from < to && curve.point(from).distanceTo(start) <= tolerance.linear && curve.point(to).distanceTo(end) <= tolerance.linear
+        // A file's straight edge written as a B-spline runs on past its ends as the line it is.
+        listOfNotNull(edge.curve, straight(edge.curve, tolerance)).firstNotNullOfOrNull { kept ->
+            spanOf(kept, start, end, edge.isClosed, tolerance).takeIf { (curve, from, to) ->
+                from < to && curve.point(from).distanceTo(start) <= tolerance.linear && curve.point(to).distanceTo(end) <= tolerance.linear
+            }
         }
     }
 
@@ -983,9 +1006,9 @@ internal class Resurfacing(
         if (curve == null) {
             // It runs the other way and has no turned form: the edge keeps it and runs from its end to its start.
             backwards += edge
-            return spanOf(found, end, start, edge.isClosed)
+            return spanOf(found, end, start, edge.isClosed, tolerance)
         }
-        return spanOf(curve, start, end, edge.isClosed)
+        return spanOf(curve, start, end, edge.isClosed, tolerance)
     }
 
     /** [edge]'s curve between [ends] where a search of the offsets of its faces [between] finds none: carried along, or its own. */
@@ -1046,41 +1069,6 @@ internal class Resurfacing(
     private fun runsAlong(curve: Curve, edge: Edge, at: Vec3): Boolean =
         (curve.derivative(curve.parameter(at)) dot edge.curve.derivative(edge.parameterOf(at))) >= 0.0
 
-    /**
-     * [curve] from [start] to [end], or once round from [start] for a closed edge, by its parameters.
-     *
-     * A branch that comes back to the touching point it left has that point at both ends of its span, and nothing
-     * about the point says which is meant. An edge runs the way its curve's parameter does, so an end of it that lies
-     * there is the branch's start where the edge starts and the branch's end where the edge ends: by the other the edge
-     * would run the long way round the loop, and backwards.
-     */
-    private fun spanOf(curve: Curve, start: Vec3, end: Vec3, closed: Boolean): Triple<Curve, Double, Double> {
-        val from = curve.parameter(start)
-        val period = curve.period
-        val to = when {
-            closed -> from + (period ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNCLOSED, listOf(start)))
-            period != null -> from + wrapped(curve.parameter(end) - from, 0.0, period)
-            else -> curve.parameter(end)
-        }
-        val loop = (curve as? TouchingBranch)?.takeIf { !closed && it.point(0.0).distanceTo(it.point(it.span)) <= tolerance.linear }
-            ?: return Triple(curve, from, to)
-        val joint = loop.point(0.0)
-        val there = { p: Vec3 -> p.distanceTo(joint) <= tolerance.linear * ENDS }
-        return when {
-            there(start) && !there(end) -> Triple(curve, 0.0, to)
-            there(end) && !there(start) -> Triple(curve, from, loop.span)
-            else -> Triple(curve, from, to)
-        }
-    }
-
-    /** [curve] run the other way, its parameter negated: a line, a circle or an ellipse; null for any other. */
-    private fun reversed(curve: Curve): Curve? = when (curve) {
-        is Line -> Line(curve.origin, -curve.direction)
-        is Circle -> Circle(Frame(curve.frame.origin, curve.frame.x, -curve.frame.y), curve.radius)
-        is Ellipse -> Ellipse(Frame(curve.frame.origin, curve.frame.x, -curve.frame.y), curve.major, curve.minor)
-        else -> null
-    }
-
     private companion object {
         /** How far apart two unit normals may be for their faces to meet smoothly. */
         const val SMOOTH = SMOOTH_NORMALS
@@ -1090,7 +1078,6 @@ internal class Resurfacing(
 
         /** How many tolerances either side of where an edge meets a surface its side of the surface is read. */
         const val BESIDE = 1e3
-        const val UNCLOSED = "a closed edge moved onto a curve that does not close on itself is not built yet"
         const val UNMET = "the offsets of the faces round a corner do not meet at one point"
 
         /** How a face is refused that would move away from another piece of its own surface it meets at a corner alone. */
@@ -1113,9 +1100,6 @@ internal class Resurfacing(
 
         /** How far, in millimetres, a corner settled on two touching faces may be moved along the line they touch on. */
         const val NUDGE = 1e-3
-
-        /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
-        const val ENDS = 10.0
 
         /** The pieces an edge kept as it lies is checked at. */
         const val STILL = 4
@@ -1187,3 +1171,52 @@ private const val WHISKER = 1e-12
 
 /** How far apart two unit normals may be for their faces to meet smoothly. */
 internal const val SMOOTH_NORMALS = 1e-6
+
+/** [curve] run the other way, its parameter negated: a line, a circle or an ellipse; null for any other. */
+private fun reversed(curve: Curve): Curve? = when (curve) {
+    is Line -> Line(curve.origin, -curve.direction)
+    is Circle -> Circle(Frame(curve.frame.origin, curve.frame.x, -curve.frame.y), curve.radius)
+    is Ellipse -> Ellipse(Frame(curve.frame.origin, curve.frame.x, -curve.frame.y), curve.major, curve.minor)
+    else -> null
+}
+
+/** The line a B-spline [curve] lies on, where all its control points lie on one; none for any other curve. */
+private fun straight(curve: Curve, tolerance: Tolerance): Line? = (curve as? BSplineCurve)?.points?.let { points ->
+    val (first, last) = points.first() to points.last()
+    val length = first.distanceTo(last)
+    Line(first, (last - first) / length).takeIf { line ->
+        length > tolerance.linear && points.all { it.distanceTo(line.point(line.parameter(it))) <= tolerance.linear }
+    }
+}
+
+/**
+ * [curve] from [start] to [end], or once round from [start] for a closed edge, by its parameters.
+ *
+ * A branch that comes back to the touching point it left has that point at both ends of its span, and nothing
+ * about the point says which is meant. An edge runs the way its curve's parameter does, so an end of it that lies
+ * there is the branch's start where the edge starts and the branch's end where the edge ends: by the other the edge
+ * would run the long way round the loop, and backwards.
+ */
+private fun spanOf(curve: Curve, start: Vec3, end: Vec3, closed: Boolean, tolerance: Tolerance): Triple<Curve, Double, Double> {
+    val from = curve.parameter(start)
+    val period = curve.period
+    val to = when {
+        closed -> from + (period ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNCLOSED, listOf(start)))
+        period != null -> from + wrapped(curve.parameter(end) - from, 0.0, period)
+        else -> curve.parameter(end)
+    }
+    val loop = (curve as? TouchingBranch)?.takeIf { !closed && it.point(0.0).distanceTo(it.point(it.span)) <= tolerance.linear }
+        ?: return Triple(curve, from, to)
+    val joint = loop.point(0.0)
+    val there = { p: Vec3 -> p.distanceTo(joint) <= tolerance.linear * ENDS }
+    return when {
+        there(start) && !there(end) -> Triple(curve, 0.0, to)
+        there(end) && !there(start) -> Triple(curve, from, loop.span)
+        else -> Triple(curve, from, to)
+    }
+}
+
+private const val UNCLOSED = "a closed edge moved onto a curve that does not close on itself is not built yet"
+
+/** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
+private const val ENDS = 10.0

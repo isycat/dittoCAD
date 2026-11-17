@@ -57,11 +57,11 @@ class FreeListTest {
         rows[0].performMouseInput { moveTo(center) }
         waitForIdle()
         assertEquals(free[0], part.view.sketch.hovered, "the row under the pointer lights its item")
-        rows[0].performMouseInput { click(center) }
+        rows[0].performMouseInput { click(centerLeft + Offset(16f, 0f)) }
         waitForIdle()
         assertEquals(listOf(free[0]), part.view.sketch.picked)
         onNodeWithTag(SKETCH_FREEDOM).performKeyInput { keyDown(Key.ShiftLeft) }
-        rows[1].performMouseInput { click(center) }
+        rows[1].performMouseInput { click(centerLeft + Offset(16f, 0f)) }
         waitForIdle()
         assertEquals(listOf(free[0], free[1]), part.view.sketch.picked, "Shift adds")
     }

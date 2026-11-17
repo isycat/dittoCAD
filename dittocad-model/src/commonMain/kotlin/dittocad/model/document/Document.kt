@@ -42,6 +42,9 @@ private fun ordinalIn(id: String, end: Int): Int {
 private const val MOST_DIGITS = 9
 private const val TEN = 10
 
+/** How many places on the model a construction plane through them is fixed by. */
+const val PLANE_PLACES = 3
+
 /** A part's identity in its document: assigned once, never reused, kept through every edit and every save. */
 @Serializable
 @JvmInline
@@ -332,7 +335,8 @@ sealed interface Datum {
     val origin: List<String>
 
     /** Whether this is a plane of any kind, not a line or a point. */
-    val isPlane: Boolean get() = this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between
+    val isPlane: Boolean get() =
+        this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between && !(this is Through && !planar)
 
     /** The face it lies on or along, found by its link, so it is placed among the features once the face is there. */
     val lyingOn: FaceLink? get() = null
@@ -421,6 +425,25 @@ sealed interface Datum {
         override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
         override val lyingOn: FaceLink? get() = linksRead.firstOrNull()
         override val linksRead: List<FaceLink> get() = ends.flatMap { it.faces }.distinct()
+    }
+
+    /**
+     * The line through two [places] on the model, or the plane through three, each named by the faces it lies on, as a
+     * snap names it: a line along an edge runs through its two ends, both ways where it [runs] both ways, else a ray from
+     * the first along the way to the second or against it; a plane through three corners has the first for its origin,
+     * the second setting its x axis and its normal the one the three turn counterclockwise about. It follows them as
+     * edits move them, placed among the features after those that made and changed their faces, as [Between] is, and
+     * waits while one is not there.
+     */
+    @Serializable
+    @SerialName("through")
+    data class Through(val places: List<Anchor>, val runs: Direction = Direction.BOTH) : Datum {
+        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
+        override val lyingOn: FaceLink? get() = linksRead.firstOrNull()
+        override val linksRead: List<FaceLink> get() = places.flatMap { it.faces }.distinct()
+
+        /** Whether it is a plane, through three places, rather than a line through two. */
+        val planar: Boolean get() = places.size == PLANE_PLACES
     }
 
     /** A plane fixed where a face it was linked to lay, moved to [origin] read in its axes as [OnFace]'s is. */
@@ -947,8 +970,9 @@ data class Document(
         // Version 90 features linked to their sources (88 was held for them). Version 91 elements locked. Version 92 volumes
         // placed reflected in a plane, as a mirror unlinked stands. Version 93 a turn about a line fixed where it lay.
         // Version 94 a construction point midway between corners, or at an edge's middle, following them. Version 95
-        // ball joints. Version 96 parts imported from another document, linked to it.
-        const val VERSION = 96
+        // ball joints. Version 96 parts imported from another document, linked to it. Version 98 sketches drawn in space,
+        // held to the model's faces, edges and axes.
+        const val VERSION = 98
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

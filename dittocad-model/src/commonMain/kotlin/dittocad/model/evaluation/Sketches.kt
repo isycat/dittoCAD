@@ -29,6 +29,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.spaceValueOf
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -45,8 +46,16 @@ class SketchGeometry(
     val texts: Map<String, TextPlace> = emptyMap(),
 )
 
-/** How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can. */
-class SketchFreedom(val count: Int, val points: Set<SketchPointId>, val curves: Set<SketchCurveId>)
+/**
+ * How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can; and
+ * which ways each free point can go, [motions]: one direction, along a line, or both axes, anywhere in the plane.
+ */
+class SketchFreedom(
+    val count: Int,
+    val points: Set<SketchPointId>,
+    val curves: Set<SketchCurveId>,
+    val motions: Map<SketchPointId, List<Vec2>> = emptyMap(),
+)
 
 /**
  * A region a sketch's curves bound, by its [name]: its corners' ids round its outside, or its circle's id. The sketch
@@ -161,6 +170,7 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
                 solution.freedom,
                 solution.freePoints.map { setup.pointIds[it] }.filterNot { it == SketchPointId.ORIGIN }.toSet(),
                 setup.circular.filterValues { it in solution.freeRadii }.keys,
+                solution.motions.mapKeys { (point, _) -> setup.pointIds[point] }.filterKeys { it != SketchPointId.ORIGIN },
             ),
             solution.redundant.mapNotNull(ownerOf).toSet(),
             emptySet(),
@@ -228,7 +238,8 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
 fun namesIn(sketch: SketchDefinition): Set<String> =
     ((if (sketch.face == null && sketch.on == null) sketch.origin else emptyList()) + sketch.constraints.mapNotNull(::valueOf))
         .flatMap(::namesIn)
-        .toSet() + sketch.curves.flatMap(SketchCurve::namesRead) + sketch.texts.flatMap { it.expressions }.flatMap(::namesIn)
+        .toSet() + sketch.curves.flatMap(SketchCurve::namesRead) + sketch.texts.flatMap { it.expressions }.flatMap(::namesIn) +
+        sketch.space?.constraints.orEmpty().mapNotNull(::spaceValueOf).flatMap(::namesIn)
 
 private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Distance -> constraint.value
@@ -244,11 +255,11 @@ private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
 
 private fun namesIn(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()
 
-private fun length(expression: String, what: String, parameters: Map<String, Quantity>): Double =
+internal fun length(expression: String, what: String, parameters: Map<String, Quantity>): Double =
     measure(expression, what, parameters, Dimension.LENGTH)
 
 /** [expression]'s value with [parameters], in radians, for [what]; a setup failure where it is not an angle. */
-private fun angle(expression: String, what: String, parameters: Map<String, Quantity>): Double =
+internal fun angle(expression: String, what: String, parameters: Map<String, Quantity>): Double =
     measure(expression, what, parameters, Dimension.ANGLE)
 
 private fun measure(expression: String, what: String, parameters: Map<String, Quantity>, dimension: Dimension): Double =

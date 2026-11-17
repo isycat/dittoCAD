@@ -38,6 +38,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -204,11 +205,12 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is ImportedFeature -> if (definition.sphere != null) "sphere" else "solid"
     // A cut with a plane is a cut, as any is.
     is PlaneCutFeature -> "cut"
-    is ConstructionFeature -> when (definition.datum) {
+    is ConstructionFeature -> when (val datum = definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line, is Datum.OnAxis, is Datum.FixedLine -> "line"
         is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
         is Datum.Point, is Datum.Between -> "point"
+        is Datum.Through -> if (datum.planar) "plane" else "line"
     }
     // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.
     is ExtrudeFeature -> "extrude"
@@ -706,15 +708,23 @@ private fun Session.elementRowState(id: ElementId): ElementRowState {
 
 /**
  * The row of the feature [id], read by its id and compared by value: an edit that makes the part anew, as each step of
- * a drag does, composes again only the rows whose feature changed.
+ * a drag does, composes again only the rows whose feature changed. What it says is read in [VolumeRow] alone, so an edit
+ * that lists the rows anew, as a priority or a suppression does, passes over every row whose feature and words are as
+ * they were.
  */
 @Composable
 private fun VolumeRowOf(session: Session, id: FeatureId, depth: Int, relation: RowRelation?) {
-    val feature = remember(session, id) { derivedStateOf(structuralEqualityPolicy()) { session.part.featureOrNull(id) } }.value ?: return
+    val said = remember(session, id) {
+        derivedStateOf(structuralEqualityPolicy()) { session.part.featureOrNull(id)?.let { it to session.rowState(it) } }
+    }
+    VolumeRow(session, said, depth, relation)
+}
+
+/** The row of a volume, as [said]: its feature and all the row says of it, compared by value. */
+@Composable
+private fun VolumeRow(session: Session, said: State<Pair<Feature, RowState>?>, depth: Int, relation: RowRelation?) {
+    val (feature, state) = said.value ?: return
     SideEffect { PanelWork.seen("VolumeRow") }
-    // All the row says of the feature, read so that an evaluation made anew, as each step of a drag of another, composes
-    // the row again only where what it says changed.
-    val state = remember(session, feature) { derivedStateOf(structuralEqualityPolicy()) { session.rowState(feature) } }.value
     val (problem, why, shown, hidden) = state
     val sketch = feature.definition is SketchFeature
     val datum = (feature.definition as? ConstructionFeature)?.datum

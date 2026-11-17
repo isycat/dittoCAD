@@ -66,6 +66,7 @@ import kotlin.math.sin
 /** The commands that make, draw and constrain sketches. */
 object SketchCommands {
     const val NEW_SKETCH = "sketch.new"
+    const val NEW_SPACE_SKETCH = "sketch.new-3d"
     const val SKETCH_ON = "sketch.on"
     const val EXTRUDE = "sketch.extrude"
     const val CUT = "sketch.cut"
@@ -175,6 +176,10 @@ object SketchCommands {
         Command(NEW_SKETCH, "New sketch", CREATE, Icons.Outlined.Draw, available = { it.placingAllowed() }) {
             val part = checkNotNull(it.front)
             part.sketchPlaceOfSelection()?.invoke() ?: part.view.sketch.place(!part.view.sketch.placing)
+        },
+        // A sketch drawn in space about the model, its points held to the faces, edges and corners clicked.
+        Command(NEW_SPACE_SKETCH, "New 3D sketch", CREATE, Icons.Outlined.Timeline, available = { it.placingAllowed() }) {
+            checkNotNull(it.front).newSpaceSketch()
         },
         Command(SKETCH_ON, "Sketch on it", CREATE, Icons.Outlined.Draw, forSelection = true, available = {
             it.placingAllowed() && it.front?.sketchPlaceOfSelection() != null

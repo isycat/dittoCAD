@@ -132,11 +132,31 @@ private fun tracedBySmoothPieces(
     }
     val atCreases = creasePoints(a, b, tolerance) + creasePoints(b, a, tolerance)
     return SurfaceIntersection.Curves(
-        found.flatMap { it.curves },
+        joinedAcross(found.flatMap { it.curves }, atCreases.filter { region.contains(it, tolerance.linear) }, a to b, tolerance),
         found.flatMap { it.crossings } + atCreases.filter { region.contains(it, tolerance.linear) },
         found.flatMap { it.touching },
     )
 }
+
+/**
+ * [curves] with those of two pieces that pass a point of a crease [at] running the same way made one: across a crease a
+ * B-spline only lets itself turn a corner, and where it runs on smoothly the curve does too ([joinedAcross]).
+ */
+private fun joinedAcross(curves: List<Curve>, at: List<Vec3>, whole: Pair<Surface, Surface>, tolerance: Tolerance): List<Curve> =
+    at.fold(curves) { now, crease ->
+        val passes = { curve: IntersectionCurve, point: Vec3 ->
+            curve.trace.passes(point, curve.errorBound + tolerance.linear) &&
+                curve.point(curve.parameter(point)).distanceTo(point) <= tolerance.linear
+        }
+        val through = now.filterIsInstance<IntersectionCurve>().filter { it.period == null && passes(it, crease) }
+        // Two that meet at another crease too close a loop between them, as round a surface closed on itself: they stay two.
+        val once = { one: IntersectionCurve, other: IntersectionCurve ->
+            at.none { it.distanceTo(crease) > tolerance.linear && passes(one, it) && passes(other, it) }
+        }
+        through.flatMap { one -> through.filter { it !== one && once(one, it) }.map { one to it } }.firstNotNullOfOrNull { (one, other) ->
+            one.joinedAcross(other, crease, whole, tolerance.angular)?.let { joined -> now.filter { it !== one && it !== other } + joined }
+        } ?: now
+    }
 
 /**
  * The part of [region] a curve of the pieces [a] and [b] is sought in: where both reach, each as far as its control

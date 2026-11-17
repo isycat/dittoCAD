@@ -244,6 +244,8 @@ class Evaluation(
      * another order, until an evaluation that is not passing puts every step in its place.
      */
     val inOrder: Boolean = true,
+    /** Each sketch drawn in space as solved against the model's faces, edges and axes, by the feature it is. */
+    val spaceSketches: Map<FeatureId, SolvedSpaceSketch> = emptyMap(),
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
@@ -251,7 +253,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder,
+            scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches,
         )
     }
 

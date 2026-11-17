@@ -438,13 +438,13 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
             val outline by line.kind * (1f.const - tangent)
             shows.input set mix(1f.const, tangentShows, tangent)
             val turns by abs(facesA - facesB)
-            val inFront by max(max(facesA, facesB), outline)
             // Layer 0 takes every edge, 1 those behind, 2 those in front.
+            val inFront by max(max(facesA, facesB), outline)
             val inLayer by 1f.const - step(0.5f.const, layer) * abs(inFront - (layer - 1f.const))
             val shown by mix(1f.const, turns, outline) * inLayer * placement.shown
             val camera = cameraData()
-            val here by camera.viewProjMat * placedAt
-            val there by camera.viewProjMat * model * float4Value(mix(line.other, line.at, atEnd), 1f.const)
+            val other by (model * float4Value(mix(line.other, line.at, atEnd), 1f.const)).xyz
+            val (here, there) = LineSight(eye, toEye, parallel, outline * OUTLINE_BACK.const).ends(this, camera.viewProjMat, at, other)
             val strip = strip(here, there, side, Drawn(width, pixels, camera.clipNear))
             across.input set strip.across
             outPosition set mix(OUTSIDE.const, strip.placed, shown * strip.inFront * step(0.001f.const, shows.input))
@@ -455,6 +455,29 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
             colorOutput(edgeColour(states, idA.output, idB.output, edges), cover(width, across.output) * shows.output)
         }
     }
+}
+
+/** Where the eye is, the way to it in a parallel view, whether the view is parallel, and how far [putBack] puts back. */
+private class LineSight(val eye: KslExprFloat3, val toEye: KslExprFloat3, val parallel: KslExprFloat1, val back: KslExprFloat1) {
+    /** A line's ends [at] and [other], each put back ([putBack]), as [viewProj] places them. */
+    fun ends(scope: KslScopeBuilder, viewProj: KslExprMat4, at: KslExprFloat3, other: KslExprFloat3): Pair<KslExprFloat4, KslExprFloat4> =
+        with(scope) {
+            // Held first as values of their own: an expression used at both ends was written after its first use.
+            val held = LineSight(eye, toEye, parallel, float1Var(back))
+            val placing = mat4Var(viewProj)
+            float4Var(placing * putBack(at, held)) to float4Var(placing * putBack(other, held))
+        }
+}
+
+/**
+ * [at] put back from the eye along its own sight line, [LineSight.back] of how far it is: where an outline ends on a face in
+ * front, as a hole's wall at its rim, that face hides its end, where the faces' depth offset let a dark dot of it
+ * through. Where it is drawn on the screen is the same.
+ */
+private fun KslScopeBuilder.putBack(at: KslExprFloat3, sight: LineSight): KslExprFloat4 {
+    val far = float1Var(length(at - sight.eye))
+    val away = float3Var(mix(at - sight.eye, sight.toEye * (0f.const - far), sight.parallel))
+    return float4Var(float4Value(at + away * sight.back, 1f.const))
 }
 
 /** The id of face number [face] of a body whose first face's id is [first]; -1 is none: id 0, the background's, unmarked. */
@@ -734,3 +757,6 @@ internal fun hiddenShader() = KslShader(
 }
 
 private const val SQRT_2 = 1.4142135f
+
+// How far an outline is put back from the eye, as a share of how far it is from it.
+private const val OUTLINE_BACK = 0.002f

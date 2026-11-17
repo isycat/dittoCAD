@@ -72,9 +72,9 @@ class SessionTest {
             (session.view.selection as Selection.Faces).faces.single().face.name,
             "the selected face keeps its identity through the edit",
         )
-        session.toggleExclude(cut, BodyId("F2/block"))
+        session.setActsOn(cut, BodyId("F2/block"), on = false)
         assertEquals(listOf(BodyId("F1")), session.evaluation.targetsOf(cut)!!.targets)
-        session.toggleExclude(cut, BodyId("F2/block"))
+        session.setActsOn(cut, BodyId("F2/block"), on = true)
         assertEquals(listOf(BodyId("F1"), BodyId("F2/block")), session.evaluation.targetsOf(cut)!!.targets)
     }
 

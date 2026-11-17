@@ -353,3 +353,103 @@ internal fun IntersectionCurve.chords(from: Double, to: Double, perPiece: (Doubl
         }
     }
 }
+
+/**
+ * This curve, traced on a smooth piece of a B-spline, and [other], traced on the piece beside it, made one curve on
+ * [whole] across [at], a point of the crease between the pieces where both pass and run the same way: each kept on its
+ * own piece, where it lies within the border, and the two met at [at]. A file's circle written as a rational quadratic
+ * meets itself so at each quarter. None where the two turn a corner at [at], or do not each end there on their own piece.
+ */
+internal fun IntersectionCurve.joinedAcross(
+    other: IntersectionCurve,
+    at: Vec3,
+    whole: Pair<Surface, Surface>,
+    angular: Double,
+): IntersectionCurve? {
+    if (period != null || other.period != null) return null
+    val (t, s) = parameter(at) to other.parameter(at)
+    val (mine, theirs) = derivative(t).normalized() to other.derivative(s).normalized()
+    val (ownMine, ownTheirs) = ownSide(t) to other.ownSide(s)
+    if ((mine cross theirs).length > angular || ownMine == 0 || ownTheirs == 0) return null
+    // The two kept stretches lie either side of the crease.
+    if (((mine * ownMine.toDouble()) dot (theirs * ownTheirs.toDouble())) >= 0.0) return null
+    val (into, onward) = stretchTo(t, ownMine) to other.stretchTo(s, ownTheirs).asReversed()
+    // On the two pieces made one, where they are B-spline pieces side by side, else on the whole surfaces.
+    val on = { mine: Surface, theirs: Surface, all: Surface ->
+        when {
+            mine === theirs -> mine
+            mine is BSplineSurface && theirs is BSplineSurface -> joinedPieces(mine, theirs) ?: all
+            else -> all
+        }
+    }
+    return IntersectionCurve(
+        on(first, other.first, whole.first),
+        on(second, other.second, whole.second),
+        Trace(
+            into.map { it.first.point } + at + onward.map { it.first.point },
+            into.map { it.first.tangent } + mine * -ownMine.toDouble() + onward.map { -it.first.tangent },
+            false,
+            into.map { it.second } + onward.map { it.second },
+        ),
+    )
+}
+
+/**
+ * Which side of [t] the curve lies on its own surfaces, -1 before and 1 after, where the other side runs past a border;
+ * 0 where both sides lie within, or neither.
+ */
+private fun IntersectionCurve.ownSide(t: Double): Int {
+    val meeting = Meeting(first, second)
+    val step = trace.locate(t).second.length / 2
+    val (before, after) = meeting.beyond(point(t - step)) to meeting.beyond(point(t + step))
+    return when {
+        before == 0.0 && after > 0.0 -> -1
+        after == 0.0 && before > 0.0 -> 1
+        else -> 0
+    }
+}
+
+/**
+ * The trace's knots on the [own] side of [t], ordered towards it, each tangent turned to run towards it, with the
+ * curvature bound of the chord from each to the next, the last to [t] itself.
+ */
+private fun IntersectionCurve.stretchTo(t: Double, own: Int): List<Pair<Knot, Double>> {
+    val (lengths, pieces) = trace.lengths to trace.pieces
+    return if (own < 0) {
+        trace.points.indices.filter { lengths[it] < t }.map { Knot(trace.points[it], trace.tangents[it]) to pieces[it].curvature }
+    } else {
+        trace.points.indices.filter { lengths[it] > t }.asReversed().map {
+            Knot(trace.points[it], -trace.tangents[it]) to
+                pieces[it - 1].curvature
+        }
+    }
+}
+
+/** Two smooth pieces side by side as one, whichever comes first. */
+private fun joinedPieces(one: BSplineSurface, other: BSplineSurface): BSplineSurface? = one.joinedWith(other) ?: other.joinedWith(one)
+
+/**
+ * This smooth piece of a B-spline and [other], the next along u or along v, as one surface over the same points: the row or column
+ * they share written once, its knot as often as the degree. None where [other] does not start where this ends.
+ */
+private fun BSplineSurface.joinedWith(other: BSplineSurface): BSplineSurface? = when {
+    degreeU != other.degreeU || degreeV != other.degreeV || (weights == null) != (other.weights == null) -> null
+    knotsV == other.knotsV && knotsU.last() == other.knotsU.first() && net.last() == other.net.first() -> BSplineSurface(
+        degreeU,
+        degreeV,
+        knotsU.dropLast(1) + other.knotsU.drop(degreeU + 1),
+        knotsV,
+        net + other.net.drop(1),
+        weights?.let { it + checkNotNull(other.weights).drop(1) },
+    )
+    knotsU == other.knotsU && knotsV.last() == other.knotsV.first() && net.map { it.last() } == other.net.map { it.first() } ->
+        BSplineSurface(
+            degreeU,
+            degreeV,
+            knotsU,
+            knotsV.dropLast(1) + other.knotsV.drop(degreeV + 1),
+            net.zip(other.net) { mine, theirs -> mine + theirs.drop(1) },
+            weights?.zip(checkNotNull(other.weights)) { mine, theirs -> mine + theirs.drop(1) },
+        )
+    else -> null
+}

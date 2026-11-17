@@ -172,7 +172,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val reachPx = with(density) { SKETCH_REACH.toPx() }
         val sketchPointer by rememberUpdatedState(
             sketching?.let {
-                SketchPointer(session, it, cameraNow, width to height, reachPx)
+                SketchPointer(session, it, cameraNow, width to height, reachPx) { at -> current.modelHit(at) }
             },
         )
         val home = LocalHome.current
@@ -227,6 +227,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         }
         if (sketching == null) PickedEdges(session, pickables, aimNow, hovered)
         SketchOverlay(session, cameraNow, width, height)
+        SpaceSketchOverlay(session, cameraNow, width, height)
         SelectedSketchesOverlay(session, cameraNow, width, height)
         DatumsOverlay(session, cameraNow, width, height, (hovered as? Pick.OnDatum)?.feature, seenNow)
         CurvesOverlay(session, cameraNow, width, height)
@@ -235,6 +236,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height)
         SizesAndHandles(session, aimNow, cameraNow, width to height, menu, grips, gestures::clickOnHandle)
         session.view.through?.let { ThroughList(session, it) }
+        RolesOverlay(session, cameraNow, width, height)
         FailureOverlay(session, cameraNow, width, height)
         if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every volume is hidden", Modifier.align(Alignment.Center))
@@ -426,6 +428,21 @@ private class Picture(
     }
 
     fun reachAt(handle: Handle, at: Offset, planes: Boolean): Reach? = aim.reachAt(handle, at, planes)
+
+    /**
+     * Where on the model the pointer at [at] is, for a point of a sketch in space: at a vertex, on a straight edge
+     * where the pointer's ray passes nearest it, or where the ray meets a face; null off the model.
+     */
+    fun modelHit(at: Offset): ModelHit? {
+        val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+        val face = { aim.picking.hitAt(ray)?.let { (key, depth) -> ModelHit.OnFace(ray.origin + ray.direction * depth, key) } }
+        return when (val pick = pickAt(at)) {
+            is Pick.OnVertex -> ModelHit.OnVertex(pick.key.vertex.position)
+            is Pick.OnEdge -> nearestOnEdge(pick.key.edge, ray)?.let { ModelHit.OnEdge(it, pick.key) } ?: face()
+            is Pick.OnFace -> face()
+            is Pick.OnDatum, null -> null
+        }
+    }
 
     /**
      * Everything at [at] that may be picked, as the list under a held press shows it (owner reports 286 and 512): the
@@ -1479,4 +1496,19 @@ internal class LastPicks {
             pickables = scene to it
             made++
         }
+}
+
+/** Where on the straight [edge] [ray] passes nearest it; null for an edge that is not straight. */
+private fun nearestOnEdge(edge: dittocad.kernel.topology.Edge, ray: dittocad.viewport.Ray): Vec3? {
+    if (edge.curve !is dittocad.kernel.geometry.Line) return null
+    val start = edge.startVertex.position
+    val along = edge.endVertex.position - start
+    val length = along.length.takeIf { it > 0.0 } ?: return null
+    val u = along / length
+    val w = start - ray.origin
+    val b = u dot ray.direction
+    val across = 1 - b * b
+    // The point along the edge nearest the ray's line; for a ray along the edge, its start.
+    val t = if (across < 1e-12) 0.0 else (b * (w dot ray.direction) - (w dot u)) / across
+    return start + u * t.coerceIn(0.0, length)
 }

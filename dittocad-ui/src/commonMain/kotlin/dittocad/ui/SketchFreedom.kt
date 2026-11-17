@@ -2,16 +2,23 @@ package dittocad.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -20,6 +27,7 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dittocad.model.document.SketchConstraint
 import dittocad.model.evaluation.SolvedSketch
 
 /** Marks how defined the open sketch is, in its inspector; a click lists what can still move. */
@@ -28,65 +36,160 @@ const val SKETCH_FREEDOM = "sketch-freedom"
 /** Marks each row of the list of what can still move in a sketch. */
 const val FREE_ROW = "free-row"
 
+/** Marks the action that fully defines the open sketch. */
+const val FULLY_DEFINE = "Fully define"
+
+/** Marks each row of the list of constraints that cannot all hold, or that repeat others. */
+const val CONFLICT_ROW = "conflict-row"
+
 /** How defined a sketch is, in words: over-constrained, fully defined, or how many ways it can still move. */
 fun freedomText(solved: SolvedSketch): String = when {
-    solved.conflicting.isNotEmpty() -> "Over-constrained"
+    solved.conflicting.isNotEmpty() -> "Over-constrained: ${solved.conflicting.size} constraints cannot all hold"
     solved.freedom.count == 0 -> "Fully defined"
     else -> "${solved.freedom.count} free"
 }
 
 /**
- * How defined the open sketch is; where something can still move, a click opens the list of what can, each named as
- * the Elements panel names it, lit in the drawing while the pointer is on it, picked by a click, added with Shift.
+ * How defined the open sketch is. Where something can still move, a click opens the list of what can, each named as
+ * the Elements panel names it with how it can move, lit in the drawing, with its free ways drawn, while the pointer is
+ * on it, picked by a click, added with Shift, and dimensioned or fixed by its own actions; and Fully define dimensions
+ * all that is free at once. Over-constrained, a click lists the constraints that cannot all hold, each to delete; a
+ * sketch whose constraints repeat others says how many, listed the same way.
  */
 @Composable
 fun SketchFreedom(session: Session, solved: SolvedSketch, modifier: Modifier = Modifier) {
     var listed by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val free = freeItems(session, solved)
+    val troubled = solved.conflicting.ifEmpty { solved.redundant }
     val colour = when {
         solved.conflicting.isNotEmpty() -> colors.error
         free.isEmpty() -> colors.onSurfaceVariant
         else -> colors.primary
     }
-    val pick = if (free.isEmpty()) {
-        Modifier
-    } else {
-        Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable { listed = true }
+    val opens = free.isNotEmpty() || troubled.isNotEmpty()
+    val pick = if (opens) Modifier.pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable { listed = true } else Modifier
+    val close = {
+        session.view.sketch.hovered = null
+        session.view.sketch.showingFreedom = false
+        listed = false
     }
     Box(modifier.testTag(SKETCH_FREEDOM).then(pick).padding(vertical = 4.dp)) {
-        Text(freedomText(solved), style = MaterialTheme.typography.bodyMedium, color = colour)
-        if (listed && free.isNotEmpty()) FreeList(session, solved, free) { listed = false }
+        Column {
+            Text(freedomText(solved), style = MaterialTheme.typography.bodyMedium, color = colour)
+            if (solved.conflicting.isEmpty() && solved.redundant.isNotEmpty()) {
+                Caption(repeatsText(solved.redundant.size))
+            }
+        }
+        when {
+            !listed -> Unit
+            troubled.isNotEmpty() && (solved.conflicting.isNotEmpty() || free.isEmpty()) ->
+                ConflictList(session, solved, troubled, close)
+            free.isNotEmpty() -> {
+                SideEffect { session.view.sketch.showingFreedom = true }
+                FreeList(session, solved, free, close)
+            }
+        }
+    }
+    val feature = session.view.sketch.feature
+    if (free.isNotEmpty() && solved.conflicting.isEmpty() && feature != null) {
+        InspectorButtons {
+            InspectorAction(
+                FULLY_DEFINE,
+                Icons.Outlined.Straighten,
+                tip = "Dimension every free point from the origin and every free radius, as they are now",
+                modifier = Modifier.testTag(FULLY_DEFINE),
+            ) { session.fullyDefine(feature) }
+        }
     }
 }
+
+/** How many constraints repeat what the others already hold, in words. */
+fun repeatsText(count: Int): String = if (count == 1) "1 constraint repeats others" else "$count constraints repeat others"
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchItem>, close: () -> Unit) {
     val mode = session.view.sketch
-    val names = sketchOf(session, mode.feature)?.let { SketchNames(it, solved) } ?: return
-    DropdownMenu(expanded = true, onDismissRequest = {
-        mode.hovered = null
-        close()
-    }) {
-        ClosesOnEscape {
-            mode.hovered = null
-            close()
-        }
+    val feature = mode.feature ?: return
+    val sketch = sketchOf(session, feature) ?: return
+    val names = SketchNames(sketch, solved)
+    DropdownMenu(expanded = true, onDismissRequest = close) {
+        ClosesOnEscape(close)
         free.forEach { item ->
-            val name = when (item) {
-                is SketchItem.Point -> names.point(item.id)
-                is SketchItem.Curve -> names.curve(item.id)
+            val (name, how) = when (item) {
+                is SketchItem.Point -> names.point(item.id) to solved.freedom.motions[item.id]?.let(::motionText)
+                is SketchItem.Curve -> names.curve(item.id) to
+                    (if (item.id in solved.freedom.curves) "its radius can change" else "moves with its points")
                 is SketchItem.Constraint, is SketchItem.Region, is SketchItem.Text -> return@forEach
             }
-            Text(
-                name,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.fillMaxWidth().testTag(FREE_ROW).padding(horizontal = 12.dp, vertical = 6.dp)
+            val fix: ((dittocad.model.document.SketchDefinition) -> dittocad.model.document.SketchDefinition)? = when (item) {
+                is SketchItem.Point -> { s -> dimensionedPoint(s, solved, item.id) }
+                is SketchItem.Curve -> if (item.id in solved.freedom.curves) { s -> dimensionedRadius(s, solved, item.id) } else null
+                else -> null
+            }
+            Row(
+                Modifier.fillMaxWidth().testTag(FREE_ROW).padding(horizontal = 12.dp, vertical = 4.dp)
                     .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
                     .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null }
-                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.addsToSelection) },
-            )
+                    // A press anywhere on the row but its actions, which take their own, picks what it names.
+                    .onPointerEvent(PointerEventType.Press) { event ->
+                        if (event.changes.none { it.isConsumed }) mode.pick(item, adding = event.keyboardModifiers.addsToSelection)
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.bodyMedium)
+                    how?.let { Caption(it) }
+                }
+                fix?.let { change ->
+                    TextButton({ session.editSketch(feature, change) }) { Text("Dimension") }
+                }
+                if (item is SketchItem.Point) {
+                    TextButton({ session.editSketch(feature) { it.constrained(SketchConstraint.Fixed(item.id)) } }) { Text("Fix") }
+                }
+            }
+        }
+    }
+}
+
+/** The constraints [listed], by index, that cannot all hold, or repeat others: each lit while the pointer is on it, to delete. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collection<Int>, close: () -> Unit) {
+    val mode = session.view.sketch
+    val feature = mode.feature ?: return
+    val sketch = sketchOf(session, feature) ?: return
+    val names = SketchNames(sketch, solved)
+    DropdownMenu(expanded = true, onDismissRequest = close) {
+        ClosesOnEscape(close)
+        Caption(
+            if (solved.conflicting.isNotEmpty()) {
+                "Delete one of these, or change a size"
+            } else {
+                "These hold already; deleting one changes nothing"
+            },
+            Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+        listed.sorted().forEach { index ->
+            val constraint = sketch.constraints.getOrNull(index) ?: return@forEach
+            val item = SketchItem.Constraint(index)
+            Row(
+                Modifier.fillMaxWidth().testTag(CONFLICT_ROW).padding(horizontal = 12.dp, vertical = 4.dp)
+                    .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
+                    .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "${index + 1}. ${names.constraint(constraint)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f).onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = false) },
+                )
+                TextButton({
+                    mode.hovered = null
+                    session.withoutConstraint(feature, index)
+                }) { Text("Delete") }
+            }
         }
     }
 }

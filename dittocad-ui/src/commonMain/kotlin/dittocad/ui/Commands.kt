@@ -700,7 +700,8 @@ object Commands {
         Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
             it.session.view.turning = view.direction
         }
-    } + SelectionGroups.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL + ReportCommands.ALL
+    } + SelectionGroups.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL + RoleCommands.ALL +
+        ReportCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
@@ -792,6 +793,7 @@ private fun back(session: Session) {
         sketch.placing -> sketch.place(false)
         sketch.offsetting != null -> session.cancelOffset()
         sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
+        sketch.feature != null && sketch.chainedFrom != null -> sketch.chainedFrom = null
         // A constraint waiting for its picks stops waiting, and lets go of those it had.
         sketch.feature != null && sketch.arming != null -> {
             sketch.arm(null)

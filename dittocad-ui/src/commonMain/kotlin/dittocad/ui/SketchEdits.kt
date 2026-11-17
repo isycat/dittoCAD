@@ -137,7 +137,7 @@ fun Session.editSketch(feature: FeatureId, change: (SketchDefinition) -> SketchD
             curves = definition.curves.map { curve -> geometry.radii[curve.id]?.let { curve.withRadius(it) } ?: curve },
         )
     }
-    current.copy(definition = SketchFeature(change(settled)))
+    current.copy(definition = SketchFeature(change(settled.spaceSettled(evaluation.spaceSketches[feature]?.points))))
 }
 
 /**

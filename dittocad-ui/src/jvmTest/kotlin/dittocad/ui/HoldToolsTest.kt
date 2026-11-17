@@ -45,7 +45,7 @@ class HoldToolsTest {
         val bottom = corners.filter { it.position.z == 0.0 }.take(3)
         sample.view.select(Selection.Vertices(bottom.map { VertexKey("F1", it, emptySet()) }))
         workspace.runCommand(Commands.ADD_PLANE)
-        assertIs<Datum.ThroughPoints>(added())
+        assertIs<Datum.Through>(added())
         assertEquals("Plane from 3 points", sample.view.announced?.name)
         assertNull(workspace.holdMenus.open, "no menu: there was one way")
         pick(2)

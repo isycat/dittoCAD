@@ -192,7 +192,9 @@ private fun volumeOf(made: Outcome<Body>, worked: Tolerance, body: Body, half: B
         }.getOrElse { "${made.failure.kind}, its place not read: ${it.message}" }
         null to "failed [$where]: ${made.failure.message} (faces ${made.failure.faces.joinToString { it.value }})"
     }
-    is Outcome.Done -> work.counted("checking") { BodyCheck.findings(made.value, worked) }.let { findings ->
+    is Outcome.Done -> {
+        // What the solid itself has wrong, as a wall a file runs through another, is not the cut's.
+        val findings = work.counted("checking") { BodyCheck.findingsSince(made.value, listOf(body, half), worked) }
         if (findings.isEmpty()) {
             measuredVolume(made.value, work) to "valid"
         } else {

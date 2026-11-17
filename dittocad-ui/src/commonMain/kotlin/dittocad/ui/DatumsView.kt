@@ -36,6 +36,11 @@ fun iconOf(datum: Datum): ImageVector = when (datum) {
     is Datum.OnAxis -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
     is Datum.FixedLine -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
     is Datum.Point, is Datum.Between -> Icons.Outlined.Adjust
+    is Datum.Through -> when {
+        datum.planar -> PlaneIcon
+        datum.runs == Direction.BOTH -> Icons.Outlined.HorizontalRule
+        else -> Icons.Outlined.East
+    }
 }
 
 /**

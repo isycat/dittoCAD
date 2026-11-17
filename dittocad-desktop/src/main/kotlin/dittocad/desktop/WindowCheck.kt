@@ -3,6 +3,7 @@ package dittocad.desktop
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.awt.SwingWindow
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.window.application
 import dittocad.ui.APP_NAME
@@ -27,6 +28,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.imageio.ImageIO
 import kotlin.concurrent.thread
 
 private const val WINDOW_WIDTH = 1443
@@ -174,6 +176,7 @@ private class WindowRun(
         orbit(session, at)
         // Once frames of the model, not only of its opening, have been presented: an orbit presents several.
         screenshot()
+        holeShot(session)
         startPageAndBack(session, at)
         resize(session, at)
         println(
@@ -197,6 +200,26 @@ private class WindowRun(
         val shown = "%.1f%% of its middle coloured".format(share * PERCENT)
         if (share < SCREENSHOT_COVERED) stop("$name: a bug report's screenshot of the window does not show the model ($shown)")
         println("Window check: a bug report's screenshot of $name is ${picture.width} × ${picture.height} pixels, $shown")
+    }
+
+    /**
+     * A hole's rim looked into with the face it is cut in picked, where the owner saw black dots, saved as a picture
+     * for a person to look at: in the folder `dittocad.windowCheck.pictures` names, or the temporary one.
+     */
+    private fun holeShot(session: Session) {
+        val (top, camera) = onWindowThread { holeView(session) } ?: return println("Window check: $name has no hole to look into")
+        onWindowThread {
+            session.view.select(Selection.Faces(listOf(top)))
+            session.view.camera = camera
+        }
+        presents("$name's hole looked into")
+        val picture = pictureOf(window(), surface::picture).getOrElse {
+            stop("$name: the hole's picture could not be taken: ${it.message}")
+        }
+        val folder = File(System.getProperty(PICTURES_PROPERTY) ?: System.getProperty("java.io.tmpdir")).also { it.mkdirs() }
+        val saved = folder.resolve("${file.nameWithoutExtension}-hole-rim.png")
+        check(ImageIO.write(picture.toAwtImage(), "png", saved)) { "No PNG writer" }
+        println("Window check: $name's hole rim, its face picked, looked into at 38 degrees: ${saved.absolutePath}")
     }
 
     /** The GPU presents a frame more than it had within [SHOW_LIMIT_SECONDS]. */
@@ -339,3 +362,6 @@ private class WindowRun(
         Thread.sleep(PAUSE_MILLIS)
     }
 }
+
+// The system property naming the folder the window check saves its pictures in.
+private const val PICTURES_PROPERTY = "dittocad.windowCheck.pictures"

@@ -44,7 +44,7 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     SideEffect { PanelWork.seen("SketchOverlay") }
     val mode = session.view.sketch
     val feature = mode.feature ?: return
-    val sketch = sketchOf(session, feature) ?: return
+    val sketch = sketchOf(session, feature)?.takeIf { it.space == null } ?: return
     val solved = session.evaluation.sketches[feature] ?: return
     val colors = MaterialTheme.colorScheme
     val palette =
@@ -140,9 +140,48 @@ fun SketchOverlay(session: Session, camera: () -> Camera, width: Int, height: In
             }
             drawCircle(colour, (if (item == mode.hovered) DOT_HOVERED else DOT).toPx(), at)
         }
+        freeWays(sketch, solved, mode).forEach { (point, ways) ->
+            val at = solved.geometry.points[point] ?: return@forEach
+            ways.forEach { way -> wayArrow(at, way, screen, palette.free) }
+        }
         preview(mode, screen, palette.free)
         // With the trim tool, the piece a click would take is shown in the error colour, bold.
         mode.trimming?.let { piece -> polyline(trimmedPoints(sketch, solved, piece).mapNotNull(screen), palette.conflict, BOLD.toPx()) }
+    }
+}
+
+/**
+ * The free points whose ways to go are shown, with those ways: every free point while the list of what can move is
+ * open, else those of what the pointer is on or what is picked.
+ */
+private fun freeWays(sketch: SketchDefinition, solved: SolvedSketch, mode: SketchMode): Map<SketchPointId, List<Vec2>> {
+    val motions = solved.freedom.motions
+    if (mode.showingFreedom) return motions
+    val pointsOf = { item: SketchItem? ->
+        when (item) {
+            is SketchItem.Point -> listOf(item.id)
+            is SketchItem.Curve -> sketch.curves.firstOrNull { it.id == item.id }?.points.orEmpty()
+            else -> emptyList()
+        }
+    }
+    return (pointsOf(mode.hovered) + mode.picked.flatMap(pointsOf)).mapNotNull { id -> motions[id]?.let { id to it } }.toMap()
+}
+
+/** A double-headed arrow through the free point [at] along [way], one of the ways it can go, in [colour]. */
+private fun DrawScope.wayArrow(at: Vec2, way: Vec2, screen: (Vec2) -> Offset?, colour: Color) {
+    val centre = screen(at) ?: return
+    val toward = screen(at + way * WAY_PROBE)?.minus(centre) ?: return
+    val length = toward.getDistance().takeIf { it > 0f } ?: return
+    val along = toward / length
+    val across = Offset(-along.y, along.x)
+    val reach = WAY_ARROW.toPx()
+    val head = WAY_HEAD.toPx()
+    val width = STROKE.toPx()
+    listOf(1f, -1f).forEach { side ->
+        val tip = centre + along * (reach * side)
+        drawLine(colour, centre + along * (DOT_HOVERED.toPx() * side), tip, width)
+        drawLine(colour, tip, tip - along * (head * side) + across * head, width)
+        drawLine(colour, tip, tip - along * (head * side) - across * head, width)
     }
 }
 
@@ -427,10 +466,22 @@ class SketchPointer(
     private val cameraOf: () -> Camera,
     private val size: Pair<Int, Int>,
     private val reach: Float,
+    hit: (Offset) -> ModelHit? = { null },
 ) {
     /** Seen through a [camera] that stays as it is. */
-    constructor(session: Session, feature: FeatureId, camera: Camera, size: Pair<Int, Int>, reach: Float) :
-        this(session, feature, { camera }, size, reach)
+    constructor(
+        session: Session,
+        feature: FeatureId,
+        camera: Camera,
+        size: Pair<Int, Int>,
+        reach: Float,
+        hit: (Offset) -> ModelHit? = { null },
+    ) :
+        this(session, feature, { camera }, size, reach, hit)
+
+    // In a sketch in space, the pointer that places and picks there, which every press and move goes to.
+    private val space: SpacePointer? =
+        spaceOf(session, feature)?.let { SpacePointer(session, feature, cameraOf, size, reach, hit) }
 
     // The view as it is when the pointer asks: made with the viewport, it is not made again as the view turns.
     private val camera: Camera get() = cameraOf()
@@ -457,7 +508,9 @@ class SketchPointer(
     }
 
     /** The point, curve, text or region under [at]: a point first, as it is the smaller target, a region last. */
-    fun itemAt(at: Offset): SketchItem? {
+    fun itemAt(at: Offset): SketchItem? = space?.itemAt(at) ?: planeItemAt(at).takeIf { space == null }
+
+    private fun planeItemAt(at: Offset): SketchItem? {
         pointAt(at)?.let { return SketchItem.Point(it) }
         val solved = solved ?: return null
         return curveAt(at)?.let { SketchItem.Curve(it) }
@@ -518,6 +571,7 @@ class SketchPointer(
     } ?: Placed.Free(point)
 
     fun hover(at: Offset) {
+        space?.let { return it.hover(at) }
         mode.pointer = (pointAt(at)?.let { solved?.geometry?.points?.get(it) }) ?: onPlane(at)
         mode.hovered = mode.arming?.let { armedAt(it, at) } ?: itemAt(at).takeIf { mode.arming == null }
         mode.trimming = if (mode.tool == SketchTool.TRIM) trimAt(at) else null
@@ -528,7 +582,9 @@ class SketchPointer(
     }
 
     /** A click at [at]: it picks with the selection tool, and places the next point of the curve any other tool draws. */
-    fun click(at: Offset, adding: Boolean) {
+    fun click(at: Offset, adding: Boolean) = space?.click(at, adding) ?: planeClick(at, adding)
+
+    private fun planeClick(at: Offset, adding: Boolean) {
         mode.arming?.let { return armedClick(it, at) }
         if (mode.tool == SketchTool.SELECT || mode.tool == SketchTool.OFFSET) return pickOrOffset(at, adding)
         val placed = placedAt(at) ?: return
@@ -738,6 +794,7 @@ class SketchPointer(
      * curve, that can still move; a curve moves all its points together.
      */
     fun grab(at: Offset): Boolean {
+        if (space != null) return false
         val solved = solved ?: return false
         val sketch = sketch ?: return false
         if (mode.tool != SketchTool.SELECT || mode.arming != null) return false
@@ -865,6 +922,12 @@ private val BOLD = 2.5.dp
 private val AXIS = 1.dp
 private val DOT = 3.dp
 private val DOT_HOVERED = 5.dp
+
+// A free point's ways to go: how far each arrow reaches from it and how big its head is, and how far along the way,
+// in the sketch's own units, the screen is asked which way it runs.
+private val WAY_ARROW = 16.dp
+private val WAY_HEAD = 4.dp
+private const val WAY_PROBE = 1.0
 private val SNAP = 7.dp
 private val DASH = 5.dp
 private const val GHOST = 0.35f

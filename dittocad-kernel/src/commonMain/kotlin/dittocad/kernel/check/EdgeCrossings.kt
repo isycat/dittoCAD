@@ -13,10 +13,12 @@ import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.contactWith
+import dittocad.kernel.topology.locate
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -60,7 +62,7 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
                 } else {
                     val (known, work) = knownApart(face, before)
                     onFace(face, beside, known).also {
-                        if (it.crossing == null) face.foundUncrossedWith(tolerance, walls)
+                        if (it.crossing == null && !it.carried) face.foundUncrossedWith(tolerance, walls)
                     }.let { Asked(it.crossing, it.asked + work.asked, it.sought + work.sought, it.held + work.held) }
                 }
             }
@@ -91,7 +93,7 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
             holding.filterValues { it > 1 }.keys.map { old -> source(old, besideThere) }
         }
         val work = Asked(null, sources.sumOf { it.asked }, sources.sumOf { it.sought }, sources.sumOf { it.held })
-        return Known(sources.filter { it.uncrossed }.map { it.walls }) to work
+        return Known(sources.filter { it.uncrossed }.map { it.walls }, before, tolerance) to work
     }
 
     /**
@@ -99,9 +101,26 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
      * no two of its edges crossing. Two edges are known not to cross where one source holds both and had the surface
      * beside the second that the face has: whether two edges cross turns on those two curves and that surface alone.
      */
-    private class Known(val sources: List<Map<Edge, Surface?>>) {
+    private class Known(
+        val sources: List<Map<Edge, Surface?>>,
+        val before: List<Body> = emptyList(),
+        val tolerance: Tolerance = Tolerance.DEFAULT,
+    ) {
         fun apart(first: Edge, second: Edge, wall: Surface?): Boolean =
             sources.any { walls -> first in walls && walls.containsKey(second) && walls[second] === wall }
+
+        /**
+         * Whether two edges that cross at [at], with [walls] beside them, cross there because a solid the face was made
+         * from passes through itself there: it holds a face on each wall's surface that [at] lies in, and the two share
+         * no edge through it. A file's wall, thickened round a fillet tighter than it is thick, runs on through itself
+         * so, and a cut across the two faces shows where; the crossing is the file's, and the cut carries it over as it is.
+         */
+        fun crossedBefore(at: Vec3, walls: List<Face>): Boolean = walls.size == 2 && before.any { solid ->
+            val (one, other) = walls.map { wall ->
+                solid.faces.filter { it.surface === wall.surface && it.locate(at, tolerance) != Containment.OUTSIDE }
+            }
+            one.any { first -> other.any { second -> first.edges.none { it in second.edges && it.distanceTo(at) <= tolerance.linear } } }
+        }
 
         /**
          * The places among [edges], with [walls] beside them, of those the widest source does not settle: it holds no
@@ -128,11 +147,12 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
      * What asking one face found: its first crossing, if any, the pairs of its edges asked and sought, and the edges
      * [held] against the rest to find the pairs whose boxes meet ([CheckWork.edges]).
      */
-    private class Asked(val crossing: Crossing?, val asked: Long, val sought: Long, val held: Long)
+    private class Asked(val crossing: Crossing?, val asked: Long, val sought: Long, val held: Long, val carried: Boolean = false)
 
     private fun onFace(face: Face, beside: (Edge, Face) -> Face?, known: Known): Asked {
         var asked = 0L
         var sought = 0L
+        var carried = false
         val edges = face.edges.distinct()
         val walls = edges.map { beside(it, face) }
         val unsettled = known.unsettled(edges, walls)?.takeIf { it.size * FEW <= edges.size }
@@ -148,8 +168,9 @@ internal class EdgeCrossings(private val tolerance: Tolerance) {
                     sought++
                     crossing(first, second, it)
                 }?.let { Crossing(it, face, first, second, listOfNotNull(walls[i], wall)) }
+                    ?.takeUnless { met -> known.crossedBefore(met.at, met.walls).also { carried = carried || it } }
             }
-        return Asked(crossing, asked, sought, (unsettled ?: edges).size.toLong())
+        return Asked(crossing, asked, sought, (unsettled ?: edges).size.toLong(), carried)
     }
 
     /**

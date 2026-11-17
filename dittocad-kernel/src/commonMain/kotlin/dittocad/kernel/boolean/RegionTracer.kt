@@ -250,10 +250,16 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         return alongU && hole.low.y >= outer.low.y - margin && hole.high.y <= outer.high.y + margin
     }
 
-    /** Whether [hole] lies in the face [probe], a region's, judged at the first of its edges not on that face's boundary. */
+    /**
+     * Whether [hole] lies in the face [probe], a region's, judged at the first of its edges not on that face's boundary.
+     * None of the face's own edges is asked: a hole that is the region's own outline run the other way lies outside it,
+     * though a file's loose fit leaves a side's middle a micron inside the outline drawn through its corners.
+     */
     private fun holeLiesIn(hole: Loop, probe: Face): Boolean {
         BooleanWork.sought()
+        val own = probe.edges.toHashSet()
         return hole.coedges.asSequence()
+            .filterNot { it.edge in own }
             .map { probe.locate(it.edge.midpoint, tolerance) }
             .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
     }

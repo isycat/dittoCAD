@@ -56,7 +56,9 @@ import dittocad.code.units.Dimension
 import dittocad.exchange.step.Colour
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.ExtrusionRoles
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Across
@@ -190,6 +192,11 @@ private fun Inspected(session: Session, selection: Selection) {
         // In an open sketch, how defined it is stays at the top, its list open as its items are picked from it; under it
         // what is picked, in place of the sketch itself.
         session.view.sketch.feature?.let { open ->
+            // A sketch in space: how defined it is, what can hold what is picked, and its constraints.
+            if (spaceOf(session, open) != null) {
+                SpaceSketchInspector(session, open)
+                return@HintedColumn
+            }
             session.evaluation.sketches[open]?.let { SketchFreedom(session, it) }
             val picks = session.view.sketch.picked
             val drawn = sketchOf(session, open)
@@ -207,7 +214,10 @@ private fun Inspected(session: Session, selection: Selection) {
             Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
             is Selection.Part -> PartInspector(session, selection.id)
             is Selection.Assembly -> AssemblyInspector(session, selection.id)
-            is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { FeatureInspector(session, it) }
+            // Read by value: an edit of another feature passes over the inspector of this one.
+            is Selection.Feature -> watched(session, selection.id) { session.part.featureOrNull(selection.id) }?.let {
+                FeatureInspector(session, it)
+            }
             is Selection.Body -> BodyInspector(session, selection.id)
             is Selection.Bodies -> selection.ids.forEach { body ->
                 Heading(bodyName(session, body.value))
@@ -797,6 +807,12 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                 },
             )
         }
+        is Datum.Through -> {
+            Heading(throughHeading(datum))
+            val places = datum.places.map { Names.onLink(session.part, it.faces.first()) }.distinct()
+            Caption("Through ${if (datum.planar) "three" else "two"} places on ${places.joinToString(" and ")}, following them")
+            if (!datum.planar) Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
+        }
         is Datum.OnAxis -> {
             Heading(if (datum.runs == Direction.BOTH) "Construction line" else "Construction ray")
             Caption("Along the axis of ${Names.onLink(session.part, datum.link)}, following it")
@@ -846,7 +862,7 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                     is Datum.Point -> datum.copy(origin = origin)
                     is Datum.OnFace -> datum.copy(origin = origin)
                     is Datum.Fixed -> datum.copy(origin = origin)
-                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between -> datum
+                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Through -> datum
                 },
             )
         }
@@ -1351,31 +1367,62 @@ private fun OperationChoice(session: Session, feature: FeatureId, operation: Ope
 const val ACTS_ON = "acts-on"
 
 /**
- * The volumes [feature] acts on, found from where it stands, each with a switch that keeps it out whatever stands
- * there; one kept out stays listed, to be let in again. Nothing for an element that makes a volume of its own, nor
- * for a volume it neither meets nor is kept from: a part of hundreds lists the few it is about.
+ * The volumes [feature] acts on, found from where it stands, each saying why it is in or out and with a switch that
+ * keeps it out, or lets in one its tool volume only touches, whatever stands there; one kept out or only touched stays
+ * listed, to be let in. Nothing for an element that makes a volume of its own, nor for a volume it neither meets nor is
+ * kept from: a part of hundreds lists the few it is about.
  */
 @Composable
 private fun Targets(session: Session, feature: FeatureId, targets: TargetScope?) {
     if (targets == null) return
-    val rows = session.evaluation.targetsOf(feature)?.decisions.orEmpty().filter { it.included || it.reason == TargetReason.EXCLUDED }
+    val rows = session.evaluation.targetsOf(feature)?.decisions.orEmpty()
     if (rows.isEmpty()) return
     Heading("Volumes")
     rows.forEach { decision ->
-        Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                bodyName(session, decision.body.value),
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (decision.included) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
+        Row(Modifier.fillMaxWidth().height(40.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    bodyName(session, decision.body.value),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (decision.included) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    whyActsOn(decision.reason),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("$ACTS_ON_WHY:${decision.body.value}"),
+                )
+            }
             Switch(
                 checked = decision.included,
-                onCheckedChange = { session.toggleExclude(feature, decision.body) },
+                onCheckedChange = { session.setActsOn(feature, decision.body, it) },
                 modifier = Modifier.pointerTarget().testTag("$ACTS_ON:${decision.body.value}"),
             )
         }
     }
+}
+
+/** What a line or plane through places on the model is called in its inspector. */
+private fun throughHeading(datum: Datum.Through): String = when {
+    datum.planar -> "Construction plane"
+    datum.runs == Direction.BOTH -> "Construction line"
+    else -> "Construction ray"
+}
+
+/** Marks the words saying why a volume is acted on, or not, by the volume's id. */
+const val ACTS_ON_WHY = "acts-on-why"
+
+/** Why an element acts on a volume, or does not, as its row in the inspector says it. */
+internal fun whyActsOn(reason: TargetReason): String = when (reason) {
+    TargetReason.OVERLAPS -> "Meets its tool volume"
+    TargetReason.CROSSES -> "The plane crosses it"
+    TargetReason.LISTED -> "Listed"
+    TargetReason.FORCED_IN -> "Let in by you"
+    TargetReason.EXCLUDED -> "Kept out by you"
+    TargetReason.NOT_LISTED -> "Not listed"
+    TargetReason.APART -> "Clear of its tool volume"
+    TargetReason.SHARES_FACE -> "Shares a face with its tool volume"
+    TargetReason.TOUCHES_ONLY -> "Only touches its tool volume"
 }
 
 /** A code volume: what it makes and with what, then the controls its code declares, then the code itself. */
@@ -1520,8 +1567,16 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     FaceSizeRows(session, maker, face)
     // A round face: where its centre is and which way its axis runs, against the model's axes.
     remember(face) { roundOf(face) }?.let { round ->
+        diameterOf(face)?.let { ReadOnlyRow(DIAMETER, Units.shown.length(it)) }
         ReadOnlyRow(CENTRE, pointText(round.centre, Units.shown))
-        round.axis?.let { ReadOnlyRow(if (face.face.surface is Plane) NORMAL else AXIS, axisAnglesText(it, Units.shown)) }
+        round.axis?.let { axis ->
+            val flat = face.face.surface is Plane
+            ReadOnlyRow(if (flat) NORMAL else AXIS, axisAnglesText(axis, Units.shown))
+            // Against its own sketch's axes too, where that sketch leans: the angles it was drawn to.
+            session.localAxesOf(maker)?.let { local ->
+                ReadOnlyRow(if (flat) LOCAL_NORMAL else LOCAL_AXIS, axisAnglesText(axis, local, Units.shown))
+            }
+        }
     }
     // Any face's area and perimeter, to read: too rarely wanted to stand on the model.
     ReadOnlyRow("Area", Units.shown.area(remember(face) { areaOf(listOf(face)) }))
@@ -1647,7 +1702,17 @@ private const val CENTROID = "Centroid"
 private const val MIDPOINT = "Midpoint"
 private const val TOTAL_LENGTH = "Total length"
 private const val CENTRE = "Centre"
+private const val DIAMETER = "Diameter"
+
+/** How wide across [face] is where it is a cylinder or a sphere, as its radius is read beside it. */
+private fun diameterOf(face: FaceKey): Double? = when (val surface = face.face.surface) {
+    is Cylinder -> 2.0 * surface.radius
+    is Sphere -> 2.0 * surface.radius
+    else -> null
+}
 private const val AXIS = "Axis"
+private const val LOCAL_AXIS = "Axis to its sketch"
+private const val LOCAL_NORMAL = "Normal to its sketch"
 private const val NORMAL = "Normal"
 private const val PLANE_NORMAL = "Plane normal"
 

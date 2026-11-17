@@ -87,7 +87,7 @@ class ConstructionPicksTest {
         assertTrue(Commands.PLANE_THROUGH_POINTS in offered())
         assertTrue(workspace.runCommand(Commands.PLANE_THROUGH_POINTS))
         val (plane, through) = added()
-        assertEquals(bottom.map { it.position.z }.map { "0 mm" }, assertIs<Datum.ThroughPoints>(through).points.map { it[2] })
+        assertEquals(3, assertIs<Datum.Through>(through, "linked to the corners").places.size)
         assertEquals(0.0, (sample.evaluation.datums[plane] as DatumGeometry.Plane).frame.origin.z, 1e-9)
         assertFalse(Commands.PLANE_ON_FACE in offered(), "a plane is not a face")
         // Three points on one line fix no plane.
@@ -138,6 +138,22 @@ class ConstructionPicksTest {
         assertEquals(low.z + height, point(middle).z, 1e-6, "the middle of the longer edge")
     }
 
+    /** The brief: picks suggest their centroid; one at three corners follows them as a midpoint does. */
+    @Test
+    fun aPointAtTheCentroidOfThreeCornersFollowsThem() {
+        val (low, high) = plate.bounds.min to plate.bounds.max
+        val corners = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }
+        val three = listOf(low, Vec3(high.x, low.y, low.z), high).map { at -> corners.first { (it.position - at).length <= 1e-9 } }
+        sample.view.select(Selection.Vertices(three.map { VertexKey("F1", it, emptySet()) }))
+        assertTrue(workspace.runCommand(Commands.POINT_AT_CENTROID))
+        val (id, datum) = added()
+        assertEquals(3, assertIs<Datum.Between>(datum, "linked to the three corners").ends.size)
+        val height = high.z - low.z
+        sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
+        val at = assertIs<DatumGeometry.Point>(sample.evaluation.datums[id], "${sample.evaluation.outcomes[id]}").at
+        assertEquals(low.z + 2 * height / 3, at.z, 1e-6, "the top corner rose, so the centroid rose a third as far")
+    }
+
     @Test
     fun aLineAlongAnEdgeThatRunsAlongAnAxis() {
         val alongX = plate.edges.first { edge ->
@@ -146,12 +162,43 @@ class ConstructionPicksTest {
         sample.view.select(Selection.Edges(listOf(EdgeKey("F1", alongX, emptySet()))))
         assertTrue(workspace.runCommand(Commands.LINE_ALONG_EDGE))
         val (id, datum) = added()
-        assertEquals(Axis.X, assertIs<Datum.Line>(datum).axis)
+        assertEquals(2, assertIs<Datum.Through>(datum, "linked to the edge's ends").places.size)
         val placed = sample.evaluation.datums[id] as DatumGeometry.Line
         assertEquals(0.0, placed.origin.distanceTo(alongX.startVertex.position), 1e-9, "through its start")
+        assertEquals(1.0, abs(placed.direction dot Vec3.X), 1e-9, "along X")
         val round = plate.edges.first { it.curve !is Line }
         sample.view.select(Selection.Edges(listOf(EdgeKey("F1", round, emptySet()))))
         assertFalse(Commands.LINE_ALONG_EDGE in offered(), "a round edge has no line")
+    }
+
+    /** The brief's stable references: a line along an edge and a plane through three corners follow them. */
+    @Test
+    fun aLineAlongAnEdgeAndAPlaneThroughCornersFollowThem() {
+        val (low, high) = plate.bounds.min to plate.bounds.max
+        val upright = plate.edges.first { edge ->
+            edge.curve is Line && (edge.endVertex.position - edge.startVertex.position).let { abs(it.x) + abs(it.y) == 0.0 }
+        }
+        sample.view.select(Selection.Edges(listOf(EdgeKey("F1", upright, emptySet()))))
+        assertTrue(workspace.runCommand(Commands.RAY_ALONG_EDGE))
+        val (ray, _) = added()
+        val corners = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
+        // The plate's own top corners, not the hole's, which a taller plate takes away.
+        val outer = { at: Vec3 -> (at.x == low.x || at.x == high.x) && (at.y == low.y || at.y == high.y) }
+        val top = corners.filter { abs(it.position.z - high.z) <= 1e-9 && outer(it.position) }.take(3)
+        sample.view.select(Selection.Vertices(top.map { VertexKey("F1", it, emptySet()) }))
+        assertTrue(workspace.runCommand(Commands.PLANE_THROUGH_POINTS))
+        val (plane, datum) = added()
+        assertTrue(assertIs<Datum.Through>(datum, "linked to the corners").planar)
+        val height = high.z - low.z
+        sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
+        val line = assertIs<DatumGeometry.Line>(sample.evaluation.datums[ray], "${sample.evaluation.outcomes[ray]}")
+        assertTrue(line.ray)
+        val foot = upright.startVertex.position
+        assertEquals(0.0, Vec3(line.origin.x - foot.x, line.origin.y - foot.y, 0.0).length, 1e-6, "still along the upright edge")
+        assertEquals(1.0, abs(line.direction.z), 1e-9)
+        assertTrue(line.origin.z == low.z || line.origin.z == low.z + height * 2, "from one of its ends, as they are now: ${line.origin}")
+        val risen = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[plane], "${sample.evaluation.outcomes[plane]}")
+        assertEquals(low.z + height * 2, risen.frame.origin.z, 1e-6, "the top rose, and the plane with it")
     }
 
     @Test

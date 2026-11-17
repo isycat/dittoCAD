@@ -50,6 +50,17 @@ class ElementKindsTest {
         assertEquals(17, kinds.size, "the element kinds stay the 17 the owner confirmed")
     }
 
+    /** A line or plane through places on the model (format 97) is construction too, a line or a plane as any is. */
+    @Test
+    fun aLineOrPlaneThroughPlacesIsConstructionNotANewKind() {
+        val line = ConstructionFeature(Datum.Through(emptyList()))
+        val document = Document(parts = listOf(Part().adding("line", line).first))
+        val written = DocumentFormat.encode(document)
+        assertTrue(written.contains("\"construction\""), "written as construction: $written")
+        assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
+        assertEquals(17, kinds.size, "the element kinds stay the 17 the owner confirmed")
+    }
+
     private companion object {
         // The kinds of 2026-11-15, which the owner confirmed were all fine.
         val BASELINE = setOf(

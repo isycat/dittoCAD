@@ -4,6 +4,7 @@ import dittocad.kernel.math.Vec2
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * A relation among a sketch's points and radii, each given by its index in the [SketchSystem]. A line is the two
@@ -81,6 +82,8 @@ sealed interface SketchSolution {
     /**
      * Every relation holds. [freedom] counts the ways the sketch can still move; [freePoints] and [freeRadii] are those
      * that can; [redundant] lists, by index, relations the others already imply: they hold, so they are no conflict.
+     * [motions] says which ways each free point can go: one direction, a unit vector, where it can only slide along a
+     * line, or both axes where it can go anywhere in the plane.
      */
     data class Solved(
         override val points: List<Vec2>,
@@ -89,6 +92,7 @@ sealed interface SketchSolution {
         val freePoints: Set<Int>,
         val freeRadii: Set<Int>,
         val redundant: List<Int>,
+        val motions: Map<Int, List<Vec2>> = emptyMap(),
     ) : SketchSolution
 
     /** No sketch satisfies the relations; [conflicting] is a smallest set of them, by index, that cannot hold together. */
@@ -177,8 +181,14 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
         val independent = independentRows(jacobian).toSet()
         val firstRows = system.relations.runningFold(0) { row, relation -> row + termsOf(relation, Coordinates(system, values)).size }
         val redundant = all.filter { index -> (firstRows[index] until firstRows[index + 1]).none { it in independent } }
-        val moving = nullSpace(jacobian).flatMap { direction -> direction.indices.filter { abs(direction[it]) > FREE } }.toSet()
+        val basis = nullSpace(jacobian)
+        val moving = basis.flatMap { direction -> direction.indices.filter { abs(direction[it]) > FREE } }.toSet()
         val (points, radii) = unknowns.split(values)
+        val motions = points.indices.associateWith { point ->
+            val x = unknowns.column(2 * point)
+            val y = unknowns.column(2 * point + 1)
+            motionOf(basis.map { Vec2(x?.let(it::get) ?: 0.0, y?.let(it::get) ?: 0.0) })
+        }.filterValues { it.isNotEmpty() }
         return SketchSolution.Solved(
             points,
             radii,
@@ -186,7 +196,31 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
             freePoints = moving.mapNotNull { unknowns.pointOf(it) }.toSet(),
             freeRadii = moving.mapNotNull { unknowns.radiusOf(it) }.toSet(),
             redundant = redundant,
+            motions = motions,
         )
+    }
+
+    /**
+     * The ways a point can go, from how each of the free directions of the whole sketch, [moves], moves it: none, one
+     * direction where all of them move it along one line, or both axes.
+     */
+    private fun motionOf(moves: List<Vec2>): List<Vec2> {
+        // The spread of the moves, a 2 by 2 matrix [[xx, xy], [xy, yy]], and its two eigenvalues.
+        val xx = moves.sumOf { it.x * it.x }
+        val xy = moves.sumOf { it.x * it.y }
+        val yy = moves.sumOf { it.y * it.y }
+        val half = (xx + yy) / 2
+        val spread = sqrt(((xx - yy) / 2).let { it * it } + xy * xy)
+        val most = half + spread
+        val least = half - spread
+        return when {
+            most <= FREE * FREE -> emptyList()
+            least > most * ONE_WAY -> listOf(Vec2(1.0, 0.0), Vec2(0.0, 1.0))
+            // The eigenvector of the larger eigenvalue: the one line the point moves along.
+            else -> listOf(
+                (if (xx >= yy) Vec2(most - yy, xy) else Vec2(xy, most - xx)).let { it * (1 / it.length) },
+            )
+        }
     }
 
     /**
@@ -216,6 +250,9 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
 
         // How far a direction the relations allow must move a coordinate for it to count as free.
         const val FREE = 1e-6
+
+        // How much less a point may move across its main direction than along it, squared, and still go only one way.
+        const val ONE_WAY = 1e-8
     }
 }
 

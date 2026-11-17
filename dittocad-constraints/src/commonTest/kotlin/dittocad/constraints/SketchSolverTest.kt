@@ -44,6 +44,28 @@ class SketchSolverTest {
     }
 
     @Test
+    fun aFreePointSaysWhichWayItCanGo() {
+        // Without its width, the right side's corners slide across only.
+        val across = assertIs<SketchSolution.Solved>(solver.solve(SketchSystem(drawn, emptyList(), setOf(0), shape + height)))
+        assertEquals(setOf(2, 3), across.motions.keys)
+        across.motions.values.forEach { ways ->
+            assertEquals(1, ways.size)
+            assertNear(Vec2(1.0, 0.0), Vec2(abs(ways.single().x), abs(ways.single().y)), "across")
+        }
+        // A point on a slanted line slides along it; a point held by nothing goes anywhere.
+        val slanted = SketchSystem(
+            listOf(Vec2(0.0, 0.0), Vec2(10.0, 10.0), Vec2(4.0, 4.5), Vec2(30.0, 5.0)),
+            emptyList(),
+            setOf(0, 1),
+            listOf(SketchRelation.OnLine(2, 0, 1)),
+        )
+        val solved = assertIs<SketchSolution.Solved>(solver.solve(slanted))
+        val along = solved.motions.getValue(2).single()
+        assertTrue(abs(abs(along.x) - abs(along.y)) < 1e-6, "along the 45° line: $along")
+        assertEquals(2, solved.motions.getValue(3).size)
+    }
+
+    @Test
     fun aSizeTheOthersAlreadyGiveIsRedundantAndOneThatContradictsThemConflicts() {
         val repeated = assertIs<SketchSolution.Solved>(solver.solve(rectangle(SketchRelation.HorizontalDistance(4, 3, 40.0))))
         assertEquals(listOf(shape.size + 2), repeated.redundant, "the second width holds, and adds nothing")

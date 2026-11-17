@@ -330,6 +330,8 @@ data class SketchDefinition(
     val fixed: FixedPlane? = null,
     val measuredAt: List<MeasuredAt> = emptyList(),
     val texts: List<SketchText> = emptyList(),
+    /** Set for a sketch drawn in space: its points, lines and constraints there, its plane and all else unused. */
+    val space: SpaceSketch? = null,
 ) {
     /** Text [text] written from point [anchor], made with a new id; returns the sketch and the id. */
     fun addingText(anchor: SketchPointId, text: String, height: String): Pair<SketchDefinition, String> {

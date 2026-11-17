@@ -15,6 +15,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.offset
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -89,25 +90,38 @@ internal class OffsetMove(
                 listOf(edge.midpoint),
             )
         }
-        val moved = when (val curve = edge.curve) {
-            is Line -> Line(curve.origin + normal * distance, curve.direction)
-            is Circle -> {
-                // Where the normal was taken: it turns with the circle, by the same share along and out all round.
-                val radial = (edge.midpoint - curve.frame.origin).normalized()
-                val (axial, outward) = (normal dot curve.frame.z) to (normal dot radial)
-                if ((normal - curve.frame.z * axial - radial * outward).length > SMOOTH_NORMALS) {
-                    fail(FailureKind.UNSUPPORTED_GEOMETRY, "offsetting a smooth edge that turns off its circle's plane is not built yet")
+        // Faces that stay keep the curve they touch along; beside a flat face the shared normal is the plane's all along.
+        val flat = listOf(a, b).any { it.surface is Plane }
+        val moved = if (distance == 0.0) {
+            edge.curve
+        } else {
+            when (val curve = edge.curve) {
+                is Line -> Line(curve.origin + normal * distance, curve.direction)
+                is Circle -> {
+                    // Where the normal was taken: it turns with the circle, by the same share along and out all round.
+                    val radial = (edge.midpoint - curve.frame.origin).normalized()
+                    val (axial, outward) = (normal dot curve.frame.z) to (normal dot radial)
+                    if ((normal - curve.frame.z * axial - radial * outward).length > SMOOTH_NORMALS) {
+                        fail(
+                            FailureKind.UNSUPPORTED_GEOMETRY,
+                            "offsetting a smooth edge that turns off its circle's plane is not built yet",
+                        )
+                    }
+                    Circle(
+                        curve.frame.copy(origin = curve.frame.origin + curve.frame.z * (axial * distance)),
+                        curve.radius + outward * distance,
+                    )
                 }
-                Circle(
-                    curve.frame.copy(origin = curve.frame.origin + curve.frame.z * (axial * distance)),
-                    curve.radius + outward * distance,
-                )
+                else -> if (flat) {
+                    curve.transformed(Transform.translation(normal * distance))
+                } else {
+                    fail(
+                        FailureKind.UNSUPPORTED_GEOMETRY,
+                        "offsetting a smooth edge along a ${curve::class.simpleName} is not built yet",
+                        listOf(edge.midpoint),
+                    )
+                }
             }
-            else -> fail(
-                FailureKind.UNSUPPORTED_GEOMETRY,
-                "offsetting a smooth edge along a ${curve::class.simpleName} is not built yet",
-                listOf(edge.midpoint),
-            )
         }
         return moved
     }

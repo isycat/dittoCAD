@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
 import dittocad.kernel.check.MassProperties
@@ -150,6 +151,30 @@ class CutThroughTwoTest {
         assertEquals(listOf(left, right), session.cutBy(cut), "let in again, where it stands decides")
         assertEquals(BLOCK - 8 * 20 * 20, session.volumeOf(right), 1e-6)
         assertEquals(emptyList<Any>(), session.evaluation.problems)
+    }
+
+    @Test
+    fun eachVolumeSaysWhyTheCutActsOnItOrNotAndOneOnlyTouchedIsLetInByHand() = uiTest {
+        val session = blocks()
+        val cut = session.cutAcross()
+        // Carried to end on the right block's face: into the left block, touching the right one.
+        session.dragTo(cut, listOf(Change(Target.Origin(0), "30 mm")))
+        session.view.select(Selection.Feature(cut))
+        setContent { App(Workspace(session)) }
+        onNodeWithTag("$ACTS_ON_WHY:${left.value}").assertTextEquals("Meets its tool volume")
+        onNodeWithTag("$ACTS_ON_WHY:${right.value}").assertTextEquals("Only touches its tool volume")
+        onNodeWithTag("$ACTS_ON:${right.value}").assertIsOff()
+        onNodeWithTag("$ACTS_ON:${right.value}").performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        assertEquals(listOf(left, right), session.cutBy(cut), "let in by hand")
+        onNodeWithTag("$ACTS_ON_WHY:${right.value}").assertTextEquals("Let in by you")
+        onNodeWithTag("$ACTS_ON:${left.value}").performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        onNodeWithTag("$ACTS_ON_WHY:${left.value}").assertTextEquals("Kept out by you")
+        onNodeWithTag("$ACTS_ON:${right.value}").performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        onNodeWithTag("$ACTS_ON_WHY:${right.value}").assertTextEquals("Only touches its tool volume")
+        assertEquals(emptyList<BodyId>(), session.cutBy(cut))
     }
 
     private companion object {

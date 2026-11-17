@@ -76,6 +76,8 @@ private fun frozenDatum(definition: ConstructionFeature, feature: FeatureId, eva
         is Datum.Between -> (evaluation.datums[feature] as? DatumGeometry.Point)?.let { point ->
             definition.copy(datum = Datum.Point(listOf(point.at.x, point.at.y, point.at.z).map { "$it mm" }))
         }
+        // A line or plane through places on the model stays where it last lay.
+        is Datum.Through -> evaluation.datums[feature]?.let(::fixedThrough)?.let { definition.copy(datum = it) }
         else -> null
     }
 

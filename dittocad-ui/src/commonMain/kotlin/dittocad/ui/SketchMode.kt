@@ -159,6 +159,12 @@ class SketchMode(private val changed: () -> Unit = {}) {
     var arcRadius: String? by mutableStateOf(null)
     var hovered: SketchItem? by mutableStateOf(null)
 
+    /** In a sketch in space, the point the line being drawn goes on from: the last clicked, until the line ends. */
+    var chainedFrom: SketchPointId? by mutableStateOf(null)
+
+    /** Whether the list of what can still move is open: every free point then shows which ways it can go. */
+    var showingFreedom by mutableStateOf(false)
+
     // What is picked, as [picked] sets it.
     private var pickedNow: List<SketchItem> by mutableStateOf(emptyList())
 
@@ -220,6 +226,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
         this.taking = taking
         arming = null
         placed = emptyList()
+        chainedFrom = null
         typed = null
         arcRadius = null
         hovered = null

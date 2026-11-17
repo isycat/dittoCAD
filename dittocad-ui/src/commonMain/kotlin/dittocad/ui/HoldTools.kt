@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.PLANE_PLACES
 
 /**
  * One way a tool can be done (docs/ux-standards.md §3): its command [id], named by [marked], its label with the letter
@@ -49,14 +50,13 @@ object HoldTools {
         listOf(
             Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE) { it.pickedFace()?.let(ConstructionPicks::planeOn) },
             Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE) { session ->
-                session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)
+                session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)?.let { fixed ->
+                    LinkedConstruction.throughCorners(session, PLANE_PLACES) ?: fixed
+                }
             },
-            Way(
-                PLANE_THROUGH_LINE_AND_POINT,
-                "Plane through &line and point",
-                PLANE_BASE,
-                ConstructionWays::planeThroughLineAndPoint,
-            ),
+            Way(PLANE_THROUGH_LINE_AND_POINT, "Plane through &line and point", PLANE_BASE) { session ->
+                ConstructionWays.planeThroughLineAndPoint(session)?.let { fixed -> LinkedConstruction.throughEdge(session) ?: fixed }
+            },
             Way(PLANE_THROUGH_LINES, "Plane through &2 lines", PLANE_BASE, ConstructionWays::planeThrough2Lines),
             Way(PLANE_NORMAL_TO_LINE, "Plane &normal to line at point", PLANE_BASE, ConstructionWays::planeNormalToLine),
             Way(
@@ -110,13 +110,13 @@ object HoldTools {
                 session.pickedPoints().singleOrNull()?.let(ConstructionPicks::pointAt)
             },
             Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", POINT_BASE) {
-                ConstructionPicks.linkedMidpointOf(it)
+                LinkedConstruction.linkedMidpointOf(it)
             },
             Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE) {
                 ConstructionPicks.centreOf(it)?.let(ConstructionPicks::pointAt)
             },
             Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE) {
-                ConstructionPicks.centroidOf(it)?.let(ConstructionPicks::pointAt)
+                LinkedConstruction.linkedCentroidOf(it)
             },
             Way(POINT_WHERE_LINE_MEETS_PLANE, "Point where &line meets plane", POINT_BASE) {
                 ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
@@ -156,14 +156,21 @@ object HoldTools {
         }
         return listOf(
             Way(ids.alongEdge, "$word along &edge", base) { session ->
-                session.pickedEdge()?.let { ConstructionPicks.lineAlong(it, if (ray) Direction.ALONG else Direction.BOTH) }
+                val runs = if (ray) Direction.ALONG else Direction.BOTH
+                session.pickedEdge()?.let { ConstructionPicks.lineAlong(it, runs) }?.let { fixed ->
+                    LinkedConstruction.throughEdge(session, runs) ?: fixed
+                }
             },
             Way(ids.throughPoint, "$word through &point", base) { session ->
                 session.constructionInputs().takeIf {
                     it.only(points = 1)
                 }?.points?.single()?.let(ConstructionPicks::lineThrough)?.let(runs)
             },
-            Way(ids.fromPoints, "$word from &2 points", base) { session -> ConstructionWays.lineThrough2(session, ray) },
+            Way(ids.fromPoints, "$word from &2 points", base) { session ->
+                ConstructionWays.lineThrough2(session, ray)?.let { fixed ->
+                    LinkedConstruction.throughCorners(session, 2, if (ray) Direction.ALONG else Direction.BOTH) ?: fixed
+                }
+            },
             Way(ids.wherePlanesMeet, "$word where 2 planes &meet", base) { session -> ConstructionPicks.lineWhereMeet(session)?.let(runs) },
             Way(ids.fromCylinder, "$word from &cylinder", base) { session -> session.lineFromRoundFace()?.let(runs) },
             Way(ids.fromCircle, "$word from ci&rcle", base) { session -> session.lineFromCircle()?.let(runs) },

@@ -78,6 +78,7 @@ fun keysOf(workspace: Workspace, command: String): String = workspace.keymap.key
 private val CREATES =
     listOf(
         SketchCommands.NEW_SKETCH,
+        SketchCommands.NEW_SPACE_SKETCH,
         Commands.ADD_BOX,
         Commands.ADD_CYLINDER,
         Commands.ADD_SPHERE,

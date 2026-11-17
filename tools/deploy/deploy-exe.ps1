@@ -2,6 +2,9 @@
 # small launcher, so the installed dittoCAD.exe is always the newest dev that passed every check. Prints a few status
 # lines; the first word says what happened (UNCHANGED, BUILD FAILED, CHECK FAILED, DEPLOYED...).
 #   powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1> [-Force]
+# Without Install in the settings it only checks: it builds the worktree as it stands (no fetch, no checkout), runs every
+# check below and stops, printing CHECKS OK or CHECK FAILED. A new --ui-check or --window-check step lands on dev only
+# after this has passed with it on a PC (see AGENTS.md).
 # The settings file (see deploy.example.psd1) names the build worktree, the install folder, the JDK the image ships, a
 # folder for state and logs, and optional extra files: STEP files to open in the checks and the AOT training, and face
 # moves that once crashed the app. Nothing is installed unless every check passes; a failure keeps the installed app.
@@ -19,9 +22,13 @@ $faceMoves = @($cfg.FaceMoves | Where-Object { $_ -and (Test-Path $_.File) })
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
+$checkOnly = -not $dst
 if (-not (Test-Path "$wt\.git") -or (git -C $wt rev-parse --show-toplevel 2>$null) -ne ($wt -replace '\\', '/')) { "GUARD worktree missing or wrong: $wt"; exit 2 }
+if ($checkOnly) { $new = (git -C $wt rev-parse HEAD).Trim(); $Force = $true; $state = Join-Path $home_ 'check-only-state.txt'; $failed = Join-Path $home_ 'check-only-failed.txt' }
+else {
 git -C $wt fetch -q origin dev 2>$null
 $new = (git -C $wt rev-parse origin/dev).Trim()
+}
 # Pin: a known-good commit to install while dev carries a crash; the file is removed when the fix lands.
 $pinFile = Join-Path $home_ 'pin.txt'
 if (Test-Path $pinFile) { $new = (git -C $wt rev-parse (Get-Content $pinFile).Trim()).Trim() }
@@ -43,8 +50,10 @@ if (-not $Force -and $new -eq $old) { "UNCHANGED $new"; exit 0 }
 if (-not $Force -and (Test-Path $failed) -and (Get-Content $failed).Trim() -eq $new) { "UNCHANGED failed $new"; exit 0 }
 # Ten minutes between deploys; a failed build is fixed by the next push, which builds at once.
 if (-not $Force -and -not (Test-Path $failed) -and (Test-Path $state) -and ((Get-Date) - (Get-Item $state).LastWriteTime).TotalMinutes -lt 10) { "UNCHANGED resting $new"; exit 0 }
-git -C $wt checkout -q --detach $new 2>&1 | Out-Null
-if ((git -C $wt rev-parse HEAD).Trim() -ne $new) { "CHECKOUT FAILED: the worktree is not on $new"; exit 1 }
+if (-not $checkOnly) {
+    git -C $wt checkout -q --detach $new 2>&1 | Out-Null
+    if ((git -C $wt rev-parse HEAD).Trim() -ne $new) { "CHECKOUT FAILED: the worktree is not on $new"; exit 1 }
+}
 git -C $wt -c protocol.file.allow=always submodule update -q --init kotl compose-lib kool 2>&1 | Out-Null
 # jpackage refuses an image folder that is left over, as a build stopped halfway leaves it.
 Remove-Item -Recurse -Force "$wt\dittocad-desktop\build\app-image\dittoCAD" -ErrorAction SilentlyContinue
@@ -85,7 +94,7 @@ $cp = @('-cp', "`"$($jarFile.FullName)`"", 'dittocad.desktop.MainKt')
 $checks = @(
     (Run-Java 'gpu-check' 90 ($cp + @('--gpu-check', "`"$(Join-Path $home_ 'gpu-check.png')`"", "`"$model`""))),
     (Retry-Java 'window-check' 300 ($cp + @('--window-check', "`"$model`"") + $quoted)),
-    (Run-Java 'ui-check' 300 ($cp + @('--ui-check', "`"$(Join-Path $home_ 'ui-check.png')`"", "`"$model`"") + $quoted)),
+    (Run-Java 'ui-check' 900 ($cp + @('--ui-check', "`"$(Join-Path $home_ 'ui-check.png')`"", "`"$model`"") + $quoted)),
     (Run-Java 'orbit-check' 180 ($cp + @('--orbit-check', '2', "`"$model`"")))
 ) | Where-Object { $_ }
 $surface = @(Get-Content (Join-Path $home_ 'orbit-check.log') -ErrorAction SilentlyContinue | Select-String '^frames surface: (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
@@ -106,6 +115,7 @@ if ($checks) {
     Set-Content $failed $new; "CHECK FAILED ${new}: the installed app stays as it was"; $checks; exit 1
 }
 "CHECKS OK: $((Get-Content (Join-Path $home_ 'ui-check.log') | Select-String '^UI check' | ForEach-Object Line) -join ' | ')"
+if ($checkOnly) { "CHECKS OK $new (check only: nothing trained or installed)"; exit 0 }
 # The AOT cache the image's launcher names (-XX:AOTCache=$APPDIR\dittoCAD.aot): without it the JVM does not start.
 # Trained on a real off-screen window opening the sample and every STEP file, clicking faces on each (2026-11-16:
 # 607 classes left out of the cache, against 2,307 when trained on the off-screen UI check).

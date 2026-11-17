@@ -78,6 +78,12 @@ object BodyCheck {
         findings(body, tasks, crossings = true, worked = worked)
 
     /**
+     * What is wrong with [result], made from [operands], that they did not already have, at [tolerance]: what a bench or
+     * a caller that made the result asks, as the operation itself did ([newFindings]).
+     */
+    fun findingsSince(result: Body, operands: List<Body>, tolerance: Tolerance): List<Finding> = newFindings(result, operands, tolerance)
+
+    /**
      * What is wrong with [result], an operation's, that its [operands] did not already have: a file's edge whose vertex
      * lies a fraction of a micron off its curve, or that strays from its face as the writer left it, is the operand's,
      * and a cut elsewhere in the solid carries it over as it is. A finding is the operand's where one of them finds the

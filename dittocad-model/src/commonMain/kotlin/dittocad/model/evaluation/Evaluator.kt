@@ -364,6 +364,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             orders.placedOf(part, end),
             orders.taken(),
             end.inOrder,
+            spaceSketchesOf(part, scope.inScope, end.bodies),
         )
     }
 
@@ -678,7 +679,8 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
                 is Datum.Point -> DatumGeometry.Point(origin)
                 is Datum.Fixed -> DatumGeometry.Plane(datum.plane.frame().let { it.copy(origin = it.toWorld(origin)) })
                 is Datum.FixedLine -> fixedLine(datum)
-                is Datum.OnFace, is Datum.OnAxis, is Datum.Between -> error("what lies on a face is placed among the features")
+                is Datum.OnFace, is Datum.OnAxis, is Datum.Between, is Datum.Through ->
+                    error("what lies on a face is placed among the features")
             }
             // Placed by its own numbers where its scope stands; a plane or line frozen where it was stays there.
             (if (datum is Datum.Fixed || datum is Datum.FixedLine) geometry else geometry.movedBy(placements.of(part.standsIn(feature)))) to
@@ -2006,6 +2008,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     private fun placedOnLink(datum: Datum, linkable: Map<BodyId, Body>, parameters: Map<String, Quantity>): DatumGeometry? {
         if (datum is Datum.OnAxis) return lineOnAxis(datum, linkable) ?: throw FeatureFailure(noAxis(datum))
         if (datum is Datum.Between) return pointBetween(datum, linkable)
+        if (datum is Datum.Through) return throughPlaces(datum, linkable, tolerance.linear)
         val onFace = datum as? Datum.OnFace ?: return null
         val frame = planeOf(onFace.link, linkable) ?: throw FeatureFailure(
             Problem(

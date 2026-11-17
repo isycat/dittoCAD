@@ -85,7 +85,10 @@ Added since and not kinds, each now taken out again:
   that can be rebound in Settings (Keys). No key is hard-wired into a view. Keys bound in a narrower scope (in a
   sketch) win over the same keys bound everywhere (report 366).
 - **No selection-order rituals.** An action that is symmetric takes its inputs in any order. Where roles matter (the
-  face that moves, the face it is held to), the roles are shown on the model and can be swapped.
+  face that moves, the face it is held to), the roles are shown on the model and can be swapped. Two faces picked, or
+  two points that Move point to point takes, are tagged on the model "Moves" and "Stays", and Swap roles in the action
+  bar swaps them (PickRolesTest): the face that moves is the one a hold holds, a joint moves, a turn turns about the
+  edge they share and a typed angle or distance moves; the point that moves is the one put on the other.
 - **Anything can be selected with anything.** Faces, edges, vertices, volumes, construction geometry (planes, lines,
   rays, points), sketch curves and points, and elements can be in one selection together. An action takes what it
   needs from the selection; a selection that holds the inputs of an action offers it. A face and a plane picked
@@ -281,6 +284,21 @@ Held by SelectionGroupTest.
   shows it to type over; its height, its angle and whether it is a thickness profile, whose letters bound regions to
   sweep, or a note only written on the sketch, change there at any time. It is picked and dragged by its letters, which
   move its anchor point, constrained as any other point (report 509; SketchTextToolTest, SketchTextTest).
+- **How defined a sketch is, shown and settled where it is.** The open sketch's inspector says how many ways it can
+  still move. Its list of what can move names each point with how it can go ("slides left and right", "slides along a
+  line at 30°", "moves anywhere") and draws arrows on every free point those ways while it is open. Arrows show on
+  what the pointer is on, or what is picked, at other times too. Each row has its own fixes: Dimension, which adds
+  distances from the origin or a radius as it is now, and Fix. Fully define does all of it at once, as one edit to
+  undo. An over-constrained sketch says how many constraints cannot all hold. Its list names them, lit in the
+  drawing as the pointer passes, each with Delete, and the points stay where they were drawn. Constraints that
+  repeat others are counted and listed the same way (SketchFixesTest, FreeListTest, SketchSolverTest).
+- **A 3D sketch is drawn about the model, not on a plane.** New 3D sketch opens one with the Line tool, and the
+  view stays where it is. Each click places a point and joins it to the last. A point clicked on a face stays on it,
+  whether the face is flat, a cylinder or a sphere. A point on a straight edge stays on the edge's line, and a point
+  on a corner is fixed there. A point clicked in space goes on the plane through the last point that faces the view.
+  Escape ends the line. The inspector says how defined the sketch is, offers what the picks can be held by (Fix,
+  Coincident, Distance, Along X/Y/Z, Length, Parallel, Perpendicular, Angle) and lists every constraint with Delete
+  (SpaceSketchViewTest, SpaceSketchTest, SpaceSketchSolverTest).
 - **Leaving a field** for anywhere else confirms it, as Enter does (RenameTest).
 - **Ctrl+Z** and **Ctrl+Y** undo and redo, one step per user action, each step named in the undo list by the same
   words as the action ([§5](#5-inferred-actions-say-what-they-did)).
@@ -489,7 +507,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | Selection | Offers |
 |---|---|
 | 1 vertex | Frame selection, Line through point, Ray through point, Point at vertex |
-| 2 vertices | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint, Move point to point |
+| 2 vertices | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint, Move point to point, Swap roles |
 | 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
 | 4 vertices | Frame selection, Point at centroid |
 | 1 construction point | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Line through point, Ray through point, Move down |
@@ -502,11 +520,11 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Ray from circle, Point at centre |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point |
 | flat face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut |
-| 2 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Turn face, Make parallel, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
-| 2 parallel flat faces | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Hold distance, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
+| 2 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Turn face, Make parallel, Swap roles, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
+| 2 parallel flat faces | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
 | 3 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Point at centroid, Point where 3 planes meet, Cut |
 | cylindrical face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Ray from cylinder, Point at centre, Cut |
-| flat and cylindrical face | Delete, Frame selection, Hide, Isolate, Fillet, Chamfer, Shell, Draft, Turn face, Make tangent, Point at centroid, Cut |
+| flat and cylindrical face | Delete, Frame selection, Hide, Isolate, Fillet, Chamfer, Shell, Draft, Turn face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolate, Plane parallel through point |
 | construction plane | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Make cutting plane, Sketch on it, Move up, Move down |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet, Ray where 2 planes meet |
