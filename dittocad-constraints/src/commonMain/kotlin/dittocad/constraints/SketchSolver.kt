@@ -111,23 +111,109 @@ sealed interface SketchSolution {
 }
 
 /**
+ * What solving has cost, counted as it goes: the steps taken, the unknowns each step solved for, summed, and the most
+ * any one step solved for. A sketch is solved a piece at a time, each piece the points and radii its relations tie
+ * together, so a drag that moves one piece of a large sketch steps only that piece (owner, performance).
+ */
+class SolverWork {
+    var steps: Int = 0
+        internal set
+    var unknownsStepped: Long = 0
+        internal set
+    var largestStep: Int = 0
+        internal set
+
+    internal fun stepped(unknowns: Int) {
+        steps++
+        unknownsStepped += unknowns
+        largestStep = maxOf(largestStep, unknowns)
+    }
+}
+
+/**
  * Solves sketches by Levenberg–Marquardt from where their points are, so the solution found is the one nearest what was
  * drawn. Each relation gives its equations' derivatives exactly; the rank of their Jacobian at the solution gives the
- * remaining freedom, what can still move, and which relations are redundant. Each relaxation may take [stepsPerUnknown]
- * steps for each unknown, and one more set of them; a sketch that has not settled by then is [SketchSolution.Unsettled].
+ * remaining freedom, what can still move, and which relations are redundant. The points and radii no relation ties
+ * together are solved apart, each piece on its own. Each relaxation may take [stepsPerUnknown] steps for each unknown of
+ * its piece, and one more set of them; a sketch that has not settled by then is [SketchSolution.Unsettled]. What the
+ * solving cost is added to [work].
  */
-class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnknown: Int = STEPS_PER_UNKNOWN) {
+class SketchSolver(
+    private val tolerance: Double = 1e-9,
+    private val stepsPerUnknown: Int = STEPS_PER_UNKNOWN,
+    val work: SolverWork = SolverWork(),
+) {
     fun solve(system: SketchSystem): SketchSolution {
-        val unknowns = Unknowns(system)
-        val limit = stepsPerUnknown * (unknowns.count + 1)
-        val relaxed = relax(system, unknowns, system.relations.indices.toList(), limit)
-        val (points, radii) = unknowns.split(relaxed.values)
-        val conflicting = if (relaxed.settled && relaxed.residual > tolerance) conflictingSet(system, unknowns, limit) else emptyList()
+        val pieces = piecesOf(system).map { piece -> piece to relaxPiece(system, piece) }
+        val values = Unknowns.start(system)
+        pieces.forEach { (piece, relaxed) -> piece.unknowns.copyInto(relaxed.relaxed.values, values) }
+        val (points, radii) = Unknowns.split(system, values)
+        val unsettled = pieces.filter { (_, it) -> !it.relaxed.settled || it.conflicting == null }
+        val conflicting = pieces.filter { (_, it) -> it.relaxed.residual > tolerance }
         return when {
-            !relaxed.settled || conflicting == null -> SketchSolution.Unsettled(points, radii, limit)
-            relaxed.residual > tolerance -> SketchSolution.Conflict(points, radii, conflicting, relaxed.residual)
-            else -> analyse(system, unknowns, relaxed.values)
+            unsettled.isNotEmpty() -> SketchSolution.Unsettled(points, radii, unsettled.maxOf { (_, it) -> it.limit })
+            conflicting.isNotEmpty() -> SketchSolution.Conflict(
+                points,
+                radii,
+                conflicting.flatMap { (_, it) -> it.conflicting.orEmpty() }.sorted(),
+                sqrt(conflicting.sumOf { (_, it) -> it.relaxed.residual * it.relaxed.residual }),
+            )
+            else -> pieces.map { (piece, _) -> analyse(system, piece, values) }.fold(
+                SketchSolution.Solved(points, radii, 0, emptySet(), emptySet(), emptyList()),
+            ) { sum, part ->
+                sum.copy(
+                    freedom = sum.freedom + part.freedom,
+                    freePoints = sum.freePoints + part.freePoints,
+                    freeRadii = sum.freeRadii + part.freeRadii,
+                    redundant = (sum.redundant + part.redundant).sorted(),
+                    motions = sum.motions + part.motions,
+                )
+            }
         }
+    }
+
+    /** One piece of a sketch: the unknowns its relations, by index, tie together. */
+    private class Piece(val unknowns: Unknowns, val relations: List<Int>)
+
+    /** A piece relaxed within [limit] steps, and where its relations do not hold, a smallest set of them that cannot. */
+    private class PieceRelaxed(val relaxed: Relaxed, val conflicting: List<Int>?, val limit: Int)
+
+    private fun relaxPiece(system: SketchSystem, piece: Piece): PieceRelaxed {
+        val limit = stepsPerUnknown * (piece.unknowns.count + 1)
+        val relaxed = relax(system, piece.unknowns, piece.relations, limit)
+        val conflicting =
+            if (relaxed.settled && relaxed.residual > tolerance) conflictingSet(system, piece, limit) else emptyList()
+        return PieceRelaxed(relaxed, conflicting, limit)
+    }
+
+    /**
+     * [system] in pieces: the points and radii each set of relations ties together, and the relations among them, a
+     * point no relation reads a piece of its own; the relations that read nothing that can move, one piece more.
+     */
+    private fun piecesOf(system: SketchSystem): List<Piece> {
+        val count = system.points.size + system.radii.size
+        val parent = IntArray(count) { it }
+        fun root(node: Int): Int {
+            var at = node
+            while (parent[at] != at) at = parent[at].also { parent[at] = parent[parent[at]] }
+            return at
+        }
+        val moving = system.relations.map { relation ->
+            readsOf(relation).let { (points, radii) ->
+                points.filterNot { it in system.fixed } + radii.map { system.points.size + it }
+            }
+        }
+        moving.forEach { nodes -> nodes.zipWithNext { a, b -> parent[root(a)] = root(b) } }
+        val nodes = (0 until count).filterNot { it < system.points.size && it in system.fixed }
+        val byRoot = nodes.groupBy(::root)
+        val relationsByRoot = system.relations.indices.groupBy { moving[it].firstOrNull()?.let(::root) ?: -1 }
+        val pieces = byRoot.map { (rootOf, members) ->
+            val coordinates = members.flatMap { node ->
+                if (node < system.points.size) listOf(2 * node, 2 * node + 1) else listOf(system.points.size + node)
+            }.sorted()
+            Piece(Unknowns(system, coordinates), relationsByRoot[rootOf].orEmpty())
+        }
+        return pieces + listOfNotNull(relationsByRoot[-1]?.let { Piece(Unknowns(system, emptyList()), it) })
     }
 
     /** Where relaxing got to, and whether it settled there: the relations hold, or no step brings them closer. */
@@ -140,7 +226,8 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
         fun next(at: Iterate): Iterate? {
             if (at.settled) return null
             if (norm(at.residuals) <= tolerance) return at.copy(settled = true)
-            val step = dampedStep(jacobian(system, unknowns, at.values, active), at.residuals, at.damping)
+            work.stepped(unknowns.count)
+            val step = sparseDampedStep(rowsOf(system, unknowns, at.values, active), at.residuals, unknowns.count, at.damping)
             if (norm(step) < STEP_FLOOR) return at.copy(settled = true)
             val trial = unknowns.moved(at.values, step)
             val residuals = residuals(system, trial, active)
@@ -150,7 +237,7 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
                 at.copy(damping = at.damping * DAMPING_UP)
             }
         }
-        val start = unknowns.start()
+        val start = Unknowns.start(system)
         val last = generateSequence(
             Iterate(start, residuals(system, start, active), INITIAL_DAMPING),
             ::next,
@@ -161,33 +248,41 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
     private fun residuals(system: SketchSystem, values: DoubleArray, active: List<Int>): DoubleArray =
         active.flatMap { termsOf(system.relations[it], Coordinates(system, values)) }.map { it.value }.toDoubleArray()
 
-    private fun jacobian(system: SketchSystem, unknowns: Unknowns, values: DoubleArray, active: List<Int>): Matrix {
-        val terms = active.flatMap { termsOf(system.relations[it], Coordinates(system, values)) }
-        val matrix = Matrix(terms.size, unknowns.count)
-        terms.forEachIndexed { row, term ->
+    /** The Jacobian's rows, each its derivatives by the unknowns' columns it reads, those it reads twice summed. */
+    private fun rowsOf(system: SketchSystem, unknowns: Unknowns, values: DoubleArray, active: List<Int>): List<SparseRow> =
+        active.flatMap { termsOf(system.relations[it], Coordinates(system, values)) }.map { term ->
+            val summed = LinkedHashMap<Int, Double>()
             term.partials.forEach { (coordinate, derivative) ->
-                unknowns.column(coordinate)?.let {
-                    matrix[row, it] =
-                        matrix[row, it] + derivative
-                }
+                unknowns.column(coordinate)?.let { summed[it] = (summed[it] ?: 0.0) + derivative }
             }
+            SparseRow(summed.keys.toIntArray(), summed.values.toDoubleArray())
         }
+
+    private fun jacobian(system: SketchSystem, unknowns: Unknowns, values: DoubleArray, active: List<Int>): Matrix {
+        val rows = rowsOf(system, unknowns, values, active)
+        val matrix = Matrix(rows.size, unknowns.count)
+        rows.forEachIndexed { row, sparse -> sparse.columns.forEachIndexed { at, column -> matrix[row, column] = sparse.values[at] } }
         return matrix
     }
 
-    private fun analyse(system: SketchSystem, unknowns: Unknowns, values: DoubleArray): SketchSolution.Solved {
-        val all = system.relations.indices.toList()
-        val jacobian = jacobian(system, unknowns, values, all)
-        val independent = independentRows(jacobian).toSet()
-        val firstRows = system.relations.runningFold(0) { row, relation -> row + termsOf(relation, Coordinates(system, values)).size }
-        val redundant = all.filter { index -> (firstRows[index] until firstRows[index + 1]).none { it in independent } }
-        val basis = nullSpace(jacobian)
-        val moving = basis.flatMap { direction -> direction.indices.filter { abs(direction[it]) > FREE } }.toSet()
-        val (points, radii) = unknowns.split(values)
-        val motions = points.indices.associateWith { point ->
+    private fun analyse(system: SketchSystem, piece: Piece, values: DoubleArray): SketchSolution.Solved {
+        val unknowns = piece.unknowns
+        val jacobian = jacobian(system, unknowns, values, piece.relations)
+        val space = rowSpace(jacobian)
+        val independent = space.independent.toSet()
+        val firstRows = piece.relations.runningFold(0) { row, relation ->
+            row + termsOf(system.relations[relation], Coordinates(system, values)).size
+        }
+        val redundant = piece.relations.indices.filter { at -> (firstRows[at] until firstRows[at + 1]).none { it in independent } }
+            .map { piece.relations[it] }
+        // What can move, from the projection onto the directions the relations leave free: no basis of them is needed.
+        val moving = (0 until unknowns.count).filter { space.nullProjection(it, it) > FREE * FREE }
+        val (points, radii) = Unknowns.split(system, values)
+        val motions = unknowns.points().associateWith { point ->
             val x = unknowns.column(2 * point)
             val y = unknowns.column(2 * point + 1)
-            motionOf(basis.map { Vec2(x?.let(it::get) ?: 0.0, y?.let(it::get) ?: 0.0) })
+            val spread = { a: Int?, b: Int? -> if (a == null || b == null) 0.0 else space.nullProjection(a, b) }
+            motionOf(spread(x, x), spread(x, y), spread(y, y))
         }.filterValues { it.isNotEmpty() }
         return SketchSolution.Solved(
             points,
@@ -201,14 +296,11 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
     }
 
     /**
-     * The ways a point can go, from how each of the free directions of the whole sketch, [moves], moves it: none, one
-     * direction where all of them move it along one line, or both axes.
+     * The ways a point can go, from the spread of how the free directions of the sketch move it, the 2 by 2 matrix
+     * [[xx, xy], [xy, yy]]: none, one direction where all of them move it along one line, or both axes.
      */
-    private fun motionOf(moves: List<Vec2>): List<Vec2> {
-        // The spread of the moves, a 2 by 2 matrix [[xx, xy], [xy, yy]], and its two eigenvalues.
-        val xx = moves.sumOf { it.x * it.x }
-        val xy = moves.sumOf { it.x * it.y }
-        val yy = moves.sumOf { it.y * it.y }
+    private fun motionOf(xx: Double, xy: Double, yy: Double): List<Vec2> {
+        // The spread's two eigenvalues.
         val half = (xx + yy) / 2
         val spread = sqrt(((xx - yy) / 2).let { it * it } + xy * xy)
         val most = half + spread
@@ -224,14 +316,14 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
     }
 
     /**
-     * A smallest set of relations that cannot all hold: each is dropped in turn and kept only if dropping it resolves the
-     * conflict. Null when a relaxation on the way did not settle, so what it would have shown is not known.
+     * A smallest set of the relations of [piece] that cannot all hold: each is dropped in turn and kept only if dropping
+     * it resolves the conflict. Null when a relaxation on the way did not settle, so what it would have shown is not known.
      */
-    private fun conflictingSet(system: SketchSystem, unknowns: Unknowns, limit: Int): List<Int>? =
-        system.relations.indices.fold<Int, List<Int>?>(system.relations.indices.toList()) { kept, index ->
+    private fun conflictingSet(system: SketchSystem, piece: Piece, limit: Int): List<Int>? =
+        piece.relations.fold<Int, List<Int>?>(piece.relations) { kept, index ->
             kept?.let {
                 val without = kept - index
-                val relaxed = relax(system, unknowns, without, limit)
+                val relaxed = relax(system, piece.unknowns, without, limit)
                 when {
                     !relaxed.settled -> null
                     relaxed.residual > tolerance -> without
@@ -257,36 +349,68 @@ class SketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnk
 }
 
 /**
- * The sketch's coordinates, each point's x and y and then each radius, and which of them are unknowns: all but the
- * coordinates of the points that stay where they are.
+ * The sketch's coordinates, each point's x and y and then each radius, and which of them are the unknowns of one piece
+ * being solved, [free], in order: the rest stay as they are while it is.
  */
-private class Unknowns(private val system: SketchSystem) {
-    private val coordinates = 2 * system.points.size + system.radii.size
-    private val free = (0 until coordinates).filterNot { it < 2 * system.points.size && it / 2 in system.fixed }
+private class Unknowns(private val system: SketchSystem, private val free: List<Int>) {
     private val columns = free.withIndex().associate { (column, coordinate) -> coordinate to column }
+    private val pointCoordinates = 2 * system.points.size
 
     val count: Int get() = free.size
 
     fun column(coordinate: Int): Int? = columns[coordinate]
 
-    fun pointOf(column: Int): Int? = free[column].takeIf { it < 2 * system.points.size }?.let { it / 2 }
+    fun pointOf(column: Int): Int? = free[column].takeIf { it < pointCoordinates }?.let { it / 2 }
 
-    fun radiusOf(column: Int): Int? = free[column].takeIf { it >= 2 * system.points.size }?.let { it - 2 * system.points.size }
+    fun radiusOf(column: Int): Int? = free[column].takeIf { it >= pointCoordinates }?.let { it - pointCoordinates }
 
-    /** Every coordinate as the sketch gives it. */
-    fun start(): DoubleArray = DoubleArray(coordinates) { coordinate ->
-        when {
-            coordinate < 2 * system.points.size -> system.points[coordinate / 2].let { if (coordinate % 2 == 0) it.x else it.y }
-            else -> system.radii[coordinate - 2 * system.points.size]
-        }
-    }
+    /** The points whose coordinates are among the unknowns. */
+    fun points(): List<Int> = free.filter { it < pointCoordinates }.map { it / 2 }.distinct()
 
     fun moved(values: DoubleArray, step: DoubleArray): DoubleArray =
         values.copyOf().also { moved -> free.forEachIndexed { column, coordinate -> moved[coordinate] += step[column] } }
 
-    fun split(values: DoubleArray): Pair<List<Vec2>, List<Double>> =
-        system.points.indices.map { Vec2(values[2 * it], values[2 * it + 1]) } to
-            system.radii.indices.map { values[2 * system.points.size + it] }
+    /** [into] with the unknowns as [from] has them. */
+    fun copyInto(from: DoubleArray, into: DoubleArray) = free.forEach { into[it] = from[it] }
+
+    companion object {
+        /** Every coordinate as the sketch gives it. */
+        fun start(system: SketchSystem): DoubleArray = DoubleArray(2 * system.points.size + system.radii.size) { coordinate ->
+            when {
+                coordinate < 2 * system.points.size -> system.points[coordinate / 2].let { if (coordinate % 2 == 0) it.x else it.y }
+                else -> system.radii[coordinate - 2 * system.points.size]
+            }
+        }
+
+        fun split(system: SketchSystem, values: DoubleArray): Pair<List<Vec2>, List<Double>> =
+            system.points.indices.map { Vec2(values[2 * it], values[2 * it + 1]) } to
+                system.radii.indices.map { values[2 * system.points.size + it] }
+    }
+}
+
+/** The points and radii, by index, [relation] reads. */
+private fun readsOf(relation: SketchRelation): Pair<List<Int>, List<Int>> = when (relation) {
+    is SketchRelation.Coincident -> listOf(relation.a, relation.b) to emptyList()
+    is SketchRelation.Horizontal -> listOf(relation.a, relation.b) to emptyList()
+    is SketchRelation.Vertical -> listOf(relation.a, relation.b) to emptyList()
+    is SketchRelation.Distance -> listOf(relation.a, relation.b) to emptyList()
+    is SketchRelation.HorizontalDistance -> listOf(relation.a, relation.b) to emptyList()
+    is SketchRelation.VerticalDistance -> listOf(relation.a, relation.b) to emptyList()
+    is SketchRelation.Radius -> emptyList<Int>() to listOf(relation.radius)
+    is SketchRelation.EqualRadius -> emptyList<Int>() to listOf(relation.a, relation.b)
+    is SketchRelation.EqualLength -> listOf(relation.a, relation.b, relation.c, relation.d) to emptyList()
+    is SketchRelation.Parallel -> listOf(relation.a, relation.b, relation.c, relation.d) to emptyList()
+    is SketchRelation.Perpendicular -> listOf(relation.a, relation.b, relation.c, relation.d) to emptyList()
+    is SketchRelation.Angle -> listOf(relation.a, relation.b, relation.c, relation.d) to emptyList()
+    is SketchRelation.OnLine -> listOf(relation.point, relation.a, relation.b) to emptyList()
+    is SketchRelation.OnSide -> listOf(relation.point, relation.a, relation.b) to emptyList()
+    is SketchRelation.OffsetLine -> listOf(relation.p, relation.q, relation.a, relation.b) to emptyList()
+    is SketchRelation.Symmetric -> listOf(relation.p, relation.q, relation.a, relation.b) to emptyList()
+    is SketchRelation.OffsetRadius -> emptyList<Int>() to listOf(relation.outer, relation.inner)
+    is SketchRelation.OnCircle -> listOf(relation.point, relation.centre) to listOf(relation.radius)
+    is SketchRelation.Tangent -> listOf(relation.a, relation.b, relation.centre) to listOf(relation.radius)
+    is SketchRelation.RoundGap -> listOf(relation.a, relation.b) to listOfNotNull(relation.radiusA, relation.radiusB)
+    is SketchRelation.Pinned -> listOf(relation.point) to emptyList()
 }
 
 /** The coordinates of a sketch being solved, read by point and radius, and the terms the relations are built of. */

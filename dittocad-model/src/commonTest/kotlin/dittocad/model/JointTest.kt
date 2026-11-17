@@ -88,6 +88,42 @@ class JointTest {
     }
 
     @Test
+    fun jointsThatCannotHoldTogetherEachNameTheOthersTheyClashWith() {
+        val start = document()
+        val (top, bottom) = PartFace(p1, FaceReference("F1.top")) to PartFace(p2, FaceReference("F1.bottom"))
+        val joints = listOf(
+            Joint("On top", top, bottom, JointKind.MATE),
+            Joint("Raised", top, bottom, JointKind.DISTANCE, value = "5 mm"),
+        )
+        val joined = placed(start.copy(joints = joints))
+        assertEquals(
+            "On top cannot hold together with Raised: no place of the parts satisfies them all",
+            joined.problems.getValue(0).message,
+        )
+        assertTrue("On top" in joined.problems.getValue(1).message, joined.problems.getValue(1).message)
+        assertEquals("change or remove one of On top and Raised", joined.problems.getValue(1).remedy)
+    }
+
+    @Test
+    fun aJointTheOthersAlreadyHoldIsToldAsChangingNothing() {
+        val start = document()
+        val joints = listOf(
+            Joint(
+                "Pin in hole",
+                PartFace(p1, FaceReference(round(start, p1))),
+                PartFace(p2, FaceReference(round(start, p2))),
+                JointKind.CONCENTRIC,
+            ),
+            Joint("Held", PartFace(p1, FaceReference("F1.top")), PartFace(p2, FaceReference("F1.bottom")), JointKind.FIXED),
+        )
+        // The pin put in the hole first, then held fast where it stands: the concentric joint holds nothing more.
+        val inHole = placed(start.copy(joints = joints.take(1)))
+        val joined = placed(Joining.placing(start, inHole.placements).copy(joints = joints))
+        assertEquals(emptyMap(), joined.problems)
+        assertEquals(setOf(0), joined.redundant, "the concentric joint changes nothing the fixed one does not")
+    }
+
+    @Test
     fun aJointToAFaceThatIsGoneSaysWhyAndPlacedPartsAreSavedAndReadBack() {
         val start = document()
         val joint = Joint("Lost", PartFace(p1, FaceReference("F9.top")), PartFace(p2, FaceReference("F1.bottom")), JointKind.MATE)

@@ -23,6 +23,8 @@ data class ShellFeature(val thickness: String, val open: List<FaceReference> = e
 
     override val facesRead: List<FaceReference> get() = open
 
+    override fun repointing(from: FaceReference, to: FaceReference) = copy(open = open.map { it.repointed(from, to) })
+
     override val bodiesRead: List<BodyId> get() = bodies
 
     override val references: List<FeatureReference> get() = open.map(FeatureReference::Face) + bodies.map(FeatureReference::Body)

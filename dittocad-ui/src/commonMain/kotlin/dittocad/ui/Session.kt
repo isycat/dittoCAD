@@ -148,6 +148,15 @@ class Session(
     // file opens in a tab at once, its model coming when it is meshed, the window never waiting for it.
     private var evaluated: Evaluated by mutableStateOf(Evaluated(emptyMap(), Duration.ZERO))
 
+    // Each part's last result in which nothing failed, kept with the result each evaluation brings.
+    private var lastGood: Map<PartId, PartResult> by mutableStateOf(emptyMap())
+
+    /**
+     * The bodies of [part] as they stood when nothing in it last failed, while something in it fails now; null while
+     * nothing does, or nothing has held yet.
+     */
+    internal val lastGoodScene: Scene? get() = lastGood[active]?.takeIf { it !== resultOf(active) }?.scene
+
     /** Where the parts clash, as last found beside the engine; null before it is, or with one part. */
     internal var clashing: Clashing? by mutableStateOf(null)
 
@@ -312,6 +321,7 @@ class Session(
                 open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
             }
             evaluated = result
+            lastGood = heldGood(result)
             findClashes(opened)
             evaluating = false
             loading = null
@@ -579,6 +589,7 @@ class Session(
             val result = ended.getOrElse { return@running stopped(it) }
             targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
             evaluated = result
+            lastGood = heldGood(result)
             // A drag's steps keep the clashes found before it; its end is evaluated again, and found then.
             if (!dragging) findClashes(next)
             evaluating = false
@@ -592,6 +603,12 @@ class Session(
             if (followed != null && follows > 0) show(followed)
         }
     }
+
+    // What holds of each part in [result], else what held of it before.
+    private fun heldGood(result: Evaluated): Map<PartId, PartResult> = result.parts.mapNotNull { (id, now) ->
+        val holds = now.evaluation.problems.isEmpty() && now.evaluation.outcomes.values.none { it is FeatureOutcome.Failed }
+        (if (holds) now else lastGood[id])?.let { id to it }
+    }.toMap()
 
     private fun stopped(fault: Throwable) {
         evaluating = false
@@ -697,8 +714,10 @@ class Session(
      */
     private fun evaluate(next: Document, previous: Evaluated?, drawn: Set<DrawingId>, notation: Notation, dragging: Boolean): Evaluated {
         val start = TimeSource.Monotonic.markNow()
-        // Every part's files at once, on every processor, before the parts are evaluated one by one.
+        // Every part's files at once, on every processor, before the parts are evaluated one by one: part of making them.
+        val reading = TimeSource.Monotonic.markNow()
         evaluator.readAhead(next)
+        val read = reading.elapsedNow()
         // A linked instance is its source's result, made and meshed once however many instances stand for it.
         val made = next.parts.withIndex().filter { it.value.link == null }.associate { (index, part) ->
             // A part renamed, moved to another assembly or coloured anew as parts before it come and go is made as it was:
@@ -717,7 +736,7 @@ class Session(
         // The parts placed here, with the evaluation, off the interface thread, and only where what the joints read changed.
         val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
         val placing = JointPlacing.of(next, evaluationOf, previous?.placing)
-        val making = made.values.fold(Duration.ZERO) { sum, part -> sum + part.making }
+        val making = made.values.fold(read) { sum, part -> sum + part.making }
         return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
     }
 

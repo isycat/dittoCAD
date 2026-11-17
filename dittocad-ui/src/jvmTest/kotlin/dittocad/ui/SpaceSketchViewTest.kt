@@ -88,4 +88,30 @@ class SpaceSketchViewTest {
         assertTrue(abs(a.x - b.x) < 1e-6 && abs(a.y - b.y) < 1e-6 && b.z > a.z, "straight up: $a to $b")
         assertEquals("${solved.freedom} free", spaceFreedomText(solved))
     }
+
+    @Test
+    fun aPointOnTheTopFaceIsDraggedAboutItLiveAndUndoneAsOne() {
+        val sketch = part.newSpaceSketch()
+        var model: ModelHit? = ModelHit.OnFace(Vec3(3.0, 2.0, 10.0), FaceKey("F1", top))
+        val pointer = { SketchPointer(part, sketch, camera, size, reach = 8f) { model } }
+        pointer().click(pixel(Vec3(3.0, 2.0, 10.0)), adding = false)
+        model = null
+        pointer().click(pixel(Vec3(3.0, 2.0, 30.0)), adding = false)
+        workspace.runKeys("Escape")
+        part.view.sketch.use(SketchTool.SELECT)
+        val foot = assertIs<SpaceConstraint.On>(checkNotNull(spaceOf(part, sketch)).constraints.single()).point
+        val before = checkNotNull(spaceOf(part, sketch))
+        model = ModelHit.OnFace(Vec3(3.0, 2.0, 10.0), FaceKey("F1", top))
+        assertTrue(pointer().grab(pixel(Vec3(3.0, 2.0, 10.0))), "the foot can move, so it is grabbed")
+        repeat(4) { step -> pointer().dragTo(pixel(Vec3(3.0 + 2.0 * (step + 1), 2.0, 10.0))) }
+        val moved = part.evaluation.spaceSketches.getValue(sketch).points.getValue(foot)
+        assertTrue(abs(moved.z - 10.0) < 1e-6, "still on the top: $moved")
+        assertTrue(abs(moved.x - 11.0) < 1e-3 && abs(moved.y - 2.0) < 1e-3, "followed the pointer across the face: $moved")
+        pointer().drop()
+        assertNull(part.view.sketch.spaceDragged)
+        part.undo()
+        assertEquals(before.constraints, checkNotNull(spaceOf(part, sketch)).constraints)
+        val back = part.evaluation.spaceSketches.getValue(sketch).points.getValue(foot)
+        assertTrue(abs(back.x - 3.0) < 1e-6, "one undo puts it back: $back")
+    }
 }

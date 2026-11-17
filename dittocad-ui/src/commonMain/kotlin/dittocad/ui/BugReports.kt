@@ -81,7 +81,10 @@ class ReportContext(
                 view.sketch.feature?.let { "Sketch open: ${session.part.featureOrNull(it)?.name ?: it}, tool ${view.sketch.tool}" },
                 view.operation?.let { "Tool open: $it" },
                 "Problems: ${session.evaluation.problems.size}",
-            )
+            ) + session.evaluation.problems.mapNotNull { problem ->
+                // What a fault of dittoCAD's own said, which no failure shows the user as the reason.
+                problem.fault?.let { "Fault in ${problem.feature?.let { id -> session.part.featureOrNull(id)?.name } ?: "the part"}: $it" }
+            }
         }
     }
 }

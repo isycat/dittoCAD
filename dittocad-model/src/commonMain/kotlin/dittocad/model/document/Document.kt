@@ -547,7 +547,20 @@ sealed interface FeatureDefinition {
 
     /** The references it reads that a user can take away, each as [without] takes it (owner reports 364, 452). */
     val references: List<FeatureReference> get() = emptyList()
+
+    /**
+     * The definition reading [to] wherever it read [from], as a face gone with what made it is replaced by one the user
+     * picks: itself where it does not read [from].
+     */
+    fun repointing(from: FaceReference, to: FaceReference): FeatureDefinition = this
 }
+
+/** This face, or [to] where it is [from]. */
+fun FaceReference.repointed(from: FaceReference, to: FaceReference): FaceReference = if (this == from) to else this
+
+/** This edge, its faces each [FaceReference.repointed]. */
+fun EdgeReference.repointed(from: FaceReference, to: FaceReference): EdgeReference =
+    EdgeReference(first.repointed(from, to), second.repointed(from, to))
 
 /** A reference a feature reads that a user can take away, picked on the model (owner report 364). */
 sealed interface FeatureReference {

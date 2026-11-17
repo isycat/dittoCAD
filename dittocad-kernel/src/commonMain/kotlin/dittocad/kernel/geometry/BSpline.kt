@@ -16,12 +16,20 @@ import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.sqrt
 
+/** How many bases have worked out their pieces since the kernel was loaded: what a test counts that work by. */
+internal object BasisWork {
+    var prepared: Long = 0L
+}
+
 /**
  * The basis functions of [degree] over a knot vector, each knot written as often as it counts: at a parameter only
  * `degree + 1` of them are not zero, those ending at the parameter's [span].
  */
 internal class Basis(val degree: Int, knots: List<Double>) {
     private val knots = knots.toDoubleArray()
+
+    /** What is worked out of the knots, worked out when first asked: a moved copy of a surface asks for none of it. */
+    private fun <T> prepared(work: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLICATION, work)
 
     /** How many functions there are: as many as control points along this direction. */
     val count = knots.size - degree - 1
@@ -40,13 +48,16 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     val to = this.knots[count]
 
     /** How often each knot is written, counted in one pass: a file's surface has hundreds, and each was counted among them all. */
-    private val written: Map<Double, Int> = knots.groupingBy { it }.eachCount()
+    private val written: Map<Double, Int> by prepared { knots.groupingBy { it }.eachCount() }
 
     /** The parameters where the pieces meet, the domain's ends among them. */
-    val breaks: List<Double> = knots.subList(degree, count + 1).distinct()
+    val breaks: List<Double> by prepared {
+        BasisWork.prepared++
+        knots.subList(degree, count + 1).distinct()
+    }
 
     /** The pieces, each as the index of the knot it starts at: control points `it - degree` to `it` draw it. */
-    val pieces: List<Int> = (degree until count).filter { this.knots[it] < this.knots[it + 1] }
+    val pieces: List<Int> by prepared { (degree until count).filter { this.knots[it] < this.knots[it + 1] } }
 
     /**
      * How many of [samples] each piece has: [SAMPLES_PER_PIECE], or one to each degree above that. A piece of degree n
@@ -56,8 +67,9 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     val perPiece: Int = maxOf(SAMPLES_PER_PIECE, degree)
 
     /** Parameters spread through every piece, [perPiece] to each, from which a search starts. */
-    val samples: List<Double> =
+    val samples: List<Double> by prepared {
         breaks.zipWithNext { a, b -> (0 until perPiece).map { a + (b - a) * it / perPiece } }.flatten() + to
+    }
 
     /** The places in [samples] of those spread through [piece], counted from the first: the last piece's with the domain's end. */
     fun samplesOf(piece: Int): IntRange = piece * perPiece..(piece + 1) * perPiece - (if (piece == pieces.lastIndex) 0 else 1)
@@ -66,19 +78,19 @@ internal class Basis(val degree: Int, knots: List<Double>) {
     fun endsOf(piece: Int): Pair<Int, Int> = piece * perPiece to (piece + 1) * perPiece
 
     /** The places in [samples] a bend is measured between: every one, or the ends alone of pieces that are each straight. */
-    val stations: List<Int> = samples.indices.filter { degree > 1 || it % perPiece == 0 }
+    val stations: List<Int> by prepared { samples.indices.filter { degree > 1 || it % perPiece == 0 } }
 
     /** The widest gap between [samples]: no search moves further in one step. */
-    val reach: Double = breaks.zipWithNext { a, b -> (b - a) / perPiece }.max()
+    val reach: Double by prepared { breaks.zipWithNext { a, b -> (b - a) / perPiece }.max() }
 
     /**
      * The parameters inside the domain where the pieces need only meet, a knot written as often as the degree or more:
      * the curve or surface may turn a corner there, or only change its speed.
      */
-    val creases: List<Double> = breaks.drop(1).dropLast(1).filter { multiplicity(it) >= degree }
+    val creases: List<Double> by prepared { breaks.drop(1).dropLast(1).filter { multiplicity(it) >= degree } }
 
     /** The stretches between [creases], from the domain's start to its end: smooth within each. */
-    val stretches: List<ClosedFloatingPointRange<Double>> = (listOf(from) + creases + to).zipWithNext { a, b -> a..b }
+    val stretches: List<ClosedFloatingPointRange<Double>> by prepared { (listOf(from) + creases + to).zipWithNext { a, b -> a..b } }
 
     /**
      * Each stretch's own knots, clamped at both its ends, with the index of the first control point that draws it: at a
@@ -1253,7 +1265,9 @@ data class BSplineSurface(
     internal var modelled = 0L
         private set
 
-    private val beside = Beside(basisU.samples.size, basisV.samples.size) { i, j -> spreadAt(i, j).point }
+    private val beside by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Beside(basisU.samples.size, basisV.samples.size) { i, j -> spreadAt(i, j).point }
+    }
 
     /**
      * The search to start from the [i]-th of the spread along u and the [j]-th along v, in a [piece] of rows and

@@ -5,6 +5,7 @@ import dittocad.kernel.construct.Drawn
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Region
+import dittocad.kernel.construct.RegionWork
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
@@ -238,5 +239,20 @@ class RegionsTest {
         val tall = listOf(Vec2(8.0, 0.0), Vec2(12.0, 0.0), Vec2(12.0, 12.0), Vec2(8.0, 12.0))
         val regions = regionsCut(wide + tall, lines(0, 4) + lines(4, 4))
         assertEquals(5, regions.size)
+    }
+
+    /**
+     * A drawing of 50 squares apart, 200 lines, is cut looking at each line with those its box meets: the four of its own
+     * square at most, never all 19,900 pairs, and finds the 50 regions (owner, performance; counted, never timed).
+     */
+    @Test
+    fun aDrawingOfManyShapesApartLooksAtEachCurveWithItsNeighboursAlone() {
+        val corners = (0 until 50).flatMap { square(10.0, Vec2((it % 10) * 30.0, (it / 10) * 30.0)) }
+        val curves = (0 until 50).flatMap { lines(4 * it, 4) }
+        val before = RegionWork.pairs
+        val regions = Regions.of(corners, curves, frame).orThrow()
+        val looked = RegionWork.pairs - before
+        assertEquals(50, regions.count { it.filled }, "every square a region")
+        assertTrue(looked <= 50 * 6, "pairs of curves looked at: $looked")
     }
 }

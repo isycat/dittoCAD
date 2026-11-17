@@ -117,7 +117,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // The GPU draws the scene as it is shown: where the platform has none, nothing of the model is drawn.
         val gpu = LocalModelDrawing.current
         SideEffect { session.view.painting = shown }
-        val painted = shown
+        val painted = session.view.painted
         // Each made from the last, so a change remakes only what it changed: a move, the moved body's alone.
         // Kept with the view, not with this place on the screen: coming back from another tab makes nothing again.
         val lastPicks = session.view.picks
@@ -696,7 +696,7 @@ private class ViewportGestures(private val session: Session, private val picture
                 picture().pickAt(at),
                 aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second),
                 aim.camera.facing,
-            )
+            ) { point -> millimetresPerPixel(aim.camera, aim.size.first, aim.size.second, point) }
         } else {
             null
         }
@@ -802,7 +802,7 @@ private class ViewportGestures(private val session: Session, private val picture
         // A part dragged is one edit; one only pressed on, a click.
         draggingPart?.let {
             session.endGesture()
-            if (dragging) session.offerJoint(it.part)
+            if (dragging) session.offerJoint(it.part, it.snapped)
         }
         draggingPart = null
         // A press held still and let go where it went down is a click as any other, to every tool (owner report 394);
@@ -1380,6 +1380,8 @@ internal fun annotationsOf(
     }.orEmpty()
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
     is Selection.Part -> session.freedomShown(picked.id)
+    // Two parts picked whole show the least clearance between them.
+    is Selection.Rows -> session.partClearanceShown()
     // Volumes picked say how much space they take up together.
     else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.netVolumeShown()
 }

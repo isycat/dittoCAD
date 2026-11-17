@@ -25,6 +25,8 @@ data class DraftFeature(
 
     override val facesRead: List<FaceReference> get() = faces
 
+    override fun repointing(from: FaceReference, to: FaceReference) = copy(faces = faces.map { it.repointed(from, to) })
+
     override fun without(reference: FeatureReference): DraftFeature? = when (reference) {
         is FeatureReference.Face -> copy(faces = faces - reference.face).takeIf { it.faces.isNotEmpty() }
         else -> this

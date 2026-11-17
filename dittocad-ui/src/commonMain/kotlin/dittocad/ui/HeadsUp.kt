@@ -13,6 +13,7 @@ import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
+import dittocad.model.evaluation.Names
 
 /** Marks the heads-up readout. */
 const val HEADS_UP = "heads-up"
@@ -34,14 +35,15 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         view.sketch.arming != null -> Readout(checkNotNull(view.sketch.arming).title, null, modifier)
         view.pickingCurves != null -> Readout(PICK_PATH, null, modifier)
         view.pickingFace != null -> {
-            val text = when (session.part.featureOrNull(view.pickingFace)?.definition) {
-                is MirrorFeature -> MIRROR_IN_FACE
-                is PlaneCutFeature -> CUT_WITH_FACE
-                is CodeFeature -> "A flat face for '${view.pickingInput}'"
-                is PatternFeature -> ROUND_TO_REPEAT_ROUND
-                is RevolveFeature -> ROUND_TO_TURN_ABOUT
-                else -> UP_TO_FACE
-            }
+            val text = view.replacingFace?.let { gone -> "The face to read in place of ${Names.ofFace(session.part, gone.value)}" }
+                ?: when (session.part.featureOrNull(view.pickingFace)?.definition) {
+                    is MirrorFeature -> MIRROR_IN_FACE
+                    is PlaneCutFeature -> CUT_WITH_FACE
+                    is CodeFeature -> "A flat face for '${view.pickingInput}'"
+                    is PatternFeature -> ROUND_TO_REPEAT_ROUND
+                    is RevolveFeature -> ROUND_TO_TURN_ABOUT
+                    else -> UP_TO_FACE
+                }
             Readout(text, null, modifier)
         }
         dragging != null -> Readout(

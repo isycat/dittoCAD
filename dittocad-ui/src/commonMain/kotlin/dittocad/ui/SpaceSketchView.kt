@@ -40,6 +40,9 @@ sealed interface ModelHit {
     class OnVertex(override val at: Vec3) : ModelHit
 }
 
+/** A drag in a sketch in space: from where it was pressed, [from], the points it moves and where each started. */
+class SpaceDrag(val from: Vec3, val starts: Map<SketchPointId, Vec3>, val normal: Vec3)
+
 /** The sketch in space [feature] is, where it is one. */
 fun spaceOf(session: Session, feature: FeatureId?): SpaceSketch? = sketchOf(session, feature)?.space
 
@@ -110,6 +113,52 @@ class SpacePointer(
     }
 
     /**
+     * A press at [at] that starts a drag with the selection tool: on a point that can still move, or a line whose ends
+     * can, which then moves on the plane through where it was pressed, square to the view.
+     */
+    fun grab(at: Offset): Boolean {
+        val solved = solved ?: return false
+        if (mode.tool != SketchTool.SELECT) return false
+        val moved = when (val item = itemAt(at)) {
+            is SketchItem.Point -> listOf(item.id)
+            is SketchItem.Curve -> spaceOf(session, feature)?.lines?.firstOrNull { it.id == item.id }?.let { listOf(it.start, it.end) }
+            else -> null
+        }?.filter { it in solved.free }.orEmpty()
+        val starts = moved.mapNotNull { id -> solved.points[id]?.let { id to it } }.toMap()
+        val first = starts.values.firstOrNull() ?: return false
+        // On a face, it slides over the face's own plane there, so it goes where the pointer does; else square to the view.
+        val normal = (hit(at) as? ModelHit.OnFace)?.takeIf { it.at.distanceTo(first) < ON_FACE }?.let { it.key.face.normalAt(it.at) }
+            ?: cameraOf().facing
+        val pressed = onPlane(at, first, normal) ?: return false
+        mode.spaceDragged = SpaceDrag(pressed, starts, normal)
+        session.beginGesture()
+        return true
+    }
+
+    /** Moves what is dragged as far as the pointer has come; the sketch solves from there, its constraints holding. */
+    fun dragTo(at: Offset) {
+        val drag = mode.spaceDragged ?: return
+        val by = onPlane(at, drag.from, drag.normal)?.minus(drag.from) ?: return
+        session.editSketch(feature) { sketch ->
+            val space = sketch.space ?: return@editSketch sketch
+            sketch.copy(
+                space = space.copy(
+                    points = space.points.map { point ->
+                        drag.starts[point.id]?.let { (it + by).let { to -> SpacePoint(point.id, to.x, to.y, to.z) } } ?: point
+                    },
+                ),
+            )
+        }
+    }
+
+    /** Lets the drag go: all it moved is one edit. */
+    fun drop() {
+        mode.spaceDragged ?: return
+        mode.spaceDragged = null
+        session.endGesture()
+    }
+
+    /**
      * [sketch] with a new point where [at] is: on what of the model it is on, held there, or on the plane through
      * [from] (or the model's origin) square to the view.
      */
@@ -128,10 +177,11 @@ class SpacePointer(
     }
 
     /** Where the pointer's ray at [at] meets the plane through [through] square to the view. */
-    private fun onViewPlane(at: Offset, through: Vec3): Vec3? {
-        val camera = cameraOf()
-        val ray = camera.ray(at.x.toDouble(), at.y.toDouble(), size.first, size.second)
-        val normal = camera.facing
+    private fun onViewPlane(at: Offset, through: Vec3): Vec3? = onPlane(at, through, cameraOf().facing)
+
+    /** Where the pointer's ray at [at] meets the plane through [through] square to [normal]. */
+    private fun onPlane(at: Offset, through: Vec3, normal: Vec3): Vec3? {
+        val ray = cameraOf().ray(at.x.toDouble(), at.y.toDouble(), size.first, size.second)
         val along = ray.direction dot normal
         if (kotlin.math.abs(along) < PARALLEL) return null
         return ray.origin + ray.direction * (((through - ray.origin) dot normal) / along)
@@ -139,6 +189,9 @@ class SpacePointer(
 
     private companion object {
         const val PARALLEL = 1e-9
+
+        // How near a point the face under the pointer must be met for the point to be taken as on it, in millimetres.
+        const val ON_FACE = 1e-3
     }
 }
 

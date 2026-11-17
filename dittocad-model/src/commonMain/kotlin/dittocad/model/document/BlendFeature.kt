@@ -35,6 +35,9 @@ data class BlendFeature(
 
     override val bodiesRead: List<BodyId> get() = bodies
 
+    override fun repointing(from: FaceReference, to: FaceReference) =
+        copy(edges = edges.map { it.repointed(from, to) }, faces = faces.map { it.repointed(from, to) })
+
     override val references: List<FeatureReference>
         get() = edges.map(FeatureReference::Edge) + faces.map(FeatureReference::Face) + bodies.map(FeatureReference::Body)
 }

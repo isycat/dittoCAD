@@ -27,6 +27,9 @@ data class FaceConstraintFeature(
 
     override val facesRead: List<FaceReference> get() = listOf(held, moved)
 
+    override fun repointing(from: FaceReference, to: FaceReference) =
+        copy(held = held.repointed(from, to), moved = moved.repointed(from, to))
+
     override fun without(reference: FeatureReference): FaceConstraintFeature? =
         takeIf { (reference as? FeatureReference.Face)?.face.let { it != held && it != moved } }
 }

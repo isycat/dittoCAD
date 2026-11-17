@@ -241,7 +241,7 @@ class BSplineFileSurfacesTest {
         // The hole spans x from 2, under the ridge, to 3 and y from 1 to 2: u from 1 to 2 at 1 mm a unit.
         val under = gauss3(1.0, 2.0) { u -> gauss3(1.0 / 3.0, 2.0 / 3.0) { v -> surface.point(Vec2(u, v)).z } } * DEPTH
         val holed = Booleans.subtract(body, box(1.0, 1.0, 9.0, Vec3(2.0, 1.0, -0.5))).orThrow()
-        assertNear(volumeUnder(RIDGE) - under, checkedProperties(holed).volume, 1e-9, "holed volume")
+        assertNear(volumeUnder(RIDGE) - under, valid(holed).volume, 1e-9, "holed volume")
         assertMeshed(holed)
     }
 

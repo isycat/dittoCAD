@@ -13,7 +13,8 @@ internal class Highlights(val picked: List<FaceKey>, val pointed: List<FaceKey>,
 /**
  * The marks over each face id: the faces out of [reach] while an element is edited in place faded into the background,
  * the faces a failure names in the error colour, the picked faces in [HIGHLIGHT], those pointed at more lightly, every
- * other face unmarked; and the faces of a body [seeThrough] says is, a tool volume, painted see-through.
+ * other face unmarked; the faces of a body [seeThrough] says is, a tool volume, painted see-through; and the last good
+ * result drawn beside a failure faded and see-through.
  */
 internal fun marksOf(
     scene: Scene,
@@ -25,6 +26,7 @@ internal fun marksOf(
     val accent = colors.primary.toRgb()
     val faded = Mark(colors.background.toRgb(), FADED)
     val failure = Mark(colors.error.toRgb(), FAILED)
+    val gone = Mark(colors.background.toRgb(), FADED, opacity = LAST_GOOD)
     // Which faces are picked and pointed at, by id, in flat arrays: asked of every face, they box no number.
     val pickedIds = BooleanArray(scene.faceCount + 1).also { ids -> highlights.picked.forEach { ids[scene.idOf(it)] = true } }
     val pointedIds = BooleanArray(scene.faceCount + 1).also { ids -> highlights.pointed.forEach { ids[scene.idOf(it)] = true } }
@@ -38,6 +40,7 @@ internal fun marksOf(
         val face = if (id == 0) null else scene.faces[id - 1]
         when {
             face == null -> null
+            lastGood(face.body) -> gone
             pickedIds[id] && pointedIds[id] -> both
             pickedIds[id] -> pickedMark
             pointedIds[id] -> pointedMark
@@ -85,3 +88,6 @@ private const val FADED = 0.68
 // How much of what is behind a tool volume it hides: shaded as the model is, plainly there, the model seen through it.
 private const val SEE_THROUGH = 0.42
 private const val FAILED = 0.55
+
+// How much of what is behind the last good result drawn beside a failure it hides: a trace of how it stood.
+private const val LAST_GOOD = 0.3

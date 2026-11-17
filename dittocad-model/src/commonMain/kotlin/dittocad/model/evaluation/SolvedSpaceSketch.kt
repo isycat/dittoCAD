@@ -5,23 +5,31 @@ import dittocad.constraints.SpaceRelation
 import dittocad.constraints.SpaceSketchSolver
 import dittocad.constraints.SpaceSolution
 import dittocad.constraints.SpaceSystem
+import dittocad.kernel.construct.PathPiece
+import dittocad.kernel.construct.SweepPath
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ModelPlace
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPointId
 import dittocad.model.document.SpaceConstraint
 import dittocad.model.document.SpaceSketch
 import dittocad.model.document.spaceValueOf
+import kotlin.math.abs
 
 /**
  * A sketch in space as solved: where each point is, how many ways it can still move and which points can, the
@@ -46,6 +54,10 @@ private sealed interface Found {
     class Round(val origin: Vec3, val axis: Vec3, val radius: Double) : Found
 
     class Ball(val centre: Vec3, val radius: Double) : Found
+
+    class Conical(val origin: Vec3, val axis: Vec3, val radius: Double, val slope: Double) : Found
+
+    class Ring(val centre: Vec3, val axis: Vec3, val major: Double, val minor: Double) : Found
 }
 
 /** [place] found among [bodies], or null where it is not there or is a face of another shape. */
@@ -60,6 +72,8 @@ private fun found(place: ModelPlace, bodies: Map<BodyId, Body>): Found? = when (
             is Plane -> Found.Flat(surface.frame.origin, if (face.forward) surface.frame.z else -surface.frame.z)
             is Cylinder -> Found.Round(surface.frame.origin, surface.frame.z, surface.radius)
             is Sphere -> Found.Ball(surface.frame.origin, surface.radius)
+            is Cone -> Found.Conical(surface.frame.origin, surface.frame.z, surface.radius, surface.slope)
+            is Torus -> Found.Ring(surface.frame.origin, surface.frame.z, surface.major, surface.minor)
             else -> null
         }
     }
@@ -74,7 +88,7 @@ private fun axisVector(axis: Axis) = when (axis) {
 /** Why [constraint] could not be set up: what of the model it names is not there, or not of a shape it holds to. */
 private fun unfound(index: Int): Problem = Problem(
     "constraint #${index + 1} of the sketch in space holds to a face or edge that is not there now, or is not flat, " +
-        "round or straight",
+        "a cylinder, cone, sphere or torus, or straight",
     remedy = "bring back what it holds to, or delete the constraint",
 )
 
@@ -159,6 +173,8 @@ private fun relationsOf(
                 is Found.Straight -> found.direction
                 is Found.Flat -> found.normal
                 is Found.Round -> found.axis
+                is Found.Conical -> found.axis
+                is Found.Ring -> found.axis
                 is Found.Ball -> error("a line cannot run along a sphere")
             }
             listOf(SpaceRelation.Along(a, b, direction))
@@ -188,6 +204,8 @@ private fun on(point: Int, found: Found, off: Double?): SpaceRelation = when (fo
     is Found.Straight -> SpaceRelation.OnLine(point, found.origin, found.direction)
     is Found.Round -> SpaceRelation.OnCylinder(point, found.origin, found.axis, found.radius)
     is Found.Ball -> SpaceRelation.OnSphere(point, found.centre, found.radius)
+    is Found.Conical -> SpaceRelation.OnCone(point, found.origin, found.axis, found.radius, found.slope)
+    is Found.Ring -> SpaceRelation.OnTorus(point, found.centre, found.axis, found.major, found.minor)
 }
 
 /** Each sketch of [part] drawn in space, solved with [parameters] against [bodies]: what the part made. */
@@ -195,3 +213,63 @@ internal fun spaceSketchesOf(part: Part, parameters: Map<String, Quantity>, bodi
     part.features.filterNot { it.suppressed }.mapNotNull { feature ->
         ((feature.definition as? SketchFeature)?.sketch?.space)?.let { feature.id to solveSpaceSketch(it, parameters, bodies) }
     }.toMap()
+
+/** The faces [space] holds to, and those its edges lie between: what must be made before it is solved. */
+internal fun spaceFacesOf(space: SpaceSketch): List<FaceLink> = space.constraints.flatMap { constraint ->
+    val place = when (constraint) {
+        is SpaceConstraint.On -> constraint.place
+        is SpaceConstraint.Along -> constraint.place
+        is SpaceConstraint.AlongFace -> constraint.place
+        else -> null
+    }
+    when (place) {
+        is ModelPlace.Face -> listOf(place.link)
+        is ModelPlace.Edge -> listOf(
+            FaceLink(place.edge.body, place.edge.edge.first.value),
+            FaceLink(place.edge.body, place.edge.edge.second.value),
+        )
+        is ModelPlace.OfAxis, null -> emptyList()
+    }
+}
+
+/**
+ * The path the lines [along] names of [space] make, its points where [points] has them solved, for a sweep of a
+ * profile drawn in [profile]: the lines end to end from the end that lies within [linear] of the profile's plane.
+ * Throws where they do not meet end to end in one open path from there.
+ */
+internal fun spacePathOf(
+    space: SpaceSketch,
+    along: PathReference,
+    profile: Frame,
+    points: Map<SketchPointId, Vec3>,
+    linear: Double,
+): SweepPath = chainedFrom(space, along, profile, points, linear) ?: throw FeatureFailure(unchained())
+
+private fun chainedFrom(
+    space: SpaceSketch,
+    along: PathReference,
+    profile: Frame,
+    points: Map<SketchPointId, Vec3>,
+    linear: Double,
+): SweepPath? {
+    val lines = along.curves.mapNotNull { id -> space.lines.firstOrNull { it.id == id } }
+    val ends = lines.flatMap { listOf(it.start, it.end) }.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
+    val onPlane = { id: SketchPointId -> points[id]?.let { abs((it - profile.origin) dot profile.z) <= linear } == true }
+    // A line it names that the sketch lacks leaves the path broken.
+    var at = ends.firstOrNull(onPlane)?.takeIf { lines.size == along.curves.size } ?: return null
+    val left = lines.toMutableList()
+    val pieces = ArrayList<PathPiece>()
+    val start = points.getValue(at)
+    while (left.isNotEmpty()) {
+        val next = left.firstOrNull { it.start == at || it.end == at } ?: return null
+        left.remove(next)
+        at = if (next.start == at) next.end else next.start
+        pieces += PathPiece.LineTo(points.getValue(at))
+    }
+    return SweepPath(start, pieces)
+}
+
+private fun unchained() = Problem(
+    "the lines of the sketch in space it runs along do not meet end to end in one path from the profile's plane",
+    remedy = "run it along lines that meet end to end, one end on the plane its profile is drawn on",
+)

@@ -39,7 +39,7 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
 
     /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
     private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 = last?.takeIf { it.first == t }?.second
-        ?: meeting.projectOnto(piece.position(at), piece.velocity(at)).also { last = t to it }
+        ?: meeting.projectOnto(piece.position(at), piece.velocity(at), piece.start.point).also { last = t to it }
 
     override fun point(t: Double): Vec3 {
         val (at, piece) = trace.locate(t)
@@ -166,7 +166,7 @@ internal class Run(private val meeting: Meeting, val knots: List<Passing>) {
         val index = marks.binarySearch(mark).let { if (it >= 0) it else -it - 2 }.coerceIn(0, marks.size - 2)
         val (from, to) = knots[index] to knots[index + 1]
         val share = (marks[index + 1] - marks[index]).let { if (it == 0.0) 0.0 else (mark - marks[index]) / it }
-        val p = meeting.projectOnto(from.point + (to.point - from.point) * share, direction)
+        val p = meeting.projectOnto(from.point + (to.point - from.point) * share, direction, from.point)
         val tangent = meeting.tangentAt(p, direction)
         return Passing(from.t + (to.t - from.t) * share, p, tangent / (tangent dot direction))
     }

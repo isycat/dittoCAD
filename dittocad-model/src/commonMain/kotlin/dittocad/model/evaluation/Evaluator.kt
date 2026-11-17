@@ -524,7 +524,8 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             /** The faces each edge the curves of [sketch] use lies between. */
             fun facesOf(sketch: FeatureId): List<FaceLink> = drawnOf(sketch)?.constraints.orEmpty()
                 .filterIsInstance<SketchConstraint.UsesEdge>()
-                .flatMap { listOf(FaceLink(it.edge.body, it.edge.edge.first.value), FaceLink(it.edge.body, it.edge.edge.second.value)) }
+                .flatMap { listOf(FaceLink(it.edge.body, it.edge.edge.first.value), FaceLink(it.edge.body, it.edge.edge.second.value)) } +
+                drawnOf(sketch)?.space?.let(::spaceFacesOf).orEmpty()
 
             /** The sketch [sketch] defines, as drawn. */
             private fun drawnOf(sketch: FeatureId): SketchDefinition? = (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
@@ -1622,7 +1623,10 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
         /** A sketch's regions carried along a path of another sketch's curves, from where the path meets their plane. */
         private fun sweep(definition: SweepFeature): Computed {
             val (regions, frame) = regionsIn(definition.profile, "a sweep carries", "carry")
-            val whole = sweepPathOf(definition.path, frame, regions.first(), run, linkable)
+            val space = (run.part.featureOrNull(definition.path.sketch)?.definition as? SketchFeature)?.sketch?.space
+            val whole =
+                space?.let { spacePathOf(it, definition.path, frame, solveSpaceSketch(it, parameters, linkable).points, tolerance.linear) }
+                    ?: sweepPathOf(definition.path, frame, regions.first(), run, linkable)
             val made =
                 made(definition.operation, sweptAlong(feature.id.value, regions, frame, portioned(whole, definition.portion, parameters)))
             // How long the whole path is, for its portion handle to read a drag along it as a share of it.
@@ -1894,7 +1898,7 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
     /** One solid of [profiles], each made by [solid] with its faces named after [name], or after its own number where there are several. */
     private fun united(name: String, profiles: List<Profile>, solid: (Profile, String) -> Outcome<Body>): Body =
         profiles.mapIndexed { index, profile -> kernel(solid(profile, if (profiles.size == 1) name else "$name.r$index")) }
-            .reduce { sum, next -> kernel(Booleans.union(sum, next, tolerance)) }
+            .let { solids -> unitedApart(solids, tolerance.linear) { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } }
 
     /** [profiles] drawn in [frame] swept [distance] along its normal, one solid of them all. */
     private fun swept(name: String, profiles: List<Profile>, frame: Frame, distance: Double): Body {
@@ -2032,14 +2036,14 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
 
     /**
      * What [thrown], out of a feature's computation, a sketch's or a datum's, says of that feature: the problem it carries,
-     * or, for an exception nothing foresaw, that the feature could not be computed and what the exception says. A
+     * or, for an exception nothing foresaw, a fault of dittoCAD's own, what the exception says kept for a report. A
      * superseded evaluation, and what is no exception, as memory running out, go on up.
      */
     private fun problemOf(thrown: Throwable): Problem = when (thrown) {
         is FeatureFailure -> thrown.problem
         is SketchSetupFailure -> thrown.problem
         is Superseded, !is Exception -> throw thrown
-        else -> Problem("it could not be computed: ${thrown.message ?: thrown::class.simpleName}")
+        else -> Problem.ofFault(thrown)
     }
 
     private companion object {
@@ -2073,7 +2077,8 @@ private class PartEvaluator(private val tolerance: Tolerance, private val script
             return if (whole < 0) Expression.Negation(written) else written
         }
 
-        fun problemOf(failure: Failure) = Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix)
+        fun problemOf(failure: Failure) =
+            Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix, fault = failure.trace)
     }
 }
 
@@ -2256,7 +2261,7 @@ private fun placed(
         runCatching { turning.placed(checkNotNull(maker.placement), own, end.bodies) }
             .onSuccess { bodies.putAll(it) }
             .onFailure { failure ->
-                val said = (failure as? FeatureFailure)?.problem ?: Problem("${maker.name} cannot be placed: ${failure.message}")
+                val said = (failure as? FeatureFailure)?.problem ?: Problem.ofFault(failure, "${maker.name} cannot be placed")
                 val problem = Names.inProblem(part, said.copy(feature = maker.id))
                 outcomes[maker.id] = FeatureOutcome.Failed(problem)
                 problems += problem
@@ -2793,4 +2798,21 @@ private fun footprintOf(profile: Profile, frame: Frame): List<Vec3> {
         }
     }
     return flat.map { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
+}
+
+/**
+ * [solids] as one body: gathered, in order, into groups whose boxes meet, one to the next, within [linear], each group
+ * put together by [union]; groups apart are one body together, as a union of them would be, with no Boolean: a sketch of many shapes side by
+ * side costs a union of each one's neighbours, never one of every shape with all those before it (owner, performance).
+ */
+private fun unitedApart(solids: List<Body>, linear: Double, union: (Body, Body) -> Body): Body {
+    val group = IntArray(solids.size) { it }
+    fun root(of: Int): Int = if (group[of] == of) of else root(group[of]).also { group[of] = it }
+    for (a in solids.indices) {
+        for (b in a + 1 until solids.size) {
+            if (solids[a].bounds.overlaps(solids[b].bounds, linear)) group[root(b)] = root(a)
+        }
+    }
+    return solids.indices.groupBy(::root).values.map { members -> members.map(solids::get).reduce(union) }
+        .reduce { sum, next -> Body(sum.faces + next.faces) }
 }

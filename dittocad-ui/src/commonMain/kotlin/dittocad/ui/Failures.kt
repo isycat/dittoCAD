@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
@@ -39,8 +40,8 @@ import kotlin.math.roundToInt
 /**
  * One thing that went wrong, however it came about (a feature that failed, an edit refused, a sketch over-constrained):
  * [what] failed, [why] where that is known, [faces] and points [at] where it is on the model, a [hint] of what may
- * help where only words can say it, and [fixes] to click. Every failure is shown this one way (owner brief: failures
- * explained in the viewport).
+ * help where only words can say it, and [fixes] to click; [fault] where a fault of dittoCAD's own stopped it, which its
+ * card offers to report. Every failure is shown this one way (owner brief: failures explained in the viewport).
  */
 data class Failure(
     val what: String,
@@ -51,6 +52,7 @@ data class Failure(
     val fixes: List<Fix> = emptyList(),
     val feature: FeatureId? = null,
     val pressing: Boolean = false,
+    val fault: Boolean = false,
 )
 
 /** A change that may mend a failure, by its [label], and what it does. */
@@ -82,14 +84,17 @@ fun Session.failureOf(problem: Problem, of: Part = part, fixing: Boolean = true)
         else -> "The part failed"
     }
     val place = placeOf(problem, of)
+    // A sketch whose constraints cannot all hold names them, and offers to open it or to delete each.
+    val conflicted = conflictedSketchOf(problem).takeIf { of === part }
     return Failure(
         what,
-        Units.written(problem.said),
+        conflicted?.let(::conflictWhy) ?: Units.written(problem.said),
         place.faces,
         place.at,
         problem.fix?.let(Units::written),
-        if (fixing) fixesOf(problem) else emptyList(),
+        if (fixing) conflicted?.let(::conflictFixes).orEmpty() + fixesOf(problem) else emptyList(),
         problem.feature,
+        fault = problem.fault != null,
     )
 }
 
@@ -122,7 +127,11 @@ internal fun Session.rowProblem(element: ElementId): String? {
     }
 }
 
-/** What may mend [problem]: bring back what made the faces it reads, change its value, edit or suppress it, or undo. */
+/**
+ * What may mend [problem]: bring back what made the faces it reads, or pick faces in place of those gone with what made
+ * them; move or turn a face as far as it goes, or size a blend as large as fits; change its value, edit or suppress
+ * it, or undo.
+ */
 private fun Session.fixesOf(problem: Problem): List<Fix> {
     val feature = part.featureOrNull(problem.feature)
     val parameter = problem.parameter?.let { name -> Fix("Edit $name") { goToParameter(name) } }
@@ -139,7 +148,8 @@ private fun Session.fixesOf(problem: Problem): List<Fix> {
     }
     val edit = Fix("Edit ${feature.name}") { view.select(Selection.Feature(feature.id)) }.takeIf { value == null }
     val suppress = Fix("Suppress ${feature.name}") { update(feature.id) { it.copy(suppressed = true) } }
-    return restore + listOfNotNull(parameter, value, edit, suppress, undoFix())
+    val farthest = farthestMoveFix(feature) ?: farthestTurnFix(feature) ?: largestBlendFix(feature)
+    return restore + replaceFaceFixes(feature) + listOfNotNull(parameter, farthest, value, edit, suppress, undoFix())
 }
 
 private fun Session.undoFix(): Fix? = Fix("Undo") { undo() }.takeIf { canUndo }
@@ -265,9 +275,12 @@ fun FailureCard(failure: Failure, modifier: Modifier = Modifier) {
             Text(failure.what, style = MaterialTheme.typography.titleSmall, color = colors.error)
             failure.why?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
             failure.hint?.let { Caption("Try: $it", Modifier.padding(top = 4.dp)) }
-            if (failure.fixes.isNotEmpty()) {
+            // A fault of dittoCAD's own is reported in a click, the window and the document as they are with it.
+            val report = LocalReportFault.current?.takeIf { failure.fault }?.let { Fix(REPORT_IT, it) }
+            val fixes = listOfNotNull(report) + failure.fixes
+            if (fixes.isNotEmpty()) {
                 FlowRow(Modifier.padding(top = 4.dp)) {
-                    failure.fixes.forEach { fix ->
+                    fixes.forEach { fix ->
                         TextButton(onClick = fix.apply, modifier = Modifier.testTag(fix.label)) { Text(fix.label) }
                     }
                 }
@@ -275,6 +288,12 @@ fun FailureCard(failure: Failure, modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** What the button that reports a fault of dittoCAD's own is called. */
+const val REPORT_IT = "Report it"
+
+/** What reports a fault from its failure's card: a bug report started on the window as it is; null where none can be filed. */
+val LocalReportFault = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 private val MARKER = 22.dp
 private val MARKER_ICON = 16.dp

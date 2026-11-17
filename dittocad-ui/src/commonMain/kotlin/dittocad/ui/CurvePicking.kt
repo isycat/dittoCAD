@@ -63,7 +63,10 @@ fun Session.pickCurve(curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
 /** Picks [curve] for [feature]'s path, as [pickCurve] does for the field waiting. */
 fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
     val now = pathOf(feature)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
-    val chain = if (joined) {
+    val space = spaceOf(this, curve.sketch)
+    val chain = if (joined && space != null) {
+        spaceChain(space, curve.curve)
+    } else if (joined) {
         sketchOf(this, curve.sketch)?.let { sketch ->
             connected(sketch, SketchItem.Curve(curve.curve)).filterIsInstance<SketchItem.Curve>().map { it.id }
                 .filter { id -> sketch.curves.any { it.id == id && !it.construction } }
@@ -79,6 +82,20 @@ fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean
     if (next.isNotEmpty()) settingPath(feature, PathReference(curve.sketch, next))
 }
 
+/** The lines of [space] joined end to end with [line], it among them: those that meet it, those that meet them, and on. */
+private fun spaceChain(space: dittocad.model.document.SpaceSketch, line: SketchCurveId): List<SketchCurveId> {
+    val lines = space.lines.filterNot { it.construction }
+    val found = mutableListOf(line)
+    var grew = true
+    while (grew) {
+        val ends = lines.filter { it.id in found }.flatMap { listOf(it.start, it.end) }.toSet()
+        val more = lines.filter { it.id !in found && (it.start in ends || it.end in ends) }.map { it.id }
+        found += more
+        grew = more.isNotEmpty()
+    }
+    return found
+}
+
 /**
  * The curve of any sketch drawn within [reach] pixels of [at], as [camera] shows the view [size] pixels: the nearest;
  * construction curves are no path. Sketches suppressed or not solved show none.
@@ -92,6 +109,15 @@ fun curveAt(session: Session, camera: Camera, size: Pair<Int, Int>, at: Offset, 
 private fun drawnCurves(session: Session, camera: Camera, size: Pair<Int, Int>): List<Pair<SketchCurveKey, List<Offset>>> =
     session.part.features.filter { !it.suppressed && it.definition is SketchFeature }.flatMap { feature ->
         val sketch = (feature.definition as SketchFeature).sketch
+        // A sketch in space: its lines, from point to point as solved.
+        sketch.space?.let { space ->
+            val points = session.evaluation.spaceSketches[feature.id]?.points ?: return@flatMap emptyList()
+            return@flatMap space.lines.filterNot { it.construction }.map { line ->
+                SketchCurveKey(feature.id, line.id) to listOfNotNull(points[line.start], points[line.end]).mapNotNull { point ->
+                    camera.project(point, size.first, size.second)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+                }
+            }
+        }
         val solved = session.evaluation.sketches[feature.id] ?: return@flatMap emptyList()
         sketch.curves.filterNot { it.construction }.map { curve ->
             SketchCurveKey(feature.id, curve.id) to curvePoints(curve, solved).mapNotNull { point ->

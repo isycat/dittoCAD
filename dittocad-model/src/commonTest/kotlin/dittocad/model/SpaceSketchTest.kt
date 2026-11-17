@@ -1,5 +1,8 @@
 package dittocad.model
 
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
@@ -9,14 +12,18 @@ import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ModelPlace
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SpaceConstraint
+import dittocad.model.document.SweepFeature
 import dittocad.model.document.addingSpaceLine
 import dittocad.model.document.addingSpacePoint
 import dittocad.model.document.spaceConstrained
 import dittocad.model.evaluation.Evaluator
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,5 +76,31 @@ class SpaceSketchTest {
     fun aSketchInSpaceIsKeptInTheFile() {
         val part = post()
         assertEquals(Document.of(part).parts, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts)
+    }
+
+    @Test
+    fun aDiscSweptAlongAPathThatTurnsOutOfAnyPlane() {
+        // Up Z 20, along X 15, then along Y 10: three lines meeting end to end, in no one plane.
+        var path = SketchDefinition()
+        val corners = listOf(Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 20.0), Vec3(15.0, 0.0, 20.0), Vec3(15.0, 10.0, 20.0)).map { at ->
+            path.addingSpacePoint(at.x, at.y, at.z).also { path = it.first }.second
+        }
+        val lines = corners.zipWithNext().map { (a, b) -> path.addingSpaceLine(a, b).also { path = it.first }.second }
+        val (withDisc, centre) = SketchDefinition().addingPoint(0.0, 0.0)
+        val disc = withDisc.addingCurve { SketchCurve.Circle(it, centre, 2.0) }.first
+        val (first, profile) = Part().adding("profile", SketchFeature(disc))
+        val (second, along) = first.adding("path", SketchFeature(path))
+        val part = second.adding("swept", SweepFeature(ProfileDefinition.Sketched(profile), PathReference(along, lines))).first
+        val evaluation = Evaluator().evaluate(part)
+        assertEquals(emptyList(), evaluation.problems)
+        val body = evaluation.bodies.values.single()
+        assertEquals(emptyList(), BodyCheck.findings(body))
+        val volume = MassProperties.of(body).volume
+        val expected = PI * 4.0 * 45.0
+        assertTrue(abs(volume - expected) < expected * 0.01, "a tube 45 long: $volume against $expected")
+        assertTrue(
+            abs(body.bounds.max.y - 10.0) < 0.1 && abs(body.bounds.max.x - 17.0) < 0.1 && abs(body.bounds.max.z - 22.0) < 0.1,
+            "out to the path's end: ${body.bounds}",
+        )
     }
 }

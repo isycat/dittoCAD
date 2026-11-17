@@ -136,4 +136,42 @@ class SketchSolverTest {
         assertEquals(5, unsettled.steps, "one for each of the four unknowns, and one more")
         assertIs<SketchSolution.Solved>(solver.solve(system))
     }
+
+    /** 50 squares apart, 200 lines each held level or upright and the first sized: 400 entities to drag about in. */
+    private fun squares(nudged: Int? = null): SketchSystem {
+        val points = (0 until 50).flatMap { i ->
+            val (x, y) = (i % 10) * 30.0 to (i / 10) * 30.0
+            listOf(Vec2(x, y), Vec2(x + 10.0, y), Vec2(x + 10.0, y + 10.0), Vec2(x, y + 10.0))
+        }.mapIndexed { index, at -> if (index == nudged) at + Vec2(3.0, 2.0) else at }
+        val relations = (0 until 50).flatMap { i ->
+            val b = 4 * i
+            listOf(
+                SketchRelation.Horizontal(b, b + 1),
+                SketchRelation.Vertical(b + 1, b + 2),
+                SketchRelation.Horizontal(b + 2, b + 3),
+                SketchRelation.Vertical(b + 3, b),
+                SketchRelation.Distance(b, b + 1, 10.0),
+            )
+        }
+        return SketchSystem(points, emptyList(), emptySet(), relations)
+    }
+
+    /**
+     * A sketch of many shapes is solved a piece at a time: one point of one square dragged steps that square's eight
+     * unknowns alone, and the 49 that hold already take no step (owner, performance; counted, never timed).
+     */
+    @Test
+    fun aDragInOneOfManyShapesStepsThatShapeAlone() {
+        val settled = SketchSolver()
+        val still = assertIs<SketchSolution.Solved>(settled.solve(squares()))
+        assertEquals(0, settled.work.steps, "a sketch where its relations hold takes no step")
+        assertEquals(50 * 3, still.freedom, "each square free to move, and to grow upright")
+        val dragged = SketchSolver()
+        val solved = assertIs<SketchSolution.Solved>(dragged.solve(squares(nudged = 5)))
+        assertTrue(dragged.work.steps > 0, "the dragged square steps")
+        assertEquals(8, dragged.work.largestStep, "no step solves for more than one square's unknowns")
+        assertTrue(dragged.work.unknownsStepped <= 8L * dragged.work.steps, "${dragged.work.unknownsStepped}")
+        assertNear(solved.points[4].y, solved.points[5].y)
+        assertNear(10.0, solved.points[4].distanceTo(solved.points[5]))
+    }
 }

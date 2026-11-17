@@ -3,7 +3,7 @@ package dittocad.constraints
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-/** A dense matrix stored by rows. Sizes here are tens of rows and columns, so dense storage is the simple choice. */
+/** A dense matrix stored by rows: a sketch is solved a piece at a time, and a piece is tens of rows and columns. */
 internal class Matrix(val rows: Int, val columns: Int, entry: (row: Int, column: Int) -> Double = { _, _ -> 0.0 }) {
     private val values = DoubleArray(rows * columns) { entry(it / columns, it % columns) }
 
@@ -16,17 +16,85 @@ internal class Matrix(val rows: Int, val columns: Int, entry: (row: Int, column:
     fun row(row: Int): DoubleArray = DoubleArray(columns) { this[row, it] }
 }
 
-/** Solves `(Jᵀ J + λ I) x = -Jᵀ r` for a Levenberg–Marquardt step, by Gaussian elimination with partial pivoting. */
-internal fun dampedStep(jacobian: Matrix, residuals: DoubleArray, damping: Double): DoubleArray {
-    val n = jacobian.columns
-    val terms = 0 until jacobian.rows
-    val normal = Matrix(n, n + 1) { i, j ->
-        when (j) {
-            n -> -terms.sumOf { jacobian[it, i] * residuals[it] }
-            else -> terms.sumOf { jacobian[it, i] * jacobian[it, j] } + if (i == j) damping else 0.0
+/** One row of a Jacobian, kept sparse: the [columns] it has entries in and its [values] there. */
+internal class SparseRow(val columns: IntArray, val values: DoubleArray)
+
+/**
+ * Solves `(Jᵀ J + λ I) x = -Jᵀ r` for a Levenberg–Marquardt step over [unknowns] columns, by Gaussian elimination with
+ * partial pivoting; `Jᵀ J` is summed from [rows] as they are, each row only where it has entries.
+ */
+internal fun dampedStep(rows: List<SparseRow>, residuals: DoubleArray, unknowns: Int, damping: Double): DoubleArray =
+    solveAugmented(normalOf(rows, residuals, unknowns, damping))
+
+/**
+ * As [dampedStep], by a Cholesky factoring of `Jᵀ J + λ I` that skips, row by row, the columns before its first entry:
+ * a sketch's unknowns are each read by few relations, so the work goes as the band the entries lie in, not as the
+ * cube of the unknowns. A pivot that comes to nothing leaves its unknown where it is, as elimination does.
+ */
+internal fun sparseDampedStep(rows: List<SparseRow>, residuals: DoubleArray, unknowns: Int, damping: Double): DoubleArray {
+    val normal = normalOf(rows, residuals, unknowns, damping)
+    val n = unknowns
+    val first = IntArray(n) { i -> (0..i).first { normal[i, it] != 0.0 || it == i } }
+    val factor = choleskyOf(normal, first)
+    // Forward, then back: L y = b, Lᵀ x = y, an unknown whose pivot came to nothing left at nothing.
+    val y = DoubleArray(n)
+    for (i in 0 until n) {
+        var sum = normal[i, n]
+        for (k in first[i] until i) sum -= factor[i, k] * y[k]
+        y[i] = if (factor[i, i] == 0.0) 0.0 else sum / factor[i, i]
+    }
+    val x = DoubleArray(n)
+    for (i in n - 1 downTo 0) {
+        if (factor[i, i] == 0.0) continue
+        x[i] = y[i] / factor[i, i]
+        for (k in first[i] until i) y[k] -= factor[i, k] * x[i]
+    }
+    return x
+}
+
+/** The lower factor of [normal]'s square part, each row from its [first] entry; a pivot that comes to nothing is nothing. */
+private fun choleskyOf(normal: Matrix, first: IntArray): Matrix {
+    val n = normal.rows
+    val factor = Matrix(n, n)
+    for (i in 0 until n) {
+        for (j in first[i]..i) {
+            val sum = normal[i, j] - (maxOf(first[i], first[j]) until j).sumOf { factor[i, it] * factor[j, it] }
+            factor[i, j] = entryOf(sum, if (i == j) null else factor[j, j])
         }
     }
-    return solveAugmented(normal)
+    return factor
+}
+
+/** An entry of a Cholesky factor, from what is left of the normal's: off the diagonal over its column's [pivot], else its root. */
+private fun entryOf(sum: Double, pivot: Double?): Double = when {
+    pivot != null -> if (pivot == 0.0) 0.0 else sum / pivot
+    sum < SINGULAR -> 0.0
+    else -> sqrt(sum)
+}
+
+/** `Jᵀ J + λ I`, with `-Jᵀ r` beside it, summed from [rows] as they are, each row only where it has entries. */
+private fun normalOf(rows: List<SparseRow>, residuals: DoubleArray, unknowns: Int, damping: Double): Matrix {
+    val normal = Matrix(unknowns, unknowns + 1) { i, j -> if (i == j) damping else 0.0 }
+    rows.forEachIndexed { index, row ->
+        for (a in row.columns.indices) {
+            val i = row.columns[a]
+            normal[i, unknowns] = normal[i, unknowns] - row.values[a] * residuals[index]
+            for (b in row.columns.indices) {
+                val j = row.columns[b]
+                normal[i, j] = normal[i, j] + row.values[a] * row.values[b]
+            }
+        }
+    }
+    return normal
+}
+
+/** Solves `(Jᵀ J + λ I) x = -Jᵀ r` for a Levenberg–Marquardt step from a dense [jacobian]. */
+internal fun dampedStep(jacobian: Matrix, residuals: DoubleArray, damping: Double): DoubleArray {
+    val rows = (0 until jacobian.rows).map { row ->
+        val columns = (0 until jacobian.columns).filter { jacobian[row, it] != 0.0 }.toIntArray()
+        SparseRow(columns, DoubleArray(columns.size) { jacobian[row, columns[it]] })
+    }
+    return dampedStep(rows, residuals, jacobian.columns, damping)
 }
 
 private fun solveAugmented(system: Matrix): DoubleArray {
@@ -58,10 +126,18 @@ private fun eliminate(system: Matrix, pivot: Int) {
 }
 
 /**
- * The rows of [matrix] that add rank to the rows before them, by Gram–Schmidt with re-orthogonalisation: the rank is
- * their count, and a row that adds none depends on those before it.
+ * The rows of [matrix] that add rank to the rows before them, by Gram–Schmidt with re-orthogonalisation, and the
+ * orthonormal [basis] of the space they span, one vector for each.
  */
-internal fun independentRows(matrix: Matrix, relativeTolerance: Double = RANK_TOLERANCE): List<Int> {
+internal class RowSpace(val independent: List<Int>, val basis: List<DoubleArray>) {
+    /**
+     * Entry ([a], [b]) of the projection onto the null space: how far moving coordinate [b] the relations allow moves
+     * [a]. On the diagonal, a coordinate the relations hold has none, one they leave free has one.
+     */
+    fun nullProjection(a: Int, b: Int): Double = (if (a == b) 1.0 else 0.0) - basis.sumOf { it[a] * it[b] }
+}
+
+internal fun rowSpace(matrix: Matrix, relativeTolerance: Double = RANK_TOLERANCE): RowSpace {
     val basis = ArrayList<DoubleArray>()
     val independent = ArrayList<Int>()
     for (row in 0 until matrix.rows) {
@@ -75,8 +151,12 @@ internal fun independentRows(matrix: Matrix, relativeTolerance: Double = RANK_TO
             independent += row
         }
     }
-    return independent
+    return RowSpace(independent, basis)
 }
+
+/** The rows of [matrix] that add rank to the rows before them: the rank is their count. */
+internal fun independentRows(matrix: Matrix, relativeTolerance: Double = RANK_TOLERANCE): List<Int> =
+    rowSpace(matrix, relativeTolerance).independent
 
 /** An orthonormal basis of the null space of [matrix]: the directions the constrained parameters can still move in. */
 internal fun nullSpace(matrix: Matrix): List<DoubleArray> {

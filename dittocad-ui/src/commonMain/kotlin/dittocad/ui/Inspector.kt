@@ -229,7 +229,10 @@ private fun Inspected(session: Session, selection: Selection) {
             is Selection.Mixed -> MixedInspector(selection)
             is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { ElementInspector(session, it) }
             // Each row picked, by name, as the elements panel shows it.
-            is Selection.Rows -> selection.rows.forEach { row -> Heading(inspectorTitle(session, row)) }
+            is Selection.Rows -> {
+                selection.rows.forEach { row -> Heading(inspectorTitle(session, row)) }
+                session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
+            }
         }
     }
 }
@@ -337,6 +340,7 @@ private fun JointsSection(session: Session) {
             }
         }
         joined.problems[index]?.let { FailureCard(Failure("${joint.name} does not hold", it.message, hint = it.remedy)) }
+        if (index in joined.redundant) Caption(REDUNDANT)
         val scope = rememberCoroutineScope()
         InspectorButtons {
             if (joint.holds.stops) InspectorAction(SWEEP, Icons.Outlined.PlayArrow) { scope.launch { session.sweep(index) } }
@@ -1109,6 +1113,9 @@ private fun AroundChoice(session: Session, feature: FeatureId, placement: Placem
 
 /** What a pattern's choice of axis calls a round face's axis. */
 private const val ROUND_AXIS = "Round face's axis"
+
+// Said of a joint the others already hold.
+private const val REDUNDANT = "Already held by the other joints: it changes nothing"
 
 /** A pattern: what its copies make, how many there are with the source, and how each is placed on from the last. */
 @Composable

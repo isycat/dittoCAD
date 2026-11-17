@@ -147,6 +147,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             LocalMotion provides motion,
             LocalPopups provides workspace.popups,
             LocalKeys provides workspace.keymap::keysFor,
+            LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
         ) {
             val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
                 .onKeyEvent { handleKey(workspace, it) }

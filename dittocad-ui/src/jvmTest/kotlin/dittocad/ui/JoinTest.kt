@@ -179,6 +179,49 @@ class JoinTest {
     }
 
     @Test
+    fun aPinDraggedNearTheHoleSnapsOntoItsAxisAsItGoesAndLettingGoOffersThatJoint() {
+        session.view.select(Selection.Part(p2))
+        val pin = round("P2")
+        val middle = faceMiddle(pin)
+        val facing = Vec3(0.0, 0.0, -1.0)
+        // A pixel a tenth of a millimetre: the pin snaps within the hole's radius of its axis.
+        val drag = assertNotNull(
+            session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing) { 0.1 },
+        )
+        val axisNow = { (round("P2").face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) } }
+        val toHole = Vec3(20.0, 20.0, 0.0) - axisNow()
+        // Eight millimetres off the axis, past the hole's edge: too far to snap, the pin goes where it is dragged.
+        session.dragPart(drag, Ray(middle + toHole + Vec3(8.0, 0.0, 200.0), -facing))
+        assertNull(drag.snapped)
+        assertEquals(28.0, axisNow().x, 1e-6)
+        // Three millimetres off, over the hole: it snaps onto the axis while still dragged, and nothing is made yet.
+        session.dragPart(drag, Ray(middle + toHole + Vec3(3.0, 0.0, 200.0), -facing))
+        assertEquals(JointKind.CONCENTRIC, assertNotNull(drag.snapped).holds)
+        assertTrue((axisNow() - Vec3(20.0, 20.0, 0.0)).length < 1e-6, "on the hole's axis as it is dragged: ${axisNow()}")
+        assertTrue(session.document.joints.isEmpty())
+        session.endGesture()
+        session.offerJoint(p2, drag.snapped)
+        assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
+        session.acceptJointOffer()
+        assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
+        assertNull(session.joined().problems[0])
+    }
+
+    @Test
+    fun twoPartsPickedWholeShowTheLeastClearanceBetweenThem() {
+        session.view.select(Selection.Rows(listOf(Selection.Part(PartId("P1")), Selection.Part(p2))))
+        // The pin's axis at (100, 50), radius 5; the plate's nearest corner at (40, 40).
+        val expected = kotlin.math.hypot(60.0, 10.0) - 5.0
+        val found = assertNotNull(session.partClearance())
+        assertEquals(expected, found.distance, Session.CHORD_TOLERANCE * 2)
+        assertTrue(assertNotNull(session.partClearanceText()).isNotEmpty())
+        val before = PartClearance.measured
+        session.partClearance()
+        assertEquals(before, PartClearance.measured, "asked again of the same scene, nothing is measured anew")
+        assertTrue(before <= 20, "faces far apart measured only where their boxes are near: $before pairs")
+    }
+
+    @Test
     fun aPinLetGoFarFromAnythingIsOfferedNoJoint() {
         session.view.select(Selection.Part(p2))
         session.offerJoint(p2)

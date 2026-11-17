@@ -48,7 +48,7 @@ object Interference {
     }
 
     /** [box] carried by [at]: the box round its eight corners moved, as large as the box it was or larger. */
-    private fun placedBox(box: Aabb, at: Transform): Aabb = if (at ==
+    internal fun placedBox(box: Aabb, at: Transform): Aabb = if (at ==
         Transform.IDENTITY
     ) {
         box

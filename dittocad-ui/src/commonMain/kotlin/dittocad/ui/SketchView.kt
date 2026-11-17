@@ -793,8 +793,9 @@ class SketchPointer(
      * A press at [at] that starts a drag: the sketch takes it with the selection tool when it lands on a point, or on a
      * curve, that can still move; a curve moves all its points together.
      */
-    fun grab(at: Offset): Boolean {
-        if (space != null) return false
+    fun grab(at: Offset): Boolean = space?.grab(at) ?: planeGrab(at)
+
+    private fun planeGrab(at: Offset): Boolean {
         val solved = solved ?: return false
         val sketch = sketch ?: return false
         if (mode.tool != SketchTool.SELECT || mode.arming != null) return false
@@ -827,7 +828,9 @@ class SketchPointer(
     }
 
     /** Moves the dragged points as far as the pointer has come; the sketch solves from there, its constraints holding. */
-    fun dragTo(at: Offset) {
+    fun dragTo(at: Offset) = space?.dragTo(at) ?: planeDragTo(at)
+
+    private fun planeDragTo(at: Offset) {
         val drag = mode.dragged ?: return
         val pointer = onPlane(at) ?: return
         drag.radius?.let { round ->
@@ -860,7 +863,9 @@ class SketchPointer(
      * Lets the drag go: all it moved is one edit; a point let go on a point stays on it, halfway along a line stays
      * there, and on a curve stays on it.
      */
-    fun drop() {
+    fun drop() = space?.drop() ?: planeDrop()
+
+    private fun planeDrop() {
         val drag = mode.dragged ?: return
         mode.dragged = null
         val held = drag.starts.keys.singleOrNull()?.let { point ->

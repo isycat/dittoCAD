@@ -121,6 +121,7 @@ internal object ConstructionPicks {
  * changes nothing.
  */
 fun Session.facePicked(feature: FeatureId, face: FaceKey) {
+    view.replacingFace?.let { gone -> return replaceFace(feature, gone, face) }
     part.featureOrNull(feature)?.definition.let {
         if (it is PatternFeature || it is RevolveFeature ||
             it is FaceTurnFeature

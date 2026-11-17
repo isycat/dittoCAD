@@ -3,6 +3,7 @@ package dittocad.kernel.geometry
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message
 import kotlin.math.abs
@@ -75,7 +76,55 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * settle. Both signed distances and the plane's are linear to first order, so it converges quadratically wherever
      * the surfaces cross.
      */
-    fun projection(near: Vec3, direction: Vec3): Vec3? = settled(near, inPlane(near, direction))
+    fun projection(near: Vec3, direction: Vec3, beside: Vec3 = near): Vec3? =
+        drawn?.let { (plane, surface) -> overParameters(plane, surface, Aim(near, direction, beside)) }
+            ?: settled(near, inPlane(near, direction))
+
+    /** A plane and a surface drawn over a B-spline's parameters, where the two met are those. */
+    val drawn: Pair<Plane, Surface>? = listOf(first to second, second to first).firstNotNullOfOrNull { (one, other) ->
+        (one as? Plane)?.takeIf { other.splineBase != null }?.let { it to other }
+    }
+
+    /**
+     * The curve's point in the plane through [near] square to [direction], where [plane] meets a [surface] drawn over
+     * parameters: Newton's steps over those from the parameters of the point beside it, each an evaluation of the
+     * surface where a step in space asks for its nearest point. Null where a step leaves the surface's own parameters
+     * or none settles: past a border the surface is its slope carried on, which its parameters do not draw.
+     */
+    private fun overParameters(plane: Plane, surface: Surface, aim: Aim): Vec3? {
+        val base = checkNotNull(surface.splineBase)
+        val (near, direction) = aim.near to aim.direction
+        val steps = generateSequence(surface.parameters(aim.beside) to Double.MAX_VALUE) { (uv, _) ->
+            val at = surface.point(uv)
+            val (du, dv) = surface.derivatives(uv)
+            val (a, b) = (plane.frame.z dot du) to (plane.frame.z dot dv)
+            val (c, d) = (direction dot du) to (direction dot dv)
+            val (f, g) = plane.signedDistance(at) to ((at - near) dot direction)
+            val determinant = a * d - b * c
+            val step = Vec2((d * f - b * g) / determinant, (a * g - c * f) / determinant)
+            within(base, uv - step)?.let { it to (du * step.x + dv * step.y).length }
+        }
+        return steps.drop(1).take(NEWTON_STEPS)
+            .map { (uv, moved) -> Triple(surface.point(uv), uv, moved) }
+            .firstOrNull { (p, _, moved) -> moved <= SETTLED * (1.0 + p.largestComponent) }
+            ?.let { (p, uv, _) -> p.also { (surface as? OffsetSurface)?.known(it, uv) } }
+    }
+
+    /**
+     * Where a point of the curve is sought: in the plane through [near] square to [direction], from [beside], a point
+     * of the curve near it where one is known, on the part of a surface the curve is followed along.
+     */
+    private class Aim(val near: Vec3, val direction: Vec3, val beside: Vec3)
+
+    /** [uv] inside the parameters of [base], brought round where they close; null on or past a border, or where it is no number. */
+    private fun within(base: BSplineSurface, uv: Vec2): Vec2? {
+        val u = base.periodU?.let { wrapped(uv.x, base.spanU.start, it) } ?: uv.x
+        val v = base.periodV?.let { wrapped(uv.y, base.spanV.start, it) } ?: uv.y
+        val inside = { t: Double, span: ClosedFloatingPointRange<Double>, period: Double? ->
+            if (period == null) t > span.start && t < span.endInclusive else t in span
+        }
+        return Vec2(u, v).takeIf { inside(u, base.spanU, base.periodU) && inside(v, base.spanV, base.periodV) }
+    }
 
     /** Newton's step from a point towards the curve's point in the plane through [near] square to [direction]. */
     private fun inPlane(near: Vec3, direction: Vec3): (Vec3) -> Vec3 = { p ->
@@ -91,7 +140,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * says how long the last steps taken still were: steps that shrink too slowly, that go back and forth, and that
      * wander are told apart by them.
      */
-    fun projectOnto(near: Vec3, direction: Vec3): Vec3 = projection(near, direction)
+    fun projectOnto(near: Vec3, direction: Vec3, beside: Vec3 = near): Vec3 = projection(near, direction, beside)
         ?: unsettled(near, stepping(near, inPlane(near, direction)).toList().takeLast(STEPS_SAID))
 
     /** The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle. */

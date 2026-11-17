@@ -20,6 +20,8 @@ data class FaceMoveFeature(val face: FaceReference, val distance: String, val bo
 
     override val facesMoved: List<FaceReference> get() = listOf(face)
 
+    override fun repointing(from: FaceReference, to: FaceReference) = copy(face = face.repointed(from, to))
+
     override fun without(reference: FeatureReference): FaceMoveFeature? =
         this.takeIf { (reference as? FeatureReference.Face)?.face != face }
 }

@@ -36,6 +36,8 @@ data class Joined(
     val freedom: Int,
     /** How each part its joints leave free can still move, each way on its own; a part not here is held fast or free. */
     val motions: Map<PartId, List<Motion>> = emptyMap(),
+    /** The joints, by their place among the document's, that the others already hold: they hold, and change nothing. */
+    val redundant: Set<Int> = emptySet(),
 )
 
 /** A drag of [part] by its point [grabbed], in its own coordinates, toward [target] in the document's. */
@@ -75,12 +77,17 @@ object Joining {
                 problems,
                 placement.freedom,
                 placement.motions.mapKeys { PartId(it.key.value) },
+                relations.filter { it.second in placement.redundant }.map { it.first }.toSet(),
             )
             is Placement.Conflict -> {
-                relations.filter { it.second in placement.conflicting }.forEach { (index, _) ->
+                val clashing = relations.filter { it.second in placement.conflicting }.map { it.first }
+                val names = clashing.map { document.joints[it].name }
+                clashing.forEach { index ->
+                    val others = names.filter { it != document.joints[index].name }.ifEmpty { listOf("the others") }
                     problems[index] = Problem(
-                        "${document.joints[index].name} cannot hold with the other joints that clash with it",
-                        remedy = "change or remove one of the joints that clash",
+                        "${document.joints[index].name} cannot hold together with ${wordList(others)}: " +
+                            "no place of the parts satisfies them all",
+                        remedy = "change or remove one of ${wordList(names)}",
                     )
                 }
                 Joined(start, problems, 0)
@@ -91,7 +98,7 @@ object Joining {
     /**
      * Where [document]'s parts go as [pull]'s part is dragged, its point grabbed, in its own coordinates, taken as near
      * the target as its joints let it, every joint then holding: a part no joint holds goes straight there; null for the
-     * first part, which stays where it is, or where the joints cannot hold.
+     * first part, which stays where it is, or where the joints cannot hold. The parts [holding] names stay where they are.
      */
     fun dragged(
         document: Document,
@@ -99,6 +106,7 @@ object Joining {
         parameters: Map<String, Quantity>,
         pull: Pull,
         originOf: (PartId, ElementId?) -> Vec3 = NO_ORIGINS,
+        holding: Set<PartId> = emptySet(),
     ): Map<PartId, Transform>? {
         val made = Made(bodiesOf, originOf)
         val (part, grabbed, target) = pull
@@ -113,7 +121,7 @@ object Joining {
         val (turns, slides) = stopsOf(document, made, parameters, mutableMapOf(), start)
         val assembly = Assembly(
             start.mapKeys { Placed(it.key.value) },
-            groundedOf(document, relations, part),
+            groundedOf(document, relations, part) + holding.map { Placed(it.value) },
             relations.map { it.second },
             turns,
             slides,
@@ -121,6 +129,10 @@ object Joining {
         val placement = AssemblySolver(TOLERANCE).drag(assembly, Placed(part.value), grabbed, target)
         return (placement as? Placement.Solved)?.placements?.mapKeys { PartId(it.key.value) }
     }
+
+    /** [words] as said: "a", "a and b", "a, b and c". */
+    private fun wordList(words: List<String>): String =
+        if (words.size <= 1) words.joinToString() else words.dropLast(1).joinToString(", ") + " and " + words.last()
 
     private fun startOf(document: Document) = document.parts.associate { part -> part.id to placementOf(document, part.id) }
 

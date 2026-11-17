@@ -294,11 +294,16 @@ Held by SelectionGroupTest.
   repeat others are counted and listed the same way (SketchFixesTest, FreeListTest, SketchSolverTest).
 - **A 3D sketch is drawn about the model, not on a plane.** New 3D sketch opens one with the Line tool, and the
   view stays where it is. Each click places a point and joins it to the last. A point clicked on a face stays on it,
-  whether the face is flat, a cylinder or a sphere. A point on a straight edge stays on the edge's line, and a point
+  whether the face is flat, a cylinder, a cone, a sphere or a torus. A point on a straight edge stays on the edge's line, and a point
   on a corner is fixed there. A point clicked in space goes on the plane through the last point that faces the view.
   Escape ends the line. The inspector says how defined the sketch is, offers what the picks can be held by (Fix,
   Coincident, Distance, Along X/Y/Z, Length, Parallel, Perpendicular, Angle) and lists every constraint with Delete
   (SpaceSketchViewTest, SpaceSketchTest, SpaceSketchSolverTest).
+- **A 3D sketch's points drag with the solver live.** With the selection tool, dragging a free point, or a line by its
+  free ends, moves it on the face it sits on, or else on the plane through it that faces the view; its constraints
+  hold all the way, and the whole drag is one undo (SpaceSketchViewTest).
+- **A sweep can run along a 3D sketch.** Its path picks the sketch's lines like any sketch's curves, and runs them end
+  to end from the end on the profile's plane, turning out of any one plane (SpaceSketchTest).
 - **Leaving a field** for anywhere else confirms it, as Enter does (RenameTest).
 - **Ctrl+Z** and **Ctrl+Y** undo and redo, one step per user action, each step named in the undo list by the same
   words as the action ([§5](#5-inferred-actions-say-what-they-did)).

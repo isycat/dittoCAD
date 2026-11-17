@@ -77,8 +77,11 @@ fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>): Cut {
     // Where two curves touch at a corner they share, as a fillet's arc its line, their double root lands within the
     // square root of the drawing's error of it: that is the corner, no crossing.
     val touching = margin / sqrt(SIZE_MARGIN)
+    // Only curves whose boxes meet can: a drawing of many shapes apart looks at each with its neighbours alone.
+    val boxes = pieces.map(::boxOf)
     val found = pieces.indices.flatMap { i ->
-        pieces.indices.drop(i + 1).flatMap { j ->
+        pieces.indices.drop(i + 1).filter { j -> boxes[i].meets(boxes[j], margin) }.flatMap { j ->
+            RegionWork.pairs++
             val shared = (ends[i] intersect ends[j]).map { corners[it] }
             meetingsOf(pieces[i], pieces[j], margin)
                 .filter { it.x.isFinite() && it.y.isFinite() && shared.none { corner -> corner.distanceTo(it) <= touching } }
@@ -420,6 +423,29 @@ private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
                 )
             }
         }
+    }
+}
+
+/** The pairs of curves looked at for where they cross, as a drawing is cut: work, counted and never timed. */
+internal object RegionWork {
+    var pairs = 0L
+}
+
+/** The box round a piece, from its lowest corner to its highest. */
+private class PieceBox(val low: Vec2, val high: Vec2) {
+    fun meets(other: PieceBox, margin: Double) = low.x <= other.high.x + margin && other.low.x <= high.x + margin &&
+        low.y <= other.high.y + margin && other.low.y <= high.y + margin
+}
+
+private fun boxOf(piece: Piece): PieceBox = when (piece) {
+    is Piece.Straight -> PieceBox(
+        Vec2(minOf(piece.from.x, piece.to.x), minOf(piece.from.y, piece.to.y)),
+        Vec2(maxOf(piece.from.x, piece.to.x), maxOf(piece.from.y, piece.to.y)),
+    )
+    // The whole circle round a turn: a box no smaller than its arc, and as cheap.
+    is Piece.Turn -> PieceBox(piece.centre - Vec2(piece.radius, piece.radius), piece.centre + Vec2(piece.radius, piece.radius))
+    is Piece.Bend -> (piece.curve.points.map { Vec2(it.x, it.y) } + listOf(piece.from, piece.to)).let { at ->
+        PieceBox(Vec2(at.minOf { it.x }, at.minOf { it.y }), Vec2(at.maxOf { it.x }, at.maxOf { it.y }))
     }
 }
 

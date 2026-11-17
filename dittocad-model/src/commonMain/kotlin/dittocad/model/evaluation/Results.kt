@@ -80,7 +80,8 @@ enum class ParameterScope { PART, DOCUMENT }
  * faces, where in a program's source, and what change would fix it, [fix], where that is known. What is said keeps its
  * sizes as sizes, for the window to write in the user's units. A problem with a parameter says in [parameterScope]
  * whether the part's own parameter of that name or the document's is meant. [instead] names the faces the edit can be
- * made on instead, where that was found: for a face that cannot be deleted alone, it and what it is part of.
+ * made on instead, where that was found: for a face that cannot be deleted alone, it and what it is part of. [fault] is
+ * what a fault of dittoCAD's own said where one stopped it, for a bug report, never shown as the reason.
  */
 data class Problem(
     val said: Message,
@@ -92,6 +93,7 @@ data class Problem(
     val fix: Message? = null,
     val parameterScope: ParameterScope? = null,
     val instead: List<FaceName> = emptyList(),
+    val fault: String? = null,
 ) {
     constructor(
         message: String,
@@ -109,6 +111,14 @@ data class Problem(
 
     /** What would fix it, its sizes in millimetres. */
     val remedy: String? get() = fix?.toString()
+
+    companion object {
+        /** A fault of dittoCAD's own stopped the work, as [thrown] says: no cause in what the user made is known. */
+        fun ofFault(thrown: Throwable, what: String = "it could not be computed"): Problem = Problem(
+            "$what: dittoCAD stopped on a fault of its own, not on anything known to be wrong in what you made",
+            remedy = "report it with Report a bug, so it can be fixed; until then, change it or suppress it",
+        ).copy(fault = thrown.message ?: thrown::class.simpleName)
+    }
 }
 
 /** What evaluating one feature did. */

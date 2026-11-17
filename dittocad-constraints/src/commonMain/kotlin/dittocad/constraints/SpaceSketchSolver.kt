@@ -3,6 +3,7 @@ package dittocad.constraints
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.sqrt
 
 /**
  * A relation between the points of a sketch drawn in space, not on a plane, by the points' indices: among themselves,
@@ -42,6 +43,15 @@ sealed interface SpaceRelation {
 
     /** [point] on the sphere of [radius] about [centre]: a sphere's face. */
     data class OnSphere(val point: Int, val centre: Vec3, val radius: Double) : SpaceRelation
+
+    /**
+     * [point] on the cone about the line through [origin] along the unit [axis], [radius] across there and widening by
+     * [slope] for each unit along the axis: a conical face.
+     */
+    data class OnCone(val point: Int, val origin: Vec3, val axis: Vec3, val radius: Double, val slope: Double) : SpaceRelation
+
+    /** [point] on the ring of tube [minor] round the circle of [major] about [centre] square to the unit [axis]: a torus. */
+    data class OnTorus(val point: Int, val centre: Vec3, val axis: Vec3, val major: Double, val minor: Double) : SpaceRelation
 
     /** [point] held at [at]: a vertex of the model, or a point fixed where it is. */
     data class Pinned(val point: Int, val at: Vec3) : SpaceRelation
@@ -261,6 +271,8 @@ private fun spaceTerms(relation: SpaceRelation, values: DoubleArray): List<Space
             val off = at(relation.point) - relation.origin
             listOf(radial(off - relation.axis * (off dot relation.axis), relation.radius) { pointPartials(relation.point, it) })
         }
+        is SpaceRelation.OnCone -> listOf(coneTerm(relation, at(relation.point)))
+        is SpaceRelation.OnTorus -> listOf(torusTerm(relation, at(relation.point)))
         is SpaceRelation.OnSphere -> listOf(
             radial(at(relation.point) - relation.centre, relation.radius) {
                 pointPartials(relation.point, it)
@@ -276,6 +288,29 @@ private fun spaceTerms(relation: SpaceRelation, values: DoubleArray): List<Space
 private fun radial(out: Vec3, wanted: Double, partials: (Vec3) -> List<Pair<Int, Double>>): SpaceTerm {
     val length = out.length
     return if (length > 0.0) SpaceTerm(length - wanted, partials(out / length)) else SpaceTerm(-wanted, emptyList())
+}
+
+/** How far a point at [p] is off a cone, along the cone's normal, by how each coordinate moves it. */
+private fun coneTerm(relation: SpaceRelation.OnCone, p: Vec3): SpaceTerm {
+    val off = p - relation.origin
+    val height = off dot relation.axis
+    val out = off - relation.axis * height
+    val across = out.length
+    val scale = 1 / sqrt(1 + relation.slope * relation.slope)
+    val value = (across - relation.radius - relation.slope * height) * scale
+    if (across == 0.0) return SpaceTerm(value, pointPartials(relation.point, relation.axis * (-relation.slope * scale)))
+    return SpaceTerm(value, pointPartials(relation.point, (out / across - relation.axis * relation.slope) * scale))
+}
+
+/** How far a point at [p] is off a torus's tube, by how each coordinate moves it. */
+private fun torusTerm(relation: SpaceRelation.OnTorus, p: Vec3): SpaceTerm {
+    val off = p - relation.centre
+    val height = off dot relation.axis
+    val out = off - relation.axis * height
+    val across = out.length
+    val outward = if (across > 0.0) out / across else relation.axis.anyPerpendicular().normalized()
+    val tube = outward * (across - relation.major) + relation.axis * height
+    return radial(tube, relation.minor) { pointPartials(relation.point, it) }
 }
 
 /** Two lines parallel: the cross product of their spans, each of whose three parts is nothing where they are. */

@@ -31,6 +31,9 @@ private const val BOUND_MARGIN = 1.6
 private const val LEAN = 0.3
 private const val REGION = 1.2
 
+/** The most a B-spline is asked for the curve a plane cuts its offset in, a quarter above what it takes. */
+private const val CUT_ASKS = 24_700L
+
 /**
  * A quarter of a cylinder as a rational B-spline, moved along its normal: outwards it is a wider cylinder, and moved
  * further inwards than its radius it runs round the far side of the axis, as a thick wall's inner side round a tight
@@ -110,5 +113,24 @@ class OffsetSurfaceTest {
         val region = Aabb(Vec3(-REGION, -REGION, TALL / 2 - 1.0), Vec3(REGION - 1.0, REGION - 1.0, TALL / 2 + 1.0))
         val cut = assertIs<SurfaceIntersection.Curves>(intersect(plane, offset, Tolerance.DEFAULT, region))
         assertEquals(1, cut.curves.size, "the curves the plane cuts the offset in:")
+    }
+
+    /**
+     * A plane across the offset is looked for over the offset's own parameters, where a patch's middle is a point of
+     * the surface, and each point of the curve is stepped to over them from the one before: no cell and no step asks
+     * for the point of the B-spline nearest a point off it, which was most of a cut's work.
+     */
+    @Test
+    fun aPlaneAcrossAnOffsetAsksNoNearestPointOfEachCell() {
+        val offset = OffsetSurface(quarter, -RADIUS - 1.0)
+        val plane = Plane(Frame(offset.point(Vec2(MIDDLE, TALL / 2)), Vec3.X, Vec3(0.0, 1.0, -LEAN).normalized()))
+        val region = Aabb(Vec3(-REGION, -REGION, -1.0), Vec3(REGION - 1.0, REGION - 1.0, TALL + 1.0))
+        // The first search spreads the surface's points to start from and measures how it bends, once.
+        intersect(plane, offset, Tolerance.DEFAULT, region)
+        val before = quarter.evaluations
+        val cut = assertIs<SurfaceIntersection.Curves>(intersect(plane, offset, Tolerance.DEFAULT, region))
+        assertEquals(1, cut.curves.size, "the curves the plane cuts the offset in:")
+        val asked = quarter.evaluations - before
+        assertTrue(asked <= CUT_ASKS, "the cut took $asked evaluations of the offset's B-spline")
     }
 }

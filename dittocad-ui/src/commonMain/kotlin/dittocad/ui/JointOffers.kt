@@ -9,11 +9,16 @@ import dittocad.viewport.FaceKey
 import kotlin.math.abs
 
 /**
- * After part [part] is let go, the joint its faces suggest with another part's, as drawn: a flat face lying against
- * another, facing it, where they overlap; or a round face on another's axis. The nearest is offered, not made.
+ * After part [part] is let go, the joint its faces suggest with another part's, as drawn: [snapped], the joint the drag
+ * took it onto, where it was; else a flat face lying against another, facing it, where they overlap, or a round face on
+ * another's axis. The nearest is offered, not made.
  */
-internal fun Session.offerJoint(part: PartId) {
+internal fun Session.offerJoint(part: PartId, snapped: Joint? = null) {
     if (view.inPart) return
+    snapped?.let {
+        view.jointOffer = it.copy(name = freeName(JOINT, document.joints.map { joint -> joint.name }))
+        return
+    }
     val faces = view.shown.faces.filterNot { it.body.startsWith(CLASH) }
     val (mine, theirs) = faces.partition { view.drawing.partOf(it.body) == part }
     val joined = document.joints.flatMap { listOf(it.a, it.b) }.toSet()

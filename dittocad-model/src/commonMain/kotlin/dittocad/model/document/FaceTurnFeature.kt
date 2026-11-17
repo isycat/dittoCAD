@@ -21,6 +21,15 @@ data class FaceTurnFeature(val face: FaceReference, val about: TurnAxis, val ang
 
     override val facesRead: List<FaceReference> get() = listOf(face) + about.faces
 
+    override fun repointing(from: FaceReference, to: FaceReference) = copy(
+        face = face.repointed(from, to),
+        about = when (about) {
+            is TurnAxis.Edge -> TurnAxis.Edge(about.edge.repointed(from, to))
+            is TurnAxis.OfFace -> TurnAxis.OfFace(about.face.repointed(from, to))
+            else -> about
+        },
+    )
+
     override fun without(reference: FeatureReference): FaceTurnFeature? =
         takeIf { (reference as? FeatureReference.Face)?.face.let { it != face && it !in about.faces } }
 }

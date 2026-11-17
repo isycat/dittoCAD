@@ -31,9 +31,19 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
      * and from the base's nearest point. Every point where the offset's distance is least is one where its base's is
      * least, most or neither, the two running square to the same normal: past a centre of curvature it is not the least.
      */
-    override fun parameters(p: Vec3): Vec2 {
+    override fun parameters(p: Vec3): Vec2 = known.firstOrNull { it.first == p }?.second ?: searched(p).also { known(p, it) }
+
+    private fun searched(p: Vec3): Vec2 {
         val seed = seeds.minBy { it.second.distanceTo(p) }.first
         return listOf(seed, base.parameters(p)).map { refined(it, p) }.minBy { point(it).distanceTo(p) }
+    }
+
+    /** The last [KNOWN] points whose parameters were found, with them: a step along a curve asks after its two ends in turn. */
+    private var known: List<Pair<Vec3, Vec2>> = emptyList()
+
+    /** [p] has the parameters [uv], found here or as the offset's point there: asked after next, they are not searched for. */
+    internal fun known(p: Vec3, uv: Vec2) {
+        known = (listOf(p to uv) + known).take(KNOWN)
     }
 
     override fun signedDistance(p: Vec3): Double = parameters(p).let { (p - point(it)) dot normal(it) }
@@ -183,6 +193,7 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
     private companion object {
         const val SEEDS_PER_PIECE = 4
         const val NEAREST_STEPS = 24
+        const val KNOWN = 2
     }
 }
 

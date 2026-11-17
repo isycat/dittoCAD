@@ -13,6 +13,7 @@ import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Joint
@@ -193,6 +194,9 @@ class PartView(internal val session: Session) {
     /** The scene as the viewport draws it: every part, the element being edited in its place, and every body not hidden. */
     val shown: Scene get() = drawing.scene
 
+    /** What the viewport paints: [shown], and beside a failure what of the last good result it changed, faded. */
+    val painted: Scene by derivedStateOf { session.withLastGood(drawing.scene) }
+
     /**
      * [PartView.reaches] for the view as it is now, read once: asking it of every face of a scene reads nothing more of
      * the session or the view per face.
@@ -243,9 +247,22 @@ class PartView(internal val session: Session) {
 
     /**
      * A feature waiting for a flat face: the next click on one runs an extrusion up to that face's plane, or has a mirror
-     * reflect in it.
+     * reflect in it; or, where [replacingFace] names a face it reads that is gone, reads the face clicked instead.
      */
-    var pickingFace: FeatureId? by mutableStateOf(null)
+    var pickingFace: FeatureId?
+        get() = pickingFaceNow
+        set(feature) {
+            pickingFaceNow = feature
+            replacingFace = null
+        }
+
+    private var pickingFaceNow: FeatureId? by mutableStateOf(null)
+
+    /**
+     * The face, gone, that the feature waiting for a face reads, to be replaced by the face clicked; null otherwise. Set
+     * after [pickingFace], which clears it.
+     */
+    var replacingFace: FaceReference? by mutableStateOf(null)
 
     /** Of a code feature waiting for a face, the face input the face picked binds. */
     var pickingInput: String? by mutableStateOf(null)

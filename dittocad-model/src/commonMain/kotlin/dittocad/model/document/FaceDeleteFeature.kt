@@ -16,6 +16,8 @@ data class FaceDeleteFeature(val faces: List<FaceReference>, val body: BodyId? =
 
     override val facesMoved: List<FaceReference> get() = faces
 
+    override fun repointing(from: FaceReference, to: FaceReference) = copy(faces = faces.map { it.repointed(from, to) })
+
     override fun without(reference: FeatureReference): FaceDeleteFeature? =
         copy(faces = faces.filterNot { (reference as? FeatureReference.Face)?.face == it }).takeIf { it.faces.isNotEmpty() }
 }

@@ -18,20 +18,29 @@ fun BodyMesh.movedTo(body: Body): BodyMesh {
  * This mesh of [source] as the mesh of [body], [source] moved by [transform]: for a body that was itself moved, whose
  * [motion][Body.motion] names the body it was first moved from, not [source].
  */
-fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh {
-    val faceAt = HashMap<Any, Int>(source.faces.size * 2).apply { source.faces.forEachIndexed { index, face -> put(face, index) } }
-    val edgeAt = HashMap<Any, Int>(source.edges.size * 2).apply { source.edges.forEachIndexed { index, edge -> put(edge, index) } }
-    return BodyMesh(
-        faces.map { mesh ->
-            FaceMesh(
-                body.faces[faceAt.getValue(mesh.face)],
-                mesh.positions.map(transform::point),
-                mesh.normals.map(transform::direction),
-                mesh.triangles,
-                mesh.passing,
-            )
-        },
-        edges.map { line -> EdgePolyline(body.edges[edgeAt.getValue(line.edge)], line.points.map(transform::point)) },
-        MeshMotion(this, transform),
-    )
+fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh = BodyMesh(
+    faces.mapIndexed { index, mesh ->
+        FaceMesh(
+            body.faces[placeOf(mesh.face, source.faces, index)],
+            mesh.positions.map(transform::point),
+            mesh.normals.map(transform::direction),
+            mesh.triangles,
+            mesh.passing,
+        )
+    },
+    edges.mapIndexed { index, line ->
+        EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], line.points.map(transform::point))
+    },
+    MeshMotion(this, transform),
+)
+
+/**
+ * Where [item] stands in [all]: found by identity, first at [guess], where a mesh lists the faces or edges of its body in
+ * their own order; then by equality. No map is made of the source's faces and edges for each body moved at each step
+ * of a drag, as was (Wabeco's moved group, 2026-11-17).
+ */
+private fun <T : Any> placeOf(item: T, all: List<T>, guess: Int): Int {
+    if (all.getOrNull(guess) === item) return guess
+    val same = all.indexOfFirst { it === item }
+    return if (same >= 0) same else all.indexOf(item).also { check(it >= 0) { "not one of the source's" } }
 }

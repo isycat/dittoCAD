@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.ScrollHintDefaults
+import com.isycat.compose.components.inFrameOfItsOwn
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BlendFeature
@@ -263,7 +264,11 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
         }
     }
     LaunchedEffect(wanted) {
-        if (wanted != null) list.reveal(snapshotFlow { listed.value.indexOfFirst { it.stands == wanted } }.first { it >= 0 }, faded)
+        if (wanted == null) return@LaunchedEffect
+        val index = snapshotFlow { listed.value.indexOfFirst { it.stands == wanted } }.first { it >= 0 }
+        // Scrolled in a frame of its own (Wabeco's ui-check, a sketch's line picked): see inFrameOfItsOwn.
+        inFrameOfItsOwn()
+        list.reveal(index, faded)
     }
     CompositionLocalProvider(LocalRowCarry provides carry) {
         var tall by remember { mutableStateOf(0) }

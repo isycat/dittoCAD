@@ -93,4 +93,21 @@ class SpaceSketchSolverTest {
         assertEquals(setOf(3, 4), solved.freePoints, "the second line's far end slides along it; the point roams the sphere")
         assertEquals(3, solved.freedom)
     }
+
+    @Test
+    fun pointsOnAConeAndATorus() {
+        // A cone 5 across at its base on the XY plane, widening by a half for each unit up Z; a torus 20 round, its tube 3.
+        val onCone = SpaceRelation.OnCone(0, Vec3.ZERO, z, 5.0, 0.5)
+        val up = SpaceRelation.OnPlane(0, Vec3(0.0, 0.0, 4.0), z)
+        val coned = assertIs<SpaceSolution.Solved>(solver.solve(SpaceSystem(listOf(Vec3(9.0, 1.0, 3.0)), emptySet(), listOf(onCone, up))))
+        val p = coned.points[0]
+        assertTrue(abs(sqrt(p.x * p.x + p.y * p.y) - 7.0) < 1e-6 && abs(p.z - 4.0) < 1e-6, "7 across at 4 up: $p")
+        val onTorus = SpaceRelation.OnTorus(0, Vec3.ZERO, z, 20.0, 3.0)
+        val level = SpaceRelation.OnPlane(0, Vec3.ZERO, z)
+        val ringed =
+            assertIs<SpaceSolution.Solved>(solver.solve(SpaceSystem(listOf(Vec3(24.0, 2.0, 1.0)), emptySet(), listOf(onTorus, level))))
+        val q = ringed.points[0]
+        assertTrue(abs(sqrt(q.x * q.x + q.y * q.y) - 23.0) < 1e-6 && abs(q.z) < 1e-6, "on the tube's outside, level: $q")
+        assertEquals(1, ringed.freedom, "round the ring")
+    }
 }

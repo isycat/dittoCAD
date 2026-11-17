@@ -70,6 +70,13 @@ private const val SHOW_SECONDS = 30L
 // How many edges, longest on the screen first, the edge-chain check tries a click on.
 private const val EDGE_TRIES = 12
 
+/**
+ * How long a single click on an edge is given to pick it before the next edge is tried: a pick is made in the frames
+ * after the click, and one that misses, as on an edge hidden behind another part, never comes. Each try took the whole
+ * [SHOW_SECONDS] on Wabeco, opened as 58 parts, and the check ran to the deploy's limit.
+ */
+private const val EDGE_TRY_SECONDS = 3L
+
 /** The share of the middle of the window the model must cover, in coloured pixels. */
 private const val COVERED = 0.01
 
@@ -307,7 +314,7 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
                 press(place)
                 release(place)
             }
-            settles("an edge picked by a single click") { session.view.selection is Selection.Edges }.also {
+            settles("an edge picked by a single click", EDGE_TRY_SECONDS) { session.view.selection is Selection.Edges }.also {
                 // Long enough after it that the double click's first click is not a second click of this one.
                 time += TimeUnit.SECONDS.toNanos(1)
                 frame("a pause after trying an edge")
@@ -471,9 +478,9 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         repeat(APART_FRAMES) { frame("the frame after the click on $what") }
     }
 
-    /** Frames until [done], within [SHOW_SECONDS]; whether it came. */
-    private fun settles(what: String, done: () -> Boolean): Boolean {
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SHOW_SECONDS)
+    /** Frames until [done], within [seconds]; whether it came. */
+    private fun settles(what: String, seconds: Long = SHOW_SECONDS, done: () -> Boolean): Boolean {
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
         while (System.nanoTime() < until) {
             frame(what)
             if (step(what, action = done)) return true

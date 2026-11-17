@@ -26,7 +26,8 @@ import kotlin.test.assertTrue
 
 /**
  * Whatever a feature's computation throws is that feature's problem, said of it by name: the model before it is still
- * made, and so is what comes after that does not need it. An exception nothing foresaw never leaves the evaluator.
+ * made, and so is what comes after that does not need it. An exception nothing foresaw never leaves the evaluator, and
+ * is said to be a fault of dittoCAD's own, what it said kept for a bug report rather than shown as the reason.
  */
 class ThrownTest {
     /** A script language whose every run throws [thrown], as a fault in a feature's computation would. */
@@ -56,7 +57,8 @@ class ThrownTest {
         val evaluation = evaluator.evaluate(part)
         val problem = evaluation.problems.single()
         assertEquals(code, problem.feature, "the problem is the throwing feature's")
-        assertTrue(says in problem.message, "it says what was thrown: ${problem.message}")
+        assertTrue("fault of its own" in problem.message, "it says the fault is dittoCAD's own: ${problem.message}")
+        assertTrue(says !in problem.message && says in problem.fault.orEmpty(), "what was thrown kept for a report: ${problem.fault}")
         assertTrue(evaluation.outcomes[code] is FeatureOutcome.Failed, "the feature failed")
         assertEquals(setOf(BodyId.of(plate), BodyId.of(after)), evaluation.bodies.keys, "the rest is made")
         assertEquals(2000.0, evaluation.bodies.getValue(BodyId.of(plate)).properties.volume, 1e-9, "the plate before it is whole")

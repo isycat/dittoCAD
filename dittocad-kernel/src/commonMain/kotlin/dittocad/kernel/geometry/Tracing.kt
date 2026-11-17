@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
@@ -11,6 +12,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /**
  * The branches where [a] and [b] meet within [region], for surface pairs with no closed form. The region is divided
@@ -106,8 +108,11 @@ private class Branches(private val meeting: Meeting, private val region: Aabb) {
  * normals never separate.
  */
 private sealed interface Found {
-    /** A cell [box] small enough that both surfaces are nearly flat in it and cross: it holds the curve only as an arc across it. */
-    class Crossing(val box: Aabb) : Found
+    /**
+     * A cell [box] small enough that both surfaces are nearly flat in it and cross: it holds the curve only as an arc
+     * across it. [seeded] finds the seed of that arc where the cell was found some way that gives it more cheaply.
+     */
+    class Crossing(val box: Aabb, val seeded: (() -> List<Found>)? = null) : Found
 
     /** A point of the curve, projected from the centre of a cell of half-diagonal [radius] that the curve crosses. */
     class Seed(val point: Vec3, val radius: Double) : Found
@@ -167,13 +172,156 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     private var visited = 0
 
     /** The cells of the region the curve crosses, and the smallest that it may touch in, none yet asked for a seed. */
-    fun cells(): List<Found> = cell(region)
+    fun cells(): List<Found> = meeting.drawn?.let { (plane, surface) -> overParameters(plane, surface) } ?: cell(region)
+
+    /**
+     * The cells where [plane] crosses [surface], found over the surface's own parameters: a cell is a patch of them, its
+     * middle a point of the surface, so no nearest point is searched for, and the plane's distance from it has a closed
+     * form. The patch reaches no further from its middle than its corners lie and as much again as it bends over that
+     * far; where it bends more than [TRUSTED] over its reach it is left only for a plane [FAR] times its reach off.
+     * The patches start as the pieces between the B-spline's knots, each in as many as its degree each way. Past each
+     * border the surface is its border's points carried straight on across it, as far as curves are followed there: a
+     * patch out there is one of a border's parameter and the distance past it.
+     */
+    private fun overParameters(plane: Plane, surface: Surface): List<Found> {
+        val base = checkNotNull(surface.splineBase)
+        val (alongU, alongV) = stretches(base.breaksU, base.degreeU) to stretches(base.breaksV, base.degreeV)
+        val within = Sheet(surface::point, surface::normal) { from, radius -> seeded(plane, surface, from, radius) }
+        val inside = alongU.flatMap { (fromU, toU) ->
+            alongV.flatMap { (fromV, toV) -> patch(plane, surface, within, Vec2(fromU, fromV) to Vec2(toU, toV)) }
+        }
+        val borders = listOfNotNull(
+            alongV.takeIf { base.periodU == null }?.let { along ->
+                listOf(base.spanU.start to -1.0, base.spanU.endInclusive to 1.0).map { (u, way) ->
+                    along to past(surface, { v -> Vec2(u, v) }) { (du, dv) -> du * way to dv }
+                }
+            },
+            alongU.takeIf { base.periodV == null }?.let { along ->
+                listOf(base.spanV.start to -1.0, base.spanV.endInclusive to 1.0).map { (v, way) ->
+                    along to past(surface, { u -> Vec2(u, v) }) { (du, dv) -> dv * way to du }
+                }
+            },
+        ).flatten()
+        val outside = borders.flatMap { (along, sheet) ->
+            along.flatMap { (from, to) -> patch(plane, surface, sheet, Vec2(from, 0.0) to Vec2(to, margin)) }
+        }
+        return inside + outside
+    }
+
+    /**
+     * What a patch is of: its points over two parameters, none where it has none, its normals, and the seed of the arc
+     * across a patch about parameters given, of a reach given. Without one a patch lies past a border, where the seed
+     * is found as any cell's is and nothing touches.
+     */
+    private class Sheet(val point: (Vec2) -> Vec3?, val normal: (Vec2) -> Vec3, val seed: ((Vec2, Double) -> List<Found>)? = null)
+
+    /**
+     * The surface past the border whose parameters are [at]: each point of the border carried straight on across it,
+     * within the surface's slope there, by the sheet's second parameter. [slopes] gives the slope leading off the
+     * surface and the border's own. A border drawn into one point carries nothing on.
+     */
+    private fun past(surface: Surface, at: (Double) -> Vec2, slopes: (Pair<Vec3, Vec3>) -> Pair<Vec3, Vec3>): Sheet = Sheet(
+        point = { st ->
+            val (off, along) = slopes(surface.derivatives(at(st.x)))
+            (along dot along).takeIf { it > 0.0 }
+                ?.let { off - along * ((off dot along) / it) }
+                ?.takeIf { it.length > 0.0 }
+                ?.let { surface.point(at(st.x)) + it.normalized() * st.y }
+        },
+        normal = { st -> surface.normal(at(st.x)) },
+    )
+
+    /** The stretches between [breaks], each in as many as its [degree], and two at least. */
+    private fun stretches(breaks: List<Double>, degree: Int): List<Pair<Double, Double>> = maxOf(degree, 2).let { each ->
+        breaks.zipWithNext().flatMap { (from, to) -> (0..each).map { from + (to - from) * it / each }.zipWithNext() }
+    }
+
+    private fun patch(plane: Plane, surface: Surface, sheet: Sheet, corners: Pair<Vec2, Vec2>): List<Found> {
+        val (low, high) = corners
+        val middle = (low + high) * HALF
+        val (centre, reach) = spanned(sheet, low, high) ?: return emptyList()
+        count(centre)
+        val bend = surface.curvatureBound(centre, reach)
+        val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
+        if (abs(plane.signedDistance(centre)) > radius || outside(centre) > radius) return emptyList()
+        val spread = PI * bend * radius
+        val angle = acos((sheet.normal(middle) dot plane.frame.z).coerceIn(-1.0, 1.0))
+        return when {
+            radius * bend <= FLAT && angle > spread && angle < PI - spread ->
+                listOf(Found.Crossing(cube(centre, radius), sheet.seed?.let { seed -> { seed(middle, radius) } }))
+            sheet.seed != null && reach <= closing && surface.closesWithin(centre, closing) -> throughClosing(centre)
+            reach <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { sheet.seed != null })
+            else -> halved(sheet, low, high).flatMap { patch(plane, surface, sheet, it) }
+        }
+    }
+
+    /** The middle of the patch between [low] and [high] and how far off it its corners lie; null where it has no points. */
+    private fun spanned(sheet: Sheet, low: Vec2, high: Vec2): Pair<Vec3, Double>? = sheet.point((low + high) * HALF)?.let { centre ->
+        listOf(low, high, Vec2(low.x, high.y), Vec2(high.x, low.y))
+            .map { sheet.point(it)?.distanceTo(centre) }
+            .takeIf { null !in it }
+            ?.let { centre to it.filterNotNull().max() }
+    }
+
+    /** The patch between [low] and [high] in two, across the way it is wider. */
+    private fun halved(sheet: Sheet, low: Vec2, high: Vec2): List<Pair<Vec2, Vec2>> {
+        val middle = (low + high) * HALF
+        val wide = { from: Vec2, to: Vec2 -> sheet.point(from)?.let { start -> sheet.point(to)?.distanceTo(start) } ?: 0.0 }
+        return if (wide(Vec2(low.x, middle.y), Vec2(high.x, middle.y)) >= wide(Vec2(middle.x, low.y), Vec2(middle.x, high.y))) {
+            listOf(low to Vec2(middle.x, high.y), Vec2(middle.x, low.y) to high)
+        } else {
+            listOf(low to Vec2(high.x, middle.y), Vec2(low.x, middle.y) to high)
+        }
+    }
+
+    /**
+     * The seed of the arc across a patch about [from]: the point of [surface] on [plane] that steps down the plane's
+     * distance over the surface's parameters come to, where they stay on the surface and within the cell.
+     */
+    private fun seeded(plane: Plane, surface: Surface, from: Vec2, radius: Double): List<Found> {
+        val base = checkNotNull(surface.splineBase)
+        val at = (0 until SEED_STEPS).fold(from) { uv, _ ->
+            val (du, dv) = surface.derivatives(uv)
+            val slope = Vec2(plane.frame.z dot du, plane.frame.z dot dv)
+            val steep = slope dot slope
+            if (steep == 0.0 || !uv.isFinite) return emptyList()
+            held(base, uv - slope * (plane.signedDistance(surface.point(uv)) / steep)) ?: return emptyList()
+        }
+        val point = surface.point(at)
+        val found = abs(plane.signedDistance(point)) <= smallest && point.distanceTo(surface.point(from)) <= 2 * radius
+        return listOfNotNull(Found.Seed(point, radius).takeIf { found })
+    }
+
+    /** [uv] within the parameters of [base], brought round where they close; null where it has left them. */
+    private fun held(base: BSplineSurface, uv: Vec2): Vec2? {
+        val u = base.periodU?.let { wrapped(uv.x, base.spanU.start, it) } ?: uv.x
+        val v = base.periodV?.let { wrapped(uv.y, base.spanV.start, it) } ?: uv.y
+        return Vec2(u, v).takeIf { u in base.spanU && v in base.spanV }
+    }
+
+    private fun cube(centre: Vec3, radius: Double): Aabb =
+        (Vec3(1.0, 1.0, 1.0) * (radius / CUBE_DIAGONAL)).let { Aabb(centre - it, centre + it) }
+
+    /** How far [p] lies outside the region: nothing within it. */
+    private fun outside(p: Vec3): Double = Vec3(
+        max(max(region.min.x - p.x, p.x - region.max.x), 0.0),
+        max(max(region.min.y - p.y, p.y - region.max.y), 0.0),
+        max(max(region.min.z - p.z, p.z - region.max.z), 0.0),
+    ).length
+
+    private fun count(at: Vec3) {
+        whileWanted(going)
+        visited += 1
+        TracingWork.cells += 1
+        if (visited > MAX_CELLS) fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces meet in too intricate a curve", listOf(at))
+    }
 
     /**
      * The seed of the arc across [crossing]: its centre brought onto both surfaces. Where that lands past a border by
      * less than the cell is wide, the curve may come back onto the surface within the cell, and its halves are asked.
      */
     fun seeds(crossing: Found.Crossing): List<Found> {
+        crossing.seeded?.let { return it() }
         val centre = crossing.box.center
         val radius = crossing.box.size.length / 2
         val on = meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius } ?: return emptyList()
@@ -186,10 +334,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     }
 
     private fun cell(box: Aabb): List<Found> {
-        whileWanted(going)
-        visited += 1
-        TracingWork.cells += 1
-        if (visited > MAX_CELLS) fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces meet in too intricate a curve", listOf(box.center))
+        count(box.center)
         val centre = box.center
         val radius = box.size.length / 2
         if (abs(a.signedDistance(centre)) > radius || abs(b.signedDistance(centre)) > radius) return emptyList()
@@ -270,6 +415,15 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         const val MAX_CELLS = 200_000
         const val CORNERS = 8
         const val SEED_CLEAR = 4
+        const val HALF = 0.5
+
+        /** The most a patch may bend over its reach, as an angle, for its reach to be taken from its corners. */
+        const val TRUSTED = 0.5
+
+        /** How many times a patch's reach off its middle a plane lies clear of it, however it bends. */
+        const val FAR = 2.0
+        const val SEED_STEPS = 12
+        val CUBE_DIAGONAL = sqrt(3.0)
     }
 }
 
@@ -365,7 +519,7 @@ internal class Marcher(private val meeting: Meeting, region: Aabb) {
         return generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it >= shortest }.filter { length ->
             length * (a.curvatureBound(here, length) + b.curvatureBound(here, length)) <= PIECE_BEND * sine
         }.firstNotNullOfOrNull { length ->
-            meeting.projection(here + heading * length, heading)?.let { next ->
+            meeting.projection(here + heading * length, heading, here)?.let { next ->
                 meeting.pieceCurvature(here, next)?.takeIf {
                     (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
                 }?.let { next to it }
