@@ -221,7 +221,19 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
 
     override fun transformed(transform: Transform) = ContactCurve(spine.transformed(transform), surface.transformed(transform))
 
-    override fun extremes(axis: Vec3): List<Double> = pieces().flatMap { (from, to, bend) ->
+    override fun extremes(axis: Vec3): List<Double> = extremesOver(axis, pieces())
+
+    /**
+     * Over a stretch of a traced centre path, only its pieces between [from] and [to] are bounded: past the edge on it
+     * the path may run on where a ball as large as the surface is sharp would not fit, and its turn there has no bound.
+     */
+    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> = if (spine is IntersectionCurve && from < to) {
+        extremesOver(axis, pieces(from to to)).filter { it > from && it < to }
+    } else {
+        super.extremes(axis, from, to)
+    }
+
+    private fun extremesOver(axis: Vec3, pieces: List<Triple<Double, Double, Double>>): List<Double> = pieces.flatMap { (from, to, bend) ->
         val rate = { t: Double -> derivative(t).normalized() dot axis }
         rootsOfRate(from to rate(from), to to rate(to), bend, rate)
     }
@@ -236,8 +248,8 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      * `((1 + δ)κ + k(1 + 3 max(δ, ε))) / (1 - ε)²`. A ball inside a hollow is only stretched onto it, however near it
      * comes to filling the hollow; one over a ridge is shrunk, to nothing where the ridge is as sharp as the ball.
      */
-    internal fun pieces(): List<Triple<Double, Double, Double>> {
-        val (low, high) = spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
+    internal fun pieces(over: Pair<Double, Double>? = null): List<Triple<Double, Double, Double>> {
+        val (low, high) = over ?: spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
             ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "contacts along open centre paths are not built yet")
         return (0 until PIECES).map { index ->

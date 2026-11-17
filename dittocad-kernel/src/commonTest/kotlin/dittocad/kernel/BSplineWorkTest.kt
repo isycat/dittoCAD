@@ -174,6 +174,31 @@ class BSplineWorkTest {
         }
     }
 
+    /**
+     * A point off a surface of high degree, written in one piece as a file writes a ring's wall, is found by one search
+     * where it comes to rest square off a surface that bends less than the ball about it: no hill beside can hide a
+     * nearer point, and none is sought from the piece's other low points and the points round its start, a dozen
+     * searches more for each of the hundreds of thousands of cells two such walls are sought to cross in (the cut
+     * bench's key ring cut by itself moved a millimetre: 264 s, 116 s without them). A point here took 68 evaluations.
+     */
+    @Test
+    fun aPointOffAGentleSurfaceOfHighDegreeIsFoundByOneSearch() {
+        val along = 0..HIGH
+        val ends = List(HIGH + 1) { 0.0 } + List(HIGH + 1) { 1.0 }
+        val net = along.map { i -> along.map { j -> Vec3(i * 2.0, j * 2.0, -((i - 3) * (i - 3) + (j - 3) * (j - 3)) / 8.0) } }
+        val bowl = BSplineSurface(HIGH, HIGH, ends, ends, net)
+        val across = (1 until SEARCHES_ACROSS).map { it.toDouble() / SEARCHES_ACROSS }
+        val feet = across.flatMap { u -> across.map { v -> Vec2(u, v) } }
+        feet.forEach { bowl.parameters(bowl.point(it) + bowl.normal(it) * OFF) }
+        val most = feet.maxOf { uv ->
+            val foot = bowl.point(uv)
+            val before = bowl.evaluations
+            val found = bowl.parameters(foot + bowl.normal(uv) * (OFF / 2))
+            (bowl.evaluations - before).also { assertNear(foot, bowl.point(found), 1e-9, "the foot of a point off the bowl at $uv") }
+        }
+        assertTrue(most <= HIGH_SEARCH, "a point off the bowl of degree $HIGH took $most evaluations")
+    }
+
     /** A dome of whole numbers, [DOME] pieces each way, that bends about once in eight of its lengths. */
     private fun dome(): BSplineSurface = (0 until DOME + 3).let { along ->
         val net = along.map { i -> along.map { j -> Vec3(i * 2.0, j * 2.0, -((i - 3) * (i - 3) + (j - 3) * (j - 3)) / 4.0) } }
@@ -402,6 +427,8 @@ class BSplineWorkTest {
          * of the spread, three that count its bend, and one that moves nothing.
          */
         const val SURFACE_SEARCH = 7L
+        const val HIGH = 6
+        const val HIGH_SEARCH = 7L
 
         /** Evaluations to each piece when its chords are counted: at its four cuts and halfway between them. */
         const val COUNTED = 8L

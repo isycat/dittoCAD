@@ -84,6 +84,9 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
         return trace.period?.let { wrapped(refined, 0.0, it) } ?: refined
     }
 
+    /** The same curve run the other way, the surfaces it lies on taken in the other order, so that its tangent turns with it. */
+    internal fun reversed(): IntersectionCurve = IntersectionCurve(second, first, trace.reversed())
+
     override fun transformed(transform: Transform) =
         IntersectionCurve(first.transformed(transform), second.transformed(transform), trace.transformed(transform))
 
@@ -288,6 +291,14 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
     fun passes(p: Vec3, within: Double): Boolean = chords.holding(p, within).any { pieces[it].chordDistance(p) <= within }
 
     fun transformed(transform: Transform) = Trace(points.map(transform::point), tangents.map(transform::direction), closed, curvatures)
+
+    /** The same branch run the other way: on a closed trace the piece back from the first knot to the last stays last. */
+    fun reversed(): Trace = Trace(
+        points.reversed(),
+        tangents.reversed().map { it * -1.0 },
+        closed,
+        if (closed) curvatures.dropLast(1).reversed() + curvatures.last() else curvatures.reversed(),
+    )
 }
 
 /** The work traces are asked for, counted the same on every machine. */

@@ -27,6 +27,7 @@ import dittocad.kernel.topology.outlineWithin
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.windings
 import kotlin.math.atan2
+import kotlin.math.floor
 
 /**
  * Splits a region of [surface] into the faces its edges bound. [boundary] are the region's own boundary uses, each with
@@ -258,10 +259,28 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     private fun heights(): (Traced) -> Double {
         surface.splineBase?.let { spline ->
             val start = spline.spanU.start
-            return { ring -> Face(surface, forward, listOf(ring.loop), PROBE_NAME).rim.crossings(start).minOrNull() ?: 0.0 }
+            return { ring ->
+                Face(surface, forward, listOf(ring.loop), PROBE_NAME).rim.crossings(start).minOrNull() ?: alongAClosing(ring, start) ?: 0.0
+            }
         }
         val scan = surface.scan(0.0)
         return { ring -> ring.loop.coedges.flatMap { it.edge.crossings(scan) }.minOrNull() ?: 0.0 }
+    }
+
+    /**
+     * The v at which [ring] crosses the line of parameters where u is [start], as it is drawn with its way along the side
+     * its surface closes to a point at; null where it does not. A ring through such a point winds round the patch along
+     * that side alone, where its edges cross no line of u: it was taken to lie at the bottom, beside the rim it bounds a
+     * band with, and the two were left "an unpaired ring" (a pocket with a corner at the tip of a file's dome).
+     */
+    private fun alongAClosing(ring: Traced, start: Double): Double? {
+        val period = surface.periodU ?: return null
+        val turn = { u: Double -> floor((u - start) / period) }
+        val across = ring.loop.parameterPolyline(surface, forward).zipWithNext().filter { (a, b) -> turn(a.x) != turn(b.x) }
+        return across.minOfOrNull { (a, b) ->
+            val line = start + period * maxOf(turn(a.x), turn(b.x))
+            a.y + (b.y - a.y) * ((line - a.x) / (b.x - a.x))
+        }
     }
 
     /**

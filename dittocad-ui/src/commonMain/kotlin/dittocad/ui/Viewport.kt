@@ -63,7 +63,6 @@ import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.baseOf
-import dittocad.model.evaluation.bodyBeforeFaceMove
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.followedOriginalOf
 import dittocad.model.evaluation.makerOf
@@ -1262,7 +1261,7 @@ private fun faceMoveOf(
 ): Handle? {
     val values = session.evaluation.parameters.inScope
     val shown = session.view.shown.body(face.body)?.body ?: return null
-    val before = session.evaluation.bodyBeforeFaceMove(session.part, face.face.name, BodyId(face.body), moving?.id)
+    val before = session.view.beforeMoves.of(session.evaluation, session.part, face.face.name, BodyId(face.body), moving?.id)
     // Before the move its face is where it started; as shown, the move has taken it its distance already.
     val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
     val distance = if (before != null) 0.0 else written
@@ -1359,10 +1358,15 @@ private fun ownSizes(session: Session, face: FaceKey, over: (Vec3) -> Over): Lis
 }
 
 private fun ownSizesOf(session: Session, face: FaceKey, over: (Vec3) -> Over): List<Annotation> {
-    val all = annotate(face, session.view.camera.target - session.view.camera.eye, notation = Units.onModel).filterNot {
-        it is Annotation.Note
+    // Every edge's sizes are worked out only where they are shown: each finds its outward side by a point-in-face test,
+    // which a turning frame of the overall sizes never needs (motor encoder, a face picked: BenchFrameProbe 2026-11-17).
+    val all = {
+        annotate(face, session.view.camera.target - session.view.camera.eye, notation = Units.onModel).filterNot {
+            it is Annotation.Note
+        }
     }
-    return if (session.view.faceSizes == FaceSizes.OVERALL) mainSizes(face, over, session.view.camera.up, Units.onModel) ?: all else all
+    if (session.view.faceSizes != FaceSizes.OVERALL) return all()
+    return mainSizes(face, over, session.view.camera.up, Units.onModel) ?: all()
 }
 
 /** What a size at a point would be drawn over: the picked faces count as most in the way, then the rest of their bodies. */

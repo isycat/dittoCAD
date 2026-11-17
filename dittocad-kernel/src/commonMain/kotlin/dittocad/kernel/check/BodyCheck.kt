@@ -309,7 +309,8 @@ object BodyCheck {
      * the face is no region of its surface, though every edge of it is used rightly and its area is more than nothing:
      * so a chamfer's cone came out when it was pulled until its rim on the wall had risen past a pocket cut into it, the
      * pocket's loop left hanging below the rim, and was drawn (owner report 381). Corners that lie on another loop say
-     * nothing. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each. A loop
+     * nothing; where all of a loop's do, its edges' middles are asked: a hole whose two corners lie on the outline's edge
+     * may bulge out across it between them, as a bore's rim did past a fillet's rail once the fillet was rolled anew. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each. A loop
      * is held against those a point of it may lie within or on ([Lay.near]), and not at all where a face of [before]
      * was found sound with it among the same ([knownApart]): [CheckWork.loops] counts those that are.
      */
@@ -322,8 +323,10 @@ object BodyCheck {
             val loop = face.loops[at]
             val near = face.loops.indices.filter { it != at && lays[it].near(lays[at], tolerance) }.map(face.loops::get)
             val rest = Face(face.surface, face.forward, near, face.name)
-            val sides = loop.coedges.map { it.startVertex.position }.map { it to rest.locate(it, tolerance) }
-                .filter { it.second != Containment.BOUNDARY }
+            val located = { points: List<Vec3> ->
+                points.map { it to rest.locate(it, tolerance) }.filter { it.second != Containment.BOUNDARY }
+            }
+            val sides = located(loop.coedges.map { it.startVertex.position }).ifEmpty { located(loop.coedges.map { it.edge.midpoint }) }
             sides.firstOrNull { it.second != sides.first().second }?.let { (at, _) ->
                 Finding("a loop of ${face.name} crosses another of its loops: its corners lie either side of it", at, listOf(face.name))
             } ?: sides.firstOrNull()?.takeIf { it.second == Containment.OUTSIDE && hole(face, loop) }?.let { (at, _) ->

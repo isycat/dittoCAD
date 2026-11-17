@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
+import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.LineStyle
+import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
@@ -97,16 +99,28 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     }
     Divider()
     // Made from the sketch or its picked regions: offered only where what is picked is regions, or nothing.
+    // All four ways a sketch makes a volume stand here, so none is hidden in a menu (report 502: "we are missing revolve
+    // and sweep features?"); Sweep is dimmed, saying why in its tooltip, until another sketch gives it a path.
     if (mode.picked.all { it is SketchItem.Region }) {
-        ToolButton(Icons.Outlined.Upload, Sweep.EXTRUDE.title + keysOf(workspace, SketchCommands.EXTRUDE), lit = false) {
-            session.sweepSketch(feature, Sweep.EXTRUDE)
-        }
-        ToolButton(Icons.Outlined.ContentCut, Sweep.CUT.title + keysOf(workspace, SketchCommands.CUT), lit = false) {
-            session.sweepSketch(feature, Sweep.CUT)
+        SWEEP_BUTTONS.forEach { (sweep, id, icon) ->
+            val command = workspace.commands.firstOrNull { it.id == id }
+            val enabled = sweep != Sweep.SWEEP || command?.available?.invoke(workspace) == true
+            val title = if (enabled) sweep.title else "${sweep.title}: draw its path in another sketch first"
+            ToolButton(icon, title + keysOf(workspace, id), lit = false, enabled = enabled) {
+                session.sweepSketch(feature, sweep)
+            }
         }
     }
     ToolButton(Icons.Outlined.Check, "Finish" + keysOf(workspace, SketchCommands.FINISH), lit = false) { mode.open(null) }
 }
+
+/** What a sketch makes a volume by, on its bar: the way, its command and its icon, as the action bar shows them. */
+private val SWEEP_BUTTONS = listOf(
+    Triple(Sweep.EXTRUDE, SketchCommands.EXTRUDE, Icons.Outlined.Upload),
+    Triple(Sweep.CUT, SketchCommands.CUT, Icons.Outlined.ContentCut),
+    Triple(Sweep.REVOLVE, SketchCommands.REVOLVE, Icons.Outlined.Autorenew),
+    Triple(Sweep.SWEEP, SketchCommands.SWEEP, Icons.Outlined.Timeline),
+)
 
 @Composable
 private fun Divider() =

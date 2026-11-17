@@ -31,7 +31,8 @@ private const val SLOPE = 0.3
 private const val OFF = 0.002
 
 /**
- * A file's B-spline edge between a plane and a cone the plane cuts aslant, a pair with no closed form, fitted loosely:
+ * A file's B-spline edge between a plane and a cone the plane cuts nearly along its axis, in a hyperbola, which is
+ * traced, fitted loosely:
  * it is laid on the branch it stands for by following that branch from the edge's middle, without covering the region
  * round the edge in cells to find every branch there. Each such edge did that once or twice, the RC buggy file's spline
  * edges a sixth of its read.
@@ -40,7 +41,7 @@ class SeededEdgeLayingTest {
     @Test
     fun aLooseEdgeIsLaidOnTheBranchThroughItsMiddle() {
         val cone = Cone(Frame.WORLD, 10.0, SLOPE)
-        val plane = Plane(Frame(Vec3(10.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(-1.0, 0.0, 1.0) * (1 / sqrt(2.0))))
+        val plane = Plane(Frame(Vec3(10.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(-0.1, 0.0, 1.0) * (1 / sqrt(1.01))))
         val region = Aabb(Vec3(4.0, -6.0, -6.0), Vec3(16.0, 6.0, 6.0))
         val met = intersect(plane, cone, Tolerance.DEFAULT, region) as SurfaceIntersection.Curves
         val branch = met.curves.first()

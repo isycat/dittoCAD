@@ -1,6 +1,7 @@
 package dittocad.kernel.mesh
 
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 
 /**
@@ -22,14 +23,14 @@ fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh =
     faces.mapIndexed { index, mesh ->
         FaceMesh(
             body.faces[placeOf(mesh.face, source.faces, index)],
-            mesh.positions.map(transform::point),
-            mesh.normals.map(transform::direction),
+            MovedPoints(mesh.positions, transform::point),
+            MovedPoints(mesh.normals, transform::direction),
             mesh.triangles,
             mesh.passing,
         )
     },
     edges.mapIndexed { index, line ->
-        EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], line.points.map(transform::point))
+        EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], MovedPoints(line.points, transform::point))
     },
     MeshMotion(this, transform),
 )
@@ -43,4 +44,16 @@ private fun <T : Any> placeOf(item: T, all: List<T>, guess: Int): Int {
     if (all.getOrNull(guess) === item) return guess
     val same = all.indexOfFirst { it === item }
     return if (same >= 0) same else all.indexOf(item).also { check(it >= 0) { "not one of the source's" } }
+}
+
+/**
+ * [source]'s points moved by [move], worked out all at once the first time one is read: the GPU draws a moved mesh as
+ * its source under the motion, so a drag step moves no point that nothing on the CPU reads.
+ */
+private class MovedPoints(private val source: List<Vec3>, private val move: (Vec3) -> Vec3) : AbstractList<Vec3>() {
+    private val moved by lazy { source.map(move) }
+
+    override val size: Int get() = source.size
+
+    override fun get(index: Int): Vec3 = moved[index]
 }

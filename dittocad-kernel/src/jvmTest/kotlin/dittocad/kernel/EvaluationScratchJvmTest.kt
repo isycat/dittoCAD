@@ -39,21 +39,24 @@ class EvaluationScratchJvmTest {
         surface.point(surface.parameters(surface.point(uv) + normal.normalized() * LIFT))
     }
 
-    /** How many bytes each evaluation of [surface] leaves behind in [work], once the machine has settled on its code. */
-    private fun leftByEach(surface: BSplineSurface, work: (BSplineSurface) -> Any): Long {
+    /**
+     * How many bytes [work] leaves behind for each evaluation of [surface] it asks, or for each of [among] where that is
+     * given, once the machine has settled on its code.
+     */
+    private fun leftByEach(surface: BSplineSurface, among: Int? = null, work: (BSplineSurface) -> Any): Long {
         repeat(ROUNDS) { work(surface) }
         val bean = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
         val (bytes, evaluations) = bean.getThreadAllocatedBytes(Thread.currentThread().id) to surface.evaluations
         work(surface)
-        return (bean.getThreadAllocatedBytes(Thread.currentThread().id) - bytes) / (surface.evaluations - evaluations)
+        return (bean.getThreadAllocatedBytes(Thread.currentThread().id) - bytes) / (among?.toLong() ?: (surface.evaluations - evaluations))
     }
 
     @Test
     fun anEvaluationLeavesLittleBehindIt() {
-        val each = leftByEach(hills(), ::slopes)
+        val each = leftByEach(hills(), work = ::slopes)
         assertTrue(each <= BYTES_EACH, "$each bytes left behind by each evaluation")
-        val searching = leftByEach(hills(), ::nearest)
-        assertTrue(searching <= BYTES_EACH_SEARCHING, "$searching bytes left behind by each evaluation of a search")
+        val searching = leftByEach(hills(), spread.size, ::nearest)
+        assertTrue(searching <= BYTES_EACH_SEARCH, "$searching bytes left behind by each search")
     }
 
     @Test
@@ -75,7 +78,12 @@ class EvaluationScratchJvmTest {
         /** The most bytes an evaluation may leave behind; 267 measured, and 1,747 before. */
         const val BYTES_EACH = 400L
 
-        /** The most each evaluation of a search for a nearest point may leave behind; 1,139 measured, 1,565 and 3,246 before. */
-        const val BYTES_EACH_SEARCHING = 1500L
+        /**
+         * The most each search for a nearest point may leave behind; 47,828 measured. Counted for each search, not for each
+         * of its evaluations: a search that asks fewer leaves more behind for each, and leaves less. It was 59,320, at
+         * 1,133 for each of its 52 evaluations (1,565 and 3,246 before that), when a point off a surface of high degree
+         * was sought from a dozen starts and not from one.
+         */
+        const val BYTES_EACH_SEARCH = 52_000L
     }
 }

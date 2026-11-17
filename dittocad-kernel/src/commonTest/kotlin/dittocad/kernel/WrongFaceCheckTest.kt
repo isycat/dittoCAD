@@ -92,6 +92,25 @@ class WrongFaceCheckTest {
     }
 
     /**
+     * A block's top with a hole whose two corners lie on the top's edge and whose rim bulges out across it between them:
+     * so a bore's rim stayed whole in a wall on the door stop once a fillet above it had rolled back down to its rail,
+     * the rim rising 0.15 mm past it. Every corner of the hole lies on the outline, which says nothing of which side the
+     * hole is on: its edges' middles, one inside and one out, find it.
+     */
+    @Test
+    fun aHoleBulgingAcrossItsOutlineBetweenCornersOnItIsFound() {
+        val block = box(20.0, 10.0, 10.0)
+        val top = block.faces.single { it.surface is Plane && it.normalAt(it.edges.first().midpoint).z > LEVEL }
+        val rim = Circle(Frame(Vec3(10.0, 9.0, 10.0), Vec3.X, Vec3.Y), 2.0)
+        val (east, west) = Vertex(rim.point(PI / 6)) to Vertex(rim.point(5 * PI / 6))
+        val bulge = Edge(rim, PI / 6, 5 * PI / 6, east, west)
+        val inside = Edge(rim, 5 * PI / 6, 2 * PI + PI / 6, west, east)
+        val holed = Face(top.surface, top.forward, top.loops + Loop(listOf(Coedge(inside, false), Coedge(bulge, false))), top.name)
+        val findings = BodyCheck.findings(Body(block.faces.map { if (it === top) holed else it }))
+        assertTrue(findings.any { top.name in it.faces && "crosses another of its loops" in it.message }, "the hole is found: $findings")
+    }
+
+    /**
      * A face on a B-spline surface, whose area is read in the surface's parameters: its boundary the right way round
      * bounds it, and the same edges the other way round bound nothing.
      */

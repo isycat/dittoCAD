@@ -153,14 +153,19 @@ private const val EDIT_SECONDS = 60L
  * failed. The GPU draws as the app does, a frame made off the window's thread and shown when ready. No window opens,
  * no dialog shows and the system's pointer is never moved.
  */
-fun uiCheck(picture: String, files: List<String>): Nothing {
+fun uiCheck(picture: String, files: List<String>, edits: List<String> = emptyList()): Nothing {
     require(files.isNotEmpty()) { "--ui-check needs a file to open" }
     val worker = Executors.newSingleThreadExecutor { Thread(it, "ui check").apply { isDaemon = true } }
     val code = try {
         Offscreen.start()
         val gpu = ReadbackImage()
         val drawing = ModelDrawing(gpu::drawMade)
-        files.forEachIndexed { at, file -> UiRun(worker, drawing, file).check(File(picture).numbered(at, files.size)) }
+        files.forEachIndexed { at, file ->
+            val run = UiRun(worker, drawing, file)
+            val numbered = File(picture).numbered(at, files.size)
+            // With edits named (--ui-edit), each file is opened and those edits made on it: see UiEdits.kt.
+            if (edits.isEmpty()) run.check(numbered) else run.edited(numbered, edits)
+        }
         0
     } catch (failed: UiCheckFailed) {
         System.err.println("UI check failed: ${failed.message}")
@@ -178,16 +183,17 @@ private fun File.numbered(at: Int, of: Int) = if (of == 1) this else resolveSibl
 
 private class UiCheckFailed(message: String, cause: Throwable? = null) : Exception(message, cause)
 
-private fun fail(message: String): Nothing = throw UiCheckFailed(message)
+internal fun fail(message: String): Nothing = throw UiCheckFailed(message)
 
 @OptIn(ExperimentalComposeUiApi::class)
-private class UiRun(private val worker: java.util.concurrent.ExecutorService, drawing: ModelDrawing, private val file: String) {
-    private val name = File(file).name
-    private val workspace = Workspace(documentFiles = DesktopFiles { null }, modelDrawing = drawing)
+internal class UiRun(private val worker: java.util.concurrent.ExecutorService, drawing: ModelDrawing, private val file: String) {
+    val name = File(file).name
+    val workspace = Workspace(documentFiles = DesktopFiles { null }, modelDrawing = drawing)
     private lateinit var scene: ImageComposeScene
     private var time = 0L
 
-    fun check(picture: File) {
+    /** Opens the file and waits for the GPU's first frame of its model; that frame. */
+    fun open(): Image {
         val asked = System.nanoTime()
         workspace.opened = { println("UI check: $it") }
         step("opening", OPEN_SECONDS) {
@@ -198,6 +204,29 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         }
         val shown = shows("the model's first frame", SHOW_SECONDS)
         println("UI check: $name showed its model ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
+        return shown
+    }
+
+    /** Whether the model covers enough of the middle of [image] to count as drawn. */
+    fun drawn(image: Image): Boolean = covered(image) >= COVERED
+
+    /**
+     * What the window shows under the node tagged [tag], to be read within a [step]: each button's description, as its
+     * tooltip names it, and whether it is enabled, as the window draws it lit or dimmed.
+     */
+    fun buttonsUnder(tag: String): List<Pair<String, Boolean>> = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
+        .filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+        .flatMap { nodesUnder(it) }
+        .mapNotNull { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
+                ?.let { it to (SemanticsProperties.Disabled !in node.config) }
+        }
+
+    /** Closes the window's scene. */
+    fun close() = step("closing") { scene.close() }
+
+    fun check(picture: File) {
+        val shown = open()
         val at = modelPoint(shown) ?: fail("$name: no model pixel to click on")
         step("a click on the model") {
             press(at)
@@ -511,7 +540,7 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
     }
 
     /** Frames until [done], within [seconds]; whether it came. */
-    private fun settles(what: String, seconds: Long = SHOW_SECONDS, done: () -> Boolean): Boolean {
+    fun settles(what: String, seconds: Long = SHOW_SECONDS, done: () -> Boolean): Boolean {
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
         while (System.nanoTime() < until) {
             frame(what)
@@ -555,7 +584,7 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
     )
 
     /** One frame, as the window would draw it next, within [STEP_SECONDS]. */
-    private fun frame(what: String): Image = step(what) {
+    fun frame(what: String): Image = step(what) {
         time += FRAME_NANOS
         scene.render(time)
     }
@@ -586,7 +615,7 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
      * window does: what the engine and the work aside hand back comes on that thread too, so it never lands while a
      * frame is being made (a frame and a handed-back result at once broke the scene's layout).
      */
-    private fun <T> step(what: String, seconds: Long = STEP_SECONDS, action: () -> T): T = try {
+    fun <T> step(what: String, seconds: Long = STEP_SECONDS, action: () -> T): T = try {
         worker.submit<T> { if (::scene.isInitialized) onWindowThread(action) else action() }.get(seconds, TimeUnit.SECONDS)
     } catch (frozen: TimeoutException) {
         throw UiCheckFailed("$name: $what took over ${seconds}s (frozen)", frozen)

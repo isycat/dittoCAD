@@ -33,6 +33,7 @@ import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.ends
+import dittocad.kernel.geometry.endsDrawn
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
@@ -530,7 +531,7 @@ internal fun Face.parameterArea(): Double = (if (forward) 1.0 else -1.0) * if (s
  * face is. So a loop that holds the apex between two of its edges goes the long way round and winds once.
  */
 internal fun Loop.parameterPolyline(surface: Surface, forward: Boolean = true): List<Vec2> {
-    val closings = surface.ends()
+    val closings = surface.endsDrawn()
     val off = { coedge: Coedge, fromStart: Boolean ->
         val step = (coedge.endParameter - coedge.startParameter) * OFF_CLOSING
         val at = if (fromStart) coedge.startParameter + step else coedge.endParameter - step

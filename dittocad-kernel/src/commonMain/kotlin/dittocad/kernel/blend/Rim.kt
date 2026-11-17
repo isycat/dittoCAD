@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
@@ -140,11 +141,19 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
             val (near, far) = distances(other)
             (if (outward > 0.0) near - radius else radius - far) / (if (other in moving) 2.0 else 1.0)
         }
-        val along = wall.edges.filter(beside).map { other ->
+        val along = wall.edges.filter { beside(it) && overArc(it) }.map { other ->
             other.heights().min() / (if (other in moving) 2.0 else 1.0)
         }
         return (across + along + listOfNotNull(radius.takeIf { outward < 0.0 })).minOrNull() ?: Double.MAX_VALUE
     }
+
+    /**
+     * Whether [other] comes round the axis within the arc's own span, where the wall rising from the arc may reach it:
+     * a wall that a slot cuts across holds the other side's rim too, level with this one, which leaves it room, and the
+     * edges that meet the arc's ends there only touch its span.
+     */
+    private fun overArc(other: Edge): Boolean = edge.isClosed ||
+        other.samples(SAMPLES).any { wrapped(circle.parameter(it) - edge.start, 0.0, 2 * PI) in INSIDE..edge.end - edge.start - INSIDE }
 
     /** The nearest and farthest distances of [other], in the plane, from the circle's centre. */
     private fun distances(other: Edge): Pair<Double, Double> = when (val curve = other.curve) {
@@ -163,6 +172,9 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
 
     companion object {
         private const val SAMPLES = 64
+
+        /** How far in from an arc's ends, in radians, a point of another edge lies within its span. */
+        private const val INSIDE = 1e-9
 
         /** Whether [edge] is a circle where a plane square to a cylinder's axis meets it, the case a rim builds. */
         fun fits(edge: Edge, uses: List<Pair<Face, Coedge>>, tolerance: Tolerance): Boolean {

@@ -52,7 +52,7 @@ private fun Document.following(instance: Assembly): Document {
     val trimmed = goneAssemblies.fold(copy(assemblies = assemblies.filterNot { it.id in goneAssemblies })) { document, gone ->
         document.copy(parts = document.parts.filterNot { it.assembly == gone })
     }.let { document -> goneParts.fold(document) { next, part -> next.removingPart(part) } }
-        .let { document -> document.copy(places = document.places.filter { place -> document.parts.any { it.id == place.part } }) }
+        .let { document -> document.copy(places = document.places.filter { place -> place.part in document.partsById }) }
     val withParts = wantedParts.fold(trimmed) { document, wanted ->
         document.holdingInstanceOf(instance.id, wanted, moved after Joining.placementOf(this, wanted.id), moved.reflects)
     }

@@ -42,7 +42,9 @@ internal fun clearOfAxes(camera: Camera): Vec3 {
     var bestScore = Double.NEGATIVE_INFINITY
     for (way in 0 until WAYS) {
         val angle = 2 * PI * way / WAYS
-        val (x, y) = cos(angle) to sin(angle)
+        // Two doubles, never a pair: a pair boxes both, 2 KB a frame (BenchFrameProbe 2026-11-17).
+        val x = cos(angle)
+        val y = sin(angle)
         var apart = Double.POSITIVE_INFINITY
         for (axis in 0 until 3) {
             val ax = right.along(axis)

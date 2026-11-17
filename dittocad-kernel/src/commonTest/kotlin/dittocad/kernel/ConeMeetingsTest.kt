@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -12,6 +13,8 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -103,5 +106,23 @@ class ConeMeetingsTest {
         assertTrue(region.contains(through), "the point lies in the region")
         val curves = assertIs<SurfaceIntersection.Curves>(intersect(wall, chamfer, tolerance, region)).curves
         assertTrue(curves.any { it.point(it.parameter(through)).distanceTo(through) < 1e-9 }, "a curve passes through $through")
+    }
+
+    /**
+     * A plane slanted 20 degrees to a cone's axis, steeper than its 45-degree sides, cuts it in an ellipse, by formula:
+     * the cup's rim round between its wall and a flat of its handle is rolled along that ellipse's offset. The same
+     * plane over the apex meets only the nappe the cone's radius does not run on to, and so nothing.
+     */
+    @Test
+    fun aPlaneSlantedLessThanAConesSidesCutsItInAnEllipse() {
+        val n = Vec3(sin(0.35), 0.0, cos(0.35))
+        val plane = Plane(Frame.fromZ(Vec3(0.0, 0.0, 3.0), n))
+        val ellipse = assertIs<Ellipse>(assertIs<SurfaceIntersection.Curves>(intersect(plane, cone, tolerance)).curves.single())
+        (0 until 16).map { ellipse.point(it * 0.4) }.forEach { p ->
+            assertNear(0.0, plane.signedDistance(p), 1e-9, "off the plane")
+            assertNear(0.0, cone.signedDistance(p), 1e-9, "off the cone")
+        }
+        val beyond = Plane(Frame.fromZ(Vec3(0.0, 0.0, 15.0), n))
+        assertTrue(assertIs<SurfaceIntersection.Curves>(intersect(beyond, cone, tolerance)).curves.isEmpty())
     }
 }

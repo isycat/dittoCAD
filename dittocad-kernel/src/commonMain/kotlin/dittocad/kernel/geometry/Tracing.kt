@@ -649,7 +649,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
  * point of a surface that comes round near itself, as a spring's coils do, jumps from one part of its border to
  * another out there, and the curve followed ends in mid air, within [NEAR_JUMP] of the margin of the jump.
  */
-internal class Marcher(private val meeting: Meeting, region: Aabb, private val closed: List<Vec3> = emptyList()) {
+internal class Marcher(private val meeting: Meeting, private val region: Aabb, private val closed: List<Vec3> = emptyList()) {
     private val a = meeting.first
     private val b = meeting.second
     private val reach = region.size.length
@@ -756,8 +756,11 @@ internal class Marcher(private val meeting: Meeting, region: Aabb, private val c
      * Whether a walk that has come to [p] from [from] has left where the curve is wanted: a surface by more than a
      * little past its border, or the region. A seed is the point of the curve nearest a cell's centre, which lies
      * outside a region much longer than it is wide; a walk from there has not left the region while it comes nearer.
+     * Out of the region a walk ends where the surfaces come near touching: they may touch out there where no cell of the
+     * region looks, as two equal fillets whose spines cross do below the face they share, and no step reaches the point.
      */
-    private fun left(p: Vec3, from: Vec3): Boolean = meeting.beyond(p) > margin || outside(p).let { it > 0.0 && it >= outside(from) }
+    private fun left(p: Vec3, from: Vec3): Boolean = meeting.beyond(p) > margin || outside(p).let { it > 0.0 && it >= outside(from) } ||
+        (!region.contains(p, 0.0) && meeting.crossingSine(p) < NEARLY_TOUCHING)
 
     /** How far [p] lies outside the bounds: nothing within them. */
     private fun outside(p: Vec3): Double = Vec3(
@@ -794,6 +797,9 @@ internal class Marcher(private val meeting: Meeting, region: Aabb, private val c
 
     private companion object {
         const val MARGIN = 0.02
+
+        /** The sine at which surfaces crossing out of the region come near enough touching that a walk there ends. */
+        const val NEARLY_TOUCHING = 0.05
 
         /** A point this far past a border, against the region's size, is off the surface and not on its border. */
         const val OFF_SURFACE = 1e-9

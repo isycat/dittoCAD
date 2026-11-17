@@ -49,8 +49,11 @@ data class Camera(
     /** How far off looking straight along an axis, in radians, orbiting locks the view to it, where [orthoWhenFaceOn]. */
     val faceOnWithin: Double = 0.0,
 ) {
+    // The directions below are worked out once, as the camera is made, not at each asking: a frame asks them hundreds of
+    // times, each a new vector (motor encoder, a face picked: about 15 KB a frame, BenchFrameProbe 2026-11-17).
+
     /** The direction from the target to the eye. */
-    val facing: Vec3 get() = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch))
+    val facing: Vec3 = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch))
 
     /** Whether the view is parallel now: always where orthographic, and with ortho faces while it looks along an axis. */
     val orthographic: Boolean get() = when (projection) {
@@ -63,15 +66,15 @@ data class Camera(
     /** How far, in radians, the view looks off the axis nearest the way it looks. */
     val offAxis: Double get() = acos(facing.let { maxOf(abs(it.x), abs(it.y), abs(it.z)) }.coerceIn(-1.0, 1.0))
 
-    val eye: Vec3 get() = target + facing * distance
+    val eye: Vec3 = target + facing * distance
 
-    internal val forward: Vec3 get() = -facing
+    internal val forward: Vec3 = -facing
 
     // From the yaw alone, so a view straight down or straight up keeps its bearings.
 
     /** The screen's right and up, as directions in the model. */
-    val right: Vec3 get() = Vec3(-sin(yaw), cos(yaw), 0.0)
-    val up: Vec3 get() = right cross forward
+    val right: Vec3 = Vec3(-sin(yaw), cos(yaw), 0.0)
+    val up: Vec3 = right cross forward
 
     /**
      * The pixel a point projects to in a [width] by [height] image, with its depth along the view from the eye, or null

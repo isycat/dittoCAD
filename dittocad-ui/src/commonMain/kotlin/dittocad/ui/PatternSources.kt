@@ -21,16 +21,15 @@ import dittocad.model.evaluation.patternHolding
 import dittocad.model.evaluation.patternHoldingAssembly
 import dittocad.model.evaluation.patterningParts
 import dittocad.model.evaluation.settingPatternWay
-import dittocad.viewport.FaceKey
 import kotlin.math.ceil
 
-/** What a pattern repeats, parts and assemblies, and the face picked to set its direction or plane, where one was. */
-internal data class PatternSources(val parts: List<PartId>, val assemblies: List<AssemblyId>, val way: FaceKey? = null)
+/** What a pattern repeats, parts and assemblies, and the face or edge picked to set its direction or plane, where one was. */
+internal data class PatternSources(val parts: List<PartId>, val assemblies: List<AssemblyId>, val way: Pick? = null)
 
 /**
  * The parts and assemblies picked whole, the document looked at whole, that a pattern would repeat; null where none
- * are, or one is already a pattern's copy. A face of another part clicked with Ctrl after a part, which picks the two
- * faces as Join takes them, repeats the first face's part along or round the second, its way chosen first.
+ * are, or one is already a pattern's copy. A face or an edge of another part clicked with Ctrl after a part, which picks
+ * the part's face and it, repeats the first face's part along, round or in the second, its way chosen first.
  */
 internal fun Session.partsToPattern(): PatternSources? {
     if (view.inPart) return null
@@ -49,12 +48,22 @@ internal fun Session.partsToPattern(): PatternSources? {
     }
 }
 
-/** Two faces of two parts picked, as a part and a face of another clicked with Ctrl: the first's part, the second face as its way. */
+/**
+ * A face of a part and a face or an edge of another picked, as a part and either of those clicked with Ctrl: the face's
+ * part, the other as its way.
+ */
 private fun Session.facesToPattern(): PatternSources? {
-    val (first, second) = (view.selection as? Selection.Faces)?.faces?.takeIf { it.size == 2 } ?: return null
+    val picks = view.selection.picks
+    val first = picks.faces.firstOrNull() ?: return null
+    val way = when {
+        picks.vertices.isNotEmpty() || picks.datums.isNotEmpty() -> null
+        picks.faces.size == 2 && picks.edges.isEmpty() -> picks.faces[1].let { Pick.OnFace(it) to it.body }
+        picks.faces.size == 1 && picks.edges.size == 1 -> picks.edges[0].let { Pick.OnEdge(it) to it.body }
+        else -> null
+    } ?: return null
     val part = view.drawing.partOf(first.body)
-    val apart = part != view.drawing.partOf(second.body) && document.patternHolding(part) == null
-    return PatternSources(listOf(part), emptyList(), second).takeIf { apart }
+    val apart = part != view.drawing.partOf(way.second) && document.patternHolding(part) == null
+    return PatternSources(listOf(part), emptyList(), way.first).takeIf { apart }
 }
 
 /**
@@ -71,10 +80,15 @@ internal fun Session.patternParts() {
     takeWay(name, sources)
 }
 
-/** Gives pattern [name] the way picked with [sources] before the command, or waits for the next click to give it one. */
+/**
+ * Gives pattern [name] the way picked with [sources] before the command, or waits for the next click to give it one, as
+ * where what was picked gives it none: an edge for a mirror.
+ */
 private fun Session.takeWay(name: String, sources: PatternSources) {
-    view.pickingForParts = name
-    sources.way?.let { partRepeatPicked(name, Pick.OnFace(it)) }
+    val pattern = document.patterns.firstOrNull { it.name == name } ?: return
+    sources.way?.let { wayPicked(pattern, it) }?.let { changeDocument(document.settingPatternWay(name, it)) } ?: run {
+        view.pickingForParts = name
+    }
 }
 
 /**
@@ -102,15 +116,16 @@ internal fun Session.partRepeatPicked(name: String, pick: Pick?) {
     // One click, taken or not, ends the wait.
     view.pickingForParts = null
     val pattern = document.patterns.firstOrNull { it.name == name } ?: return
-    val way = when (pick) {
-        is Pick.OnDatum -> assemblyDatums()[pick.feature]?.let { wayFromDatum(pattern, it) }
-        is Pick.OnFace -> wayFromFace(pattern, pick.key.face)
-        is Pick.OnEdge -> (pick.key.edge.curve as? Line)?.takeIf {
-            pattern.way !is PatternWay.Mirror
-        }?.let { rowAlong(pattern, it.direction) }
-        else -> null
-    } ?: return
+    val way = pick?.let { wayPicked(pattern, it) } ?: return
     changeDocument(document.settingPatternWay(name, way))
+}
+
+/** What [pick], the model as drawn, gives [pattern]: see [partRepeatPicked]; null where it gives none. */
+private fun Session.wayPicked(pattern: PartPattern, pick: Pick): PatternWay? = when (pick) {
+    is Pick.OnDatum -> assemblyDatums()[pick.feature]?.let { wayFromDatum(pattern, it) }
+    is Pick.OnFace -> wayFromFace(pattern, pick.key.face)
+    is Pick.OnEdge -> (pick.key.edge.curve as? Line)?.takeIf { pattern.way !is PatternWay.Mirror }?.let { rowAlong(pattern, it.direction) }
+    is Pick.OnVertex -> null
 }
 
 /** What [face], as drawn, gives [pattern]: see [partRepeatPicked]. */

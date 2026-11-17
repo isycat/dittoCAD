@@ -1,4 +1,4 @@
-﻿# Settings for deploy-exe.ps1. Copy outside the repo, fill in, and pass with -Config.
+# Settings for deploy-exe.ps1. Copy outside the repo, fill in, and pass with -Config.
 @{
     # A worktree of this repo the script owns: it is checked out detached at each build.
     Worktree   = 'D:\workspace\dittoCAD-exe'
@@ -18,4 +18,10 @@
     # Optional: face moves that once crashed the app; each must finish (a refusal is fine).
     # @{ File = '<step file>'; Solid = 27; Face = 'face48'; Pull = '0.5' }
     FaceMoves  = @()
+    # Optional: edits the UI check makes on a file, off-screen, each of which must stand: not refused, the volume whole,
+    # changed and meshed after every step (UiEdits.kt). 'ball-cut' cuts a pocket into the first ball and moves it
+    # towards the pole; 'face-drag:<volume>/<face>:<mm>' drags that face's press-pull handle in steps; 'sketch-bar' opens a
+    # sketch and reads its bar; 'pattern-parts' patterns a part along another part's straight edge (UiBarChecks.kt).
+    # @{ File = '<step file>'; Edits = @('ball-cut', 'sketch-bar', 'pattern-parts') }
+    UiEdits    = @()
 }

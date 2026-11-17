@@ -136,10 +136,13 @@ private const val OWN_REACH = 1.0
  * gives [body] again, its faces named as they were, each corner where one of its own was and as many, and its volume
  * within [VOLUME] of it. A corner is where three faces or more meet: where a round face's seam ends is none, and a hole
  * bored again may turn its seam another way. A move back that fails is a failure of its own: it is said as [BACK_FAILED]. A move that
- * closed the face up leaves none to move back: it is said as [CLOSED].
+ * closed the face up leaves none to move back: it is said as [CLOSED]. One that took other faces in, as the floor of a
+ * blind hole from the far side that the face moved past, leaves them none to come back by: it is said as [TOOK_IN].
  */
 private fun backAgain(body: Body, moved: Body, face: Face, by: Double, failed: (Failure) -> Unit): String? {
     if (moved.faces.none { it.name == face.name }) return CLOSED
+    (body.faces.map { it.name.value }.toSet() - moved.faces.map { it.name.value }.toSet()).takeIf { it.isNotEmpty() }
+        ?.let { return "$TOOK_IN: $it" }
     val again = when (val back = guarded { Shells.moveFace(moved, face.name, -by) }) {
         is Outcome.Done -> back.value
         is Outcome.Failed -> return "$BACK_FAILED: ${back.failure.message}".also { failed(back.failure) }
@@ -186,6 +189,9 @@ private const val DRIFTED = "DRIFTED"
 /** How a move is said that closed its face up: nothing is left of the face to move back, and nothing failed. */
 private const val CLOSED = "CLOSED"
 
+/** How a move is said that took faces besides its own in: they are not there to come back when it is moved back. */
+private const val TOOK_IN = "TOOK IN"
+
 /** How a move is said whose move back failed. */
 private const val BACK_FAILED = "BACK FAILED"
 
@@ -200,6 +206,7 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
     val wrong = made.filter { it.back?.startsWith(WRONG) == true }
     val drifted = made.filter { it.back?.startsWith(DRIFTED) == true }
     val closed = made.filter { it.back == CLOSED }
+    val tookIn = made.filter { it.back?.startsWith(TOOK_IN) == true }
     val crashed = failed.count { CRASHED in it.refusals.last()!! } + backFailed.count { CRASHED in it.back!! }
     val own = (failed + backFailed).filter { it.own != null }
     appendLine("# Move audit: ${kind.name.lowercase()} faces, out and in by ${tiers.joinToString(", then ")} mm")
@@ -225,9 +232,9 @@ private fun report(kind: AuditKind, tiers: List<Double>, solids: List<String>, t
     }
     appendLine()
     appendLine(
-        "Made: ${made.size}; moved back to the body it was: ${made.size - wrong.size - backFailed.size - closed.size}" +
+        "Made: ${made.size}; moved back to the body it was: ${made.size - wrong.size - backFailed.size - closed.size - tookIn.size}" +
             " (its volume between a millionth and ten off in ${drifted.size}); not: ${wrong.size}; move back failed: ${backFailed.size};" +
-            " the face closed up, none left to move back: ${closed.size}",
+            " the face closed up, none left to move back: ${closed.size}; other faces taken in, not there to come back: ${tookIn.size}",
     )
     if (wrong.isNotEmpty()) {
         appendLine()

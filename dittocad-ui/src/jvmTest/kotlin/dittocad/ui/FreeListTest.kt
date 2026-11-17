@@ -78,6 +78,8 @@ class FreeListTest {
         fun onBar(words: String) = onAllNodes(hasContentDescription(words, substring = true) and hasAnyAncestor(hasTestTag(SKETCH_BAR)))
             .fetchSemanticsNodes().isNotEmpty()
         assertTrue(onBar(Sweep.EXTRUDE.title), "nothing picked: the sketch can be extruded")
+        assertTrue(onBar(Sweep.REVOLVE.title), "and revolved, from the bar (report 502)")
+        assertTrue(onBar("${Sweep.SWEEP.title}: draw its path in another sketch first"), "Sweep shows, saying what it waits for")
         assertFalse(onBar("Split into a sketch"), "splitting is on the curves' menu, not the bar")
         assertFalse(onAllNodes(hasTestTag(SKETCH_FREEDOM) and hasAnyAncestor(hasTestTag(SKETCH_BAR))).fetchSemanticsNodes().isNotEmpty())
         onNodeWithTag(SKETCH_FREEDOM).assertExists()

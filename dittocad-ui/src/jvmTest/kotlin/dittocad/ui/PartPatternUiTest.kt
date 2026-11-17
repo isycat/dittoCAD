@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -19,6 +20,7 @@ import dittocad.model.evaluation.addingAssembly
 import dittocad.model.evaluation.dissolvingPattern
 import dittocad.model.evaluation.movingPart
 import dittocad.model.evaluation.settingPatternWay
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.Ray
 import kotlin.math.abs
 import kotlin.test.Test
@@ -157,6 +159,29 @@ class PartPatternUiTest {
         assertTrue(Workspace(session).runCommand(MIRROR_PARTS))
         assertNull(session.view.pickingForParts)
         assertEquals(PatternWay.Mirror(listOf(0.0, 0.0, 1.0), "5 mm"), session.document.patterns.single().way)
+    }
+
+    @Test
+    fun aStraightEdgeOfAnotherPartClickedWithCtrlBeforePatternPartsSetsItsRowAndAMirrorStillWaits() {
+        val block = session.view.shown.faces.first { session.view.drawing.partOf(it.body) == p2 }
+        val top = baseTop()
+        val alongY = top.face.loops.flatMap { it.coedges }.map { it.edge }.first { edge ->
+            (edge.curve as? Line)?.direction?.let { abs(abs(it.y) - 1.0) < 1e-9 } == true
+        }
+        val edge = EdgeKey(top.body, alongY, emptySet())
+        session.view.select(Pick.OnFace(block))
+        session.view.select(Pick.OnEdge(edge), adding = true)
+        assertEquals(Selection.Mixed(listOf(block), listOf(edge), emptyList()), session.view.selection, "the part's face and the edge")
+        assertTrue(Workspace(session).runCommand(PATTERN_PARTS))
+        assertNull(session.view.pickingForParts, "its way already picked: no click awaited")
+        val way = session.document.patterns.single().way as PatternWay.Row
+        assertEquals(1.0, abs(way.direction[1]), 1e-9, "along the edge")
+        assertEquals("15 mm", way.spacing)
+        session.undo(2)
+        session.view.select(Pick.OnFace(block))
+        session.view.select(Pick.OnEdge(edge), adding = true)
+        assertTrue(Workspace(session).runCommand(MIRROR_PARTS))
+        assertEquals(session.document.patterns.single().name, session.view.pickingForParts, "an edge gives no plane: a click awaited")
     }
 
     @Test

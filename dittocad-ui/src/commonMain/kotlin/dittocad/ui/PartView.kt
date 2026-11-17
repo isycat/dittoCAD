@@ -358,6 +358,9 @@ class PartView(internal val session: Session) {
     /** A picked face's own sizes as last worked out, with what they were worked out for: see `ownSizes`. */
     internal var ownSizesLast: Pair<List<Any>, List<Annotation>>? = null
 
+    /** The bodies before the face moves picked faces' handles show, kept: see [BeforeMoves]. */
+    internal val beforeMoves = BeforeMoves()
+
     /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
     internal val faceReach = FaceReach({ selection }) { work, done -> session.evaluations.runAside(work, done) }
 
@@ -519,7 +522,8 @@ class PartView(internal val session: Session) {
     }
 
     // The face last clicked to pick its part whole, while the document is looked at whole: a joint's first face.
-    private var wholeFace: FaceKey? = null
+    var wholeFace: FaceKey? = null
+        private set
 
     /**
      * Picks [key], or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it out; null

@@ -8,23 +8,20 @@ import dittocad.model.document.PartId
 import dittocad.model.document.PartLink
 
 /** The part [part] is made as: its source where it is a linked instance, through instances of instances; else itself. */
-fun Document.sourceOf(part: PartId): PartId {
-    val byId = parts.associateBy { it.id }
-    return generateSequence(part) { at -> byId[at]?.link?.source?.takeIf { it in byId && it != at } }.take(parts.size + 1).last()
-}
+fun Document.sourceOf(part: PartId): PartId = linkChain(part).last()
+
+/** [part] and each part it is linked to in turn, to its source; never longer than the parts there are. */
+private fun Document.linkChain(part: PartId): Sequence<PartId> =
+    generateSequence(part) { at -> partsById[at]?.link?.source?.takeIf { it in partsById && it != at } }.take(parts.size + 1)
 
 /**
  * Whether [part] is made reflected: its [source][sourceOf] made as its features make it, then reflected, where an odd
  * number of the links from it to the source are mirrored, the source itself made reflected counting as one more.
  */
-fun Document.isMirrorImage(part: PartId): Boolean = linksMirror(part) != (parts.firstOrNull { it.id == sourceOf(part) }?.reflected == true)
+fun Document.isMirrorImage(part: PartId): Boolean = linksMirror(part) != (partsById[sourceOf(part)]?.reflected == true)
 
 /** Whether an odd number of the links from [part] to its source are mirrored. */
-private fun Document.linksMirror(part: PartId): Boolean {
-    val byId = parts.associateBy { it.id }
-    return generateSequence(part) { at -> byId[at]?.link?.source?.takeIf { it in byId && it != at } }.take(parts.size + 1)
-        .count { byId[it]?.link?.mirrored == true } % 2 == 1
-}
+private fun Document.linksMirror(part: PartId): Boolean = linkChain(part).count { partsById[it]?.link?.mirrored == true } % 2 == 1
 
 /** A link to what [part] is made from, mirrored as it is: what a linked instance of [part] holds. */
 fun Document.linkLike(part: PartId): PartLink = PartLink(sourceOf(part), mirrored = linksMirror(part))

@@ -20,6 +20,7 @@ import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -27,8 +28,10 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.Touch
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.beyond
+import dittocad.kernel.geometry.branchToward
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hessian
 import dittocad.kernel.geometry.intersect
@@ -989,11 +992,10 @@ internal class Resurfacing(
         val region = Aabb.of(listOf(start, end, middle)).let {
             Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach))
         }
-        val meeting = intersect(first, second, tolerance, region, going) as? SurfaceIntersection.Curves
-        val curves = meeting?.curves.orEmpty()
+        val (curves, byEnds) = meetingIn(edge, first to second, start to end, Searching(region, tolerance, going))
         // Along a curve the two only touch on, the steps towards a middle point crawl and stop short: its ends place it.
         val miss = { curve: Curve ->
-            val placed = if (curve in meeting?.touching.orEmpty()) listOf(start, end) else listOf(start, end, middle)
+            val placed = if (curve in byEnds) listOf(start, end) else listOf(start, end, middle)
             placed.maxOf { curve.point(curve.parameter(it)).distanceTo(it) }
         }
         // Two round faces of one radius whose axes cross meet in two curves that cross each other, as two fillets at a
@@ -1298,3 +1300,42 @@ private fun shorterBy(curve: Curve, start: Vec3, end: Vec3, middle: Vec3): Boole
 /** Whether closed [curve] runs round the way [edge] did, judged at its point nearest [at]. */
 private fun runsAlong(curve: Curve, edge: Edge, at: Vec3): Boolean =
     (curve.derivative(curve.parameter(at)) dot edge.curve.derivative(edge.parameterOf(at))) >= 0.0
+
+/** How far round its two corners, against the way between them, a branch from where two rounds touched is traced: as a fillet's own seam is. */
+private const val SEAM_MARGIN = 0.5
+
+/** A region a meeting is searched for in, to a tolerance, while the search is [going]. */
+private class Searching(val region: Aabb, val tolerance: Tolerance, val going: () -> Boolean)
+
+/**
+ * The branch of [surfaces]' meeting that leaves the corner of [ends] where [branch], [edge]'s curve, left the point
+ * the two touched at, toward its other corner, traced about the two alone: as the fillets the two are met there.
+ */
+private fun fromTouch(edge: Edge, surfaces: Pair<Surface, Surface>, ends: Pair<Vec3, Vec3>): Curve? {
+    val branch = edge.curve as? TouchingBranch ?: return null
+    val (first, second) = surfaces
+    val atStart = branch.point(0.0).distanceTo(edge.startVertex.position) <= branch.point(0.0).distanceTo(edge.endVertex.position)
+    val (from, to) = if (atStart) ends else ends.second to ends.first
+    // Only about the two corners: the two may touch again further on, as a round on an end and one on a cone beside
+    // it do two radii up from the face both run on.
+    val margin = Vec3(1.0, 1.0, 1.0) * (from.distanceTo(to) * SEAM_MARGIN)
+    val box = Aabb.of(listOf(from, to)).let { Aabb(it.min - margin, it.max + margin) }
+    return outcomeOf { branchToward(Meeting(first, second), Touch(first, second, from), to - from, box) }.orNull()
+}
+
+/**
+ * The curves [surfaces] meet in about [edge] [within] a region, with those its [ends] alone place. Two rounds that
+ * touch at a corner of the edge, as a fillet's run round a corner of the edge it rounds, are met from that point, as
+ * the fillet met them: a search of the region for every branch would end at the point, and it is long. Where that
+ * fails, the region is searched.
+ */
+private fun meetingIn(
+    edge: Edge,
+    surfaces: Pair<Surface, Surface>,
+    ends: Pair<Vec3, Vec3>,
+    within: Searching,
+): Pair<List<Curve>, Set<Curve>> {
+    fromTouch(edge, surfaces, ends)?.let { return listOf(it) to setOf(it) }
+    val meeting = intersect(surfaces.first, surfaces.second, within.tolerance, within.region, within.going) as? SurfaceIntersection.Curves
+    return meeting?.curves.orEmpty() to meeting?.touching.orEmpty().toSet()
+}

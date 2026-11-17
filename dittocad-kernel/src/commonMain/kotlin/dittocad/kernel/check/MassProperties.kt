@@ -34,6 +34,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.EdgeSum
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Kept
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Summing
 import kotlin.math.PI
@@ -289,18 +290,33 @@ private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base =
 private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
     val curve = coedge.edge.curve
+    var before: Vec2? = null
     return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + along(curve, a, b, areaAlone) { passing ->
-            val uv = surface.parameters(passing.point)
+            val uv = surface.parametersBeside(passing.point, before).also { before = it }
             val du = surface.uRate(uv, passing.rate)
             val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
             when {
-                du == 0.0 -> Integrals.ZERO
+                // At the point a patch closes to, where `H` is summed from, u is anything and `H` nothing.
+                du == 0.0 || (uv.y == base && !du.isFinite()) -> Integrals.ZERO
                 area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
                 else -> across(base, uv, crossing?.patch) * du
             }
         }
     }
+}
+
+/**
+ * The parameters of [p], searched for first from [before], those of the point the edge was last summed at, where the
+ * surface is a file's B-spline or one set off from it: each point of a rule along an edge of the cut bench's bottle
+ * asked a search of the whole surface, two thirds of the three seconds its volume took.
+ */
+private fun Surface.parametersBeside(p: Vec3, before: Vec2?): Vec2 = when {
+    before == null -> parameters(p)
+    this is BSplineSurface -> parametersNear(p, before, LOOSEST_FIT)
+    // A file's edge lies a few micrometres off a face set off from another (1.2 to 4.8 on the cut bench's bottle).
+    this is OffsetSurface -> parametersNear(p, before, OFFSET_EDGE_FIT)
+    else -> parameters(p)
 }
 
 /** `H` at [uv] from [base], by a rule across the surface. */
@@ -366,7 +382,7 @@ private fun Face.crossing(patch: BSplineSurface): Crossing {
     val turned = rim.closes.filter { it.second != 0 }
     // A face that comes to the one side where its patch closes to a point is integrated from that side, along which u or
     // v is anything and no edge runs: what lies across from it then needs no side of its own.
-    apexOf(patch, low, high)?.takeIf { turned.isEmpty() }?.let { (acrossU, level) -> return Crossing(patch, acrossU, level) }
+    apexOf(patch, low, high)?.takeIf { turned.isEmpty() || !it.first }?.let { (acrossU, level) -> return Crossing(patch, acrossU, level) }
     val fromStart = turned.sumOf { it.second } != 0
     // Where the turns hold a side that closes to a point, as a dome's rim holds its pole, from that side.
     val start = rim.held ?: patch.spanV.start
@@ -436,9 +452,13 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
     val pieces = (coedge.startParameter to coedge.endParameter).let { (from, to) ->
         if (inRuns(curve)) listOf(from, to) else breaks(curve, from, to)
     }
+    var before: Vec2? = null
     return pieces.zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + along(curve, a, b, areaAlone = false) { passing ->
-            val uv = surface.parameters(passing.point)
+            // On the patch itself a point's parameters are stepped to in fewer evaluations from its spread than from a
+            // point of the rule half an edge away; set off from it, each asks its whole search twice over.
+            val uv = (if (surface is OffsetSurface) surface.parametersBeside(passing.point, before) else surface.parameters(passing.point))
+                .also { before = it }
             val (du, dv) = surface.derivatives(uv)
             val normal = du cross dv
             val vRate = ((du cross passing.rate) dot normal) / (normal dot normal)
@@ -717,6 +737,8 @@ private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Do
         (sum + (above + below) * w) to (sizes + (above.sizes + below.sizes) * w)
     }.let { (sum, sizes) -> sum * half to sizes * abs(half) }
 }
+
+private const val OFFSET_EDGE_FIT = 10 * LOOSEST_FIT
 
 /** A face comes to a side of its patch's parameters where it reaches this share of their span from it. */
 private const val APEX_REACH = 1e-6

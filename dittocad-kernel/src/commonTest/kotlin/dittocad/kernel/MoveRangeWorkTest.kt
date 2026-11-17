@@ -41,6 +41,9 @@ private const val RIM = 10.0
 private const val ROUND_BUILT = 44L
 private const val FILLET = 2.0
 
+/** How much further in all than its range a hole's trial moves go, at most: a quarter above what they take. */
+private const val TRAVELLED = 20.0
+
 /** The most times a range takes the fillets beside its face off or fills the holes beside it: once each way of getting there. */
 private const val READIED = 2L
 
@@ -122,6 +125,27 @@ class MoveRangeWorkTest {
         val (range, built, _) = counted { Shells.moveRange(rounded, round) }
         assertTrue(range.start.isFinite() && range.endInclusive.isFinite(), "bounded both ways: $range")
         assertTrue(built <= ROUND_BUILT, "the range built $built bodies")
+    }
+
+    /**
+     * A face with points its body turns at ahead of it is not asked first whether it goes a kilometre: a move refused far
+     * off costs as much as the way is long (owner report 469: a corner round of a case's wall pushed in took 32 s to be
+     * refused at a kilometre, 21 s more at half of that, 60 ms at 100 mm, and its range 71 s). A hole's range is sought
+     * out from where its wall stands, the moves tried going no further in all than [TRAVELLED] times as far as it goes:
+     * they went 50,000 times as far, a kilometre and more.
+     */
+    @Test
+    fun aHoleIsNotWidenedAKilometreFirst() {
+        val bit = cylinder(6.0, 30.0, Frame.WORLD.copy(origin = Vec3(30.0, 20.0, -10.0)), "hole")
+        val drilled = Booleans.subtract(box(60.0, 40.0, 10.0, name = "plate"), bit).orThrow()
+        val travelled = MoveWork.travelled
+        val range = Shells.moveRange(drilled, FaceName("hole.side0"))
+        val gone = MoveWork.travelled - travelled
+        assertTrue(
+            abs(range.start + 14.0) <= 1e-3 && abs(range.endInclusive - 6.0) <= 1e-3,
+            "wider to the plate's side, narrower to nothing: $range",
+        )
+        assertTrue(gone <= TRAVELLED * (range.endInclusive - range.start), "the moves tried went $gone mm for a range of $range")
     }
 
     /**

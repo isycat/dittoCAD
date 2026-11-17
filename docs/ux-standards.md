@@ -103,6 +103,10 @@ Added since and not kinds, each now taken out again:
   seen within reach (the first is what a click picks), the construction geometry there, every face under the press,
   nearest first, and the vertices and edges within reach hidden behind the model; then what the nearest is in: its volume, the element that made it and each composite element holding
   that, or, looking at the document whole, its part (owner reports 286, 512, 514).
+- **Looking at the document whole, Ctrl adds another part's face or edge to a part's face.** A click picks a part
+  whole (report 148); a face or a straight edge of another part then clicked with Ctrl picks the face clicked first and
+  it. Join joins two faces; Pattern parts and Mirror parts repeat the first face's part along, round or in the second,
+  waiting for no click where it gives them a way (PartPatternUiTest).
 - **Any axis input takes a round thing.** Wherever an action asks for an axis (a revolve, a circular pattern, a
   hinge, a line, a direction), a cylindrical, conical or toroidal face, a circle or arc edge, a hole, or a round sketch
   curve gives its own axis. The axis is linked to what gave it, as every link is (it follows edits and can be

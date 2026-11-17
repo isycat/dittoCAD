@@ -917,7 +917,13 @@ data class Document(
     /** Parts repeated as linked instances of them, each copy placed from its source. */
     val patterns: List<PartPattern> = emptyList(),
 ) {
-    fun part(id: PartId): Part = parts.first { it.id == id }
+    /** The parts by id, found once a document however many are looked up: an assembly of hundreds asks per part; the first of an id. */
+    val partsById: Map<PartId, Part> by lazy { parts.asReversed().associateBy { it.id } }
+
+    fun part(id: PartId): Part = partsById[id] ?: throw NoSuchElementException("no part $id")
+
+    /** Each part's place by the part, found once a document as [partsById] finds parts; the first of a part. */
+    val placesByPart: Map<PartId, PartPlace> by lazy { places.asReversed().associateBy { it.part } }
 
     fun drawing(id: DrawingId): Drawing = drawings.first { it.id == id }
 

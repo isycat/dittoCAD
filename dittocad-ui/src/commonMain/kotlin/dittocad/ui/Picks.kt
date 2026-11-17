@@ -265,7 +265,8 @@ fun PartView.select(pick: Pick?, adding: Boolean = false) {
         // A face as faces are picked, the whole part while the document is looked at whole.
         is Pick.OnFace -> select(pick.key, adding)
         is Pick.OnEdge -> select(
-            whole(pick.key.body)
+            pick.key.takeIf { adding }?.let(::besidePart)
+                ?: whole(pick.key.body)
                 ?: if (adding) picked(now.faces, now.edges.toggled(pick.key), now.vertices, datums) else Selection.Edges(listOf(pick.key)),
         )
         is Pick.OnVertex -> select(
@@ -301,6 +302,16 @@ private fun PartView.besideVolume(pick: Pick): Selection? {
             is Pick.OnFace -> held
         }
     }
+}
+
+/**
+ * Edge [key] of another part clicked with Ctrl beside a part picked whole by its face, the document looked at whole: the
+ * face and the edge, the part and the way to repeat it along; null anywhere else.
+ */
+private fun PartView.besidePart(key: EdgeKey): Selection? {
+    val part = (selection as? Selection.Part)?.id
+    val face = wholeFace?.takeIf { !inPart && part != null && drawing.partOf(it.body) == part && drawing.partOf(key.body) != part }
+    return face?.let { picked(listOf(it), listOf(key)) }
 }
 
 /** The part [body] is of, picked whole, while the document is looked at whole; null within a part. */

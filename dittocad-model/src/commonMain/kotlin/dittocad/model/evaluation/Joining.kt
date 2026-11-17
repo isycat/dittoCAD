@@ -224,8 +224,7 @@ object Joining {
     }
 
     /** Where [part] is placed in [document]: as its place says, else where its own features put it. */
-    fun placementOf(document: Document, part: PartId): Transform =
-        document.places.firstOrNull { it.part == part }?.let(::transformOf) ?: Transform.IDENTITY
+    fun placementOf(document: Document, part: PartId): Transform = document.placesByPart[part]?.let(::transformOf) ?: Transform.IDENTITY
 
     /** [placement] written as a place of [part]. */
     fun placeOf(part: PartId, placement: Transform): PartPlace {

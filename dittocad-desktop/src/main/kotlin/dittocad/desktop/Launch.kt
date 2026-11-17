@@ -14,6 +14,7 @@ data class Launch(
     val uiCheck: String? = null,
     val orbitCheck: Int? = null,
     val windowCheck: Boolean = false,
+    val uiEdits: List<String> = emptyList(),
 ) {
     /**
      * Pictures drawn off-screen: the window's content to [picture], the opening card's face to [card] where named, and a
@@ -22,7 +23,7 @@ data class Launch(
     data class Snapshot(val picture: String, val card: String?, val selectHole: Boolean, val palette: Boolean, val drawing: String? = null)
 
     companion object {
-        /** [args] read as `[--gpu-check <png>] [--ui-check <png>] [--snapshot <png> [--card <png>] [--drawing <png>] [--select-hole] [--palette]] [file ...]`. */
+        /** [args] read as `[--gpu-check <png>] [--ui-check <png> [--ui-edit <edit> ...]] [--snapshot <png> [--card <png>] [--drawing <png>] [--select-hole] [--palette]] [file ...]`. */
         fun of(args: Array<String>): Launch {
             val valued = args.withIndex().filter { (_, arg) -> arg in VALUED }
             valued.forEach { (at, arg) -> require(at + 1 < args.size) { "$arg needs a file after it" } }
@@ -38,6 +39,7 @@ data class Launch(
                 valueOf(UI_CHECK),
                 valueOf(ORBIT_CHECK)?.toInt(),
                 WINDOW_CHECK in args,
+                valued.filter { it.value == UI_EDIT }.map { args[it.index + 1] },
             )
         }
 
@@ -64,8 +66,11 @@ data class Launch(
         /** Drives the app off-screen by pointer events and checks it answers, file by file. */
         private const val UI_CHECK = "--ui-check"
 
+        /** With --ui-check, an edit made on each file in place of the check's own steps, as UiEdits.kt reads it; repeatable. */
+        private const val UI_EDIT = "--ui-edit"
+
         /** Opens the app in a real window off every screen, never focused, driven by events posted inside it. */
         private const val WINDOW_CHECK = "--window-check"
-        private val VALUED = setOf(SNAPSHOT, CARD, DRAWING, GPU_CHECK, UI_CHECK, ORBIT_CHECK)
+        private val VALUED = setOf(SNAPSHOT, CARD, DRAWING, GPU_CHECK, UI_CHECK, ORBIT_CHECK, UI_EDIT)
     }
 }

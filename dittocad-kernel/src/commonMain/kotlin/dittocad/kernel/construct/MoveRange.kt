@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
+import kotlin.math.abs
 import kotlin.math.round
 
 /**
@@ -70,9 +71,13 @@ internal class MoveRange(
     /** How far the faces round the face can be made to meet each way, no body checked but one for each change on the way. */
     fun horizons(): ClosedFloatingPointRange<Double> = listOf(-1.0, 1.0).map { sign -> sign * (horizon(sign) ?: 0.0) }.let { it[0]..it[1] }
 
-    private fun moves(distance: Double): Boolean {
+    /** What each distance tried said: a distance is tried once, a refusal at the end of a range costing a whole search. */
+    private val tried = HashMap<Double, Boolean>()
+
+    private fun moves(distance: Double): Boolean = tried.getOrPut(distance) {
         whileWanted(going)
-        return outcomeOf { FaceMoves.moved(body, face, distance, tolerance, ready, going) } is Outcome.Done
+        MoveWork.travelled += abs(distance)
+        outcomeOf { FaceMoves.moved(body, face, distance, tolerance, ready, going) } is Outcome.Done
     }
 
     /**
@@ -104,9 +109,10 @@ internal class MoveRange(
 
     /**
      * A distance the face goes [sign]'s way and a further one it does not, or none where it goes on without end: either
-     * side of where its faces can no longer be made to meet, where it goes that far. Where nothing short of [FAR] stops
-     * it, the end is sought among [stops] if there are any, a short move tried first, and out from where the face stands
-     * if there are none.
+     * side of where its faces can no longer be made to meet, where it goes that far. Otherwise the end is sought out
+     * from where the face stands. A face with no [stops] ahead is first asked whether it goes [FAR]; one with stops is
+     * asked that last, since a move refused far off costs as much as the way is long (a corner of a case's wall pushed
+     * in: 32 s refused at a kilometre, 60 ms at 100 mm).
      */
     private fun bracket(sign: Double, stops: List<Double>, moves: (Double) -> Boolean): Pair<Double, Double>? {
         val shut = horizon(sign)?.takeIf { it.isFinite() }
@@ -114,9 +120,8 @@ internal class MoveRange(
         val stopped = { at: Double -> !unrounds || !moves(at) }
         return when {
             shut != null && past != null && stopped(past) -> if (moves(shut)) shut to past else nearFirst(RESOLUTION, shut, moves)
-            moves(FAR) -> null
-            stops.isEmpty() -> grown(past ?: RESOLUTION, moves)
-            else -> nearFirst(past ?: RESOLUTION, FAR, moves)
+            stops.isEmpty() -> if (moves(FAR)) null else grown(past ?: RESOLUTION, moves)
+            else -> grown(past ?: RESOLUTION, moves).takeUnless { (_, bad) -> bad >= FAR && moves(FAR) }
         }
     }
 
@@ -157,7 +162,7 @@ internal class MoveRange(
         if (bad - good <= RESOLUTION) return good to bad
         val apart = { kept: List<Double>, at: Double -> if (at > kept.last() + RESOLUTION) kept + at else kept }
         val marks = stops.filter { it < bad - RESOLUTION }.fold(listOf(good), apart) + bad
-        val middle = { stretch: Int -> (marks[stretch] + marks[stretch + 1]) / 2 }
+        val middle = { stretch: Int -> between(marks[stretch], marks[stretch + 1]) }
         val gone = lastGone(-1, marks.size - 1) { moves(middle(it)) }
         val last = if (gone < 0) good else middle(gone)
         val first = if (gone + 1 >= marks.size - 1) bad else middle(gone + 1)
@@ -184,8 +189,17 @@ internal class MoveRange(
 
     private tailrec fun halved(last: Double, first: Double, moves: (Double) -> Boolean): Pair<Double, Double> {
         if (first - last <= RESOLUTION) return last to first
-        val between = (last + first) / 2
-        return if (moves(between)) halved(between, first, moves) else halved(last, between, moves)
+        val middle = between(last, first)
+        return if (moves(middle)) halved(middle, first, moves) else halved(last, middle, moves)
+    }
+
+    /**
+     * About half way from [low] to [high]: the whole micrometre nearest the middle where one lies between them, so the
+     * halving ends on whole micrometres and the whole micrometre [reach] tries last is one already tried.
+     */
+    private fun between(low: Double, high: Double): Double {
+        val middle = (low + high) / 2
+        return (round(middle / RESOLUTION) * RESOLUTION).takeIf { it > low && it < high } ?: middle
     }
 
     private companion object {

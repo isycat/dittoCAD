@@ -3,6 +3,7 @@ package dittocad.kernel.boolean
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
@@ -13,6 +14,7 @@ import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.runsOnPast
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -25,6 +27,7 @@ import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.holds
+import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
 import kotlin.math.abs
@@ -53,8 +56,20 @@ internal class Arrangement(
             met.values.forEach { vertices.unify(it, own.linear) }
             ofTool.mapValues { (_, stood) -> met.getValue(stood) }
         }
+    private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
+
+    /**
+     * Each face of the tool that is a face of the target too, on one surface with one boundary over one region, with the
+     * target's: its twin, however far a file's edges lie off it. Where one solid holds the other's face, the pairs it makes with the other's faces are pairs of
+     * one solid's own faces, which meet only on their boundaries, so nothing is traced for them: a solid Booleaned with
+     * itself, or with a copy holding faces of its own, met as a solid of B-spline faces meets its tangent neighbours,
+     * along their shared edges, takes minutes for nothing.
+     */
+    private val twins: Map<Face, Face> = met.filter { (face, other) -> twinned(face, other) }.associate { (face, other) -> other to face }
+    private val twinOfTarget: Map<Face, Face> = twins.entries.associate { (tool, target) -> target to tool }
+
     private val splits = (splitsAtVertices(target, tool) + splitsAtVertices(tool, target))
-        .plus(crossings(target, tool) + crossings(tool, target))
+        .plus(crossings(target, tool, twins.keys) + crossings(tool, target, twinOfTarget.keys))
         .groupBy({ it.edge }, { it.vertex to it.at })
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = target.edges.associateWith { cutIntoPieces(it, target) } + tool.edges.associateWith { cutIntoPieces(it, tool) }
@@ -84,7 +99,6 @@ internal class Arrangement(
 
     private val vertexSets = HashMap<Face, List<Vertex>>()
     private val boundaries = HashMap<Face, List<Edge>>()
-    private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
 
     /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
     val pairs: Int get() = met.size
@@ -154,16 +168,21 @@ internal class Arrangement(
         return Split(edge, vertex, t).takeIf { edge.curve.point(t).distanceTo(vertex.position) <= tolerance.linear }
     }
 
-    private fun splitsAtVertices(edges: Body, points: Body): List<Split> =
-        overlapping(edges.edges, points.vertices.map(canonical::getValue).distinct(), tolerance.linear, Edge::bounds) {
-            Aabb(it.position, it.position)
-        }
+    /**
+     * Where [points]' vertices split [edges]' edges. One that is a vertex of the edges' own solid splits none: it lies on
+     * another of its edges only where that solid touches itself, as it does with no vertex there.
+     */
+    private fun splitsAtVertices(edges: Body, points: Body): List<Split> {
+        val own = edges.vertices.mapTo(HashSet(), canonical::getValue)
+        val others = points.vertices.map(canonical::getValue).distinct().filter { it !in own }
+        return overlapping(edges.edges, others, tolerance.linear, Edge::bounds) { Aabb(it.position, it.position) }
             .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
+    }
 
-    private fun crossings(edges: Body, faces: Body): List<Split> =
-        overlapping(edges.edges, faces.faces, tolerance.linear, Edge::bounds, Face::extent).flatMap { (edge, face) ->
-            crossings(edge, face)
-        }
+    /** Where [faces]' faces split [edges]' edges, but those [shared] with the edges' own solid, which it touches only as it touches itself. */
+    private fun crossings(edges: Body, faces: Body, shared: Set<Face>): List<Split> =
+        overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
+            .flatMap { (edge, face) -> crossings(edge, face) }
 
     /** Where [edge] meets [face]: the edge splits there, and so does any edge of the face it meets on the boundary. */
     private fun crossings(edge: Edge, face: Face): List<Split> =
@@ -269,7 +288,8 @@ internal class Arrangement(
     }
 
     private fun imprint(face: Face, other: Face): List<Cut> {
-        if (eitherSideOfAPlane(face, other)) return emptyList()
+        // A face the solids share is cut by nothing the other holds of it: their boundaries are one.
+        if (twins[other] === face || eitherSideOfAPlane(face, other) || ownPair(face, other)) return emptyList()
         return when (val meeting = meetingOf(face, other)) {
             SurfaceIntersection.Coincident -> overlap(face, other) + overlap(other, face)
             is SurfaceIntersection.Unsupported -> fail(
@@ -284,6 +304,21 @@ internal class Arrangement(
                 section(it, face, other, meeting.crossings)
             }
         }
+    }
+
+    /** Whether [face] of the target and [other] of the tool are two faces of one solid, by the twin either has in the other solid. */
+    private fun ownPair(face: Face, other: Face): Boolean =
+        twins[other]?.let { it !== face } == true || twinOfTarget[face]?.let { it !== other } == true
+
+    /** Whether [face] of the target and [other] of the tool are one face: one surface, one boundary, one region. */
+    private fun twinned(face: Face, other: Face): Boolean {
+        if (!face.surface.coincidesWith(other.surface, tolerance, face.edges.first().startVertex.position)) return false
+        val corners = { of: Face -> of.edges.flatMapTo(HashSet()) { listOf(canonical[it.startVertex], canonical[it.endVertex]) } }
+        val middles = { of: Face -> of.edges.map { it.midpoint } }
+        val alike = { a: List<Vec3>, b: List<Vec3> -> a.all { p -> b.any { it.distanceTo(p) <= tolerance.linear } } }
+        if (corners(face) != corners(other) || !alike(middles(face), middles(other)) || !alike(middles(other), middles(face))) return false
+        val inner = outcomeOf { other.interiorPoints().firstOrNull() }.orNull() ?: return false
+        return face.locate(inner, tolerance) == Containment.INSIDE
     }
 
     /**
@@ -351,11 +386,15 @@ internal class Arrangement(
         val ends = (curve as? TouchingBranch)?.let { listOf(0.0, it.span) }.orEmpty()
             .filter { curve.point(it).distanceTo(vertex.position) <= tolerance.linear }
         if (ends.isNotEmpty()) return ends.map { it to vertex }
+        // A piece's curve that runs on past its surface's crease, beside the point the surface closes to, comes by a vertex
+        // out there that is none of its own.
+        val held = maxOf(tolerance.linear, loose[vertex] ?: 0.0)
+        if ((curve as? IntersectionCurve)?.runsOnPast(vertex.position, held) == true) return emptyList()
         val t = curve.parameter(vertex.position)
         val off = curve.point(t).distanceTo(vertex.position)
-        val held = off <= tolerance.linear || off <= (loose[vertex] ?: 0.0)
-        if (held && off > tolerance.linear) stoppedOff[vertex] = maxOf(stoppedOff[vertex] ?: 0.0, off)
-        return listOfNotNull((t to vertex).takeIf { held })
+        val stops = off <= held
+        if (stops && off > tolerance.linear) stoppedOff[vertex] = maxOf(stoppedOff[vertex] ?: 0.0, off)
+        return listOfNotNull((t to vertex).takeIf { stops })
     }
 
     /** A closed section curve that meets neither face's boundary lies wholly inside both faces or outside one. */

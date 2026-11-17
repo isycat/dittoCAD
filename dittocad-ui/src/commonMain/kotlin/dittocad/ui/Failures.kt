@@ -229,23 +229,25 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val seen = camera()
-        val places = anchored.flatMap { (failure, anchor) ->
-            val at = anchor?.let { seen.project(it, width, height)?.pixel ?: OFF_VIEW }
-            listOfNotNull(at?.let { it to true }, (at to false).takeIf { anchor == null || open(failure) })
-        }
         val placeables = measurables.map { it.measure(loose) }
+        // Placed in the order composed, a marker then its card, with no list of places made: a turning frame lays out
+        // every failure of a large file (motor encoder, a face picked: about 37 KB a frame, BenchFrameProbe 2026-11-17).
         layout(constraints.maxWidth, constraints.maxHeight) {
             var top = CARD_TOP.roundToPx()
-            placeables.zip(places).forEach { (placeable, place) ->
-                val (at, marker) = place
-                when {
-                    marker && at != null -> placeable.place(
-                        IntOffset((at.x - placeable.width / 2.0).roundToInt(), (at.y - placeable.height / 2.0).roundToInt()),
-                    )
-                    at != null -> placeable.place(IntOffset((at.x + MARKER.roundToPx()).roundToInt(), at.y.roundToInt()))
-                    else -> {
-                        placeable.place((constraints.maxWidth - placeable.width) / 2, top)
-                        top += placeable.height + CARD_GAP.roundToPx()
+            var next = 0
+            anchored.forEach { (failure, anchor) ->
+                val at = anchor?.let { seen.project(it, width, height)?.pixel ?: OFF_VIEW }
+                if (at != null) {
+                    val marker = placeables[next++]
+                    marker.place(IntOffset((at.x - marker.width / 2.0).roundToInt(), (at.y - marker.height / 2.0).roundToInt()))
+                }
+                if (anchor == null || open(failure)) {
+                    val card = placeables[next++]
+                    if (at != null) {
+                        card.place(IntOffset((at.x + MARKER.roundToPx()).roundToInt(), at.y.roundToInt()))
+                    } else {
+                        card.place((constraints.maxWidth - card.width) / 2, top)
+                        top += card.height + CARD_GAP.roundToPx()
                     }
                 }
             }

@@ -53,6 +53,14 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
         return maxOf(most ?: if (towards == null) sharpest else 0.0, towards ?: 0.0) * BEND_MARGIN
     }
 
+    /** [bound] where no point the net closes to lies within [reach] of [p] and what the spread stands for; without bound where one does. */
+    fun boundClearOfClosings(p: Vec3, reach: Double): Double {
+        val near = reach + spread
+        if (closings.any { it.distanceTo(p) <= near }) return Double.POSITIVE_INFINITY
+        val most = tree.largest(p, near) { at -> if (bends[at].point.distanceTo(p) <= near) unbounded(bends[at].bend) else Double.NaN }
+        return (most ?: sharpest) * BEND_MARGIN
+    }
+
     /**
      * How sharply the surface bends within [reach] of [p], near [closing], a point its net closes to: as it does at
      * [p] and where it comes nearest the point within that reach, whichever is more. Without bound where the point

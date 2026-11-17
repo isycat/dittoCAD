@@ -68,6 +68,65 @@ class DomeTest {
         }
     }
 
+    /**
+     * A pocket whose side passes through the point a NURBS dome closes to takes what it takes of the same dome on a
+     * sphere. The hole it leaves in the dome's face comes to that point and leaves it half a turn on, which read as a
+     * turn round the patch undoing the rim's: the face was summed from its rim, with nothing for the side at the point,
+     * and the solid measured half the dome less (8,655 mm³ taken for 278), or no number at all where the hole's edge
+     * ran out along the patch's seam.
+     */
+    @Test
+    fun aPocketThroughANurbsDomesPoleTakesWhatItTakesOfASphere() {
+        val standing = listOf(Vec3(0.0, -2.0, 10.0), Vec3(0.0, 0.0, 10.0), Vec3(-3.0, 0.0, 10.0)).map { true to it }
+        assertCutLikeASphere(standing + (false to Vec3(0.0, -2.0, -30.0)))
+    }
+
+    /**
+     * A pocket whose side passes a tenth of a millimetre or so from that point. The dome's patch is four pieces round,
+     * each traced on past its creases along its own slope, and every crease ends at the point: there a piece's curve,
+     * out past the piece, came by the next crease's crossing and was asked for its own point there, which is none (the
+     * curve "was lost: Newton's method did not settle", 0.1 mm past a border). A crease's point is a curve's own only
+     * on the curve's pieces.
+     */
+    @Test
+    fun aPocketBesideANurbsDomesPoleTakesWhatItTakesOfASphere() {
+        assertCutLikeASphere(
+            listOf(0.2, 0.15, 0.1, 0.07).flatMap { by ->
+                listOf(true to Vec3(by, -2.0, 10.0), true to Vec3(-3.0 + by * 0.3, by, 10.0), false to Vec3(by, -by, -30.0))
+            },
+        )
+    }
+
+    /**
+     * A pocket with a side or a corner at that point, on every side of it, in a dome standing up and one hanging down.
+     * The hole it leaves comes to the point and leaves it by another way: over its parameters the loop runs along the
+     * side the patch closes at, between the two, the way that keeps the face on its left, as through a cone's apex,
+     * and may so wind once round the patch and bound a band with the rim. It was drawn straight across instead, a half
+     * turn rounded either way, and where it did wind, along that side alone, it was taken to lie at the rim's height:
+     * "a split face has an unpaired ring" (5 of 18 such pockets).
+     */
+    @Test
+    fun aPocketWithACornerAtANurbsDomesPoleTakesWhatItTakesOfASphere() {
+        val across = listOf(-6.0, -3.0, 0.0).flatMap { x -> listOf(-4.8, -1.0, 0.0).map { y -> Vec3(x, y, 0.0) } }
+        val corners = across.filter { it.x * it.y == 0.0 } + Vec3(-6.0, -4.8, 0.0)
+        assertCutLikeASphere(listOf(true to 10.0, false to -30.0).flatMap { (up, z) -> corners.map { up to Vec3(it.x, it.y, z) } })
+    }
+
+    /** Each pocket, at a corner of a dome standing up or not, leaves of the NURBS dome what it leaves of the same on a sphere. */
+    private fun assertCutLikeASphere(pockets: List<Pair<Boolean, Vec3>>) {
+        val size = Vec3(6.0, 4.8, 20.0)
+        pockets.forEach { (up, at) ->
+            val (onSphere, onPatch) = listOf(sphereDome(up), nurbsDome(up)).map { written ->
+                val dome = StepImport.read(written).single().body
+                val left = Booleans.subtract(dome, Solids.box(size, "pocket", Frame.WORLD.copy(origin = at)).orThrow()).orThrow()
+                left.properties
+            }
+            val apart = abs(onSphere.volume - onPatch.volume)
+            assertTrue(apart <= 1e-6, "left of the dome cut at $at: ${onPatch.volume}, ${onSphere.volume}")
+            assertTrue(abs(onSphere.area - onPatch.area) <= 1e-6, "its area: ${onPatch.area}, ${onSphere.area}")
+        }
+    }
+
     /** Each of [pockets], given for a dome standing [up], takes of [dome] what its mirror image through y takes. */
     private fun assertCutLikeItsMirror(dome: Body, up: Boolean, pockets: List<Pair<Vec3, Vec3>>) {
         val whole = dome.properties.volume

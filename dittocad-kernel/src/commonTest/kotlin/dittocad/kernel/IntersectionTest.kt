@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
@@ -156,7 +157,7 @@ class IntersectionTest {
         simpson(from, to) { z -> segment(profile(z), z, normal, level) }
 
     @Test
-    fun aChamferedDiscCutAtASlantMeetsItsConeInATracedCurve() {
+    fun aChamferedDiscCutAtASlantMeetsItsConeInAnEllipse() {
         val (radius, height, d) = Triple(10.0, 5.0, 1.5)
         val disc = cylinder(radius, height)
         val chamfered = Blends.chamfer(
@@ -178,7 +179,7 @@ class IntersectionTest {
             relative = 1e-8,
             what = "a slanted cut",
         )
-        assertTrue(cut.edges.any { it.curve is IntersectionCurve }, "the plane meets the cone in a traced curve")
+        assertTrue(cut.edges.any { it.curve is Ellipse }, "the plane meets the cone in an ellipse, by formula")
     }
 
     @Test

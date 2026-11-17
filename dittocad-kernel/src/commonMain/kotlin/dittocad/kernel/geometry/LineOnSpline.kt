@@ -65,19 +65,31 @@ private class LineOnSpline(
         }
     }
 
-    /** The patch in two, across the way it is longer: itself where its parameters that way are too near to part. */
+    /**
+     * The patch in two, across the way it is longer: itself where its parameters that way are too near to part. A patch
+     * that runs once round a closed surface has its corners together that way, and is no shorter for it: there it is as
+     * long as its sides' middles lie from their ends. It was parted the other way alone until its parameters gave out,
+     * and every line near a turned surface a file wrote as one piece was searched by its distance instead (cut bench
+     * key ring, 245 lines to a pocket cut).
+     */
     private fun halves(patch: Patch): List<Patch> {
         val (low, high) = patch.low to patch.high
         val middle = (low + high) * HALF
         val (c00, c10, c01, c11) = patch.corners
-        return if (maxOf(c00.distanceTo(c10), c01.distanceTo(c11)) >= maxOf(c00.distanceTo(c01), c10.distanceTo(c11))) {
-            val (under, over) = surface.point(Vec2(middle.x, low.y)) to surface.point(Vec2(middle.x, high.y))
+        val round by lazy { surface.point(Vec2(middle.x, low.y)) to surface.point(Vec2(middle.x, high.y)) }
+        val along by lazy { surface.point(Vec2(low.x, middle.y)) to surface.point(Vec2(high.x, middle.y)) }
+        val wide = maxOf(c00.distanceTo(c10), c01.distanceTo(c11)).takeIf { it > least }
+            ?: maxOf(c00.distanceTo(round.first), c01.distanceTo(round.second))
+        val tall = maxOf(c00.distanceTo(c01), c10.distanceTo(c11)).takeIf { it > least }
+            ?: maxOf(c00.distanceTo(along.first), c10.distanceTo(along.second))
+        return if (wide >= tall) {
+            val (under, over) = round
             listOf(
                 Patch(low, Vec2(middle.x, high.y), listOf(c00, under, c01, over)),
                 Patch(Vec2(middle.x, low.y), high, listOf(under, c10, over, c11)),
             )
         } else {
-            val (before, after) = surface.point(Vec2(low.x, middle.y)) to surface.point(Vec2(high.x, middle.y))
+            val (before, after) = along
             listOf(
                 Patch(low, Vec2(high.x, middle.y), listOf(c00, c10, before, after)),
                 Patch(Vec2(low.x, middle.y), high, listOf(before, after, c01, c11)),

@@ -19,6 +19,7 @@ $jdk = $cfg.RuntimeJdk
 $home_ = $cfg.StateDir
 $stepFiles = @($cfg.StepFiles | Where-Object { $_ -and (Test-Path $_) })
 $faceMoves = @($cfg.FaceMoves | Where-Object { $_ -and (Test-Path $_.File) })
+$uiEdits = @($cfg.UiEdits | Where-Object { $_ -and (Test-Path $_.File) })
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
@@ -97,6 +98,14 @@ $checks = @(
     (Run-Java 'ui-check' 900 ($cp + @('--ui-check', "`"$(Join-Path $home_ 'ui-check.png')`"", "`"$model`"") + $quoted)),
     (Run-Java 'orbit-check' 180 ($cp + @('--orbit-check', '2', "`"$model`"")))
 ) | Where-Object { $_ }
+# Edits made on a file off-screen through the app's own commands, each of which must stand at every step (UiEdits.kt).
+$editAt = 0
+foreach ($e in $uiEdits) {
+    $editAt++
+    $editArgs = @($e.Edits | ForEach-Object { '--ui-edit', "`"$_`"" })
+    $failure = Run-Java "ui-edit-check-$editAt" 600 ($cp + @('--ui-check', "`"$(Join-Path $home_ "ui-edit-check-$editAt.png")`"") + $editArgs + @("`"$($e.File)`""))
+    if ($failure) { $checks = @($checks) + $failure }
+}
 $surface = @(Get-Content (Join-Path $home_ 'orbit-check.log') -ErrorAction SilentlyContinue | Select-String '^frames surface: (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
 if ($surface.Count -eq 0 -or ($surface | Where-Object { $_ -eq 0 })) { $checks = @($checks) + "orbit-check FAILED: surface frame counts $($surface -join ', ')" }
 # Face moves that once crashed the app: each must finish; a refusal is fine.
@@ -115,6 +124,7 @@ if ($checks) {
     Set-Content $failed $new; "CHECK FAILED ${new}: the installed app stays as it was"; $checks; exit 1
 }
 "CHECKS OK: $((Get-Content (Join-Path $home_ 'ui-check.log') | Select-String '^UI check' | ForEach-Object Line) -join ' | ')"
+for ($i = 1; $i -le $editAt; $i++) { Get-Content (Join-Path $home_ "ui-edit-check-$i.log") | Select-String '^UI edit: ' | ForEach-Object Line }
 if ($checkOnly) { "CHECKS OK $new (check only: nothing trained or installed)"; exit 0 }
 # The AOT cache the image's launcher names (-XX:AOTCache=$APPDIR\dittoCAD.aot): without it the JVM does not start.
 # Trained on a real off-screen window opening the sample and every STEP file, clicking faces on each (2026-11-16:

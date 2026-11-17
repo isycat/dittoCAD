@@ -1,0 +1,57 @@
+package dittocad.kernel
+
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.mesh.movedTo
+import dittocad.kernel.topology.transformed
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * What moving a body and its mesh works out, counted: a part dragged in an assembly is drawn by the GPU as its source
+ * mesh under the motion, so a step moves no point of the mesh until something reads one, and the moved body's edges and
+ * vertices are its source's moved, never found again from its faces.
+ */
+class MovedBodyWorkTest {
+    private val block = Solids.box(Vec3(10.0, 20.0, 30.0), "block").orThrow()
+    private val step = Transform.translation(OFF)
+
+    /** A list of [points] that counts the points read from it. */
+    private class Counted(private val points: List<Vec3>) : AbstractList<Vec3>() {
+        var read = 0
+
+        override val size get() = points.size
+
+        override fun get(index: Int): Vec3 = points[index].also { read++ }
+    }
+
+    @Test
+    fun aMovedMeshMovesNoPointUntilOneIsRead() {
+        val mesh = Tessellator(0.01).mesh(block).orThrow()
+        val counted = mesh.faces.map { Counted(it.positions) }
+        val source = BodyMesh(mesh.faces.mapIndexed { i, f -> FaceMesh(f.face, counted[i], f.normals, f.triangles) }, mesh.edges)
+        val moved = source.movedTo(block.transformed(step), block, step)
+        assertEquals(0, counted.sumOf { it.read }, "moving reads no point")
+        assertTrue(moved.faces[0].positions[0].distanceTo(mesh.faces[0].positions[0] + OFF) < NEAR, "a point read is moved")
+        assertEquals(counted[0].size, counted[0].read, "its face's points moved together, once")
+        moved.faces[0].positions.forEach { it }
+        assertEquals(counted[0].size, counted[0].read, "and never again")
+    }
+
+    @Test
+    fun aMovedBodysEdgesAndVerticesAreItsSourcesMovedInTheirOrder() {
+        val moved = block.transformed(step)
+        assertTrue(block.edges.zip(moved.edges).all { (a, b) -> b.midpoint.distanceTo(a.midpoint + OFF) < NEAR }, "each edge moved")
+        assertTrue(block.vertices.zip(moved.vertices).all { (a, b) -> b.position.distanceTo(a.position + OFF) < NEAR }, "each vertex")
+        assertEquals(block.edges.size, moved.edges.size)
+        assertEquals(moved.faces.flatMap { it.edges }.distinct(), moved.edges, "as its faces give them")
+    }
+}
+
+private val OFF = Vec3(5.0, 0.0, 0.0)
+private const val NEAR = 1e-12

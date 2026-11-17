@@ -250,7 +250,9 @@ fillets and chamfers a body has, whatever made them, so that they can be taken o
 that moves. A face moved along its normal goes onto its surface's offset, and every vertex and edge round it is found
 again where the moved surfaces meet (`Resurfacing`). A round beside it that the move parts from a face it runs into is
 rolled anew between the two (`RoundAnew`): along a line as a cylinder, round a circle as a torus, and along an ellipse,
-as between a flat face and a bore slanted to it, as the pipe a ball sweeps (`SlantedRimRoundTest`). Where the move changes how the faces meet (a face closes up, an
+as between a flat face and a bore slanted to it, and along a middle line with no closed form, traced where the two
+offsets meet, as the pipe a ball sweeps (`SlantedRimRoundTest`, `TracedRoundMoveTest`). Two rounds made anew that
+touched at a corner of the edge between them are met from that point, as the fillet met them. Where the move changes how the faces meet (a face closes up, an
 edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). A flat face moved past a step,
 the floor of a counterbore in it or the top of a boss on it, takes the step in: its walls and floor go, and the
 openings in the floor open in the face (`StepsPassed`). A flat face that goes no other way, and whose every face
@@ -550,8 +552,12 @@ What the kernel does not do yet. Each case is refused with a failure that says s
   the distance is to the patch carried on straight, and its bend there is measured from the gradient, not the side's.
 - **Variable-radius blends** are not built.
 - **Face moves on imported solids where rounds must be remade together** are refused, with the round named: a chain of
-  rounds where one is remade and the next is carried whole, a round whose middle line becomes a traced curve, a smooth
-  edge along a B-spline curve.
+  rounds where one is remade and the next is carried whole, a corner where rounds made anew meet and no longer meet at
+  one point (the cup's handle flats, the door stop's file rounds), a smooth edge along a B-spline curve.
+- **A cut passing 0.00001 to 0.0001 mm beside the point a B-spline closes to** (the tip of an imported dome) is refused
+  (`Tracing.throughClosing`): the surface bends without bound there and the search for the curve would not end. A cut
+  through the point itself, and one 0.001 mm or more beside it, is made. A box corner a billionth of a millimetre off
+  the point is refused as a region that cannot be told.
 - **Surface pairs with no closed form and no successful trace** are refused as geometry with no intersection yet.
 - **Lofts, sweeps along arbitrary paths with twist, surfacing tools, and healing of solids loose by more than a micron**
   are not built.

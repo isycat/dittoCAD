@@ -65,6 +65,20 @@ class ListAtScaleTest {
     }
 
     @Test
+    fun pickingFacesListsNothingAnew() = uiTestOfBlocks { session, _, _ ->
+        val faces = session.scene.faces.take(PICKS + 1)
+        session.view.select(faces[0])
+        waitForIdle()
+        PanelWork.by.clear()
+        faces.drop(1).forEach { face ->
+            session.view.select(face)
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+        }
+        assertEquals(null, PanelWork.by[LISTED], "the rows were listed again for a face picked: ${PanelWork.by}")
+    }
+
+    @Test
     fun anEditListsEachLevelOnce() = uiTestOfBlocks { session, ids, _ ->
         session.view.select(Selection.Feature(ids.last()))
         waitForIdle()

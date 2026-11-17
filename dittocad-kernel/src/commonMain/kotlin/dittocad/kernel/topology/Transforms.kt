@@ -22,7 +22,9 @@ fun Body.transformed(transform: Transform): Body {
             }
             Face(face.surface.transformed(transform), face.forward, loops, face.name, face.origins)
         },
-        motion = if (transform.isRigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
+        if (transform.isRigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
+        // Unreflected, the same edges and vertices in the same order, moved: never found again from the moved faces.
+        Body.Known(edges.map(movedEdges::getValue), vertices.map(movedVertices::getValue)).takeUnless { transform.reflects },
     )
 }
 

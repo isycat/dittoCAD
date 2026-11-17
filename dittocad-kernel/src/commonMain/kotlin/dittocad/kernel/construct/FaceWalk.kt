@@ -26,6 +26,13 @@ object MoveWork {
     /** How many times a moved edge has been sought along another for where it passes through a moved surface. */
     var contacts: Long = 0L
         internal set
+
+    /**
+     * How far the trial moves of ranges have gone, in millimetres, all added up: a move refused far off costs as much as
+     * the way is long.
+     */
+    var travelled: Double = 0.0
+        internal set
 }
 
 /**

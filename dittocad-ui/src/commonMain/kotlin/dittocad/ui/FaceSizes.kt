@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.runtime.snapshots.Snapshot
 import dittocad.code.ControlValue
 import dittocad.code.parseMaths
 import dittocad.code.readNames
@@ -20,6 +21,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -53,10 +55,37 @@ fun mainSizesOf(faces: List<FaceKey>, over: (Vec3) -> Over, up: Vec3, notation: 
 }
 
 /** One of a face's main sizes: how much of its outline it counts for, and each edge it can be drawn on with its size there. */
-private class MainSize(val counts: Double, val options: List<Pair<Edge?, Annotation>>)
+internal class MainSize(val counts: Double, val options: List<Pair<Edge?, Annotation>>)
 
-/** [key]'s main sizes, before each is given its place. */
-private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize> {
+/**
+ * [key]'s main sizes, before each is given its place: the same whichever way the view looks, so the last few are kept
+ * and a turning frame, or the inspector asking again, works none out anew.
+ */
+private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize> = MainGroupsKept.of(key, notation) { groupsOf(key, notation) }
+
+/** The last [KEPT] faces' main sizes, by the face and how sizes are written. */
+internal object MainGroupsKept {
+    private class Kept(val face: Face, val notation: Notation, val groups: List<MainSize>)
+
+    private const val KEPT = 8
+    private val kept = arrayOfNulls<Kept>(KEPT)
+
+    @Volatile
+    private var next = 0
+
+    /** How many times sizes were worked out, over the run: what asking costs, counted. */
+    @Volatile
+    var made = 0
+        private set
+
+    fun of(key: FaceKey, notation: Notation, make: () -> List<MainSize>): List<MainSize> {
+        for (answer in kept) if (answer != null && answer.face === key.face && answer.notation == notation) return answer.groups
+        made++
+        return make().also { kept[next++ % KEPT] = Kept(key.face, notation, it) }
+    }
+}
+
+private fun groupsOf(key: FaceKey, notation: Notation): List<MainSize> {
     val face = key.face
     val plane = face.surface as? Plane
     val lines = face.edges.filter { it.curve is Line }
@@ -223,19 +252,23 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
  * feature that drives it, where one does; measured, where none does. Its area is not one of them.
  */
 fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
+    PanelWork.seen(FACE_SIZE_FIELDS)
     val feature = part.featureOrNull(makerOf(face.face.name))
+    // The view as it stands, not watched: which sizes a face has and what they read is the same whichever way it is
+    // seen, so turning the view never works them out again for the inspector (BenchFrameProbe 2026-11-17).
+    val camera = Snapshot.withoutReadObservation { view.camera }
     val driven = feature?.let {
         drivenSizes(
             it,
             evaluation.parameters.inScope,
-            view.camera,
+            camera,
             onFaceOf(face),
             scene = view.shown,
             scope = evaluation.offsetOf(it.element),
         )
     }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.
-    val own = (face.face.surface as? Plane)?.let { mainSizes(face, { Over.AIR }, view.camera.up, Units.shown) }
+    val own = (face.face.surface as? Plane)?.let { mainSizes(face, { Over.AIR }, camera.up, Units.shown) }
         ?: return driven.map { it.annotation to it }
     // A blend's face: the blend's size, then the face's own sizes it does not stand for.
     if (feature?.definition is BlendFeature) {
@@ -244,6 +277,9 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
     }
     return own.map { size -> size to (size as? Annotation.Span)?.let { span -> driven.firstOrNull { sameSize(it.annotation, span) } } }
 }
+
+/** What [PanelWork] counts for each time a face's inspector sizes are worked out. */
+internal const val FACE_SIZE_FIELDS = "FaceSizeFields"
 
 // How near a face's surface a point must be to be on it.
 private const val ON_FACE = 1e-6

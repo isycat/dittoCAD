@@ -1,0 +1,264 @@
+package dittocad.desktop
+
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
+import dittocad.model.document.Operation
+import dittocad.model.document.PartId
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchPlane
+import dittocad.model.document.TargetMode
+import dittocad.model.document.TargetScope
+import dittocad.ui.Selection
+import dittocad.ui.Session
+import dittocad.ui.add
+import dittocad.ui.dragPickedFace
+import dittocad.ui.frame
+import dittocad.ui.update
+import dittocad.viewport.FaceKey
+import org.jetbrains.skia.EncodedImageFormat
+import java.io.File
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+/** The longest an edit's evaluation may take, its meshing included, before the check calls it frozen. */
+private const val EDIT_SECONDS = 120L
+
+/** Steps a face is dragged in, and a pocket moved across a ball in. */
+private const val EDIT_STEPS = 5
+
+// The ball's pocket, in the ball's radii: its own radius, how far off the ball's axis it starts, how far down from the
+// top it reaches, and how far across it moves each step (half its radius, as stepDragBench moves its pocket).
+private const val POCKET_RADIUS = 0.25
+private const val POCKET_OFF_AXIS = 0.5
+private const val POCKET_FLOOR = 0.5
+private const val POCKET_STRIDE = 0.125
+
+/** How near, in the ball's radii, a point of the ball's face must be to where a principal direction meets the ball. */
+private const val ON_FACE = 0.2
+
+/** Decimals a size the check writes into the document is given, in millimetres. */
+private const val DECIMALS = 4
+
+/** How much a volume must change, as a share of it, for an edit to count as having changed it. */
+private const val CHANGED = 1e-9
+
+private const val FACE_DRAG = "face-drag"
+private const val BALL_CUT = "ball-cut"
+private const val SKETCH_BAR = "sketch-bar"
+private const val PATTERN_PARTS_EDIT = "pattern-parts"
+
+/**
+ * The edits `--ui-check <png> --ui-edit <edit> ... <file>` makes on each file, in the window off-screen, each through the
+ * session's own commands as the window makes them, every step waited on until its evaluation has come and its frame
+ * drawn:
+ *
+ * - `face-drag:<volume>/<face>:<mm>`: the face named so (the volume as the elements panel names it, the face as the
+ *   file's import names it) picked, and its press-pull handle dragged [EDIT_STEPS] steps of `<mm>` each.
+ * - `ball-cut`: the first volume of the document with a sphere face (on the RC buggy, a bearing with its balls) entered,
+ *   a round pocket cut into its largest ball off the ball's axis, and the pocket moved across it towards the pole in
+ *   [EDIT_STEPS] steps ([ballCut]).
+ * - `sketch-bar`: a new sketch opened, its bar showing Extrude, Cut, Revolve and Sweep, Sweep dimmed with no path
+ *   ([sketchBar]).
+ * - `pattern-parts`: a part's face picked and a straight edge of another part added, then Pattern parts: copies made
+ *   along the edge with no click awaited ([patternParts]).
+ *
+ * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
+ * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
+ * drawn. Each edit's line is printed as `UI edit: ...`; the last frame is written to [picture].
+ */
+internal fun UiRun.edited(picture: File, edits: List<String>) {
+    val first = open()
+    if (!drawn(first)) fail("$name: the model is not drawn")
+    val said = edits.map { edit ->
+        val session = workspace.front ?: fail("$name: no part opened")
+        when {
+            edit.startsWith("$FACE_DRAG:") -> faceDrag(session, edit.removePrefix("$FACE_DRAG:"))
+            edit == BALL_CUT -> ballCut(session)
+            edit == SKETCH_BAR -> sketchBar(session)
+            edit == PATTERN_PARTS_EDIT -> patternParts(session)
+            else -> fail("unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR or $PATTERN_PARTS_EDIT")
+        }.also { println("UI edit: $name $it") }
+    }
+    val last = frame("the frame after the edits")
+    if (!drawn(last)) fail("$name: the model is not drawn after the edits")
+    picture.parentFile?.mkdirs()
+    picture.writeBytes(checkNotNull(last.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)
+    println("UI check: $name made ${said.size} edits")
+    close()
+}
+
+/** What an edit is checked against: [body] as it was, [original], its volume [start], and the part's [problems]. */
+private class Before(val body: BodyId, val original: Body, val start: Double, val problems: Set<String>)
+
+/** A face picked by name and its press-pull handle dragged in steps; what was done, for the check's line. */
+private fun UiRun.faceDrag(session: Session, spec: String): String {
+    val (where, by) = spec.split(':').let { it.getOrNull(0).orEmpty() to it.getOrNull(1)?.toDoubleOrNull() }
+    val volume = where.substringBefore('/')
+    val faceName = where.substringAfter('/', "")
+    if (volume.isEmpty() || faceName.isEmpty() || by == null) fail("--ui-edit $FACE_DRAG:$spec: give <volume>/<face>:<mm>")
+    val (part, body) = step("finding volume $volume") { volumeNamed(session, volume) }
+        ?: fail("$name: no volume named $volume")
+    val before = entered(session, part, body)
+    repeat(EDIT_STEPS) { i ->
+        step("picking $where") {
+            val face = bodyOf(session, body).faces.firstOrNull { it.name.value == faceName || it.name.value.endsWith(".$faceName") }
+                ?: fail("$name: $volume has no face $faceName (step ${i + 1})")
+            session.view.select(Selection.Faces(listOf(FaceKey(body.value, face))))
+        }
+        frame("the frame with $where picked")
+        if (!step("face drag step ${i + 1} of $EDIT_STEPS") { session.dragPickedFace(by) }) {
+            fail("$name: $where shows no press-pull handle to drag (step ${i + 1})")
+        }
+        valid(session, before, "$where dragged ${"%.2f".format((i + 1) * by)} mm")
+    }
+    val end = step("measuring $volume") { MassProperties.of(bodyOf(session, body)).volume }
+    return "dragged $where $EDIT_STEPS steps of $by mm, volume ${"%.3f".format(before.start)} to ${"%.3f".format(end)} mm³, " +
+        "whole and meshed each step"
+}
+
+/**
+ * A round pocket cut into a ball and moved across it towards its pole; what was done, for the check's line. The ball is
+ * the largest sphere face, by its mesh, of the first volume of the document that has one (on the RC buggy, a bearing's
+ * ball, as stepDragBench's solid 1 picks it). The pocket goes in along whichever of the six principal directions meets
+ * the ball on that face, as a principal plane's extrusion can.
+ */
+private fun UiRun.ballCut(session: Session): String {
+    val (part, body) = step("finding a volume with a ball") {
+        session.document.parts.firstNotNullOfOrNull { part ->
+            session.resultOf(part.id).evaluation.bodies.entries
+                .firstOrNull { (_, solid) -> solid.faces.any { it.surface is Sphere } }
+                ?.let { part.id to it.key }
+        }
+    } ?: fail("$name: no volume has a sphere face")
+    val before = entered(session, part, body)
+    val (ball, way) = step("finding where the ball is met along a principal direction") {
+        val mesh = session.scene.body(body.value)?.mesh ?: fail("$name: ${body.value} is not drawn")
+        val face = mesh.faces.filter { it.face.surface is Sphere }.maxBy { it.triangles.size }
+        val sphere = face.face.surface as Sphere
+        val reach = sphere.radius * ON_FACE
+        Pocketing.entries.map { way -> way to face.positions.minOf { (it - (sphere.frame.origin + way.into * -sphere.radius)).length } }
+            .filter { it.second <= reach }.minByOrNull { it.second }?.let { sphere to it.first }
+            ?: fail("$name: the ball of ${body.value} (radius ${sphere.radius}) is met on no principal direction")
+    }
+    val r = ball.radius
+
+    // Its floor half the radius in from the ball's outside, along [way.into]; the tool reaches a radius out past the ball.
+    fun at(step: Int): List<String> {
+        val floor = ball.frame.origin + way.into * (-r * POCKET_FLOOR) + way.across * (r * (POCKET_OFF_AXIS - step * POCKET_STRIDE))
+        val start = if (way.forward) floor + way.into * (-r) else floor
+        return listOf(mm(start.x), mm(start.y), mm(start.z))
+    }
+    val cut = step("cutting a pocket into the ball", EDIT_SECONDS) {
+        session.add(
+            "Ball cut",
+            ExtrudeFeature(
+                ProfileDefinition.Circle(mm(r * POCKET_RADIUS)),
+                mm(r),
+                plane = way.plane,
+                origin = at(0),
+                operation = Operation.Cut(TargetScope(TargetMode.LISTED, listOf(body))),
+            ),
+        )
+    }
+    valid(session, before, "a pocket cut into the ball", made = cut)
+    for (i in 1 until EDIT_STEPS) {
+        step("moving the pocket, step $i", EDIT_SECONDS) {
+            session.update(cut) { feature ->
+                feature.copy(definition = (feature.definition as ExtrudeFeature).copy(origin = at(i)))
+            }
+        }
+        valid(session, before, "the pocket moved ${mm(i * POCKET_STRIDE * r)} across the ball", made = cut)
+    }
+    val end = step("measuring ${body.value}") { MassProperties.of(bodyOf(session, body)).volume }
+    return "cut a pocket of radius ${mm(r * POCKET_RADIUS)} into the ball (radius ${mm(r)}) of ${partName(session, part)} " +
+        "${way.name.lowercase()} and moved it $EDIT_STEPS steps towards the pole, volume ${"%.4f".format(before.start)} to " +
+        "${"%.4f".format(end)} mm³, whole and meshed each step"
+}
+
+private fun partName(session: Session, part: PartId) = session.document.parts.firstOrNull { it.id == part }?.name ?: part.value
+
+/**
+ * A pocket along a principal direction: the direction it goes [into] the ball, the principal plane whose extrusion makes
+ * it, whether that plane's normal, along which its extrusion runs, is [into] itself ([forward]: XY's normal is +Z, XZ's -Y,
+ * YZ's +X), and the plane's first
+ * axis, which the pocket moves [across].
+ */
+private enum class Pocketing(val into: Vec3, val plane: SketchPlane, val forward: Boolean, val across: Vec3) {
+    DOWN(-Vec3.Z, SketchPlane.XY, false, Vec3.X),
+    UP(Vec3.Z, SketchPlane.XY, true, Vec3.X),
+    ALONG_Y(Vec3.Y, SketchPlane.XZ, false, Vec3.X),
+    BACK_Y(-Vec3.Y, SketchPlane.XZ, true, Vec3.X),
+    ALONG_X(Vec3.X, SketchPlane.YZ, true, Vec3.Y),
+    BACK_X(-Vec3.X, SketchPlane.YZ, false, Vec3.Y),
+}
+
+/** [value] millimetres written as a size the document keeps, to [DECIMALS] places. */
+private fun mm(value: Double) = "${BigDecimal(value).setScale(DECIMALS, RoundingMode.HALF_UP).toPlainString()} mm"
+
+/** The part and volume named [volume]: an imported solid's feature, or the volume the elements panel names so. */
+private fun volumeNamed(session: Session, volume: String): Pair<PartId, BodyId>? = session.document.parts.firstNotNullOfOrNull { part ->
+    val features = part.features.filter { it.name == volume && it.definition is ImportedFeature }.map { it.id }.toSet()
+    session.resultOf(part.id).evaluation.bodies.keys.firstOrNull { it.creator in features || it.value.substringAfter('/', "") == volume }
+        ?.let { part.id to it }
+}
+
+/** [part] entered, as a double click on it does, and framed, and [body] in it as it stands before any edit. */
+private fun UiRun.entered(session: Session, part: PartId, body: BodyId): Before {
+    step("entering the part") {
+        session.view.enterPart(part)
+        session.view.select(Selection.Empty)
+        session.view.frame()
+    }
+    frame("the frame in the part")
+    val problems = settled(session, "the part entered")
+    val original = step("reading ${body.value}") { bodyOf(session, body) }
+    return Before(body, original, step("measuring ${body.value}") { MassProperties.of(original).volume }, problems)
+}
+
+internal fun UiRun.bodyOf(session: Session, body: BodyId): Body =
+    session.evaluation.bodies[body] ?: fail("$name: volume ${body.value} is gone")
+
+/** Frames until the latest edit is evaluated; what the part's problems say then. */
+internal fun UiRun.settled(session: Session, what: String): Set<String> {
+    if (!settles(what, EDIT_SECONDS) { !session.evaluating }) fail("$name: $what was not evaluated within ${EDIT_SECONDS}s")
+    return step("reading the part's problems") { session.evaluation.problems.map { it.said.toString() }.toSet() }
+}
+
+/**
+ * The edit just made, [what], stands: not refused, [made] still in the part where named, no problem the part did not
+ * have before, the volume there with nothing wrong by [BodyCheck] that it did not have before, its volume changed,
+ * every face of it meshed, and the model drawn.
+ */
+private fun UiRun.valid(session: Session, before: Before, what: String, made: FeatureId? = null) {
+    val problems = settled(session, "$what, evaluated")
+    val body = before.body.value
+    step("checking $what") {
+        session.view.refused?.let { fail("$name: $what was refused: ${it.said}") }
+        if (made != null && session.part.featureOrNull(made) == null) fail("$name: $what was not kept")
+        (problems - before.problems).takeIf { it.isNotEmpty() }?.let { fail("$name: $what: ${it.joinToString("; ")}") }
+        val solid = bodyOf(session, before.body)
+        val findings = BodyCheck.findingsSince(solid, listOf(before.original), Tolerance.DEFAULT)
+        if (findings.isNotEmpty()) fail("$name: $what left $body not whole: ${findings.take(SAID)}")
+        val volume = MassProperties.of(solid).volume
+        if (!(volume > 0.0)) fail("$name: $what left $body a volume of $volume mm³")
+        if (kotlin.math.abs(volume - before.start) <= CHANGED * before.start) fail("$name: $what did not change $body (volume $volume mm³)")
+        val mesh = session.scene.body(body)?.mesh ?: fail("$name: $what left $body with no mesh")
+        val meshed = mesh.faces.filter { it.triangles.isNotEmpty() }.map { it.face }.toSet()
+        val missing = solid.faces.filterNot { it in meshed }
+        if (missing.isNotEmpty()) {
+            fail("$name: $what left ${missing.size} of ${solid.faces.size} faces unmeshed: ${missing.take(SAID).map { it.name.value }}")
+        }
+    }
+    if (!drawn(frame("the frame after $what"))) fail("$name: the model is not drawn after $what")
+}
+
+/** How many findings or faces a failure names. */
+private const val SAID = 3

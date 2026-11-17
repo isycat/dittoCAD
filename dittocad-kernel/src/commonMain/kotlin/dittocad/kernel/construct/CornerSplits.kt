@@ -143,14 +143,17 @@ internal class CornerSplits(
         }
     }
 
-    /** The faces round [corner] in order, each sharing an edge at it with the next. */
+    /**
+     * The faces round [corner] in order, each sharing an edge at it with the next. Where a face comes to the corner
+     * twice, or an edge has it on both sides, as a seam's, the way round is not told by the faces alone: refused.
+     */
     private fun round(corner: Vertex): List<Face> {
         val faces = facesAt.getValue(corner)
         val edges = edgesAt(corner)
         if (faces.size < SPLIT || edges.size != faces.size) refuse(corner)
         return generateSequence(faces.first() to edges.first { faces.first() in facesOf.getValue(it) }) { (face, edge) ->
-            val next = facesOf.getValue(edge).single { it !== face }
-            next to edges.single { it !== edge && next in facesOf.getValue(it) }
+            val next = facesOf.getValue(edge).singleOrNull { it !== face } ?: refuse(corner)
+            next to (edges.singleOrNull { it !== edge && next in facesOf.getValue(it) } ?: refuse(corner))
         }.take(faces.size).map { it.first }.toList().also { if (it.distinct().size != faces.size) refuse(corner) }
     }
 

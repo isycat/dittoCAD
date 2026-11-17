@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
@@ -11,6 +12,7 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -35,6 +37,9 @@ private const val LEAN = 0.2
 
 /** How far a shell's outer corner is set off from its inner one. */
 private const val SET_OFF = 0.75
+
+/** The most the patch is searched whole for a volume: 5, where each point of each edge took one, 106. */
+private const val MOST_SEARCHES = 7L
 
 /** How far along its tangent a cubic's middle points stand for a quarter of a circle of radius one. */
 private const val QUARTER = 0.5522847498307936
@@ -154,5 +159,22 @@ class BallPatchMoveTest {
         assertNear(gone, (ball.surface as Sphere).frame.origin, 1e-9, "the ball made anew is a sphere, its centre gone up with the top:")
         val (asSphere, asPatch) = checkedProperties(sphered).volume to checkedProperties(patched).volume
         assertNear(asSphere, asPatch, 1e-9, "the block grown by its patch as by its sphere:")
+    }
+
+    /**
+     * The volume of a solid with such a patch searches the patch's whole spread once for each of its edges: each point
+     * an edge is summed at is found from the one before it. Every point was searched for whole, two thirds of the three
+     * seconds the volume of the cut bench's bottle took after each cut (106 searches here).
+     */
+    @Test
+    fun theVolumeOfASolidWithAPatchSetOffSearchesThePatchOnceAnEdge() {
+        val file = asAFileWritesIt(block(), SET_OFF)
+        val patch = file.faces.single { it.surface is OffsetSurface }
+        val base = patch.surface.splineBase!!
+        val before = base.searches
+        val volume = MassProperties.of(file).volume
+        val searched = base.searches - before
+        assertNear(checkedProperties(block()).volume, volume, 1e-3, "the block's volume by its patch:")
+        assertTrue(searched <= MOST_SEARCHES, "$searched searches of the whole patch for a volume")
     }
 }

@@ -144,8 +144,11 @@ private fun tracedBySmoothPieces(
  */
 private fun joinedAcross(curves: List<Curve>, at: List<Vec3>, whole: Pair<Surface, Surface>, tolerance: Tolerance): List<Curve> =
     at.fold(curves) { now, crease ->
+        // A piece's curve runs on past its crease, off the piece. Beside the point a surface closes to, where every crease
+        // ends, a crease's point it comes by out there is not its own, and no point of the curve is settled on there.
         val passes = { curve: IntersectionCurve, point: Vec3 ->
             curve.trace.passes(point, curve.errorBound + tolerance.linear) &&
+                !curve.runsOnPast(point, tolerance.linear) &&
                 curve.point(curve.parameter(point)).distanceTo(point) <= tolerance.linear
         }
         val through = now.filterIsInstance<IntersectionCurve>().filter { it.period == null && passes(it, crease) }
@@ -203,7 +206,7 @@ private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region
         is Cone -> when {
             square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
             throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
-            else -> traced(plane, other, tolerance, region, going)
+            else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going)
         }
         is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going)
     }
@@ -543,6 +546,33 @@ private fun coneCone(a: Cone, b: Cone, tolerance: Tolerance): SurfaceIntersectio
         }
     }
     return SurfaceIntersection.Curves(circles)
+}
+
+/**
+ * A plane slanted to a cone's axis, steeper than its sides and clear of its apex, cuts it in an ellipse, or misses it
+ * where it crosses the other nappe the cone's radius does not run on to. In the plane, from the apex's foot on it, with
+ * u along the axis's lean in the plane and v across it, a point lies on the cone where `|d|² = (1 + slope²)·h²`, d
+ * running from the apex and h its height along the axis: `(1 − k·a²)·u² − 2·k·a·c·t·u + v² + t²·(1 − k·c²) = 0`, with
+ * `k = 1 + slope²`, a and c the axis's share in the plane and along its normal, and t the apex's height off the plane.
+ * Null where the plane lies as steep as the sides or shallower: a parabola or a hyperbola, which are traced.
+ */
+private fun coneEllipse(plane: Plane, cone: Cone, tolerance: Tolerance): SurfaceIntersection? {
+    if (abs(cone.slope) <= tolerance.angular) return null
+    val apex = cone.frame.origin - cone.frame.z * (cone.radius / cone.slope)
+    val n = plane.frame.z
+    val (lean, c) = (cone.frame.z - n * (cone.frame.z dot n)) to (cone.frame.z dot n)
+    val a = lean.length
+    val k = 1.0 + cone.slope * cone.slope
+    val steep = 1.0 - k * a * a
+    if (steep <= tolerance.angular) return null
+    val (across, along) = lean.normalized().let { it to (n cross it) }
+    val t = -plane.signedDistance(apex)
+    val u = k * a * c * t / steep
+    val f = steep * u * u - t * t * (1.0 - k * c * c)
+    // The ellipse's middle, as each of its points, stands at a height along the axis of the side the cone's radius runs on.
+    if (f <= tolerance.linear * tolerance.linear || (t * c + u * a) * cone.slope <= 0.0) return NO_CURVES
+    val centre = apex + n * t + across * u
+    return SurfaceIntersection.Curves(listOf(Ellipse(Frame(centre, across, along), sqrt(f / steep), sqrt(f))))
 }
 
 /** A plane square to a cone's axis cuts it in a circle. */

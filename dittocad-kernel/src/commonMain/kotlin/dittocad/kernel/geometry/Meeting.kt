@@ -32,6 +32,15 @@ internal fun Surface.beyond(p: Vec3): Double {
 }
 
 /**
+ * Whether [p] lies more than [within] past a border of a surface the curve is of, beside a point that surface closes
+ * to, no further from it than twice as far as [p] lies out. Past a border the curve runs on along the surface's slope
+ * carried on, and at such a point, where the surface's sides and creases all end, there is no slope to carry: no point
+ * of the curve is settled on out there, and one there is not asked after along it.
+ */
+internal fun IntersectionCurve.runsOnPast(p: Vec3, within: Double): Boolean =
+    listOf(first, second).any { surface -> surface.beyond(p).let { it > within && surface.closesWithin(p, it) } }
+
+/**
  * Whether the nearest points to [p] and [q] lie on one part of a surface that has a border, with no gap of it between.
  * Their parameters are the surface's own: one set off from a B-spline knows those of a point it was just asked at, where
  * its base searched its whole spread for each anew.

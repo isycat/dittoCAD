@@ -8,6 +8,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
@@ -16,6 +17,7 @@ import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
@@ -131,16 +133,19 @@ class TubeBooleanTest {
      * A tube through [sections] round in two half circles, its side two faces that meet along the surface's seam and
      * along the line half way round: each face is half a turn, with one edge on the seam its surface closes at.
      */
-    private fun tubeInHalves(sections: List<Section>): Body {
-        val side = sideOf(sections, HALVES)
+    private fun tubeInHalves(sections: List<Section>, gap: Double = 0.0, apart: Boolean = false): Body {
+        val side = sideOf(sections.map { Section(it.centre, it.out, it.up, it.radius + gap) }, HALVES)
+        val drawn = sideOf(sections, HALVES)
         val (first, last) = sections.first() to sections.last()
         val along = listOf(0, HALF_ROW).map { row ->
-            BSplineCurve(3, side.knotsV, side.net[row]).let { Edge(it, it.from, it.to, Vertex(it.point(it.from)), Vertex(it.point(it.to))) }
+            BSplineCurve(3, drawn.knotsV, drawn.net[row]).let {
+                Edge(it, it.from, it.to, Vertex(it.point(it.from)), Vertex(it.point(it.to)))
+            }
         }
         val half = { column: Int, at: Int, end: (Edge) -> Vertex ->
             val rows = if (at == 0) 0..HALF_ROW else HALF_ROW..2 * HALF_ROW
             val knots = List(4) { at * 0.5 } + List(4) { (at + 1) * 0.5 }
-            val curve = BSplineCurve(3, knots, rows.map { side.net[it][column] }, rows.map { HALVES.weights[it] })
+            val curve = BSplineCurve(3, knots, rows.map { drawn.net[it][column] }, rows.map { HALVES.weights[it] })
             Edge(curve, curve.from, curve.to, end(along[at]), end(along[1 - at]))
         }
         val low = listOf(half(0, 0, Edge::startVertex), half(0, 1, Edge::startVertex))
@@ -148,10 +153,16 @@ class TubeBooleanTest {
         val patch = { at: Int ->
             listOf(Coedge(low[at], true), Coedge(along[1 - at], true), Coedge(high[at], false), Coedge(along[at], false))
         }
+        // Each half on a surface of its own where they lie [apart]: one cubic across, as the side is in each half.
+        val surface = { at: Int ->
+            val rows = if (at == 0) 0..HALF_ROW else HALF_ROW..2 * HALF_ROW
+            val across = List(4) { 0.0 } + List(4) { 1.0 }
+            if (apart) BSplineSurface(3, 3, across, side.knotsV, rows.map { side.net[it] }, rows.map { side.weights!![it] }) else side
+        }
         return Body(
             listOf(
-                Face(side, true, listOf(Loop(patch(0))), FaceName("first half")),
-                Face(side, true, listOf(Loop(patch(1))), FaceName("second half")),
+                Face(surface(0), true, listOf(Loop(patch(0))), FaceName("first half")),
+                Face(surface(1), true, listOf(Loop(patch(1))), FaceName("second half")),
                 Face(
                     Plane(Frame(first.centre, first.up, first.out)),
                     true,
@@ -177,6 +188,50 @@ class TubeBooleanTest {
     @Test
     fun aBarrelInTwoHalvesThatMeetAlongItsSeamIsCutAlong() = tubeInHalves(barrelSections()).let {
         assertCutInTwo(it, halfOver(it, Vec3.Y), 4, 4, "a barrel in two halves cut along")
+    }
+
+    /**
+     * A solid Booleaned with itself is itself, or nothing, met with no surface traced: each pair of its faces is a pair
+     * of one solid's own faces, which meet only along their edges. Two halves of a file's side, tangent along their seams,
+     * were traced against each other's copies for minutes and then refused (a key ring's two halves, 86 s).
+     */
+    @Test
+    fun aBarrelInTwoHalvesBooleanedWithItselfIsItselfWithNoSurfaceTraced() {
+        val barrel = tubeInHalves(barrelSections())
+        val whole = sound(barrel, "the barrel")
+        val cells = TracingWork.cells
+        val (cut, shared, joined) = Triple(
+            Booleans.subtract(barrel, barrel),
+            Booleans.intersect(barrel, barrel),
+            Booleans.union(barrel, barrel),
+        )
+        assertEquals(0L, TracingWork.cells - cells, "cells traced")
+        assertTrue(cut.orThrow().isEmpty, "the barrel less itself is nothing")
+        assertNear(whole, sound(shared.orThrow(), "the barrel with itself"), 1e-9, "the barrel with itself")
+        assertNear(whole, sound(joined.orThrow(), "the barrel and itself"), 1e-9, "the barrel and itself")
+        assertEquals(barrel.faces.size, joined.orThrow().faces.size, "the faces of the barrel and itself")
+    }
+
+    /**
+     * The barrel with its halves on surfaces of their own, [WRONG_GAP] outside their edges, further than a file may
+     * stray ([LOOSEST_FIT]), with itself:
+     * no face is the barrel's own by its edges lying on the other's surface, yet each is by its surface and its corners
+     * (a file's door stop and cup with themselves were refused, two halves met as surfaces meeting in too intricate a curve).
+     */
+    @Test
+    fun aBarrelWhoseSideLiesOffItsEdgesBooleanedWithItselfIsItself() {
+        val barrel = tubeInHalves(barrelSections(), WRONG_GAP, apart = true)
+        val whole = MassProperties.of(barrel).volume
+        val cells = TracingWork.cells
+        val (cut, shared, joined) = Triple(
+            Booleans.subtract(barrel, barrel),
+            Booleans.intersect(barrel, barrel),
+            Booleans.union(barrel, barrel),
+        )
+        assertEquals(0L, TracingWork.cells - cells, "cells traced")
+        assertTrue(cut.orThrow().isEmpty, "the barrel less itself is nothing")
+        assertNear(whole, MassProperties.of(shared.orThrow()).volume, 1e-9, "the barrel with itself")
+        assertNear(whole, MassProperties.of(joined.orThrow()).volume, 1e-9, "the barrel and itself")
     }
 
     private fun barrelSections(): List<Section> = (0 until BARREL_SECTIONS).map { j ->
@@ -350,6 +405,9 @@ class TubeBooleanTest {
         const val BARREL_LENGTH = 55.0
         const val BARREL_RADIUS = 24.6
         const val BARREL_WAIST = 6.0
+
+        /** Twice as far as a file's edges may lie off their faces. */
+        const val WRONG_GAP = 2 * LOOSEST_FIT
         const val COILS = 2
         const val SECTIONS_A_COIL = 8
         const val COIL_RADIUS = 10.0

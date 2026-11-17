@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
@@ -21,6 +22,7 @@ import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.written
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
@@ -208,10 +210,20 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
             val (first, second) = listOf(sides.first to apart.first, sides.second to apart.second).map { (side, far) ->
                 placing.surfaceOf(side.first()).offset(far)
             }
-            val met = intersect(first, second, tolerance) as? SurfaceIntersection.Curves
+            val met = intersect(first, second, tolerance, regionNear(near)) as? SurfaceIntersection.Curves
                 ?: notBuilt("a round between two faces whose offsets meet in no line or circle is not made anew yet")
             met.curves.minByOrNull { it.point(it.parameter(near)).distanceTo(near) }
                 ?: notBuilt("the faces a round runs between leave no room for it at its radius where the move takes one of them")
+        }
+
+        /**
+         * Where the middle line is wanted, traced where it has no closed form: round the round's edges where the move
+         * takes them, and [near], as far again as the round is wide and the move goes.
+         */
+        private fun regionNear(near: Vec3): Aabb {
+            val points = round.edges.flatMap { it.samples(REGION_SAMPLES) }.map { it + gone(it) } + near
+            val reach = Aabb.of(points).let { it.max.distanceTo(it.min) } / 2.0 + radius * 2.0
+            return Aabb.of(points).let { Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach)) }
         }
 
         private val at: Vec3 = spine.point(spine.parameter(centre + gone(centre)))
@@ -227,7 +239,9 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
                 was is BSplineSurface && spine is Circle -> Torus(spine.frame, spine.radius, radius)
                 // Between a flat face and a cylinder it is not square to, the middle line is an ellipse: a ball rolled
                 // along it sweeps a pipe, as a rolling-ball fillet's does.
-                spine is Ellipse -> Pipe(spine, radius, placing.surfaceOf(sides.first.first()), -PI)
+                // Between faces whose offsets meet in no closed form, the middle line is traced, and the ball sweeps a
+                // pipe along it as well.
+                spine is Ellipse || spine is IntersectionCurve -> Pipe(spine, radius, placing.surfaceOf(sides.first.first()), -PI)
                 else -> notBuilt(
                     "a round whose middle line becomes a ${spine::class.simpleName} of another kind or axis is not made anew yet",
                 )
@@ -316,6 +330,9 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
                         if (backward(it)) Circle(Frame(centred, frame.x, frame.y * -1.0), it.radius) else it
                     }
                 }
+                is IntersectionCurve -> ContactCurve(spine, on).let { forward ->
+                    if (backward(forward)) ContactCurve(spine.reversed(), on) else forward
+                }
                 is Ellipse -> ContactCurve(spine, on).let { forward ->
                     val reversed = Ellipse(spine.frame.copy(y = spine.frame.y * -1.0), spine.major, spine.minor)
                     if (backward(forward)) ContactCurve(reversed, on) else forward
@@ -325,3 +342,6 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
         }
     }
 }
+
+/** How many pieces each edge of a round is read in, for the box its middle line is traced in. */
+private const val REGION_SAMPLES = 8

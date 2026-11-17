@@ -350,8 +350,13 @@ class Motion(val source: Body, val transform: Transform)
  * A solid: closed oriented faces, in one or more connected shells. An empty body is a valid result of a Boolean. One
  * made by moving another rigidly says so in its [motion].
  */
-class Body(val faces: List<Face>, val motion: Motion? = null) {
-    val edges: List<Edge> by cached { faces.flatMap(Face::edges).distinct() }
+class Body internal constructor(val faces: List<Face>, val motion: Motion?, known: Known?) {
+    constructor(faces: List<Face>, motion: Motion? = null) : this(faces, motion, null)
+
+    /** Its edges and vertices in their order, where whatever made it knows them, as a move of a body does. */
+    internal class Known(val edges: List<Edge>, val vertices: List<Vertex>)
+
+    val edges: List<Edge> by cached { known?.edges ?: faces.flatMap(Face::edges).distinct() }
 
     /** The tolerance and whether edges' crossings were asked, with what a check of the whole solid found at them. */
     @Volatile
@@ -369,7 +374,7 @@ class Body(val faces: List<Face>, val motion: Motion? = null) {
     }
 
     val vertices: List<Vertex> by cached {
-        edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+        known?.vertices ?: edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
     }
 
     val isEmpty: Boolean get() = faces.isEmpty()

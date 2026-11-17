@@ -40,7 +40,15 @@ internal fun Corners.stoppedEnd(vertex: Vertex, ending: Ending, z: Face, onX: Ed
         val (face, edge) = faceAndEdge
         Triple(if (edge.distanceTo(end.position) <= tolerance.linear) z else face, edge, end)
     }
-    val toCorner = sides.map { (_, _, end) -> segment(end, vertex) }
+    // Each end is joined to the corner along the face it lies on: a straight line on a flat one, on a round wall the
+    // wall's own section by the end's plane, which a straight line would leave by as much as the wall bends over it.
+    val toCorner = sides.map { (onFace, _, end) ->
+        if (onFace.surface is Plane) {
+            segment(end, vertex)
+        } else {
+            along(sectionNear(onFace.surface, plane, near, ending.size, tolerance, listOf(end.position, near)), end, vertex, near)
+        }
+    }
     val section = sectionNear(ending.surface, plane, near, ending.size, tolerance, listOf(endX.position, endY.position))
     val cap = along(section, endX, endY, near)
     val capName = FaceName(listOf(x, y, z).map { it.name.value }.sorted().joinToString("|", "$name[", "].end"))

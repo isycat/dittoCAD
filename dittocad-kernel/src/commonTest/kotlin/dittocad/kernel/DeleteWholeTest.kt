@@ -114,9 +114,10 @@ class DeleteWholeTest {
     }
 
     /**
-     * A delete the kernel stops on a fault of its own in, as of a fillet beside a face whose loop does not close or
-     * that nothing bounds, is refused as that, and the refusal keeps where the fault was: on the owner's file one such
-     * fault ended an audit of every face (report 425).
+     * A delete the kernel stops on a fault of its own in, as of a fillet beside a face that nothing bounds, is refused
+     * as that, and the refusal keeps where the fault was: on the owner's file one such fault ended an audit of every
+     * face (report 425). Beside a face whose loop does not close the corner it leaves cannot be walked round, which is
+     * refused as a corner that cannot be split, the kernel no longer stopping on it.
      */
     @Test
     fun aDeleteStoppedOnAFaultIsRefusedAndKeepsWhereTheFaultWas() {
@@ -127,12 +128,12 @@ class DeleteWholeTest {
         }
         val open = broken("plate.side0") { listOf(Loop(it.loops.single().coedges.take(2))) }
         val bare = broken("plate.bottom") { emptyList() }
-        listOf(open, bare).forEach { body ->
-            val refused = (Heals.deleteFaces(body, setOf(round)) as Outcome.Failed).failure
-            assertTrue(refused.message.startsWith(Heals.FAULT), refused.message)
-            assertEquals(listOf(round), refused.faces)
-            assertTrue(!refused.trace.isNullOrBlank(), "where the fault was")
-        }
+        val refused = (Heals.deleteFaces(bare, setOf(round)) as Outcome.Failed).failure
+        assertTrue(refused.message.startsWith(Heals.FAULT), refused.message)
+        assertEquals(listOf(round), refused.faces)
+        assertTrue(!refused.trace.isNullOrBlank(), "where the fault was")
+        val unwalked = (Heals.deleteFaces(open, setOf(round)) as Outcome.Failed).failure
+        assertTrue("could not be split in two" in unwalked.message, unwalked.message)
     }
 
     /** A cylinder's wall with one ring round it and no second bounds no band, whichever end it is left with: no whole solid has one. */
