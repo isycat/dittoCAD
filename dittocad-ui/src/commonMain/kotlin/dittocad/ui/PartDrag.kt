@@ -82,7 +82,8 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
     val passing = view.dragThrough || through
     val hit = if (passing) null else runsInto(drag, next, bodies)
     drag.blocked = hit != null
-    view.partDragSays = partDragWords(drag, snap?.joint, hit, passing)
+    val within = if (passing) passedThrough(drag, next, bodies) else emptyList()
+    view.partDragSays = partDragWords(drag, snap?.joint, hit, passing, within)
     if (hit == null) {
         drag.snapped = snap?.joint
         view.partDragSnap = snap?.joint
@@ -129,10 +130,20 @@ private fun Session.turnPart(
     return true
 }
 
-/** What the heads-up place says of [drag]: what it snaps to or the part, and how a key changes what it runs into. */
-private fun Session.partDragWords(drag: PartDrag, snapped: Joint?, hit: Pair<PartId, PartId>?, passing: Boolean): Pair<String, String> {
+/**
+ * What the heads-up place says of [drag]: what it snaps to or the part, how a key changes what it runs into, and, passing
+ * through parts, the parts it is [within].
+ */
+private fun Session.partDragWords(
+    drag: PartDrag,
+    snapped: Joint?,
+    hit: Pair<PartId, PartId>?,
+    passing: Boolean,
+    within: List<PartId>,
+): Pair<String, String> {
     val said = snapped?.let { "Snaps: ${it.holds.word}" } ?: document.part(drag.part).name
     val note = when {
+        passing && within.isNotEmpty() -> "$PASSING: in ${within.joinToString(", ") { document.part(it).name }}"
         passing -> PASSING
         hit != null -> "Stopped: runs into ${document.part(hit.second).name}. $HOLD_TO_PASS"
         else -> "$HOLD_TO_PASS, Ctrl to turn"
@@ -148,9 +159,27 @@ private fun Session.runsInto(
 ): Pair<PartId, PartId>? {
     val moving = next.filter { (part, at) -> at != Joining.placementOf(document, part) }.keys
     if (moving.isEmpty()) return null
-    val already = drag.already ?: Collisions.pairs(document, bodies, setOf(drag.part)).also { drag.already = it }
-    return Collisions.first(Joining.placing(document, next), bodies, moving, already)
+    val meshes = collisionMeshes()
+    val already = drag.already ?: Collisions.pairs(document, bodies, setOf(drag.part), meshes).also { drag.already = it }
+    return Collisions.first(Joining.placing(document, next), bodies, moving, already, meshes)
 }
+
+/** The parts [drag]'s part, passing through parts, is in at [next] and was not as the drag began, in the document's order. */
+private fun Session.passedThrough(
+    drag: PartDrag,
+    next: Map<PartId, Transform>,
+    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+): List<PartId> {
+    val meshes = collisionMeshes()
+    val already = drag.already ?: Collisions.pairs(document, bodies, setOf(drag.part), meshes).also { drag.already = it }
+    val found = Collisions.pairs(Joining.placing(document, next), bodies, setOf(drag.part), meshes) - already
+    val others = found.flatMap { it - drag.part }.toSet()
+    return document.parts.map { it.id }.filter { it in others }
+}
+
+/** The meshes the view draws each part's bodies with, for [Collisions] to find a sliver crossing between its points. */
+internal fun Session.collisionMeshes() =
+    Collisions.Meshes(Session.CHORD_TOLERANCE) { part, body -> resultOf(part).meshes.byBody[body]?.first }
 
 // How near, in pixels, a face of a part dragged comes to one it fits before it snaps there; and a pixel's size where
 // the view does not say.

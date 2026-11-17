@@ -151,7 +151,7 @@ fun offsetOf(sketch: SketchDefinition, parameters: Map<String, Quantity>): Vec3 
  * Solves [sketch] with [parameters]' values: every size evaluated from its expression, every point solved from where it
  * is, and each curve that uses an edge of the model where [used], by the index of the constraint, says the edge lies;
  * where it says nothing of one, held where it was drawn. Throws [SketchSetupFailure] when a size or a reference cannot be
- * set up.
+ * set up. [parts], kept from the last solve of the sketch, solves it shape by shape where it can ([SketchPartSolves]).
  */
 fun solveSketch(
     sketch: SketchDefinition,
@@ -159,7 +159,10 @@ fun solveSketch(
     used: Map<Int, UsedPlace> = emptyMap(),
     memory: RegionMemory? = null,
     solver: SketchSolver = SketchSolver(),
+    parts: SketchPartSolves? = null,
 ): SketchSolve {
+    // Shape by shape where it can be, so a step that moves one shape sets up and solves that one alone.
+    if (used.isEmpty()) parts?.solve(sketch, parameters, memory)?.let { return it }
     val setup = Setup(sketch, parameters, used)
     val solution = solver.solve(setup.system())
     val points = (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).zip(solution.points).toMap()

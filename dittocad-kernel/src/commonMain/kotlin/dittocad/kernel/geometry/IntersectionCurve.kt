@@ -49,13 +49,15 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     }
 
     override fun point(t: Double): Vec3 {
-        val (at, piece) = trace.locate(t)
+        val at = trace.within(t)
+        val piece = trace.pieceAt(at)
         return onCurve(t, at, piece)
     }
 
     /** The tangent's direction is the surfaces' normals crossed; its length follows from keeping in the guide's plane. */
     override fun derivative(t: Double): Vec3 {
-        val (at, piece) = trace.locate(t)
+        val at = trace.within(t)
+        val piece = trace.pieceAt(at)
         val guide = piece.velocity(at)
         val p = onCurve(t, at, piece)
         val tangent = meeting.tangentAt(p, guide)
@@ -267,11 +269,14 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
     fun curvatureNear(p: Vec3, within: Double): Double = chords.holding(p, within + errorBound).maxOfOrNull { pieces[it].curvature } ?: 0.0
 
     /** The piece holding parameter [t], wrapped on a closed trace, with [t] itself; outside an open trace, its end piece. */
-    fun locate(t: Double): Pair<Double, TracePiece> {
-        val at = period?.let { wrapped(t, 0.0, it) } ?: t
-        val index = lengths.binarySearch(at).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieces.lastIndex)
-        return at to pieces[index]
-    }
+    fun locate(t: Double): Pair<Double, TracePiece> = within(t).let { it to pieceAt(it) }
+
+    /** [t] itself, wrapped on a closed trace. */
+    fun within(t: Double): Double = period?.let { wrapped(t, 0.0, it) } ?: t
+
+    /** The piece holding [at], a parameter [within] the trace; outside an open trace, its end piece. */
+    fun pieceAt(at: Double): TracePiece =
+        pieces[lengths.binarySearch(at).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieces.lastIndex)]
 
     /** The chords' boxes, so the pieces near a point are found without reading every one. */
     private val chords: BoxTree by lazy { BoxTree(pieces.map { Aabb.of(listOf(it.start.point, it.end.point)) }) }
@@ -339,14 +344,32 @@ internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Kno
     }
 }
 
-/** The point at [s] of the Bézier curve with these control points. */
-private fun casteljau(controls: List<Vec3>, s: Double): Vec3 {
-    val level = controls.toTypedArray()
-    for (count in level.lastIndex downTo 1) {
-        for (i in 0 until count) level[i] = level[i] + (level[i + 1] - level[i]) * s
+/**
+ * The point at [s] of the Bézier curve with these control points, four at most, each coordinate worked alone: a curve
+ * where surfaces meet is asked its guide's point and rates for every point of it, and an array of vectors for each was
+ * most of what finding an edge's box left behind.
+ */
+private fun casteljau(controls: List<Vec3>, s: Double): Vec3 = Vec3(
+    casteljau(controls, s) { it.x },
+    casteljau(controls, s) { it.y },
+    casteljau(controls, s) { it.z },
+)
+
+private inline fun casteljau(controls: List<Vec3>, s: Double, of: (Vec3) -> Double): Double {
+    var a = of(controls[0])
+    var b = if (controls.size > 1) of(controls[1]) else a
+    var c = if (controls.size > 2) of(controls[2]) else b
+    val d = if (controls.size > BEZIER_CUBIC) of(controls[BEZIER_CUBIC]) else c
+    for (count in controls.lastIndex downTo 1) {
+        a += (b - a) * s
+        if (count > 1) b += (c - b) * s
+        if (count > 2) c += (d - c) * s
     }
-    return level[0]
+    return a
 }
+
+/** The last of a cubic's four control points. */
+private const val BEZIER_CUBIC = 3
 
 private fun differences(controls: List<Vec3>): List<Vec3> = controls.zipWithNext { a, b -> b - a }
 

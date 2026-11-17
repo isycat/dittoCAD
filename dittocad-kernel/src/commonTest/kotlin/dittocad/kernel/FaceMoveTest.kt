@@ -181,7 +181,7 @@ class FaceMoveTest {
         val rounded = Blends.fillet(post, Blends.edgesBetween(post, top, wall), 2.0, "f").orThrow()
         val refused = (Shells.moveFace(rounded, wall, -3.5) as Outcome.Failed).failure
         val (on, off) = refused.message.split(FaceMoves.AROUND).also { assertEquals(2, it.size, refused.message) }
-        assertTrue("do not meet at one point" in on, "with the fillet on: $on")
+        assertTrue("does not fit inside a curved face" in on, "with the fillet on: $on")
         assertTrue("the radius of 2 mm is larger than the radius of 1.5 mm" in off, "with the fillet off: $off")
     }
 

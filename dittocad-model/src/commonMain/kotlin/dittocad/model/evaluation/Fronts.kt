@@ -43,6 +43,46 @@ internal class Kept<K : Any, V : Any> {
     }
 }
 
+/**
+ * Each sketch written out for a key, exactly: its points as the bits of their coordinates, its curves and constraints as
+ * text kept while their lists are the very ones written last, the rest as it prints. Writing the sketch out whole as it
+ * prints, every number as decimal text, was a tenth of a drag step on a sketch of 1,500 curves; a step moves points and
+ * leaves the lists of curves and constraints as they were. Written again only where the sketch is not what was last.
+ */
+internal class SketchTexts {
+    private class Written(val sketch: SketchDefinition, val curves: String, val constraints: String, val text: String)
+
+    private val last = HashMap<Any, Written>()
+
+    /** [sketch], given for [owner], written out. */
+    fun of(owner: Any, sketch: SketchDefinition): String {
+        val was = last[owner]
+        if (was != null && was.sketch == sketch) return was.text
+        val curves = was?.takeIf { it.sketch.curves === sketch.curves }?.curves ?: sketch.curves.toString()
+        val constraints = was?.takeIf { it.sketch.constraints === sketch.constraints }?.constraints ?: sketch.constraints.toString()
+        val text = buildString(sketch.points.size * POINT_CHARS + curves.length + constraints.length) {
+            sketch.points.forEach { point ->
+                append(point.id.value).append(':').append(point.x.toRawBits().toString(RADIX))
+                append(',').append(point.y.toRawBits().toString(RADIX)).append(';')
+            }
+            append('|').append(curves).append('|').append(constraints).append('|')
+            append(sketch.copy(points = emptyList(), curves = emptyList(), constraints = emptyList()))
+        }
+        last[owner] = Written(sketch, curves, constraints, text)
+        return text
+    }
+
+    /** Forgets what owners not [kept] gave last. */
+    fun keepFor(kept: (Any) -> Boolean) {
+        last.keys.retainAll(kept)
+    }
+
+    private companion object {
+        const val RADIX = 36
+        const val POINT_CHARS = 32
+    }
+}
+
 /** The key written out from [parts] for [owner], each as it prints with a bar between: the one kept where they are what they were. */
 internal fun Kept<List<Any?>, String>.written(owner: Any, parts: List<Any?>): String = of(owner, parts) { parts.joinToString("|") }
 
@@ -59,6 +99,9 @@ internal class Fronts {
     val sketchNames = Kept<SketchDefinition, Set<String>>()
     private val read = Kept<FeatureDefinition, List<FeatureId>>()
     val sketchKeys = Kept<List<Any?>, String>()
+
+    /** Each sketch as its keys write it out. */
+    val sketchTexts = SketchTexts()
     val stepKeys = Kept<List<Any?>, String>()
     val levelKeys = Kept<List<Any?>, String>()
 
@@ -81,6 +124,16 @@ internal class Fronts {
     /** Where sketch [id]'s curved pieces meet, kept from its last finding of its regions. */
     fun regionsOf(id: FeatureId): RegionMemory = regionMemories.getOrPut(id) { RegionMemory() }
 
+    // Each sketch's parts as last solved, by the sketch.
+    private val partSolves = HashMap<FeatureId, SketchPartSolves>()
+    private var partsSolvedByGone = 0L
+
+    /** Sketch [id]'s parts as last solved, for its next solve. */
+    fun partSolvesOf(id: FeatureId): SketchPartSolves = partSolves.getOrPut(id) { SketchPartSolves() }
+
+    /** How many parts of a sketch were solved rather than kept, over this one's life. */
+    val partsSolved: Long get() = partSolves.values.sumOf { it.solved } + partsSolvedByGone
+
     /** How many meetings of a sketch's curved pieces were found rather than kept, over this one's life. */
     val meetingsFound: Long get() = regionMemories.values.sumOf { it.found } + meetingsFoundByGone
 
@@ -97,12 +150,17 @@ internal class Fronts {
     fun keepFor(part: Part) {
         val steps = { owner: Any -> owner is FeatureId && part.featureOrNull(owner) != null }
         listOf(names, sketchNames, read, sketchKeys, stepKeys).forEach { it.keepFor(part.features.size, steps) }
+        sketchTexts.keepFor(steps)
         levelKeys.keepFor(part.elements.size) { owner -> owner is ElementId && owner in part.elementsById }
         regionMemories.keys.filter { part.featureOrNull(it) == null }.forEach { gone ->
             meetingsFoundByGone += regionMemories.getValue(gone).found
             partsFoundByGone += regionMemories.getValue(gone).groupsFound
             partsKeyedByGone += regionMemories.getValue(gone).groupsKeyed
             regionMemories -= gone
+        }
+        partSolves.keys.filter { part.featureOrNull(it) == null }.forEach { gone ->
+            partsSolvedByGone += partSolves.getValue(gone).solved
+            partSolves -= gone
         }
     }
 }

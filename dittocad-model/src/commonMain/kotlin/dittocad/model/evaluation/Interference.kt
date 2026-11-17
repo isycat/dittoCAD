@@ -103,11 +103,20 @@ object Interference {
                     }
                 }
             }
-            val volume = overlap.sumOf { MassProperties.of(it).volume }
-            return ClashAnswer.Compared(Clash(a, b, volume, overlap).takeIf { volume > least })
+            // A piece thinner than modelling precision is faces that touch, as a bearing seated in its bore whose sizes the
+            // file gives a few microns apart: no clash.
+            val thick = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> thickness(mass) > THINNEST }
+            val volume = thick.sumOf { it.second.volume }
+            return ClashAnswer.Compared(Clash(a, b, volume, thick.map { it.first }).takeIf { volume > least })
         }
     }
 
+    /** How thick a piece is on average: its volume over half its area, a slab's own thickness. */
+    private fun thickness(mass: MassProperties): Double = if (mass.area > 0.0) 2 * mass.volume / mass.area else 0.0
+
     // Overlaps smaller than this, in cubic millimetres, are faces touching, not a clash.
     private const val LEAST = 1e-6
+
+    // Pieces of overlap thinner than this, in millimetres, are faces touching within the precision files give sizes to.
+    private const val THINNEST = 0.01
 }

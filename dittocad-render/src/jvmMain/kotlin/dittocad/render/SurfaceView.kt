@@ -70,7 +70,7 @@ class SurfaceView(private val surface: Component) {
     /** How many frames the surface gave nothing to draw into, as while its window changes size: each was shown again. */
     val skipped: Int get() = backend?.framesSkipped ?: 0
 
-    /** How the surface presents frames, once the first is drawn: Mailbox where it offers it, else Fifo. */
+    /** How the surface presents frames, once the first is drawn: Fifo, or Mailbox where it is asked for and offered. */
     val presentMode: String get() = backend?.presentModeName ?: "none yet"
 
     /** What asking the surface for its frames' textures has come to: how often it gave none, and how long it took. */
@@ -186,7 +186,13 @@ class SurfaceView(private val surface: Component) {
 
     private fun presentOn(shown: Shown): Boolean {
         runBlocking {
+            // The window may have changed size since the rectangle was laid out: no more of it than the surface has.
+            val within = shown.at?.intersection(pixels()) ?: pixels()
+            // Nothing of the view's place is on the surface yet: nothing is presented, not even the clearing below,
+            // which left the surface dark until the next change (owner, 2026-11-17), and it is tried again when shown again.
+            if (within.isEmpty) return@runBlocking false
             val model = view ?: start()
+            model.place(ModelPlace(within.x, within.y, within.width, within.height))
             if (shown.frame.owner !== owner) {
                 // Another view's model is on the surface: it is cleared at once, before this one's is made ready, which
                 // for a large model takes seconds the last document's would stay up for (report 387).
@@ -195,11 +201,6 @@ class SurfaceView(private val surface: Component) {
                 window.renderFrame()
             }
             model.show(shown.frame)
-            // The window may have changed size since the rectangle was laid out: no more of it than the surface has.
-            val within = shown.at?.intersection(pixels()) ?: pixels()
-            // Nothing of the view's place is on the surface yet: not presented, and tried again when shown again.
-            if (within.isEmpty) return@runBlocking false
-            model.place(ModelPlace(within.x, within.y, within.width, within.height))
             placed = within
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
             // that frame is drawn and not kept.
@@ -282,8 +283,9 @@ class SurfaceView(private val surface: Component) {
             ),
         )
         backend = (context.backend as? RenderBackendWgpu4k)?.also { gpu ->
-            // Mailbox where the surface offers it, Fifo otherwise; -Ddittocad.presentMode=fifo asks for Fifo, to compare.
-            if (System.getProperty(PRESENT_MODE).equals("fifo", ignoreCase = true)) gpu.mailboxWanted = false
+            // Fifo unless -Ddittocad.presentMode=mailbox asks for Mailbox: under Mailbox the owner's view went dark
+            // between frames and came back on each hover (2026-11-17), where Fifo had shown it for weeks.
+            gpu.mailboxWanted = System.getProperty(PRESENT_MODE).equals("mailbox", ignoreCase = true)
         }
         return ModelView().also {
             context.scenes += it.kool
@@ -305,7 +307,7 @@ class SurfaceView(private val surface: Component) {
         /** An ask for a texture that takes longer than this is told of: several frames went by while it waited. */
         const val SLOW_ASK_MILLIS = 100L
 
-        /** The property that asks for a present mode other than the default, Mailbox: `fifo`. */
+        /** The property that asks for a present mode other than the default, Fifo: `mailbox`. */
         const val PRESENT_MODE = "dittocad.presentMode"
     }
 

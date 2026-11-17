@@ -562,7 +562,7 @@ private fun assemblyLevel(
     listOf(ListRow.OfPart(part.id, part.name, editing, depth, part.source, part.imported)) +
         if (editing) editedLevel(depth + 1) else emptyList()
 } + listing.assemblies.filter { it.parent == at }.flatMap { assembly ->
-    val open = folded["assembly:${assembly.id.value}"] != false
+    val open = folded["assembly:${assembly.id.value}"] != true
     listOf(ListRow.OfAssembly(assembly.id, assembly.name, depth, open, assembly.source)) +
         if (open) assemblyLevel(listing, folded, assembly.id, depth + 1, editedLevel) else emptyList()
 }

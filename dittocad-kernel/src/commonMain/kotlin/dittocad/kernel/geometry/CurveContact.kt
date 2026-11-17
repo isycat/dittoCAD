@@ -390,6 +390,9 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
             tolerance,
         )
     }.distinct()
+        // The signed distance jumps from one sheet of a coil to the next, and past a patch's border runs on in its tangent
+        // plane: a sign changed there, or a nought met there, is no root. One is kept only where the curve lies on the surface.
+        .filter { t -> curve.point(t).let { p -> p.distanceTo(surface.point(surface.parameters(p))) } <= tolerance.linear }
     return deduplicated(roots, curve, tolerance, distance, Span(start, end, extremes.map { it.first }.toSet()))
 }
 

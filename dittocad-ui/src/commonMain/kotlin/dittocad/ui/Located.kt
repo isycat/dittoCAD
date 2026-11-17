@@ -34,12 +34,28 @@ internal object Located {
 
     private class Middle(val face: Face, val mesh: FaceMesh, val middle: Vec3?)
 
-    @Volatile
-    private var middle: Middle? = null
+    private val middles = arrayOfNulls<Middle>(MIDDLES)
 
-    /** [make]'s middle of [face] as [mesh] shows it, the last one kept: asked once a handle, every frame the view turns. */
+    @Volatile
+    private var nextMiddle = 0
+
+    /**
+     * [make]'s middle of [face] as [mesh] shows it, the last [MIDDLES] kept: asked for each handle, and for the face a
+     * copy copies, every frame the view turns (a key ring's picked face, 1.1 MB a frame, BenchFrameProbe 2026-11-17).
+     */
     fun middleOf(face: Face, mesh: FaceMesh, make: () -> Vec3?): Vec3? {
-        middle?.takeIf { it.face === face && it.mesh === mesh }?.let { return it.middle }
-        return make().also { middle = Middle(face, mesh, it) }
+        for (kept in middles) if (kept != null && kept.face === face && kept.mesh === mesh) return kept.middle
+        val made = make()
+        middlesMade++
+        val at = nextMiddle
+        middles[at] = Middle(face, mesh, made)
+        nextMiddle = (at + 1) % MIDDLES
+        return made
     }
+
+    /** How many middles were worked out, not found kept: what a turning frame should add none to. */
+    var middlesMade = 0
+        private set
+
+    private const val MIDDLES = 4
 }

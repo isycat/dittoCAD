@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -39,6 +40,9 @@ private const val RIM = 10.0
 /** The same for a fillet of radius [FILLET] along a block's top edge: halving down from a kilometre each way took 50. */
 private const val ROUND_BUILT = 44L
 private const val FILLET = 2.0
+
+/** The most times a range takes the fillets beside its face off or fills the holes beside it: once each way of getting there. */
+private const val READIED = 2L
 
 /**
  * A face's range is found with a handful of bodies built (owner report 378: the range of a face of a file's solid took
@@ -118,6 +122,24 @@ class MoveRangeWorkTest {
         val (range, built, _) = counted { Shells.moveRange(rounded, round) }
         assertTrue(range.start.isFinite() && range.endInclusive.isFinite(), "bounded both ways: $range")
         assertTrue(built <= ROUND_BUILT, "the range built $built bodies")
+    }
+
+    /**
+     * A hole's wall under the fillet round its rim: each trial move takes the fillet off, moves the wall and puts the
+     * fillet back. Taking it off is the same whatever the distance, and is done once for the whole range, not once a
+     * move (a picked face of a file's cup spent seconds and gigabytes on it for each move tried).
+     */
+    @Test
+    fun whatAMoveMakesReadyWhateverItsDistanceIsMadeOnceForARange() {
+        val bit = cylinder(6.0, 30.0, Frame.WORLD.copy(origin = Vec3(30.0, 20.0, -10.0)), "hole")
+        val drilled = Booleans.subtract(box(60.0, 40.0, 10.0, name = "plate"), bit).orThrow()
+        val hole = FaceName("hole.side0")
+        val rimmed = Blends.fillet(drilled, Blends.edgesBetween(drilled, hole, FaceName("plate.top")), 2.0, "rim").orThrow()
+        val readied = MoveWork.readied
+        val (range, _, begun) = counted { Shells.moveRange(rimmed, hole) }
+        assertTrue(range.start < -1.0 && range.endInclusive > 1.0, "the hole goes wider and narrower: $range")
+        assertTrue(begun > READIED, "the range began $begun moves")
+        assertTrue(MoveWork.readied - readied <= READIED, "the fillet was taken off ${MoveWork.readied - readied} times")
     }
 
     @Test

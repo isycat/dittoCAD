@@ -77,7 +77,15 @@ data class Camera(
      * The pixel a point projects to in a [width] by [height] image, with its depth along the view from the eye, or null
      * behind the eye; nothing is behind a parallel view.
      */
-    fun project(p: Vec3, width: Int, height: Int): Projected? = Projector(this, width, height).project(p)
+    fun project(p: Vec3, width: Int, height: Int): Projected? {
+        // The projector of the size asked, kept for the next point asked of it: a frame projects hundreds of points, the
+        // view cube's and the sizes', and made one for each, eye and axes worked out again each time.
+        val kept = projector?.takeIf { it.width == width && it.height == height } ?: Projector(this, width, height).also { projector = it }
+        return kept.project(p)
+    }
+
+    // The projector made last; a camera never changes, so it holds for as long as the size asked is its own.
+    private var projector: Projector? = null
 
     /** The ray through the centre of pixel ([x], [y]): from the eye, or for a parallel view along the view's line there. */
     fun ray(x: Double, y: Double, width: Int, height: Int): Ray {

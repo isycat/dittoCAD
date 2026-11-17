@@ -325,7 +325,7 @@ class JoinTest {
         // Alt held, it passes, while held.
         session.dragPart(drag, at(30.0, 31.0), through = true)
         assertEquals(30.0, axisNow().x, 1e-6)
-        assertEquals("Passing through parts", session.view.partDragSays?.second)
+        assertEquals("Passing through parts: in Part 1", session.view.partDragSays?.second, "the parts it is in named as it goes")
         session.dragPart(drag, at(60.0, 30.0))
         session.dragPart(drag, at(30.0, 32.0))
         assertEquals(60.0, axisNow().x, 1e-6, "let go of Alt, it stops again")

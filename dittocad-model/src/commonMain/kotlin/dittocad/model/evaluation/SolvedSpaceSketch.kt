@@ -112,6 +112,15 @@ private fun misshapen(index: Int, place: ModelPlace, why: String): Problem = Pro
     remedy = "hold it to a flat face, a cylinder, cone, sphere or torus, or a straight or round edge, or delete it",
 )
 
+/**
+ * The problem of the [index]th constraint, whose face is now [count] faces that do not lie on one surface, as where a
+ * later step reshaped it: which of them it holds to is not guessed (it used to take the first).
+ */
+private fun split(index: Int, place: ModelPlace, count: Int): Problem = Problem(
+    "constraint #${index + 1} of the sketch in space holds to ${placeName(place)} that is now $count faces of different shapes",
+    remedy = "hold it to one of those faces again, or delete it",
+)
+
 /** Whether [place] is there among [bodies], whatever its shape. */
 private fun isThere(place: ModelPlace, bodies: Map<BodyId, Body>): Boolean = when (place) {
     is ModelPlace.OfAxis -> true
@@ -211,9 +220,13 @@ private class SpaceSetup(
     private fun line(id: SketchCurveId, at: Int) = lines[id]?.let { (a, b) -> point(a, at) to point(b, at) }
         ?: throw SpaceSetupFailure(lacking(at, "line ${id.value}"))
 
-    // What it holds to, or why not: not there now, or there and of a shape it cannot hold to.
-    private fun model(place: ModelPlace, at: Int) = found(place, bodies)
-        ?: throw SpaceSetupFailure(if (isThere(place, bodies)) misshapen(at, place, shapeWhy(place)) else unfound(at, place))
+    // What it holds to, or why not: not there now, there as faces of more than one shape, or of a shape it cannot hold to.
+    private fun model(place: ModelPlace, at: Int): Found {
+        val shapes = (place as? ModelPlace.Face)?.link?.faces(bodies)?.map { it.surface to it.forward }?.distinct().orEmpty()
+        if (shapes.size > 1) throw SpaceSetupFailure(split(at, place, shapes.size))
+        return found(place, bodies)
+            ?: throw SpaceSetupFailure(if (isThere(place, bodies)) misshapen(at, place, shapeWhy(place)) else unfound(at, place))
+    }
 
     private fun size(constraint: SpaceConstraint, what: String) = length(checkNotNull(spaceValueOf(constraint)), what, parameters)
 

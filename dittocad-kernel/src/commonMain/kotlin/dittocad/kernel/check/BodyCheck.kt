@@ -26,6 +26,7 @@ import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.facesOutwardAt
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.outwardSample
 import dittocad.kernel.topology.parameterArea
 import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.windings
@@ -447,7 +448,7 @@ object BodyCheck {
      */
     private fun orientation(body: Body, tolerance: Tolerance): List<Finding> {
         val alone = body.shells.takeIf { it.size > 1 }?.map(::Body)
-        val shells = body.shells.mapIndexed { index, shell -> shell to outwardSample(alone?.get(index) ?: body, shell, tolerance) }
+        val shells = body.shells.mapIndexed { index, shell -> shell to (alone?.get(index) ?: body).outwardSample(shell, tolerance) }
         if (shells.any { it.second == null }) return volume(body)
         return shells.mapIndexedNotNull { index, (shell, sample) ->
             val (at, outward) = checkNotNull(sample)
@@ -474,33 +475,12 @@ object BodyCheck {
                 .map { outer.locate(it, tolerance) }
                 .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
 
-    /**
-     * A point of [shell] and whether the shell faces outward there, from the faces soonest sampled first: those with
-     * the fewest edges a file fitted, each as long and of as many pieces as its file made it, then those with the
-     * fewest edges. A ray that every surface it passes near meets by a formula is looked for first, among more faces:
-     * one that passes near a pipe or a set-back corner is met with it by a search that costs thousands of times as much.
-     */
-    private fun outwardSample(body: Body, shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? {
-        val soonestFirst = shell.sortedWith(compareBy({ face -> face.edges.count { it.curve is BSplineCurve } }, { it.edges.size }))
-        return sampled(body, soonestFirst.filterNot { it.surface.isSearched }.take(FORMULA_FACES), tolerance, byFormula = true)
-            ?: sampled(body, soonestFirst.take(SAMPLED_FACES), tolerance, byFormula = false)
-    }
-
-    private fun sampled(body: Body, faces: List<Face>, tolerance: Tolerance, byFormula: Boolean): Pair<Vec3, Boolean>? =
-        faces.firstNotNullOfOrNull { face ->
-            face.interiorPoints().take(SAMPLED_POINTS).firstNotNullOfOrNull { p ->
-                body.facesOutwardAt(face, p, tolerance, byFormula)?.let { p to it }
-            }
-        }
-
     private fun volume(body: Body): List<Finding> {
         val volume = MassProperties.of(body).volume
         if (volume > 0.0) return emptyList()
         return listOf(Finding(Message.say("the body encloses a volume of {}", Message.Size.Volume(volume))))
     }
 
-    private const val SAMPLED_FACES = 4
     private const val HALF = 0.5
-    private const val FORMULA_FACES = 16
     private const val SAMPLED_POINTS = 4
 }

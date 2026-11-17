@@ -43,6 +43,16 @@ data class OffsetSurface(val base: BSplineSurface, val distance: Double) : Surfa
         return listOf(seed, base.parameters(p)).map { refined(it, p) }.minBy { point(it).distanceTo(p) }
     }
 
+    /**
+     * The parameters of [p], searched for first from [near], as a point beside it along an edge has them: where steps from
+     * there come to a point of the offset [within] of [p], that is taken and the offset is not searched whole. A rim of
+     * a moved face asked a whole search, the base's spread and its dips, for each of its hundreds of points, each move of
+     * a range anew: gigabytes for one pick. Else as [parameters] finds them.
+     */
+    internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 = known.firstOrNull { it.first == p }?.second
+        ?: refined(near, p).takeIf { point(it).distanceTo(p) <= within }?.also { known(p, it) }
+        ?: parameters(p)
+
     /** The last [KNOWN] points whose parameters were found, with them: a step along a curve asks after its two ends in turn. */
     private var known: List<Pair<Vec3, Vec2>> = emptyList()
 

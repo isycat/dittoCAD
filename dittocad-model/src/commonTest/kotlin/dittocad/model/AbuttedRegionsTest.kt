@@ -1,8 +1,11 @@
 package dittocad.model
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
@@ -14,9 +17,12 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.onOneSide
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 /**
  * A sketch extruded whole runs no Boolean where its regions share whole walls, and makes the faces, under the names, that
@@ -64,5 +70,14 @@ class AbuttedRegionsTest {
         }
             .reduce { sum, next -> done(Booleans.union(sum, next)) }
         assertEquals(told(united), told(evaluation.bodies.values.single()))
+    }
+
+    @Test
+    fun regionsEitherSideOfAnAxisAreNotJoinedWhenTurnedAboutIt() {
+        // Turned about the y axis, a square to its right and one to its left sweep the same ring: a union must find it.
+        val upright = Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0))
+        val (right, left) = Profile.rectangle(10.0, 10.0, Vec2(10.0, 0.0)) to Profile.rectangle(10.0, 10.0, Vec2(-20.0, 0.0))
+        assertTrue(onOneSide(listOf(right, Profile.rectangle(10.0, 10.0, Vec2(0.0, 10.0))), upright), "at the axis and right of it")
+        assertFalse(onOneSide(listOf(right, left), upright))
     }
 }

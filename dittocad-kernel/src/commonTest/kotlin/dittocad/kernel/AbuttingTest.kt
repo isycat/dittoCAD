@@ -2,10 +2,13 @@ package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.PathPiece
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.construct.SweepPath
 import dittocad.kernel.construct.reversed
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineCurve
@@ -13,6 +16,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
@@ -43,8 +47,9 @@ class AbuttingTest {
         BodyCheck.findings(body),
     )
 
-    private fun assertAsUnited(profiles: List<Profile>) {
-        val solids = solids(profiles)
+    private fun assertAsUnited(profiles: List<Profile>) = assertSolidsAsUnited(solids(profiles))
+
+    private fun assertSolidsAsUnited(solids: List<Body>) {
         val united = solids.reduce { sum, next -> done(Booleans.union(sum, next)) }
         val runs = Booleans.runs
         val abutted = assertNotNull(Booleans.abutted(solids))
@@ -222,4 +227,55 @@ class AbuttingTest {
 
     @Test
     fun aWallSharedInPartIsLeftToAUnion() = assertNull(Booleans.abutted(solids(listOf(square(0.0, 0.0), square(10.0, 5.0)))))
+
+    /** [profiles] turned [angle] about the y axis of their plane. */
+    private fun turned(profiles: List<Profile>, angle: Double): List<Body> = profiles.mapIndexed { index, profile ->
+        done(Solids.revolve(profile, Frame.WORLD, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), angle, "F1.r$index"))
+    }
+
+    @Test
+    fun aGridTurnedAQuarter() = assertSolidsAsUnited(turned(cells(1 to 0, 2 to 0, 1 to 1, 2 to 1), PI / 2))
+
+    @Test
+    fun aGridTurnedAllRound() = assertSolidsAsUnited(turned(cells(1 to 0, 2 to 0, 1 to 1, 2 to 1), 2 * PI))
+
+    @Test
+    fun cellsAtTheAxisTurnedAllRound() = assertSolidsAsUnited(turned(cells(0 to 0, 1 to 0, 0 to 1), 2 * PI))
+
+    @Test
+    fun anyCellsTurned() {
+        val random = kotlin.random.Random(11)
+        val odd = (0 until 60).mapNotNull { round ->
+            val picked = (0 until 9).filter { random.nextInt(3) > 0 }.shuffled(random).map { it % 3 to it / 3 }
+            val solids = turned(cells(*picked.toTypedArray()), if (round % 2 == 0) 2 * PI else 2.0)
+            val abutted = Booleans.abutted(solids)
+            val united = solids.reduce { sum, next -> done(Booleans.union(sum, next)) }
+            when {
+                abutted == null -> "null"
+                told(abutted) != told(united) -> "$round $picked\n${told(united)}\n${told(abutted)}"
+                else -> null
+            }
+        }
+        assertEquals(emptyList(), odd.filter { it != "null" }.take(2))
+        assertTrue(odd.size < 30, "${odd.size} of 60 left to a union")
+    }
+
+    /** [profiles], drawn in the xy plane, carried up 20, round a quarter turn of radius 30 towards x, and 20 on. */
+    private fun carried(profiles: List<Profile>): List<Body> {
+        val path = SweepPath(
+            Vec3.ZERO,
+            listOf(
+                PathPiece.LineTo(Vec3(0.0, 0.0, 20.0)),
+                PathPiece.ArcTo(Vec3(30.0, 0.0, 50.0), Vec3(30.0, 0.0, 20.0), Vec3.Y),
+                PathPiece.LineTo(Vec3(50.0, 0.0, 50.0)),
+            ),
+        )
+        return profiles.mapIndexed { index, profile -> done(Solids.sweep(profile, Frame.WORLD, path, "F1.r$index")) }
+    }
+
+    @Test
+    fun aGridCarriedAlongAPath() = assertSolidsAsUnited(carried(cells(0 to 0, 1 to 0, 0 to 1, 1 to 1).map { it }))
+
+    @Test
+    fun cellsRoundACornerCarriedAlongAPath() = assertSolidsAsUnited(carried(cells(0 to 0, 1 to 1, 0 to 1)))
 }

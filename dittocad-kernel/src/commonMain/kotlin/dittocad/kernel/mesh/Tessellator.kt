@@ -213,7 +213,49 @@ class Tessellator(
         private val pieces: Map<Edge, Lazy<Double>> = body.edges.associateWith { edge -> lazy { counted(edge) } }
         private val points: Map<Edge, Lazy<List<Vec3>>> = body.edges.associateWith { edge -> lazy { placed(edge) } }
         private val measured: Map<Edge, Lazy<BSplineCurve.Chords>?> = body.edges.associateWith { edge ->
-            (edge.curve as? BSplineCurve)?.let { curve -> lazy { curve.Chords(edge.start, edge.end, ::chordsFor) } }
+            (edge.curve as? BSplineCurve)?.let { curve -> lazy { curve.Chords(edge.start, edge.end, chordsOf(edge)) } }
+        }
+
+        // Each edge with the edges of the other loops of each face it bounds.
+        private val besideOf: Map<Edge, List<Edge>> = body.faces.flatMap { face ->
+            face.loops.flatMap { loop ->
+                val others = face.loops.filter { it !== loop }.flatMap { other -> other.coedges.map { it.edge } }
+                loop.coedges.map { it.edge to others }
+            }
+        }.groupBy({ it.first }, { it.second }).mapValues { (_, others) -> others.flatten().distinct() }
+        private val fineness: Map<Edge, Lazy<Fineness>> = body.edges.associateWith { edge -> lazy { nearest(edge) } }
+
+        /** How finely [edge] is divided: within the mesh's tolerance, or finer where it runs near another loop of a face it bounds. */
+        private fun finenessOf(edge: Edge): Fineness = fineness.getValue(edge).value
+
+        /** How many chords a stretch of [edge] of a length and a bend takes, divided as finely as it is ([finenessOf]). */
+        private fun chordsOf(edge: Edge): (Double, Double) -> Double = { length, bend ->
+            finenessOf(edge).let { fine -> maxOf(chordsFor(length, bend, fine.tolerance), length / fine.longest) }
+        }
+
+        /**
+         * The mesh's tolerance, or a share of the gap to the nearest edge of another loop of a face [edge] bounds, not
+         * meeting it at a corner, where that is less, with chords no longer than the gap: a pocket's rim 0.017 mm inside a screw head's
+         * rim, each drawn in chords straying 0.02 mm, crossed it where the face was laid flat, and on a cone a chord
+         * straight in the face's chart strays from its edge more the longer it is (Wabeco). Chords that stray less than
+         * a third of the gap each cannot cross.
+         */
+        private fun nearest(edge: Edge): Fineness {
+            val reach = chordTolerance / GAP_SHARE
+            val corners = setOf(edge.startVertex, edge.endVertex)
+            val others = besideOf[edge].orEmpty().filter { other ->
+                other !== edge && other.startVertex !in corners && other.endVertex !in corners && other.bounds.overlaps(edge.bounds, reach)
+            }
+            if (others.isEmpty()) return Fineness(chordTolerance, Double.POSITIVE_INFINITY)
+            val mine = sampled(edge)
+            val gap = others.minOf { other -> minOf(mine.minOf(other::distanceTo), sampled(other).minOf(edge::distanceTo)) }
+            // Loops that touch, or all but, are not parted by any chords: a file's own, they are left to the mesh to refuse.
+            if (gap >= reach || gap * GAP_SHARE < chordTolerance * FINEST_CHORD) return Fineness(chordTolerance, Double.POSITIVE_INFINITY)
+            return Fineness(gap * GAP_SHARE, gap * GAP_CHORDS)
+        }
+
+        private fun sampled(edge: Edge): List<Vec3> = List(GAP_SAMPLES + 1) {
+            edge.curve.point(edge.start + (edge.end - edge.start) * it / GAP_SAMPLES)
         }
 
         /** How many pieces [edge] is divided into, before any point a closing surface adds. */
@@ -242,17 +284,20 @@ class Tessellator(
         /** How many pieces [edge] is divided into, each within the tolerance of the curve, counted before any is made. */
         private fun counted(edge: Edge): Double {
             val span = edge.end - edge.start
+            val fine = finenessOf(edge)
+            val turnFor = { radius: Double -> minOf(turnFor(radius, fine.tolerance), fine.longest / radius) }
+            val chordsFor = chordsOf(edge)
             val steps = when (val curve = edge.curve) {
-                is Line -> 1.0
+                is Line -> ceil(edge.curve.point(edge.start).distanceTo(edge.curve.point(edge.end)) / fine.longest)
                 is Circle -> ceil(span / turnFor(curve.radius))
                 is Ellipse -> ceil(span / turnFor(curve.major))
                 is TorusSection -> ceil(span / turnFor(curve.minor))
                 is MitreSeam -> ceil(span / turnFor(curve.radius))
-                is TouchingBranch -> ceil(curve.chords(edge.start, edge.end, ::chordsFor))
+                is TouchingBranch -> ceil(curve.chords(edge.start, edge.end, chordsFor))
                 is NormalFoot -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))
                 is SectionAcross -> ceil(span * SECTION_STEPS)
                 is ConicalSpiral -> ceil(span / turnFor(curve.rho + abs(curve.rhoRate) * maxOf(abs(edge.start), abs(edge.end))))
-                is IntersectionCurve -> ceil(curve.chords(edge.start, edge.end, ::chordsFor))
+                is IntersectionCurve -> ceil(curve.chords(edge.start, edge.end, chordsFor))
                 // Its speed is least between its ends, so the span times the faster end's speed bounds its length.
                 is BSplineCurve -> chords(edge).count
                 is Parabola -> {
@@ -270,22 +315,25 @@ class Tessellator(
         }
     }
 
+    /** How finely an edge is divided: its chords stray from it by no more than [tolerance], and are no longer than [longest]. */
+    private class Fineness(val tolerance: Double, val longest: Double)
+
     /**
      * How many chords within the tolerance an arc of [length] bending by [curvature] takes: none shorter than a
      * [FINEST_CHORD] of the tolerance, since an arc lies within half its length of its chord however it bends.
      */
-    private fun chordsFor(length: Double, curvature: Double): Double = if (curvature <= 0.0) {
+    private fun chordsFor(length: Double, curvature: Double, tolerance: Double = chordTolerance): Double = if (curvature <= 0.0) {
         1.0
     } else {
-        minOf(length / ((1.0 / curvature) * turnFor(1.0 / curvature)), length / (chordTolerance * FINEST_CHORD))
+        minOf(length / ((1.0 / curvature) * turnFor(1.0 / curvature, tolerance)), length / (tolerance * FINEST_CHORD))
     }
 
     /**
      * The turn of an arc of [radius] whose chord strays from it by the tolerance. Its half-angle's sine is taken, not
      * the cosine of the whole: on an arc all but straight the cosine rounds to one, and the turn to nothing.
      */
-    private fun turnFor(radius: Double): Double =
-        if (chordTolerance >= radius) maxTurn else minOf(maxTurn, QUARTERS * asin(sqrt(chordTolerance / (2.0 * radius))))
+    private fun turnFor(radius: Double, tolerance: Double = chordTolerance): Double =
+        if (tolerance >= radius) maxTurn else minOf(maxTurn, QUARTERS * asin(sqrt(tolerance / (2.0 * radius))))
 
     private fun meshFace(face: Face, edges: Rims): FaceMesh {
         apexFan(face, edges)?.let { return it }
@@ -575,6 +623,19 @@ class Tessellator(
 
         /** The shortest chord an edge is ever divided into, as a share of the tolerance. */
         const val FINEST_CHORD = 1.0 / 64.0
+
+        /** The share of the gap between two edges of a face each may stray from its chords by: a third, so theirs cannot meet. */
+        const val GAP_SHARE = 1.0 / 3.0
+
+        /**
+         * The longest chord of an edge near another loop, in gaps: on a Wabeco cone a chord straight in the face's chart
+         * strayed 0.028 mm from its edge, a loop 0.019 mm away, where the chord was as long as the curve's bend allows; no
+         * longer than eight gaps, the face meshes at every step of the drag (stepDragBench).
+         */
+        const val GAP_CHORDS = 8.0
+
+        /** The places along an edge its gap to another is asked at. */
+        const val GAP_SAMPLES = 64
         const val HALF = 0.5
         const val REFINEMENT_ALLOWANCE = 4.0
 
@@ -640,6 +701,7 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
      * middle on the surface, square to the surface there.
      */
     fun straying(corners: List<Int>): Double {
+        MeshWork.measured()
         if (!charted) return abs(chart.face.surface.signedDistance(flat(corners)))
         val places = corners.map(triangulation.points::get)
         return chart.stray(flat(corners), Vec2(places.sumOf { it.x } / places.size, places.sumOf { it.y } / places.size))
@@ -1123,17 +1185,24 @@ internal class Chart(
     private fun Rings.rotated(ring: List<Vec2>, start: Int, shift: Double): List<Vec2> =
         (ring.drop(start) + ring.take(start).map { Vec2(it.x + period, it.y) }).map { Vec2(it.x + shift, it.y) }
 
-    /** Points dividing the cut from [p] to [q] so that each piece of it stays within [tolerance] of the curved surface. */
+    /**
+     * Points dividing the cut from [p] to [q] so that each piece of it stays within [tolerance] of the curved surface: no
+     * longer than the chart's [reach], and halved until each strays no more at its quarters. A cut along a spring's wire
+     * runs round its coil fifteen times, and halved by its middle alone it was taken for straight at two pieces, whose
+     * middles fall back on the wire a whole number of turns on (RC buggy).
+     */
     private fun divisions(p: Vec2, q: Vec2, tolerance: Double): List<Vec2> {
-        val pieces = generateSequence(1) { it * 2 }
-            .first { count -> count >= MAX_CUT_PIECES || (0 until count).all { strays(p, q, it, count) <= tolerance } }
+        val least = if (reach.isFinite()) max(1, ceil(p.distanceTo(q) / reach).toInt()) else 1
+        val pieces = generateSequence(least) { it * 2 }
+            .first { count -> count >= least * MAX_CUT_PIECES || (0 until count).all { strays(p, q, it, count) <= tolerance } }
         return (1 until pieces).map { p + (q - p) * (it.toDouble() / pieces) }
     }
 
     private fun strays(p: Vec2, q: Vec2, piece: Int, count: Int): Double {
         val from = p + (q - p) * (piece.toDouble() / count)
         val to = p + (q - p) * ((piece + 1.0) / count)
-        return point((from + to) * HALF).distanceTo((point(from) + point(to)) * HALF)
+        val (start, end) = point(from) to point(to)
+        return QUARTERS_OF_A_PIECE.maxOf { share -> point(from + (to - from) * share).distanceTo(start + (end - start) * share) }
     }
 
     /** Whether the cut from [from] to [to] meets any segment of [polylines] other than those ending where it ends. */
@@ -1279,6 +1348,9 @@ internal class Chart(
         const val RULED_SHORTENING = 1.0 / 64
 
         const val MAX_CUT_PIECES = 64
+
+        /** Where a piece of a cut is held to the surface: its quarters and its middle. */
+        val QUARTERS_OF_A_PIECE = listOf(0.25, 0.5, 0.75)
         const val HALF = 0.5
 
         /** The least length a gap of a surface's spread is drawn at: its stations stay apart where its points do not. */

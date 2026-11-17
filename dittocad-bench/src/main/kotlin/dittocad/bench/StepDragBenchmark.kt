@@ -75,8 +75,14 @@ private fun rows(solid: Int, body: Body, rest: BodyMesh, drag: Drag, tessellator
                 ?: return@map "$label | $step | ${"%.1f".format(
                     cutting,
                 )} | | | | ${(cut as Outcome.Failed).failure.message.replace('|', '/')} |"
-        val (fresh, wholly) = timed { tessellator.mesh(made, whole).orThrow() }
-        val (passing, patching) = timed { tessellator.mesh(made, patched, passing = true).orThrow() }
+        val (meshed, wholly) = timed { tessellator.mesh(made, whole) }
+        val (patchedMesh, patching) = timed { tessellator.mesh(made, patched, passing = true) }
+        // A cut that cannot be meshed is said, as a cut that fails is, and the drag goes on from the step before.
+        val refused = { how: String, outcome: Outcome<BodyMesh> ->
+            "$label | $step | ${"%.1f".format(cutting)} | | | | $how: ${(outcome as Outcome.Failed).failure.message.replace('|', '/')} |"
+        }
+        val fresh = (meshed as? Outcome.Done)?.value ?: return@map refused("mesh", meshed)
+        val passing = (patchedMesh as? Outcome.Done)?.value ?: return@map refused("patch", patchedMesh)
         val (patches, wholes) = madeAnew(passing, patched)
         whole = fresh
         patched = passing

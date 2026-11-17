@@ -24,31 +24,46 @@ import kotlin.math.abs
  */
 internal object Bores {
     /** A round hole: its [walls] on one cylinder, its [floors] flat across it, and the solid [tool] that bores it. */
-    private class Bore(val walls: List<Face>, val floors: List<Face>, val tool: Body, val prefix: String) {
+    internal class Bore(val walls: List<Face>, val floors: List<Face>, val tool: Body, val prefix: String) {
         val faces: List<Face> get() = walls + floors
     }
 
+    /** A body with the holes beside a face filled, to move the face on and bore them again. */
+    class Filled internal constructor(internal val body: Body, private val bores: List<Bore>) {
+        internal fun bored(moved: Body, tolerance: Tolerance): Body? = bored(moved, bores, tolerance)
+    }
+
     /**
-     * [body] with [face] moved as [move] moves it on the body with the holes beside it filled, the holes bored again;
-     * null where the face is not flat, no hole lies across the move beside it, the holes do not fill, boring them again
-     * does not give the body back, each face under its name, or [move] makes nothing.
+     * [body] with the holes across a move of [face] beside it filled, whatever the distance, so one made ready serves
+     * every trial move of the face's range; null where the face is not flat, no hole lies across the move beside it,
+     * the holes do not fill, or boring them again does not give the body back, each face under its name.
      */
-    fun moved(body: Body, face: FaceName, tolerance: Tolerance, move: (Body) -> Body?): Body? {
+    fun filled(body: Body, face: FaceName, tolerance: Tolerance): Filled? {
         val worked = tolerance.over(body)
         val moved = body.faces.singleOrNull { it.name == face }?.takeIf { it.surface is Plane }
         val bores = moved?.let { besides(body, it, worked) }?.takeIf { it.isNotEmpty() } ?: return null
+        MoveWork.readied++
         val taken = bores.flatMapTo(HashSet()) { bore -> bore.faces.map { it.name } }
         val filled = Heals.deleteFaces(body, taken, tolerance).orNull()?.takeIf { alone(it, face, worked) }
         val again = filled?.let { bored(it, bores, tolerance) } ?: return null
-        val had = body.faces.mapTo(HashSet()) { it.name }
         val volume = MassProperties.of(body).volume
+        val had = body.faces.mapTo(HashSet()) { it.name }
         val named = again.faces.mapTo(HashSet()) { it.name } == had && again.faces.size == body.faces.size
         val filling = filled.faces.size == body.faces.size - taken.size
         val same = named && filling && abs(MassProperties.of(again).volume - volume) <= SAME * volume
-        val made = if (same) move(filled)?.let { bored(it, bores, tolerance) } else null
+        return if (same) Filled(filled, bores) else null
+    }
+
+    /**
+     * [body] with [face] moved as [move] moves it on the body with the holes beside it [filled], the holes bored again;
+     * null where they are not filled or [move] makes nothing.
+     */
+    fun moved(body: Body, filled: Filled?, tolerance: Tolerance, move: (Body) -> Body?): Body? {
+        val had = body.faces.mapTo(HashSet()) { it.name }
+        val made = filled?.let { move(it.body) }?.let { filled.bored(it, tolerance) }
         // A face that answers to no name the body had was made up where the filled holes left the faces round them to meet.
         val known = made?.takeIf { all -> all.faces.all { it.origins.any(had::contains) } }
-        return known?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
+        return known?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
     }
 
     /**

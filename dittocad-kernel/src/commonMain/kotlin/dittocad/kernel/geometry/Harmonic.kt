@@ -58,7 +58,8 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
      * A harmonic that does not vary has no zero to isolate: it is nowhere zero, or zero at every angle alike. The second
      * derivative over a span is bounded by its size at the middle and the third's bound over the half-width, so a span
      * beside a zero of higher order, where slope and second derivative vanish together, is settled once it is a
-     * fraction as wide as it is far from the zero, not the square of that.
+     * fraction as wide as it is far from the zero, not the square of that. A span the harmonic stays within rounding
+     * of zero over is a double zero whole, however wide.
      */
     fun zeros(): List<Zero> = if (bend == 0.0) emptyList() else isolated()
 
@@ -107,6 +108,11 @@ internal data class Harmonic(val c0: Double, val c1: Double = 0.0, val s1: Doubl
                 if ((atFrom <= 0.0) != (atTo <= 0.0)) listOf(Zero(monotoneRoot(::invoke, from, to), double = false)) else emptyList()
             }
             half < ROOT_WIDTH -> listOf(Zero(middle, double = true))
+            // Beside a zero of the fourth order, as (1 + cos θ)² has where a plane touches a torus that closes its hole,
+            // value and slope both lie within rounding over a span a million times wider than a root: no halving tells
+            // its parts apart, and halved down to a root's width it was hundreds of millions of spans, a move that never
+            // came back (door stop Body10.face3). The span is zero within what can be told, all of it.
+            abs(value) <= noise && abs(slope) * half + bent * half * half / 2 <= noise -> listOf(Zero(middle, double = true))
             else -> zerosIn(from, middle) + zerosIn(middle, to)
         }
     }

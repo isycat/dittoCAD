@@ -702,10 +702,30 @@ internal class Resurfacing(
      * is where they meet when they are planes and moves it along the shared normal where they meet smoothly, then
      * Gauss–Newton steps on the moved surfaces themselves.
      */
-    private fun meeting(vertex: Vertex): Vec3 = within(
-        touching.corner(vertex, facesAt.getValue(vertex)) ?: alongKept(vertex) ?: meeting(facesAt.getValue(vertex), vertex.position),
-        vertex.position,
-    )
+    private fun meeting(vertex: Vertex): Vec3 {
+        val faces = facesAt.getValue(vertex)
+        val found = within(touching.corner(vertex, faces) ?: alongKept(vertex) ?: meeting(faces, vertex.position), vertex.position)
+        // Settled on the far crossing of the edge between two that stay: the near one on the corner's side is taken.
+        val kept = edgesAt.getValue(vertex).firstOrNull { edge -> facesOf.getValue(edge).let { it.size == 2 && it.all(::stays) } }
+        val third = kept?.let { edge -> faces.singleOrNull { it !in facesOf.getValue(edge) } }
+        if (kept == null || third == null || sameHand(faces, vertex.position, found)) return found
+        val on = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+        return crossingsEitherWay(kept.curve, surfaces.getValue(third), found, body.bounds.size.length)
+            .filter { at -> on(at) && sameHand(faces, vertex.position, at) }
+            .minByOrNull { it.distanceTo(found) }
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(vertex.position))
+    }
+
+    /**
+     * Whether the corner [found] for the one at [was] has its [faces] meeting the same way round: a move that slides a
+     * curved face far along the line two others meet on may leave the steps towards the corner on its far crossing.
+     */
+    private fun sameHand(faces: List<Face>, was: Vec3, found: Vec3): Boolean {
+        val sign = { forward: Boolean -> if (forward) 1.0 else -1.0 }
+        val before = handOf(faces.map { it.surface.gradient(was).normalized() * sign(it.forward) }) ?: return true
+        val after = handOf(faces.map { surfaces.getValue(it).gradient(found).normalized() * sign(move.forwardOf(it)) }) ?: return true
+        return before * after > 0.0
+    }
 
     /**
      * Where the one face of [vertex]'s three that moves crosses the smooth edge between the two that stay: they touch
@@ -991,7 +1011,7 @@ internal class Resurfacing(
         // An open edge runs from its start to its end; a closed one round the way it ran before.
         val along = when {
             edge.isClosed -> runsAlong(found, edge, middle)
-            else -> runsLike(found, edge, start, end) ?: when {
+            else -> runsLike(found, edge, start, end, tolerance) ?: when {
                 found.period != null -> shorterBy(found, start, end, middle)
                 else -> (found.derivative(found.parameter(middle)) dot runs) >= 0.0
             }
@@ -1028,40 +1048,6 @@ internal class Resurfacing(
                 stays(a) && stays(b)
             }
         }
-
-    /**
-     * Whether [found] runs from [start] to [end] the way [edge] runs between its own ends: by its direction at each of
-     * them against the edge's there, the two together. Faces that move keep near the direction they had at each point,
-     * so where two of them meet runs as it ran, at an edge's ends as anywhere. A point between the ends does not serve:
-     * found by steps from the edge's old middle, it may lie past an end of what little the move leaves of the edge,
-     * where the curve has turned away, as a crease round an upright with a fifth of a millimetre left of its rounding.
-     * An end at the point a branch leaves and comes back to says nothing, the branch having two directions there; null
-     * where both ends lie there.
-     */
-    private fun runsLike(found: Curve, edge: Edge, start: Vec3, end: Vec3): Boolean? {
-        val joint = (found as? TouchingBranch)?.takeIf { it.point(0.0).distanceTo(it.point(it.span)) <= tolerance.linear }?.point(0.0)
-        val ends = listOf(start to edge.start, end to edge.end)
-            .filter { (at, _) -> joint == null || at.distanceTo(joint) > tolerance.linear * ENDS }
-        if (ends.isEmpty()) return null
-        return ends.sumOf { (at, t) -> found.derivative(found.parameter(at)).normalized() dot edge.curve.derivative(t).normalized() } >= 0.0
-    }
-
-    /**
-     * Whether [curve], which closes on itself, runs from [start] to [end] past [middle] as it is, rather than the other
-     * way round: of its two arcs between them, the one whose own middle lies nearer [middle]. The steps towards [middle]
-     * may stop a little past an end of the arc, where the curve's direction says nothing of which arc it is.
-     */
-    private fun shorterBy(curve: Curve, start: Vec3, end: Vec3, middle: Vec3): Boolean {
-        val period = checkNotNull(curve.period)
-        val from = curve.parameter(start)
-        val onward = wrapped(curve.parameter(end) - from, 0.0, period)
-        val (ahead, behind) = curve.point(from + onward / 2) to curve.point(from - (period - onward) / 2)
-        return ahead.distanceTo(middle) <= behind.distanceTo(middle)
-    }
-
-    /** Whether closed [curve] runs round the way [edge] did, judged at its point nearest [at]. */
-    private fun runsAlong(curve: Curve, edge: Edge, at: Vec3): Boolean =
-        (curve.derivative(curve.parameter(at)) dot edge.curve.derivative(edge.parameterOf(at))) >= 0.0
 
     private companion object {
         /** How far apart two unit normals may be for their faces to meet smoothly. */
@@ -1277,3 +1263,37 @@ private class Change(
         fail(FailureKind.UNSUPPORTED_GEOMETRY, said, (at + inner.at).distinct(), (faces + inner.faces).distinct())
     }
 }
+
+/**
+ * Whether [found] runs from [start] to [end] the way [edge] runs between its own ends: by its direction at each of
+ * them against the edge's there, the two together. Faces that move keep near the direction they had at each point,
+ * so where two of them meet runs as it ran, at an edge's ends as anywhere. A point between the ends does not serve:
+ * found by steps from the edge's old middle, it may lie past an end of what little the move leaves of the edge,
+ * where the curve has turned away, as a crease round an upright with a fifth of a millimetre left of its rounding.
+ * An end at the point a branch leaves and comes back to says nothing, the branch having two directions there; null
+ * where both ends lie there.
+ */
+private fun runsLike(found: Curve, edge: Edge, start: Vec3, end: Vec3, tolerance: Tolerance): Boolean? {
+    val joint = (found as? TouchingBranch)?.takeIf { it.point(0.0).distanceTo(it.point(it.span)) <= tolerance.linear }?.point(0.0)
+    val ends = listOf(start to edge.start, end to edge.end)
+        .filter { (at, _) -> joint == null || at.distanceTo(joint) > tolerance.linear * ENDS }
+    if (ends.isEmpty()) return null
+    return ends.sumOf { (at, t) -> found.derivative(found.parameter(at)).normalized() dot edge.curve.derivative(t).normalized() } >= 0.0
+}
+
+/**
+ * Whether [curve], which closes on itself, runs from [start] to [end] past [middle] as it is, rather than the other
+ * way round: of its two arcs between them, the one whose own middle lies nearer [middle]. The steps towards [middle]
+ * may stop a little past an end of the arc, where the curve's direction says nothing of which arc it is.
+ */
+private fun shorterBy(curve: Curve, start: Vec3, end: Vec3, middle: Vec3): Boolean {
+    val period = checkNotNull(curve.period)
+    val from = curve.parameter(start)
+    val onward = wrapped(curve.parameter(end) - from, 0.0, period)
+    val (ahead, behind) = curve.point(from + onward / 2) to curve.point(from - (period - onward) / 2)
+    return ahead.distanceTo(middle) <= behind.distanceTo(middle)
+}
+
+/** Whether closed [curve] runs round the way [edge] did, judged at its point nearest [at]. */
+private fun runsAlong(curve: Curve, edge: Edge, at: Vec3): Boolean =
+    (curve.derivative(curve.parameter(at)) dot edge.curve.derivative(edge.parameterOf(at))) >= 0.0

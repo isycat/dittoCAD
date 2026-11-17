@@ -52,7 +52,7 @@ object Heals {
                 unrounded?.takeIf { it is Outcome.Done }
                     ?: outcomeOf { filled(body, faces, worked) ?: closed(body, faces, tolerance, worked) }
             // A fillet under later ones is laid bare with those laid back before it is cut off flat under them.
-            healed.orNull() ?: relaid(body, faces, tolerance, worked) ?: capped(body, faces, tolerance, worked)
+            healed.orNull() ?: unrounded?.let { relaid(body, faces, tolerance, worked) } ?: capped(body, faces, tolerance, worked)
                 ?: (unrounded ?: healed).orFail()
         }
     }

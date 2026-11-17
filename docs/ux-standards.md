@@ -141,10 +141,11 @@ the pointer.
 ## 3. Hold menus
 
 A tool that can be done more than one way (a plane: on a face, through three points, offset from a plane, ...) has a
-**hold menu** listing each way. Its button carries the hold mark: a tiny, dim tick on its lower right edge, in the
+**hold menu** listing each way. Its button carries the hold mark: a small (8 dp), dim triangle on its lower right edge, in the
 tone of borders (the theme's outline variant), never the icon's colour or an accent, set apart from the glyph so it
 does not read as part of the icon. It indicates that a menu is there; it does not set the button apart from the others. HoldToolsTest checks its
-size, place and tone. The hold menu opens by holding the tool's key or its button ([§2](#2-keys-tap-hold-and-release)).
+size, place and tone. The hold menu opens by holding the tool's key or its button ([§2](#2-keys-tap-hold-and-release)),
+or at once by a click on the button's corner round the mark.
 
 - **Each way is a command of its own**, with its name ("Plane from 3 points"), its icon, and its own rebindable key;
   the palette (Ctrl+Space) lists each one.
@@ -203,10 +204,12 @@ something there ("Create link?", "Use the face's outline?"), the question must n
 - **It does not block.** The model can still be orbited, picked and edited while it shows; an edit, undo or redo that
   makes the question moot drops it.
 
-The same underlined letters mark the rows of hold menus ([§3](#3-hold-menus)) and right-click menus. A right-click
+The same underlined letters mark the rows of hold menus ([§3](#3-hold-menus)), right-click menus and the menu behind
+the title bar's hamburger, and the answers of a question over the window (Save, Don't save, Cancel: OpaqueQuestion's
+dialog), each from its label as shown. A right-click or hamburger
 menu's rows are commands whose titles carry no mark, so each row takes the first letter of a word in its title as shown
 that no row above it has, else any free letter of it, else none; the menu has the keyboard while open, and the letter
-runs the row and closes the menu (MenuLettersTest). Since the letter is read from the title in the user's language, a
+runs the row and closes the menu; a row that cannot run now does nothing (MenuLettersTest). Since the letter is read from the title in the user's language, a
 translated menu marks its own letters with no table to keep.
 
 ## 5. Inferred actions say what they did

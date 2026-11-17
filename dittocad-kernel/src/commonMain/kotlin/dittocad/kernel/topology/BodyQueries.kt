@@ -3,6 +3,7 @@ package dittocad.kernel.topology
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Line
@@ -49,15 +50,47 @@ fun Tolerance.over(vararg bodies: Body): Tolerance {
 }
 
 /**
- * The faces of a void's shell facing into the void, the way the solid's material lies: turned where the volume they
- * bound is more than nothing, so that they face out of it; as they are where it cannot be measured.
+ * The faces of a void's shell facing into the void, the way the solid's material lies: turned where they face out of
+ * what they bound, so that they face into it; as they are where that cannot be told.
  */
-fun facingIn(faces: List<Face>): List<Face> = if ((volumeWithin(faces) ?: 0.0) > 0.0) faces.map(Face::turnedRound) else faces
+fun facingIn(faces: List<Face>): List<Face> = if (outward(faces) == true) faces.map(Face::turnedRound) else faces
 
-/** The faces of a solid's own shell facing out of it: turned where the volume they bound is less than nothing. */
-fun facingOut(faces: List<Face>): List<Face> = if ((volumeWithin(faces) ?: 0.0) < 0.0) faces.map(Face::turnedRound) else faces
+/** The faces of a solid's own shell facing out of it: turned where they face into what they bound. */
+fun facingOut(faces: List<Face>): List<Face> = if (outward(faces) == false) faces.map(Face::turnedRound) else faces
 
-private fun volumeWithin(faces: List<Face>): Double? = outcomeOf { Body(faces).properties.volume }.orNull()
+/**
+ * Whether [faces], a closed shell, face out of what they bound: told by a ray from a point of one of them, as the
+ * structural check tells it, or else by the sign of the volume they bound; null where neither tells. The volume of a
+ * file's shell of fitted surfaces is most of the work of reading it; a ray from a plane is a few crossings.
+ */
+private fun outward(faces: List<Face>): Boolean? {
+    val body = Body(faces)
+    return outcomeOf { body.outwardSample(faces, Tolerance.DEFAULT) }.orNull()?.second
+        ?: outcomeOf { body.properties.volume }.orNull()?.takeIf { it != 0.0 }?.let { it > 0.0 }
+}
+
+/**
+ * A point of [shell], faces of this body, and whether the shell faces outward there, from the faces soonest sampled
+ * first: those with the fewest edges a file fitted, each as long and of as many pieces as its file made it, then those
+ * with the fewest edges. A ray that every surface it passes near meets by a formula is looked for first, among more
+ * faces: one that passes near a pipe or a set-back corner is met with it by a search that costs thousands of times as much.
+ */
+internal fun Body.outwardSample(shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? {
+    val soonestFirst = shell.sortedWith(compareBy({ face -> face.edges.count { it.curve is BSplineCurve } }, { it.edges.size }))
+    return sampled(soonestFirst.filterNot { it.surface.isSearched }.take(FORMULA_FACES), tolerance, byFormula = true)
+        ?: sampled(soonestFirst.take(SAMPLED_FACES), tolerance, byFormula = false)
+}
+
+private fun Body.sampled(faces: List<Face>, tolerance: Tolerance, byFormula: Boolean): Pair<Vec3, Boolean>? =
+    faces.firstNotNullOfOrNull { face ->
+        face.interiorPoints().take(SAMPLED_POINTS).firstNotNullOfOrNull { p ->
+            facesOutwardAt(face, p, tolerance, byFormula)?.let { p to it }
+        }
+    }
+
+private const val SAMPLED_FACES = 4
+private const val FORMULA_FACES = 16
+private const val SAMPLED_POINTS = 4
 
 private fun Face.turnedRound() = Face(surface, !forward, loops.map(Loop::reversed), name)
 

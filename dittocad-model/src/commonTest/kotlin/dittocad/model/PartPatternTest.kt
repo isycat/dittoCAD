@@ -10,6 +10,9 @@ import dittocad.model.document.PartId
 import dittocad.model.document.PartLink
 import dittocad.model.document.PatternWay
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.addingAssembly
@@ -41,6 +44,7 @@ import kotlin.test.assertTrue
  * changes every copy, and the count adds or takes copies away.
  */
 class PartPatternTest {
+    private val p1 = PartId("P1")
     private val p2 = PartId("P2")
 
     /** A base, which stays put as the first part does, and a 10 x 10 x 10 block as part two, which is patterned. */
@@ -265,5 +269,25 @@ class PartPatternTest {
         assertTrue(instanced.isMirrorImage(copy))
         val back = unlinked.patterningParts(listOf(image), "Back", PatternWay.Mirror(listOf(1.0, 0.0, 0.0), "20 mm"))
         assertTrue(!back.isMirrorImage(back.patterns.single { it.name == "Back" }.copies.single().part))
+    }
+
+    @Test
+    fun aPartMadeReflectedShowsItsSketchesAndConstructionReflectedWithItsVolumes() {
+        val made = Document().updatingPart(p1) { part ->
+            part.adding(
+                "block",
+                ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm", origin = listOf("20 mm", "0 mm", "0 mm")),
+            )
+                .first.adding("sketch", SketchFeature(SketchDefinition(SketchPlane.YZ, origin = listOf("30 mm", "0 mm", "0 mm")))).first
+        }
+        val sketch = made.part(p1).features.single { it.definition is SketchFeature }.id
+        val reflected = made.copy(parts = made.parts.map { if (it.id == p1) it.copy(reflected = true) else it })
+        val plain = Evaluator().evaluate(made, p1)
+        val shown = Evaluator().evaluate(reflected, p1)
+        assertTrue(shown.bodies.values.single().vertices.all { it.position.x <= -20.0 + 1e-9 }, "the volume reflected in YZ")
+        val (before, after) = listOf(plain, shown).map { assertNotNull(it.sketches[sketch]).frame }
+        assertTrue(near(after.origin, Vec3(-before.origin.x, before.origin.y, before.origin.z)), "the sketch where its volume went: $after")
+        val point = before.toWorld(Vec3(3.0, 4.0, 0.0))
+        assertTrue(near(after.toWorld(Vec3(3.0, 4.0, 0.0)), Vec3(-point.x, point.y, point.z)), "each point of it reflected")
     }
 }

@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -318,6 +319,19 @@ class Session(
      * was before, and the window waits on nothing: what was being made is not kept, as any making that fails.
      */
     internal var stopping: Problem? by mutableStateOf(null)
+        private set
+
+    /**
+     * The part's failures ([failures]), worked out again only where what they are made from changed: a pick changes
+     * none of it, and working them out, their fixes and their names written, was a third of a pick on the motor encoder.
+     */
+    internal val failing: List<Failure> by derivedStateOf {
+        failuresWorkedOut++
+        failures()
+    }
+
+    /** How many times the part's failures were worked out: work, counted. */
+    internal var failuresWorkedOut = 0
         private set
 
     init {

@@ -13,6 +13,7 @@ import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ModelPlace
+import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
@@ -26,6 +27,7 @@ import dittocad.model.document.addingSpaceLine
 import dittocad.model.document.addingSpacePoint
 import dittocad.model.document.spaceConstrained
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.faces
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -74,6 +76,24 @@ class SpaceSketchTest {
         val solved = Evaluator().evaluate(gone).spaceSketches.values.single()
         assertEquals(1, solved.problems.size, "${solved.problems}")
         assertEquals("constraint #1 of the sketch in space holds to a face of F1 that is not there now", solved.problems.single().message)
+    }
+
+    @Test
+    fun aTopASlotCutInTwoStillHoldsThePostAsItLiesOnOnePlane() {
+        // A slot through the block across its middle, clear of the post's foot: the top is now two faces of one plane.
+        val part = post()
+        val slot = ExtrudeFeature(
+            ProfileDefinition.Rectangle("4 mm", "30 mm"),
+            "10 mm",
+            origin = listOf("8 mm", "-10 mm", "0 mm"),
+            operation = Operation.Cut(),
+        )
+        val evaluation = Evaluator().evaluate(part.adding("slot", slot).first)
+        assertEquals(2, top.link.faces(evaluation.bodies).size, "the top cut in two")
+        val solved = evaluation.spaceSketches.values.single()
+        assertTrue(solved.problems.isEmpty(), "${solved.problems}")
+        val (foot, _) = solved.points.values.toList()
+        assertTrue(abs(foot.z - 10.0) < 1e-6, "on the top: $foot")
     }
 
     @Test

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.BodyId
@@ -91,7 +92,7 @@ class HoldToolsTest {
     }
 
     @Test
-    fun theHoldMarkIsATinyDimTickOnTheButtonsEdgeApartFromItsIcon() = uiTest {
+    fun theHoldMarkIsASmallDimTriangleOnTheButtonsEdgeApartFromItsIcon() = uiTest {
         val border = DittoColorScheme.outlineVariant
         val icon = DittoColorScheme.onSurface
         setContent { App(workspace) }
@@ -100,7 +101,8 @@ class HoldToolsTest {
         val marks = onAllNodesWithTag(HOLD_MARK, useUnmergedTree = true)
         val mark = marks.fetchSemanticsNodes().map { it.boundsInRoot }.single { button.overlaps(it) }
         with(density) {
-            assertTrue(mark.width <= 4.dp.toPx() + 0.5f, "tiny, not ${mark.width}px")
+            // Seen at a glance, yet a mark, not a button.
+            assertTrue(mark.width >= 7.dp.toPx() && mark.width <= 8.dp.toPx() + 0.5f, "small, not ${mark.width}px")
             assertTrue(button.right - mark.right <= 2.dp.toPx() && button.bottom - mark.bottom <= 2.dp.toPx(), "at the edge")
         }
         // The tick is drawn in the border's tone, and nowhere in the icon's.
@@ -108,6 +110,21 @@ class HoldToolsTest {
         val pixels = (0 until image.width).flatMap { x -> (0 until image.height).map { y -> image[x, y].toArgb() } }.toSet()
         assertTrue(border.toArgb() in pixels, "in the border's tone")
         assertTrue(icon.toArgb() !in pixels, "not the icon's")
+    }
+
+    @Test
+    fun aClickOnTheMarksCornerOpensTheMenuAndMakesNothing() = uiTest {
+        sample.view.select(Selection.Empty)
+        setContent { App(workspace) }
+        val before = sample.part.features.size
+        val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
+        val button = onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).fetchSemanticsNode().boundsInRoot
+        val corners = onAllNodesWithTag(HOLD_MARK_AREA, useUnmergedTree = true)
+        val index = corners.fetchSemanticsNodes().indexOfFirst { button.overlaps(it.boundsInRoot) }
+        corners[index].performClick()
+        waitForIdle()
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "a click on the corner opens the plane's menu")
+        assertEquals(before, sample.part.features.size, "and makes nothing")
     }
 
     @Test

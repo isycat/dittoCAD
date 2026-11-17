@@ -31,6 +31,9 @@ internal class MoveRange(
     private val tolerance: Tolerance,
     private val going: () -> Boolean,
 ) {
+    /** What the trial moves make ready whatever their distance, made once for them all. */
+    private val ready = FaceMoves.Ready()
+
     private val passings: List<Double> by lazy { body.faceNamed(face)?.let { FaceMoves.passingsOf(body, it) }.orEmpty() }
 
     private val rounds: List<Round> by lazy { Rounds.of(body, tolerance.over(body)) }
@@ -69,7 +72,7 @@ internal class MoveRange(
 
     private fun moves(distance: Double): Boolean {
         whileWanted(going)
-        return outcomeOf { FaceMoves.moved(body, face, distance, tolerance, going) } is Outcome.Done
+        return outcomeOf { FaceMoves.moved(body, face, distance, tolerance, ready, going) } is Outcome.Done
     }
 
     /**

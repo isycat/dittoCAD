@@ -277,29 +277,47 @@ class SketchSolver(
      * point no relation reads a piece of its own; the relations that read nothing that can move, one piece more.
      */
     private fun piecesOf(system: SketchSystem): List<Piece> {
-        val count = system.points.size + system.radii.size
-        val parent = IntArray(count) { it }
+        val pointCount = system.points.size
+        val joined = Joined(pointCount + system.radii.size)
+        // Each relation's moving unknowns joined in a chain, and the first of them kept: a drag step of a sketch of
+        // 1,500 curves splits it into hundreds of pieces, without a list or a boxed number for each relation.
+        val first = IntArray(system.relations.size) { -1 }
+        system.relations.forEachIndexed { index, relation ->
+            val (points, radii) = readsOf(relation)
+            var previous = -1
+            val join = { node: Int ->
+                if (previous >= 0) joined.join(previous, node) else first[index] = node
+                previous = node
+            }
+            points.forEach { if (it !in system.fixed) join(it) }
+            radii.forEach { join(pointCount + it) }
+        }
+        // Pieces in the order of their first unknown, as each unknown's coordinates are in order.
+        val membersOf = LinkedHashMap<Int, MutableList<Int>>()
+        for (node in 0 until joined.size) {
+            if (node < pointCount && node in system.fixed) continue
+            val coordinates = membersOf.getOrPut(joined.root(node)) { ArrayList() }
+            if (node < pointCount) coordinates.addAll(listOf(2 * node, 2 * node + 1)) else coordinates += pointCount + node
+        }
+        val relationsOf = HashMap<Int, MutableList<Int>>()
+        first.forEachIndexed { index, node -> relationsOf.getOrPut(if (node < 0) -1 else joined.root(node)) { ArrayList() } += index }
+        val pieces = membersOf.map { (rootOf, coordinates) -> Piece(Unknowns(system, coordinates), relationsOf[rootOf].orEmpty()) }
+        return pieces + listOfNotNull(relationsOf[-1]?.let { Piece(Unknowns(system, emptyList()), it) })
+    }
+
+    /** Which of [size] unknowns are joined, by relations that read them together. */
+    private class Joined(val size: Int) {
+        private val parent = IntArray(size) { it }
+
         fun root(node: Int): Int {
             var at = node
             while (parent[at] != at) at = parent[at].also { parent[at] = parent[parent[at]] }
             return at
         }
-        val moving = system.relations.map { relation ->
-            readsOf(relation).let { (points, radii) ->
-                points.filterNot { it in system.fixed } + radii.map { system.points.size + it }
-            }
+
+        fun join(a: Int, b: Int) {
+            parent[root(a)] = root(b)
         }
-        moving.forEach { nodes -> nodes.zipWithNext { a, b -> parent[root(a)] = root(b) } }
-        val nodes = (0 until count).filterNot { it < system.points.size && it in system.fixed }
-        val byRoot = nodes.groupBy(::root)
-        val relationsByRoot = system.relations.indices.groupBy { moving[it].firstOrNull()?.let(::root) ?: -1 }
-        val pieces = byRoot.map { (rootOf, members) ->
-            val coordinates = members.flatMap { node ->
-                if (node < system.points.size) listOf(2 * node, 2 * node + 1) else listOf(system.points.size + node)
-            }.sorted()
-            Piece(Unknowns(system, coordinates), relationsByRoot[rootOf].orEmpty())
-        }
-        return pieces + listOfNotNull(relationsByRoot[-1]?.let { Piece(Unknowns(system, emptyList()), it) })
     }
 
     /** Where relaxing got to, and whether it settled there: the relations hold, or no step brings them closer. */

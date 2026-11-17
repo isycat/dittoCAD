@@ -4,6 +4,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Face
@@ -13,20 +14,25 @@ import dittocad.model.document.PartId
 
 /**
  * Whether parts moving run into others, found quickly enough to ask at every step of a motion: points along each edge
- * of one part's bodies found inside another's, either way round. Faces crossing with no edge of either inside the other
- * are not found; a part touching another is no collision.
+ * and across each face of one part's bodies found inside another's, either way round; then, where [Meshes] are given,
+ * their meshes crossing deeper than twice the meshes' tolerance, which finds a sliver passing between those points. A
+ * part touching another, resting on it or fitting round it is no collision.
  */
 object Collisions {
+    /** Each body's mesh, [of] the part it is in, made within [tolerance] millimetres of its faces; null where none is made. */
+    class Meshes(val tolerance: Double, val of: (PartId, Body) -> BodyMesh?)
+
     /**
      * The first pair of [document]'s parts, one of them [moving], placed as the document says and made as [bodiesOf]
      * gives them, where one's edges run inside the other's bodies; pairs in [already] are left out, as where they were
-     * so when the motion began. Null where none do.
+     * so when the motion began; [meshes] where their meshes are to be asked too. Null where none do.
      */
     fun first(
         document: Document,
         bodiesOf: (PartId) -> Collection<Body>,
         moving: Set<PartId>,
         already: Set<Set<PartId>> = emptySet(),
+        meshes: Meshes? = null,
     ): Pair<PartId, PartId>? {
         val ids = document.parts.map { it.id }
         val placed = ids.associateWith { Joining.placementOf(document, it) }
@@ -37,20 +43,49 @@ object Collisions {
                 boxes.getValue(one).any { a -> boxes.getValue(other).any { a.overlaps(it) } } &&
                     (
                         runsInto(bodiesOf(one), placed.getValue(one), bodiesOf(other), placed.getValue(other)) ||
-                            runsInto(bodiesOf(other), placed.getValue(other), bodiesOf(one), placed.getValue(one))
+                            runsInto(bodiesOf(other), placed.getValue(other), bodiesOf(one), placed.getValue(one)) ||
+                            (meshes != null && meshesCross(meshes, one to placed.getValue(one), other to placed.getValue(other), bodiesOf))
                         )
             }
     }
+
+    /** Whether a mesh of [one]'s bodies crosses one of [other]'s, each part with its placement, as [meshes] gives them. */
+    private fun meshesCross(
+        meshes: Meshes,
+        one: Pair<PartId, Transform>,
+        other: Pair<PartId, Transform>,
+        bodiesOf: (PartId) -> Collection<Body>,
+    ): Boolean {
+        val into = other.second.inverse() after one.second
+        val crossings = crossingsFor(meshes.tolerance)
+        val back = into.inverse()
+        return bodiesOf(one.first).any { body ->
+            val box = Interference.placedBox(body.bounds, into)
+            val mesh = meshes.of(one.first, body)
+            mesh != null && bodiesOf(other.first).any { theirs ->
+                val inBoth = { point: Vec3 -> theirs.bounds.contains(point) && inside(theirs, point) && inside(body, back.point(point)) }
+                theirs.bounds.overlaps(box) && meshes.of(other.first, theirs)?.let { crossings.cross(mesh, into, it, inBoth) } == true
+            }
+        }
+    }
+
+    /** How many pairs of triangles have been compared for meshes crossing, the work counted. */
+    val trianglePairsAsked: Int get() = crossings.values.sumOf { it.pairsAsked }
+
+    private fun crossingsFor(tolerance: Double) = crossings.getOrPut(tolerance) { MeshCrossings(2 * tolerance) }
+
+    private val crossings = HashMap<Double, MeshCrossings>()
 
     /** Every pair of [document]'s parts, one of them [of], placed as it says, where one's edges run inside the other's bodies. */
     fun pairs(
         document: Document,
         bodiesOf: (PartId) -> Collection<Body>,
         of: Set<PartId> = document.parts.map { it.id }.toSet(),
+        meshes: Meshes? = null,
     ): Set<Set<PartId>> {
         val found = mutableSetOf<Set<PartId>>()
         while (true) {
-            val next = first(document, bodiesOf, of, found) ?: return found
+            val next = first(document, bodiesOf, of, found, meshes) ?: return found
             found += setOf(next.first, next.second)
         }
     }

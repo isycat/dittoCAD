@@ -17,6 +17,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +73,7 @@ fun Session.failures(): List<Failure> =
         evaluation.problems.map { failureOf(it) } + jointFailures()
 
 /** The faces the part's failures name: those a failing operation was working on. */
-fun Session.failedFaces(): Set<FaceName> = failures().flatMap { it.faces }.toSet()
+fun Session.failedFaces(): Set<FaceName> = failing.flatMap { it.faces }.toSet()
 
 /**
  * [problem], one evaluating part [of] found, as a failure: the feature or parameter it is in, why, and, where [fixing],
@@ -209,12 +212,12 @@ const val FAILURE_CARD = "failure-card"
 @Composable
 fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
     SideEffect { PanelWork.seen("FailureOverlay") }
-    val failures = session.failures()
-    if (failures.isEmpty()) return
+    // Where on the model each failure is, worked out again only where the failures or what they lie on changed, never
+    // for a pick; where that shows, worked out as it is laid out, so a turn of the view lays the markers out again and
+    // composes nothing.
+    val anchored by remember(session) { derivedStateOf { session.failing.map { failure -> failure to anchorOf(session, failure) } } }
+    if (anchored.isEmpty()) return
     val picked = (session.view.selection as? Selection.Feature)?.id
-    // Where on the model each failure is, composed once; where that shows, worked out as it is laid out, so a turn of the
-    // view lays the markers out again and composes nothing.
-    val anchored = failures.map { failure -> failure to anchorOf(session, failure) }
     val open = { failure: Failure -> failure.pressing || (failure.feature != null && failure.feature == picked) }
     Layout(
         content = {

@@ -29,19 +29,40 @@ internal object FaceMoves {
      * on the way, as a far trial move may drive its geometry into, is a move refused and said as that: whoever asks how
      * far a face goes is told it does not go there, and is not stopped.
      */
-    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, going: () -> Boolean): Body = refusingFaults(face) {
-        // A round that fills the whole way between two walls moves with them ([slotRound]).
-        if (slotRound(body, face, tolerance.over(body))) {
-            movedAlone(body, face, distance, tolerance, going, chain = true)
-        } else {
-            movedSo(body, face, distance, tolerance, going)
+    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body =
+        refusingFaults(face) {
+            // A round that fills the whole way between two walls moves with them ([slotRound]).
+            if (slotRound(body, face, tolerance.over(body))) {
+                movedAlone(body, face, distance, tolerance, going, chain = true)
+            } else {
+                movedSo(Move(body, face, distance, tolerance, going), ready)
+            }
         }
+
+    /**
+     * What a move of one face of one body makes ready whatever its distance, kept from one trial move to the next: the
+     * body with the fillets beside the face off, and with the holes beside it filled, each with what its own moves keep.
+     */
+    class Ready {
+        private var bare: Lazy<Outcome<Rounds.Sharp>>? = null
+        private var plugged: Lazy<Bores.Filled?>? = null
+        private var rounds: Lazy<Boolean>? = null
+
+        /** What is kept for moves of the face on the body with its fillets off, and on the one with its holes filled. */
+        val under: Ready by lazy { Ready() }
+        val within: Ready by lazy { Ready() }
+
+        fun sharp(make: () -> Outcome<Rounds.Sharp>): Outcome<Rounds.Sharp> = (bare ?: lazyOf(make()).also { bare = it }).value
+
+        fun filled(make: () -> Bores.Filled?): Bores.Filled? = (plugged ?: lazyOf(make()).also { plugged = it }).value
+
+        fun beside(make: () -> Boolean): Boolean = (rounds ?: lazyOf(make()).also { rounds = it }).value
     }
 
     /** What [work] gives, a fault of the kernel's own in it said as a move of [face] refused. */
     inline fun <T> refusingFaults(face: FaceName, work: () -> T): T = refusingFaults(listOf(face), FAULT, work)
 
-    private fun movedSo(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, going: () -> Boolean): Body {
+    private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
         // A fillet moved is the fillet whose middle lies where the move takes its middle.
         Rounds.roundOf(body, face, tolerance.over(body))?.let { round ->
@@ -58,16 +79,18 @@ internal object FaceMoves {
         (recut?.takeIf { ended } ?: remade(body, face, distance, tolerance, chamfer == null))?.let { return it.orFail() }
         val made = outcomeOf { refusingFaults(face) { movedAlone(body, face, distance, tolerance, going) } }
         // Where the fillets beside the face keep it from moving with them, they come off and go back round it moved.
-        val around = if (made is Outcome.Done || !besideRounds(body, face, tolerance)) {
-            null
-        } else {
-            Rounds.around(body, setOf(face), tolerance) { sharp ->
-                outcomeOf { moved(sharp, sharp.faceNamed(face)?.name ?: face, distance, tolerance, going) }
-            }
-        }
+        val around = if (made is Outcome.Done) null else unrounded(move, ready)
         // What cutting a chamfer again could not carry on, the face moved alone may still reach; where neither goes,
         // the chamfer's refusal names what stood in its way.
-        return made.orNull() ?: around?.orNull() ?: otherwise(Move(body, face, distance, tolerance, going), withBoth(recut ?: made, around))
+        made.orNull() ?: around?.orNull() ?: otherwise(move, ready, withBoth(recut ?: made, around))
+    }
+
+    /** [move] made with the fillets beside its face off and put back round it moved, taken off once for every distance; null where none lie beside it. */
+    private fun unrounded(move: Move, ready: Ready): Outcome<Body>? = with(move) {
+        if (!ready.beside { besideRounds(body, face, tolerance) }) return null
+        Rounds.around(body, setOf(face), tolerance, ready.sharp { Rounds.sharpAround(body, setOf(face), tolerance) }) { sharp ->
+            outcomeOf { moved(sharp, sharp.faceNamed(face)?.name ?: face, distance, tolerance, ready.under, going) }
+        }
     }
 
     /**
@@ -81,9 +104,11 @@ internal object FaceMoves {
      * [face] moved by the slab it sweeps, where its walls run on along the move ([Slabs]), or past the holes it cuts
      * into, filled for the move and bored again ([Bores]); else what was [refused].
      */
-    private fun otherwise(move: Move, refused: Outcome<Body>): Body = with(move) {
+    private fun otherwise(move: Move, ready: Ready, refused: Outcome<Body>): Body = with(move) {
         Slabs.moved(body, face, distance, tolerance)
-            ?: Bores.moved(body, face, tolerance) { filled -> outcomeOf { moved(filled, face, distance, tolerance, going) }.orNull() }
+            ?: Bores.moved(body, ready.filled { Bores.filled(body, face, tolerance) }, tolerance) { filled ->
+                outcomeOf { moved(filled, face, distance, tolerance, ready.within, going) }.orNull()
+            }
             ?: refused.orFail()
     }
 
@@ -161,12 +186,43 @@ internal object FaceMoves {
                 else -> piecesOf(body, moved, tolerance.over(body))
             }
         }
+        val rolled by lazy { if (way == null) roundsBeside(body, pieces, tolerance.over(body)) else emptyList() }
         return { by ->
             if (way != null && by != 0.0 && whole.size + anew.size > 1) {
                 ShiftMove(whole, way * by, tolerance.over(body), body.bounds.size.length, anew = anew)
             } else {
-                OffsetMove({ if (it.name in pieces) sign * by else 0.0 }, tolerance, flips = true, merges = true)
+                val offset = OffsetMove({ if (it.name in pieces) sign * by else 0.0 }, tolerance, flips = true, merges = true)
+                if (by != 0.0 && rolled.isNotEmpty()) OffsetAnew(offset, rolled, tolerance.over(body)) else offset
             }
+        }
+    }
+
+    /**
+     * The fillets of [body] that run from [pieces] of a curved face into faces that stay, each to be rolled again at its
+     * radius between the two once the pieces are offset: a boss's foot ring, not a fillet between two of the pieces.
+     * None where one of them runs smoothly on into a face that stays besides those two, as a drafted corner's rim
+     * fillet into the rim's along the sides: rolled again, it would part from it.
+     */
+    private fun roundsBeside(body: Body, pieces: Set<FaceName>, tolerance: Tolerance): List<RoundAnew> {
+        val named = body.faces.associateBy { it.name }
+        val rounds = Rounds.of(body, tolerance).filter { round ->
+            round.face !in pieces && listOf(round.sides.first, round.sides.second).count { side -> side.any { it in pieces } } == 1
+        }
+        val rolled = rounds.map { it.face }.toSet()
+        val facesOf = facesOfEdges(body)
+        val parts = rounds.any { round ->
+            val face = named.getValue(round.face)
+            face.edges.any { edge ->
+                facesOf.getValue(edge).any { other ->
+                    other !== face && other.name !in rolled && other.name !in pieces && other.name !in round.sides.first &&
+                        other.name !in round.sides.second && smoothAlong(edge, face, other, tolerance)
+                }
+            }
+        }
+        if (parts) return emptyList()
+        return rounds.map { round ->
+            val sides = round.sides.first.map(named::getValue) to round.sides.second.map(named::getValue)
+            RoundAnew.of(named.getValue(round.face), sides, tolerance)
         }
     }
 

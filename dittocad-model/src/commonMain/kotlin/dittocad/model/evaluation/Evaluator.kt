@@ -144,6 +144,12 @@ class Evaluator(
     /** How many parts of sketches' drawings, apart from the rest, were cut or looked round rather than kept: work, counted. */
     val sketchPartsFound: Long get() = parts.values.sumOf { it.fronts.partsFound }
 
+    /** How many parts of the sketches were solved rather than kept, over this evaluator's life. */
+    val sketchPartsSolved: Long get() = parts.values.sumOf { it.fronts.partsSolved }
+
+    /** How many regions the extrusions have swept anew rather than kept, over this evaluator's life. */
+    val regionsExtruded: Long get() = parts.values.sumOf { it.sweeps.made }
+
     /** How many parts of sketches' drawings, apart from the rest, had what they are cut from written out again: work, counted. */
     val sketchPartsKeyed: Long get() = parts.values.sumOf { it.fronts.partsKeyed }
 
@@ -281,7 +287,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     val stepFiles = StepFiles(tolerance, tasks)
 
-    val filesRead: Int get() = stepFiles.read
+    val filesRead: Int get() = stepFiles.read + filesReadAhead
+
+    /** Files the evaluators of chains made ahead read for themselves, rather than took from this one. */
+    var filesReadAhead = 0
 
     val cachedResults: Int get() = cache.values.sumOf { it.size } + elementResults.size
 
@@ -772,7 +781,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val (on, scope, later) = lying
         val read = fronts.sketchNames.of(id, sketch) { namesIn(sketch) }.filter { it in parameters }.sorted()
             .map { "$it=${parameters.getValue(it).key}" }
-        val key = fronts.sketchKeys.written(id, listOf("sketch", id, sketch, read, on, parent?.key, scope, later))
+        val key = fronts.sketchKeys.written(
+            id,
+            listOf("sketch", id, fronts.sketchTexts.of(id, sketch), read, on, parent?.key, scope, later),
+        )
         return sketchResults.getOrPut(key) {
             did.computations++
             runCatching {
@@ -781,7 +793,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val plane =
                     placedPlane(id, sketch, parent, on, offset, later)
                         ?: planeOf(sketch, parameters)?.let { it.copy(origin = it.origin + scope) }
-                val solve = solveSketch(sketch, parameters, memory = fronts.regionsOf(id))
+                val solve = solveSketch(sketch, parameters, memory = fronts.regionsOf(id), parts = fronts.partSolvesOf(id))
                 SketchComputed(
                     solve,
                     plane?.let { solve.on(it).problem } ?: conflict(solve),
@@ -1030,8 +1042,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // The key is all that decides the result, written out, and is written out again only where some part of that is another.
         // The feature's id is part of it: what it makes is named after it, so another feature defined as it once was, as a
         // block moved to where another stood, makes volumes of its own, never the other's (CutterScenarioTest).
+        // A sketch is written out as its own key writes it: as it prints, it was most of a drag step's key.
+        val definition = (feature.definition as? SketchFeature)?.let { "sketch " + fronts.sketchTexts.of(feature.id, it.sketch) }
+            ?: feature.definition
         val parts = listOf(
-            feature.id, feature.definition, feature.apart, read, sketched,
+            feature.id, definition, feature.apart, read, sketched,
             run.datumKeyOf(
                 feature,
             ),
@@ -1825,7 +1840,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * there are several.
      */
     private fun revolved(name: String, profiles: List<Profile>, frame: Frame, axis: Axis2, angle: Double): Body =
-        united(name, profiles) { profile, named -> Solids.revolve(profile, frame, axis, angle, named, tolerance) }
+        united(name, profiles, onOneSide(profiles, axis)) { each, named -> Solids.revolve(each, frame, axis, angle, named, tolerance) }
 
     /** Sketch [sketch] as a script sweeps it: its regions, its plane and its lines, as solved. */
     private fun sketchShapeOf(sketch: FeatureId, run: Run, bodies: Map<BodyId, Body>): SketchShape {
@@ -1921,18 +1936,18 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     /**
      * One solid of [profiles], each made by [solid] with its faces named after [name], or after its own number where there
-     * are several: where they are [abutting], regions of one sketch swept straight, with no Boolean where they share whole walls.
+     * are several: regions of one sketch swept alike, which share no volume where they are [apart], with no Boolean where they share whole walls.
      */
-    private fun united(name: String, profiles: List<Profile>, abutting: Boolean = false, solid: (Profile, String) -> Outcome<Body>): Body =
+    private fun united(name: String, profiles: List<Profile>, apart: Boolean = true, solid: (Profile, String) -> Outcome<Body>): Body =
         profiles.mapIndexed { index, profile -> kernel(solid(profile, if (profiles.size == 1) name else "$name.r$index")) }
-            .let { solids -> unitedApart(solids, tolerance, abutting) { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } }
+            .let { solids -> unitedApart(solids, tolerance, apart) { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } }
 
     /** [profiles] drawn in [frame] swept [distance] along its normal, one solid of them all. */
-    private fun swept(name: String, profiles: List<Profile>, frame: Frame, distance: Double): Body {
-        // A negative distance sweeps the profile, where it is drawn, the other way along the normal.
-        val start = if (distance >= 0.0) frame else frame.copy(origin = frame.origin + frame.z * distance)
-        return united(name, profiles, abutting = true) { profile, named -> Solids.extrude(profile, start, abs(distance), named, tolerance) }
-    }
+    private fun swept(name: String, profiles: List<Profile>, frame: Frame, distance: Double): Body =
+        united(name, profiles) { profile, named -> sweeps.extruded(name, profile, frame, distance, named) }.also { sweeps.done(name) }
+
+    /** Each region's solid as the last sweep of each extrusion made it. */
+    val sweeps = Sweeps(tolerance)
 
     private fun <T> kernel(outcome: Outcome<T>): T = when (outcome) {
         is Outcome.Done -> outcome.value
@@ -2149,6 +2164,8 @@ private fun PartEvaluator.ahead(
     val apart = { chain: Chain, from: List<PartEvaluator>, around: (FeatureId) -> Aabb? ->
         {
             PartEvaluator(tolerance, null, Tasks.ONE_BY_ONE).let { alone ->
+                // A file's solids, read once here, are the chain's too.
+                stepFiles.lend(alone.stepFiles, chain.part)
                 from.forEach(alone::take)
                 alone to alone.evaluate(chain.part, shared, links, false, superseded, around)
             }
@@ -2163,6 +2180,7 @@ private fun PartEvaluator.ahead(
         did.computations += evaluator.did.computations
         did.ahead += evaluator.did.computations
         did.builtAhead += evaluator.instructions.builds
+        filesReadAhead += evaluator.filesRead
     }
 }
 
@@ -2893,22 +2911,91 @@ private fun footprintOf(profile: Profile, frame: Frame): List<Vec3> {
     return flat.map { frame.toWorld(Vec3(it.x, it.y, 0.0)) }
 }
 
+/** Whether [profiles] all lie on one side of [axis]: turned about it, regions either side of it come to share volume. */
+internal fun onOneSide(profiles: List<Profile>, axis: Axis2): Boolean {
+    val sides = profiles.flatMap { it.loops }.flatMap { loop ->
+        when (loop) {
+            is ProfileLoop.Path -> listOf(loop.start) + loop.segments.map { it.end }
+            is ProfileLoop.Round -> listOf(loop.centre)
+        }
+    }.map { (it - axis.point) cross axis.direction }
+    return sides.all { it >= 0.0 } || sides.all { it <= 0.0 }
+}
+
 /**
  * [solids] as one body: gathered, in order, into groups whose boxes meet, one to the next, within [tolerance], each group
- * put together by [union], or where they are [abutting], sharing no volume, with no Boolean wherever they share whole
- * walls ([Booleans.abutted]); groups apart are one body together, as a union of them would be, with no Boolean: a sketch
+ * put together with no Boolean where they are [apart], sharing no volume as regions of one sketch swept alike, and share
+ * whole walls ([Booleans.abutted]), and else by [union]; groups apart are one body together, as a union of them would be, with no Boolean: a sketch
  * of many shapes side by side costs a union of each one's neighbours at most, never one of every shape with all those
  * before it (owner, performance).
  */
-internal fun unitedApart(solids: List<Body>, tolerance: Tolerance, abutting: Boolean, union: (Body, Body) -> Body): Body {
+internal fun unitedApart(solids: List<Body>, tolerance: Tolerance, apart: Boolean, union: (Body, Body) -> Body): Body {
     val group = IntArray(solids.size) { it }
-    fun root(of: Int): Int = if (group[of] == of) of else root(group[of]).also { group[of] = it }
-    for (a in solids.indices) {
-        for (b in a + 1 until solids.size) {
-            if (solids[a].bounds.overlaps(solids[b].bounds, tolerance.linear)) group[root(b)] = root(a)
+    fun root(of: Int): Int {
+        var at = of
+        while (group[at] != at) at = group[at].also { group[at] = group[group[at]] }
+        return at
+    }
+    meetingBoxes(solids.map { it.bounds }, tolerance.linear) { a, b ->
+        val (ra, rb) = root(a) to root(b)
+        if (ra != rb) group[maxOf(ra, rb)] = minOf(ra, rb)
+    }
+    val groups = solids.indices.groupBy(::root).values.map { members -> members.map(solids::get) }
+        .map { met -> met.takeIf { apart }?.let { Booleans.abutted(it, tolerance) } ?: met.reduce(union) }
+    // Gathered once: adding each group's faces to all before it copied them as many times as there are groups.
+    return groups.singleOrNull() ?: Body(groups.flatMap { it.faces })
+}
+
+/**
+ * Each pair of [boxes] that meet within [margin], to [met], by index: swept along x, each box tried against those that
+ * begin before it ends, never every box against every other.
+ */
+private fun meetingBoxes(boxes: List<Aabb>, margin: Double, met: (Int, Int) -> Unit) {
+    val byStart = boxes.indices.sortedBy { boxes[it].min.x }
+    for ((place, a) in byStart.withIndex()) {
+        val end = boxes[a].max.x + margin
+        var next = place + 1
+        while (next < byStart.size && boxes[byStart[next]].min.x <= end) {
+            val b = byStart[next++]
+            unitedPairsTried++
+            if (boxes[a].overlaps(boxes[b], margin)) met(a, b)
         }
     }
-    return solids.indices.groupBy(::root).values.map { members -> members.map(solids::get) }
-        .map { met -> met.takeIf { abutting }?.let { Booleans.abutted(it, tolerance) } ?: met.reduce(union) }
-        .reduce { sum, next -> Body(sum.faces + next.faces) }
+}
+
+/** How many pairs of boxes [unitedApart] has tried, over the process's life: counted, never timed. */
+internal var unitedPairsTried = 0L
+
+/**
+ * The solid each region of each extrusion swept last, kept while the region, its name and the sweep are as they were:
+ * a drag step that moves one shape of a sketch of hundreds extrudes that one alone.
+ */
+private class Sweeps(private val tolerance: Tolerance) {
+    private data class Key(val profile: Profile, val start: Frame, val distance: Double, val named: String)
+
+    private val last = HashMap<String, Map<Key, Body>>()
+    private val now = HashMap<String, HashMap<Key, Body>>()
+
+    /** How many regions were swept anew rather than kept. */
+    var made = 0L
+        private set
+
+    /**
+     * [profile] drawn in [frame] swept [distance] along its normal, its faces [named], for extrusion [name]: kept from its
+     * last sweep where it can be.
+     */
+    fun extruded(name: String, profile: Profile, frame: Frame, distance: Double, named: String): Outcome<Body> {
+        // A negative distance sweeps the profile, where it is drawn, the other way along the normal.
+        val start = if (distance >= 0.0) frame else frame.copy(origin = frame.origin + frame.z * distance)
+        val key = Key(profile, start, abs(distance), named)
+        val result = last[name]?.get(key)?.let { Outcome.Done(it) }
+            ?: Solids.extrude(profile, start, abs(distance), named, tolerance).also { made++ }
+        if (result is Outcome.Done) now.getOrPut(name, ::HashMap)[key] = result.value
+        return result
+    }
+
+    /** Ends extrusion [name]'s sweep: what it made is what its next keeps. */
+    fun done(name: String) {
+        last[name] = now.remove(name).orEmpty()
+    }
 }

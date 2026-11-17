@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,11 +32,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 const val HOLD_MENU = "hold-menu"
 const val HOLD_MARK = "hold-mark"
 
+/** Marks the corner of a button round its hold mark that a click opens the hold menu from. */
+const val HOLD_MARK_AREA = "hold-mark-area"
+
 /**
  * A tool's button with a hold menu (docs/ux-standards.md §3): a click taps it ([tapTool]); a press held past the
  * long-press time opens its menu of ways, every way the selection cannot use shown disabled in its place. The hold mark,
- * a tiny dim tick on its lower right edge in the border's tone, apart from its icon, says it has one: it indicates, and
- * does not set the button apart (owner, 2026-11-16).
+ * a small dim triangle on its lower right edge in the border's tone, apart from its icon, says it has one: it indicates,
+ * and does not set the button apart (owner, 2026-11-16); a click on that corner opens the menu at once.
  */
 @Composable
 fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, description: String, enabled: Boolean, lit: Boolean = false) {
@@ -48,12 +52,16 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
     Box(Modifier.pointerInput(tool, enabled) { if (enabled) holdOpens { menus.open(tool, workspace) } }) {
         // Lit while its menu is open, and while its key is held past the long-press time, so the hold is seen to be taken.
         ToolButton(icon, description, lit || open || workspace.heldKeys.holding(tool.tool), enabled) { workspace.runCommand(tool.tool) }
+        // The mark is seen at a glance and is easy to hit: a click on its corner opens the menu at once.
         Box(
-            Modifier.align(
-                Alignment.BottomEnd,
-            ).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK)
-                .background(MaterialTheme.colorScheme.outlineVariant, CORNER),
-        )
+            Modifier.align(Alignment.BottomEnd).size(HOLD_MARK_REACH).testTag(HOLD_MARK_AREA)
+                .pointerInput(tool, enabled) { if (enabled) detectTapGestures { menus.open(tool, workspace) } },
+        ) {
+            Box(
+                Modifier.align(Alignment.BottomEnd).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK)
+                    .background(MaterialTheme.colorScheme.outlineVariant, CORNER),
+            )
+        }
         if (open) HoldMenu(workspace, tool)
     }
 }
@@ -100,9 +108,10 @@ private fun HoldMenu(workspace: Workspace, tool: HoldTool) {
     }
 }
 
-// The hold mark: a tiny triangle at the button's lower right edge, in the tone of borders, not of icons
-// (docs/ux-standards.md §3).
-private val HOLD_MARK_SIZE = 4.dp
+// The hold mark: a small triangle at the button's lower right edge, in the tone of borders, not of icons
+// (docs/ux-standards.md §3), and the corner round it a click opens the menu from.
+private val HOLD_MARK_SIZE = 8.dp
+private val HOLD_MARK_REACH = 14.dp
 private val HOLD_MARK_INSET = 1.dp
 private val HOLD_ROW_INSET = 4.dp
 private val CORNER = GenericShape { size, _ ->

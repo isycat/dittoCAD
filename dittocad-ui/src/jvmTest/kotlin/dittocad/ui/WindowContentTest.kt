@@ -43,6 +43,8 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.addingAssembly
+import dittocad.model.evaluation.movingPart
 import dittocad.viewport.Projection
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -87,6 +89,24 @@ class WindowContentTest {
         val levels = onAllNodes(hasAnyAncestor(hasTestTag(EDITING_PATH)) and marked)
             .fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].single() }
         assertEquals(PATH_LEVELS, levels)
+    }
+
+    @Test
+    fun aClickOnAnAssemblysChevronFoldsWhatItHoldsAndAnotherOpensIt() = uiTest {
+        val shown = workspace()
+        val session = checkNotNull(shown.front)
+        val (added, sub) = session.document.addingAssembly("Sub")
+        session.changeDocument(added.addingPart("Held").let { (two, part) -> two.movingPart(part, sub) })
+        setContent { App(shown) }
+        waitForIdle()
+        val held = { onAllNodes(hasText("Held") and hasAnyAncestor(hasTestTag(ELEMENTS_LIST))).fetchSemanticsNodes().size }
+        assertEquals(1, held(), "an assembly stands open")
+        onNode(hasContentDescription("Fold") and hasAnyAncestor(hasTestTag(ASSEMBLY_ROW))).performClick()
+        waitForIdle()
+        assertEquals(0, held(), "folded, its part is not listed")
+        onNode(hasContentDescription("Unfold") and hasAnyAncestor(hasTestTag(ASSEMBLY_ROW))).performClick()
+        waitForIdle()
+        assertEquals(1, held(), "opened again")
     }
 
     @Test

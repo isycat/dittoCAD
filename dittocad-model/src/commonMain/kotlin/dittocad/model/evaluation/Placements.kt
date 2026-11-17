@@ -78,6 +78,13 @@ internal class Placements(
     }
 }
 
+/** [this] construction geometry moved by [transform], turned or reflected. */
+fun DatumGeometry.transformedBy(transform: Transform): DatumGeometry = when (this) {
+    is DatumGeometry.Plane -> DatumGeometry.Plane(frame.transformed(transform))
+    is DatumGeometry.Line -> DatumGeometry.Line(transform.point(origin), transform.direction(direction).normalized(), ray)
+    is DatumGeometry.Point -> DatumGeometry.Point(transform.point(at))
+}
+
 /** [this] construction geometry moved by [offset]. */
 internal fun DatumGeometry.movedBy(offset: Vec3): DatumGeometry = if (offset == Vec3.ZERO) {
     this

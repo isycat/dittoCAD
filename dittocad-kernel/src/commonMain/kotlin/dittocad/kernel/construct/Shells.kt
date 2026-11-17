@@ -108,7 +108,7 @@ object Shells {
         distance: Double,
         tolerance: Tolerance = Tolerance.DEFAULT,
         going: () -> Boolean,
-    ): Outcome<Body>? = unlessDropped { outcomeOf { FaceMoves.moved(body, face, distance, tolerance, going) } }
+    ): Outcome<Body>? = unlessDropped { outcomeOf { FaceMoves.moved(body, face, distance, tolerance, going = going) } }
 
     /**
      * How far [face] of [body] moves along its outward normal, in and out, as [moveFace] moves it: the stretch round

@@ -21,17 +21,20 @@ import dittocad.model.evaluation.patternHolding
 import dittocad.model.evaluation.patternHoldingAssembly
 import dittocad.model.evaluation.patterningParts
 import dittocad.model.evaluation.settingPatternWay
+import dittocad.viewport.FaceKey
 import kotlin.math.ceil
 
-/** What a pattern repeats: parts and assemblies. */
-internal data class PatternSources(val parts: List<PartId>, val assemblies: List<AssemblyId>)
+/** What a pattern repeats, parts and assemblies, and the face picked to set its direction or plane, where one was. */
+internal data class PatternSources(val parts: List<PartId>, val assemblies: List<AssemblyId>, val way: FaceKey? = null)
 
 /**
  * The parts and assemblies picked whole, the document looked at whole, that a pattern would repeat; null where none
- * are, or one is already a pattern's copy.
+ * are, or one is already a pattern's copy. A face of another part clicked with Ctrl after a part, which picks the two
+ * faces as Join takes them, repeats the first face's part along or round the second, its way chosen first.
  */
 internal fun Session.partsToPattern(): PatternSources? {
     if (view.inPart) return null
+    facesToPattern()?.let { return it }
     val picked = when (val selection = view.selection) {
         is Selection.Rows -> selection.rows
         null -> return null
@@ -46,6 +49,14 @@ internal fun Session.partsToPattern(): PatternSources? {
     }
 }
 
+/** Two faces of two parts picked, as a part and a face of another clicked with Ctrl: the first's part, the second face as its way. */
+private fun Session.facesToPattern(): PatternSources? {
+    val (first, second) = (view.selection as? Selection.Faces)?.faces?.takeIf { it.size == 2 } ?: return null
+    val part = view.drawing.partOf(first.body)
+    val apart = part != view.drawing.partOf(second.body) && document.patternHolding(part) == null
+    return PatternSources(listOf(part), emptyList(), second).takeIf { apart }
+}
+
 /**
  * Repeats the parts and assemblies picked whole in a row along X, three places in all, each half as far again as they
  * are wide apart, as linked instances that follow them; the next click sets which way they go, as a pattern of a
@@ -57,7 +68,13 @@ internal fun Session.patternParts() {
     val name = freeName(PATTERN, document.patterns.map { it.name })
     val way = PatternWay.Row(listOf(1.0, 0.0, 0.0), "$spacing mm", COUNT)
     changeDocument(document.patterningParts(sources.parts, name, way, sources.assemblies))
+    takeWay(name, sources)
+}
+
+/** Gives pattern [name] the way picked with [sources] before the command, or waits for the next click to give it one. */
+private fun Session.takeWay(name: String, sources: PatternSources) {
     view.pickingForParts = name
+    sources.way?.let { partRepeatPicked(name, Pick.OnFace(it)) }
 }
 
 /**
@@ -72,7 +89,7 @@ internal fun Session.mirrorParts() {
     val name = freeName(MIRROR, document.patterns.map { it.name })
     val way = PatternWay.Mirror(listOf(1.0, 0.0, 0.0), startingSize(at))
     changeDocument(document.patterningParts(sources.parts, name, way, sources.assemblies))
-    view.pickingForParts = name
+    takeWay(name, sources)
 }
 
 /**

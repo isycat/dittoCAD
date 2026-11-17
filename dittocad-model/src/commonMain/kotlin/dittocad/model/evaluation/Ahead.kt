@@ -9,7 +9,6 @@ import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
-import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.ProfileDefinition
@@ -34,7 +33,7 @@ internal object Ahead {
      * [part]'s chains, each of the steps that read one another: by what they name ([Feature.dependencies]) and by the
      * faces their sketches lie on and use, which [makers] gives; or, of a part with elements, each element of the part
      * itself with all within it, which is made on its own volumes alone unless it is one of [reaching] out. Null where
-     * making them apart is not built or saves nothing: a part with linked copies, scripts, files or cutting planes,
+     * making them apart is not built or saves nothing: a part with scripts or cutting planes,
      * which read every volume there or what no chain holds; one whose steps are fewer than [MIN_STEPS]; one with a
      * step [known] from an evaluation before, whose results are kept already; or one whose steps all read one another.
      */
@@ -47,7 +46,8 @@ internal object Ahead {
         val at = steps.withIndex().associate { (index, step) -> step.id to index }
         val chain = IntArray(steps.size) { it }
         steps.forEachIndexed { index, step ->
-            (step.dependencies() + makers(step) + step.volumesNamed()).mapNotNull(at::get).forEach { chain.join(index, it) }
+            (step.dependencies() + makers(step) + step.volumesNamed() + step.sourceRead()).mapNotNull(at::get)
+                .forEach { chain.join(index, it) }
         }
         return steps.indices.groupBy(chain::rootOf).values.takeIf {
             it.size > 1
@@ -63,7 +63,8 @@ internal object Ahead {
         part.elements.filter { it.parent == null }.mapNotNull { top ->
             val inside = part.within(top.id)
             val held = live.filter { it.element in inside }
-            val alone = part.elements.none { it.id in inside && (it.link != null || it.id in reaching) } && held.all(::standsApart)
+            val alone = part.elements.none { it.id in inside && (it.link != null || it.id in reaching) } && held.all(::standsApart) &&
+                held.all { copy -> copy.sourceRead().all { part.featureOrNull(it)?.element in inside } }
             held.filter { it.takesAPlace }.takeIf { steps -> alone && steps.isNotEmpty() && steps.none { known(it.id) } }
                 ?.let {
                     together(part, it, inside)
@@ -160,18 +161,19 @@ internal object Ahead {
     private fun Feature.volumesNamed(): List<FeatureId> =
         (listOfNotNull(definition.repeatedBody) + definition.bodiesRead + scope?.exclude.orEmpty()).map { it.creator }
 
+    /** The feature a linked copy is made as, kept in its chain so the copy is made as its source and stands where it does. */
+    private fun Feature.sourceRead(): List<FeatureId> = listOfNotNull(link?.source)
+
     /**
-     * Whether what [feature] makes can be made in a part cut down to its chain: it is no linked copy, and reads the
-     * volumes there one by one or by a box they keep clear of, never all of them together.
+     * Whether what [feature] makes can be made in a part cut down to its chain: it reads the volumes there one by one or
+     * by a box they keep clear of, never all of them together.
      */
-    private fun standsApart(feature: Feature): Boolean = feature.link == null &&
-        when (val definition = feature.definition) {
-            is CodeFeature, is PlaneCutFeature -> false
-            is ImportedFeature -> !definition.fromFile
-            is ConstructionFeature -> definition.cutting == null
-            is SketchFeature -> definition.sketch.texts.isEmpty()
-            else -> true
-        }
+    private fun standsApart(feature: Feature): Boolean = when (val definition = feature.definition) {
+        is CodeFeature, is PlaneCutFeature -> false
+        is ConstructionFeature -> definition.cutting == null
+        is SketchFeature -> definition.sketch.texts.isEmpty()
+        else -> true
+    }
 
     /** Fewer steps than this are evaluated in order alone: making them apart costs more than it saves. */
     const val MIN_STEPS = 8

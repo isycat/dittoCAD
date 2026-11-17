@@ -119,7 +119,16 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
      * order at the vertex itself, tangent uses included; a fixed distance keeps vertex placement error out of the order.
      */
     private fun sortedCounterclockwise(leaving: List<Coedge>): List<Coedge> {
-        val reach = maxOf(leaving.minOf { it.edge.bounds.size.length } * REACH, tolerance.linear * MIN_REACH_IN_TOLERANCES)
+        // A file's vertex may stand off where its edges' curves end, as far as the file's accuracy: the points the uses are
+        // told apart by lie well past that, or two uses leaving opposite ways point the same way from the vertex (RC buggy).
+        val loose = leaving.maxOf { use ->
+            use.startVertex.position.distanceTo(use.edge.curve.point(if (use.forward) use.edge.start else use.edge.end))
+        }
+        val reach = maxOf(
+            leaving.minOf { it.edge.bounds.size.length } * REACH,
+            tolerance.linear * MIN_REACH_IN_TOLERANCES,
+            loose * LOOSE_REACH,
+        )
         return leaving.sortedBy { use -> wrapped(chordAngle(use, reach), 0.0, TWO_PI) }
     }
 
@@ -267,6 +276,9 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     private companion object {
         const val REACH = 0.01
         const val MIN_REACH_IN_TOLERANCES = 100.0
+
+        /** How many times as far as a vertex stands off its uses' curves they are told apart at. */
+        const val LOOSE_REACH = 8.0
         const val HALF = 0.5
         val PROBE_NAME = FaceName("probe")
     }

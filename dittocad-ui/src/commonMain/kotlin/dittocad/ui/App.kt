@@ -633,34 +633,42 @@ private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if
 private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
     val groups = menuGroups(workspace)
     if (groups.isEmpty()) return close()
-    // Each row's letter, from its title as shown, runs it while the menu is open (docs/ux-standards.md §4).
+    Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+        LetteredMenu(workspace, groups, close)
+    }
+}
+
+/**
+ * A menu of [groups] of commands, a divider between groups: each row's letter, from its title as shown, runs it while
+ * the menu is open, where it can run (docs/ux-standards.md §4). The right button's menu and the title bar's are each one.
+ */
+@Composable
+internal fun LetteredMenu(workspace: Workspace, groups: List<List<Command>>, close: () -> Unit) {
     val rows = groups.flatten()
     val titles = rows.map { it.lookIn(workspace).title }
     val letters = mnemonicsOf(titles)
     val byLetter = rows.indices.mapNotNull { row -> letters[row]?.let { titles[row][it].uppercaseChar() to rows[row] } }.toMap()
-    Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
-        val run = { keys: String ->
-            keys.singleOrNull()?.let(byLetter::get)?.let { command ->
-                close()
-                workspace.runCommand(command.id)
-                true
-            } == true
-        }
-        // The menu has the keyboard while open: its letters are read where it is, and through the popups otherwise.
-        // It takes the keyboard as it opens, so a letter reaches it before any row is reached with the arrows.
-        val focus = remember { FocusRequester() }
-        LaunchedEffect(focus) { focus.requestFocus() }
-        val letterKeys = Modifier
-            .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && keysOf(event)?.let(run) == true }
-            .focusRequester(focus)
-            .focusable()
-        DropdownMenu(expanded = true, onDismissRequest = close, modifier = letterKeys) {
-            ClosesOnEscape(close, run)
-            var row = 0
-            groups.forEachIndexed { index, group ->
-                if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                group.forEach { CommandMenuItem(workspace, it, letters[row++], close) }
-            }
+    val run = { keys: String ->
+        keys.singleOrNull()?.uppercaseChar()?.let(byLetter::get)?.takeIf { workspace.available(it.id) }?.let { command ->
+            close()
+            workspace.runCommand(command.id)
+            true
+        } == true
+    }
+    // The menu has the keyboard while open: its letters are read where it is, and through the popups otherwise.
+    // It takes the keyboard as it opens, so a letter reaches it before any row is reached with the arrows.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(focus) { focus.requestFocus() }
+    val letterKeys = Modifier
+        .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && keysOf(event)?.let(run) == true }
+        .focusRequester(focus)
+        .focusable()
+    DropdownMenu(expanded = true, onDismissRequest = close, modifier = letterKeys) {
+        ClosesOnEscape(close, run)
+        var row = 0
+        groups.forEachIndexed { index, group ->
+            if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            group.forEach { CommandMenuItem(workspace, it, letters[row++], close) }
         }
     }
 }
@@ -746,7 +754,18 @@ private fun QuittingDialog(workspace: Workspace, quit: () -> Unit) {
 @Composable
 private fun Confirmation(title: String, question: String, detail: String, answers: List<DialogAnswer>, close: () -> Unit) {
     ClosesOnEscape(close)
-    SlimDialog(title, question, detail, answers, close, Modifier.testTag(CONFIRMATION))
+    // Every answer has a key: its underlined letter, from its label as shown (docs/ux-standards.md §4).
+    val letters = mnemonicsOf(answers.map { it.label })
+    SlimDialog(
+        title,
+        question,
+        detail,
+        answers.mapIndexed { i, answer ->
+            answer.copy(letterAt = letters[i])
+        },
+        close,
+        Modifier.testTag(CONFIRMATION),
+    )
 }
 
 /** Marks the questions asked over the window. */

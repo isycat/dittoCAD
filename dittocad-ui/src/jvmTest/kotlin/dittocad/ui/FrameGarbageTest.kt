@@ -10,6 +10,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import java.lang.management.ManagementFactory
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -35,11 +36,20 @@ class FrameGarbageTest {
         settle()
         val camera = session.view.camera
         var step = 0
+        repeat(WARM_UP) {
+            session.view.camera = camera.orbited(ORBIT * ++step, 0.0)
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+        }
+        val middles = Located.middlesMade
         val each = perFrame {
             session.view.camera = camera.orbited(ORBIT * ++step, 0.0)
             mainClock.advanceTimeByFrame()
             waitForIdle()
         }
+        // A picked face's handle stands on its middle, worked out once: every caller finds it kept (1.1 MB a frame of a
+        // key ring file while two of them worked it out again each frame).
+        assertEquals(middles, Located.middlesMade, "the picked face's middle was worked out again as the view turned")
         println("turning the view of $VOLUMES volumes, a face picked $picked: $each bytes a frame")
         assertTrue(each < budget, "a frame of the view turning, a face picked $picked, allocates $each bytes, over $budget")
     }

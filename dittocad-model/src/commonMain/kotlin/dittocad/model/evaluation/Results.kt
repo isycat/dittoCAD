@@ -269,15 +269,25 @@ class Evaluation(
     }
 
     /**
-     * This evaluation's volumes moved by [transform], as a mirror image of a part shows them: its bodies, each element's,
-     * each feature's and each operation's volume. Sketches and construction geometry are the source's, edited there.
+     * This evaluation moved by [transform], as a mirror image of a part shows it: its bodies, each element's, each
+     * feature's and each operation's volume, its sketches, in the plane and in space, and its construction geometry. A
+     * sketch keeps its own coordinates in its plane moved so, which a reflection turns over.
      */
     fun movedBy(transform: Transform): Evaluation {
         fun Map<BodyId, Body>.moved() = mapValues { it.value.transformed(transform) }
+        val movedSketches = sketches.mapValues { (_, sketch) ->
+            with(sketch) { SolvedSketch(frame.transformed(transform), geometry, freedom, redundant, conflicting, regions, unsettled) }
+        }
+        val movedInSpace = spaceSketches.mapValues { (_, sketch) ->
+            with(sketch) {
+                SolvedSpaceSketch(points.mapValues { transform.point(it.value) }, freedom, free, redundant, conflicting, problems)
+            }
+        }
         return Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
-            elementBodies.mapValues { it.value.moved() }, sketches, scripts, featureBodies.mapValues { it.value.moved() }, datums,
-            scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches,
+            elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
+            datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, offsets, reads, materials, givenColours,
+            faceMakers, placed, orders, inOrder, movedInSpace,
         )
     }
 

@@ -139,7 +139,9 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
         if (worked) {
             val joined = walls.flatMapTo(HashSet()) { wall -> wall.runs.flatMap { it.toList() } }
             val own = (firstOf[turn] until firstOf[turn + 1]).filter { standing[it] && faces[it].edges.any(joined::contains) }
-            merged((cut.map { members[it].first() } + own + apart.flatMap { it.second }).flatMap { members[rootOf(it)] }.distinct())
+            // Solids that meet along an edge only are parted there, and every face of the result is made anew ([separateAtSharedEdges]).
+            val anew = if (apart.isEmpty()) cut.map { members[it].first() } + own else (0 until firstOf[turn + 1]).filter { standing[it] }
+            merged(anew.flatMap { members[rootOf(it)] }.distinct())
         }
         return worked
     }

@@ -8,7 +8,7 @@ import kotlin.math.tan
  * [camera]'s projection into a [width] by [height] pixel image, its basis worked out once: what projects the many
  * points of a frame, where [Camera.project] works it out again for each.
  */
-class Projector(camera: Camera, width: Int, height: Int) {
+class Projector(camera: Camera, val width: Int, val height: Int) {
     private val eye = camera.eye
     private val forward = camera.forward
     private val right = camera.right

@@ -24,11 +24,20 @@ for name in key-ring-18_9mm cup beer_bottle DCMotorEncoder; do
     echo "$name: $sound"
   fi
 done
-# The most cells measured are 402,812 and 16,454.
-if run "$out/door-stop.md" stepRangeGate "$door" Body10 Body10.face3=450000 Body10.face4=25000 > "$out/door-stop.log" 2>&1; then
+# The most cells measured are 600,939 and 16,454: face 3 goes in to 6 mm, three trial moves about there are refused and
+# each searches 200,313 cells before it says so (two of them and 402,812 before a curved face moved rolled its rounds).
+if run "$out/door-stop.md" stepRangeGate "$door" Body10 Body10.face3=650000 Body10.face4=25000 > "$out/door-stop.log" 2>&1; then
   cat "$out/door-stop.md"
 else
   echo "door stop move ranges: see $out/door-stop.log" >&2
+  status=1
+fi
+# What a picked face's range leaves behind for the collector, on the bottle's neck: 200,310 cells and 1,230 MB measured,
+# 3,900 MB before a moved face's rim was searched for point by point from its neighbour.
+if run "$out/bottle-range.md" stepRangeGate "$cuts/beer_bottle.step" "solid 15" "solid 15.face8=250000=1600" > "$out/bottle-range.log" 2>&1; then
+  cat "$out/bottle-range.md"
+else
+  echo "bottle move range: see $out/bottle-range.log" >&2
   status=1
 fi
 [ "$status" -eq 0 ] && echo "KERNEL GATE OK" || echo "KERNEL GATE FAILED" >&2

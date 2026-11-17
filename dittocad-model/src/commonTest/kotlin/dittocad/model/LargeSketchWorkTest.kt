@@ -11,9 +11,14 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.SketchPartSolves
+import dittocad.model.evaluation.SketchSetupFailure
+import dittocad.model.evaluation.solveSketch
+import dittocad.model.evaluation.unitedPairsTried
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -101,6 +106,69 @@ class LargeSketchWorkTest {
     }
 
     @Test
+    fun aSquareMovedIsSolvedAloneAndTheSketchSolvesAsItDoesWhole() {
+        // 100 squares and 10 pairs of circles, one square held level twice: a drag step that moves a square sets up and
+        // solves that square alone, and the sketch solves to just what solving it whole gives, freedom and all.
+        val drawn = withCircles(squares(100, gap = 20.0), 10)
+        val sketch = drawn.constrained(SketchConstraint.Horizontal(drawn.curves.first().id))
+        val parts = SketchPartSolves()
+        fun same(moved: SketchDefinition, said: String) {
+            val (split, whole) = solveSketch(moved, emptyMap(), parts = parts) to solveSketch(moved, emptyMap())
+            assertEquals(whole.geometry.points, split.geometry.points, said)
+            assertEquals(whole.geometry.radii, split.geometry.radii, said)
+            assertEquals(whole.freedom.count, split.freedom.count, said)
+            assertEquals(whole.freedom.points, split.freedom.points, said)
+            assertEquals(whole.freedom.curves, split.freedom.curves, said)
+            assertEquals(whole.freedom.motions, split.freedom.motions, said)
+            assertEquals(whole.redundant, split.redundant, said)
+            assertEquals(whole.conflicting, split.conflicting, said)
+        }
+        same(sketch, "drawn")
+        assertEquals(120L, parts.solved, "each square and circle solved once, the first time")
+        assertEquals(setOf(sketch.constraints.size - 1), solveSketch(sketch, emptyMap(), parts = parts).redundant, "the second level")
+        val corners = sketch.curves.filterIsInstance<SketchCurve.Line>().drop(4).take(4).flatMap { it.ends }.toSet()
+        repeat(STEPS) { step ->
+            val moved = sketch.copy(points = sketch.points.map { if (it.id in corners) it.copy(x = it.x + 0.1 * (step + 1)) else it })
+            val before = parts.solved
+            same(moved, "at step $step")
+            assertEquals(1L, parts.solved - before, "the moved square alone solved, at step $step")
+        }
+    }
+
+    @Test
+    fun aShapeThatCannotBeSetUpIsSaidOfTheWholeSketchByItsConstraintsNumberInIt() {
+        val drawn = squares(3, gap = 20.0)
+        val sketch = drawn.copy(
+            constraints =
+            drawn.constraints.dropLast(1) + SketchConstraint.Distance(drawn.points[8].id, drawn.points[9].id, "1 kg"),
+        )
+        fun said(parts: SketchPartSolves?) = assertFailsWith<SketchSetupFailure> { solveSketch(sketch, emptyMap(), parts = parts) }.problem
+        assertEquals(said(null), said(SketchPartSolves()))
+        assertTrue(said(null).message.contains("#${sketch.constraints.size}"), "numbered in the whole sketch: ${said(null).message}")
+    }
+
+    @Test
+    fun aSquareMovedIsExtrudedAloneAndTheBlocksAreGatheredWithoutTryingEveryPair() {
+        // 200 squares apart: a drag step that moves one sweeps that one's block again, keeps the rest, and gathers the
+        // blocks trying each against its neighbours along x, never against all 200.
+        val sketch = squares(200, gap = 20.0)
+        val evaluator = Evaluator()
+        assertEquals(emptyList(), evaluator.evaluate(extruded(sketch)).problems)
+        assertEquals(200L, evaluator.regionsExtruded, "each block swept once, the first time")
+        val corners = sketch.curves.filterIsInstance<SketchCurve.Line>().take(4).flatMap { it.ends }.toSet()
+        repeat(STEPS) { step ->
+            val moved = sketch.copy(points = sketch.points.map { if (it.id in corners) it.copy(x = it.x + 0.1 * (step + 1)) else it })
+            val (swept, tried) = evaluator.regionsExtruded to unitedPairsTried
+            val evaluation = evaluator.evaluate(extruded(moved))
+            assertEquals(emptyList(), evaluation.problems)
+            assertEquals(1L, evaluator.regionsExtruded - swept, "the moved square's block alone swept again, at step $step")
+            assertTrue(unitedPairsTried - tried <= PAIRS_PER_BLOCK * 200, "pairs tried: ${unitedPairsTried - tried}")
+            val volume = MassProperties.of(evaluation.bodies.getValue(BodyId("F2"))).volume
+            assertTrue(abs(volume - 200 * 500.0) < 1e-6, "every square still a block: $volume")
+        }
+    }
+
+    @Test
     fun aSquareMovedCutsAndLooksRoundItsOwnPartAloneOfAllTheSketch() {
         // 200 squares apart: moving one, as a drag step moves it, writes it out, cuts it and walks its loop again, and no other square.
         val sketch = squares(200, gap = 20.0)
@@ -122,6 +190,9 @@ class LargeSketchWorkTest {
 
 // Drag steps taken.
 private const val STEPS = 5
+
+// Squares in a column share their run along x: each is tried against those of its column, about half of 20, on average.
+private const val PAIRS_PER_BLOCK = 10L
 
 // The meetings one circle moved takes part in: with its partner as the drawing is cut, then the six pairs of the two
 // circles' four arcs as it is checked.

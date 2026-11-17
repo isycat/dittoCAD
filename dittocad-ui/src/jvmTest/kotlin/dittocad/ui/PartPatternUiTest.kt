@@ -140,6 +140,26 @@ class PartPatternUiTest {
     }
 
     @Test
+    fun aFaceOfAnotherPartClickedWithCtrlBeforePatternPartsOrMirrorPartsSetsItsWayAtOnce() {
+        val block = session.view.shown.faces.first { session.view.drawing.partOf(it.body) == p2 }
+        session.view.select(block)
+        session.view.select(baseTop(), adding = true)
+        assertEquals(Selection.Faces(listOf(block, baseTop())), session.view.selection, "the two faces, as Join takes them")
+        assertTrue(Workspace(session).runCommand(PATTERN_PARTS))
+        assertNull(session.view.pickingForParts, "its way already picked: no click awaited")
+        val pattern = session.document.patterns.single()
+        assertEquals(listOf(p2), pattern.sources, "the first face's part repeated")
+        assertEquals(PatternWay.Row(listOf(0.0, 0.0, 1.0), "15 mm", 3), pattern.way)
+        session.undo(2)
+        assertTrue(session.document.patterns.isEmpty(), "the pattern and its way taken back")
+        session.view.select(block)
+        session.view.select(baseTop(), adding = true)
+        assertTrue(Workspace(session).runCommand(MIRROR_PARTS))
+        assertNull(session.view.pickingForParts)
+        assertEquals(PatternWay.Mirror(listOf(0.0, 0.0, 1.0), "5 mm"), session.document.patterns.single().way)
+    }
+
+    @Test
     fun patternPartsWaitsForAClickAndAFlatFaceSetsItToRepeatSquareToIt() {
         session.view.select(Selection.Part(p2))
         assertTrue(Workspace(session).runCommand(PATTERN_PARTS))

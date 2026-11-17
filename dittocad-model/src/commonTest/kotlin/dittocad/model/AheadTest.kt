@@ -1,12 +1,19 @@
 package dittocad.model
 
+import dittocad.exchange.step.StepExport
+import dittocad.exchange.step.StepSolid
 import dittocad.kernel.Tasks
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.document.FeatureLink
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
@@ -84,6 +91,49 @@ class AheadTest {
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
         assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
+        assertAsOnOneProcessor(part, evaluation)
+    }
+
+    /** A 34 by 20 by 10 mm block's STEP file, the solid every plate of [importedPlates] is read from. */
+    private val blockFile = StepExport.write(
+        "block",
+        listOf(StepSolid("block", Solids.box(Vec3(34.0, 20.0, 10.0), "block", Frame.WORLD).orThrow())),
+        "",
+    )
+
+    /** [plates], each plate read from [blockFile] rather than made, moved to where the plate stands. */
+    private fun importedPlates(): Part = plates().let { part ->
+        part.features.filter { it.definition is ExtrudeFeature && (it.definition as ExtrudeFeature).operation == Operation.NewBody }
+            .fold(part) { into, plate ->
+                into.updating(plate.id) {
+                    it.copy(definition = ImportedFeature("block.step", blockFile, origin = (plate.definition as ExtrudeFeature).origin))
+                }
+            }
+    }
+
+    @Test
+    fun platesReadFromAFileAreMadeAheadTheFileReadOnce() {
+        val part = importedPlates()
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
+        assertEquals(1, evaluator.filesRead, "the file read once, its solids lent to every chain")
+        assertAsOnOneProcessor(part, evaluation)
+    }
+
+    @Test
+    fun aLinkedCopyIsMadeAheadInItsSourcesChain() {
+        // The fourth plate's hole (feature 11) again, as a linked copy made as it is, wider: listed last of all.
+        val hole = FeatureId("F11")
+        val part = plates().let { plates ->
+            val wider = (plates.feature(hole).definition as ExtrudeFeature).copy(profile = ProfileDefinition.Circle("4 mm"))
+            plates.adding("hole again", wider).let { (added, copy) -> added.updating(copy) { it.copy(link = FeatureLink(hole)) } }
+        }
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead, the copy among them: ${evaluator.computedAhead}")
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
         assertAsOnOneProcessor(part, evaluation)
     }

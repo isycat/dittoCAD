@@ -183,7 +183,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         val distance = length(solid.distance, "distance")
         // A negative distance sweeps the regions, where they are drawn, the other way along the normal.
         val frame = sketch.frame.let { if (distance >= 0.0) it else it.copy(origin = it.origin + it.z * distance) }
-        return united(scope + solid.name, picked(profile, sketch), abutting = true) { region, named ->
+        return united(scope + solid.name, picked(profile, sketch)) { region, named ->
             Solids.extrude(region, frame, abs(distance), named, tolerance)
         }
     }
@@ -208,7 +208,8 @@ internal class InstructionCache(private val tolerance: Tolerance) {
             Axis2(start, end - start)
         } ?: Axis2(Vec2(0.0, 0.0), if (solid.axis == Axis.X) Vec2(1.0, 0.0) else Vec2(0.0, 1.0))
         val turn = min(angle, Repeats.FULL_TURN)
-        return united(scope + solid.name, picked(profile, sketch)) { region, named ->
+        val regions = picked(profile, sketch)
+        return united(scope + solid.name, regions, onOneSide(regions, axis)) { region, named ->
             Solids.revolve(region, sketch.frame, axis, turn, named, tolerance)
         }
     }
@@ -235,15 +236,15 @@ internal class InstructionCache(private val tolerance: Tolerance) {
 
     /**
      * One solid of [regions], each made by [made] with its faces named after [name], or after its place among several:
-     * where they are [abutting], swept straight, with no Boolean where they share whole walls.
+     * regions of one sketch swept alike, which share no volume where they are [apart], with no Boolean where they share whole walls.
      */
     private fun united(
         name: String,
         regions: List<KernelProfile>,
-        abutting: Boolean = false,
+        apart: Boolean = true,
         made: (KernelProfile, String) -> Outcome<Body>,
     ): Body = regions.mapIndexed { index, region -> kernel(null, made(region, if (regions.size == 1) name else "$name.r$index")) }
-        .let { solids -> unitedApart(solids, tolerance, abutting) { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) } }
+        .let { solids -> unitedApart(solids, tolerance, apart) { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) } }
 
     /** [solid]'s profile, drawn on the XY plane at its offset, turned about the Y axis. */
     private fun revolution(

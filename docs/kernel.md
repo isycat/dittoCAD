@@ -210,7 +210,7 @@ them, followed face by face with nothing cut or traced until the end. Where that
 shared in part, solids that meet along an edge only where faces on one surface lie round it, a merged face a later
 solid leaves in pieces) it answers nothing and the unions run. A wall along a spline that the two solids run opposite
 ways, which a union refuses, is taken out the same way (AbuttingTest: grids, rings, wedges, sectors, spline leaves
-and 300 random sets of cells in random order against the unions; extrusions only so far).
+and 300 random sets of cells in random order against the unions, extruded, turned about an axis and carried along a path).
 
 ### Fillets and chamfers
 

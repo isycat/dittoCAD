@@ -456,11 +456,17 @@ internal class ParameterRim(
             val points = samples.map { (coedge, t) -> coedge.edge.curve.point(t) }
             // Each point is searched for from the one before it along the edge, where the surface is a B-spline: taken where
             // it comes within the loosest fit a solid is read at.
-            val spline = face.surface as? BSplineSurface
-            val raw = if (spline == null) {
-                points.map(face.surface::parameters)
-            } else {
-                points.drop(1).runningFold(spline.parameters(points.first())) { before, p -> spline.parametersNear(p, before, LOOSEST_FIT) }
+            val surface = face.surface
+            val raw = when (surface) {
+                is BSplineSurface -> points.drop(1).runningFold(surface.parameters(points.first())) { before, p ->
+                    surface.parametersNear(p, before, LOOSEST_FIT)
+                }
+                // A moved face's edges, met anew, lie off its offset by up to a few micrometres (1.2 to 4.8 on the cut
+                // bench's bottle): a sheet of the offset that near is the same place.
+                is OffsetSurface -> points.drop(1).runningFold(surface.parameters(points.first())) { before, p ->
+                    surface.parametersNear(p, before, OFFSET_RIM_FIT)
+                }
+                else -> points.map(surface::parameters)
             }
             // An edge's first sample is the vertex the edge before it ended at, and takes that one's parameters to the last bit.
             val placed = raw.indices.drop(1).runningFold(raw.first()) { previous, at ->
@@ -486,6 +492,9 @@ internal class ParameterRim(
         }
     }
 }
+
+/** How far off its offset a point of a face's rim is searched for from the point before it alone ([ParameterRim.of]). */
+private const val OFFSET_RIM_FIT = 10 * LOOSEST_FIT
 
 /** Where along each chord interior points are taken: its middle, then its thirds. */
 private val CHORD_SHARES = listOf(0.5, 1.0 / 3.0, 2.0 / 3.0)

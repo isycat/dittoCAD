@@ -446,15 +446,32 @@ object Rounds {
      * were on the edges between the faces they rounded, each keeping its name: a hole widened under the fillet round its
      * rim, the fillet rounding the wider rim.
      */
-    fun around(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT, edit: (Body) -> Outcome<Body>): Outcome<Body> =
-        outcomeOf {
-            val beside = of(body, tolerance).filter { round ->
-                faces.any { it in round.sides.first || it in round.sides.second }
-            }.map { it.face }.toSet()
-            val chains = chainsOf(of(body, tolerance), beside)
-            val sharp = removed(body, chains.flatten(), tolerance)
-            rounded(edit(sharp).orFail(), body, chains, null, tolerance)
-        }
+    fun around(
+        body: Body,
+        faces: Set<FaceName>,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        sharp: Outcome<Sharp> = sharpAround(body, faces, tolerance),
+        edit: (Body) -> Outcome<Body>,
+    ): Outcome<Body> = outcomeOf {
+        val bare = sharp.orFail()
+        rounded(edit(bare.body).orFail(), body, bare.chains, null, tolerance)
+    }
+
+    /** A body with the fillets beside some of its faces taken off, and the [chains] that came off, to go back. */
+    class Sharp internal constructor(val body: Body, internal val chains: List<List<Round>>)
+
+    /**
+     * [body] with every fillet beside [faces] taken off, as [around] edits it: whatever the edit, so one made ready
+     * serves every edit of those faces, as each trial move of a face's range.
+     */
+    fun sharpAround(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Sharp> = outcomeOf {
+        MoveWork.readied++
+        val beside = of(body, tolerance).filter { round ->
+            faces.any { it in round.sides.first || it in round.sides.second }
+        }.map { it.face }.toSet()
+        val chains = chainsOf(of(body, tolerance), beside)
+        Sharp(removed(body, chains.flatten(), tolerance), chains)
+    }
 
     /**
      * [body] with each of [chains] put back on the edges between the faces its fillets round, at [radius] or its own,

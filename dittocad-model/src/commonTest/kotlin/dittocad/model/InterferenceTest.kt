@@ -4,6 +4,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.ClashAnswer
@@ -39,6 +40,35 @@ class InterferenceTest {
     fun cubesFaceToFaceOrApartDoNotClash() {
         assertEquals(emptyList(), clashes(Vec3(10.0, 0.0, 0.0)))
         assertEquals(emptyList(), clashes(Vec3(30.0, 0.0, 0.0)))
+    }
+
+    /**
+     * A valid assembly as files give it (owner, RC buggy): a pin seated in a bore whose sizes are given a few microns
+     * apart, and a cube resting on another a micron into it, touch; half a millimetre into it is a clash.
+     */
+    @Test
+    fun sizesAFewMicronsApartAreFacesTouchingNotAClash() {
+        assertEquals(emptyList(), clashes(Vec3(9.999, 0.0, 0.0)))
+        assertEquals(50.0, clashes(Vec3(9.5, 0.0, 0.0)).single().volume, 1e-6)
+        val seated = Document().updatingPart(p1) { part ->
+            part.adding("housing", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")).first.adding(
+                "bore",
+                ExtrudeFeature(
+                    ProfileDefinition.Circle("5 mm"),
+                    "20 mm",
+                    origin = listOf("10 mm", "10 mm", "-5 mm"),
+                    operation = Operation.Cut(),
+                ),
+            ).first
+        }.addingPart("Bearing").let { (two, bearing) ->
+            two.updatingPart(bearing) {
+                it.adding(
+                    "ring",
+                    ExtrudeFeature(ProfileDefinition.Circle("5.002 mm"), "8 mm", origin = listOf("10 mm", "10 mm", "1 mm")),
+                ).first
+            }
+        }
+        assertEquals(emptyList(), Interference.of(seated, { Evaluator().evaluate(seated.part(it)).bodies.values }, emptyMap()))
     }
 
     @Test

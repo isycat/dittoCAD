@@ -39,4 +39,24 @@ class FailuresTest {
         onAllNodesWithTag("Suppress round over")[0].performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(emptyList(), sample.evaluation.problems, "suppressed by its fix")
     }
+
+    @Test
+    fun aPickWorksOutNoFailureAgain() = uiTest {
+        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val edges = listOf("F1.side0", "F1.side3").map { EdgeReference(FaceReference(it), FaceReference("F1.top")) }
+        sample.change(sample.part.adding("round over", BlendFeature(edges, "300 mm")).first)
+        setContent { App(Workspace(sample)) }
+        waitForIdle()
+        val before = sample.failuresWorkedOut
+        // Picking about the model, as a user looks it over: the failure stays what it was, and is not worked out again.
+        sample.scene.faces.take(PICKS).forEach { face ->
+            sample.view.select(face)
+            waitForIdle()
+        }
+        assertEquals(before, sample.failuresWorkedOut, "the failures worked out again over $PICKS picks")
+        onAllNodesWithTag(FAILURE_MARKER).assertCountEquals(1)
+    }
 }
+
+// Faces picked one after another.
+private const val PICKS = 5

@@ -37,23 +37,38 @@ internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> B
     val cells = cover.cells()
     val closed = closedOn(meeting, region)
     val crossed = cells.filterIsInstance<Found.Crossing>()
-    if (crossed.size == cells.size) {
-        val branches = Branches(meeting, region, closed)
-        val seeded = crossed.all { cell ->
-            branches.runsThrough(cell.box.center, cell.box.size.length / 2) ||
-                cover.seeds(cell).onEach { (it as? Found.Seed)?.let(branches::take) }.all { it is Found.Seed }
-        }
-        if (seeded) return SurfaceIntersection.Curves(branches.followed, alone(closed, branches.followed))
+    // Where the surfaces may touch is known of the cells before any is asked for a seed: the curves they touch along
+    // are followed first, and a cell a branch runs through is asked for none.
+    val first = Touched(meeting, cells, region)
+    val branches = Branches(meeting, region, closed)
+    cover.passed = branches::passes
+    val seeded = crossed.all { cell ->
+        branches.runsThrough(cell.box.center, cell.box.size.length / 2) ||
+            cover.seeds(cell).onEach { (it as? Found.Seed)?.takeUnless(first::holds)?.let(branches::take) }.all { it is Found.Seed }
     }
+    if (seeded) return first.with(branches.followed, closed)
+    // A cell asked for its seed left one where the surfaces may touch: what touches is told only with those known too.
+    cover.passed = { false }
     val found = cells.flatMap { if (it is Found.Crossing) cover.seeds(it) else listOf(it) }
-    val touches = touchesAmong(meeting, found.filterIsInstance<Found.Unresolved>().map { it.centre })
+    val all = Touched(meeting, found, region)
+    val seeds = found.filterIsInstance<Found.Seed>().filterNot(all::holds)
+    return all.with(Branches(meeting, region, closed).also { seeds.forEach(it::take) }.followed, closed)
+}
+
+/** Where the surfaces touch among the cells [found] that could not be shown to cross, and the curves they touch along in [region]. */
+private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
+    private val touches = touchesAmong(meeting, found.filterIsInstance<Found.Unresolved>().map { it.centre })
+
     // A touching point where the surfaces do not cross is all they share there.
-    val crossingTouches = touches.filter { it.directions.isNotEmpty() }
-    val touching = if (crossingTouches.isEmpty()) emptyList() else touchingBranches(meeting, crossingTouches, region)
-    val onTouching = { seed: Found.Seed -> touching.any { it.passesWithin(seed.point, seed.radius) } }
-    val seeds = found.filterIsInstance<Found.Seed>().filterNot(onTouching)
-    val plain = Branches(meeting, region, closed).also { seeds.forEach(it::take) }.followed
-    return SurfaceIntersection.Curves(touching + plain, touches.map(Touch::point) + alone(closed, plain))
+    private val along = touches.filter { it.directions.isNotEmpty() }.takeIf { it.isNotEmpty() }
+        ?.let { touchingBranches(meeting, it, region) }.orEmpty()
+
+    /** Whether [seed] lies on a curve the surfaces touch along, which is followed as one of those. */
+    fun holds(seed: Found.Seed): Boolean = along.any { it.passesWithin(seed.point, seed.radius) }
+
+    /** All the surfaces share: these with the [plain] branches, and the points of [closed] none comes to. */
+    fun with(plain: List<IntersectionCurve>, closed: List<Vec3>) =
+        SurfaceIntersection.Curves(along + plain, touches.map(Touch::point) + alone(closed, plain))
 }
 
 /**
@@ -106,7 +121,7 @@ private class Branches(private val meeting: Meeting, private val region: Aabb, p
      * for both.
      */
     fun take(seed: Found.Seed) {
-        if (traced.any { it.trace.passes(seed.point, seed.radius / 2 + it.errorBound) }) return
+        if (passes(seed)) return
         val trace = Marcher(meeting, region, closed).trace(seed.point) ?: return
         val made = IntersectionCurve(meeting.first, meeting.second, trace)
         traced.removeAll { old ->
@@ -115,6 +130,9 @@ private class Branches(private val meeting: Meeting, private val region: Aabb, p
         }
         traced += made
     }
+
+    /** Whether a branch followed already passes [seed], which would start nothing new. */
+    fun passes(seed: Found.Seed): Boolean = traced.any { it.trace.passes(seed.point, seed.radius / 2 + it.errorBound) }
 
     /**
      * Whether a branch followed already runs through the ball of [radius] about [centre], in and out again: the one arc
@@ -138,7 +156,7 @@ private sealed interface Found {
      * A cell [box] small enough that both surfaces are nearly flat in it and cross: it holds the curve only as an arc
      * across it. [seeded] finds the seed of that arc where the cell was found some way that gives it more cheaply.
      */
-    class Crossing(val box: Aabb, val seeded: (() -> List<Found>)? = null) : Found
+    class Crossing(val box: Aabb, val seeded: (() -> List<Found>?)? = null) : Found
 
     /** A point of the curve, projected from the centre of a cell of half-diagonal [radius] that the curve crosses. */
     class Seed(val point: Vec3, val radius: Double) : Found
@@ -203,6 +221,10 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     private val closed = closedOn(meeting, region)
     private val margin = region.size.length * PAST_BORDER
     private var visited = 0
+    private val walks = Marcher(meeting, region)
+
+    /** Whether a seed lies on a branch followed already, which no one need ask whether it is followed as far as. */
+    var passed: (Found.Seed) -> Boolean = { false }
 
     /** The cells of the region the curve crosses, and the smallest that it may touch in, none yet asked for a seed. */
     fun cells(): List<Found> = meeting.drawn?.let { (formed, surface) -> overParameters(formed, surface) } ?: cell(region)
@@ -228,12 +250,12 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val borders = listOfNotNull(
             alongV.takeIf { base.periodU == null }?.let { along ->
                 listOf(base.spanU.start to -1.0, base.spanU.endInclusive to 1.0).map { (u, way) ->
-                    along to past(surface, { v -> Vec2(u, v) }) { (du, dv) -> du * way to dv }
+                    along to past(formed, surface, { v -> Vec2(u, v) }) { (du, dv) -> du * way to dv }
                 }
             },
             alongU.takeIf { base.periodV == null }?.let { along ->
                 listOf(base.spanV.start to -1.0, base.spanV.endInclusive to 1.0).map { (v, way) ->
-                    along to past(surface, { u -> Vec2(u, v) }) { (du, dv) -> dv * way to du }
+                    along to past(formed, surface, { u -> Vec2(u, v) }) { (du, dv) -> dv * way to du }
                 }
             },
         ).flatten()
@@ -246,14 +268,15 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     /**
      * What a patch is of: its points over two parameters, none where it has none, its normals, how it bends within a
      * reach of parameters given where those say so sooner than their point does, and the seed of the arc across a patch
-     * about parameters given, of a reach given. Without a seed a patch lies past a border, where the seed is found as
-     * any cell's is and nothing touches.
+     * about parameters given, of a reach given. Without a seed a patch lies past a border, where nothing touches and
+     * the seed is the one [carried] gives, or found as any cell's is.
      */
     private class Sheet(
         val point: (Vec2) -> Vec3?,
         val normal: (Vec2) -> Vec3,
         val bend: ((Vec3, Vec2, Double) -> Double)? = null,
         val seed: ((Vec2, Double) -> List<Found>)? = null,
+        val carried: ((Vec2, Double) -> List<Found>?)? = null,
     )
 
     /**
@@ -262,18 +285,69 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
      * surface and the border's own. A border drawn into one point carries nothing on, nor does one where
      * the slope leading off it is no more than its point's rounding, as beside a point the surface closes to.
      */
-    private fun past(surface: Surface, at: (Double) -> Vec2, slopes: (Pair<Vec3, Vec3>) -> Pair<Vec3, Vec3>): Sheet = Sheet(
-        point = { st ->
+    private fun past(formed: Surface, surface: Surface, at: (Double) -> Vec2, slopes: (Pair<Vec3, Vec3>) -> Pair<Vec3, Vec3>): Sheet {
+        val point = { st: Vec2 ->
             val (off, along) = slopes(surface.derivatives(at(st.x)))
             val from = surface.point(at(st.x))
             (along dot along).takeIf { it > 0.0 }
                 ?.let { off - along * ((off dot along) / it) }
                 ?.takeIf { it.length > from.largestComponent * LEADING_OFF }
                 ?.let { from + it.normalized() * st.y }
-        },
-        normal = { st -> surface.normal(at(st.x)) },
-        bend = bendFrom(surface) { st -> at(st.x) },
-    )
+        }
+        return Sheet(
+            point = point,
+            normal = { st -> surface.normal(at(st.x)) },
+            bend = bendFrom(surface) { st -> at(st.x) },
+            carried = { from, radius ->
+                carried(formed, point, from, radius) { seed, st ->
+                    (surface as? BSplineSurface)?.parametersNear(seed, at(st.x), st.y + smallest)
+                }
+            },
+        )
+    }
+
+    /**
+     * The seed of the arc across a patch past a border, about the sheet's parameters [from]: the point of the sheet on
+     * [formed] that shortest steps over the sheet down the other's distance come to. A point of the sheet is the
+     * surface's own out there, so no nearest point of either is searched for on the way, and [known] is told whose
+     * border's point it is carried on from. None where that lies out of the cell, where a branch followed already
+     * passes it, or where no step from it is proven and a walk would end where it starts ([Marcher.ends]): beside
+     * where a border's bend draws its lines together every patch holds such a seed. Null where the steps leave the
+     * sheet or do not settle, or come to rest before the border or further out than curves are followed: the seed is
+     * then found as any cell's is.
+     */
+    private fun carried(formed: Surface, point: (Vec2) -> Vec3?, from: Vec2, radius: Double, known: (Vec3, Vec2) -> Unit): List<Found>? {
+        val reach = radius * SLOPE_REACH
+        val at = (0 until SEED_STEPS).fold<Int, Vec2?>(from) { st, _ -> st?.let { slid(formed, point, it, reach) } }
+        val seed = at?.let(point)?.takeIf { abs(formed.signedDistance(it)) <= smallest }
+        val start = point(from)
+        return when {
+            at == null || seed == null || start == null -> null
+            seed.distanceTo(start) > 2 * radius -> emptyList()
+            at.y in 0.0..margin -> listOfNotNull(
+                Found.Seed(seed, radius).takeIf { passed(it) || known(seed, at).let { !walks.ends(seed) && followed(seed) } },
+            )
+            else -> null
+        }
+    }
+
+    /**
+     * The shortest step over a sheet past a border from its parameters [st] down the distance of [formed], the sheet's
+     * slopes there read from its points [reach] either side; null where the sheet has no point there or the distance
+     * no slope along it.
+     */
+    private fun slid(formed: Surface, point: (Vec2) -> Vec3?, st: Vec2, reach: Double): Vec2? {
+        val p = point(st)
+        val beside = listOf(Vec2(st.x, st.y + reach), Vec2(st.x + reach, st.y), Vec2(st.x - reach, st.y)).map(point)
+        if (p == null || null in beside || !st.isFinite) return null
+        val (out, ahead, behind) = beside.filterNotNull()
+        val (off, along) = (out - p) to (ahead - behind) * HALF
+        val slope = formed.gradient(p).let { Vec2(it dot along, it dot off) }
+        val (e, f, g) = Triple(along dot along, along dot off, off dot off)
+        val shortest = Vec2(g * slope.x - f * slope.y, e * slope.y - f * slope.x)
+        val steep = slope dot shortest
+        return (st - shortest * (formed.signedDistance(p) / steep * reach)).takeIf { steep > 0.0 }
+    }
 
     /**
      * How a B-spline bends within a reach of the point a sheet of it has at parameters given, [near] the surface's own
@@ -309,12 +383,18 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
         return when {
             radius * turn <= FLAT && angle > spread && angle < PI - spread ->
-                listOf(Found.Crossing(cube(centre, radius), sheet.seed?.let { seed -> { seed(middle, radius) } }))
+                listOf(Found.Crossing(cube(centre, radius), seedOf(sheet, middle, radius)))
             sheet.seed != null && aboutClosing(surface, centre, reach) -> emptyList()
             reach <= smallest -> unresolved(sheet, centre)
             else -> halved(sheet, low, high).takeIf { corners !in it }?.flatMap { patch(formed, surface, sheet, it) }
                 ?: unresolved(sheet, centre)
         }
+    }
+
+    private fun seedOf(sheet: Sheet, middle: Vec2, radius: Double): (() -> List<Found>?)? = when {
+        sheet.seed != null -> { -> sheet.seed.invoke(middle, radius).takeIf { it.isNotEmpty() } }
+        sheet.carried != null -> { -> sheet.carried.invoke(middle, radius) }
+        else -> null
     }
 
     /**
@@ -401,7 +481,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
      * less than the cell is wide, the curve may come back onto the surface within the cell, and its halves are asked.
      */
     fun seeds(crossing: Found.Crossing): List<Found> {
-        crossing.seeded?.invoke()?.takeIf { it.isNotEmpty() }?.let { return it }
+        crossing.seeded?.invoke()?.let { return it }
         val centre = crossing.box.center
         val radius = crossing.box.size.length / 2
         val on = meeting.nearest(centre)?.takeIf { it.distanceTo(centre) <= 2 * radius } ?: return emptyList()
@@ -508,6 +588,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         /** How many times a patch's reach off its middle a plane lies clear of it, however it bends. */
         const val FAR = 2.0
         const val SEED_STEPS = 12
+        const val SLOPE_REACH = 1e-3
         val CUBE_DIAGONAL = sqrt(3.0)
     }
 }
@@ -641,6 +722,14 @@ internal class Marcher(private val meeting: Meeting, region: Aabb, private val c
                 }?.let { next to it }
             }
         } ?: if (shortest > 0.0) null else meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
+    }
+
+    /**
+     * Whether a walk from [here], past a border, ends where it starts: not even the shortest step taken out there is
+     * proven to bend little enough, as beside where the border's own bend draws its points carried on together.
+     */
+    fun ends(here: Vec3): Boolean = (margin * NEAR_JUMP).let { shortest ->
+        shortest * (a.curvatureBound(here, shortest) + b.curvatureBound(here, shortest)) > PIECE_BEND * meeting.crossingSine(here)
     }
 
     private companion object {

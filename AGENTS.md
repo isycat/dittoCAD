@@ -73,7 +73,8 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Before every push that changes the kernel (`dittocad-kernel`), run the kernel gate and push only on `KERNEL GATE OK`:
   `tools/kernel-gate.sh <folder of cut files> <door stop STEP file>`. It cuts four public files (key ring, cup, beer
   bottle, motor encoder) and fails unless every cut is sound, then counts the cells the door stop's move ranges search
-  (Body10 faces 3 and 4) and fails past their ceilings. About three minutes. The files stay out of the repo: the cut
+  (Body10 faces 3 and 4) and the cells and megabytes the bottle's neck face's range takes, and fails past their
+  ceilings. About three minutes. The files stay out of the repo: the cut
   files are the cut bench's (CC-BY-3.0), the door stop is the owner's
   (`/mnt/project-files/magnet-door-unstop-ajarifier.step` in cloud sessions). A ceiling moves only with a measurement
   that says why.

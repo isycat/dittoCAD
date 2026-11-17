@@ -437,7 +437,7 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
     val moves = abs(surface.signedDistance(handle.at)) <= ON_FACE && abs(normal dot handle.direction) >= ALONG_NORMAL
     // Only a handle that moves the face is looked for on it: a prism's every wall has a handle, and each look scans the face.
     if (!moves) return@mapNotNull null
-    val middle = mesh?.let { Located.middleOf(face.face, it) { middleOf(face.face, it) } }
+    val middle = mesh?.let { middleOf(face.face, it) }
     val onFace = Located.on(face.face, handle.at) != Containment.OUTSIDE
     when {
         // A radius's handle stays on the edge of the circle as seen, where it is on the face: a curved face's middle
@@ -479,7 +479,9 @@ fun faceMoveHandleOf(
  * The middle of [face] as [mesh] shows it: its centre of area, on its surface, where that is on the face, else the
  * point of the face nearest it. It moves smoothly as the face changes, never hopping from one place to another.
  */
-internal fun middleOf(face: Face, mesh: FaceMesh): Vec3? {
+internal fun middleOf(face: Face, mesh: FaceMesh): Vec3? = Located.middleOf(face, mesh) { middleWorkedOut(face, mesh) }
+
+private fun middleWorkedOut(face: Face, mesh: FaceMesh): Vec3? {
     val triangles = (mesh.triangles.indices step CORNERS).map { t ->
         Triple(mesh.positions[mesh.triangles[t]], mesh.positions[mesh.triangles[t + 1]], mesh.positions[mesh.triangles[t + 2]])
     }

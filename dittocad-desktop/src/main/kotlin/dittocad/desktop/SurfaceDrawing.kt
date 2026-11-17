@@ -14,11 +14,18 @@ import java.awt.Rectangle
 import java.awt.Window
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
+import java.awt.event.WindowEvent
+import java.awt.event.WindowFocusListener
+import javax.swing.JComponent
 import javax.swing.JPanel
+import javax.swing.RootPaneContainer
 import kotlin.math.roundToInt
 
 /** Has Compose leave its window see-through where a panel of the window's own is placed, and draw its content over it. */
 private const val BLENDING = "compose.interop.blending"
+
+/** Has AWT leave a window's background unerased by the platform: the GPU's frame there stays until the next. */
+private const val NO_ERASE = "sun.awt.noerasebackground"
 
 /**
  * The model shown on the window's own GPU surface: the GPU presents each frame to the window itself, in step with the
@@ -32,6 +39,8 @@ private const val BLENDING = "compose.interop.blending"
  */
 fun surfaceDrawing(window: () -> Window?, background: java.awt.Color): ModelSurface {
     System.setProperty(BLENDING, "true")
+    // AWT erases a window's background natively before Swing paints it, over the GPU's last frame there: off.
+    System.setProperty(NO_ERASE, "true")
     // Until the GPU's first frame the model's place shows what Swing paints there: the panel Compose keeps the
     // viewport's own in, in Swing's light grey unless told otherwise. A part that took seconds to evaluate showed a
     // light grey window for as long (owner, 2026-11-13).
@@ -64,7 +73,7 @@ internal val ModelSurface.asked: SurfaceAsked get() = (this as? WindowSurface)?.
 /** The model as last drawn on the window's surface, read back from the GPU, for a screenshot; null where none is. */
 internal fun ModelSurface.picture(): SurfacePicture? = (this as? WindowSurface)?.view?.picture()
 
-/** How the window's surface presents frames: Mailbox where it offers it, else Fifo. */
+/** How the window's surface presents frames: Fifo, or Mailbox where asked for and offered. */
 internal val ModelSurface.presentMode: String get() = (this as? WindowSurface)?.view?.presentMode ?: ""
 internal val ModelSurface.lastRefusal: String? get() = (this as? WindowSurface)?.view?.lastRefusal
 
@@ -88,7 +97,11 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
         shown.show(frame, place, ready)
     }
 
-    /** The view on [window]'s surface, presenting its last frame again whenever the window is shown or changes size. */
+    /**
+     * The view on [window]'s surface, presenting its last frame again whenever the window is shown, changes size, or
+     * gains or loses the focus: Windows paints the window's own background over the model's place then, as when a
+     * dialog opens over it or closes, and the viewport stayed dark until the next change.
+     */
     private fun viewOn(window: Window): SurfaceView = SurfaceView(window).also { made ->
         view = made
         window.addComponentListener(
@@ -99,6 +112,16 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
             },
         )
         window.addWindowStateListener { made.again() }
+        // Swing paints nothing of its own panes over the model: their background, painted with each of Compose's
+        // frames, hid the GPU's frame until the next (owner, 2026-11-17: dark between hovers).
+        (window as? RootPaneContainer)?.let(::seeThrough)
+        window.addWindowFocusListener(
+            object : WindowFocusListener {
+                override fun windowGainedFocus(event: WindowEvent) = made.again()
+
+                override fun windowLostFocus(event: WindowEvent) = made.again()
+            },
+        )
     }
 
     /**
@@ -109,7 +132,7 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
     override fun Host(modifier: Modifier) = SwingPanel(
         // It takes no pointer, key or focus: those stay the viewport's.
         factory = {
-            JPanel().apply {
+            Hole { view?.again() }.apply {
                 isOpaque = false
                 isEnabled = false
                 isFocusable = false
@@ -120,4 +143,21 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
             place = Rectangle(bounds.left.roundToInt(), bounds.top.roundToInt(), bounds.width.roundToInt(), bounds.height.roundToInt())
         },
     )
+}
+
+/**
+ * The see-through panel over the model's place: where Swing paints it, it has painted the window's background under it
+ * first, over the GPU's last frame, which is then [painted] again on the surface. Swing paints it as Compose lays the
+ * window out and as dialogs come and go, with nothing of the model changed, and the viewport flickered or stayed dark.
+ */
+internal class Hole(private val painted: () -> Unit) : JPanel() {
+    override fun paint(graphics: java.awt.Graphics) {
+        super.paint(graphics)
+        painted()
+    }
+}
+
+/** Has Swing paint nothing of [panes]' own over what the GPU presents under them: no background of theirs. */
+internal fun seeThrough(panes: RootPaneContainer) {
+    listOf(panes.rootPane, panes.layeredPane, panes.contentPane as? JComponent).forEach { it?.isOpaque = false }
 }

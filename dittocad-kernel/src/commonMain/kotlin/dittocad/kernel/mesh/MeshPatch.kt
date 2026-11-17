@@ -15,6 +15,15 @@ internal object MeshWork {
     fun put(count: Int) {
         points += count
     }
+
+    /** How many times a mesh's straying from its surface was measured: counted, never timed. */
+    @Volatile
+    var strays = 0L
+        private set
+
+    fun measured() {
+        strays++
+    }
 }
 
 /**
@@ -283,3 +292,6 @@ internal fun renumbered(used: List<Int>, points: Int): IntArray {
 
 /** In a point's place among those a mesh uses: no triangle has come to it yet. */
 private const val UNUSED = -1
+
+/** How many times a mesh's straying from its surface was measured, over the process's life. */
+fun meshStrays(): Long = MeshWork.strays

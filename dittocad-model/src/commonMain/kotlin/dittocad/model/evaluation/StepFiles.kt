@@ -60,6 +60,9 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
         null
     }
 
+    /** Gives [to] the solids of each file [part] holds that this keeps and [to] does not, read here: none read again. */
+    fun lend(to: StepFiles, part: Part) = to.unreadOf(part).forEach { step -> solids[step]?.let { to.keep(step, it, counted = false) } }
+
     /** Keeps only the files [part] holds now, and those it held at the evaluation before. */
     fun keepFor(part: Part) {
         val held = part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }

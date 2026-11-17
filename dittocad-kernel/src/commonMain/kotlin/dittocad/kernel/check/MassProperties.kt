@@ -84,7 +84,12 @@ fun Face.area(): Double = boundedArea()
 fun Face.areaMoments(): Pair<Double, Vec3> = measure.let { -it.area to -it.surfaceMoment }
 
 /** What [face] adds to its solid's volume, area and moments: its integral over its own parameter region. */
-internal fun measureOf(face: Face): Integrals = face.boundaryIntegral(areaAlone = false)
+internal fun measureOf(face: Face): Integrals = face.boundaryIntegral(areaAlone = false).also { facesMeasured++ }
+
+/** How many faces' volume integrals have been worked out, over the process's life: counted, never timed. */
+@kotlin.concurrent.Volatile
+var facesMeasured = 0L
+    private set
 
 /**
  * The integrals one point, piece or face contributes: volume, area, the first moment `∫ p dV` and `∫ p dA`. With the

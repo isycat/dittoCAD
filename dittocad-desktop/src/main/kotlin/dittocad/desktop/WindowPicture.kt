@@ -9,7 +9,9 @@ import com.sun.jna.platform.win32.User32
 import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinGDI
 import dittocad.render.SurfacePicture
+import java.awt.Rectangle
 import java.awt.RenderingHints
+import java.awt.Robot
 import java.awt.Window
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
@@ -41,13 +43,19 @@ private fun BufferedImage.drawModel(picture: SurfacePicture) {
 }
 
 /**
- * What [window] shows, from its own pixels, never the screen's: Windows draws the window, the GPU's surface with the
- * model under the interface included, into a picture of its own, so what covers it, or a screen it is partly off, does
- * not show (PrintWindow with PW_RENDERFULLCONTENT). Fails where the window is not open or the platform is not Windows.
+ * What [window] shows: the screen's pixels where it is in front and wholly on its screen, exactly as the user sees it;
+ * else from its own pixels: Windows draws the window, the GPU's surface with the model under the interface included,
+ * into a picture of its own, so what covers it, or a screen it is partly off, does not show (PrintWindow with
+ * PW_RENDERFULLCONTENT), with [model]'s picture over the viewport. Fails where the window is not open or the platform
+ * is not Windows.
  */
 internal fun pictureOf(window: Window?, model: () -> SurfacePicture? = { null }): Result<ImageBitmap> = runCatching {
     check(System.getProperty("os.name").startsWith("Windows")) { "taking the window's pixels is built for Windows only" }
     checkNotNull(window?.takeIf { it.isDisplayable }) { "the window is not open" }
+    // The window in front and all on its screen: the screen's own pixels there are exactly what the user sees, the
+    // interface, the panels and the model as last presented, and taking them draws nothing again (owner, 2026-11-17:
+    // the model's picture drawn over the window hid the sidebar, and drawing it again un-darkened a dark viewport).
+    shownOnScreen(window)?.let { return@runCatching it.toComposeImageBitmap() }
     val handle = WinDef.HWND(Native.getWindowPointer(window))
     val user = User32.INSTANCE
     val gdi = GDI32.INSTANCE
@@ -81,5 +89,34 @@ internal fun pictureOf(window: Window?, model: () -> SurfacePicture? = { null })
         gdi.DeleteObject(bitmap)
         gdi.DeleteDC(drawn)
         user.ReleaseDC(handle, screen)
+    }
+}
+
+/**
+ * What [window] shows on its screen, read from the screen at the screen's own pixels, where the window is the one in
+ * front and wholly on its screen, so nothing covers it; null otherwise.
+ */
+private fun shownOnScreen(window: Window): BufferedImage? {
+    if (!window.isActive || !window.isShowing) return null
+    val config = window.graphicsConfiguration ?: return null
+    val insets = window.insets
+    val at = window.locationOnScreen
+    val client = Rectangle(
+        at.x + insets.left,
+        at.y + insets.top,
+        window.width - insets.left - insets.right,
+        window.height - insets.top - insets.bottom,
+    )
+    if (client.isEmpty || !config.bounds.contains(client)) return null
+    val shot = Robot(config.device).createMultiResolutionScreenCapture(client)
+    // The largest of the pictures taken is at the screen's own pixels.
+    val largest = shot.resolutionVariants.maxByOrNull { it.getWidth(null) * it.getHeight(null) } ?: return null
+    return BufferedImage(largest.getWidth(null), largest.getHeight(null), BufferedImage.TYPE_INT_RGB).also { image ->
+        val graphics = image.createGraphics()
+        try {
+            graphics.drawImage(largest, 0, 0, null)
+        } finally {
+            graphics.dispose()
+        }
     }
 }

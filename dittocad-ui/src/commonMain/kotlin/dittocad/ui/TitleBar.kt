@@ -122,16 +122,9 @@ const val SETTINGS_TITLE = "Settings"
 /** The menu behind the hamburger: every command in [Commands.MENU]'s groups, each with the keys that run it. */
 @Composable
 private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) {
-    DropdownMenu(expanded = expanded, onDismissRequest = close) {
-        ClosesOnEscape(close)
-        Commands.MENU.forEachIndexed { index, group ->
-            if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-            group.forEach { id ->
-                val command = workspace.commands.first { it.id == id }
-                CommandMenuItem(workspace, command, close = close)
-            }
-        }
-    }
+    if (!expanded) return
+    // Its rows take letters as the right button's menu's do (docs/ux-standards.md §4).
+    LetteredMenu(workspace, Commands.MENU.map { group -> group.map { id -> workspace.commands.first { it.id == id } } }, close)
 }
 
 /** A command's menu row: its icon and title, and the keys that do the same at the end; a click runs it. */
