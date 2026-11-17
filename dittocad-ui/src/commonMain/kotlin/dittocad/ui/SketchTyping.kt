@@ -20,7 +20,8 @@ import dittocad.model.evaluation.evaluateExpression
  */
 fun typesSize(session: Session): Boolean {
     val mode = session.view.sketch
-    return mode.feature != null && ((mode.tool.types && mode.placed.size == 1) || mode.offsetting != null || session.patternTyped() != null)
+    val waiting = mode.offsetting != null || mode.sizing != null || session.patternTyped() != null
+    return mode.feature != null && ((mode.tool.types && mode.placed.size == 1) || waiting)
 }
 
 /**
@@ -96,7 +97,18 @@ private fun Session.typedApart(
 ): Boolean? = when {
     patternTyped() != null -> placePattern(feature, typed)
     view.sketch.offsetting != null -> (known?.size == 1).also { if (it) placeOffset(feature, sizes.single()) }
+    view.sketch.sizing != null -> (known?.size == 1).also { if (it) placeSize(feature, sizes.single()) }
     else -> null
+}
+
+/** The fillet's radius or the chamfer's distance just made set to [written], typed straight after the click. */
+private fun Session.placeSize(feature: dittocad.model.document.FeatureId, written: String) {
+    val index = view.sketch.sizing ?: return
+    view.sketch.typed = null
+    view.sketch.sizing = null
+    editSketch(feature) { sketch ->
+        sketch.copy(constraints = sketch.constraints.mapIndexed { at, held -> if (at == index) resized(held, written) else held })
+    }
 }
 
 /** The [sizes] typed, each as written with its length, for the tool's next point after [from], in sketch [feature]. */
@@ -117,13 +129,13 @@ private class Typed(
         SketchTool.LINE -> line()
         SketchTool.CIRCLE -> circle()
         SketchTool.RECTANGLE -> rectangle()
+        SketchTool.CENTRE_RECTANGLE -> centreRectangle()
         SketchTool.ARC -> {
             mode.placed = listOf(from, Placed.Free(at(first.second)))
             mode.arcRadius = first.first
         }
         SketchTool.SELECT, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND, SketchTool.FILLET, SketchTool.CHAMFER,
         SketchTool.OFFSET, SketchTool.USE_EDGE,
-        SketchTool.CENTRE_RECTANGLE,
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS, SketchTool.TEXT, SketchTool.SLOT,
         SketchTool.TANGENT_ARC,
         -> Unit
@@ -161,6 +173,24 @@ private class Typed(
             val drawn = drawnSo(sketch, mode) { it.withRectangle(from, Placed.Free(corner)) }
             // Its width along the side from the corner started at, its height up the side across from it.
             val (a, b, c) = cornersOf(sketch, drawn, from)
+            val wide = drawn.constrained(SketchConstraint.HorizontalDistance(a, b, first.first))
+            height?.let { wide.constrained(SketchConstraint.VerticalDistance(b, c, it.first)) } ?: wide
+        }
+        mode.placed = emptyList()
+        mode.drawn()
+    }
+
+    // Its whole width, and its height, typed or to the pointer, as far either side of the centre.
+    private fun centreRectangle() {
+        val height = sizes.getOrNull(1)
+        val corner = Vec2(
+            from.at.x + first.second / 2 * sign(way.x),
+            from.at.y + (height?.second?.div(2) ?: kotlin.math.abs(pointer.y - from.at.y)) * sign(way.y),
+        )
+        val across = Placed.Free(from.at * 2.0 - corner)
+        session.editSketch(feature) { sketch ->
+            val drawn = drawnSo(sketch, mode) { it.withCentreRectangle(from, Placed.Free(corner)) }
+            val (a, b, c) = cornersOf(sketch, drawn, across)
             val wide = drawn.constrained(SketchConstraint.HorizontalDistance(a, b, first.first))
             height?.let { wide.constrained(SketchConstraint.VerticalDistance(b, c, it.first)) } ?: wide
         }

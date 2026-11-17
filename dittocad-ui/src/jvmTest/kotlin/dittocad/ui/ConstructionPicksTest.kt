@@ -30,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -152,6 +153,48 @@ class ConstructionPicksTest {
         sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
         val at = assertIs<DatumGeometry.Point>(sample.evaluation.datums[id], "${sample.evaluation.outcomes[id]}").at
         assertEquals(low.z + 2 * height / 3, at.z, 1e-6, "the top corner rose, so the centroid rose a third as far")
+    }
+
+    private fun topAndBottom() = sample.scene.faces.filter { it.body == "F1" && it.face.name.value in setOf("F1.top", "F1.bottom") }
+
+    /** A point at the centroid of faces is linked to them and follows them, as one at corners does. */
+    @Test
+    fun aPointAtTheCentroidOfFacesFollowsThem() {
+        val (low, high) = plate.bounds.min to plate.bounds.max
+        val faces = topAndBottom()
+        assertEquals(2, faces.size, "${sample.scene.faces.filter { it.body == "F1" }.map { it.face.name }}")
+        sample.view.select(Selection.Faces(faces))
+        assertTrue(workspace.runCommand(Commands.POINT_AT_CENTROID))
+        val (id, datum) = added()
+        assertEquals(2, assertIs<Datum.Centroid>(datum, "linked to the two faces").faces.size)
+        val height = high.z - low.z
+        assertEquals(low.z + height / 2, assertIs<DatumGeometry.Point>(sample.evaluation.datums[id]).at.z, 1e-6, "midway up")
+        sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
+        val at = assertIs<DatumGeometry.Point>(sample.evaluation.datums[id], "${sample.evaluation.outcomes[id]}").at
+        assertEquals(
+            0.0,
+            at.distanceTo(assertNotNull(centroidOf(topAndBottom()))),
+            1e-6,
+            "at the centroid of the top and bottom as they are now",
+        )
+        assertTrue(at.z > low.z + height, "the top rose, and the centroid with it: ${at.z}")
+    }
+
+    /** Picks of different kinds together: each counts once, a face at its centroid, an edge at its middle, a corner itself. */
+    @Test
+    fun aPointAtTheCentroidOfAFaceAnEdgeAndACornerCountsEachOnce() {
+        val top = topAndBottom().first { it.face.name.value == "F1.top" }
+        val edge = plate.edges.first { it.curve is Line }
+        val corner = plate.edges.first().startVertex
+        sample.view.select(
+            Selection.Mixed(listOf(top), listOf(EdgeKey("F1", edge, emptySet())), listOf(VertexKey("F1", corner, emptySet()))),
+        )
+        assertTrue(workspace.runCommand(Commands.POINT_AT_CENTROID), "a face, an edge and a corner have a centroid")
+        val (id, datum) = added()
+        assertIs<Datum.Point>(datum, "placed by numbers: what it follows is three kinds of thing")
+        val middle = (edge.startVertex.position + edge.endVertex.position) / 2.0
+        val expected = (assertNotNull(centroidOf(listOf(top))) + middle + corner.position) / 3.0
+        assertEquals(0.0, assertIs<DatumGeometry.Point>(sample.evaluation.datums[id]).at.distanceTo(expected), 1e-4, "as written")
     }
 
     @Test

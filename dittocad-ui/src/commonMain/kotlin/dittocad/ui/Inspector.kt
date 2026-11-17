@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import dittocad.code.Checked
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
 import dittocad.exchange.step.Colour
@@ -59,6 +60,7 @@ import dittocad.kernel.construct.ExtrusionRoles
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Across
@@ -95,7 +97,9 @@ import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.PartFace
 import dittocad.model.document.PartId
+import dittocad.model.document.PartPattern
 import dittocad.model.document.PatternFeature
+import dittocad.model.document.PatternWay
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
@@ -119,11 +123,13 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetReason
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.cuts
+import dittocad.model.evaluation.dissolvingPattern
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.length
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.moving
 import dittocad.model.evaluation.partsWithin
+import dittocad.model.evaluation.settingPatternWay
 import dittocad.model.evaluation.sourceOf
 import dittocad.model.evaluation.whyNotUnlinkable
 import dittocad.model.evaluation.whyNotUnlinkableAssembly
@@ -264,6 +270,9 @@ private fun PartInspector(session: Session, part: PartId) {
         }
     }
     SnapLinksSection(session, part, HandleOwner.Part)
+    // A part made reflected says so: its sketches are drawn as its features make it, before the reflection.
+    if (shown.reflected) Caption(REFLECTED_CAPTION)
+    session.patternOf(part)?.let { PartPatternSection(session, it) }
     ParametersSection(session, ParameterScope.OfPart(part))
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
@@ -284,6 +293,7 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
     session.document.whyNotUnlinkableAssembly(assembly)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
     val parts = session.document.partsWithin(assembly).size
     ReadOnlyRow("Holds", if (parts == 1) "1 part" else "$parts parts")
+    session.patternOfAssembly(assembly)?.let { PartPatternSection(session, it) }
 }
 
 /** The document as a whole: the parameters every part reads. */
@@ -833,6 +843,11 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                 },
             )
         }
+        is Datum.Centroid -> {
+            Heading("Construction point")
+            val faces = datum.faces.map { Names.onLink(session.part, it) }.distinct()
+            Caption("At the centroid of faces of ${faces.joinToString(" and ")}, following them")
+        }
         is Datum.Through -> {
             Heading(throughHeading(datum))
             val places = datum.places.map { Names.onLink(session.part, it.faces.first()) }.distinct()
@@ -888,7 +903,9 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                     is Datum.Point -> datum.copy(origin = origin)
                     is Datum.OnFace -> datum.copy(origin = origin)
                     is Datum.Fixed -> datum.copy(origin = origin)
-                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Through -> datum
+                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Centroid,
+                    is Datum.Through,
+                    -> datum
                 },
             )
         }
@@ -1162,7 +1179,9 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Patt
     }
     when (val placement = definition.placement) {
         is Placement.Along -> {
-            Choice("Along", Axis.entries, placement.axis, Axis::name) { set(placement.copy(axis = it)) }
+            // Along a line on the model, said so; an axis chosen lets the line go.
+            placement.along?.let { Caption("Along ${turnAxisName(session, it)}, following it", Modifier.padding(vertical = 4.dp)) }
+            Choice("Along", Axis.entries, placement.axis, Axis::name) { set(placement.copy(axis = it, along = null)) }
             NumberField("Spacing", placement.spacing, length, { set(placement.copy(spacing = it)) })
         }
         is Placement.Around -> {
@@ -1196,7 +1215,7 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Patt
     val across = definition.across
     val setAcross = { next: Across? -> session.update(feature) { it.copy(definition = definition.copy(across = next)) } }
     Choice("Rows", listOf(false, true), across != null, { if (it) "Several (grid)" else "One" }) { chosen ->
-        setAcross(if (chosen) Across(axis = acrossAxisFor(definition.placement)) else null)
+        setAcross(if (chosen) session.rowsAcross(definition) else null)
     }
     across?.let { rows ->
         Choice("Rows along", Axis.entries, rows.axis, Axis::name) { setAcross(rows.copy(axis = it)) }
@@ -1206,8 +1225,15 @@ private fun PatternEditor(session: Session, feature: FeatureId, definition: Patt
     Targets(session, feature, definition.operation.targets)
 }
 
-/** The axis a pattern's rows go across first: square to a row along X or Z, Y; to one along Y, X. */
-private fun acrossAxisFor(placement: Placement): Axis = if ((placement as? Placement.Along)?.axis == Axis.Y) Axis.X else Axis.Y
+/**
+ * The second direction [pattern]'s rows go first: square to a row along X or Z, Y; to one along Y, X; the rows half as
+ * far again apart as what it repeats is wide that way, so they stand apart as its copies do.
+ */
+internal fun Session.rowsAcross(pattern: PatternFeature): Across {
+    val axis = if ((pattern.placement as? Placement.Along)?.axis == Axis.Y) Axis.X else Axis.Y
+    val bounds = volumesOf(Repeated(pattern.source, pattern.body)).map { it.bounds }.reduceOrNull(Aabb::union)
+    return bounds?.let { Across(axis = axis, spacing = "${spacingOf(it, axis)} mm") } ?: Across(axis = axis)
+}
 
 /** Picks [feature]'s path in the view, any sketch's curves, or stops picking it. */
 @Composable
@@ -1778,3 +1804,66 @@ internal object PanelWork {
         by[name] = (by[name] ?: 0) + 1
     }
 }
+
+/** A pattern of parts and assemblies: how many places, how far apart, and the way to dissolve it, leaving its copies as instances. */
+@Composable
+private fun PartPatternSection(session: Session, pattern: PartPattern) {
+    Heading(pattern.name)
+    val set = { way: PatternWay -> session.changeDocument(session.document.settingPatternWay(pattern.name, way)) }
+    // A size written out, as a pattern places its copies from no parameters.
+    val lengths = expressionCheck(emptyMap(), Dimension.LENGTH)
+    when (val way = pattern.way) {
+        is PatternWay.Row -> {
+            PatternCountField(way.count) { set(way.copy(count = it)) }
+            NumberField("Spacing", way.spacing, lengths, { set(way.copy(spacing = it)) })
+        }
+        is PatternWay.Round -> {
+            PatternCountField(way.count) { set(way.copy(count = it)) }
+            NumberField("Angle", way.angle, expressionCheck(emptyMap(), Dimension.ANGLE), { set(way.copy(angle = it)) })
+        }
+        is PatternWay.Mirror -> {
+            ReadOnlyRow("Across", acrossName(way.normal))
+            NumberField("At", way.at, lengths, { set(way.copy(at = it)) })
+        }
+    }
+    // Its plane or line taken from a click on the model, as a pattern or a mirror of a part's volumes takes its own.
+    val picking = session.view.pickingForParts == pattern.name
+    TextButton(onClick = { session.view.pickingForParts = if (picking) null else pattern.name }) {
+        Text(
+            when {
+                picking -> "Picking"
+                pattern.way is PatternWay.Mirror -> "Pick a flat face to mirror in"
+                else -> "Pick a face or an edge to repeat along or round"
+            },
+        )
+    }
+    InspectorButtons {
+        DeleteButton("Dissolve ${pattern.name}; its copies stay as instances") {
+            session.changeDocument(session.document.dissolvingPattern(pattern.name))
+        }
+    }
+}
+
+/** How many places a pattern has, set to a whole number from 1 to [MAX_PATTERN]. */
+@Composable
+private fun PatternCountField(count: Int, set: (Int) -> Unit) {
+    NumberField("Count", count.toString(), expressionCheck(emptyMap(), Dimension.NONE), { written ->
+        val value = (evaluateExpression(written, emptyMap()) as? Checked.Accepted)?.value?.value
+        value?.let { kotlin.math.round(it).toInt() }?.takeIf { n -> n in 1..MAX_PATTERN }?.let(set)
+    })
+}
+
+// The most places a pattern of parts is set to here.
+private const val MAX_PATTERN = 1000
+
+/** The direction a mirror's plane lies across: the axis it is square to, or its three numbers. */
+private fun acrossName(normal: List<Double>): String {
+    val axis = listOf("X", "Y", "Z").filterIndexed { index, _ -> kotlin.math.abs(kotlin.math.abs(normal[index]) - 1.0) < SQUARE_TO_AXIS }
+    return axis.singleOrNull() ?: normal.joinToString(", ") { Units.onModel.number(it) }
+}
+
+/** What a part made reflected says in the inspector. */
+const val REFLECTED_CAPTION = "A mirror image: made as its features make it, then reflected in its own YZ plane"
+
+// How near a mirror's normal lies to an axis to be named by it.
+private const val SQUARE_TO_AXIS = 1e-9

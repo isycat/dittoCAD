@@ -60,6 +60,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
+import dittocad.model.document.PatternFeature
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.bodyBeforeFaceMove
@@ -923,14 +924,31 @@ private class ViewportGestures(private val session: Session, private val picture
             view.cut != null -> if (!cutterClicked(primary, at)) return false
             reaching != null -> if (primary) reach(reaching, at) else view.reaching = null
             face != null -> {
-                if (primary) picture().faceAt(at)?.let { session.facePicked(face, it) }
+                if (primary) pickedFor(face, at)
                 view.pickingFace = null
+            }
+            view.pickingForParts != null -> {
+                if (primary) session.partRepeatPicked(checkNotNull(view.pickingForParts), picture().pickAt(at))
+                view.pickingForParts = null
             }
             view.pickingCurves != null -> if (curve == null) view.pickingCurves = null else session.pickCurve(curve, adding, double)
             view.sketch.placing -> if (primary) picture().placeAt(at)?.let(session::newSketchAt) else view.sketch.place(false)
             else -> return false
         }
         return true
+    }
+
+    // Gives [feature], waiting for a face, what is clicked at [at]: a construction plane or line gives a mirror, a cut or a
+    // pattern its plane or axis; a face what each takes of one.
+    private fun pickedFor(feature: FeatureId, at: Offset) {
+        val pick = picture().pickAt(at)
+        val pattern = session.part.featureOrNull(feature)?.definition is PatternFeature
+        when {
+            pick is Pick.OnDatum -> session.datumPicked(feature, pick.feature)
+            // A pattern waiting for its direction takes a straight edge; for anything else the face under it counts.
+            pick is Pick.OnEdge && pattern -> session.edgePicked(feature, pick.key)
+            else -> picture().faceAt(at)?.let { session.facePicked(feature, it) }
+        }
     }
 
     /** The volume of the face, edge or corner under [at]; null over a datum or nothing. */

@@ -76,8 +76,8 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * settle. Both signed distances and the plane's are linear to first order, so it converges quadratically wherever
      * the surfaces cross.
      */
-    fun projection(near: Vec3, direction: Vec3, beside: Vec3 = near): Vec3? =
-        drawn?.let { (formed, surface) -> overParameters(formed, surface, Aim(near, direction, beside)) }
+    fun projection(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3? =
+        drawn?.let { (formed, surface) -> overParameters(formed, surface, Aim(near, direction, beside, from)) }
             ?: settled(near, inPlane(near, direction))
 
     /** A surface that answers by a formula and one drawn over a B-spline's parameters, where the two met are those. */
@@ -94,7 +94,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
     private fun overParameters(formed: Surface, surface: Surface, aim: Aim): Vec3? {
         val base = checkNotNull(surface.splineBase)
         val (near, direction) = aim.near to aim.direction
-        val steps = generateSequence(surface.parameters(aim.beside) to Double.MAX_VALUE) { (uv, _) ->
+        val steps = generateSequence((aim.from ?: surface.parameters(aim.beside)) to Double.MAX_VALUE) { (uv, _) ->
             val at = surface.point(uv)
             val (du, dv) = surface.derivatives(uv)
             val (a, b) = formed.gradient(at).let { (it dot du) to (it dot dv) }
@@ -107,14 +107,20 @@ internal class Meeting(val first: Surface, val second: Surface) {
         return steps.drop(1).take(NEWTON_STEPS)
             .map { (uv, moved) -> Triple(surface.point(uv), uv, moved) }
             .firstOrNull { (p, _, moved) -> moved <= SETTLED * (1.0 + p.largestComponent) }
-            ?.let { (p, uv, _) -> p.also { (surface as? OffsetSurface)?.known(it, uv) } }
+            ?.let { (p, uv, _) ->
+                (surface as? OffsetSurface)?.known(p, uv)
+                // The point's parameters are these: its normal, asked for next, is not searched for.
+                (surface as? BSplineSurface)?.parametersNear(p, uv, SETTLED * (1.0 + p.largestComponent))
+                p
+            }
     }
 
     /**
      * Where a point of the curve is sought: in the plane through [near] square to [direction], from [beside], a point
-     * of the curve near it where one is known, on the part of a surface the curve is followed along.
+     * of the curve near it where one is known, on the part of a surface the curve is followed along, whose parameters
+     * on the surface drawn over them are [from] where those are known.
      */
-    private class Aim(val near: Vec3, val direction: Vec3, val beside: Vec3)
+    private class Aim(val near: Vec3, val direction: Vec3, val beside: Vec3, val from: Vec2?)
 
     /** [uv] inside the parameters of [base], brought round where they close; null on or past a border, or where it is no number. */
     private fun within(base: BSplineSurface, uv: Vec2): Vec2? {
@@ -140,7 +146,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * says how long the last steps taken still were: steps that shrink too slowly, that go back and forth, and that
      * wander are told apart by them.
      */
-    fun projectOnto(near: Vec3, direction: Vec3, beside: Vec3 = near): Vec3 = projection(near, direction, beside)
+    fun projectOnto(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3 = projection(near, direction, beside, from)
         ?: unsettled(near, stepping(near, inPlane(near, direction)).toList().takeLast(STEPS_SAID))
 
     /** The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle. */

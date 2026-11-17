@@ -210,7 +210,7 @@ private class BlendBuild(
     private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
         val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
-        val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body))
+        val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body)) { turns[it].orEmpty() }
         vertices.associateWith { corners.joint(it, turns.getValue(it)) }
     }
     private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->
@@ -237,7 +237,18 @@ private class BlendBuild(
                 (cone.edge to face) to Stretch(line, line.parameter(from.position), line.parameter(to.position), from, to)
             }
         }.toMap()
-    private val reEndings: Map<Edge, Stretch> = joints.values.flatMap { it.ends.keys }.distinct().associateWith(::reEnd)
+    private val past: Map<Vertex, Past> = joints.values.mapNotNull(Joint::past).associateBy { it.at }.also { past ->
+        past.keys.firstOrNull { it in joints }?.let {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a blend rolled on past a corner onto another blend's corner is not built yet",
+                listOf(it.position),
+            )
+        }
+    }
+    private val gone: Set<Edge> = past.values.flatMap { it.gone }.toSet()
+    private val reEndings: Map<Edge, Stretch> =
+        (joints.values.flatMap { it.ends.keys } + past.values.flatMap { it.ends.keys }).distinct().associateWith(::reEnd)
 
     /** The edges of [contacts] and [reEndings], made once every one has been found to keep a length ([requireRoom]). */
     private val contactEdges by lazy { contacts.mapValues { edgeOf(it.value) } }
@@ -245,7 +256,8 @@ private class BlendBuild(
 
     fun result(): Body {
         requireRoom()
-        balls.values.forEach(RollingBall::requireRoom)
+        val rolledAcross = past.values.flatMap { it.ends.keys }.toSet()
+        balls.values.forEach { it.requireRoom(rolledAcross) }
         val faces = body.faces.map { face -> rebuilt(face).also { if (face.surface is Plane && touched(face)) requireSimple(it) } }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
@@ -366,8 +378,9 @@ private class BlendBuild(
     private fun straightBetweenPlanes(edge: Edge): Boolean = edge.curve is Line && usersOf(edge).all { it.first.surface is Plane }
 
     /** Whether the blend changes [face]'s boundary. */
-    private fun touched(face: Face): Boolean =
-        face.loops.any { loop -> loop.coedges.any { it.endVertex in joints || it.edge in rims || it.edge in curved } }
+    private fun touched(face: Face): Boolean = face.loops.any { loop ->
+        loop.coedges.any { it.endVertex in joints || it.endVertex in past || it.edge in rims || it.edge in curved }
+    }
 
     /** The contact line of [sweep] on [face], between where the joints at the edge's two ends stop it. */
     private fun contactStretch(sweep: Sweep, face: Face): Stretch {
@@ -395,8 +408,8 @@ private class BlendBuild(
 
     /** An unblended edge with its ends moved to where the joints at them put them. */
     private fun reEnd(edge: Edge): Stretch {
-        val from = joints[edge.startVertex]?.ends?.get(edge) ?: edge.startVertex
-        val to = joints[edge.endVertex]?.ends?.get(edge) ?: edge.endVertex
+        val from = joints[edge.startVertex]?.ends?.get(edge) ?: past[edge.startVertex]?.ends?.get(edge) ?: edge.startVertex
+        val to = joints[edge.endVertex]?.ends?.get(edge) ?: past[edge.endVertex]?.ends?.get(edge) ?: edge.endVertex
         val period =
             edge.curve.period
                 ?: return Stretch(edge.curve, edge.curve.parameter(from.position), edge.curve.parameter(to.position), from, to)
@@ -439,12 +452,13 @@ private class BlendBuild(
         if (!touched(face)) return face
         val loops = face.loops.map { loop ->
             Loop(
-                loop.coedges.flatMap { use ->
+                loop.coedges.filterNot { it.edge in gone }.flatMap { use ->
                     val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
                     val replaced =
                         balls[use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face) ?: bands[use.edge]?.contactUse(face)
                             ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
-                    listOf(replaced) + walk(replaced.endVertex, joints[use.endVertex]?.links?.get(face).orEmpty())
+                    val links = joints[use.endVertex]?.links?.get(face) ?: past[use.endVertex]?.links?.get(face)
+                    listOf(replaced) + walk(replaced.endVertex, links.orEmpty())
                 },
             )
         }

@@ -73,7 +73,7 @@ private fun frozenDatum(definition: ConstructionFeature, feature: FeatureId, eva
             definition.copy(datum = Datum.FixedLine(point, listOf(direction.x, direction.y, direction.z), datum.runs, datum.link))
         }
         // A point between places on the model stays where it last lay.
-        is Datum.Between -> (evaluation.datums[feature] as? DatumGeometry.Point)?.let { point ->
+        is Datum.Between, is Datum.Centroid -> (evaluation.datums[feature] as? DatumGeometry.Point)?.let { point ->
             definition.copy(datum = Datum.Point(listOf(point.at.x, point.at.y, point.at.z).map { "$it mm" }))
         }
         // A line or plane through places on the model stays where it last lay.

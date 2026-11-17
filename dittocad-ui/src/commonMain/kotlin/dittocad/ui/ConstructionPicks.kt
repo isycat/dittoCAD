@@ -81,13 +81,34 @@ internal object ConstructionPicks {
         else -> null
     }
 
-    /** The centroid of the three or more points [session] has picked, or of the faces, by area; null otherwise. */
+    /**
+     * The centroid of the three or more points [session] has picked, or of the faces, by area, or of picks of different
+     * kinds together ([mixedCentroidOf]); null otherwise.
+     */
     fun centroidOf(session: Session): Vec3? = when (val picked = session.view.selection) {
         is Selection.Faces -> picked.faces.takeIf { faces ->
             faces.size > 1 || faces.single().let(::roundOf) == null
         }?.let { faces -> dittocad.ui.centroidOf(faces) }
         else -> session.constructionInputs().takeIf { it.others == 0 && it.lines.isEmpty() && it.planes.isEmpty() }?.points
             ?.takeIf { it.size >= THREE }?.let { points -> points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble() }
+            ?: mixedCentroidOf(session)
+    }
+
+    /**
+     * Of faces, edges and points picked together, two kinds or more, the mean of one place for each pick, each counting
+     * once: a face at its centroid by area, an edge at its middle, a corner or construction point where it is. A default
+     * the owner may overrule (implementation plan §7); null where only one kind is picked, or a line or plane with them.
+     */
+    private fun mixedCentroidOf(session: Session): Vec3? {
+        val picks = session.view.selection.picks
+        val datums = session.pickedDatums().map { session.evaluation.datums[it] }
+        val points = picks.vertices.map { it.vertex.position } + datums.filterIsInstance<DatumGeometry.Point>().map { it.at }
+        val kinds = listOf(picks.faces, picks.edges, points).count { it.isNotEmpty() }
+        if (kinds < 2 || datums.any { it !is DatumGeometry.Point }) return null
+        val faces = picks.faces.map { face -> dittocad.ui.centroidOf(listOf(face)) ?: return null }
+        val edges = picks.edges.map { key -> key.edge.let { it.curve.point((it.start + it.end) / 2.0) } }
+        val places = faces + edges + points
+        return places.fold(Vec3.ZERO, Vec3::plus) / places.size.toDouble()
     }
 
     /**
@@ -121,7 +142,7 @@ internal object ConstructionPicks {
  * changes nothing.
  */
 fun Session.facePicked(feature: FeatureId, face: FaceKey) {
-    view.replacingFace?.let { gone -> return replaceFace(feature, gone, face) }
+    if (replacedWith(feature, face)) return
     part.featureOrNull(feature)?.definition.let {
         if (it is PatternFeature || it is RevolveFeature ||
             it is FaceTurnFeature

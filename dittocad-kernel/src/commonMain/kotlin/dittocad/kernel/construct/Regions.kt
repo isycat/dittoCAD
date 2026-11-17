@@ -13,6 +13,7 @@ import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -46,9 +47,9 @@ class Region(val profile: Profile, val filled: Boolean)
  * space, through [frame], as does a drawing with no closed loop at all.
  */
 object Regions {
-    fun of(corners: List<Vec2>, curves: List<Drawn>, frame: Frame): Outcome<List<Region>> = outcomeOf {
+    fun of(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory: RegionMemory? = null): Outcome<List<Region>> = outcomeOf {
         requireFinite(corners, curves, frame)
-        checkApart(corners, curves, frame)
+        checkApart(corners, curves, frame, memory)
         val circles = curves.filterIsInstance<Drawn.Circle>().map {
             ProfileLoop.Round(it.centre, it.radius).let { round -> Drawing(listOf(round), round) }
         }
@@ -70,9 +71,15 @@ class Cut(val corners: List<Vec2>, val curves: List<Drawn>, val from: List<Int>,
  * size, else a new one. A curve with an end on another's middle cuts that one at its end. A circle crossed once is
  * also cut across from there, so it is always two pieces or more. Nothing about curves that cross is an error.
  */
-fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>): Cut {
+fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>, memory: RegionMemory? = null): Cut {
+    val size = curves.maxOfOrNull { extent(pieceOfDrawn(it, corners)) } ?: return Cut(corners, curves, curves.indices.toList(), emptyList())
+    return cutWithin(corners, curves, memory, size * SIZE_MARGIN)
+}
+
+/** [Regions.cut], within [margin] of the whole drawing's size, which a part of it cut alone is given. */
+internal fun cutWithin(corners: List<Vec2>, curves: List<Drawn>, memory: RegionMemory?, margin: Double): Cut {
     val pieces = curves.map { pieceOfDrawn(it, corners) }
-    val margin = (pieces.maxOfOrNull(::extent) ?: return Cut(corners, curves, curves.indices.toList(), emptyList())) * SIZE_MARGIN
+    if (pieces.isEmpty()) return Cut(corners, curves, curves.indices.toList(), emptyList())
     val ends = curves.map(::endsOfDrawn)
     data class Found(val i: Int, val j: Int, val at: Vec2)
     // Where two curves touch at a corner they share, as a fillet's arc its line, their double root lands within the
@@ -82,7 +89,7 @@ fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>): Cut {
     val found = meetingPairs(pieces.map(::boxOf), margin).flatMap { (i, j) ->
         RegionWork.pairs++
         val shared = (ends[i] intersect ends[j]).map { corners[it] }
-        meetingsOf(pieces[i], pieces[j], margin)
+        memory.keptMeetings(pieces[i], pieces[j], margin)
             .filter { it.x.isFinite() && it.y.isFinite() && shared.none { corner -> corner.distanceTo(it) <= touching } }
             .map { Found(i, j, it) }
     }
@@ -114,7 +121,7 @@ fun Regions.cut(corners: List<Vec2>, curves: List<Drawn>): Cut {
     return Cut(withAcross, split.map { it.first }, split.map { it.second }, crossings)
 }
 
-private fun pieceOfDrawn(curve: Drawn, corners: List<Vec2>): Piece = when (curve) {
+internal fun pieceOfDrawn(curve: Drawn, corners: List<Vec2>): Piece = when (curve) {
     is Drawn.Line -> Piece.Straight(corners[curve.from], corners[curve.to])
     is Drawn.Arc -> Piece.Turn(corners[curve.from], corners[curve.to], curve.centre, counterclockwise = true, full = curve.from == curve.to)
     is Drawn.Circle -> (curve.centre + Vec2(curve.radius, 0.0)).let {
@@ -123,7 +130,7 @@ private fun pieceOfDrawn(curve: Drawn, corners: List<Vec2>): Piece = when (curve
     is Drawn.Curve -> Piece.Bend(corners[curve.from], corners[curve.to], curve.curve)
 }
 
-private fun endsOfDrawn(curve: Drawn): Set<Int> = when (curve) {
+internal fun endsOfDrawn(curve: Drawn): Set<Int> = when (curve) {
     is Drawn.Line -> setOf(curve.from, curve.to)
     is Drawn.Arc -> setOf(curve.from, curve.to)
     is Drawn.Circle -> emptySet()
@@ -204,11 +211,27 @@ private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {
 }
 
 /** A piece of drawing: the faces its curves close, each counterclockwise, and the outline round them all. */
-private class Drawing(val faces: List<ProfileLoop>, val outline: ProfileLoop)
+internal class Drawing(val faces: List<ProfileLoop>, val outline: ProfileLoop)
+
+/**
+ * A part of a drawing's pieces: why two of its pieces still meet, where they do; else its [drawings] and its [circles],
+ * and whether it closes nothing at all.
+ */
+internal class GroupFound(val apart: Outcome.Failed?, val drawings: Outcome<List<Drawing>>, val circles: List<Drawing>, val open: Boolean)
+
+/** The loops of a part of a drawing, [cut] where its curves cross: whether its pieces still meet asked within [size]. */
+internal fun loopsOf(cut: Cut, frame: Frame, memory: RegionMemory?, size: Double): GroupFound {
+    val apart = outcomeOf { checkApart(cut.corners, cut.curves, frame, memory, size) } as? Outcome.Failed
+    val circles = cut.curves.filterIsInstance<Drawn.Circle>().map {
+        ProfileLoop.Round(it.centre, it.radius).let { round -> Drawing(listOf(round), round) }
+    }
+    val drawings = outcomeOf { drawingsOf(cut.corners, cut.curves.filterNot { it is Drawn.Circle }, frame, alone = false) }
+    return GroupFound(apart, drawings, circles, (drawings as? Outcome.Done)?.value?.isEmpty() == true && circles.isEmpty())
+}
 
 private fun lifted(frame: Frame, at: Vec2): Vec3 = frame.toWorld(Vec3(at.x, at.y, 0.0))
 
-private fun requireFinite(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
+internal fun requireFinite(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
     val centres = curves.flatMap {
         when (it) {
             is Drawn.Line -> emptyList()
@@ -340,7 +363,7 @@ private fun pieceOf(curve: Drawn, forward: Boolean, corners: List<Vec2>): Segmen
 }
 
 /** A piece of a loop on its own: a straight span, or a turn around a centre from one point to another. */
-private sealed interface Piece {
+internal sealed interface Piece {
     data class Straight(val from: Vec2, val to: Vec2) : Piece
 
     data class Turn(val from: Vec2, val to: Vec2, val centre: Vec2, val counterclockwise: Boolean, val full: Boolean) : Piece {
@@ -392,13 +415,13 @@ private fun piecesOf(loop: ProfileLoop): List<Piece> = when (loop) {
  * takes part, the meeting points are found in floating point and kept when they lie within a millionth of the
  * drawing's size of both curves, until exact numbers decide them (plan §2).
  */
-private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame) {
+private fun checkApart(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory: RegionMemory?, within: Double? = null) {
     val pieces = curves.map { pieceOfDrawn(it, corners) }
     val ends = curves.map(::endsOfDrawn)
-    val size = pieces.maxOfOrNull(::extent) ?: return
+    val size = within ?: pieces.maxOfOrNull(::extent) ?: return
     meetingPairs(pieces.map(::boxOf), size * SIZE_MARGIN).forEach { (i, j) ->
         RegionWork.pairs++
-        meeting(pieces[i], pieces[j], ends[i].any(ends[j]::contains), size * SIZE_MARGIN)?.let { at ->
+        memory.keptMeeting(pieces[i], pieces[j], ends[i].any(ends[j]::contains), size * SIZE_MARGIN)?.let { at ->
             fail(
                 FailureKind.INVALID_INPUT,
                 "two curves of the drawing cross",
@@ -414,8 +437,77 @@ internal object RegionWork {
     var pairs = 0L
 }
 
+/**
+ * Where the pairs of a drawing's pieces that are not both straight meet, kept from one finding of a sketch's regions to
+ * the next: a drag step moves a few shapes, and every other such pair is as it was, so its meeting is taken, not found
+ * again. It holds the pairs the last finding asked for and those of the one under way, no more; one sketch's, found on
+ * one thread at a time.
+ */
+class RegionMemory {
+    private var last = HashMap<Any, List<Vec2>>()
+    private var next = HashMap<Any, List<Vec2>>()
+
+    /** How many meetings of curved pieces were found rather than kept, over its life: work, counted and never timed. */
+    var found = 0L
+        private set
+
+    /** Starts the next finding of the sketch's regions: what the last one asked for and this one does not is forgotten. */
+    fun begin() {
+        last = next
+        next = HashMap()
+        cuts.begin()
+        loops.begin()
+    }
+
+    // Each part of a drawing apart from the rest, cut, by all it was cut from; and its loops, by its cut and the size
+    // they were looked for within.
+    internal val cuts = Kept<GroupKey, GroupCutFound>()
+    internal val loops = Kept<GroupLoopsKey, GroupFound>()
+
+    /** How many parts of drawings apart from the rest were cut or looked round rather than kept, over its life: work, counted. */
+    val groupsFound: Long get() = cuts.found + loops.found
+
+    /** What one finding of a drawing's regions asked for, kept for the next: what the next does not ask for is forgotten. */
+    internal class Kept<K : Any, V : Any> {
+        private var last = HashMap<K, V>()
+        private var next = HashMap<K, V>()
+
+        var found = 0L
+            private set
+
+        fun begin() {
+            last = next
+            next = HashMap()
+        }
+
+        fun of(key: K, find: () -> V): V = next.getOrPut(key) { last[key] ?: find().also { found++ } }
+    }
+
+    internal fun of(key: Any, find: () -> List<Vec2>): List<Vec2> = next.getOrPut(key) { last[key] ?: find().also { found++ } }
+}
+
+private data class MeetingsOf(val a: Piece, val b: Piece, val margin: Double)
+
+private data class MeetingOf(val a: Piece, val b: Piece, val adjacent: Boolean, val margin: Double)
+
+/** Where [a] and [b] meet, as [meetingsOf] finds it, kept in this memory where either turns or bends. */
+private fun RegionMemory?.keptMeetings(a: Piece, b: Piece, margin: Double): List<Vec2> =
+    if (this == null || (a is Piece.Straight && b is Piece.Straight)) {
+        meetingsOf(a, b, margin)
+    } else {
+        of(MeetingsOf(a, b, margin)) { meetingsOf(a, b, margin) }
+    }
+
+/** Where [a] and [b] meet other than at a shared corner, as [meeting] finds it, kept in this memory where either turns or bends. */
+private fun RegionMemory?.keptMeeting(a: Piece, b: Piece, adjacent: Boolean, margin: Double): Vec2? =
+    if (this == null || (a is Piece.Straight && b is Piece.Straight)) {
+        meeting(a, b, adjacent, margin)
+    } else {
+        of(MeetingOf(a, b, adjacent, margin)) { listOfNotNull(meeting(a, b, adjacent, margin)) }.firstOrNull()
+    }
+
 /** The box round a piece, from its lowest corner to its highest. */
-private class PieceBox(val low: Vec2, val high: Vec2) {
+internal class PieceBox(val low: Vec2, val high: Vec2) {
     fun holds(at: Vec2) = at.x in low.x..high.x && at.y in low.y..high.y
 
     fun meets(other: PieceBox, margin: Double) = low.x <= other.high.x + margin && other.low.x <= high.x + margin &&
@@ -423,10 +515,10 @@ private class PieceBox(val low: Vec2, val high: Vec2) {
 }
 
 /**
- * The pairs of [boxes], by index, the lower first, that meet within [margin], in order: swept along x, so each box is
- * tried only against those that reach as far along as it starts, never against every other.
+ * The pairs of [boxes], by index, the lower first, that meet within [margin], in order where [ordered]: swept along x,
+ * so each box is tried only against those that reach as far along as it starts, never against every other.
  */
-private fun meetingPairs(boxes: List<PieceBox>, margin: Double): List<Pair<Int, Int>> {
+internal fun meetingPairs(boxes: List<PieceBox>, margin: Double, ordered: Boolean = true): List<Pair<Int, Int>> {
     val byStart = boxes.indices.sortedBy { boxes[it].low.x }
     val pairs = ArrayList<Pair<Int, Int>>()
     byStart.forEachIndexed { at, i ->
@@ -436,7 +528,7 @@ private fun meetingPairs(boxes: List<PieceBox>, margin: Double): List<Pair<Int, 
             if (boxes[i].meets(boxes[j], margin)) pairs += minOf(i, j) to maxOf(i, j)
         }
     }
-    return pairs.sortedWith(compareBy({ it.first }, { it.second }))
+    return if (ordered) pairs.sortedWith(compareBy({ it.first }, { it.second })) else pairs
 }
 
 private fun boxOfLoop(loop: ProfileLoop): PieceBox = when (loop) {
@@ -446,7 +538,7 @@ private fun boxOfLoop(loop: ProfileLoop): PieceBox = when (loop) {
     }
 }
 
-private fun boxOf(piece: Piece): PieceBox = when (piece) {
+internal fun boxOf(piece: Piece): PieceBox = when (piece) {
     is Piece.Straight -> PieceBox(
         Vec2(minOf(piece.from.x, piece.to.x), minOf(piece.from.y, piece.to.y)),
         Vec2(maxOf(piece.from.x, piece.to.x), maxOf(piece.from.y, piece.to.y)),
@@ -458,7 +550,7 @@ private fun boxOf(piece: Piece): PieceBox = when (piece) {
     }
 }
 
-private fun extent(piece: Piece): Double = when (piece) {
+internal fun extent(piece: Piece): Double = when (piece) {
     is Piece.Straight -> maxOf(abs(piece.from.x), abs(piece.from.y), abs(piece.to.x), abs(piece.to.y), 1.0)
     is Piece.Turn -> maxOf(abs(piece.centre.x), abs(piece.centre.y), 1.0) + piece.radius
     is Piece.Bend -> piece.curve.points.maxOf { maxOf(abs(it.x), abs(it.y)) }.coerceAtLeast(1.0)
@@ -642,23 +734,56 @@ private fun circleCircle(a: Vec2, ra: Double, b: Vec2, rb: Double): List<Vec2> {
  * The regions [drawings] bound: each face of each drawing, with the outlines of the drawings directly inside that face
  * as its holes, filled where the drawing lies inside an even number of others.
  */
-private fun nested(drawings: List<Drawing>): List<Region> {
+internal fun nested(drawings: List<Drawing>): List<Region> {
     // Only an outline whose box holds a point can hold it: a drawing of many shapes apart tries each with its own.
-    val boxes = drawings.map { boxOfLoop(it.outline) }
+    if (drawings.isEmpty()) return emptyList()
+    val boxes = BoxGrid(drawings.map { boxOfLoop(it.outline) })
     val containers = drawings.map { inner ->
         val at = sample(inner.outline)
-        drawings.indices.filter {
-            drawings[it] !== inner && boxes[it].holds(at) && contains(drawings[it].outline, at)
-        }
+        boxes.holding(at).filter { drawings[it] !== inner && contains(drawings[it].outline, at) }
     }
     val depth = containers.map { it.size }
     val parent = containers.map { found -> found.maxByOrNull { depth[it] } }
+    val children = drawings.indices.groupBy { parent[it] }
     return drawings.indices.flatMap { outer ->
-        val inside = drawings.indices.filter { parent[it] == outer }
+        val inside = children[outer].orEmpty()
         drawings[outer].faces.map { face ->
             val holes = inside.filter { contains(face, sample(drawings[it].outline)) }.map { drawings[it].outline }
             Region(Profile(face, holes), filled = depth[outer] % 2 == 0)
         }
+    }
+}
+
+/**
+ * [boxes] filed in the cells of a grid over them all, each in every cell it covers, so the boxes that may hold a point
+ * are found from the point's own cell, not by trying every box.
+ */
+private class BoxGrid(private val boxes: List<PieceBox>) {
+    private val low = Vec2(boxes.minOf { it.low.x }, boxes.minOf { it.low.y })
+    private val high = Vec2(boxes.maxOf { it.high.x }, boxes.maxOf { it.high.y })
+    private val side = ceil(sqrt(boxes.size.toDouble())).toInt().coerceAtLeast(1)
+    private val cells = Array(side * side) { ArrayList<Int>() }
+
+    init {
+        boxes.forEachIndexed { index, box ->
+            for (row in cell(box.low.y, low.y, high.y)..cell(box.high.y, low.y, high.y)) {
+                for (column in cell(box.low.x, low.x, high.x)..cell(box.high.x, low.x, high.x)) cells[row * side + column] += index
+            }
+        }
+    }
+
+    private fun cell(at: Double, from: Double, to: Double): Int =
+        if (to <= from) 0 else ((at - from) / (to - from) * side).toInt().coerceIn(0, side - 1)
+
+    private val whole = PieceBox(low, high)
+
+    /** The boxes, by index in order, that hold [at]. */
+    fun holding(at: Vec2): List<Int> = if (whole.holds(at)) {
+        cells[cell(at.y, low.y, high.y) * side + cell(at.x, low.x, high.x)].filter {
+            boxes[it].holds(at)
+        }
+    } else {
+        emptyList()
     }
 }
 
@@ -705,7 +830,7 @@ private const val CHORDS_PER_SPAN = 16
 private const val CHORD_REACH = 1e-6
 
 // How near, as a fraction of the drawing's size, a meeting point must be to both pieces to count where a turn takes part.
-private const val SIZE_MARGIN = 1e-9
+internal const val SIZE_MARGIN = 1e-9
 
 // Newton's method doubles its digits each step: a dozen settle any start a chord gives.
 private const val NEWTON_STEPS = 12

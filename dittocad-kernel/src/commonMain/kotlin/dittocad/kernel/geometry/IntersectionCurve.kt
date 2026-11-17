@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -39,7 +40,13 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
 
     /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
     private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 = last?.takeIf { it.first == t }?.second
-        ?: meeting.projectOnto(piece.position(at), piece.velocity(at), piece.start.point).also { last = t to it }
+        ?: meeting.projectOnto(piece.position(at), piece.velocity(at), piece.start.point, starts.getValue(piece).value)
+            .also { last = t to it }
+
+    /** Each piece's start in the parameters of a surface drawn over them, found once: the piece's points are stepped to from there. */
+    private val starts: Map<TracePiece, Lazy<Vec2?>> by lazy {
+        trace.pieces.associateWith { piece -> lazy { meeting.drawn?.second?.parameters(piece.start.point) } }
+    }
 
     override fun point(t: Double): Vec3 {
         val (at, piece) = trace.locate(t)
@@ -246,6 +253,9 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
     val errorBound: Double = pieces.maxOf { sagitta(it.curvature, it.length) }
 
     val leastRadius: Double = 1.0 / max(curvatures.max(), Double.MIN_VALUE)
+
+    /** The most the pieces bend whose chords pass within [within] of [p] and as far again as the curve keeps to them: nothing where none. */
+    fun curvatureNear(p: Vec3, within: Double): Double = chords.holding(p, within + errorBound).maxOfOrNull { pieces[it].curvature } ?: 0.0
 
     /** The piece holding parameter [t], wrapped on a closed trace, with [t] itself; outside an open trace, its end piece. */
     fun locate(t: Double): Pair<Double, TracePiece> {

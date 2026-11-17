@@ -26,4 +26,6 @@ data class MirrorFeature(
     override val repeatedBody: BodyId? get() = body
 
     override val repeated: FeatureId get() = source
+
+    override fun relinking(from: FaceLink, to: FaceLink): MirrorFeature = copy(plane = plane.relinked(from, to))
 }

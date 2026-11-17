@@ -99,6 +99,27 @@ class TypedSizesTest {
     }
 
     @Test
+    fun aCentreRectanglesWidthAndHeightTypedCentreItWhereItWasStarted() {
+        part.newSketch()
+        part.view.sketch.use(SketchTool.CENTRE_RECTANGLE)
+        pointer().click(pixel(10.0, 10.0), adding = false)
+        pointer().hover(pixel(40.0, 30.0))
+        assertEquals(2, liveSizes(part.view.sketch).size, "its width and height shown as the pointer moves")
+        type("30, 20")
+        assertEquals(true, part.placeTyped())
+        val points = solved().geometry.points.filterKeys { it != dittocad.model.document.SketchPointId.ORIGIN }.values
+        val xs = points.map { it.x }
+        val ys = points.map { it.y }
+        assertEquals(-5.0, xs.min(), 1e-6)
+        assertEquals(25.0, xs.max(), 1e-6)
+        assertEquals(0.0, ys.min(), 1e-6)
+        assertEquals(20.0, ys.max(), 1e-6)
+        assertEquals("30 mm", definition().constraints.filterIsInstance<SketchConstraint.HorizontalDistance>().single().value)
+        assertEquals("20 mm", definition().constraints.filterIsInstance<SketchConstraint.VerticalDistance>().single().value)
+        assertEquals(emptySet(), solved().conflicting)
+    }
+
+    @Test
     fun aRadiusTypedForAnArcHoldsItOnceDrawn() {
         started("A", Vec2(30.0, 10.0))
         type("5")

@@ -23,4 +23,6 @@ data class PlaneCutFeature(
 
     override fun namesRead(scripts: Frontend?): Set<String> =
         (plane as? PlaneReference.Principal)?.origin?.flatMap(::namesIn).orEmpty().toSet()
+
+    override fun relinking(from: FaceLink, to: FaceLink): PlaneCutFeature = copy(plane = plane.relinked(from, to))
 }

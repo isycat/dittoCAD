@@ -3,17 +3,28 @@ package dittocad.ui
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
+import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.PlaneCutFeature
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.TurnAxis
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
@@ -41,14 +52,12 @@ internal fun Session.lineFromCircle(): Datum? {
  * says so as an inferred action. A face that is not round, or is a tool volume's, changes nothing.
  */
 internal fun Session.roundFacePicked(feature: FeatureId, face: FaceKey) {
-    if (!isRound(face.face) || toolOf(face.body) != null) return
-    val about = TurnAxis.OfFace(FaceReference(face.face.name.value))
+    if (toolOf(face.body) != null) return
+    if (!isRound(face.face)) return patternAlong(feature, face)
     val changed = when (val definition = part.featureOrNull(feature)?.definition) {
-        is PatternFeature -> definition.copy(
-            placement = (definition.placement as? Placement.Around ?: Placement.Around()).copy(about = about),
-        )
-        is RevolveFeature -> definition.copy(axis = RevolveAxis.About(about))
-        is FaceTurnFeature -> definition.copy(about = about)
+        is PatternFeature -> definition.around(face)
+        is RevolveFeature -> definition.copy(axis = RevolveAxis.About(TurnAxis.OfFace(FaceReference(face.face.name.value))))
+        is FaceTurnFeature -> definition.copy(about = TurnAxis.OfFace(FaceReference(face.face.name.value)))
         else -> return
     }
     update(feature) { it.copy(definition = changed) }
@@ -64,6 +73,105 @@ internal fun Session.roundAxisOf(edge: EdgeKey): TurnAxis? {
     val round = roundFacesBy(edge).firstOrNull { onAxisOf(it.face, circle) && toolOf(it.body) == null } ?: return null
     return TurnAxis.OfFace(FaceReference(round.face.name.value))
 }
+
+/**
+ * Sets pattern [feature] to repeat along the model's axis flat [face] is square to ([alongFace]); a face square to no
+ * axis, a pattern set to repeat round, or any other feature, changes nothing.
+ */
+private fun Session.patternAlong(feature: FeatureId, face: FaceKey) {
+    val pattern = part.featureOrNull(feature)?.definition as? PatternFeature ?: return
+    val changed = alongFace(pattern, face) ?: return
+    update(feature) { it.copy(definition = changed) }
+}
+
+/**
+ * [pattern] repeating along the model's axis flat [face] is square to, the way it faces, its copies half as far again
+ * apart as what it repeats is wide that way; null for a face square to no axis, or a pattern set to repeat round, which
+ * waits for its axis, and a flat face is none.
+ */
+private fun Session.alongFace(pattern: PatternFeature, face: FaceKey): PatternFeature? {
+    if (pattern.placement !is Placement.Along) return null
+    val normal = (face.face.surface as? Plane)?.let { plane -> if (face.face.forward) plane.frame.z else -plane.frame.z } ?: return null
+    val axis = Axis.entries.firstOrNull { abs(abs(normal.along(it)) - 1.0) <= SQUARE } ?: return null
+    val bounds = volumesOf(Repeated(pattern.source, pattern.body)).map { it.bounds }.reduceOrNull(Aabb::union) ?: return null
+    val spacing = spacingOf(bounds, axis) * (if (normal.along(axis) < 0) -1 else 1)
+    return pattern.copy(placement = Placement.Along(axis, "$spacing mm"))
+}
+
+// [this] pattern repeating round the axis of round [face], following it.
+private fun PatternFeature.around(face: FaceKey): PatternFeature = copy(
+    placement = (placement as? Placement.Around ?: Placement.Around()).copy(
+        about = TurnAxis.OfFace(FaceReference(face.face.name.value)),
+    ),
+)
+
+/**
+ * [definition], a mirror or a pattern, placed by [pick] as a click on it places one waiting for it: a construction
+ * plane or a flat face is the plane a mirror reflects in; a construction line, a straight edge, a round face's axis or the
+ * axis a flat face is square to is the line a pattern repeats along or round. Null where [pick] gives it nothing.
+ */
+internal fun Session.placedBy(definition: FeatureDefinition, pick: Pick): FeatureDefinition? = when (pick) {
+    is Pick.OnDatum -> datumGives(definition, pick.feature)
+    is Pick.OnEdge -> (definition as? PatternFeature)?.let { edgeGives(it, pick.key) }
+    is Pick.OnFace -> faceGives(definition, pick.key)
+    is Pick.OnVertex -> null
+}
+
+// [definition] placed by [face] of a volume, as [placedBy] says; null for a tool volume's face, or one that gives it nothing.
+private fun Session.faceGives(definition: FeatureDefinition, face: FaceKey): FeatureDefinition? = when {
+    toolOf(face.body) != null -> null
+    definition is PatternFeature -> if (isRound(face.face)) definition.around(face) else alongFace(definition, face)
+    definition is MirrorFeature && face.face.surface is Plane ->
+        definition.copy(plane = PlaneReference.Face(linkTo(BodyId(face.body), face.face.name)))
+    else -> null
+}
+
+private fun Vec3.along(axis: Axis): Double = when (axis) {
+    Axis.X -> x
+    Axis.Y -> y
+    Axis.Z -> z
+}
+
+/**
+ * Sets [feature], waiting for a click, to what construction geometry [datum] gives it: a mirror or a cut by a plane the
+ * plane to reflect in or cut with, a pattern the line to repeat along; anything else changes nothing.
+ */
+internal fun Session.datumPicked(feature: FeatureId, datum: FeatureId) {
+    val changed = part.featureOrNull(feature)?.definition?.let { datumGives(it, datum) } ?: return
+    update(feature) { it.copy(definition = changed) }
+}
+
+// [definition] with what construction geometry [datum] gives it, as [datumPicked] says; null where it gives nothing.
+private fun Session.datumGives(definition: FeatureDefinition, datum: FeatureId): FeatureDefinition? {
+    val geometry = evaluation.datums[datum]
+    return when (definition) {
+        is MirrorFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
+        is PlaneCutFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
+        is PatternFeature -> takeIf { geometry is DatumGeometry.Line }?.patternedAlong(definition, TurnAxis.Construction(datum))
+        else -> null
+    }
+}
+
+/** Sets pattern [feature], waiting for a click, to repeat along the straight edge [edge]; any other edge changes nothing. */
+internal fun Session.edgePicked(feature: FeatureId, edge: EdgeKey) {
+    val pattern = part.featureOrNull(feature)?.definition as? PatternFeature ?: return
+    val changed = edgeGives(pattern, edge) ?: return
+    update(feature) { it.copy(definition = changed) }
+}
+
+// [pattern] repeating along straight [edge], between two faces of a volume; null for any other edge.
+private fun Session.edgeGives(pattern: PatternFeature, edge: EdgeKey): PatternFeature? {
+    if (edge.edge.curve !is Line || toolOf(edge.body) != null || edge.faces.size != 2) return null
+    val (first, second) = edge.faces.map { FaceReference(it.value) }.sortedBy { it.value }
+    return patternedAlong(pattern, TurnAxis.Edge(EdgeReference(first, second)))
+}
+
+// [pattern] repeating along the line [along] names, its copies spaced to stand apart that way.
+private fun Session.patternedAlong(pattern: PatternFeature, along: TurnAxis): PatternFeature? =
+    alongLine(Repeated(pattern.source, pattern.body), along)?.let { pattern.copy(placement = it) }
+
+// How near a face's normal must lie to an axis for the face to be square to it.
+private const val SQUARE = 1e-9
 
 /** What a pattern's axis taken from a round face is announced as. */
 const val AXIS_FROM_ROUND = "Axis from cylinder"

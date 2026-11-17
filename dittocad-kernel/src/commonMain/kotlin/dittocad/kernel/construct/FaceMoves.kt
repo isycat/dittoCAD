@@ -163,7 +163,7 @@ internal object FaceMoves {
         }
         return { by ->
             if (way != null && by != 0.0 && whole.size + anew.size > 1) {
-                ShiftMove(whole, way * by, tolerance.over(body), anew = anew)
+                ShiftMove(whole, way * by, tolerance.over(body), body.bounds.size.length, anew = anew)
             } else {
                 OffsetMove({ if (it.name in pieces) sign * by else 0.0 }, tolerance, flips = true, merges = true)
             }

@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -59,7 +60,9 @@ internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::conta
 /**
  * A blend ending at a corner where a third face meets its two: its surface runs on to the third face and ends where
  * that face's surface cuts it, and each contact where it crosses the third face; the third face's edges with the blend's
- * two faces end there. A chamfer is cut along its rulings, so its contacts end where that cut does.
+ * two faces end there. A chamfer is cut along its rulings, so its contacts end where that cut does. Where the third face
+ * runs on smoothly from one of the two, as the round of a corner from a wall, the contact on that one ends on the edge
+ * the two touch along, and the other where the third face crosses it past the edge's end.
  */
 internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>, tolerance: Tolerance): Joint {
     if (faces.size != CORNER_FACES || turns.size != CORNER_FACES) {
@@ -71,30 +74,20 @@ internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: Li
         )
     }
     val z = faces.single { it !== ending.first && it !== ending.second }
-    val smooth = listOf(ending.first, ending.second).any {
-        (it.normalAt(vertex.position) cross z.normalAt(vertex.position)).length <=
-            tolerance.angular
-    }
-    if (smooth) {
-        fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "a blend ending where its edge runs on smoothly into an edge not blended is not built yet",
-            listOf(vertex.position),
-            faces.map(Face::name),
-            remedy = "blend the edges it runs on into as well: the whole tangent chain",
-        )
-    }
+    val smooth = smoothInto(z, vertex, ending, tolerance)
     val between = { a: Face, b: Face ->
         turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct().single { edge ->
             turns.count { (it.arriving.edge === edge || it.leaving.edge === edge) && (it.face === a || it.face === b) } == 2
         }
     }
     val near = vertex.position
+    val onward = smooth?.let { onwardPast(vertex, ending, it, z, tolerance) }
     val across = (ending.surface as? Ruled)?.let { SectionAcross(it, z.surface, it.first.parameter(near), 0.0, 1.0) }
     val ends = listOf(ending.first, ending.second).associateWith { face ->
         Vertex(
             across?.point(if (face === ending.first) 0.0 else 1.0)
-                ?: crossingNear(ending.contactOn(face), z.surface, near, ending.size, tolerance),
+                ?: face.takeIf { it === smooth }?.let { meetingNear(ending.contactOn(it), between(it, z).curve, near, tolerance) }
+                ?: crossingNear(ending.contactOn(face), z.surface, near, ending.size, tolerance, onward),
         )
     }
     val cap = along(
@@ -111,6 +104,67 @@ internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: Li
     )
 }
 
+/** The face of the blend's two that [z] runs on smoothly from at [vertex], as a wall into a corner's round: they touch and do not cross. */
+private fun smoothInto(z: Face, vertex: Vertex, ending: Ending, tolerance: Tolerance): Face? =
+    listOf(ending.first, ending.second).firstOrNull {
+        (it.normalAt(vertex.position) cross z.normalAt(vertex.position)).length <= tolerance.angular
+    }
+
+/**
+ * The way on past the edge's end at [vertex], where [z], which the edge runs on smoothly along, cuts the blend off: a
+ * round's whole cylinder crosses the other contact as far back along the edge as on past it. A [z] that does not turn in
+ * across that way, or a blend in an inside corner, is cut off by nothing, which is not built.
+ */
+private fun onwardPast(vertex: Vertex, ending: Ending, smooth: Face, z: Face, tolerance: Tolerance): Vec3? {
+    val last = vertex === ending.edge.endVertex
+    val onward = ending.edge.curve.derivative(if (last) ending.edge.end else ending.edge.start) * if (last) 1.0 else -1.0
+    // A blend that takes from the body lies under its faces; one that adds to it, in an inside corner, stands over them.
+    val nearest = ending.surface.point(ending.surface.parameters(vertex.position))
+    val takes = ((nearest - vertex.position) dot ending.first.normalAt(vertex.position)) < 0.0
+    // One that adds is cut where it stands past the third face's surface and its contact on its other face comes to cross it.
+    val other = if (smooth === ending.first) ending.second else ending.first
+    val cut = if (takes) {
+        beyond(z, vertex.position + onward.normalized() * ending.size, tolerance)
+    } else {
+        beyond(z, nearest, tolerance) && crossings(ending.contactOn(other), z.surface, vertex.position, ending.size, tolerance).isNotEmpty()
+    }
+    if (!cut) {
+        fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "a blend ending where its edge runs on smoothly into an edge not blended is not built yet",
+            listOf(vertex.position),
+            listOf(ending.first, ending.second, z).map(Face::name),
+            remedy = "blend the edges it runs on into as well: the whole tangent chain",
+        )
+    }
+    return onward.takeIf { takes }
+}
+
+/**
+ * Where [contact], a blend's on the face its edge's end runs on smoothly from, meets [line], the edge that face and the
+ * one it runs on into touch along: the contact only touches that next face, there, and no crossing of the two is there
+ * to find. Found from [near] by going to the nearest point of each in turn.
+ */
+private fun meetingNear(contact: Curve, line: Curve, near: Vec3, tolerance: Tolerance): Vec3 {
+    val found = (0 until MEETING_STEPS).fold(near) { at, _ -> contact.point(contact.parameter(line.point(line.parameter(at)))) }
+    if (line.point(line.parameter(found)).distanceTo(found) > tolerance.linear) {
+        fail(
+            FailureKind.INVALID_INPUT,
+            "a blend's contact does not reach the face at its corner",
+            listOf(near),
+            remedy = "use a smaller radius",
+        )
+    }
+    return found
+}
+
+/** Whether [point] lies past [face]'s surface, on the side the face looks out to. */
+private fun beyond(face: Face, point: Vec3, tolerance: Tolerance): Boolean {
+    val at = face.surface.point(face.surface.parameters(point))
+    val outward = if ((face.surface.gradient(at) dot face.normalAt(at)) < 0.0) -1.0 else 1.0
+    return face.surface.signedDistance(point) * outward > tolerance.linear
+}
+
 /**
  * Where a blend's surface is cut by the face it ends on, between its contacts' [ends] there: a canal's across its circles,
  * since nothing is proven to cross it yet; others where the surfaces meet.
@@ -123,21 +177,30 @@ private fun capCurve(ending: Ending, cutter: Surface, ends: Pair<Vec3, Vec3>, to
     return SectionAcross(canal, cutter, canal.spine.parameter(ends.first), from, to)
 }
 
-/** Where [curve] crosses [surface] nearest [near]: over a whole turn of a closed curve, or within [size] times a reach of [near]. */
-internal fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): Vec3 {
-    val reach = curve.parameter(near).let { it - size * CROSSING_REACH to it + size * CROSSING_REACH }
-    // A contact round a spiral of centres runs only as far as the spiral does.
-    val spiral = ((curve as? ContactCurve)?.spine as? ConicalSpiral)?.span
-    val (from, to) = curve.period?.let { 0.0 to it }
-        ?: spiral?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
-        ?: reach
-    return curveSurfaceContact(curve, from, to, surface, tolerance).parameters.map(curve::point).minByOrNull { it.distanceTo(near) }
+/** Where [curve] crosses [surface] nearest [near], past it the way [onward] where that is given. */
+internal fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance, onward: Vec3? = null): Vec3 =
+    crossings(curve, surface, near, size, tolerance).filter { onward == null || ((it - near) dot onward) > 0.0 }
+        .minByOrNull { it.distanceTo(near) }
         ?: fail(
             FailureKind.INVALID_INPUT,
             "a blend's contact does not reach the face at its corner",
             listOf(near),
             remedy = "use a smaller radius",
         )
+
+/**
+ * Where [curve] crosses [surface]: over a whole turn of a closed curve, half of it either way from [near] so that a
+ * crossing at [near] never lies on the turn's own end, or within [size] times a reach of [near].
+ */
+private fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): List<Vec3> {
+    val around = curve.parameter(near)
+    val reach = around - size * CROSSING_REACH to around + size * CROSSING_REACH
+    // A contact round a spiral of centres runs only as far as the spiral does.
+    val spiral = ((curve as? ContactCurve)?.spine as? ConicalSpiral)?.span
+    val (from, to) = curve.period?.let { around - it / 2 to around + it / 2 }
+        ?: spiral?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
+        ?: reach
+    return curveSurfaceContact(curve, from, to, surface, tolerance).parameters.map(curve::point)
 }
 
 /**
@@ -165,5 +228,6 @@ internal fun sectionNear(
 }
 
 private const val CORNER_FACES = 3
+private const val MEETING_STEPS = 64
 private const val CROSSING_REACH = 1000.0
 private const val SECTION_REACH = 4.0

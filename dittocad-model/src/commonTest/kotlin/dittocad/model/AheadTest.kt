@@ -5,12 +5,19 @@ import dittocad.model.document.Axis
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
+import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPoint
+import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import kotlin.test.Test
@@ -104,10 +111,70 @@ class AheadTest {
     }
 
     @Test
-    fun aPartWithACutThroughEverythingIsEvaluatedInOrderAlone() {
+    fun aCutThroughEverythingIsMadeWithEveryChainItRunsThrough() {
         val part = plates().adding("slot", slot(10, Extent.ThroughAll(Direction.BOTH))).first
         val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
+        assertAsOnOneProcessor(part, evaluation)
+    }
+
+    @Test
+    fun sketchedPocketsCutThroughEverythingAreMadeAheadEachWithItsPlate() {
+        val part = sketchedPlates(tall = null)
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        // The evaluation in order solves the part's eight sketches itself, and computes no plate or pocket anew.
+        assertEquals(8, evaluator.computations - evaluator.computedAhead, "sketches solved and steps computed in order")
+        assertAsOnOneProcessor(part, evaluation)
+    }
+
+    @Test
+    fun aVolumeThatReachesFurtherThanAChainsOwnIsRunThroughToo() {
+        // The third plate stands three times as tall: every pocket made after it runs past its top, as in order.
+        val part = sketchedPlates(tall = 2)
+        val evaluator = Evaluator(tasks = Backwards)
         assertAsOnOneProcessor(part, evaluator.evaluate(part))
-        assertEquals(0, evaluator.computedAhead)
+        assertTrue(evaluator.computedAhead > 0)
+    }
+
+    /** A closed sketch of lines through [corners] in turn. */
+    private fun outline(vararg corners: Pair<Double, Double>): SketchDefinition {
+        val points = corners.mapIndexed { i, (x, y) -> SketchPoint(SketchPointId("P${i + 1}"), x, y) }
+        val curves = points.indices.map { i ->
+            SketchCurve.Line(SketchCurveId("C${points.size + i + 1}"), points[i].id, points[(i + 1) % points.size].id)
+        }
+        return SketchDefinition(points = points, curves = curves, nextId = 2 * points.size + 1)
+    }
+
+    /**
+     * Four plates side by side, 60 apart along x, each drawn as a sketch and extruded 10 mm, the one at [tall] 30 mm,
+     * with a sketch on its top face cut down through everything, as the window cuts a sketch.
+     */
+    private fun sketchedPlates(tall: Int?): Part = (0 until 4).fold(Part()) { part, k ->
+        val rectangle = outline(0.0 to 0.0, 40.0 to 0.0, 40.0 to 30.0, 0.0 to 30.0).copy(origin = listOf("${k * 60} mm", "0 mm", "0 mm"))
+        val (drawn, base) = part.adding("base ${k + 1}", SketchFeature(rectangle))
+        val (made, plate) = drawn.adding(
+            "plate ${k + 1}",
+            ExtrudeFeature(
+                ProfileDefinition.Sketched(base),
+                if (k ==
+                    tall
+                ) {
+                    "30 mm"
+                } else {
+                    "10 mm"
+                },
+            ),
+        )
+        val square = outline(5.0 to 5.0, 15.0 to 5.0, 15.0 to 15.0, 5.0 to 15.0).copy(face = FaceReference("${plate.value}.top"))
+        val (sketched, pocket) = made.adding("pocket sketch ${k + 1}", SketchFeature(square))
+        val cut = ExtrudeFeature(
+            ProfileDefinition.Sketched(pocket),
+            "-5 mm",
+            operation = Operation.Cut(),
+            extent = Extent.ThroughAll(Direction.AGAINST),
+        )
+        sketched.adding("pocket ${k + 1}", cut).first
     }
 }

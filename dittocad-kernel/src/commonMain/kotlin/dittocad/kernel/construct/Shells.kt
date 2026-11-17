@@ -81,7 +81,8 @@ object Shells {
             // What goes with the face is found on the body each step leaves: a round made anew lies between its faces there.
             val carried = carriedWith(moved, moved.faces.first { it.name == face }, by, worked)
             val whole = carried.whole.map { it.name }.toSet()
-            Resurfacing(moved, ShiftMove(whole, by / steps.toDouble(), worked, step < steps, carried.anew), tolerance).result()
+            val reach = moved.bounds.size.length
+            Resurfacing(moved, ShiftMove(whole, by / steps.toDouble(), worked, reach, step < steps, carried.anew), tolerance).result()
         }
     }
 

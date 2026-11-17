@@ -31,6 +31,7 @@ private const val HOLE_AT = 17.0
 // Where a hole stands that only nicks the round: it crosses the line the round touches the wall along twice, 0.65 mm apart.
 private const val NICK_AT = 23.3
 private const val NICK_MOVE = 0.5
+private const val SHORT_MOVE = 0.05
 
 // The Wabeco plate's draft, one degree, as the slope of its cones.
 private const val DRAFT = 0.017455064928217624
@@ -102,6 +103,28 @@ class SlottedPlatePullTest {
         body.vertices.forEach { vertex ->
             val nearest = back.vertices.minOf { it.position.distanceTo(vertex.position) }
             assertTrue(nearest <= FILE_RESOLUTION, "the top moved and back: a corner at ${vertex.position} is $nearest off")
+        }
+    }
+
+    /**
+     * A move shorter than the resolution over the holes' lean still draws the top's edges where the holes are at its new
+     * height. Whether a hole ran on along the move was asked over the move's own length: under a tenth of a millimetre
+     * a hole that narrows by a degree passed for one that does not, the edge round it was carried as it was, 0.0009 mm
+     * off the hole at a move of 0.05, and the plate's volume came out 0.06 mm³ short with no finding.
+     */
+    @Test
+    fun aMoveShorterThanTheResolutionStillNarrowsTheHolesEdges() {
+        val body = plate()
+        val top = body.faces.single { face -> face.surface is Plane && face.edges.all { abs(it.midpoint.z - HIGH) < 1e-9 } }.name
+        val resolution = Tolerance(linear = FILE_RESOLUTION)
+        listOf(SHORT_MOVE, -SHORT_MOVE).forEach { by ->
+            val moved = Shells.moveFace(body, top, by, resolution).orThrow()
+            moved.faces.forEach { face ->
+                face.edges.forEach { edge ->
+                    val off = abs(face.surface.signedDistance(edge.midpoint))
+                    assertTrue(off <= 1e-9, "the top moved $by: an edge of ${face.name.value} lies $off off it at ${edge.midpoint}")
+                }
+            }
         }
     }
 }

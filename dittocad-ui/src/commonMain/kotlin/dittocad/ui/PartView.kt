@@ -15,6 +15,7 @@ import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -261,15 +262,29 @@ class PartView(internal val session: Session) {
         set(feature) {
             pickingFaceNow = feature
             replacingFace = null
+            replacingLink = null
         }
 
     private var pickingFaceNow: FeatureId? by mutableStateOf(null)
+
+    /**
+     * A pattern or a mirror of parts, by name, waiting for the click that gives it its line or plane, as a feature's
+     * waits in [pickingFace]: a flat face to mirror in or repeat square to, a round face to repeat round, a straight
+     * edge to repeat along.
+     */
+    var pickingForParts: String? by mutableStateOf(null)
 
     /**
      * The face, gone, that the feature waiting for a face reads, to be replaced by the face clicked; null otherwise. Set
      * after [pickingFace], which clears it.
      */
     var replacingFace: FaceReference? by mutableStateOf(null)
+
+    /**
+     * The face, gone, that the feature waiting for a face is linked to, to be linked to the face clicked instead; null
+     * otherwise. Set after [pickingFace], which clears it.
+     */
+    var replacingLink: FaceLink? by mutableStateOf(null)
 
     /** Of a code feature waiting for a face, the face input the face picked binds. */
     var pickingInput: String? by mutableStateOf(null)
@@ -517,10 +532,19 @@ class PartView(internal val session: Session) {
                 Selection.Faces(listOf(checkNotNull(wholeFace), key))
             !inPart && adding && selection is Selection.Faces -> picked(if (key in now.faces) now.faces - key else now.faces + key)
             !inPart -> Selection.Part(drawing.partOf(key.body)).also { wholeFace = key }
-            adding -> picked(if (key in now.faces) now.faces - key else now.faces + key, now.edges, now.vertices, session.pickedDatums())
+            adding -> addedFace(key)
             else -> Selection.Faces(listOf(key))
         }
         session.retargetTool()
+    }
+
+    // What is picked with face [key] clicked with Ctrl: added, or taken out where it was there; beside a volume picked,
+    // kept with it, as the face to mirror it in.
+    private fun addedFace(key: FaceKey): Selection {
+        fun toggled(held: Selection.Mixed) =
+            picked(if (key in held.faces) held.faces - key else held.faces + key, held.edges, held.vertices, held.datums)
+        if (session.volumeHeld(selection) != null) return session.besideVolume(selection, ::toggled)
+        return toggled(selection.picks.copy(datums = session.pickedDatums()))
     }
 
     fun select(picked: Selection) = steps.taking {
@@ -633,7 +657,12 @@ class PartView(internal val session: Session) {
         is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Assembly -> if (session.document.assemblies.any { it.id == picked.id }) picked else Selection.Empty
-        is Selection.Rows -> session.stillThere(picked)
+        // A volume's row with faces, edges or vertices picked beside it keeps those found again.
+        is Selection.Rows -> if (session.volumeHeld(picked) != null) {
+            rowsOf(picked.rows.map { stillThere(it, scene, bodies) }.filter { it != Selection.Empty })
+        } else {
+            session.stillThere(picked)
+        }
         Selection.Empty -> picked
     }
 

@@ -336,7 +336,8 @@ sealed interface Datum {
 
     /** Whether this is a plane of any kind, not a line or a point. */
     val isPlane: Boolean get() =
-        this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between && !(this is Through && !planar)
+        this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between && this !is Centroid &&
+            !(this is Through && !planar)
 
     /** The face it lies on or along, found by its link, so it is placed among the features once the face is there. */
     val lyingOn: FaceLink? get() = null
@@ -425,6 +426,19 @@ sealed interface Datum {
         override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
         override val lyingOn: FaceLink? get() = linksRead.firstOrNull()
         override val linksRead: List<FaceLink> get() = ends.flatMap { it.faces }.distinct()
+    }
+
+    /**
+     * The point at the centroid of [faces] taken together, by area, each found by its link in all the pieces later
+     * features split it into: it follows them as edits move and reshape them, placed among the features after those that
+     * made and changed them, as [Between] is, and waits while one is not there.
+     */
+    @Serializable
+    @SerialName("centroid")
+    data class Centroid(val faces: List<FaceLink>) : Datum {
+        override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
+        override val lyingOn: FaceLink? get() = faces.firstOrNull()
+        override val linksRead: List<FaceLink> get() = faces.distinct()
     }
 
     /**
@@ -553,10 +567,24 @@ sealed interface FeatureDefinition {
      * picks: itself where it does not read [from].
      */
     fun repointing(from: FaceReference, to: FaceReference): FeatureDefinition = this
+
+    /**
+     * The definition found by the link [to] wherever it was found by [from], as a linked face gone with what made it is
+     * replaced by one the user picks: a face extruded or run up to, reflected or cut in, or a construction plane or axis
+     * placed on. Itself where it holds no such link.
+     */
+    fun relinking(from: FaceLink, to: FaceLink): FeatureDefinition = this
 }
 
 /** This face, or [to] where it is [from]. */
 fun FaceReference.repointed(from: FaceReference, to: FaceReference): FaceReference = if (this == from) to else this
+
+/** This link, or [to] where it is [from]. */
+fun FaceLink.relinked(from: FaceLink, to: FaceLink): FaceLink = if (this == from) to else this
+
+/** This plane, found by [to] where it is a face's found by [from]. */
+fun PlaneReference.relinked(from: FaceLink, to: FaceLink): PlaneReference =
+    if (this is PlaneReference.Face && link == from) PlaneReference.Face(to) else this
 
 /** This edge, its faces each [FaceReference.repointed]. */
 fun EdgeReference.repointed(from: FaceReference, to: FaceReference): EdgeReference =
@@ -627,10 +655,14 @@ sealed interface PlaneReference {
 /** How a pattern places its copies, each one more step on from the last. */
 @Serializable
 sealed interface Placement {
-    /** Each a further [spacing] along [axis], against it for a negative spacing. */
+    /**
+     * Each a further [spacing] along [axis], against it for a negative spacing; or, where [along] names a line (a
+     * straight edge, a construction line, a round face's axis), along that line's direction instead, following it as
+     * edits turn it.
+     */
     @Serializable
     @SerialName("along")
-    data class Along(val axis: Axis = Axis.X, val spacing: String = "10 mm") : Placement
+    data class Along(val axis: Axis = Axis.X, val spacing: String = "10 mm", val along: TurnAxis? = null) : Placement
 
     /**
      * Round the line along [axis] through [origin], or round the line [about] names where it names one (a round face's
@@ -782,6 +814,8 @@ data class Part(
     val assembly: AssemblyId? = null,
     val link: PartLink? = null,
     val from: DocumentLink? = null,
+    // Made as its features make it, then reflected in the plane of its own Y and Z axes: a mirror image unlinked.
+    val reflected: Boolean = false,
 ) {
     // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
     // and per face.
@@ -880,6 +914,8 @@ data class Document(
     /** The assemblies its parts are held in, each in the document or in another assembly. */
     val assemblies: List<Assembly> = emptyList(),
     val nextAssembly: Int = 1,
+    /** Parts repeated as linked instances of them, each copy placed from its source. */
+    val patterns: List<PartPattern> = emptyList(),
 ) {
     fun part(id: PartId): Part = parts.first { it.id == id }
 
@@ -918,6 +954,10 @@ data class Document(
         parts = parts.filterNot { it.id == id },
         joints = joints.filterNot { it.a.part == id || it.b.part == id },
         places = places.filterNot { it.part == id },
+        // A pattern of it goes, its copies left as instances; a copy of a pattern leaves it.
+        patterns = patterns.filterNot {
+            id in it.sources
+        }.map { pattern -> pattern.copy(copies = pattern.copies.filterNot { it.part == id }) },
     )
 
     /** The document with its parameter [name], which every part can read, set to [expression]; added when it has none. */
@@ -987,8 +1027,13 @@ data class Document(
         // held to the model's faces, edges and axes. Version 99 hinge and slider joints, with limits. Version 100 linear
         // and circular patterns in a sketch, their copies linked to what they copy. Version 101 a spline in a sketch,
         // of its own shape, taken from any edge of the model. Version 102 the piece of its edge's or offset's shape a
-        // spline trimmed runs along.
-        const val VERSION = 102
+        // spline trimmed runs along. Version 103 a construction point at the centroid of faces, following them.
+        // Version 104 patterns of parts, their copies linked instances placed from their sources. Version 105 patterns of
+        // assemblies too, each copy an assembly instance moved by its step. Version 106 a pattern along a line on the model, a
+        // straight edge, a construction line or a round face's axis, following it.
+        // Version 107 mirrors of parts: a part's linked mirror image. Version 108 mirrors of assemblies, an assembly
+        // instance's link reflected. Version 109 a part made reflected, a mirror image unlinked.
+        const val VERSION = 109
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

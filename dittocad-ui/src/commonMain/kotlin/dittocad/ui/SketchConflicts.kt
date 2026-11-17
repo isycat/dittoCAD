@@ -24,10 +24,15 @@ internal fun Session.conflictingNames(sketch: FeatureId): List<Pair<Int, String>
     }
 }
 
-/** Why [sketch]'s constraints fail, each named: "Its constraints cannot all hold: 3. Horizontal Line 20 mm; 5. ...". */
-internal fun Session.conflictWhy(sketch: FeatureId): String =
-    "${part.featureOrNull(sketch)?.name ?: "The sketch"}'s constraints cannot all hold: " +
+/**
+ * Why [sketch]'s constraints fail, each named: "Its constraints cannot all hold: 3. Horizontal Line 20 mm; 5. ...", or
+ * where solving them did not settle, that they do not settle from where it is drawn.
+ */
+internal fun Session.conflictWhy(sketch: FeatureId): String {
+    val failing = if (evaluation.sketches[sketch]?.unsettled == true) "do not settle from where it is drawn" else "cannot all hold"
+    return "${part.featureOrNull(sketch)?.name ?: "The sketch"}'s constraints $failing: " +
         conflictingNames(sketch).joinToString("; ") { it.second }
+}
 
 /** The ways out of [sketch]'s conflict, each one click: open the sketch, or delete one of the constraints in it. */
 internal fun Session.conflictFixes(sketch: FeatureId): List<Fix> {

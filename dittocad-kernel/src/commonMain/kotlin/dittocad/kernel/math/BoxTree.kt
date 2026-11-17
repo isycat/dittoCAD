@@ -7,14 +7,19 @@ import kotlin.math.sqrt
  * boxes near a point or a segment are found by going down only the nodes that come near it, not by testing every box,
  * so a body of thousands of faces finds the few by a point in a few dozen tests.
  */
-class BoxTree(private val boxes: List<Aabb>) {
+class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     private sealed interface Node {
         val box: Aabb
+
+        /** The most any of the node's boxes may give [largest]: without bound where none was given. */
+        val most: Double
     }
 
-    private class Leaf(override val box: Aabb, val indices: IntArray) : Node
+    private class Leaf(override val box: Aabb, val indices: IntArray, override val most: Double) : Node
 
-    private class Split(override val box: Aabb, val low: Node, val high: Node) : Node
+    private class Split(override val box: Aabb, val low: Node, val high: Node) : Node {
+        override val most: Double = maxOf(low.most, high.most)
+    }
 
     private val root: Node? = if (boxes.isEmpty()) null else build(IntArray(boxes.size) { it }, 0, boxes.size)
 
@@ -25,7 +30,10 @@ class BoxTree(private val boxes: List<Aabb>) {
      */
     private fun build(indices: IntArray, from: Int, to: Int): Node {
         val box = (from + 1 until to).fold(boxes[indices[from]]) { all, at -> all.union(boxes[indices[at]]) }
-        if (to - from <= LEAF_SIZE) return Leaf(box, indices.copyOfRange(from, to))
+        if (to - from <= LEAF_SIZE) {
+            val most = ceilings?.let { given -> (from until to).maxOf { given[indices[it]] } } ?: Double.POSITIVE_INFINITY
+            return Leaf(box, indices.copyOfRange(from, to), most)
+        }
         val size = box.max - box.min
         val axis = when {
             size.x >= size.y && size.x >= size.z -> 0
@@ -116,20 +124,25 @@ class BoxTree(private val boxes: List<Aabb>) {
 
     /**
      * The largest [value] gives among the boxes holding [point] within [margin], or null where it gives none: no list
-     * is made of them, and a search asked thousands of times over finds its few without one.
+     * is made of them, and a search asked thousands of times over finds its few without one. Where the tree was given
+     * the most each box may give, [value] gives no more than that for any, and boxes that cannot give more than one
+     * already found are passed over: a wide margin over a surface that bends alike all over reads a few, not all.
      */
     fun largest(point: Vec3, margin: Double, value: IndexValue): Double? =
-        root?.let { largestIn(it, point, margin, value) }?.takeUnless { it.isNaN() }
+        root?.let { largestIn(it, Near(point, margin, value), Double.NaN) }?.takeUnless { it.isNaN() }
 
-    private fun largestIn(node: Node, point: Vec3, margin: Double, value: IndexValue): Double {
-        if (!node.box.contains(point, margin)) return Double.NaN
+    private class Near(val point: Vec3, val margin: Double, val value: IndexValue)
+
+    /** The larger of [best] and the largest under [node]: a node none of whose boxes may give more than [best] is not read. */
+    private fun largestIn(node: Node, near: Near, best: Double): Double {
+        if (node.most <= best || !node.box.contains(near.point, near.margin)) return best
         return when (node) {
             is Leaf -> {
-                var most = Double.NaN
-                for (index in node.indices) if (boxes[index].contains(point, margin)) most = larger(most, value.of(index))
+                var most = best
+                for (index in node.indices) if (boxes[index].contains(near.point, near.margin)) most = larger(most, near.value.of(index))
                 most
             }
-            is Split -> larger(largestIn(node.low, point, margin, value), largestIn(node.high, point, margin, value))
+            is Split -> largestIn(node.high, near, largestIn(node.low, near, best))
         }
     }
 

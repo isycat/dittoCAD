@@ -11,6 +11,7 @@ import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
+import dittocad.model.document.PatternWay
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.RevolveFeature
 import dittocad.model.evaluation.Names
@@ -34,8 +35,14 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         view.sketch.placing -> Readout(placingText(view.sketch.aimed, session::nameOf), null, modifier)
         view.sketch.arming != null -> Readout(checkNotNull(view.sketch.arming).title, null, modifier)
         view.pickingCurves != null -> Readout(PICK_PATH, null, modifier)
+        // A pattern or a mirror of parts waits for its line or plane as one of a part's features does.
+        view.pickingForParts != null -> {
+            val mirror = session.document.patterns.firstOrNull { it.name == view.pickingForParts }?.way is PatternWay.Mirror
+            Readout(if (mirror) MIRROR_IN_FACE else ROUND_TO_REPEAT_ROUND, null, modifier)
+        }
         view.pickingFace != null -> {
             val text = view.replacingFace?.let { gone -> "The face to read in place of ${Names.ofFace(session.part, gone.value)}" }
+                ?: view.replacingLink?.let { gone -> "The face to follow in place of ${Names.ofFace(session.part, gone.made)}" }
                 ?: when (session.part.featureOrNull(view.pickingFace)?.definition) {
                     is MirrorFeature -> MIRROR_IN_FACE
                     is PlaneCutFeature -> CUT_WITH_FACE
@@ -92,9 +99,9 @@ const val PICK_PIVOT = "Click where the pivot goes"
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"
 private const val PICK_PATH = "Along the curves picked"
-private const val MIRROR_IN_FACE = "Mirror in a flat face"
+private const val MIRROR_IN_FACE = "Click a flat face or a plane to mirror in"
 private const val CUT_WITH_FACE = "Cut with a flat face"
-private const val ROUND_TO_REPEAT_ROUND = "A round face to repeat round"
+private const val ROUND_TO_REPEAT_ROUND = "Click a round face to repeat round, or an edge, a line or a flat face to repeat along"
 private const val ROUND_TO_TURN_ABOUT = "A round face to turn about"
 
 /** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */

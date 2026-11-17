@@ -283,6 +283,14 @@ internal fun Curve.curvatureBound(): Double = when (this) {
     is ContactCurve -> pieces().maxOf { (from, to, bend) -> bend / (point(from).distanceTo(point(to)) * ARC_PER_CHORD) }
 }
 
+/**
+ * A bound on the curve's curvature where it passes within [within] of [p]: a traced curve's is that of its pieces
+ * there, any other's its bound everywhere. A fillet round a traced edge that bends more sharply than the fillet's
+ * radius somewhere along it bends without bound only there.
+ */
+internal fun Curve.curvatureNear(p: Vec3, within: Double): Double =
+    (this as? IntersectionCurve)?.trace?.curvatureNear(p, within) ?: curvatureBound()
+
 /** A bound on the arc length from [from] to [to]: the chords between its pieces' ends, lengthened as their bends allow. */
 internal fun ContactCurve.contactLength(from: Double, to: Double): Double {
     val period = period

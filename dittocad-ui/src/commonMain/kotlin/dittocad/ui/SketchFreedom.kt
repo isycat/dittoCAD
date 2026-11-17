@@ -44,6 +44,8 @@ const val CONFLICT_ROW = "conflict-row"
 
 /** How defined a sketch is, in words: over-constrained, fully defined, or how many ways it can still move. */
 fun freedomText(solved: SolvedSketch): String = when {
+    solved.unsettled && solved.conflicting.isNotEmpty() ->
+        "Does not settle: ${solved.conflicting.size} constraints cannot be met from where it is drawn"
     solved.conflicting.isNotEmpty() -> "Over-constrained: ${solved.conflicting.size} constraints cannot all hold"
     solved.freedom.count == 0 -> "Fully defined"
     else -> "${solved.freedom.count} free"
@@ -164,7 +166,9 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
     DropdownMenu(expanded = true, onDismissRequest = close) {
         ClosesOnEscape(close)
         Caption(
-            if (solved.conflicting.isNotEmpty()) {
+            if (solved.unsettled) {
+                "Drag their points nearer where these put them, or delete one"
+            } else if (solved.conflicting.isNotEmpty()) {
                 "Delete one of these, or change a size"
             } else {
                 "These hold already; deleting one changes nothing"

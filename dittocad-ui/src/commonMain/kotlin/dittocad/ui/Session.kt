@@ -31,12 +31,14 @@ import dittocad.model.document.lockedChanged
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.MIRROR_IMAGE
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
+import dittocad.model.evaluation.isMirrorImage
 import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
@@ -773,16 +775,9 @@ class Session(
         val reading = TimeSource.Monotonic.markNow()
         evaluator.readAhead(next)
         val read = reading.elapsedNow()
-        // A linked instance is its source's result, made and meshed once however many instances stand for it.
-        val made = next.parts.withIndex().filter { it.value.link == null }.associate { (index, part) ->
-            // A part renamed, moved to another assembly or coloured anew as parts before it come and go is made as it was:
-            // it is shown again from what it made, never evaluated or meshed again.
-            val kept = previous?.parts?.get(part.id)?.takeIf {
-                it.shared == next.parameters && (dragging || it.atRest) && it.part.copy(name = part.name, assembly = part.assembly) == part
-            }?.let { if (it.part == part && it.colours == index) it else reshown(it, part, index) }
-            part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)).also { partsEvaluated++ })
-        }
-        val parts = next.parts.mapNotNull { part -> made[next.sourceOf(part.id)]?.let { part.id to it } }.toMap()
+        val made = madeAsFeaturesMake(next, previous, dragging)
+        val mirrored = mirrorImages(next, previous, dragging)
+        val parts = next.parts.mapNotNull { part -> (mirrored[part.id] ?: made[next.sourceOf(part.id)])?.let { part.id to it } }.toMap()
         val drawingsMade = next.drawings.filter { it.id in drawn }.associate { drawing ->
             val drawn = drawings.evaluate(drawing, parts[drawing.part]?.evaluation, notation)
             val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
@@ -794,6 +789,38 @@ class Session(
         val making = made.values.fold(read) { sum, part -> sum + part.making }
         return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
     }
+
+    /**
+     * Each part not a linked instance as its features make it: a linked instance is its source's result, made and meshed
+     * once however many instances stand for it; a part made reflected is made as its features make it only where a part
+     * shows it so.
+     */
+    private fun madeAsFeaturesMake(next: Document, previous: Evaluated?, dragging: Boolean): Map<PartId, PartResult> {
+        val shownAsMade = next.parts.filterNot { next.isMirrorImage(it.id) }.mapTo(HashSet()) { next.sourceOf(it.id) }
+        return next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }.associate { (index, part) ->
+            // A part renamed, moved to another assembly or coloured anew as parts before it come and go is made as it was:
+            // it is shown again from what it made, never evaluated or meshed again.
+            val kept = previous?.parts?.get(part.id)?.takeIf {
+                !it.reflected && it.shared == next.parameters && (dragging || it.atRest) &&
+                    it.part.copy(name = part.name, assembly = part.assembly) == part
+            }?.let { if (it.part == part && it.colours == index) it else reshown(it, part, index) }
+            part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)).also { partsEvaluated++ })
+        }
+    }
+
+    /**
+     * Each mirror image's result: its source's evaluation reflected, and meshed as that, made again only as the source
+     * changes.
+     */
+    private fun mirrorImages(next: Document, previous: Evaluated?, dragging: Boolean): Map<PartId, PartResult> =
+        next.parts.withIndex().filter { next.isMirrorImage(it.value.id) }.associate { (index, image) ->
+            val source = next.part(next.sourceOf(image.id))
+            val before = previous?.parts?.get(image.id)
+            val kept = before?.takeIf {
+                it.reflected && it.shared == next.parameters && (dragging || it.atRest) && it.part == source && it.colours == index
+            }
+            image.id to (kept ?: evaluatePart(next, source, index, dragging, before, reflected = true).also { partsEvaluated++ })
+        }
 
     /** [kept], made as [part] is, shown for [part], its colours from [colours] along the palette, as made before. */
     private fun reshown(kept: PartResult, part: Part, colours: Int): PartResult {
@@ -812,9 +839,16 @@ class Session(
      * back as it was in [previous], unchanged by the edit, keeps the mesh it had there and the faces it could not draw,
      * so an edit meshes only what it changed. A step of a drag, [dragging], is evaluated in passing.
      */
-    private fun evaluatePart(document: Document, part: Part, colours: Int, dragging: Boolean, previous: PartResult? = null): PartResult {
+    private fun evaluatePart(
+        document: Document,
+        part: Part,
+        colours: Int,
+        dragging: Boolean,
+        previous: PartResult? = null,
+        reflected: Boolean = false,
+    ): PartResult {
         val making = TimeSource.Monotonic.markNow()
-        val evaluated = evaluator.evaluate(document, part.id, dragging)
+        val evaluated = checkNotNull(evaluator.evaluateAsMade(document, part.id, dragging)).reflectedWhere(reflected)
         val made = making.elapsedNow()
         val meshed = previous?.meshes?.byBody.orEmpty()
         // A mesh a step of a drag patched is shown for no volume once the drag is over.
@@ -861,6 +895,7 @@ class Session(
             Meshes(meshes, sources),
             painting,
             made,
+            reflected,
         )
     }
 
@@ -887,7 +922,7 @@ class Session(
     private fun PartResult.withSketchesOf(sketched: PartResult) = withSketchesOf(sketched.evaluation)
 
     private fun PartResult.withSketchesOf(sketched: Evaluation) =
-        PartResult(part, shared, evaluation.withSketchesOf(sketched), scene, colours, meshes, painting, making)
+        PartResult(part, shared, evaluation.withSketchesOf(sketched), scene, colours, meshes, painting, making, reflected)
 
     /**
      * [body]'s mesh where it is another body moved rigidly ([Body.motion]), as an element moved or a file's solid placed
@@ -918,6 +953,8 @@ class Session(
         internal val painting: Painting = Painting(part, evaluation, colours, PALETTE),
         /** How long evaluating the part took, its meshing apart. */
         internal val making: Duration = Duration.ZERO,
+        /** Whether this is [part]'s mirror image, made for a part that is one. */
+        internal val reflected: Boolean = false,
     ) {
         /** Whether this is the part as opening the document shows it: every step in its order, and no mesh a step of a drag patched. */
         internal val atRest: Boolean get() = evaluation.inOrder && meshes.byBody.values.none { it.first.passing }
@@ -1013,3 +1050,6 @@ private fun targetsAfter(
     val after = (held[id] ?: TargetsBefore()).after(was.part, was.evaluation, now.part, now.evaluation)
     (id to after).takeUnless { after.isEmpty() }
 }.toMap()
+
+/** This evaluation as a mirror image shows it, where [reflected]; else as it is. */
+private fun Evaluation.reflectedWhere(reflected: Boolean): Evaluation = if (reflected) movedBy(MIRROR_IMAGE) else this

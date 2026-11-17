@@ -291,7 +291,10 @@ Held by SelectionGroupTest.
   distances from the origin or a radius as it is now, and Fix. Fully define does all of it at once, as one edit to
   undo. An over-constrained sketch says how many constraints cannot all hold. Its list names them, lit in the
   drawing as the pointer passes, each with Delete, and the points stay where they were drawn. Constraints that
-  repeat others are counted and listed the same way (SketchFixesTest, FreeListTest, SketchSolverTest).
+  repeat others are counted and listed the same way. A sketch whose solving does not settle from where it is drawn
+  stays where it was drawn and says so ("Does not settle"), its constraints named, lit and listed to delete as a
+  conflict's are, with what to do: drag their points nearer where they put them, or delete one (SketchFixesTest,
+  FreeListTest, SketchSolverTest, SketchUnsettledTest, UnsettledSketchTextTest).
 - **A tangent arc goes on from a line's or an arc's end.** With the Line tool, a drag from the chain's end draws an arc
   that leaves the line smoothly, to where it is let go, and the chain goes on from there; the Arc tool's third way,
   Tangent arc (Shift+A), does the same by clicks: the end, then where the arc ends. Each arc is held touching what it
@@ -408,6 +411,15 @@ they cross, and the cut follows the offset's size (UseEdgeToolTest).
 A spline is trimmed as any curve is: the stretch between the crossings either side of the trim goes, and what is left
 keeps the spline's very shape, ending exactly where what cut it crosses it, by a line, an arc or another spline. A piece
 of a spline on an edge stays on the edge (SplineTrimTest, UseEdgeToolTest).
+
+A drag with the trim tool trims every piece of a curve it passes over, as a click on each would, and all it trimmed is
+one undo step; let go where it was pressed, it is a click. A drag that crosses no curve says so at the heads-up place
+("Nothing trimmed: drag across the curves to trim"), and a click on no curve says why by the click and what to do
+instead (TrimDragTest).
+
+The sketch's Fillet and Chamfer round or cut the corner clicked where two lines meet, at a size that always fits, a
+dimension; a size typed straight after the click, and Enter, sets it, until anything else is clicked or Escape. A click
+where no two lines meet says why there and what to do instead (CornerSizeTypedTest).
 
 Trim's hold menu has its other ways, Split and Extend. A split parts the curve clicked in two at the nearest place on
 it, keeping its very shape: a line two in one line, an arc two arcs, a circle two halves, a spline two stretches of it,
@@ -573,14 +585,14 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 straight edges meeting | Frame selection, Fillet, Chamfer, Plane through 2 lines |
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Ray from circle, Point at centre |
-| straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point |
+| straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid |
 | flat face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut |
 | 2 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Turn face, Make parallel, Swap roles, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
 | 2 parallel flat faces | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
 | 3 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Point at centroid, Point where 3 planes meet, Cut |
 | cylindrical face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Ray from cylinder, Point at centre, Cut |
 | flat and cylindrical face | Delete, Frame selection, Hide, Isolate, Fillet, Chamfer, Shell, Draft, Turn face, Make tangent, Swap roles, Point at centroid, Cut |
-| flat face and vertex | Frame selection, Hide, Isolate, Plane parallel through point |
+| flat face and vertex | Frame selection, Hide, Isolate, Plane parallel through point, Point at centroid |
 | construction plane | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Make cutting plane, Sketch on it, Move up, Move down |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet, Ray where 2 planes meet |
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
@@ -649,6 +661,7 @@ a block a cut outside its element has changed), app `ScopedFeaturesTest` (fillet
 
 ## What is still to build
 
-Nothing from the owner's list of 2026-11-16 is left to build; new items join here as they come.
+Nothing from the owner's list of 2026-11-16 is left to build; new items join here as they come. The distance between
+any two picks is drawn on the model, edges within their ends and faces within their edges (`LeastBetween`,
+`LeastBetweenTest`).
 
-1. The distance between any two picks shown on the model (§14): today two points and an edge's length.

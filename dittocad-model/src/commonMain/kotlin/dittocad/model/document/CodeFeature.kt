@@ -30,4 +30,6 @@ data class CodeFeature(
     override val facesRead: List<FaceReference> get() = inputs.values.map { FaceReference(it.made) }
 
     override val faceLinksRead: List<FaceLink> get() = inputs.values.toList()
+
+    override fun relinking(from: FaceLink, to: FaceLink): CodeFeature = copy(inputs = inputs.mapValues { it.value.relinked(from, to) })
 }

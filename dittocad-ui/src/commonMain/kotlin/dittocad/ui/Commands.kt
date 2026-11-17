@@ -55,6 +55,10 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined._3dRotation
 import androidx.compose.ui.graphics.vector.ImageVector
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
@@ -68,7 +72,9 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.sphere
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.partsWithin
+import kotlin.reflect.KClass
 
 /**
  * A user-visible action with a stable id, its menu ([category]) and its icon. The command palette, the menu, the
@@ -684,14 +690,22 @@ object Commands {
             available = { it.onPart { session -> session.view.sketch.feature == null && session.roundToSize() != null } },
         ) { workspace -> checkNotNull(workspace.session.roundToSize()).let { face -> workspace.session.hold(face, face, holds) } }
     } + listOf(
-        Triple(PATTERN, "Pattern", Icons.Outlined.ViewWeek) to Session::pattern,
-        Triple(MIRROR, "Mirror", Icons.Outlined.Flip) to Session::mirror,
-    ).map { (command, repeat) ->
-        val (id, title, icon) = command
-        Command(id, title, CREATE, icon, forSelection = true, available = { it.onPart { session -> session.pickedVolume() != null } }) {
-            repeat(it.session, checkNotNull(it.session.pickedVolume()))
-        }
-    } + copyAsInstanceCommand(CREATE) + Primitive.entries.map { primitive ->
+        // A volume, or its row with a construction line's (a pattern) or plane's (a mirror) picked with it.
+        Command(PATTERN, "Pattern", CREATE, Icons.Outlined.ViewWeek, forSelection = true, available = {
+            it.onPart { session -> session.repeatPicks(DatumGeometry.Line::class) != null }
+        }) { workspace ->
+            checkNotNull(workspace.session.repeatPicks(DatumGeometry.Line::class)).let { (repeated, along) ->
+                workspace.session.pattern(repeated, along)
+            }
+        },
+        Command(MIRROR, "Mirror", CREATE, Icons.Outlined.Flip, forSelection = true, available = {
+            it.onPart { session -> session.repeatPicks(DatumGeometry.Plane::class) != null }
+        }) { workspace ->
+            checkNotNull(workspace.session.repeatPicks(DatumGeometry.Plane::class)).let { (repeated, plane) ->
+                workspace.session.mirror(repeated, plane)
+            }
+        },
+    ) + copyAsInstanceCommand(CREATE) + patternPartsCommand(CREATE) + mirrorPartsCommand(CREATE) + Primitive.entries.map { primitive ->
         Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
             it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
         }
@@ -751,12 +765,41 @@ private val Workspace.session: Session get() = checkNotNull(front) { "no documen
 private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
 
 /** The feature whose volume is picked, as a body or as the feature itself, where it made or acted with one. */
-private fun Session.pickedVolume(): Repeated? = when (val selection = view.selection) {
-    // A body picked is repeated whole, as every other feature leaves it.
-    is Selection.Body -> Repeated(selection.id.creator, selection.id)
-    is Selection.Feature -> Repeated(selection.id)
+private fun Session.pickedVolume(): Repeated? = repeatedOf(view.selection)
+
+// What [picked] repeats: a body whole, as every other feature leaves it, or a feature's volume; null for anything else.
+private fun Session.repeatedOf(picked: Selection): Repeated? = when (picked) {
+    is Selection.Body -> Repeated(picked.id.creator, picked.id)
+    is Selection.Feature -> Repeated(picked.id).takeIf { part.featureOrNull(picked.id)?.definition !is ConstructionFeature }
     else -> null
 }?.takeIf { volumesOf(it).isNotEmpty() }
+
+/**
+ * The volume picked to repeat, and what is picked beside it that gives its plane or line, as a click on it would once the
+ * command is made: a construction plane or line, its row beside the volume's, or one face or edge clicked with Ctrl beside
+ * it; a flat face for a mirror, a round or flat face or a straight edge for a pattern. Null where that is not what is picked.
+ */
+internal fun Session.repeatPicks(kind: KClass<out DatumGeometry>): Pair<Repeated, Pick?>? {
+    val rows = (view.selection as? Selection.Rows)?.rows ?: return pickedVolume()?.let { it to null }
+    if (rows.size != 2) return null
+    val datum = rows.filterIsInstance<Selection.Feature>().singleOrNull { kind.isInstance(evaluation.datums[it.id]) }
+    val given = datum?.let { Pick.OnDatum(it.id) } ?: rows[1].picks.takeIf { it.datums.isEmpty() }?.each()?.singleOrNull()
+        ?.takeIf { givesFor(kind, it) } ?: return null
+    val volume = rows.singleOrNull { it != (datum ?: rows[1]) }?.let(::repeatedOf) ?: return null
+    return volume to given
+}
+
+// Whether [pick], a face or an edge on the model, can give a repeat that asks for construction geometry of [kind] its
+// plane or line: a flat face of a volume a plane; a round or flat face, or a straight edge between two faces, a line.
+private fun Session.givesFor(kind: KClass<out DatumGeometry>, pick: Pick): Boolean {
+    val line = kind == DatumGeometry.Line::class
+    return when (pick) {
+        is Pick.OnFace -> toolOf(pick.key.body) == null &&
+            (pick.key.face.surface is Plane || (line && pick.key.face.surface.let { it is Cylinder || it is Cone }))
+        is Pick.OnEdge -> line && toolOf(pick.key.body) == null && pick.key.edge.curve is Line && pick.key.faces.size == 2
+        else -> false
+    }
+}
 
 /** The picked faces a feature can name: none of a tool volume's. */
 private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(it.body) == null }
@@ -805,10 +848,12 @@ private fun back(session: Session) {
     when {
         view.reaching != null -> view.reaching = null
         view.pickingFace != null -> view.pickingFace = null
+        view.pickingForParts != null -> view.pickingForParts = null
         view.pickingCurves != null -> view.pickingCurves = null
         sketch.placing -> sketch.place(false)
         sketch.offsetting != null -> session.cancelOffset()
         sketch.patterning != null -> sketch.patterning = null
+        sketch.sizing != null -> sketch.sizing = null
         sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
         sketch.feature != null && sketch.chainedFrom != null -> sketch.chainedFrom = null
         // A constraint waiting for its picks stops waiting, and lets go of those it had.

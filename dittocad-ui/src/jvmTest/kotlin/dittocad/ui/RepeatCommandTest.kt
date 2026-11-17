@@ -4,8 +4,12 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.check.MassProperties
+import dittocad.model.document.Across
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -19,6 +23,8 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
+import dittocad.model.document.TurnAxis
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
 import kotlin.math.abs
@@ -156,5 +162,186 @@ class RepeatCommandTest {
         assertEquals(emptyList(), session.evaluation.problems)
         assertNear(10.0, bounds("F2").min.x, "reflected in the block's face at x = 10 mm")
         assertNull(session.view.pickingFace)
+    }
+
+    private fun face(normal: (dittocad.kernel.math.Aabb) -> Boolean) =
+        FaceKey("F1", session.evaluation.bodies.getValue(BodyId("F1")).faces.single { normal(it.bounds) })
+
+    /** The volume, Mirror, the face, and it is made. */
+    @Test
+    fun aMirrorTakesTheFlatFaceClickedNextWithNothingElseAsked() {
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        assertTrue(workspace.runCommand(Commands.MIRROR))
+        val mirror = session.part.features.last().id
+        assertEquals(mirror, session.view.pickingFace, "it waits for the plane at once")
+        session.facePicked(mirror, face { abs(it.min.x - 10.0) < 1e-9 && abs(it.max.x - 10.0) < 1e-9 })
+        assertIs<PlaneReference.Face>((session.part.feature(mirror).definition as MirrorFeature).plane)
+        assertNear(10.0, bounds("F2").min.x, "reflected in the block's face at x = 10 mm")
+    }
+
+    @Test
+    fun aMirrorTakesAConstructionPlaneClickedNext() {
+        val withPlane = Part().adding("block", block).first
+            .adding("plane", ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("20 mm", "0 mm", "0 mm")))).first
+        val planed = Session(withPlane, "plane")
+        planed.view.select(Selection.Feature(FeatureId("F1")))
+        assertTrue(Workspace(planed).runCommand(Commands.MIRROR))
+        val mirror = planed.part.features.last().id
+        planed.datumPicked(mirror, FeatureId("F2"))
+        assertEquals(PlaneReference.Construction(FeatureId("F2")), (planed.part.feature(mirror).definition as MirrorFeature).plane)
+        assertEquals(emptyList(), planed.evaluation.problems)
+        assertNear(30.0, planed.evaluation.bodies.getValue(BodyId(mirror.value)).bounds.min.x, "reflected in the plane at x = 20 mm")
+    }
+
+    /** The volume, Pattern, the count, the face. */
+    @Test
+    fun aPatternTypesItsCountThenGoesAlongTheAxisOfAFlatFaceClickedNext() {
+        session.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(workspace.runCommand(Commands.PATTERN))
+        val pattern = session.part.features.last().id
+        assertEquals(SizeField.COUNT, session.view.opening?.field, "its count open to type")
+        assertEquals(pattern, session.view.pickingFace, "and its direction waiting for a click")
+        session.facePicked(pattern, face { abs(it.min.z - 10.0) < 1e-9 && abs(it.max.z - 10.0) < 1e-9 })
+        assertEquals(
+            Placement.Along(Axis.Z, "15 mm"),
+            (session.part.feature(pattern).definition as PatternFeature).placement,
+            "up, off the top",
+        )
+        session.facePicked(pattern, face { abs(it.min.y) < 1e-9 && abs(it.max.y) < 1e-9 })
+        assertEquals(
+            Placement.Along(Axis.Y, "-15 mm"),
+            (session.part.feature(pattern).definition as PatternFeature).placement,
+            "the way the front faces",
+        )
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertNear(-30.0, bounds("F2/3").min.y, "the third 30 mm towards the front")
+    }
+
+    /** A plane picked with the volume before Mirror, its row beside the volume's: reflected in it, nothing left to click. */
+    @Test
+    fun aVolumeAndAPlanePickedTogetherAreMirroredAtOnce() {
+        val withPlane = Part().adding("block", block).first
+            .adding("plane", ConstructionFeature(Datum.Plane(SketchPlane.YZ, listOf("20 mm", "0 mm", "0 mm")))).first
+        val planed = Session(withPlane, "plane")
+        planed.view.select(Selection.Rows(listOf(Selection.Feature(FeatureId("F1")), Selection.Feature(FeatureId("F2")))))
+        val inside = Workspace(planed)
+        assertFalse(inside.available(Commands.PATTERN), "a plane is no line to repeat round")
+        assertTrue(inside.runCommand(Commands.MIRROR))
+        val mirror = planed.part.features.last()
+        assertEquals(PlaneReference.Construction(FeatureId("F2")), (mirror.definition as MirrorFeature).plane)
+        assertNull(planed.view.pickingFace, "nothing waits for a click")
+        assertNear(30.0, planed.evaluation.bodies.getValue(BodyId(mirror.id.value)).bounds.min.x, "reflected in the plane at x = 20 mm")
+    }
+
+    /** A slanted line picked with the volume before Pattern: repeated along it, its count open to type (format 106). */
+    @Test
+    fun aVolumeAndASlantedLinePickedTogetherArePatternedAlongIt() {
+        val slant = sqrt(0.5)
+        val withLine = Part().adding("block", block).first
+            .adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0)))).first
+        val lined = Session(withLine, "line")
+        lined.view.select(Selection.Rows(listOf(Selection.Feature(FeatureId("F2")), Selection.Feature(FeatureId("F1")))))
+        val inside = Workspace(lined)
+        assertFalse(inside.available(Commands.MIRROR), "a line is no plane to mirror in")
+        assertTrue(inside.runCommand(Commands.PATTERN))
+        val pattern = lined.part.features.last()
+        val placement = (pattern.definition as PatternFeature).placement
+        assertEquals(
+            Placement.Along(spacing = "22 mm", along = TurnAxis.Construction(FeatureId("F2"))),
+            placement,
+            "half as far again as it is wide that way",
+        )
+        assertEquals(SizeField.COUNT, lined.view.opening?.field, "its count open to type")
+        assertNull(lined.view.pickingFace, "nothing else waits for a click")
+        assertEquals(emptyList(), lined.evaluation.problems)
+        val third = lined.evaluation.bodies.getValue(BodyId("${pattern.id.value}/3")).bounds.min
+        assertNear(44.0 * slant, third.x, "the third two steps along the line in x")
+        assertNear(44.0 * slant, third.y, "and in y")
+        val written = DocumentFormat.encode(dittocad.model.document.Document(parts = listOf(lined.part)))
+        assertEquals(lined.part, DocumentFormat.decode(written).parts.single(), "kept in the file")
+    }
+
+    /**
+     * A mirror in a face of the model: the volume, the face clicked with
+     * Ctrl beside it, Mirror: reflected in the face at once, one step to undo, nothing left to click.
+     */
+    @Test
+    fun aFaceClickedWithCtrlBesideAPickedVolumeIsWhatMirrorReflectsIn() {
+        val right = face { abs(it.min.x - 10.0) < 1e-9 && abs(it.max.x - 10.0) < 1e-9 }
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        session.view.select(right, adding = true)
+        assertEquals(Selection.Rows(listOf(Selection.Feature(FeatureId("F1")), Selection.Faces(listOf(right)))), session.view.selection)
+        assertEquals("1 volume, 1 face", describe(session, session.view.selection))
+        assertTrue(workspace.available(Commands.PATTERN), "a flat face square to X gives a pattern its direction too")
+        val undoable = session.historyLength
+        assertTrue(workspace.runCommand(Commands.MIRROR))
+        val mirror = session.part.features.last()
+        assertIs<PlaneReference.Face>((mirror.definition as MirrorFeature).plane)
+        assertNull(session.view.pickingFace, "nothing waits for a click")
+        assertEquals(undoable + 1, session.historyLength, "made as one step")
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertNear(10.0, bounds(mirror.id.value).min.x, "reflected in the block's face at x = 10 mm")
+    }
+
+    /** The face clicked with Ctrl again is let go, and the volume stays picked alone. */
+    @Test
+    fun aFaceClickedWithCtrlAgainBesideAVolumeLeavesTheVolume() {
+        val top = face { abs(it.min.z - 10.0) < 1e-9 && abs(it.max.z - 10.0) < 1e-9 }
+        session.view.select(Selection.Body(BodyId("F1")))
+        session.view.select(top, adding = true)
+        session.view.select(top, adding = true)
+        assertEquals(Selection.Body(BodyId("F1")), session.view.selection)
+    }
+
+    /** A straight edge clicked with Ctrl beside the volume before Pattern: repeated along it, only its count left to type. */
+    @Test
+    fun anEdgeClickedWithCtrlBesideAPickedVolumeIsWhatPatternRepeatsAlong() {
+        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val upright = body.faces.flatMap { it.edges }.first { edge ->
+            (edge.endVertex.position - edge.startVertex.position).let { abs(it.x) + abs(it.y) == 0.0 }
+        }
+        val faces = body.faces.filter { upright in it.edges }.map { it.name }.toSet()
+        session.view.select(Selection.Body(BodyId("F1")))
+        session.view.select(Pick.OnEdge(dittocad.viewport.EdgeKey("F1", upright, faces)), adding = true)
+        assertFalse(workspace.available(Commands.MIRROR), "an edge is no plane to mirror in")
+        assertTrue(workspace.runCommand(Commands.PATTERN))
+        val pattern = session.part.features.last().id
+        val placement = (session.part.feature(pattern).definition as PatternFeature).placement as Placement.Along
+        assertIs<TurnAxis.Edge>(placement.along, "along the edge")
+        assertNull(session.view.pickingFace, "nothing waits for a click")
+        assertEquals(SizeField.COUNT, session.view.opening?.field, "its count open to type")
+        assertNear(30.0, abs(bounds("${pattern.value}/3").min.z), "the third 30 mm up or down the upright edge")
+    }
+
+    /** A pattern waiting for its direction takes a straight edge clicked: along it. */
+    @Test
+    fun aPatternTakesAStraightEdgeClickedNext() {
+        session.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(workspace.runCommand(Commands.PATTERN))
+        val pattern = session.part.features.last().id
+        val body = session.evaluation.bodies.getValue(BodyId("F1"))
+        val upright = body.faces.flatMap { it.edges }.first { edge ->
+            (edge.endVertex.position - edge.startVertex.position).let { abs(it.x) + abs(it.y) == 0.0 }
+        }
+        val faces = body.faces.filter { upright in it.edges }.map { it.name }.toSet()
+        session.edgePicked(pattern, dittocad.viewport.EdgeKey("F1", upright, faces))
+        val placement = (session.part.feature(pattern).definition as PatternFeature).placement as Placement.Along
+        assertIs<TurnAxis.Edge>(placement.along, "along the edge")
+        assertEquals("15 mm", placement.spacing)
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertNear(30.0, abs(bounds("${pattern.value}/3").min.z), "the third 30 mm up or down the upright edge")
+    }
+
+    /** A second direction's rows start apart, so a count is enough. */
+    @Test
+    fun rowsOfAPatternStartApartAsItsCopiesDo() {
+        session.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(workspace.runCommand(Commands.PATTERN))
+        val pattern = session.part.features.last()
+        val rows = session.rowsAcross(pattern.definition as PatternFeature)
+        assertEquals(Across(Axis.Y, "15 mm", "2"), rows, "across Y, half as far again apart as the block is deep")
+        session.update(pattern.id) { it.copy(definition = (it.definition as PatternFeature).copy(across = rows.copy(count = "3"))) }
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals(9, session.evaluation.bodies.keys.count { it.value == "F1" || it.value.startsWith("${pattern.id.value}/") }, "3 by 3")
     }
 }

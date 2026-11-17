@@ -6,6 +6,8 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLink
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Link
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -76,5 +78,33 @@ class LinkedMidpointTest {
         val unlinked = assertNotNull(linked.unlinking(point.id, Link.Face(assertNotNull(datum.lyingOn)), Evaluator().evaluate(linked)))
         assertTrue((unlinked.feature(point.id).definition as ConstructionFeature).datum is Datum.Point, "fixed where it lay")
         assertNear(pointOf(linked), pointOf(unlinked), "where it lay")
+    }
+
+    @Test
+    fun aCentroidOfFacesFollowsThemKeepsInTheFileAndUnlinksWhereItLay() {
+        val faces = listOf("F1.top", "F1.side0").map { FaceLink(body, it) }
+        val linked = block("20 mm").adding("point", ConstructionFeature(Datum.Centroid(faces))).first
+        val point = linked.features.last()
+        val at = pointOf(linked)
+        assertEquals(16.0, at.z, 1e-9, "a 40 × 20 side about 10 mm up and a 40 × 30 top at 20 mm, by area: $at")
+        val taller = linked.copy(
+            features = linked.features.map {
+                if (it.id ==
+                    FeatureId("F1")
+                ) {
+                    it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "40 mm"))
+                } else {
+                    it
+                }
+            },
+        )
+        assertTrue(pointOf(taller).z > at.z, "the faces rose, and the point with them")
+        assertEquals(
+            linked,
+            DocumentFormat.decode(DocumentFormat.encode(dittocad.model.document.Document(parts = listOf(linked)))).parts.single(),
+        )
+        val unlinked = assertNotNull(linked.unlinking(point.id, Link.Face(faces.first()), Evaluator().evaluate(linked)))
+        assertTrue((unlinked.feature(point.id).definition as ConstructionFeature).datum is Datum.Point, "fixed where it lay")
+        assertNear(at, pointOf(unlinked), "where it lay")
     }
 }

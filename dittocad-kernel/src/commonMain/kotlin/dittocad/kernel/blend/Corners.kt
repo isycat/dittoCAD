@@ -45,7 +45,14 @@ internal class Joint(
     val links: Map<Face, List<Edge>> = emptyMap(),
     val blendEnds: Map<Edge, List<Edge>>,
     val corners: List<Face> = emptyList(),
+    val past: Past? = null,
 )
+
+/**
+ * What a blend does past its own corner, at the vertex [at] an edge from that corner ends on: the edges it covers whole
+ * are [gone], others there end at new [ends], and faces there follow the [links].
+ */
+internal class Past(val at: Vertex, val gone: Set<Edge>, val ends: Map<Edge, Vertex>, val links: Map<Face, List<Edge>>)
 
 /** The corner of a blend at a vertex where three planar faces meet, built in closed form from the sweeps' contact lines and surfaces. */
 internal class Corners(
@@ -56,6 +63,8 @@ internal class Corners(
     val tolerance: Tolerance,
     /** The resolution the body was made at: a file's faces that run on into each other meet only as nearly as it fits. */
     private val fit: Tolerance = tolerance,
+    /** The faces' turns at any vertex of the body. */
+    private val turnsAt: (Vertex) -> List<Turn> = { emptyList() },
 ) {
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
@@ -431,6 +440,7 @@ internal class Corners(
                 shareOne(a, b)
             }?.let { (a, b) ->
                 SmoothRun(vertex, a, b, between, ::cornerName, tolerance, fit).joint()
+                    ?: runAcross(vertex, a, b, between)
                     ?: TouchingMitre(vertex, a, b, between, tolerance).joint()
             }
             blended.size == CORNER_FACES && cones.size == CORNER_FACES -> SetbackCorner(
@@ -548,6 +558,14 @@ internal class Corners(
             ),
             blendEnds = mapOf(arc.edge to listOf(seamEdge), other.edge to listOf(seamEdge)),
         )
+    }
+
+    /** Two fillets rolled on across a face past the end of the edge between their other faces; null where none lies there. */
+    private fun runAcross(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? {
+        val shared = listOf(a.first, a.second).single { it === b.first || it === b.second }
+        val g = between(listOf(a.first, a.second).single { it !== shared }, listOf(b.first, b.second).single { it !== shared })
+        val far = if (g.startVertex === vertex) g.endVertex else g.startVertex
+        return turnsAt(far).takeIf { it.isNotEmpty() }?.let { RunAcross(a, b, g, it, ::cornerName, tolerance, fit).joint() }
     }
 
     /** The blend along [edge], whatever its kind, as its end at a corner sees it. */

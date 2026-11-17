@@ -60,8 +60,9 @@ fun Part.whyNotUnlinkableCopy(pattern: FeatureId, place: Int): String? {
 
 /**
  * The part with copy [place] of pattern [pattern] unlinked: the pattern no longer makes it, and a copy of the feature it
- * repeats, made as a new volume, stands where the copy stood, placed there by the pattern's own spacing or angle; it
- * follows its own edits from then on, not the pattern's. What named the copy's faces and volume names the new
+ * repeats, made as a new volume, stands where the copy stood, placed there by the pattern's own spacing or angle, or
+ * along a path or a line on the model by the numbers of the move that put it there; it follows its own edits from then
+ * on, not the pattern's. What named the copy's faces and volume names the new
  * feature's. Returns it and the new feature; null where [whyNotUnlinkableCopy] says why not, or a number in
  * [evaluation] the pattern reads has no value.
  */
@@ -70,8 +71,10 @@ fun Part.unlinkingCopy(pattern: FeatureId, place: Int, evaluation: Evaluation): 
     val feature = feature(pattern)
     val definition = feature.definition as PatternFeature
     val source = feature(definition.source)
-    // A copy along a path stands where the path turned and carried it, which no number of the pattern's says alone.
-    val moved = if (definition.placement is Placement.Path) {
+    // A copy along a path stands where the path turned and carried it, and one along a line on the model where that line
+    // ran as it was made, which no number of the pattern's says alone: it stands there by the move it was made with.
+    val byMove = definition.placement is Placement.Path || (definition.placement as? Placement.Along)?.along != null
+    val moved = if (byMove) {
         (evaluation.outcomes[pattern] as? FeatureOutcome.Done)?.moves?.getOrNull(place - 2)?.let(::placementFrom)
     } else {
         placementOf(definition, place - 2, evaluation.parameters.inScope)

@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.viewport.Annotation
@@ -64,14 +65,24 @@ private class Copies(private val feature: Feature, private val scene: Scene, val
     val first = copy(FIRST_COPY)
     val last = copy(count).ifEmpty { first }
     val lastMiddle: Vec3 get() = last.fold(Vec3.ZERO) { sum, point -> sum + point } / last.size.toDouble()
+    val firstMiddle: Vec3 get() = first.fold(Vec3.ZERO) { sum, point -> sum + point } / first.size.toDouble()
+
+    /** Which way the copies go, read off them: from the source to the first copy ([firstStepOf]), else from the first to the last. */
+    fun way(): Vec3? = (feature.definition as? PatternFeature)?.let { firstStepOf(scene, feature.id, it.source) }
+        ?: (lastMiddle - firstMiddle).takeIf { count > 2 && it.length > 0.0 }?.normalized()
 
     /** The one of [points] highest on the screen. */
     fun highest(points: List<Vec3>): Vec3 = points.maxBy { it dot camera.up }
 }
 
 /** A pattern's [spacing] along its axis, from a point of the source to the same point of the first copy, set off upwards. */
-private fun spacingSize(placement: Placement.Along, spacing: Quantity, copies: Copies, camera: Camera): DrivenSize {
-    val step = directionOf(placement.axis) * spacing.value
+private fun spacingSize(placement: Placement.Along, spacing: Quantity, copies: Copies, camera: Camera): DrivenSize? {
+    // Along a line on the model, the way the copies go is read off them: from the first to the last.
+    val step = if (placement.along == null) {
+        directionOf(placement.axis) * spacing.value
+    } else {
+        copies.way()?.times(abs(spacing.value)) ?: return null
+    }
     val at = copies.highest(copies.first)
     val square = (camera.up - step * ((camera.up dot step) / (step dot step))).takeIf { it.length > 0.0 }?.normalized()
     return DrivenSize(
@@ -126,3 +137,20 @@ internal fun PatternFeature.withSize(field: SizeField, expression: String): Patt
 // The copies are numbered from the source, 1.
 private const val FIRST_COPY = 2
 private const val FULL_TURN = 2 * kotlin.math.PI
+
+/**
+ * Which way [pattern]'s first copy stands from its source, [source], as a unit direction: from the middle of the source's
+ * own faces to the middle of the same faces of the copy, those that both show; null where none do, or they are not apart.
+ * It needs no third copy, so a pattern of two along a line on the model has its spacing too.
+ */
+internal fun firstStepOf(scene: Scene, pattern: FeatureId, source: FeatureId): Vec3? {
+    val faces = scene.bodies.flatMap { it.mesh.faces }
+    val prefix = "${pattern.value}.$FIRST_COPY."
+    val byName = faces.associateBy { it.face.name.value }
+    val pairs = faces.filter { it.face.name.value.startsWith("$prefix${source.value}.") }
+        .mapNotNull { copy -> byName[copy.face.name.value.removePrefix(prefix)]?.let { it to copy } }
+    if (pairs.isEmpty()) return null
+    fun middle(points: List<Vec3>) = points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble()
+    val step = middle(pairs.flatMap { it.second.positions }) - middle(pairs.flatMap { it.first.positions })
+    return step.takeIf { it.length > Tolerance.DEFAULT.linear }?.normalized()
+}

@@ -134,6 +134,8 @@ class SketchSolverTest {
         )
         val unsettled = assertIs<SketchSolution.Unsettled>(SketchSolver(stepsPerUnknown = 1).solve(system))
         assertEquals(5, unsettled.steps, "one for each of the four unknowns, and one more")
+        assertEquals(listOf(0, 1, 2), unsettled.unsettled, "the three distances of the piece that did not settle")
+        assertEquals(system.points, unsettled.points, "its points stay where they were drawn")
         assertIs<SketchSolution.Solved>(solver.solve(system))
     }
 

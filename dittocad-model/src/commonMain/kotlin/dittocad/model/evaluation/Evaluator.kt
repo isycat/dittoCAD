@@ -138,6 +138,12 @@ class Evaluator(
     /** Of [computations], those made of chains apart, ahead of the evaluations that took them: all of them on a part first opened. */
     val computedAhead: Int get() = aheadByGoneParts + parts.values.sumOf { it.did.ahead }
 
+    /** How many meetings of curved pieces the sketches of the parts it holds found rather than kept, over its life: work, counted. */
+    val meetingsFound: Long get() = parts.values.sumOf { it.fronts.meetingsFound }
+
+    /** How many parts of sketches' drawings, apart from the rest, were cut or looked round rather than kept: work, counted. */
+    val sketchPartsFound: Long get() = parts.values.sumOf { it.fronts.partsFound }
+
     /** How many times a sketch's regions were found on the plane it lies in, over the evaluator's life: once while neither changes. */
     val sketchesDrawn: Int get() = parts.values.sumOf { it.did.sketchesDrawn }
 
@@ -208,9 +214,18 @@ class Evaluator(
 
     /**
      * Evaluates [document]'s part [part] as [evaluate] does a part alone, first dropping the caches of parts it no longer has.
-     * A linked instance is its source evaluated, from the source's cache: however many instances, the source is made once.
+     * A linked instance is its source evaluated, from the source's cache: however many instances, the source is made once;
+     * a mirror image is that reflected.
      */
-    fun evaluate(document: Document, part: PartId, passing: Boolean = false, superseded: () -> Boolean): Evaluation? {
+    fun evaluate(document: Document, part: PartId, passing: Boolean = false, superseded: () -> Boolean): Evaluation? =
+        // A mirror image is its source's evaluation reflected.
+        evaluateAsMade(document, part, passing, superseded)?.let { if (document.isMirrorImage(part)) it.movedBy(MIRROR_IMAGE) else it }
+
+    /**
+     * Evaluates [document]'s part [part] as [evaluate] does, but as its source's features make it, before any reflection
+     * that makes it a mirror image: what a mirror image is reflected from.
+     */
+    fun evaluateAsMade(document: Document, part: PartId, passing: Boolean = false, superseded: () -> Boolean = { false }): Evaluation? {
         val kept = document.parts.mapTo(HashSet()) { it.id }
         parts.keys.filterNot { it in kept }.forEach { gone ->
             parts.remove(gone)?.let {
@@ -281,6 +296,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         links: Map<FeatureId, Set<FeatureId>>,
         passing: Boolean,
         superseded: () -> Boolean,
+        around: (FeatureId) -> Aabb? = { null },
     ): Evaluation? {
         // A linked copy is made as its source is, acting on its own volumes (report 451).
         val part = given.withLinksMade()
@@ -295,6 +311,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val run = { holds: Boolean ->
             Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted)).also {
                 it.links = links
+                it.around = around
                 it.usedSolves = usedSolves
             }
         }
@@ -463,6 +480,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** What each feature reads through the links made by snapping that hold its numbers. */
         var links: Map<FeatureId, Set<FeatureId>> = emptyMap()
 
+        /** The box of the volumes there besides the part's own when each step applies, where it is a chain made apart ([Ahead]). */
+        var around: (FeatureId) -> Aabb? = { null }
+
         /** Construction geometry: what is placed before features apply, and each plane on a face once its feature has applied. */
         val datums: MutableMap<FeatureId, DatumGeometry> = LinkedHashMap(placed)
 
@@ -620,23 +640,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
     }
 
-    /**
-     * The moves of copies 2 to [count] along [path] in its plane, over [distance] of it or all of it where that is null,
-     * turned with it where it [follows]; a distance beyond the path, or of nothing, is a problem.
-     */
-    private fun pathSteps(path: Pair<SketchPath, Frame>, distance: Double?, count: Int, follows: Boolean): List<Transform> {
-        val (along, frame) = path
-        if (distance != null && (distance <= tolerance.linear || distance > along.length + tolerance.linear)) {
-            val said = if (distance > 0.0) {
-                Message.say("the distance {} is longer than the path, {}", Message.Size.Length(distance), Message.Size.Length(along.length))
-            } else {
-                Message.say("the distance {} spreads the copies nowhere", Message.Size.Length(distance))
-            }
-            throw FeatureFailure(Problem(said, fix = Message.of("spread them over the whole path, or less of it")))
-        }
-        return Repeats.alongPath(along, frame, distance?.coerceAtMost(along.length), count, follows)
-    }
-
     /** How far an extrusion up to a plane runs, and the plane that cuts its far end where that plane is slanted to it. */
     private class Reach(val distance: Double, val cut: Frame?)
 
@@ -688,7 +691,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is Datum.Point -> DatumGeometry.Point(origin)
                 is Datum.Fixed -> DatumGeometry.Plane(datum.plane.frame().let { it.copy(origin = it.toWorld(origin)) })
                 is Datum.FixedLine -> fixedLine(datum)
-                is Datum.OnFace, is Datum.OnAxis, is Datum.Between, is Datum.Through ->
+                is Datum.OnFace, is Datum.OnAxis, is Datum.Between, is Datum.Centroid, is Datum.Through ->
                     error("what lies on a face is placed among the features")
             }
             // Placed by its own numbers where its scope stands; a plane or line frozen where it was stays there.
@@ -772,7 +775,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val plane =
                     placedPlane(id, sketch, parent, on, offset, later)
                         ?: planeOf(sketch, parameters)?.let { it.copy(origin = it.origin + scope) }
-                val solve = solveSketch(sketch, parameters)
+                val solve = solveSketch(sketch, parameters, memory = fronts.regionsOf(id))
                 SketchComputed(
                     solve,
                     plane?.let { solve.on(it).problem } ?: conflict(solve),
@@ -1034,6 +1037,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     /** What [feature] makes of the volumes so far, as [given] decides it: a kept result that holds of them, or one computed. */
     private fun Ledger.found(feature: Feature, run: Run, given: String, outside: Outside): Remembered<Computed> {
         val names = fronts.namesOf(run.features, feature)
+        around = run.around(feature.id)
         run.checkWanted()
         val results = cache.getOrPut(given, ::ArrayList)
         // The names of what it reads decide only what it says: a result that says nothing stands through a rename.
@@ -1385,7 +1389,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         /** The motion of each copy from the source, the first copy's first. */
         private fun steps(placement: Placement, count: Int): List<Transform> = when (placement) {
-            is Placement.Along -> Repeats.along(AXES.getValue(placement.axis), length(placement.spacing, "spacing"), count)
+            is Placement.Along -> Repeats.along(
+                placement.along?.let { (lineNamed(it, bodies, run.datums) ?: throw FeatureFailure(noLine())).direction.normalized() }
+                    ?: AXES.getValue(placement.axis),
+                length(placement.spacing, "spacing"),
+                count,
+            )
             is Placement.Around -> {
                 val (x, y, z) = placement.origin.zip(AXIS_NAMES) { expression, axis -> length(expression, "origin $axis") }
                 val line = placement.about?.let { lineNamed(it, bodies, run.datums) ?: throw FeatureFailure(noLine()) }
@@ -1397,6 +1406,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 placement.distance?.let { length(it, "distance") },
                 count,
                 placement.follows,
+                tolerance,
             )
         }
 
@@ -2020,6 +2030,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun placedOnLink(datum: Datum, linkable: Map<BodyId, Body>, parameters: Map<String, Quantity>): DatumGeometry? {
         if (datum is Datum.OnAxis) return lineOnAxis(datum, linkable) ?: throw FeatureFailure(noAxis(datum))
         if (datum is Datum.Between) return pointBetween(datum, linkable)
+        if (datum is Datum.Centroid) return pointAtCentroid(datum, linkable)
         if (datum is Datum.Through) return throughPlaces(datum, linkable, tolerance.linear)
         val onFace = datum as? Datum.OnFace ?: return null
         val frame = planeOf(onFace.link, linkable) ?: throw FeatureFailure(
@@ -2091,6 +2102,29 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 }
 
 /**
+ * The moves of copies 2 to [count] along [path] in its plane, over [distance] of it or all of it where that is null,
+ * turned with it where it [follows]; a distance beyond the path within [tolerance], or of nothing, is a problem.
+ */
+private fun pathSteps(
+    path: Pair<SketchPath, Frame>,
+    distance: Double?,
+    count: Int,
+    follows: Boolean,
+    tolerance: Tolerance,
+): List<Transform> {
+    val (along, frame) = path
+    if (distance != null && (distance <= tolerance.linear || distance > along.length + tolerance.linear)) {
+        val said = if (distance > 0.0) {
+            Message.say("the distance {} is longer than the path, {}", Message.Size.Length(distance), Message.Size.Length(along.length))
+        } else {
+            Message.say("the distance {} spreads the copies nowhere", Message.Size.Length(distance))
+        }
+        throw FeatureFailure(Problem(said, fix = Message.of("spread them over the whole path, or less of it")))
+    }
+    return Repeats.alongPath(along, frame, distance?.coerceAtMost(along.length), count, follows)
+}
+
+/**
  * [part]'s chains of steps each made in an evaluator of its own, side by side, and what they made kept in this one for
  * its evaluation in order to find; the chains whose volumes meet are then made again together, from what each made
  * alone. Nothing is done where the part has no chains to make apart ([Ahead.chainsOf]), nor kept of a request
@@ -2104,20 +2138,18 @@ private fun PartEvaluator.ahead(
     superseded: () -> Boolean,
 ) {
     val chains = Ahead.chainsOf(part, makers) { it in fronts.stepKeys } ?: return
-    val apart = { chain: Chain, from: List<PartEvaluator> ->
+    val apart = { chain: Chain, from: List<PartEvaluator>, around: (FeatureId) -> Aabb? ->
         {
             PartEvaluator(tolerance, null, Tasks.ONE_BY_ONE).let { alone ->
                 from.forEach(alone::take)
-                alone to alone.evaluate(chain.part, shared, links, false, superseded)
+                alone to alone.evaluate(chain.part, shared, links, false, superseded, around)
             }
         }
     }
-    val alone = tasks.all(chains.map { apart(it, emptyList()) })
+    val alone = tasks.all(chains.map { apart(it, emptyList()) { null } })
     val made = alone.map { it.second ?: return }
-    val meeting = Ahead.meeting(chains, made, tolerance.linear).filter { it.size > 1 }
-    val together = tasks.all(
-        meeting.map { met -> apart(Ahead.together(part, met.flatMap { chains[it].steps }), met.map { alone[it].first }) },
-    )
+    val again = Ahead.again(part, chains, made, tolerance.linear)
+    val together = tasks.all(again.map { (chain, from, around) -> apart(chain, from.map { alone[it].first }, around) })
     (alone + together).forEach { (evaluator, _) ->
         take(evaluator)
         did.computations += evaluator.did.computations
@@ -2516,7 +2548,10 @@ private class Ledger(private val lineage: Lineage) {
     fun resultOf(id: FeatureId): String? = results[id]
 
     /** The bodies so far for a feature's computation to read, noting what it reads of them. */
-    fun watching(linear: Double) = Watched(bodies, identities, linear)
+    fun watching(linear: Double) = Watched(bodies, identities, linear, around)
+
+    /** The box of volumes that are not here and lie about these all the same: those of a part's other chains ([Ahead]). */
+    var around: Aabb? = null
 
     val reach = Reach()
 
@@ -2531,7 +2566,7 @@ private class Ledger(private val lineage: Lineage) {
             if (beside == null) checked()
             result.seen.all { seen ->
                 when {
-                    seen is Seen.Measured -> seen.holdsIn(reach.box { bodies.values })
+                    seen is Seen.Measured -> seen.holdsIn(listOfNotNull(reach.box { bodies.values }, around).reduceOrNull(Aabb::union))
                     beside != null -> seen.holdsBeside(bodies, identities, linear, beside)
                     else -> seen.holds(bodies, identities, linear)
                 }

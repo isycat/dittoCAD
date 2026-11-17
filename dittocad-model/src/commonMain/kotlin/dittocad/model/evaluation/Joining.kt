@@ -236,7 +236,9 @@ object Joining {
     /** [document] with each part placed as [placements] says, the first part's place left as it is. */
     fun placing(document: Document, placements: Map<PartId, Transform>): Document {
         val moved = placements.filterKeys { it != document.parts.first().id }
+        // Copies of a pattern follow their sources.
         return document.copy(places = document.places.filterNot { it.part in moved } + moved.map { (part, at) -> placeOf(part, at) })
+            .placingPatterns()
     }
 
     private fun transformOf(place: PartPlace): Transform = transformOf(place.origin, place.x, place.y)

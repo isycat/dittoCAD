@@ -55,6 +55,10 @@ internal fun lineNamed(about: TurnAxis, bodies: Map<BodyId, Body>, datums: Map<F
     )
 }
 
+/** The unit direction of the line [along] names among [bodies] and [datums], as a pattern along it steps; null where it is not there. */
+fun stepDirection(along: TurnAxis, bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Vec3? =
+    lineNamed(along, bodies, datums)?.direction?.takeIf { it.length > 0.0 }?.normalized()
+
 /** Why a pattern repeats round no line: the face, edge or construction line it names is not there. */
 internal fun noLine(): Problem =
     Problem("the line it repeats round is not there now", remedy = "bring back what gives the line, or repeat round X, Y or Z")

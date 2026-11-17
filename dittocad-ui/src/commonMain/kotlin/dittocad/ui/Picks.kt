@@ -256,6 +256,8 @@ private fun Aim.pixelsFrom(point: Vec3, pixel: Offset): Float? =
  * selection be.
  */
 fun PartView.select(pick: Pick?, adding: Boolean = false) {
+    // Beside a volume picked, what is clicked with Ctrl is kept with it: the edge or the line to repeat it along, say.
+    if (adding && pick != null) besideVolume(pick)?.let { return select(it) }
     val now = selection.picks
     val datums = session.pickedDatums()
     when (pick) {
@@ -284,6 +286,20 @@ fun PartView.select(pick: Pick?, adding: Boolean = false) {
                 Selection.Feature(pick.feature)
             },
         )
+    }
+}
+
+// What is picked with [pick], an edge, a vertex or construction geometry, clicked with Ctrl beside the volume picked:
+// kept with it, or let go where it was there; null where no volume is picked within a part.
+private fun PartView.besideVolume(pick: Pick): Selection? {
+    if (pick is Pick.OnFace || !inPart || session.volumeHeld(selection) == null) return null
+    return session.besideVolume(selection) { held ->
+        when (pick) {
+            is Pick.OnEdge -> picked(held.faces, held.edges.toggled(pick.key), held.vertices, held.datums)
+            is Pick.OnVertex -> picked(held.faces, held.edges, held.vertices.toggled(pick.key), held.datums)
+            is Pick.OnDatum -> picked(held.faces, held.edges, held.vertices, held.datums.toggled(pick.feature))
+            is Pick.OnFace -> held
+        }
     }
 }
 

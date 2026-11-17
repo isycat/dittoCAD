@@ -133,12 +133,13 @@ internal class RollingBall(
     /**
      * No edge of the two faces but its neighbours at its corners may reach into the ball's tube where the ball rolls, or
      * the ball would roll into it. The tube's surface goes on round the whole of its centre's path; only where the ball
-     * rolls along the edge counts: an edge further round it, as on the far side of a rounded corner, is no matter.
+     * rolls along the edge counts: an edge further round it, as on the far side of a rounded corner, is no matter. Nor
+     * are the edges [ended] on the ball's own contact, where it rolls on across them onto the next face.
      */
-    fun requireRoom() {
+    fun requireRoom(ended: Set<Edge> = emptySet()) {
         val ends = setOf(edge.startVertex, edge.endVertex)
         val crowding = (first.edges + second.edges).filter {
-            it !== edge && it.startVertex !in ends && it.endVertex !in ends
+            it !== edge && it !in ended && it.startVertex !in ends && it.endVertex !in ends
         }.filter { other ->
             curveSurfaceContact(other.curve, other.start, other.end, surface, tolerance).let { contact ->
                 contact.liesOnSurface || contact.parameters.any { rolledOver(other.curve.point(it)) }

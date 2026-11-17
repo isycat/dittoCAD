@@ -151,7 +151,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         val first = points("${feature.id.value}.2.").ifEmpty { return emptyList() }
         val copies = CopiesMade(definition.count, count, first, points("${feature.id.value}.$count.").ifEmpty { first })
         return when (val placement = definition.placement) {
-            is Placement.Along -> along(placement, parameters, copies)
+            is Placement.Along -> along(definition.source, placement, parameters, copies)
             is Placement.Around -> around(placement, parameters, copies)
             is Placement.Path -> path(definition, placement, parameters, copies)
         }
@@ -180,9 +180,16 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         return listOfNotNull(distance, countHandle(copies, parameters, copies.last.maxBy { it dot out } to out, step))
     }
 
-    private fun along(placement: Placement.Along, parameters: Map<String, Quantity>, copies: CopiesMade): List<Handle> {
+    private fun along(source: FeatureId, placement: Placement.Along, parameters: Map<String, Quantity>, copies: CopiesMade): List<Handle> {
         val spacing = quantityOf(placement.spacing, parameters, Dimension.LENGTH)?.value?.takeIf { it != 0.0 } ?: return emptyList()
-        val out = directionOf(placement.axis) * sign(spacing)
+        // Along a line on the model, the way the copies go is read off them: from the first to the last.
+        val out = if (placement.along == null) {
+            directionOf(placement.axis) * sign(spacing)
+        } else {
+            firstStepOf(scene, feature.id, source)
+                ?: (middleOf(copies.last) - middleOf(copies.first)).takeIf { copies.count > 2 && it.length > 0.0 }?.normalized()
+                ?: return emptyList()
+        }
         val step = abs(spacing)
         val spaced = numberTermOf(Target.Size(SizeField.SPACING), placement.spacing, parameters, sign(spacing), Dimension.LENGTH)
             ?.let {

@@ -146,7 +146,7 @@ private class Rename(private val from: String, private val to: String, private v
         is Datum.ThroughPoints -> datum.copy(points = datum.points.map(::all))
         is Datum.OnFace -> datum.copy(origin = all(datum.origin))
         is Datum.Fixed -> datum.copy(origin = all(datum.origin))
-        is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Through -> datum
+        is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Centroid, is Datum.Through -> datum
     }
 
     private fun sketch(sketch: SketchDefinition): SketchDefinition = sketch.copy(

@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.construct.RegionMemory
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
@@ -71,6 +72,20 @@ internal class Fronts {
         (feature.dependencies() + feature.definition.sketchesRead + listOfNotNull(upTo)).sorted()
     }.map { features[it]?.name }
 
+    // Each sketch's meetings of curved pieces, kept for the next finding of its regions, by the sketch.
+    private val regionMemories = HashMap<FeatureId, RegionMemory>()
+    private var meetingsFoundByGone = 0L
+    private var partsFoundByGone = 0L
+
+    /** Where sketch [id]'s curved pieces meet, kept from its last finding of its regions. */
+    fun regionsOf(id: FeatureId): RegionMemory = regionMemories.getOrPut(id) { RegionMemory() }
+
+    /** How many meetings of a sketch's curved pieces were found rather than kept, over this one's life. */
+    val meetingsFound: Long get() = regionMemories.values.sumOf { it.found } + meetingsFoundByGone
+
+    /** How many parts of a sketch's drawing apart from the rest were cut or looked round rather than kept, over this one's life. */
+    val partsFound: Long get() = regionMemories.values.sumOf { it.groupsFound } + partsFoundByGone
+
     /** How many cache keys were built rather than kept, over this one's life. */
     val keysBuilt: Int get() = sketchKeys.made + stepKeys.made + levelKeys.made
 
@@ -79,5 +94,10 @@ internal class Fronts {
         val steps = { owner: Any -> owner is FeatureId && part.featureOrNull(owner) != null }
         listOf(names, sketchNames, read, sketchKeys, stepKeys).forEach { it.keepFor(part.features.size, steps) }
         levelKeys.keepFor(part.elements.size) { owner -> owner is ElementId && owner in part.elementsById }
+        regionMemories.keys.filter { part.featureOrNull(it) == null }.forEach { gone ->
+            meetingsFoundByGone += regionMemories.getValue(gone).found
+            partsFoundByGone += regionMemories.getValue(gone).groupsFound
+            regionMemories -= gone
+        }
     }
 }

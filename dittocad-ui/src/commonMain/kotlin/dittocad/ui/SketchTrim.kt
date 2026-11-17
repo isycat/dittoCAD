@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.SplineCrossings
 import dittocad.kernel.geometry.between
@@ -11,6 +12,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.splineOf
 import kotlin.math.PI
@@ -423,3 +425,16 @@ private fun heldBy(constraint: SketchConstraint): List<SketchCurveId> = when (co
     is SketchConstraint.CurveGap -> listOf(constraint.a, constraint.b)
     else -> emptyList()
 }
+
+/** A drag with the trim tool, come to [last] on the screen, having trimmed [trimmed] pieces; [moved] once it has moved. */
+data class TrimSweep(val last: Offset, val trimmed: Int = 0, val moved: Boolean = false)
+
+/** Said when a drag with the trim tool crosses no curve. */
+const val NOTHING_SWEPT = "Nothing trimmed: drag across the curves to trim"
+
+/** Why a click with the trim tool at [at] trimmed nothing, and what to do instead. */
+fun noCurveToTrim(at: Vec3) = Problem(
+    "Trim takes away the piece of a curve clicked, and there is no curve here",
+    at = listOf(at),
+    remedy = "Click a curve, or drag across curves to trim each one crossed",
+)

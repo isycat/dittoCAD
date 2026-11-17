@@ -6,6 +6,7 @@ import dittocad.model.document.Assembly
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.AssemblyLink
 import dittocad.model.document.Document
+import dittocad.model.document.Part
 import dittocad.model.document.PartLink
 
 /**
@@ -53,12 +54,7 @@ private fun Document.following(instance: Assembly): Document {
     }.let { document -> goneParts.fold(document) { next, part -> next.removingPart(part) } }
         .let { document -> document.copy(places = document.places.filter { place -> document.parts.any { it.id == place.part } }) }
     val withParts = wantedParts.fold(trimmed) { document, wanted ->
-        val held = document.parts.firstOrNull { it.assembly == instance.id && it.link?.source == wanted.id }
-        val (next, id) = held?.let { document to it.id } ?: document.addingPart(wanted.name, instance.id).let { (added, id) ->
-            added.updatingPart(id) { it.copy(link = PartLink(wanted.id)) } to id
-        }
-        val at = Joining.placeOf(id, moved after Joining.placementOf(this, wanted.id))
-        if (next.places.firstOrNull { it.part == id } == at) next else next.copy(places = next.places.filterNot { it.part == id } + at)
+        document.holdingInstanceOf(instance.id, wanted, moved after Joining.placementOf(this, wanted.id), moved.reflects)
     }
     return wantedAssemblies.fold(withParts) { document, wanted ->
         val nested = linkOf(wanted.id, moved)
@@ -72,14 +68,27 @@ private fun Document.following(instance: Assembly): Document {
     }
 }
 
+/**
+ * The document with assembly [instance] holding an instance of [wanted] standing at [standing], made where it holds
+ * none; in a mirror of its assembly ([reflects]), the mirror image of [wanted], placed so it stands reflected.
+ */
+private fun Document.holdingInstanceOf(instance: AssemblyId, wanted: Part, standing: Transform, reflects: Boolean): Document {
+    val held = parts.firstOrNull { it.assembly == instance && it.link?.source == wanted.id }
+    val linked = PartLink(wanted.id, mirrored = reflects)
+    val (next, id) = held?.let { (if (it.link == linked) this else updatingPart(it.id) { part -> part.copy(link = linked) }) to it.id }
+        ?: addingPart(wanted.name, instance).let { (added, id) -> added.updatingPart(id) { it.copy(link = linked) } to id }
+    val at = Joining.placeOf(id, if (reflects) standing after MIRROR_IMAGE else standing)
+    return if (next.places.firstOrNull { it.part == id } == at) next else next.copy(places = next.places.filterNot { it.part == id } + at)
+}
+
 /** Why assembly [assembly] cannot be unlinked; null where it can. */
 fun Document.whyNotUnlinkableAssembly(assembly: AssemblyId): String? {
     val held = assemblies.firstOrNull { it.id == assembly } ?: return "it is not there"
     held.link ?: return "it is not an instance"
-    return generateSequence(held.parent) { at -> assemblies.firstOrNull { it.id == at }?.parent }
-        .firstOrNull {
-            assembly(it).link != null
-        }?.let { "it is in ${assembly(it).name}, an instance: unlink ${assembly(it).name} instead" }
+    val inInstance = generateSequence(held.parent) { at -> assemblies.firstOrNull { it.id == at }?.parent }
+        .firstOrNull { assembly(it).link != null }
+    return patternHoldingAssembly(assembly)?.let { "it is a copy of the pattern ${it.name}: dissolve the pattern first" }
+        ?: inInstance?.let { "it is in ${assembly(it).name}, an instance: unlink ${assembly(it).name} instead" }
 }
 
 /**
@@ -98,9 +107,12 @@ private fun Document.unlinkedWithin(assembly: AssemblyId): Document {
     val loose = copy(assemblies = assemblies.map { if (it.id == assembly) it.copy(link = null) else it })
     val withParts = loose.parts.filter { it.assembly == assembly }.fold(loose) { document, held ->
         val stoodFor = document.parts.firstOrNull { it.id == held.link?.source }
+        val image = held.link?.mirrored == true
+        val further = stoodFor?.link
         when {
-            stoodFor?.link != null -> document.updatingPart(held.id) { it.copy(link = stoodFor.link) }
-            stoodFor != null -> document.updatingPart(held.id) { it.copy(link = PartLink(stoodFor.id)) }.unlinkingPart(held.id) ?: document
+            further != null -> document.updatingPart(held.id) { it.copy(link = further.copy(mirrored = further.mirrored != image)) }
+            stoodFor != null -> document.updatingPart(held.id) { it.copy(link = PartLink(stoodFor.id, image)) }.unlinkingPart(held.id)
+                ?: document
             else -> document
         }
     }
@@ -116,11 +128,13 @@ private fun Document.unlinkedWithin(assembly: AssemblyId): Document {
     }
 }
 
-/** The placement a link writes. */
-fun linkPlacement(link: AssemblyLink): Transform = Joining.transformOf(link.origin, link.x, link.y)
+/** The move a link writes: its placement, after the reflection in the YZ plane where it is mirrored. */
+fun linkPlacement(link: AssemblyLink): Transform =
+    Joining.transformOf(link.origin, link.x, link.y).let { if (link.mirrored) it after MIRROR_IMAGE else it }
 
-/** A link to [source], moved by [placement]. */
-private fun linkOf(source: AssemblyId, placement: Transform): AssemblyLink {
-    val (origin, x, y) = listOf(placement.translation, placement.direction(Vec3.X), placement.direction(Vec3.Y))
-    return AssemblyLink(source, listOf(origin.x, origin.y, origin.z), listOf(x.x, x.y, x.z), listOf(y.x, y.y, y.z))
+/** A link to [source], moved by [placement]: one that reflects written as a mirrored link and a placement that does not. */
+internal fun linkOf(source: AssemblyId, placement: Transform): AssemblyLink {
+    val rigid = if (placement.reflects) placement after MIRROR_IMAGE else placement
+    val (origin, x, y) = listOf(rigid.translation, rigid.direction(Vec3.X), rigid.direction(Vec3.Y))
+    return AssemblyLink(source, listOf(origin.x, origin.y, origin.z), listOf(x.x, x.y, x.z), listOf(y.x, y.y, y.z), placement.reflects)
 }

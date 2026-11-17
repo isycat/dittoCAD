@@ -14,6 +14,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.transformed
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
@@ -263,6 +264,19 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
+            scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches,
+        )
+    }
+
+    /**
+     * This evaluation's volumes moved by [transform], as a mirror image of a part shows them: its bodies, each element's,
+     * each feature's and each operation's volume. Sketches and construction geometry are the source's, edited there.
+     */
+    fun movedBy(transform: Transform): Evaluation {
+        fun Map<BodyId, Body>.moved() = mapValues { it.value.transformed(transform) }
+        return Evaluation(
+            order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
+            elementBodies.mapValues { it.value.moved() }, sketches, scripts, featureBodies.mapValues { it.value.moved() }, datums,
             scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches,
         )
     }

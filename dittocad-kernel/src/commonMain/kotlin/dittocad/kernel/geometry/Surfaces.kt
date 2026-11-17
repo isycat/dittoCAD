@@ -102,7 +102,7 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
         // A canal surface's second curvature is not bounded yet, so nothing is proven to cross it.
         Double.POSITIVE_INFINITY
     } else {
-        val spineBend = spine.curvatureBound()
+        val spineBend = spine.curvatureNear(p, reach + radius)
         if (spineBend * radius < 1.0) maxOf(1.0 / radius, spineBend / (1.0 - spineBend * radius)) else Double.POSITIVE_INFINITY
     }
     is Ruled -> notCrossable()

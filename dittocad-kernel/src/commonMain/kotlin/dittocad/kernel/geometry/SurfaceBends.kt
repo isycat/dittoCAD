@@ -24,7 +24,7 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
     }
 
     /** The spread in a tree: the few near a point are found without measuring to every one, thousands on a file's surface. */
-    private val tree = BoxTree(bends.map { Aabb(it.point, it.point) })
+    private val tree = BoxTree(bends.map { Aabb(it.point, it.point) }, DoubleArray(bends.size) { unbounded(bends[it].bend) })
 
     /** The sharpest bend at any of them. */
     private val sharpest: Double = bends.maxOfOrNull { unbounded(it.bend) } ?: Double.POSITIVE_INFINITY

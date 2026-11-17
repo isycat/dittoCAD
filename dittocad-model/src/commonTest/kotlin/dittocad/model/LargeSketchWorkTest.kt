@@ -70,4 +70,57 @@ class LargeSketchWorkTest {
         assertEquals(1, bar.shells.size, "one bar")
         assertEquals(9L, Booleans.runs - before, "each square united with the bar so far")
     }
+
+    /** [sketch] with [count] pairs of circles of radius 3 along y = -20, 20 apart, each crossing its partner 4 on. */
+    private fun withCircles(sketch: SketchDefinition, count: Int): SketchDefinition = (0 until count).fold(sketch) { next, i ->
+        listOf(0.0, 4.0).fold(next) { drawn, along ->
+            val (withCentre, centre) = drawn.addingPoint(i * 20.0 + along, -20.0)
+            withCentre.addingCurve { SketchCurve.Circle(it, centre, 3.0) }.first
+        }
+    }
+
+    @Test
+    fun aSquareMovedFindsNoMeetingOfTheRoundsItDoesNotReachAgain() {
+        // 50 squares and 30 pairs of circles that cross: their meetings are found once, and kept.
+        val sketch = withCircles(squares(50, gap = 20.0), 30)
+        val evaluator = Evaluator()
+        assertEquals(emptyList(), evaluator.evaluate(extruded(sketch)).problems)
+        val first = evaluator.meetingsFound
+        assertTrue(first > 0, "the crossing circles' meetings are found the first time")
+        // The first square moved, as a drag step moves it: its lines meet no circle.
+        val corners = sketch.curves.filterIsInstance<SketchCurve.Line>().take(4).flatMap { it.ends }.toSet()
+        val moved = sketch.copy(points = sketch.points.map { if (it.id in corners) it.copy(x = it.x + 1.5, y = it.y + 0.5) else it })
+        assertEquals(emptyList(), evaluator.evaluate(extruded(moved)).problems)
+        assertEquals(first, evaluator.meetingsFound, "no meeting of the circles found again")
+        // A circle moved finds again only the meetings it takes part in: with its neighbours, not every circle's.
+        val circle = moved.curves.filterIsInstance<SketchCurve.Circle>().first()
+        val shifted = moved.copy(points = moved.points.map { if (it.id == circle.centre) it.copy(y = it.y + 0.5) else it })
+        assertEquals(emptyList(), evaluator.evaluate(extruded(shifted)).problems)
+        val again = evaluator.meetingsFound - first
+        assertTrue(again in 1..FEW_MEETINGS, "only the moved circle's meetings found again: $again of $first")
+    }
+
+    @Test
+    fun aSquareMovedCutsAndLooksRoundItsOwnPartAloneOfAllTheSketch() {
+        // 200 squares apart: moving one, as a drag step moves it, cuts it and walks its loop again, and no other square.
+        val sketch = squares(200, gap = 20.0)
+        val evaluator = Evaluator()
+        assertEquals(emptyList(), evaluator.evaluate(extruded(sketch)).problems)
+        val first = evaluator.sketchPartsFound
+        assertEquals(400L, first, "each square cut and looked round once, the first time")
+        val corners = sketch.curves.filterIsInstance<SketchCurve.Line>().take(4).flatMap { it.ends }.toSet()
+        repeat(STEPS) { step ->
+            val moved = sketch.copy(points = sketch.points.map { if (it.id in corners) it.copy(x = it.x + 0.1 * (step + 1)) else it })
+            val before = evaluator.sketchPartsFound
+            assertEquals(emptyList(), evaluator.evaluate(extruded(moved)).problems)
+            assertEquals(2L, evaluator.sketchPartsFound - before, "the moved square's part alone, cut and looked round, at step $step")
+        }
+    }
 }
+
+// Drag steps taken.
+private const val STEPS = 5
+
+// The meetings one circle moved takes part in: with its partner as the drawing is cut, then the six pairs of the two
+// circles' four arcs as it is checked.
+private const val FEW_MEETINGS = 7L

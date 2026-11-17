@@ -1163,7 +1163,10 @@ data class BSplineSurface(
      * a search ends at a crease or the seam, the piece beyond is searched from there. The nearest is kept. A search
      * that ran across a crease would be led by the wrong side's slope.
      */
-    override fun parameters(p: Vec3): Vec2 = found(p).uv
+    override fun parameters(p: Vec3): Vec2 = settledNear?.takeIf { it.first == p }?.second ?: found(p).uv
+
+    /** The last point whose parameters were found beside others known ([parametersNear]), with them: asked for next, not searched for. */
+    private var settledNear: Pair<Vec3, Vec2>? = null
 
     /**
      * A distance within which no point of the surface lies of [p]: each of its points lies within its piece's reach of
@@ -1185,7 +1188,7 @@ data class BSplineSurface(
      * fit. Else as [parameters] finds them.
      */
     internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 =
-        searchedFrom(p, near).takeIf { point(it).distanceTo(p) <= within } ?: found(p).uv
+        searchedFrom(p, near).takeIf { point(it).distanceTo(p) <= within }?.also { settledNear = p to it } ?: found(p).uv
 
     /**
      * The nearest searched for from the nearest of the spread, and where that is further than nothing could lie, from

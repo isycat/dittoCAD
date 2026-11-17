@@ -1,10 +1,12 @@
 package dittocad.ui
 
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import kotlin.math.acos
 import kotlin.math.sin
@@ -103,3 +105,10 @@ private const val STRAIGHT_ENOUGH = 1e-6
 private const val PI_LESS = kotlin.math.PI - 1e-6
 private const val QUARTER = 4.0
 private const val CORNER_AND_ENDS = 3
+
+/** Why a click with the fillet or the chamfer [tool] at [at] made nothing, and what to do instead. */
+fun noCorner(at: Vec3, tool: SketchTool) = Problem(
+    if (tool == SketchTool.FILLET) "A fillet rounds a corner where two lines meet" else "A chamfer cuts a corner where two lines meet",
+    at = listOf(at),
+    remedy = "Click the point where two lines meet at an angle",
+)

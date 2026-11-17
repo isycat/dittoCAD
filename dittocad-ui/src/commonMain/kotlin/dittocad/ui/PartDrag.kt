@@ -8,6 +8,7 @@ import dittocad.model.evaluation.Collisions
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.Snapping
+import dittocad.model.evaluation.patternHolding
 import dittocad.viewport.Camera
 import dittocad.viewport.Ray
 
@@ -38,7 +39,9 @@ internal fun Session.partDragAt(pick: Pick?, ray: Ray, facing: Vec3, perPixel: (
     if (view.inPart) return null
     val key = (pick as? Pick.OnFace)?.key ?: return null
     val part = view.drawing.partOf(key.body)
-    if (view.selection != Selection.Part(part) || part == document.parts.first().id || part == active) return null
+    // The first part, the one being edited and a pattern's copy (placed from its source) stay where they are.
+    val fixed = part == document.parts.first().id || part == active || document.patternHolding(part) != null
+    if (view.selection != Selection.Part(part) || fixed) return null
     val direction = ray.direction.normalized()
     val seen = ray.origin + direction * ((faceMiddle(key) - ray.origin) dot direction)
     val placements = joined().placements

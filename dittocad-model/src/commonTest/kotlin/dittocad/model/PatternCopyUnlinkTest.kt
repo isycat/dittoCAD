@@ -5,6 +5,8 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Across
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
@@ -14,6 +16,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.TurnAxis
 import dittocad.model.document.VolumePlacement
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -155,5 +158,49 @@ class PatternCopyUnlinkTest {
         val placed = part.updating(cube) { it.copy(placement = VolumePlacement(by = listOf("0 mm", "5 mm", "0 mm"), angle = "30 deg")) }
         val (patterned, pattern) = placed.adding("row", PatternFeature(cube, Placement.Along(Axis.X, "20 mm"), "3"))
         everyCopyStaysWhereItStood(patterned, pattern)
+    }
+
+    /** Copies along a slanted line on the model, in rows too, each unlinked where it stood, as the move that put it there. */
+    @Test
+    fun everyCopyAlongALineOnTheModelStandsWhereItStood() {
+        val (part, cube) = cube()
+        val slant = kotlin.math.sqrt(0.5)
+        val (lined, line) = part.adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))))
+        val along = Placement.Along(spacing = "22 mm", along = TurnAxis.Construction(line))
+        val (patterned, pattern) = lined.adding("row", PatternFeature(cube, along, "3", across = Across(Axis.Z, "15 mm", "2")))
+        assertNull(patterned.whyNotUnlinkableCopy(pattern, 2))
+        everyCopyStaysWhereItStood(patterned, pattern)
+    }
+
+    /** Holes cut along a slanted line: one unlinked cuts where it cut. */
+    @Test
+    fun aCutCopyAlongALineOnTheModelCutsWhereItCut() {
+        val (plate, _) = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("100 mm", "100 mm"), "5 mm"))
+        val (holed, hole) = plate.adding(
+            "hole",
+            ExtrudeFeature(
+                ProfileDefinition.Rectangle("4 mm", "4 mm"),
+                "10 mm",
+                origin = listOf("8 mm", "8 mm", "-2 mm"),
+                operation = Operation.Cut(),
+            ),
+        )
+        val slant = kotlin.math.sqrt(0.5)
+        val (lined, line) = holed.adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))))
+        val along = Placement.Along(spacing = "20 mm", along = TurnAxis.Construction(line))
+        val (part, pattern) = lined.adding("holes", PatternFeature(hole, along, "3", Operation.Cut()))
+        val before = evaluate(part)
+        val plateOf = { evaluation: Evaluation -> evaluation.bodies.getValue(BodyId("F1")) }
+        val (unlinked, copy) = assertNotNull(part.unlinkingCopy(pattern, 3, before))
+        val after = evaluate(unlinked)
+        assertTrue(
+            kotlin.math.abs(MassProperties.of(plateOf(before)).volume - MassProperties.of(plateOf(after)).volume) <= 1e-6,
+            "the plate as it was",
+        )
+        assertTrue(
+            MassProperties.of(plateOf(before)).centroid.distanceTo(MassProperties.of(plateOf(after)).centroid) <= 1e-6,
+            "cut where it cut",
+        )
+        assertTrue(unlinked.feature(copy).definition.operation is Operation.Cut, "the copy cuts")
     }
 }

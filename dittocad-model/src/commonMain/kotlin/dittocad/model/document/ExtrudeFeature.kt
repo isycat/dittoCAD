@@ -21,4 +21,9 @@ data class ExtrudeFeature(
     override fun namesRead(scripts: Frontend?): Set<String> = expressions.flatMap(::namesIn).toSet()
 
     override val sketchesRead: List<FeatureId> get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch)
+
+    override fun relinking(from: FaceLink, to: FaceLink): ExtrudeFeature = copy(
+        profile = if (profile is ProfileDefinition.Face && profile.link == from) ProfileDefinition.Face(to) else profile,
+        extent = if (extent is Extent.UpToFace && extent.link == from) Extent.UpToFace(to) else extent,
+    )
 }

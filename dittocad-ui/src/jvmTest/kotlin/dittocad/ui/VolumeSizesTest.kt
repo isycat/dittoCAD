@@ -12,6 +12,8 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
@@ -27,6 +29,7 @@ import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.TurnAxis
 import dittocad.viewport.Annotation
 import kotlin.math.PI
 import kotlin.math.abs
@@ -124,6 +127,31 @@ class VolumeSizesTest {
             pressed.setDrivenSize(pulled, size, "2 mm")
             assertEquals("2 mm", (pressed.part.feature(pulled).definition as FaceMoveFeature).distance, "set there")
         }
+    }
+
+    /** Two copies along a slanted line on the model: the way they go is read off the source and its copy, so both show. */
+    @Test
+    fun aPatternOfTwoAlongASlantedLineShowsItsSpacingAndItsHandle() {
+        val slant = kotlin.math.sqrt(0.5)
+        val (lined, line) = session.part.adding(
+            "line",
+            ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))),
+        )
+        val (part, pattern) = lined.adding(
+            "repeat",
+            PatternFeature(swept, Placement.Along(spacing = "40 mm", along = TurnAxis.Construction(line)), "2"),
+        )
+        val two = Session(part, "two")
+        assertEquals(emptyList(), two.evaluation.problems)
+        val spacing = sizesOf(pattern, two).single { it.label == SizeField.SPACING.label }.annotation as Annotation.Span
+        val step = spacing.to - spacing.from
+        assertEquals(40.0, step.length, 1e-6, "as far as the spacing")
+        assertEquals(1.0, step.normalized() dot Vec3(slant, slant, 0.0), 1e-6, "along the line")
+        two.view.select(Selection.Feature(pattern))
+        val handle = checkNotNull(handlesShown(two)).second.single { it.name == HandleName.SPACING }
+        assertEquals(1.0, handle.direction dot Vec3(slant, slant, 0.0), 1e-6, "its handle along the line too")
+        two.dragTo(pattern, checkNotNull(handle.drag(handle.length + 5.0)))
+        assertEquals("45 mm", ((two.part.feature(pattern).definition as PatternFeature).placement as Placement.Along).spacing)
     }
 
     private fun lengthOf(written: String) = written.removeSuffix(" mm").toDouble()

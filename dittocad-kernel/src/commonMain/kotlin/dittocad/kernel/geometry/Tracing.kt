@@ -49,9 +49,7 @@ internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> B
     // A touching point where the surfaces do not cross is all they share there.
     val crossingTouches = touches.filter { it.directions.isNotEmpty() }
     val touching = if (crossingTouches.isEmpty()) emptyList() else touchingBranches(meeting, crossingTouches, region)
-    val onTouching = { seed: Found.Seed ->
-        touching.any { branch -> branch.point(branch.parameter(seed.point)).distanceTo(seed.point) <= seed.radius }
-    }
+    val onTouching = { seed: Found.Seed -> touching.any { it.passesWithin(seed.point, seed.radius) } }
     val plain = Branches(meeting, region).also { found.filterIsInstance<Found.Seed>().filterNot(onTouching).forEach(it::take) }.followed
     return SurfaceIntersection.Curves(touching + plain, touches.map(Touch::point))
 }
@@ -160,6 +158,10 @@ private const val SAME_TOUCH = 1e-9
  */
 object TracingWork {
     var cells: Long = 0L
+        internal set
+
+    /** How many times a curve leaving a point where two surfaces touch was solved for where it lies a distance out ([Cap]). */
+    var capPoints: Long = 0L
         internal set
 }
 

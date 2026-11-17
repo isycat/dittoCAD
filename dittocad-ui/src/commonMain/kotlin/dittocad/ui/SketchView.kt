@@ -31,7 +31,10 @@ import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -531,7 +534,8 @@ class SketchPointer(
     /** The point nearest [at] within reach, the sketch's origin among them, but those in [except]. */
     private fun pointAt(at: Offset, except: Set<SketchPointId> = emptySet()): SketchPointId? {
         val solved = solved ?: return null
-        return solved.geometry.points.entries.filter { it.key !in except }
+        val near = nearOnPlane(at)
+        return solved.geometry.points.entries.filter { it.key !in except && (near == null || near.holds(it.value)) }
             .mapNotNull { (id, point) -> screen(point)?.let { id to (it - at).getDistance() } }
             .filter { it.second <= reach }
             .minByOrNull { it.second }?.first
@@ -562,10 +566,22 @@ class SketchPointer(
     /** The curve drawn within reach of [at], the nearest, but those in [except]. */
     private fun curveAt(at: Offset, except: Set<SketchCurveId> = emptySet()): SketchCurveId? {
         val solved = solved ?: return null
-        return sketch?.curves?.filter { it.id !in except }?.mapNotNull { curve ->
+        // Only a curve whose box on the plane comes near the pointer is looked at on the screen: a large sketch's others
+        // are passed over without a point of them projected.
+        val near = nearOnPlane(at)
+        val looked = sketch?.curves?.filter { it.id !in except && (near == null || mayReach(it, solved, near.centre, near.room)) }
+        return looked?.mapNotNull { curve ->
             curvePoints(curve, solved).mapNotNull(::screen).zipWithNext().minOfOrNull { (a, b) -> distanceToSegment(at, a, b) }
                 ?.takeIf { it <= reach }?.let { curve.id to it }
         }?.minByOrNull { it.second }?.first
+    }
+
+    /** Where on the plane the pointer at [at] reaches, with room to spare; null where the plane cannot say. */
+    private fun nearOnPlane(at: Offset): PlaneReach? {
+        val centre = onPlane(at) ?: return null
+        val across = listOf(Offset(reach, 0f), Offset(0f, reach), Offset(-reach, 0f), Offset(0f, -reach))
+            .map { onPlane(at + it) ?: return null }
+        return PlaneReach(centre, across.maxOf { it.distanceTo(centre) } * REACH_ROOM)
     }
 
     /**
@@ -588,9 +604,10 @@ class SketchPointer(
     /** The middle of the line, but those in [except], drawn within reach of [at], the nearest. */
     private fun middleAt(at: Offset, except: Set<SketchCurveId>): Placed.OnMiddle? {
         val solved = solved ?: return null
+        val near = nearOnPlane(at)
         return sketch?.curves?.filterIsInstance<SketchCurve.Line>()?.filter { it.id !in except }?.mapNotNull { line ->
             val ends = listOf(line.start, line.end).mapNotNull(solved.geometry.points::get).takeIf { it.size == 2 }
-            val middle = ends?.let { (a, b) -> (a + b) * HALF }
+            val middle = ends?.let { (a, b) -> (a + b) * HALF }?.takeIf { near == null || near.holds(it) }
             middle?.let(::screen)?.let { (it - at).getDistance() }?.takeIf { it <= reach }?.let { Placed.OnMiddle(line.id, middle) to it }
         }?.minByOrNull { it.second }?.first
     }
@@ -615,6 +632,8 @@ class SketchPointer(
     fun click(at: Offset, adding: Boolean) = space?.click(at, adding) ?: planeClick(at, adding)
 
     private fun planeClick(at: Offset, adding: Boolean) {
+        // A size waiting to be typed waits no more once anything else is clicked.
+        mode.sizing = null
         mode.arming?.let { return armedClick(it, at) }
         if (mode.tool in PICKING) return pickOrOffset(at, adding)
         val placed = placedAt(at) ?: return
@@ -737,23 +756,42 @@ class SketchPointer(
     private fun reshape(at: Offset) {
         val solved = solved ?: return
         val sketch = sketch ?: return
-        val corner = pointAt(at)?.let { FilletCorner.at(sketch, solved, it) }
-        if (mode.tool == SketchTool.FILLET) {
-            corner?.let {
-                val radius = startingRadius(solved, it)
-                draw { drawn -> drawn.filleted(solved, it, radius, startingSize(radius)) ?: drawn }
-            }
-        } else if (mode.tool == SketchTool.CHAMFER) {
-            corner?.let {
-                val distance = startingChamfer(solved, it)
-                draw { drawn -> drawn.chamfered(solved, it, distance, startingSize(distance)) ?: drawn }
-            }
+        if (mode.tool == SketchTool.FILLET || mode.tool == SketchTool.CHAMFER) {
+            cornerClicked(at, sketch, solved)
         } else if (mode.tool == SketchTool.TRIM) {
-            trimAt(at)?.let { piece -> reshaped { it.trimmed(solved, piece) } }
-            mode.trimming = null
+            trimClicked(at, solved)
         } else {
             onPlane(at)?.let { on -> lengthenOrPart(sketch, solved, curveAt(at), on) }
         }
+    }
+
+    /**
+     * A click at [at] with the fillet or the chamfer tool: the corner there rounded or cut, and its size, the radius or
+     * the distance back, waiting to be typed; or, where no two lines meet there, why not said there.
+     */
+    private fun cornerClicked(at: Offset, sketch: SketchDefinition, solved: SolvedSketch) {
+        val corner = pointAt(at)?.let { FilletCorner.at(sketch, solved, it) }
+            ?: return onPlane(at)?.let { session.refuse(noCorner(lifted(solved.frame, it), mode.tool)) } ?: Unit
+        session.view.refused = null
+        val fillet = mode.tool == SketchTool.FILLET
+        val size = if (fillet) startingRadius(solved, corner) else startingChamfer(solved, corner)
+        draw { drawn ->
+            if (fillet) {
+                drawn.filleted(solved, corner, size, startingSize(size)) ?: drawn
+            } else {
+                drawn.chamfered(solved, corner, size, startingSize(size)) ?: drawn
+            }
+        }
+        val sized: (SketchConstraint) -> Boolean = { if (fillet) it is SketchConstraint.Radius else it is SketchConstraint.Distance }
+        mode.sizing = this.sketch?.constraints?.indexOfLast(sized)?.takeIf { it >= 0 }
+    }
+
+    /** A click at [at] with the trim tool: the piece of the curve there taken away; or, on no curve, why not said there. */
+    private fun trimClicked(at: Offset, solved: SolvedSketch) {
+        mode.trimming = null
+        val piece = trimAt(at) ?: return onPlane(at)?.let { session.refuse(noCurveToTrim(lifted(solved.frame, it))) } ?: Unit
+        session.view.refused = null
+        reshaped { it.trimmed(solved, piece) }
     }
 
     /** A click at [on] with the split or the extend tool, on [curve]: that curve parted there or lengthened; or why not, said there. */
@@ -896,12 +934,51 @@ class SketchPointer(
         val sketch = sketch ?: return false
         if (mode.arming != null) return false
         if (mode.tool == SketchTool.LINE) return arcFrom(at, sketch, solved)
+        if (mode.tool == SketchTool.TRIM) return sweepFrom(at)
         if (mode.tool != SketchTool.SELECT) return false
         val item = itemAt(at)
         val from = onPlane(at) ?: return false
         mode.dragged = radiusAt(item, from, sketch, solved) ?: pointsAt(item, from, sketch, solved) ?: return false
         session.beginGesture()
         return true
+    }
+
+    /** A press at [at] with the trim tool: a drag from it trims every piece of a curve it crosses, all one edit. */
+    private fun sweepFrom(at: Offset): Boolean {
+        mode.sweeping = TrimSweep(at)
+        session.beginGesture()
+        return true
+    }
+
+    /** The trim tool's drag on to [at]: each piece of a curve it passes over on the way trimmed, as a click there would. */
+    private fun sweepTo(sweep: TrimSweep, at: Offset) {
+        val along = at - sweep.last
+        val steps = max(1, ceil(along.getDistance() / (reach / 2)).toInt())
+        var trimmed = sweep.trimmed
+        for (step in (if (sweep.moved) 1 else 0)..steps) {
+            val solved = solved ?: break
+            val piece = trimAt(sweep.last + along * (step.toFloat() / steps)) ?: continue
+            session.editSketch(feature) { it.trimmed(solved, piece) }
+            trimmed++
+        }
+        mode.sweeping = TrimSweep(at, trimmed, moved = true)
+        mode.trimming = null
+    }
+
+    /** Lets the trim tool's drag go: what it trimmed is one edit; one that crossed no curve says so. */
+    private fun sweepDone(sweep: TrimSweep) {
+        mode.sweeping = null
+        session.endGesture()
+        when {
+            // Let go where it was pressed, it is a click, which trims there as any click does.
+            !sweep.moved -> Unit
+            sweep.trimmed == 0 -> session.view.announce(NOTHING_SWEPT)
+            else -> {
+                session.view.refused = null
+                mode.placed = emptyList()
+                mode.drawn()
+            }
+        }
     }
 
     /** Where a tangent arc from [placed] starts: the end of a line or an arc there; null where it is no such end. */
@@ -941,11 +1018,19 @@ class SketchPointer(
     fun dragTo(at: Offset) = space?.dragTo(at) ?: planeDragTo(at)
 
     private fun planeDragTo(at: Offset) {
-        if (mode.arcing != null) {
-            mode.arcing = at
-            mode.pointer = onPlane(at)
-            return
+        val sweep = mode.sweeping
+        when {
+            sweep != null -> sweepTo(sweep, at)
+            mode.arcing != null -> {
+                mode.arcing = at
+                mode.pointer = onPlane(at)
+            }
+            else -> dragPoints(at)
         }
+    }
+
+    /** The selection tool's drag on to [at]: the points, or the radius, it took moved that far. */
+    private fun dragPoints(at: Offset) {
         val drag = mode.dragged ?: return
         val pointer = onPlane(at) ?: return
         drag.radius?.let { round ->
@@ -981,6 +1066,7 @@ class SketchPointer(
     fun drop() = space?.drop() ?: planeDrop()
 
     private fun planeDrop() {
+        mode.sweeping?.let { return sweepDone(it) }
         mode.arcing?.let { to ->
             mode.arcing = null
             // Let go where it was pressed, it was a click on the chain's end, which ends nothing.
@@ -1003,6 +1089,37 @@ class SketchPointer(
         session.endGesture()
     }
 }
+
+/** The pointer's reach on a sketch's plane: within [room] of [centre], the place under it. */
+private class PlaneReach(val centre: Vec2, val room: Double) {
+    /** Whether [point] may be within the pointer's reach: false where it surely is not. */
+    fun holds(point: Vec2) = abs(point.x - centre.x) <= room && abs(point.y - centre.y) <= room
+}
+
+/** Whether [curve], as [solved] has it, has a box on the plane within [room] of [centre]: false where it surely is not near. */
+private fun mayReach(curve: SketchCurve, solved: SolvedSketch, centre: Vec2, room: Double): Boolean {
+    val points = solved.geometry.points
+    fun near(min: Vec2, max: Vec2) =
+        centre.x >= min.x - room && centre.x <= max.x + room && centre.y >= min.y - room && centre.y <= max.y + room
+    return when (curve) {
+        is SketchCurve.Line -> {
+            val a = points[curve.start] ?: return true
+            val b = points[curve.end] ?: return true
+            near(Vec2(minOf(a.x, b.x), minOf(a.y, b.y)), Vec2(maxOf(a.x, b.x), maxOf(a.y, b.y)))
+        }
+        is SketchCurve.Circle -> roundNear(points[curve.centre], solved.geometry.radii[curve.id] ?: curve.radius, ::near)
+        is SketchCurve.Arc -> roundNear(points[curve.centre], solved.geometry.radii[curve.id] ?: curve.radius, ::near)
+        else -> true
+    }
+}
+
+/** Whether the box round a circle about [middle] of [radius] is [near]; true where its centre is not known. */
+private fun roundNear(middle: Vec2?, radius: Double, near: (Vec2, Vec2) -> Boolean): Boolean =
+    middle == null || near(middle - Vec2(radius, radius), middle + Vec2(radius, radius))
+
+// How much further than the pointer's reach measured on the plane a curve's box is still looked at: room for the view's
+// perspective across the reach.
+private const val REACH_ROOM = 2.0
 
 private fun distanceToSegment(point: Offset, a: Offset, b: Offset): Float {
     val along = b - a

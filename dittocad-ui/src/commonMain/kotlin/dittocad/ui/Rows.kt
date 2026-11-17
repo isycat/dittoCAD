@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.FeatureId
 
 /** [selection] as the rows of the elements panel it picks: itself, or each of several. */
@@ -29,11 +30,53 @@ fun toggledRow(current: Selection, row: Selection, isDatum: (FeatureId) -> Boole
     return rowsOf(if (row in now) now - row else now + row)
 }
 
-/** Several rows in words: "2 elements, 1 volume". */
-fun rowsInWords(selection: Selection.Rows): String = listOf(
-    selection.rows.count { it is Selection.Element } to ("element" to "elements"),
-    selection.rows.count { it !is Selection.Element } to ("volume" to "volumes"),
-).filter { it.first > 0 }.joinToString(", ") { (count, words) -> "$count ${if (count == 1) words.first else words.second}" }
+/** Several rows in words: "2 elements, 1 volume", "1 volume, 1 face". */
+fun rowsInWords(selection: Selection.Rows): String {
+    val onModel = selection.rows.filter { it.picks.let { picks -> picks.faces.size + picks.edges.size + picks.vertices.size > 0 } }
+    val picks = onModel.map { it.picks }
+    return listOf(
+        selection.rows.count { it is Selection.Element } to ("element" to "elements"),
+        selection.rows.count { it !is Selection.Element && it !in onModel } to ("volume" to "volumes"),
+        picks.sumOf { it.faces.size } to ("face" to "faces"),
+        picks.sumOf { it.edges.size } to ("edge" to "edges"),
+        picks.sumOf { it.vertices.size } to ("vertex" to "vertices"),
+    ).filter { it.first > 0 }.joinToString(", ") { (count, words) -> "$count ${if (count == 1) words.first else words.second}" }
+}
+
+/**
+ * The volume [selection] holds, with what is clicked with Ctrl beside it kept with it (a volume and the face to mirror
+ * it in): a volume picked alone, a body or a feature that made one, or the first of two rows, the second faces, edges,
+ * vertices or construction geometry; null where no volume is held so.
+ */
+internal fun Session.volumeHeld(selection: Selection): Selection? = when (selection) {
+    is Selection.Body -> selection
+    is Selection.Feature -> selection.takeIf {
+        it.id !in evaluation.datums && part.featureOrNull(it.id)?.definition !is ConstructionFeature &&
+            evaluation.featureBodies[it.id].orEmpty().isNotEmpty()
+    }
+    is Selection.Rows -> selection.rows.takeIf { it.size == 2 && heldBeside(it[1]) != null }?.first()?.let { volumeHeld(it) }
+    else -> null
+}
+
+/**
+ * [selection], which holds a volume, with what is picked beside it as [change] makes it: the volume alone where nothing
+ * is left beside it.
+ */
+internal fun Session.besideVolume(selection: Selection, change: (Selection.Mixed) -> Selection): Selection {
+    val volume = checkNotNull(volumeHeld(selection))
+    val now = (selection as? Selection.Rows)?.rows?.get(1)?.let(::heldBeside) ?: Selection.Mixed(emptyList(), emptyList(), emptyList())
+    val next = change(now)
+    return if (next == Selection.Empty) volume else Selection.Rows(listOf(volume, next))
+}
+
+// The faces, edges, vertices and construction geometry [row] picks beside a volume; null for a row of anything else.
+private fun Session.heldBeside(row: Selection): Selection.Mixed? = when (row) {
+    is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> row.picks
+    is Selection.Feature -> row.takeIf {
+        it.id in evaluation.datums
+    }?.let { Selection.Mixed(emptyList(), emptyList(), emptyList(), listOf(it.id)) }
+    else -> null
+}
 
 /** [rows] that the part still has: elements and volumes an edit took away are let go. */
 internal fun Session.stillThere(rows: Selection.Rows): Selection = rowsOf(

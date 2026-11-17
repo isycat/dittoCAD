@@ -39,7 +39,7 @@ enum class SketchTool(
     SELECT("Select"),
     LINE("Line", places = true),
     RECTANGLE("Rectangle", places = true, way = "Rectangle from 2 &corners"),
-    CENTRE_RECTANGLE("Centre rectangle", places = true, listed = false, way = "C&entre rectangle", types = false),
+    CENTRE_RECTANGLE("Centre rectangle", places = true, listed = false, way = "C&entre rectangle"),
     CIRCLE("Circle", places = true, way = "Circle by &centre and radius"),
     CIRCLE_2_POINTS("Circle from 2 points", places = true, listed = false, way = "Circle from &2 points", types = false),
     CIRCLE_3_POINTS("Circle from 3 points", places = true, listed = false, way = "Circle from &3 points", types = false),
@@ -176,6 +176,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** The pattern just made, by its place among the sketch's constraints, while its count and step can be typed. */
     var patterning: Int? by mutableStateOf(null)
 
+    /** The size a fillet or a chamfer just made holds, by its place among the sketch's constraints, while it can be typed. */
+    var sizing: Int? by mutableStateOf(null)
+
     /** The offset being placed, while one is, following the pointer until it is placed. */
     var offsetting: OffsetPlacing? by mutableStateOf(null)
 
@@ -215,6 +218,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** Where a drag with the Line tool from its chain's end is, on the screen, drawing a tangent arc: null while none is. */
     var arcing: androidx.compose.ui.geometry.Offset? by mutableStateOf(null)
 
+    /** With the trim tool, the drag under way that trims each piece of a curve it crosses: null while none is. */
+    var sweeping: TrimSweep? by mutableStateOf(null)
+
     /** With the trim tool, the piece of the curve under the pointer a click would take. */
     var trimming: TrimPiece? by mutableStateOf(null)
 
@@ -253,6 +259,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
             it.finish()
         }
         patterning = null
+        sizing = null
         // A line's chain goes on as a tangent arc from its end, and an arc's as a line, when the other tool is taken.
         val chained = placed.lastOrNull().takeIf { setOf(tool, next) == CHAINING }
         tool = next
@@ -264,6 +271,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
         arcRadius = null
         hovered = null
         trimming = null
+        sweeping = null
         arcing = null
     }
 

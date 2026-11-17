@@ -26,7 +26,8 @@ data class Assembly(val id: AssemblyId, val name: String, val parent: AssemblyId
 
 /**
  * What makes an assembly an instance of assembly [source]: everything in it stands where the source's own stands, moved
- * by the placement with its origin at [origin] and its X and Y along [x] and [y], as a [PartPlace] writes one.
+ * by the placement with its origin at [origin] and its X and Y along [x] and [y], as a [PartPlace] writes one. Where
+ * [mirrored], it is first reflected in the YZ plane: a mirror of the source, its parts the mirror images of the source's.
  */
 @Serializable
 data class AssemblyLink(
@@ -34,12 +35,14 @@ data class AssemblyLink(
     val origin: List<Double> = listOf(0.0, 0.0, 0.0),
     val x: List<Double> = listOf(1.0, 0.0, 0.0),
     val y: List<Double> = listOf(0.0, 1.0, 0.0),
+    val mirrored: Boolean = false,
 )
 
 /**
  * What makes a part a linked instance of part [source]: it is made as the source is made, every edit of the source
  * showing in it and an edit made on it made on the source, and stands where its own place puts it. Unlinked, it holds
- * a copy of its own.
+ * a copy of its own. A [mirrored] instance is the source's mirror image: made as the source is, then reflected in the
+ * plane of its own Y and Z axes, so a part's place, which only moves and turns, can stand it anywhere.
  */
 @Serializable
-data class PartLink(val source: PartId)
+data class PartLink(val source: PartId, val mirrored: Boolean = false)

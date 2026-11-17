@@ -126,9 +126,15 @@ sealed interface SketchSolution {
 
     /**
      * Solving stopped after the [steps] its unknowns allow with the relations neither holding nor settled where no step
-     * brings them closer, so where it got to answers nothing.
+     * brings them closer, so where it got to answers nothing: the [unsettled] relations, by index, those of the pieces
+     * that did not settle, whose points stay where they were drawn.
      */
-    data class Unsettled(override val points: List<Vec2>, override val radii: List<Double>, val steps: Int) : SketchSolution
+    data class Unsettled(
+        override val points: List<Vec2>,
+        override val radii: List<Double>,
+        val steps: Int,
+        val unsettled: List<Int> = emptyList(),
+    ) : SketchSolution
 }
 
 /**
@@ -175,13 +181,19 @@ class SketchSolver(
         }
         KeptPieces.keep(keyed.indices.associate { keyed[it].second to pieces[it].second })
         val values = start.copyOf()
-        pieces.forEach { (piece, solved) -> piece.unknowns.place(solved.values, values) }
+        val unsettled = pieces.filter { (_, solved) -> !solved.relaxed.settled || solved.relaxed.conflicting == null }
+        // A piece that did not settle stays as drawn: where relaxing left it answers nothing.
+        pieces.filter { it !in unsettled }.forEach { (piece, solved) -> piece.unknowns.place(solved.values, values) }
         val (points, radii) = Unknowns.split(system, values)
         val results = pieces.map { it.second }
-        val unsettled = results.filter { !it.relaxed.settled || it.relaxed.conflicting == null }
         val conflicting = results.filter { it.relaxed.residual > tolerance }
         return when {
-            unsettled.isNotEmpty() -> SketchSolution.Unsettled(points, radii, unsettled.maxOf { it.relaxed.limit })
+            unsettled.isNotEmpty() -> SketchSolution.Unsettled(
+                points,
+                radii,
+                unsettled.maxOf { it.second.relaxed.limit },
+                unsettled.flatMap { it.first.relations }.sorted(),
+            )
             conflicting.isNotEmpty() -> SketchSolution.Conflict(
                 points,
                 radii,

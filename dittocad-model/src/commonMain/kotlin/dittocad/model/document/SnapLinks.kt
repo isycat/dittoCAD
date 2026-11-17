@@ -69,6 +69,14 @@ sealed interface Anchor {
     }
 }
 
+/** This place found by [to] wherever it was found by [from]: the faces a corner or an edge lies on, or the face it is on. */
+fun Anchor.relinked(from: FaceLink, to: FaceLink): Anchor = when (this) {
+    is Anchor.Corner -> copy(faces = faces.map { it.relinked(from, to) })
+    is Anchor.OnEdge -> copy(faces = faces.map { it.relinked(from, to) })
+    is Anchor.OnFace -> copy(face = face.relinked(from, to))
+    is Anchor.OnPlane -> this
+}
+
 /** The document with [link] made: one already made for any of the same numbers, an arrow of its handle, is replaced. */
 fun Document.linkingSnap(link: SnapLink): Document = copy(snapLinks = snapLinks.filterNot { it.handle overlaps link.handle } + link)
 

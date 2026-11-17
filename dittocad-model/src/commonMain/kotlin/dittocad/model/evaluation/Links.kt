@@ -41,7 +41,7 @@ fun linkTo(body: BodyId, face: FaceName): FaceLink = FaceLink(body, if (isPiece(
  * The faces of the link's body it names: the face itself, or the pieces later features split it into; where it names a
  * piece no longer there, as when the cut that split it is gone, the whole face the piece was of.
  */
-internal fun FaceLink.faces(bodies: Map<BodyId, Body>): List<Face> {
+fun FaceLink.faces(bodies: Map<BodyId, Body>): List<Face> {
     val name = FaceName(made)
     val faces = bodies[body]?.faces.orEmpty()
     return faces.filter { it.name == name || baseOf(it.name).value == made || name in it.origins }

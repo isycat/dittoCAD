@@ -34,7 +34,9 @@ fun Document.assembliesHolding(part: PartId): List<AssemblyId> =
 fun Document.removingAssembly(assembly: AssemblyId): Document {
     val gone = assembliesWithin(assembly)
     val goneParts = parts.filter { it.assembly in gone }.map { it.id }.toSet()
-    val kept = assemblies.filter { it.id !in gone && it.link?.source in gone }.fold(this) { document, instance ->
+    // A pattern of what goes is dissolved first, so its copies are unlinked as any instance is.
+    val freed = copy(patterns = patterns.filterNot { pattern -> pattern.assemblies.any { it in gone } })
+    val kept = freed.assemblies.filter { it.id !in gone && it.link?.source in gone }.fold(freed) { document, instance ->
         document.unlinkingAssembly(instance.id) ?: document
     }
     val unlinked = kept.parts.filter { it.id !in goneParts && kept.sourceOf(it.id) in goneParts }.fold(kept) { document, instance ->
@@ -42,7 +44,7 @@ fun Document.removingAssembly(assembly: AssemblyId): Document {
     }
     return goneParts.fold(unlinked.copy(assemblies = unlinked.assemblies.filterNot { it.id in gone })) { document, part ->
         document.removingPart(part)
-    }.followingInstances()
+    }.withoutGonePatterns().followingInstances()
 }
 
 /** The document with [part] moved into [into], or to the document's own level; unchanged where that cannot hold it. */

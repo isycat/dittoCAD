@@ -90,8 +90,13 @@ internal sealed interface Seen {
  * there are, or all of them where it goes through them one by one. [apartFrom] and [having] ask the least: that the
  * bodies it did not take keep out of a box, or still have nothing it looks for.
  */
-internal class Watched(private val bodies: Map<BodyId, Body>, private val identities: Map<BodyId, String>, private val linear: Double) :
-    Map<BodyId, Body> {
+internal class Watched(
+    private val bodies: Map<BodyId, Body>,
+    private val identities: Map<BodyId, String>,
+    private val linear: Double,
+    /** The box of volumes that are not among these and lie about them all the same: those of a part's other chains ([Ahead]). */
+    private val around: Aabb? = null,
+) : Map<BodyId, Body> {
     val seen = LinkedHashSet<Seen>()
 
     override val size: Int get() = keys.size
@@ -142,7 +147,7 @@ internal class Watched(private val bodies: Map<BodyId, Body>, private val identi
 
     /** What [measure] makes of the box all the bodies there lie in together, [what] naming it in the cache: noted as that value alone. */
     fun <T : Any> measured(what: String, measure: (Aabb?) -> T): T =
-        measure(boxOf(bodies.values)).also { seen += Seen.Measured(what, it, measure) }
+        measure(listOfNotNull(boxOf(bodies.values), around).reduceOrNull(Aabb::union)).also { seen += Seen.Measured(what, it, measure) }
 }
 
 /** The bodies of these that have what [has] looks for; noted as [Watched.having] notes it where they are watched. */

@@ -53,6 +53,9 @@ private val SWELL = 3.0 / (2.0 + cos(2 * PI / PER_TURN))
 /** The most cells the searches for the curves look at, a quarter above what they take. */
 private const val CELLS = 23_800L
 
+/** The most searches for a flank's nearest point, a quarter above the 21,690 taken: 74,553 before a curve's points kept parameters. */
+private const val SEARCHES = 27_000L
+
 private fun helix(radius: Double, lift: Double, turns: Int = TURNS): BSplineCurve = (PER_TURN * turns).let { pieces ->
     BSplineCurve(
         3,
@@ -107,14 +110,17 @@ class ThreadInBoreTest {
         assertEquals(emptyList(), BodyCheck.findings(ridge))
         val drill = cylinder(BORE, HEIGHT + 2.0, Frame(Vec3(0.0, 0.0, -1.0), Vec3.X, Vec3.Y))
         val block = Booleans.subtract(box(BLOCK, BLOCK, HEIGHT, Vec3(-BLOCK / 2, -BLOCK / 2, 0.0)), drill).orThrow()
-        val before = TracingWork.cells
+        val flanks = ridge.faces.mapNotNull { it.surface as? BSplineSurface }.distinct()
+        val (before, searched) = TracingWork.cells to flanks.sumOf { it.searches }
         val outer = Booleans.intersect(block, ridge).orThrow()
         val looked = TracingWork.cells - before
+        val searches = flanks.sumOf { it.searches } - searched
         val inner = Booleans.intersect(drill, ridge).orThrow()
         listOf(outer, inner).forEach { assertEquals(emptyList(), BodyCheck.findings(it)) }
         val (whole, parts) = MassProperties.of(ridge).volume to listOf(outer, inner).sumOf { MassProperties.of(it).volume }
         assertTrue(abs(whole - parts) <= 1e-6 * whole, "the thread's two parts hold $parts of its $whole")
         assertTrue(looked <= CELLS, "the searches looked at $looked cells")
+        assertTrue(searches <= SEARCHES, "the flanks' nearest points were searched for $searches times")
     }
 
     /**

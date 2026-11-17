@@ -210,7 +210,7 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
         is Datum.Plane -> "plane"
         is Datum.Line, is Datum.OnAxis, is Datum.FixedLine -> "line"
         is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
-        is Datum.Point, is Datum.Between -> "point"
+        is Datum.Point, is Datum.Between, is Datum.Centroid -> "point"
         is Datum.Through -> if (datum.planar) "plane" else "line"
     }
     // An extrusion that cuts, adds or intersects is an extrusion all the same (owner report 215); its icon says which.

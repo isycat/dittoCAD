@@ -1,6 +1,7 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Extent
@@ -10,6 +11,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneCutFeature
+import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetMode
 
@@ -30,8 +32,8 @@ internal object Ahead {
     /**
      * [part]'s chains, each of the steps that read one another: by what they name ([Feature.dependencies]) and by the
      * faces their sketches lie on and use, which [makers] gives. Null where making them apart is not built or saves
-     * nothing: a part with elements, linked copies, scripts, files, cutting planes or extrusions without end, which
-     * read every volume there; one whose steps are fewer than [MIN_STEPS]; one with a step [known] from an evaluation
+     * nothing: a part with elements, linked copies, scripts, files or cutting planes, which read every volume there
+     * or what no chain holds; one whose steps are fewer than [MIN_STEPS]; one with a step [known] from an evaluation
      * before, whose results are kept already; or one whose steps all read one another.
      */
     fun chainsOf(part: Part, makers: (Feature) -> List<FeatureId>, known: (FeatureId) -> Boolean): List<Chain>? {
@@ -50,23 +52,70 @@ internal object Ahead {
     }
 
     /**
-     * Which of [chains] are to be made together after all, each as its place in them: those where a volume one acts
-     * with on whatever it meets, as [made] of it apart, reaches into the box of a volume another made, within
-     * [linear]. Chains no volume of another reaches stand alone.
+     * What is to be made again once each of [chains] is [made] alone, each with the places among [chains] of what it
+     * is made from and the box of the other chains' volumes about each of its steps: the chains to be made together
+     * after all, where a volume one acts with on whatever it meets reaches into the box of a volume another made,
+     * within [linear]; and a chain with a step that runs through everything, which made alone ran only through its own.
+     * A step that runs through everything reaches as far as all the volumes do, along its axis; the volumes about a
+     * step are those the steps listed before it made, as they were made alone.
      */
-    fun meeting(chains: List<Chain>, made: List<Evaluation>, linear: Double): List<List<Int>> {
+    fun again(
+        part: Part,
+        chains: List<Chain>,
+        made: List<Evaluation>,
+        linear: Double,
+    ): List<Triple<Chain, List<Int>, (FeatureId) -> Aabb?>> {
+        val listed = part.features.withIndex().associate { (index, feature) -> feature.id to index }
         val solids = made.flatMapIndexed { index, evaluation ->
-            evaluation.featureBodies.values.flatMap { it.values }.filterNot { it.isEmpty }.map { index to it.bounds }
+            evaluation.featureBodies.flatMap { (step, bodies) ->
+                bodies.values.filterNot { it.isEmpty }.map { Solid(index, listed.getValue(step), it.bounds) }
+            }
         }
-        val tools = chains.flatMapIndexed { index, chain ->
-            chain.steps.filter { it.scope?.mode == TargetMode.INFERRED }
-                .mapNotNull { step -> made[index].tools[step.id]?.takeUnless { it.isEmpty }?.let { index to it.bounds } }
-        }
+        val all = solids.map { it.box }.reduceOrNull(Aabb::union)
+        val through = chains.map { chain -> chain.steps.filter { runsThrough(it, part) }.mapTo(HashSet()) { it.id } }
         val group = IntArray(chains.size) { it }
-        tools.forEach { (acting, tool) ->
-            solids.forEach { (holding, solid) -> if (reaches(tool, solid, linear)) group.join(acting, holding) }
+        chains.forEachIndexed { index, chain ->
+            chain.steps.filter { it.scope?.mode == TargetMode.INFERRED }.forEach { step ->
+                val tool = made[index].tools[step.id]?.takeUnless { it.isEmpty }?.bounds ?: return@forEach
+                val reach = if (step.id in through[index] && all != null) stretched(tool, axisOf(step, made[index]), all) else tool
+                solids.forEach { if (reach.overlaps(it.box, linear)) group.join(index, it.chain) }
+            }
         }
-        return chains.indices.groupBy(group::rootOf).values.toList()
+        return chains.indices.groupBy(group::rootOf).values.filter { met ->
+            met.size > 1 || met.any { through[it].isNotEmpty() }
+        }.map { met ->
+            val own = met.toSet()
+            val around = { step: FeatureId ->
+                val at = listed.getValue(step)
+                solids.filter { it.chain !in own && it.listed < at }.map { it.box }.reduceOrNull(Aabb::union)
+            }
+            Triple(if (met.size == 1) chains[met.single()] else together(part, met.flatMap { chains[it].steps }), met, around)
+        }
+    }
+
+    /** The box of a volume the step [listed] at that place made, in the chain at [chain]. */
+    private class Solid(val chain: Int, val listed: Int, val box: Aabb)
+
+    /** Whether [step] acts with a volume that runs through everything there: an extrusion without end, or a copy of one. */
+    private fun runsThrough(step: Feature, part: Part): Boolean =
+        generateSequence(step) { it.definition.repeated?.let(part::featureOrNull) }.take(part.features.size)
+            .any { (it.definition as? ExtrudeFeature)?.extent is Extent.ThroughAll }
+
+    /** The way [step]'s extrusion without end runs, as [made] placed its sketch; null where that is not told, as of a copy. */
+    private fun axisOf(step: Feature, made: Evaluation): Vec3? {
+        val definition = step.definition as? ExtrudeFeature ?: return null
+        return when (val profile = definition.profile) {
+            is ProfileDefinition.Sketched -> made.sketches[profile.sketch]?.frame?.z
+            is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> frameOn(definition.plane, Vec3.ZERO).z
+            else -> null
+        }
+    }
+
+    /** [tool] carried along [axis] both ways across [all], or every way where no axis is told: the box of where it may reach. */
+    private fun stretched(tool: Aabb, axis: Vec3?, all: Aabb): Aabb {
+        val across = tool.union(all).let { (it.max - it.min).length }
+        val ways = axis?.let { listOf(it * across, it * -across) } ?: listOf(Vec3(across, across, across), Vec3(-across, -across, -across))
+        return ways.fold(tool) { box, by -> box.union(Aabb(tool.min + by, tool.max + by)) }
     }
 
     /** [steps] of [part] as one chain, in the part's order, with what they read that takes no place among them. */
@@ -83,8 +132,6 @@ internal object Ahead {
         return Chain(held.filter { it.id in own }, part.copy(features = held))
     }
 
-    private fun reaches(tool: Aabb, solid: Aabb, linear: Double) = tool.overlaps(solid, linear)
-
     /** The features that made the volumes [this] names outside what [Feature.dependencies] reads: one repeated whole, those kept out. */
     private fun Feature.volumesNamed(): List<FeatureId> =
         (listOfNotNull(definition.repeatedBody) + definition.bodiesRead + scope?.exclude.orEmpty()).map { it.creator }
@@ -98,7 +145,6 @@ internal object Ahead {
             is CodeFeature, is PlaneCutFeature -> false
             is ImportedFeature -> !definition.fromFile
             is ConstructionFeature -> definition.cutting == null
-            is ExtrudeFeature -> definition.extent !is Extent.ThroughAll
             is SketchFeature -> definition.sketch.texts.isEmpty()
             else -> true
         }

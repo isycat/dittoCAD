@@ -216,7 +216,13 @@ with a Boolean:
 - At each vertex a `Joint` says where each edge and contact now ends and what closes the corner: a mitre where two
   blends meet, a sphere's patch where three fillets of one radius meet (`BallCorner`), a set-back patch where sizes
   differ (`SetbackCorner`), a shared section where a blend runs on smoothly into the next (`SmoothRun`), a cut by the
-  third face where a blend ends.
+  third face where a blend ends. Where that third face runs on smoothly from one of the blend's two, as a corner's round
+  from a wall, the blend runs on past its edge's end until the round has cut it off (`Ending.cutEnd`); in an inside
+  corner, a blend round a round's foot is cut off by the flat face the round comes to touch, where it stands out past it.
+  Where the edge between two fillets' other faces ends a little way off, both running smoothly into a flat face between
+  them there, the ball rolls across that face and never comes to the edge: the fillets end on its arcs and a cylinder of
+  its own lies between them, the edge and the face's tip under it (`RunAcross`; a joint may say what it does at the
+  vertex past its own, `Past`).
 
 Where that construction does not apply (a blend as large as a face beside its edge, or larger) the blend's section
 is swept along the edge and cut from the body, or added to it in an inside corner (`SectionCut`). The blend keeps its

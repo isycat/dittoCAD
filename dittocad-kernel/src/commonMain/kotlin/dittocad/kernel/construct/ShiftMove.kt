@@ -41,10 +41,14 @@ internal class ShiftMove(
     private val shifted: Set<FaceName>,
     private val by: Vec3,
     private val tolerance: Tolerance,
+    reach: Double,
     override val onItsWay: Boolean = false,
     private val anew: List<RoundAnew> = emptyList(),
 ) : SurfaceMove {
     private val shift = Transform.translation(by)
+
+    // The shift's way as long as the body is wide: a face runs on along it or not however short the move.
+    private val along = by.normalized() * reach
 
     private val rounds: Map<FaceName, RoundAnew> = anew.associateBy { it.face }
 
@@ -81,7 +85,7 @@ internal class ShiftMove(
     private fun writtenRound(face: Face): Surface? = face.writtenRound(tolerance)
 
     /** Whether [face], which stays, runs on along the shift at [edge], so that a face carried along it still touches it. */
-    private fun slidesAlong(face: Face, edge: Edge): Boolean = face.surface.runsAlong(by, tolerance, edge.midpoint)
+    private fun slidesAlong(face: Face, edge: Edge): Boolean = face.surface.runsAlong(along, tolerance, edge.midpoint)
 
     /**
      * A face of [faces] made anew with one of them it runs into along its length, where there is such a pair: a round
@@ -198,7 +202,7 @@ internal class ShiftMove(
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? {
         val (carried, staying) = listOf(a, b).partition(::carries)
         // A face carried along one that stays and runs on along the shift meets it along the line carried: no search finds it sooner.
-        val slides = staying.none { it.name in rounds } && staying.all { it.surface.runsAlong(by, tolerance, edge.midpoint) }
+        val slides = staying.none { it.name in rounds } && staying.all { it.surface.runsAlong(along, tolerance, edge.midpoint) }
         return edge.curve.transformed(shift).takeIf { carried.isNotEmpty() && slides }
     }
 
@@ -214,7 +218,7 @@ internal class ShiftMove(
         return when {
             anew != null -> anew
             staying.size == 2 -> edge.curve
-            staying.all { it.surface.runsAlong(by, tolerance, edge.midpoint) } -> edge.curve.transformed(shift)
+            staying.all { it.surface.runsAlong(along, tolerance, edge.midpoint) } -> edge.curve.transformed(shift)
             else -> fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "moving a face that meets another smoothly is not built yet",

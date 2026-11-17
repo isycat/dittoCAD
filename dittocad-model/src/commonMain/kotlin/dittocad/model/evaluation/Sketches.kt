@@ -13,9 +13,10 @@ import dittocad.kernel.construct.Drawn
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Region
+import dittocad.kernel.construct.RegionMemory
 import dittocad.kernel.construct.Regions
 import dittocad.kernel.construct.Segment
-import dittocad.kernel.construct.cut
+import dittocad.kernel.construct.found
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
@@ -82,26 +83,29 @@ class SolvedSketch(
     val redundant: Set<Int>,
     val conflicting: Set<Int>,
     val regions: Outcome<List<SketchRegion>>,
+    val unsettled: Boolean = false,
 ) {
-    /** What is wrong with the sketch as a whole: constraints that cannot all hold. */
-    val problem: Problem? get() = conflicting.takeIf { it.isNotEmpty() }?.let { constraints ->
-        Problem(
-            "constraints ${constraints.sorted().joinToString {
-                "#${it + 1}"
-            }} cannot all hold",
-            remedy = "remove one of them, or change a size",
-        )
-    }
+    /** What is wrong with the sketch as a whole: constraints that cannot all hold, or that solving could not settle. */
+    val problem: Problem? get() = conflictProblem(conflicting, unsettled)
 }
 
-/** The problem a solved sketch has wherever it is placed: constraints that cannot all hold. */
-fun conflict(solve: SketchSolve): Problem? = solve.conflicting.takeIf { it.isNotEmpty() }?.let { constraints ->
-    Problem(
-        "constraints ${constraints.sorted().joinToString {
-            "#${it + 1}"
-        }} cannot all hold",
-        remedy = "remove one of them, or change a size",
-    )
+/** The problem a solved sketch has wherever it is placed: constraints that cannot all hold, or that did not settle. */
+fun conflict(solve: SketchSolve): Problem? = conflictProblem(solve.conflicting, solve.unsettled)
+
+/**
+ * Why [constraints], by index, are a problem: they cannot all hold, or, where [unsettled], solving them from where the
+ * sketch is drawn did not settle; and what to do. Null for none.
+ */
+private fun conflictProblem(constraints: Set<Int>, unsettled: Boolean): Problem? = constraints.takeIf { it.isNotEmpty() }?.let {
+    val named = it.sorted().joinToString { index -> "#${index + 1}" }
+    if (unsettled) {
+        Problem(
+            "solving constraints $named did not settle from where the sketch is drawn",
+            remedy = "drag their points nearer where the constraints put them, or remove one of them",
+        )
+    } else {
+        Problem("constraints $named cannot all hold", remedy = "remove one of them, or change a size")
+    }
 }
 
 /** Why a sketch could not be set up to solve: a size that does not evaluate, or a constraint on something it lacks. */
@@ -117,12 +121,15 @@ class SketchSolve(
     val freedom: SketchFreedom,
     val redundant: Set<Int>,
     val conflicting: Set<Int>,
+    private val memory: RegionMemory? = null,
+    val unsettled: Boolean = false,
 ) {
     // The last frame it was placed in and what it was there: shown and swept in one frame, its regions are found once.
     private var placed: SolvedSketch? = null
 
     fun on(frame: Frame): SolvedSketch = placed?.takeIf { it.frame == frame }
-        ?: SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry, frame)).also { placed = it }
+        ?: SolvedSketch(frame, geometry, freedom, redundant, conflicting, regionsOf(sketch, geometry, frame, memory), unsettled)
+            .also { placed = it }
 }
 
 /**
@@ -146,9 +153,15 @@ fun offsetOf(sketch: SketchDefinition, parameters: Map<String, Quantity>): Vec3 
  * where it says nothing of one, held where it was drawn. Throws [SketchSetupFailure] when a size or a reference cannot be
  * set up.
  */
-fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, used: Map<Int, UsedPlace> = emptyMap()): SketchSolve {
+fun solveSketch(
+    sketch: SketchDefinition,
+    parameters: Map<String, Quantity>,
+    used: Map<Int, UsedPlace> = emptyMap(),
+    memory: RegionMemory? = null,
+    solver: SketchSolver = SketchSolver(),
+): SketchSolve {
     val setup = Setup(sketch, parameters, used)
-    val solution = SketchSolver().solve(setup.system())
+    val solution = solver.solve(setup.system())
     val points = (listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }).zip(solution.points).toMap()
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
     val ownerOf = { relation: Int -> setup.owners[relation] }
@@ -173,7 +186,7 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
     // Constraints met only by drawing a line down to nothing, as level and upright on one line, cannot all hold.
     val collapsing = (solution as? SketchSolution.Solved)?.let { collapsingConstraints(sketch, points) }.orEmpty()
     return when {
-        collapsing.isNotEmpty() -> SketchSolve(sketch, geometry, SketchFreedom(0, emptySet(), emptySet()), emptySet(), collapsing)
+        collapsing.isNotEmpty() -> SketchSolve(sketch, geometry, SketchFreedom(0, emptySet(), emptySet()), emptySet(), collapsing, memory)
         solution is SketchSolution.Solved -> SketchSolve(
             sketch,
             geometry,
@@ -185,6 +198,7 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
             ),
             solution.redundant.mapNotNull(ownerOf).toSet(),
             emptySet(),
+            memory,
         )
         solution is SketchSolution.Conflict -> SketchSolve(
             sketch,
@@ -192,12 +206,17 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
             SketchFreedom(0, emptySet(), emptySet()),
             emptySet(),
             solution.conflicting.mapNotNull(ownerOf).toSet(),
+            memory,
         )
-        else -> throw SketchSetupFailure(
-            Problem(
-                "solving the sketch did not settle within the ${(solution as SketchSolution.Unsettled).steps} steps its points allow",
-                remedy = "draw its points nearer where its constraints put them, or remove a constraint",
-            ),
+        // Where solving did not settle, the pieces that did not stay as drawn, their constraints named, as a conflict's are.
+        else -> SketchSolve(
+            sketch,
+            geometry,
+            SketchFreedom(0, emptySet(), emptySet()),
+            emptySet(),
+            (solution as SketchSolution.Unsettled).unsettled.mapNotNull(ownerOf).toSet(),
+            memory,
+            unsettled = true,
         )
     }
 }
@@ -806,7 +825,13 @@ private class Setup(
  * lie close. A region is named by the corners round its outside, or by its circle, which last through edits that move
  * them.
  */
-private fun regionsOf(sketch: SketchDefinition, geometry: SketchGeometry, frame: Frame): Outcome<List<SketchRegion>> {
+private fun regionsOf(
+    sketch: SketchDefinition,
+    geometry: SketchGeometry,
+    frame: Frame,
+    memory: RegionMemory?,
+): Outcome<List<SketchRegion>> {
+    memory?.begin()
     val (points, radii) = geometry.points to geometry.radii
     val ids = points.keys.toList()
     val joined = sketch.constraints.filterIsInstance<SketchConstraint.Coincident>()
@@ -814,8 +839,10 @@ private fun regionsOf(sketch: SketchDefinition, geometry: SketchGeometry, frame:
             val (a, b) = rootOf(roots, joint.a) to rootOf(roots, joint.b)
             if (a == b) roots else roots + (b to a)
         }
-    val corners = ids.map { rootOf(joined, it) }.distinct()
-    val cornerOf = { id: SketchPointId -> corners.indexOf(rootOf(joined, id)) }
+    val roots = ids.associateWith { rootOf(joined, it) }
+    val corners = roots.values.distinct()
+    val indices = corners.withIndex().associate { (index, corner) -> corner to index }
+    val cornerOf = { id: SketchPointId -> indices.getValue(roots[id] ?: rootOf(joined, id)) }
     val places = corners.map(points::getValue)
     // A point held on a curve is a corner of it: the curve is drawn in pieces between the corners on it.
     val held = sketch.constraints.filterIsInstance<SketchConstraint.OnCurve>().groupBy({ it.curve }, { cornerOf(it.point) })
@@ -826,18 +853,21 @@ private fun regionsOf(sketch: SketchDefinition, geometry: SketchGeometry, frame:
     val across = pieces.mapNotNull { it.across }
     val all = places + across
     val owned = pieces.flatMap { piece -> piece.drawn(all, places.size + across.indexOf(piece.across)).map { it to piece.id } }
-    // Curves that cross cut each other there, as at a corner they share: each crossing a corner of its own.
-    val cut = Regions.cut(all, owned.map { it.first })
-    val crossings = cut.crossings.map { (i, j) -> owned[i].second to owned[j].second }
-    val naming = RegionNames(sketch, SketchGeometry(points, radii), corners, all.size, cut.corners, crossings)
     // Each letter of a text that is not a note a region of its own, named by the text and its place in it (report 509).
     val letters = sketch.texts.filterNot { it.note }.flatMap { text ->
         geometry.texts[text.id]?.let { place -> textProfiles(text.text, place) }.orEmpty()
             .mapIndexed { index, profile -> SketchRegion("${text.id}$ORDINAL${index + 1}", profile, filled = true) }
     }
     if (sketch.curves.none { !it.construction } && letters.isNotEmpty()) return Outcome.Done(letters)
-    return when (val regions = Regions.of(cut.corners, cut.curves, frame)) {
-        is Outcome.Done -> Outcome.Done(naming.named(regions.value) + letters)
+    // Curves that cross cut each other there, as at a corner they share: each crossing a corner of its own. Each part of
+    // the drawing apart from the rest is found alone, and kept in [memory] while it stays as it was.
+    val found = Regions.found(all, owned.map { it.first }, frame, memory)
+    val crossings = found.cut.crossings.map { (i, j) -> owned[i].second to owned[j].second }
+    return when (val regions = found.regions) {
+        is Outcome.Done -> {
+            val naming = RegionNames(sketch, SketchGeometry(points, radii), corners, all.size, found.cut.corners, crossings)
+            Outcome.Done(naming.named(regions.value) + letters)
+        }
         is Outcome.Failed -> regions
     }
 }
@@ -868,13 +898,21 @@ private class RegionNames(
         else -> null
     }
 
+    // Each place by the first of its indices, and each circle by its centre and radius: found at once, not by a search.
+    private val placeIndex: Map<Vec2, Int> by lazy {
+        HashMap<Vec2, Int>(places.size * 2).also { found -> places.forEachIndexed { index, at -> found.getOrPut(at) { index } } }
+    }
+    private val circles: Map<Pair<Vec2?, Double?>, SketchCurveId> by lazy {
+        HashMap<Pair<Vec2?, Double?>, SketchCurveId>().also { found ->
+            sketch.curves.filterIsInstance<SketchCurve.Circle>().forEach { found.getOrPut(points[it.centre] to radii[it.id]) { it.id } }
+        }
+    }
+
     private fun nameOf(region: Profile): String = when (val outer = region.outer) {
         is ProfileLoop.Path -> (listOf(outer.start) + outer.segments.map { it.end }).mapNotNull { at ->
-            places.indexOf(at).takeIf { it >= 0 }?.let(::cornerName)
+            placeIndex[at]?.let(::cornerName)
         }.distinct().sorted().joinToString(CORNERS)
-        is ProfileLoop.Round -> sketch.curves.filterIsInstance<SketchCurve.Circle>().firstOrNull {
-            points[it.centre] == outer.centre && radii[it.id] == outer.radius
-        }?.id?.value.orEmpty()
+        is ProfileLoop.Round -> circles[outer.centre to outer.radius]?.value.orEmpty()
     }
 
     /**
@@ -895,9 +933,10 @@ private class RegionNames(
     /** [regions] each with its name; one no other region shares stays as it was, and those that share tell their arcs. */
     fun named(regions: List<Region>): List<SketchRegion> {
         val names = regions.map { nameOf(it.profile) }
+        val shared = names.groupingBy { it }.eachCount()
         return regions.mapIndexed { index, region ->
             val name = names[index]
-            SketchRegion(if (names.count { it == name } > 1) name + ARCS + arcsOf(region.profile) else name, region.profile, region.filled)
+            SketchRegion(if (shared.getValue(name) > 1) name + ARCS + arcsOf(region.profile) else name, region.profile, region.filled)
         }
     }
 }

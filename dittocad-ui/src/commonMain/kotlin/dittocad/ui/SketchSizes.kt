@@ -303,7 +303,6 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
     return when (mode.tool) {
         SketchTool.SELECT, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND, SketchTool.FILLET, SketchTool.CHAMFER,
         SketchTool.OFFSET, SketchTool.USE_EDGE,
-        SketchTool.CENTRE_RECTANGLE,
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS, SketchTool.TEXT, SketchTool.TANGENT_ARC,
         -> emptyList()
         SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })
@@ -312,17 +311,22 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
             1 -> listOf(length(placed[0], pointer))
             else -> listOfNotNull(slotAcross(placed[0], placed[1], pointer)?.let { (from, to) -> length(from, to) })
         }
-        // Each side set off away from the rectangle, outside the shape it measures.
-        SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
-            val turn = Vec2(pointer.x, corner.y)
-            listOf(
-                length(corner, turn, Vec2(0.0, if (corner.y >= pointer.y) 1.0 else -1.0)),
-                length(turn, pointer, Vec2(if (pointer.x >= corner.x) 1.0 else -1.0, 0.0)),
-            )
-        }.orEmpty()
+        SketchTool.RECTANGLE -> placed.firstOrNull()?.let { rectangleSides(it, pointer) }.orEmpty()
+        // Its whole width and height, the corner across from the pointer's as far the other side of the centre.
+        SketchTool.CENTRE_RECTANGLE -> placed.firstOrNull()?.let { rectangleSides(it * 2.0 - pointer, pointer) }.orEmpty()
         SketchTool.CIRCLE -> listOfNotNull(placed.firstOrNull()?.let { radius(it, pointer) })
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
     }.filter { it.from != it.to }
+}
+
+/** A rectangle's width and height from [corner] to [pointer], each set off away from it, outside the shape it measures. */
+private fun rectangleSides(corner: Vec2, pointer: Vec2): List<LiveSize> {
+    fun length(a: Vec2, b: Vec2, away: Vec2) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)), away = away)
+    val turn = Vec2(pointer.x, corner.y)
+    return listOf(
+        length(corner, turn, Vec2(0.0, if (corner.y >= pointer.y) 1.0 else -1.0)),
+        length(turn, pointer, Vec2(if (pointer.x >= corner.x) 1.0 else -1.0, 0.0)),
+    )
 }
 
 private const val LINE_LENGTH = "Length of the line"

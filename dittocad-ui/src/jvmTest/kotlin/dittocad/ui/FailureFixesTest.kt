@@ -6,8 +6,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
@@ -16,6 +20,8 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TurnAxis
+import dittocad.model.document.relinked
+import dittocad.model.evaluation.cornerAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -107,6 +113,41 @@ class FailureFixesTest {
         assertEquals("F1.top", (session.part.feature(raise).definition as FaceMoveFeature).face.value)
         assertEquals(emptyList(), session.evaluation.problems, "the block's top raised instead")
         assertEquals(null, session.view.pickingFace)
+    }
+
+    @Test
+    fun aFaceLinkedToThatIsGoneIsFollowedToOnePicked() {
+        val gone = FaceLink(BodyId("F9"), "F9.top")
+        val session = Session(block.adding("boss", ExtrudeFeature(ProfileDefinition.Face(gone), "5 mm")).first, "block")
+        val boss = session.part.features.last().id
+        val fix = session.failures().single { it.feature == boss }.fixes.single { it.label.startsWith("Pick a face in place of") }
+        fix.apply()
+        assertEquals(boss, session.view.pickingFace, "waiting for the face to follow instead")
+        assertEquals(gone, session.view.replacingLink)
+        session.facePicked(boss, session.view.shown.faces.single { it.face.name.value == "F1.top" })
+        val profile = (session.part.feature(boss).definition as ExtrudeFeature).profile as ProfileDefinition.Face
+        assertEquals("F1.top", profile.link.made, "linked to the block's top")
+        assertEquals(emptyList(), session.evaluation.problems, "extruded from the block's top instead")
+        assertEquals(null, session.view.pickingFace)
+        assertEquals(null, session.view.replacingLink)
+    }
+
+    @Test
+    fun aCornerAPointLiesBetweenFollowsAFacePickedInPlaceOfOneGone() {
+        val body = BodyId("F1")
+        val bodies = Session(block, "block").evaluation.bodies
+        val bounds = bodies.getValue(body).bounds
+        val corners = listOf(bounds.min, bounds.max).map { assertNotNull(cornerAt(block.id, body, it, bodies)) }
+        val top = corners.last().faces.single { it.made == "F1.top" }
+        val gone = FaceLink(BodyId("F9"), "F9.top")
+        val between = Datum.Between(corners.map { it.relinked(top, gone) })
+        val session = Session(block.adding("point", ConstructionFeature(between)).first, "block")
+        val point = session.part.features.last().id
+        session.failures().single { it.feature == point }.fixes.single { it.label.startsWith("Pick a face in place of") }.apply()
+        assertEquals(gone, session.view.replacingLink)
+        session.facePicked(point, session.view.shown.faces.single { it.face.name.value == "F1.top" })
+        assertEquals(Datum.Between(corners), (session.part.feature(point).definition as ConstructionFeature).datum, "the corner found anew")
+        assertEquals(emptyList(), session.evaluation.problems, "midway between the corners again")
     }
 
     @Test

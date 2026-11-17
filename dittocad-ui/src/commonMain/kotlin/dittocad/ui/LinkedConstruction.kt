@@ -8,7 +8,9 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
+import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.point
+import dittocad.model.evaluation.pointAtCentroid
 
 /**
  * Construction lines and planes placed from corners and straight edges picked, linked to them by the faces each lies
@@ -59,10 +61,21 @@ internal object LinkedConstruction {
     fun linkedMidpointOf(session: Session): Datum? = ConstructionPicks.midpointOf(session)?.let { linkedMiddleOf(session, it) }
 
     /**
-     * The point at the centroid of the three or more corners [session] has picked, linked to them as a midpoint is; of
-     * faces, or of points with no lasting name, a fixed point; null where [ConstructionPicks.centroidOf] finds no centroid.
+     * The point at the centroid of the three or more corners [session] has picked, or of the faces, linked to them as a
+     * midpoint is; of points with no lasting name, a fixed point; null where [ConstructionPicks.centroidOf] finds no
+     * centroid.
      */
-    fun linkedCentroidOf(session: Session): Datum? = ConstructionPicks.centroidOf(session)?.let { linkedMiddleOf(session, it) }
+    fun linkedCentroidOf(session: Session): Datum? = ConstructionPicks.centroidOf(session)?.let { centroid ->
+        linkedFacesCentroid(session, centroid) ?: linkedMiddleOf(session, centroid)
+    }
+
+    // The point at [centroid] of the faces picked, linked to them by how each was made, where they are found there again.
+    private fun linkedFacesCentroid(session: Session, centroid: Vec3): Datum? {
+        val faces = (session.view.selection as? Selection.Faces)?.faces?.takeIf { picked -> picked.none { toolOf(it.body) != null } }
+        val linked = faces?.map { linkTo(BodyId(it.body), it.face.name) }?.distinct()?.let { Datum.Centroid(it) }
+        val found = linked?.let { runCatching { pointAtCentroid(it, session.evaluation.bodies).at }.getOrNull() }
+        return linked?.takeIf { found != null && (found - centroid).length <= LINKED }
+    }
 
     // The point at [middle] of the corners or the one straight edge picked, linked to them; else fixed there.
     private fun linkedMiddleOf(session: Session, middle: Vec3): Datum {

@@ -115,6 +115,7 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
     private fun lean(s: Double): Double = if (s < length * SMALL) {
         0.0
     } else {
+        TracingWork.capPoints += 1
         (0 until LEAN_STEPS).fold(0.0) { m, _ ->
             val at = (ahead + aside * m) * s
             val rate = (touch.slope(touch.first, at) - touch.slope(touch.second, at)) dot aside
@@ -150,9 +151,37 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
         }
     }
 
+    private val spread by lazy { (0..SPREAD).map { length * it / SPREAD } }
+
+    // Twice as far as the furthest of a spread of its points lies from the touching point: the cap runs out from there.
+    private val reach by lazy { spread.maxOf { point(it).distanceTo(touch.point) } * FAR }
+
+    // Twice the most the cap goes aside for what it goes ahead, between a spread of its points.
+    private val steepest by lazy {
+        spread.map { planePoint(it) dot aside }.zipWithNext().maxOf { (from, to) -> abs(to - from) } * SPREAD / length * FAR
+    }
+
+    /**
+     * Whether the cap passes within [radius] of [p]: not where [p] lies further from the touching point than the cap
+     * reaches, and at once where the cap's point as far ahead as [p] is that near. In the touching plane the cap is
+     * a graph over the distance ahead no steeper than [steepest], so a point further aside of it than [radius] at that
+     * steepness lies further than [radius] from all of it; the nearest point is sought only between the two.
+     */
+    fun passesWithin(p: Vec3, radius: Double): Boolean {
+        val flat = touch.plane(p - touch.point)
+        val ahead = flat dot ahead
+        if (p.distanceTo(touch.point) > reach + radius) return false
+        val beside = planePoint(ahead.coerceIn(0.0, length))
+        val near = touch.lift(beside).distanceTo(p) <= radius
+        val clear = ahead in 0.0..length && abs((flat - beside) dot aside) > radius * sqrt(1.0 + steepest * steepest)
+        return near || (!clear && point(parameter(p)).distanceTo(p) <= radius)
+    }
+
     private companion object {
         const val SMALL = 1e-6
         const val CUBE = 3.0
+        const val SPREAD = 8
+        const val FAR = 2.0
         const val LEAN_STEPS = 6
         const val NEAREST_STEPS = 8
     }
@@ -236,6 +265,15 @@ class TouchingBranch internal constructor(
             end?.let { total - it.parameter(p) },
         )
         return candidates.minBy { point(it).distanceTo(p) }
+    }
+
+    /**
+     * Whether the branch passes within [radius] of [p]. Its traced part is asked first, and a cap only for a point it
+     * reaches: each seed of a pipe's crossing asked every cap for its nearest point, steps of steps on the pipe's spine.
+     */
+    internal fun passesWithin(p: Vec3, radius: Double): Boolean {
+        val onTail = tail.point(tail.parameter(p)).distanceTo(p) <= radius
+        return onTail || start.passesWithin(p, radius) || end?.passesWithin(p, radius) == true
     }
 
     override fun transformed(transform: Transform) = TouchingBranch(

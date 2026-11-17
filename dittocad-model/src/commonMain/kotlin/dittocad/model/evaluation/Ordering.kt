@@ -136,7 +136,8 @@ private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> 
         },
     )
     is PatternFeature -> listOfNotNull(
-        (definition.placement as? Placement.Around)?.about?.let { about ->
+        // The line it repeats round, or along: a face's or a construction line's, made first.
+        ((definition.placement as? Placement.Around)?.about ?: (definition.placement as? Placement.Along)?.along)?.let { about ->
             Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? TurnAxis.Construction)?.feature)
         },
     )
@@ -207,7 +208,7 @@ class ScopeOrder(
 }
 
 /** The faces a feature reads by link: the face it extrudes, the face it runs up to, the face it reflects in. */
-internal val Feature.faceLinks: List<FaceLink>
+val Feature.faceLinks: List<FaceLink>
     get() = listOfNotNull(
         planeOn,
         extrudedFace,
