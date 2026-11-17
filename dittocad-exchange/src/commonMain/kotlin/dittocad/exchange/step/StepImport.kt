@@ -31,7 +31,9 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.facingAlike
 import dittocad.kernel.topology.facingIn
+import dittocad.kernel.topology.facingOut
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.withEdgesOnTheirFaces
 import dittocad.numbers.Message
@@ -121,13 +123,15 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             val attributes = solid.attributes()
             val name = attributes[0].label().ifBlank { "solid ${solid.id}" }.let { unique(it, names) }
             val outerShell = file[attributes[1]]
-            val outer = shell(outerShell, name, turned = false)
+            // A shell written with a few faces against the rest is read with all facing alike, and out of what they bound.
+            val written = shell(outerShell, name, turned = false)
+            val outer = facingAlike(written).let { if (it === written) it else facingOut(it) }
             val voids = if (solid.has("BREP_WITH_VOIDS")) {
                 attributes[2].items().flatMap { void ->
                     val oriented = file[void]
                     val turned = oriented.attributes()[3].flag()
                     // Some writers write a void's shell facing into the void already and turn it all the same.
-                    facingIn(shell(file[oriented.attributes()[2]], name, turned = !turned))
+                    facingIn(facingAlike(shell(file[oriented.attributes()[2]], name, turned = !turned)))
                 }
             } else {
                 emptyList()

@@ -99,6 +99,10 @@ class Session(
     /** Bodies meshed, and features computed, over the session's life: what an edit, or no edit, costs, counted. */
     internal var bodiesMeshed = 0
         private set
+
+    /** How many times a part was evaluated anew, its result not kept: the work an edit costs, counted (owner, performance). */
+    internal var partsEvaluated = 0
+        private set
     internal val featuresComputed: Int get() = evaluator.computations
 
     /** Where on the model each element that failed, or was refused, was found at work ([workOf]). */
@@ -146,11 +150,9 @@ class Session(
 
     /** Where the parts clash, as last found beside the engine; null before it is, or with one part. */
     internal var clashing: Clashing? by mutableStateOf(null)
-        private set
 
-    // Whether clashes are being found, and whether they are wanted again once that ends, for an edit made meanwhile.
-    private var clashesRunning = false
-    private var clashesWanted: Document? = null
+    /** The search for clashes under way or left for [searchClashes], if any: a later one stands for it. */
+    internal var clashSearch: Clashing.Search? = null
 
     /** What evaluating [part] found. */
     val evaluation: Evaluation get() = resultOf(active).evaluation
@@ -625,26 +627,34 @@ class Session(
     internal val placing: JointPlacing? get() = evaluated.placing
 
     /**
-     * Finds where [made]'s parts clash, as the last evaluation made them, beside the engine ([Evaluations.runAside]):
-     * never on the interface thread, never holding up an evaluation, an opening or a pick, however long the kernel's
-     * intersections take. One search runs at a time; an edit made meanwhile is searched for once it ends.
+     * Finds where [made]'s parts clash, as the last evaluation made them, beside the engine ([Evaluations.runAside]),
+     * one pair of parts at a time ([Clashing.Search]): never on the interface thread, never holding up an evaluation,
+     * an opening or a pick, however long the kernel's intersections take. What the window asks aside meanwhile, as how
+     * far a face can move, goes between two pairs, and an edit drops the search for one of its own. Where nothing runs
+     * beside the engine ([Evaluations.hasBesides]), the search waits for [searchClashes]: an opening never waits for it.
      */
     private fun findClashes(made: Document) {
-        if (made.parts.size < 2) return run { clashing = null }
-        if (clashesRunning) return run { clashesWanted = made }
+        if (made.parts.size < 2) {
+            clashSearch = null
+            clashing = null
+            return
+        }
         val placing = evaluated.placing ?: return
         val parts = evaluated.parts
-        val previous = clashing
-        clashesRunning = true
-        val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
-        evaluations.runAside({ listOfNotNull(Clashing.of(made, evaluationOf, placing, previous)) }) { found ->
-            clashesRunning = false
-            clashing = found.firstOrNull()
-            clashesWanted?.let { wanted ->
-                clashesWanted = null
-                findClashes(wanted)
+        val search = Clashing.Search(made, { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }, placing)
+        clashSearch = search.takeUnless { it.answeredBy(clashing) }
+
+        // One pair aside after another while it is the search wanted, then its clashes shown.
+        fun searchOn(asked: Clashing.Search) {
+            if (clashSearch !== asked) return
+            if (!asked.done) return evaluations.runAside(asked::step, ::searchOn)
+            evaluations.runAside(asked::finished) { found ->
+                if (clashSearch !== asked) return@runAside
+                clashSearch = null
+                clashing = found
             }
         }
+        if (evaluations.hasBesides) clashSearch?.let(::searchOn)
     }
 
     /**
@@ -691,10 +701,12 @@ class Session(
         evaluator.readAhead(next)
         // A linked instance is its source's result, made and meshed once however many instances stand for it.
         val made = next.parts.withIndex().filter { it.value.link == null }.associate { (index, part) ->
+            // A part renamed, moved to another assembly or coloured anew as parts before it come and go is made as it was:
+            // it is shown again from what it made, never evaluated or meshed again.
             val kept = previous?.parts?.get(part.id)?.takeIf {
-                it.part == part && it.shared == next.parameters && it.colours == index && (dragging || it.atRest)
-            }
-            part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)))
+                it.shared == next.parameters && (dragging || it.atRest) && it.part.copy(name = part.name, assembly = part.assembly) == part
+            }?.let { if (it.part == part && it.colours == index) it else reshown(it, part, index) }
+            part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)).also { partsEvaluated++ })
         }
         val parts = next.parts.mapNotNull { part -> made[next.sourceOf(part.id)]?.let { part.id to it } }.toMap()
         val drawingsMade = next.drawings.filter { it.id in drawn }.associate { drawing ->
@@ -707,6 +719,18 @@ class Session(
         val placing = JointPlacing.of(next, evaluationOf, previous?.placing)
         val making = made.values.fold(Duration.ZERO) { sum, part -> sum + part.making }
         return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
+    }
+
+    /** [kept], made as [part] is, shown for [part], its colours from [colours] along the palette, as made before. */
+    private fun reshown(kept: PartResult, part: Part, colours: Int): PartResult {
+        val painting = Painting(part, kept.evaluation, colours, PALETTE)
+        val scene =
+            Scene(
+                kept.evaluation.bodies.entries.map { (id, body) ->
+                    painting.sceneBody(id, body, kept.meshes.byBody.getValue(body).first)
+                },
+            )
+        return PartResult(part, kept.shared, kept.evaluation, scene, colours, kept.meshes, painting, kept.making)
     }
 
     /**

@@ -235,7 +235,10 @@ rolled anew between the two (`RoundAnew`): along a line as a cylinder, round a c
 as between a flat face and a bore slanted to it, as the pipe a ball sweeps (`SlantedRimRoundTest`). Where the move changes how the faces meet (a face closes up, an
 edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). A flat face moved past a step,
 the floor of a counterbore in it or the top of a boss on it, takes the step in: its walls and floor go, and the
-openings in the floor open in the face (`StepsPassed`). Deleting faces (`Heals`) closes the
+openings in the floor open in the face (`StepsPassed`). A cone that ends on a fillet at its widest closes with the fillet, as a
+chamfer's turn round a rounded upright; where that leaves no body and the fillet runs into the cone along a rail, as
+a drafted bore under its rim's round, the cone is a face the fillet rounds and stays (`Rounds.removed`,
+`SurfaceMove.keepsRounded`, `PlacedCounterborePullTest`). Deleting faces (`Heals`) closes the
 gap with the faces round it, by the first of five ways that gives a whole solid. A fillet gives back its sharp edge
 (`Rounds.remove`), with the whole chain it runs on into, whichever face of it is asked for, the ball where three meet
 too. For a delete a fillet is also a face a file holds along a curved edge (`Swept`): a B-spline face whose ends are

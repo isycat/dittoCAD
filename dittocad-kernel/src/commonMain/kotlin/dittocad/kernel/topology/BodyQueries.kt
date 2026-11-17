@@ -52,10 +52,58 @@ fun Tolerance.over(vararg bodies: Body): Tolerance {
  * The faces of a void's shell facing into the void, the way the solid's material lies: turned where the volume they
  * bound is more than nothing, so that they face out of it; as they are where it cannot be measured.
  */
-fun facingIn(faces: List<Face>): List<Face> {
-    val volume = outcomeOf { Body(faces).properties.volume }.orNull() ?: return faces
-    return if (volume > 0.0) faces.map { Face(it.surface, !it.forward, it.loops.map(Loop::reversed), it.name) } else faces
+fun facingIn(faces: List<Face>): List<Face> = if ((volumeWithin(faces) ?: 0.0) > 0.0) faces.map(Face::turnedRound) else faces
+
+/** The faces of a solid's own shell facing out of it: turned where the volume they bound is less than nothing. */
+fun facingOut(faces: List<Face>): List<Face> = if ((volumeWithin(faces) ?: 0.0) < 0.0) faces.map(Face::turnedRound) else faces
+
+private fun volumeWithin(faces: List<Face>): Double? = outcomeOf { Body(faces).properties.volume }.orNull()
+
+private fun Face.turnedRound() = Face(surface, !forward, loops.map(Loop::reversed), name)
+
+/**
+ * [faces] with every edge two of them share used once each way, as a closed shell's are. A file may write a few faces
+ * of a shell facing against the rest, each using its edges the way its neighbours do: of the faces joined edge to
+ * edge, the fewer that must turn for all to agree are turned, each with its loops. The same list where every edge is
+ * used both ways already, or where no turning brings the faces to agree, as round a band with a half twist.
+ */
+fun facingAlike(faces: List<Face>): List<Face> {
+    val uses = faces
+        .flatMapIndexed { at, face -> face.loops.flatMap { loop -> loop.coedges.map { it.edge to (at to it.forward) } } }
+        .groupBy({ it.first }, { it.second })
+    val shared = uses.values.filter { it.size == 2 && it[0].first != it[1].first }
+    if (shared.none { (one, other) -> one.second == other.second }) return faces
+    val beside = shared
+        .flatMap { (one, other) ->
+            val against = one.second == other.second
+            listOf(Beside(one.first, other.first, against), Beside(other.first, one.first, against))
+        }
+        .groupBy { it.face }
+    val turned = BooleanArray(faces.size)
+    val reached = BooleanArray(faces.size)
+    val joined = faces.indices.filterNot { reached[it] }.map { first ->
+        val group = arrayListOf(first)
+        reached[first] = true
+        generateSequence(0) { it + 1 }.takeWhile { it < group.size }.forEach { next ->
+            beside[group[next]].orEmpty().forEach { link ->
+                val turn = turned[link.face] != link.against
+                if (reached[link.other] && turned[link.other] != turn) return faces
+                if (!reached[link.other]) group += link.other
+                reached[link.other] = true
+                turned[link.other] = turn
+            }
+        }
+        group
+    }
+    val turning = joined.flatMap { group ->
+        val (turn, keep) = group.partition { turned[it] }
+        if (turn.size <= keep.size) turn else keep
+    }.toSet()
+    return faces.mapIndexed { at, face -> if (at in turning) face.turnedRound() else face }
 }
+
+/** The [face] in a list and the [other] it shares an edge with, [against] it where both use the edge in one direction. */
+private class Beside(val face: Int, val other: Int, val against: Boolean)
 
 /** Whether [p] lies inside this solid, on its boundary or outside it. */
 fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {

@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Density
+import dittocad.kernel.math.Aabb
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.SketchCurve
 import dittocad.render.Offscreen
@@ -247,6 +248,16 @@ private class UiRun(private val worker: java.util.concurrent.ExecutorService, dr
         // applied first, as Enter does, so the double click is a plain one (the check found nothing selected without).
         step("applying the chamfer waiting in its own context") { session.applyTool() }
         session.view.operation?.let { fail("$name: the chamfer's own context is still open after Apply: $it") }
+        // A file of several parts opens looked at whole, where a click picks a part and never an edge: the largest part,
+        // the one the view shows most of, is entered first, as a double click on it does. Each edge tried in the whole,
+        // or on a part a few pixels across, took the full wait (Wabeco, opened as 58 parts).
+        if (!session.view.inPart) {
+            val largest = session.document.parts.maxBy { part ->
+                session.resultOf(part.id).scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)?.size?.length ?: 0.0
+            }
+            step("entering the largest part") { session.view.enterPart(largest.id) }
+            frame("the frame in the part")
+        }
         val bounds = step("finding the model view") {
             scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.firstOrNull { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(MODEL_VIEW)

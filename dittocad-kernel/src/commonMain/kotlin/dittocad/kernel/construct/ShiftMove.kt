@@ -188,7 +188,12 @@ internal class ShiftMove(
             }
         }?.takeIf { abs(on.signedDistance(it)) <= tolerance.linear }
 
-    override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = edge.curve.transformed(shift).takeIf { carries(a) && carries(b) }
+    override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? {
+        val (carried, staying) = listOf(a, b).partition(::carries)
+        // A face carried along one that stays and runs on along the shift meets it along the line carried: no search finds it sooner.
+        val slides = staying.none { it.name in rounds } && staying.all { it.surface.runsAlong(by, tolerance, edge.midpoint) }
+        return edge.curve.transformed(shift).takeIf { carried.isNotEmpty() && slides }
+    }
 
     /**
      * A smooth edge between faces the shift leaves as they were stays. One between a carried face and a face that runs

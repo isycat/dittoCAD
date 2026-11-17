@@ -21,6 +21,7 @@ import dittocad.model.document.DocumentFormat
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -50,7 +51,8 @@ class BugReportTest {
 
     private fun workspace(take: () -> Result<ImageBitmap> = { Result.success(screenshot) }) = Workspace(
         session,
-        bugReports = ReportFolders(folder.toString(), BUILD, log) {
+        // Captured and written on the test's own thread: done once the interface is idle, with no waiting on time.
+        bugReports = ReportFolders(folder.toString(), BUILD, log, EmptyCoroutineContext) {
             takes++
             take()
         },
@@ -77,7 +79,8 @@ class BugReportTest {
         val workspace = workspace()
         setContent { App(workspace) }
         assertTrue(workspace.runKeys("F12"))
-        waitUntil(timeoutMillis = HANDED_OFF) { workspace.reporting?.draft != null }
+        waitForIdle()
+        assertTrue(workspace.reporting?.draft != null)
         assertEquals(1, takes, "the screenshot is taken before the dialog opens")
         onNode(hasTestTag(BUG_REPORT_DIALOG)).assertExists()
         onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).assertIsFocused()
@@ -86,7 +89,8 @@ class BugReportTest {
         onNode(hasText("Cropped to", substring = true)).assertExists()
         onNode(hasTestTag(BUG_REPORT_SAVE)).performClick()
         val report = folder.resolve("report-001")
-        waitUntil(timeoutMillis = HANDED_OFF) { report.resolve(ReportFolders.REPORT).exists() }
+        waitForIdle()
+        assertTrue(report.resolve(ReportFolders.REPORT).exists())
         assertNull(workspace.reporting?.draft, "the dialog closed")
         val text = report.resolve(ReportFolders.REPORT).readText()
         assertTrue("# Bug report 1" in text, text)
@@ -99,15 +103,18 @@ class BugReportTest {
         assertEquals(java.awt.Color.RED.rgb, png.getRGB(5, 5))
         assertEquals(session.saving(), DocumentFormat.decode(report.resolve(ReportFolders.DOCUMENT).readText()))
         assertEquals("${ReportFolders.RUN_STARTED} now\nthis run's error\n", report.resolve(ReportFolders.ERRORS).readText())
-        waitUntil(timeoutMillis = HANDED_OFF) { workspace.notices.of(workspace.shown)?.text?.startsWith("Bug report 1 saved") == true }
+        waitForIdle()
+        assertTrue(workspace.notices.of(workspace.shown)?.text?.startsWith("Bug report 1 saved") == true)
 
         // Ctrl+Enter files the next, numbered after it, the whole window kept where nothing is cropped.
         assertTrue(workspace.runKeys("F12"))
-        waitUntil(timeoutMillis = HANDED_OFF) { workspace.reporting?.draft != null }
+        waitForIdle()
+        assertTrue(workspace.reporting?.draft != null)
         onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performTextInput("Again")
         onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
         val next = folder.resolve("report-002")
-        waitUntil(timeoutMillis = HANDED_OFF) { next.resolve(ReportFolders.REPORT).exists() }
+        waitForIdle()
+        assertTrue(next.resolve(ReportFolders.REPORT).exists())
         val whole = assertNotNull(ImageIO.read(next.resolve(ReportFolders.SCREENSHOT).toFile()))
         assertEquals(WIDTH to HEIGHT, whole.width to whole.height)
     }
@@ -117,7 +124,8 @@ class BugReportTest {
         val workspace = workspace()
         setContent { App(workspace) }
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
-        waitUntil(timeoutMillis = HANDED_OFF) { workspace.reporting?.draft != null }
+        waitForIdle()
+        assertTrue(workspace.reporting?.draft != null)
         onNode(hasTestTag(BUG_REPORT_DESCRIPTION)).performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
         assertNull(workspace.reporting?.draft)
@@ -129,11 +137,13 @@ class BugReportTest {
         val workspace = workspace { Result.failure(IllegalStateException("the window is not open")) }
         setContent { App(workspace) }
         assertTrue(workspace.runCommand(ReportCommands.REPORT_BUG))
-        waitUntil(timeoutMillis = HANDED_OFF) { workspace.reporting?.draft != null }
+        waitForIdle()
+        assertTrue(workspace.reporting?.draft != null)
         onNode(hasText("No screenshot: the window is not open")).assertExists()
         onNode(hasTestTag(BUG_REPORT_SAVE)).performClick()
         val report = folder.resolve("report-001")
-        waitUntil(timeoutMillis = HANDED_OFF) { report.resolve(ReportFolders.REPORT).exists() }
+        waitForIdle()
+        assertTrue(report.resolve(ReportFolders.REPORT).exists())
         assertFalse(report.resolve(ReportFolders.SCREENSHOT).exists())
         assertTrue("No screenshot: the window is not open" in report.resolve(ReportFolders.REPORT).readText())
     }

@@ -152,6 +152,13 @@ class PartView(internal val session: Session) {
     // gets the same drawing, and nothing made from it, its depth order or what the pointer picks on, is made again.
     private var lastDrawing: Pair<List<Any?>, Drawing>? = null
 
+    // Each other part's volumes as last drawn: the scene they were drawn from, where they stood, and them as drawn there.
+    private val theirsDrawn = HashMap<PartId, Triple<Scene, Transform, List<SceneBody>>>()
+
+    /** Meshes of other parts moved to where they stand, over the view's life: what a drag costs in drawing, counted. */
+    internal var meshesMoved = 0
+        private set
+
     private fun drawingOf(toolShown: FeatureId?): Drawing {
         val (tools, ownBodies) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown).bodies.partition {
             toolOf(it.id) != null
@@ -159,14 +166,17 @@ class PartView(internal val session: Session) {
         // Outside a part's editing context its volumes take the part's own colour (owner report 511).
         val own = if (inPart) ownBodies else ownBodies.map(session.painting::outsideContext)
         val theirs = session.document.parts.filter { it.id != session.active }.flatMap { part ->
-            // Each where its joints place it, seen from the part being edited.
+            // Each where its joints place it, seen from the part being edited; a part neither made anew nor moved since
+            // the last drawing is drawn as it was, so a drag moves the meshes of the parts it moves alone.
             val placed = session.seenFromActive(part.id)
             val result = session.resultOf(part.id)
-            result.scene.bodies.map(result.painting::outsideContext).map {
-                val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
-                val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed)
-                SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes) to part.id
-            }
+            val bodies = theirsDrawn[part.id]?.takeIf { (scene, at, _) -> scene === result.scene && at == placed }?.third
+                ?: result.scene.bodies.map(result.painting::outsideContext).map {
+                    val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
+                    val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed).also { meshesMoved++ }
+                    SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes)
+                }.also { theirsDrawn[part.id] = Triple(result.scene, placed, it) }
+            bodies.map { it to part.id }
         }
         val all = own + theirs.map { it.first }
         // With the document looked at whole, where parts clash, drawn see-through in red over them.

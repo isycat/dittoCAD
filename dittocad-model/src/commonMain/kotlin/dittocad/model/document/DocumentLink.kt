@@ -93,19 +93,32 @@ private fun Part.takingFrom(made: Part, link: DocumentLink): Part = copy(
 
 /**
  * The document with every part of [source], the document in [file] named [name], imported into a new assembly named so,
- * each kept linked to it and standing where the source places it; the assembly's id. One part alone is imported as a
- * part, at the document's own level, and no assembly is made: the id is then null.
+ * each kept linked to it, in its sub-assemblies as the source nests them, standing where the source places it, with the
+ * joints between them; the assembly's id. One part alone is imported as a part, at the document's own level, and no
+ * assembly is made: the id is then null.
  */
 fun Document.importingDocument(file: String, name: String, source: Document): Pair<Document, AssemblyId?> {
-    val (holder, assembly) = if (source.parts.size == 1) {
-        this to null
-    } else {
-        val id = AssemblyId("A$nextAssembly")
-        copy(assemblies = assemblies + Assembly(id, name), nextAssembly = nextAssembly + 1) to id
+    if (source.parts.size == 1 && source.assemblies.isEmpty()) return importingParts(file, source, emptyMap(), null) to null
+    val top = AssemblyId("A$nextAssembly")
+    // Each of the source's assemblies a new one, nested as there, the top one holding what the source's own level holds.
+    val mapped = source.assemblies.mapIndexed { index, assembly -> assembly.id to AssemblyId("A${nextAssembly + 1 + index}") }.toMap()
+    val made = source.assemblies.map { assembly ->
+        Assembly(
+            mapped.getValue(assembly.id),
+            assembly.name,
+            assembly.parent?.let(mapped::get) ?: top,
+            assembly.link?.let { link -> mapped[link.source]?.let { link.copy(source = it) } },
+        )
     }
+    val holder = copy(assemblies = assemblies + Assembly(top, name) + made, nextAssembly = nextAssembly + 1 + made.size)
+    return holder.importingParts(file, source, mapped, top) to top
+}
+
+/** The document with every part of [source] imported, each into the assembly [mapped] gives its own, else [top]. */
+private fun Document.importingParts(file: String, source: Document, mapped: Map<AssemblyId, AssemblyId>, top: AssemblyId?): Document {
     val ids = HashMap<PartId, PartId>()
-    val imported = source.parts.fold(holder) { document, part ->
-        val (added, id) = document.importingPart(file, source, part.id, assembly) ?: return@fold document
+    val imported = source.parts.fold(this) { document, part ->
+        val (added, id) = document.importingPart(file, source, part.id, part.assembly?.let(mapped::get) ?: top) ?: return@fold document
         ids[part.id] = id
         val place = source.places.firstOrNull { it.part == part.id }?.copy(part = id)
         if (place == null) added else added.copy(places = added.places + place)
@@ -115,5 +128,5 @@ fun Document.importingDocument(file: String, name: String, source: Document): Pa
         val (a, b) = (ids[joint.a.part] ?: return@mapNotNull null) to (ids[joint.b.part] ?: return@mapNotNull null)
         joint.copy(a = joint.a.copy(part = a), b = joint.b.copy(part = b))
     }
-    return imported.copy(joints = imported.joints + joints) to assembly
+    return imported.copy(joints = imported.joints + joints)
 }

@@ -256,9 +256,10 @@ private fun measuredVolume(made: Body, work: Spent): Double {
  */
 private fun cut(body: Body, axis: Vec3, share: Double, work: Spent): String? {
     val half = halfOver(body, axis, share)
-    val worked = Tolerance.DEFAULT.over(body, half)
-    val (inside, saidInside) = volumeOf(work.counted("cutting") { Booleans.intersect(body, half) }, worked, body, half, work)
-    val (outside, saidOutside) = volumeOf(work.counted("cutting") { Booleans.subtract(body, half) }, worked, body, half, work)
+    // A part is checked no finer than the solid's own edges lie on its faces: a corner the cut makes on such an edge lies that far off.
+    val checked = Tolerance.DEFAULT.over(body, half).let { it.copy(linear = maxOf(it.linear, body.fit * OWN_FIT)) }
+    val (inside, saidInside) = volumeOf(work.counted("cutting") { Booleans.intersect(body, half) }, checked, body, half, work)
+    val (outside, saidOutside) = volumeOf(work.counted("cutting") { Booleans.subtract(body, half) }, checked, body, half, work)
     val whole = body.properties
     val over = (inside ?: 0.0) + (outside ?: 0.0) - whole.volume
     val allowed = maxOf(SUMS * abs(whole.volume), body.fit * whole.area)
@@ -373,6 +374,9 @@ private const val CLOSES = 1e-7
 private const val CLEAR = 1.0
 internal const val SHARE = 0.637
 private const val SUMS = 1e-6
+
+/** How many times as far as a solid's edges lie off its faces a cut's parts are checked to, as the kernel works a loose solid. */
+private const val OWN_FIT = 2.0
 private const val WHOLE = "whole"
 private const val SHOWN = 9600
 private const val PLACES = 4

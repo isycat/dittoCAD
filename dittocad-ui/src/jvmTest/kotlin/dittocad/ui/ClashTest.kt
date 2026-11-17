@@ -22,14 +22,32 @@ class ClashTest {
     private val p2 = PartId("P2")
 
     // Two 10 mm cubes, the second placed half into the first.
-    private val session = Session(
-        Document().updatingPart(PartId("P1")) {
-            it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
-        }.addingPart("Other").let { (two, other) ->
-            two.updatingPart(other) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
-        }.let { Joining.placing(it, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0)))) },
-        "clashing",
-    ).also { it.view.enterPart(null) }
+    private val document = Document().updatingPart(PartId("P1")) {
+        it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+    }.addingPart("Other").let { (two, other) ->
+        two.updatingPart(other) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
+    }.let { Joining.placing(it, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0)))) }
+
+    // Tests evaluate on their own thread, with nothing beside it: the clashes are searched for when asked.
+    private val session = Session(document, "clashing").also {
+        it.view.enterPart(null)
+        it.searchClashes()
+    }
+
+    /**
+     * Opening a document waits for no clash: where nothing runs beside the engine, as in the browser or a check that
+     * evaluates as it asks, the search is left until asked, and the opening runs no intersection of two parts. Wabeco,
+     * opened as 58 parts, waited minutes on its touching parts' intersections, one of them 65 s.
+     */
+    @Test
+    fun anOpeningRunsNoIntersectionOfItsParts() {
+        val before = Booleans.runs
+        val opened = Session(document, "opened")
+        assertEquals(before, Booleans.runs, "no Boolean run to open the document")
+        assertEquals(emptyList(), opened.clashes(), "none found yet")
+        opened.searchClashes()
+        assertEquals(1, opened.clashes().size, "found when asked")
+    }
 
     @Test
     fun cubesPlacedHalfIntoEachOtherClashAndTheOverlapIsDrawnButNotPicked() {
@@ -71,6 +89,7 @@ class ClashTest {
             session.changeDocument(Joining.placing(session.document, mapOf(p2 to Transform.translation(Vec3(to, 0.0, 0.0)))))
             assertEquals(emptyList(), session.clashes(), "none said while the drag goes on")
             session.endGesture()
+            session.searchClashes()
         }
         drag(20.0)
         assertEquals(emptyList(), session.clashes(), "dragged clear")

@@ -39,4 +39,17 @@ class InterferenceTest {
         assertEquals(emptyList(), clashes(Vec3(10.0, 0.0, 0.0)))
         assertEquals(emptyList(), clashes(Vec3(30.0, 0.0, 0.0)))
     }
+
+    @Test
+    fun partsApartAreFoundByTheirBoxesAloneNoBodyMoved() {
+        val bodies = { part: PartId -> Evaluator().evaluate(document.part(part)).bodies.values }
+        val apart = Interference.candidates(document, bodies, mapOf(p2 to Transform.translation(Vec3(30.0, 0.0, 0.0))))
+        assertEquals(emptyList(), apart.pairs)
+        assertEquals(0, apart.bodiesPlaced, "a part moved costs no body moved where no pair of it is asked")
+        val meeting = Interference.candidates(document, bodies, mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0))))
+        assertEquals(listOf(p1 to p2), meeting.pairs)
+        assertEquals(0, meeting.bodiesPlaced, "nor until the pair is asked")
+        meeting.clashOf(meeting.pairs.single())
+        assertEquals(2, meeting.bodiesPlaced)
+    }
 }

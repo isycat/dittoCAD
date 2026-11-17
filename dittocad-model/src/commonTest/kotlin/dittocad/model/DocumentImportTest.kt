@@ -11,6 +11,7 @@ import dittocad.model.document.importingPart
 import dittocad.model.document.keepingImportValues
 import dittocad.model.document.refreshingImports
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.addingAssembly
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -108,5 +109,16 @@ class DocumentImportAssemblyTest {
         assertEquals(listOf("Base", "Arm"), held.map { it.name })
         assertTrue(held.all { it.from?.file == "arm.dittocad" })
         assertEquals(held.map { it.id }, imported.joints.single().let { listOf(it.a.part, it.b.part) })
+    }
+
+    @Test
+    fun subAssembliesStayNested() {
+        val (withSub, sub) = Document().addingAssembly("Wheel")
+        val source = withSub.addingPart("Hub", sub).first
+        val (imported, top) = Document().importingDocument("cart.dittocad", "Cart", source)
+        val wheel = imported.assemblies.single { it.name == "Wheel" }
+        assertEquals(top, wheel.parent, "the wheel is in the cart, as it was in its document")
+        assertEquals(wheel.id, imported.parts.single { it.name == "Hub" }.assembly)
+        assertEquals(top, imported.parts.single { it.name == "Part 1" && it.from != null }.assembly)
     }
 }

@@ -33,6 +33,17 @@ internal fun Session.clashBodies(): List<SceneBody> {
     }
 }
 
+/**
+ * Finishes here the search for clashes the last evaluation left, where nothing runs beside the engine to do it
+ * ([Evaluations.hasBesides]): as a test asks for the clashes it checks.
+ */
+internal fun Session.searchClashes() {
+    val search = clashSearch ?: return
+    while (!search.done) search.step()
+    clashSearch = null
+    clashing = search.finished()
+}
+
 /** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
 internal fun clashing(body: String): Boolean = body.startsWith(CLASH)
 
@@ -42,9 +53,10 @@ internal fun Session.clashesOf(part: PartId?): List<String> = clashes().filter {
 }
 
 /**
- * Where the parts, placed as [placing] says, clash, found once an evaluation ends, beside the engine, and meshed there: the
- * [clashes] and their [bodies] as drawn where the document has its parts. Found again only where a placing or a part as
- * made changed (each part's evaluation the same object while it is); the parts' boxes that do not meet are not compared.
+ * Where the parts, placed as [placements] says, clash, found once an evaluation ends, beside the engine, and meshed there
+ * ([Search]): the [clashes] and their [bodies] as drawn where the document has its parts. Found again only where a
+ * placing or a part as made changed (each part's evaluation the same object while it is); the parts' boxes that do not
+ * meet are not compared.
  */
 internal class Clashing private constructor(
     private val placements: Map<PartId, Transform>,
@@ -53,25 +65,40 @@ internal class Clashing private constructor(
     val bodies: List<SceneBody>,
 ) {
     /** Whether this was found for [now] placed as [at], each part's evaluation the very same object. */
-    private fun reads(at: Map<PartId, Transform>, now: List<Evaluation>): Boolean =
+    fun reads(at: Map<PartId, Transform>, now: List<Evaluation>): Boolean =
         placements == at && made.size == now.size && made.zip(now).all { (was, then) -> was === then }
 
-    companion object {
-        /** [document]'s clashes, its parts made as [evaluationOf] gives them; [previous] kept where nothing changed. */
-        fun of(document: Document, evaluationOf: (PartId) -> Evaluation, placing: JointPlacing, previous: Clashing?): Clashing? {
-            if (document.parts.size < 2) return null
-            val placements = placing.joined.placements
-            val made = document.parts.map { evaluationOf(it.id) }
-            if (previous?.reads(placements, made) == true) return previous
-            val clashes = Interference.of(document, { evaluationOf(it).bodies.values }, placements)
-            val bodies = clashes.flatMapIndexed { index, clash ->
+    /**
+     * A search for where [document]'s parts clash, its parts made as [evaluationOf] gives them and placed as [placing]
+     * says: one pair of parts whose boxes meet at a time ([step]), so the search can be dropped, or other work done,
+     * between any two pairs, then [finished]. A pair's intersection may take the kernel seconds where two parts touch.
+     */
+    class Search(document: Document, evaluationOf: (PartId) -> Evaluation, placing: JointPlacing) {
+        private val placements = placing.joined.placements
+        private val made = document.parts.map { evaluationOf(it.id) }
+        private val candidates = Interference.candidates(document, { evaluationOf(it).bodies.values }, placements)
+        private val found = ArrayList<Clash>()
+        private var next = 0
+
+        /** Whether every pair has been asked. */
+        val done: Boolean get() = next >= candidates.pairs.size
+
+        /** Whether [found], a search's result, holds for what this search would ask: nothing it read has changed. */
+        fun answeredBy(found: Clashing?): Boolean = found?.reads(placements, made) == true
+
+        /** Asks the next pair. */
+        fun step(): Search = also { candidates.clashOf(candidates.pairs[next++])?.let(found::add) }
+
+        /** The clashes found, each overlap meshed as the view draws it. */
+        fun finished(): Clashing {
+            val bodies = found.flatMapIndexed { index, clash ->
                 clash.overlap.mapIndexedNotNull { piece, body ->
                     (Tessellator(Session.CHORD_TOLERANCE).mesh(body) as? Outcome.Done)?.value?.let { mesh ->
                         SceneBody("$CLASH$index.$piece", body, mesh, CLASH_COLOUR)
                     }
                 }
             }
-            return Clashing(placements, made, clashes, bodies)
+            return Clashing(placements, made, found.toList(), bodies)
         }
     }
 }

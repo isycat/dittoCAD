@@ -74,6 +74,15 @@ internal interface SurfaceMove {
     val railOf: ((Face, Edge) -> Boolean)? get() = null
 
     /**
+     * Whether a cone that ends at its widest on a face that closes, along a rail of it, stays: a face the fillet
+     * rounds, as a drafted bore under its rim's round, which goes on past the rail, not a turn that closes with it.
+     */
+    val keepsRounded: Boolean get() = false
+
+    /** Whether [face], closing up, rounds the face beside it along [edge], which then stays ([keepsRounded]). */
+    fun rounds(face: Face, edge: Edge): Boolean = keepsRounded && railOf?.invoke(face, edge) == true
+
+    /**
      * Whether an edge the move closes up between faces that part is given up for the one the faces at its ends meet on,
      * and a corner of four faces that no longer meet at one point split in two ([CornerSplits]).
      */
@@ -159,7 +168,7 @@ internal class Resurfacing(
                 face.edges.any { edge ->
                     val atWidest = listOf(edge.startVertex.position, edge.midpoint, edge.endVertex.position)
                         .all { abs(out(it) - widest) <= tolerance.linear }
-                    atWidest && users.getValue(edge).any { it in shut }
+                    atWidest && users.getValue(edge).any { it in shut && !move.rounds(it, edge) }
                 }
             }
         }

@@ -6,7 +6,10 @@ import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.addingAssembly
 import dittocad.model.exchange.assemblyOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,5 +58,68 @@ class AssemblyCostTest {
         assertEquals(before, session.filesRead to session.bodiesMeshed, "drawing again makes nothing")
         session.change(session.part.copy(name = "Renamed"))
         assertEquals(before, session.filesRead to session.bodiesMeshed, "a rename reads and meshes nothing")
+    }
+
+    /** What [edit] costs [session]: parts evaluated anew, bodies meshed, files read. */
+    private fun cost(session: Session, edit: () -> Unit): Triple<Int, Int, Int> {
+        session.view.drawing
+        val before = Triple(session.partsEvaluated, session.bodiesMeshed, session.filesRead)
+        edit()
+        session.view.drawing
+        return Triple(session.partsEvaluated - before.first, session.bodiesMeshed - before.second, session.filesRead - before.third)
+    }
+
+    @Test
+    fun renamingRegroupingAndRemovingPartsEvaluateNoOtherPart() {
+        val session = opened()
+        val none = Triple(0, 0, 0)
+        assertEquals(none, cost(session) { session.change(session.part.copy(name = "Renamed")) }, "a rename")
+        val (grouped, assembly) = session.document.addingAssembly("Group")
+        val third = session.document.parts[2].id
+        assertEquals(
+            none,
+            cost(session) {
+                session.changeDocument(grouped.updatingPart(third) { it.copy(assembly = assembly) })
+            },
+            "a part moved into an assembly",
+        )
+        val second = session.document.parts[1].id
+        assertEquals(
+            none,
+            cost(session) { session.changeDocument(session.document.removingPart(second)) },
+            "a part removed: those after it only take the colours of their new places",
+        )
+        val last = session.document.parts.last()
+        val colour = session.resultOf(last.id).painting.partColour
+        val fresh = Session(session.document, "support").resultOf(last.id).painting.partColour
+        assertEquals(fresh, colour, "coloured for where it now stands, as the document opened afresh colours it")
+    }
+
+    @Test
+    fun aDragStepMovesTheMeshesOfThePartItMovesAlone() {
+        val session = opened()
+        session.view.enterPart(null)
+        session.view.drawing
+        val moving = session.document.parts.last().id
+        repeat(3) { step ->
+            val before = Triple(session.partsEvaluated, session.bodiesMeshed, session.view.meshesMoved)
+            val at = Transform.translation(Vec3(step + 1.0, 0.0, 0.0)) after Joining.placementOf(session.document, moving)
+            session.changeDocument(
+                session.document.copy(
+                    places =
+                    session.document.places.filterNot { it.part == moving } + Joining.placeOf(moving, at),
+                ),
+            )
+            session.view.drawing
+            assertEquals(
+                Triple(0, 0, 1),
+                Triple(
+                    session.partsEvaluated - before.first,
+                    session.bodiesMeshed - before.second,
+                    session.view.meshesMoved - before.third,
+                ),
+                "step ${step + 1}: nothing made, and the one moved part's mesh alone moved",
+            )
+        }
     }
 }

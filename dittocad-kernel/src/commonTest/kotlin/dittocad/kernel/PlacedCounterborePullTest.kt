@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.Heals
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
@@ -31,6 +32,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -77,6 +79,38 @@ class PlacedCounterborePullTest {
         Vec3(-0.0539897783183294, 0.9848077530122091, 0.1650417930228023),
         Vec3(-9.116529327513529, -17.50000000000021, 200.70240703314096),
     )
+
+    /**
+     * The rim's round deleted, either half of it: both halves come off and the bore's wall goes on up to the top in a
+     * sharp rim, the wall staying though it is a cone that ends on the round at its widest. A cone was taken to close
+     * with a fillet it ended on so, as a chamfer's turn does round a rounded upright; one the fillet runs smoothly
+     * into is a face the fillet rounds. On the owner's plate this kept the top from being pushed in past its
+     * counterbores, whose rim rounds come off for the move.
+     */
+    @Test
+    fun theRimsRoundInHalvesComesOffTheDraftedBore() {
+        val ring = ring()
+        val sharp = Profile(
+            ProfileLoop.Path(
+                Vec2(BORE, 0.0),
+                listOf(
+                    Segment.LineTo(Vec2(OUTSIDE, 0.0)),
+                    Segment.LineTo(Vec2(OUTSIDE, HIGH)),
+                    Segment.LineTo(Vec2(BORE + HIGH * tan(DRAFT), HIGH)),
+                    Segment.LineTo(Vec2(BORE, 0.0)),
+                ),
+            ),
+        )
+        val wanted = MassProperties.of(Solids.revolve(sharp, Frame.WORLD, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), 2 * PI, "sharp").orThrow())
+        val halves = ring.faces.filter { it.surface is Torus }
+        assertEquals(2, halves.size, "the round in halves: ${ring.faces.map { it.name.value }}")
+        halves.forEach { half ->
+            val left = Heals.deleteFaces(ring, setOf(half.name)).orThrow()
+            assertEquals(emptyList(), BodyCheck.findings(left).map { it.message }, "without ${half.name}: the check")
+            assertEquals(ring.faces.size - halves.size, left.faces.size, "without ${half.name}: ${left.faces.map { it.name.value }}")
+            assertNear(wanted.volume, MassProperties.of(left).volume, what = "without ${half.name}: the ring with a sharp rim,")
+        }
+    }
 
     @Test
     fun theTopPulledWherePlacedMovesAsWhereDrawn() {

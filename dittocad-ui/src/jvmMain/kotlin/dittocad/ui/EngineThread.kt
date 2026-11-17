@@ -32,6 +32,8 @@ class EngineThread(
 
     override fun <T : Any> runApart(work: () -> T, done: (Result<T>) -> Unit) = start(work, done, apart = true)
 
+    override val hasBesides: Boolean get() = true
+
     override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
         CompletableFuture.supplyAsync(work, besides).whenComplete { value, failure ->
             deliver {

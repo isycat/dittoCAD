@@ -23,6 +23,13 @@ interface Evaluations {
      * can be moved.
      */
     fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = done(work())
+
+    /**
+     * Whether [runAside] runs beside the engine, on a thread of its own. Where it does not, it runs on the caller's
+     * thread, and work nobody asked for and nobody waits on, as the search for clashes, is not started there: it would
+     * hold up whatever started it.
+     */
+    val hasBesides: Boolean get() = false
 }
 
 /**

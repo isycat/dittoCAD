@@ -153,8 +153,10 @@ class PanelWorkTest {
     }
 
     @Test
-    fun turningTheViewComposesNothing() = uiTest {
-        val (session, workspace) = sixBlocks()
+    fun turningTheViewComposesNothing() = VOLUMES.forEach(::turningTheViewComposesNothingOf)
+
+    private fun turningTheViewComposesNothingOf(volumes: Int) = uiTest {
+        val (session, workspace) = blocks(volumes)
         setContent { App(workspace) }
         settle()
         val camera = session.view.camera
@@ -165,12 +167,14 @@ class PanelWorkTest {
             mainClock.advanceTimeByFrame()
             waitForIdle()
         }
-        assertEquals(emptyMap(), PanelWork.by.toMap(), "composed while the view turned")
+        assertEquals(emptyMap(), PanelWork.by.toMap(), "composed while the view of $volumes volumes turned")
     }
 
     @Test
-    fun turningTheViewWithAFacePickedComposesOnlyItsSizesAndHandles() = uiTest {
-        val (session, workspace) = sixBlocks()
+    fun turningTheViewWithAFacePickedComposesOnlyItsSizesAndHandles() = VOLUMES.forEach(::turningWithAFacePicked)
+
+    private fun turningWithAFacePicked(volumes: Int) = uiTest {
+        val (session, workspace) = blocks(volumes)
         session.view.select(session.scene.faces.first())
         setContent { App(workspace) }
         settle()
@@ -184,13 +188,15 @@ class PanelWorkTest {
         // Which sizes show, and where a handle points, follow the view; the view, its overlays, the view cube and the
         // panels draw again and compose nothing.
         val following = setOf("SizesAndHandles", "Dimensions", "DragHandles")
-        assertEquals(emptyMap(), PanelWork.by.filterKeys { it !in following }, "composed while the view turned")
-        following.forEach { assertTrue((PanelWork.by[it] ?: 0) <= STEPS, "$it composed: ${PanelWork.by}") }
+        assertEquals(emptyMap(), PanelWork.by.filterKeys { it !in following }, "composed while the view of $volumes volumes turned")
+        following.forEach { assertTrue((PanelWork.by[it] ?: 0) <= STEPS, "$it composed of $volumes volumes: ${PanelWork.by}") }
     }
 
     @Test
-    fun hoveringFacesComposesNoPanel() = uiTest {
-        val (session, workspace) = sixBlocks()
+    fun hoveringFacesComposesNoPanel() = VOLUMES.forEach(::hoveringFacesOf)
+
+    private fun hoveringFacesOf(volumes: Int) = uiTest {
+        val (session, workspace) = blocks(volumes)
         session.view.select(session.scene.faces.first())
         setContent { App(workspace) }
         settle()
@@ -203,15 +209,15 @@ class PanelWorkTest {
             waitForIdle()
         }
         // The view lights what the pointer is on; nothing beside it composes.
-        assertEquals(emptyMap(), PanelWork.by.filterKeys { it != "ViewportBody" }, "composed while the pointer moved")
+        assertEquals(emptyMap(), PanelWork.by.filterKeys { it != "ViewportBody" }, "composed while the pointer moved over $volumes volumes")
     }
 
-    /** Six blocks in a row, and the workspace about them, made as the app makes it, outside the composition. */
-    private fun sixBlocks(): Pair<Session, Workspace> {
+    /** [count] blocks in rows of ten, and the workspace about them, made as the app makes it, outside the composition. */
+    private fun blocks(count: Int): Pair<Session, Workspace> {
         var part = Part()
-        repeat(6) { i ->
-            val block =
-                ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm", origin = listOf("${i * 30} mm", "0 mm", "0 mm"))
+        repeat(count) { i ->
+            val at = listOf("${i % ROW * 30} mm", "${i / ROW * 30} mm", "0 mm")
+            val block = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm", origin = at)
             part = part.adding("block $i", block).first
         }
         val session = Session(part, "blocks")
@@ -226,5 +232,9 @@ class PanelWorkTest {
     private companion object {
         const val ORBIT = 0.02
         const val STEPS = 10
+        const val ROW = 10
+
+        // A few volumes, and as many as the owner's Wabeco support meshes: the same work for each step whatever the count.
+        val VOLUMES = listOf(6, 58)
     }
 }

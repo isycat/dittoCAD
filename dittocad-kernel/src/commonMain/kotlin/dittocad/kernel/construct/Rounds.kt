@@ -330,8 +330,13 @@ object Rounds {
             face.name in closing && face.surface !is Sphere && face.loops.any { loop -> loop.coedges.none { it.edge in rails } }
         }
         if (opened) return Wedges.removed(body, rounds, tolerance)
-        val closed = outcomeOf { Resurfacing(widenedBeside(body, rounds, closing), Unrounding(closing, rails), tolerance).result() }
-        return closed.orNull() ?: outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() ?: closed.orFail()
+        val wider = widenedBeside(body, rounds, closing)
+        val closed = outcomeOf { Resurfacing(wider, Unrounding(closing, rails), tolerance).result() }
+        // A cone that ends on the fillet at its widest closes with it, as a chamfer's turn does; where that leaves no
+        // body, as with a drafted bore under its rim's round, the cone is a face the fillet rounds and stays.
+        return closed.orNull() ?: outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull()
+            ?: outcomeOf { Resurfacing(wider, Unrounding(closing, rails, keepsRounded = true), tolerance).result() }.orNull()
+            ?: closed.orFail()
     }
 
     /**
@@ -570,7 +575,8 @@ internal class Swept(val radius: Double, val ends: Set<Edge>, val sweep: Double,
  * The fillets [faces] closed up along their [rails], every face keeping its surface: the faces each rounded meet again
  * where it was.
  */
-internal class Unrounding(private val faces: Set<FaceName>, private val rails: Set<Edge>) : SurfaceMove {
+internal class Unrounding(private val faces: Set<FaceName>, private val rails: Set<Edge>, override val keepsRounded: Boolean = false) :
+    SurfaceMove {
     override val railOf: (Face, Edge) -> Boolean get() = { _, edge -> edge in rails }
 
     override fun surfaceOf(face: Face): Surface = face.surface
