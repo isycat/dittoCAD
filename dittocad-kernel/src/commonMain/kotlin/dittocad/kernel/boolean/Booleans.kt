@@ -39,6 +39,13 @@ object Booleans {
     fun subtract(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) =
         apply(BooleanKind.SUBTRACTION, target, tool, tolerance)
 
+    /**
+     * The union of [solids] that share no volume, as the regions of one sketch swept alike do not, where they meet only
+     * along walls they share whole: made with no Boolean, with the faces and names a union of one after another leaves.
+     * Null where they meet otherwise, for [union] to work out.
+     */
+    fun abutted(solids: List<Body>, tolerance: Tolerance = Tolerance.DEFAULT): Body? = abutting(solids, tolerance)
+
     fun intersect(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT) =
         apply(BooleanKind.INTERSECTION, target, tool, tolerance)
 

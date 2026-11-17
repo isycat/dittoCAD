@@ -363,17 +363,25 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
     val near = nearSpans(curve, knots, surface, tolerance)
     val values = near.flatMap { it - 1..it + 2 }.distinct().filter { it in knots.indices }.associateWith { distance(knots[it]) }
     val valueAt = { index: Int -> values[index] ?: distance(knots[index]) }
-    val extremes = near.flatMap { listOf(it, it + 1) }.distinct().filter { it in 1 until steps }.mapNotNull { index ->
+    val placed = { from: Double, to: Double, maximum: Boolean ->
+        val found = extreme(distance, from, to, maximum)
+        val height = distance(found)
+        if (abs(height) <= tolerance.linear) touchNear(rate, found, from, to).let { it to distance(it) } else found to height
+    }
+    val between = near.flatMap { listOf(it, it + 1) }.distinct().filter { it in 1 until steps }.mapNotNull { index ->
         // Two knots either side of an extreme may lie as far from the surface as each other: it is sought on to the next.
         val level = index + 1 < steps && valueAt(index + 1) == valueAt(index)
         val last = if (level) index + 2 else index + 1
         val turns = (valueAt(index) - valueAt(index - 1)) * (valueAt(last) - valueAt(index)) < 0.0
-        (knots[index - 1] to knots[last]).takeIf { turns }?.let { (from, to) ->
-            val found = extreme(distance, from, to, valueAt(index) > valueAt(index - 1))
-            val height = distance(found)
-            if (abs(height) <= tolerance.linear) touchNear(rate, found, from, to).let { it to distance(it) } else found to height
-        }
+        (knots[index - 1] to knots[last]).takeIf { turns }?.let { (from, to) -> placed(from, to, valueAt(index) > valueAt(index - 1)) }
     }
+    // An extreme between the first two knots, or the last two, has no knot beyond it to show the turn: the rate at the end does.
+    val atEnds = listOf(0 to 0, steps - 1 to steps).filter { (span, _) -> span in near }.mapNotNull { (span, end) ->
+        val leaving = rate(knots[end]) * if (end == 0) 1.0 else -1.0
+        val turns = (valueAt(span + 1) - valueAt(span)) * (if (end == 0) 1.0 else -1.0) * leaving < 0.0
+        (leaving > 0.0).takeIf { turns }?.let { placed(knots[span], knots[span + 1], it) }
+    }
+    val extremes = (between + atEnds).distinctBy { it.first }
     val roots = near.flatMap { index ->
         val within = extremes.filter { it.first > knots[index] && it.first < knots[index + 1] }.sortedBy { it.first }
         rootsBetween(

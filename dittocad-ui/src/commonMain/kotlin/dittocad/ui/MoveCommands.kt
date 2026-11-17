@@ -81,8 +81,10 @@ internal fun Session.canRotate(): Boolean = view.tool != null ||
 /** Whether what is picked is two points, and Move moves the first's volume to put it on the second. */
 internal fun Session.movesPointToPoint(): Boolean = view.tool == null && view.sketch.feature == null && twoPointsPicked() != null
 
-/** Whether whole volumes a move can carry are picked, not faces, edges or vertices of them. */
-internal fun Session.volumesPicked(): Boolean = view.selection.picks.each().isEmpty() && movableBodies().isNotEmpty()
+/** Whether whole volumes a move can carry are picked, and nothing else: no faces, edges or vertices of them, no construction. */
+internal fun Session.volumesPicked(): Boolean = view.selection.picks.each().isEmpty() && !view.selection.picksOnModel &&
+    // Each row picked moves, so none is left behind: construction geometry beside a volume is not carried.
+    view.selection.rows.all { movableBodies(it).isNotEmpty() }
 
 /**
  * Whether the move tool can open on what is picked, or is open: on whole volumes (a volume, an element, a part, rows),

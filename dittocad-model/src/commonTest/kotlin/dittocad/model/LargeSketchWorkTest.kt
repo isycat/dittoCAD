@@ -54,7 +54,7 @@ class LargeSketchWorkTest {
     }
 
     @Test
-    fun squaresSideBySideAreStillUnitedIntoOne() {
+    fun squaresSideBySideAreOneWithNoBoolean() {
         // Ten squares in a row, each sharing a side with the next, drawn through shared corners: one bar.
         var sketch = SketchDefinition()
         val (low, high) = listOf(0.0, 10.0).map { y ->
@@ -68,7 +68,7 @@ class LargeSketchWorkTest {
         val bar = evaluation.bodies.getValue(BodyId("F2"))
         assertTrue(abs(MassProperties.of(bar).volume - 10 * 500.0) < 1e-6)
         assertEquals(1, bar.shells.size, "one bar")
-        assertEquals(9L, Booleans.runs - before, "each square united with the bar so far")
+        assertEquals(0L, Booleans.runs - before, "squares that share whole sides are joined along them, with no union run")
     }
 
     /** [sketch] with [count] pairs of circles of radius 3 along y = -20, 20 apart, each crossing its partner 4 on. */
@@ -102,18 +102,20 @@ class LargeSketchWorkTest {
 
     @Test
     fun aSquareMovedCutsAndLooksRoundItsOwnPartAloneOfAllTheSketch() {
-        // 200 squares apart: moving one, as a drag step moves it, cuts it and walks its loop again, and no other square.
+        // 200 squares apart: moving one, as a drag step moves it, writes it out, cuts it and walks its loop again, and no other square.
         val sketch = squares(200, gap = 20.0)
         val evaluator = Evaluator()
         assertEquals(emptyList(), evaluator.evaluate(extruded(sketch)).problems)
         val first = evaluator.sketchPartsFound
         assertEquals(400L, first, "each square cut and looked round once, the first time")
+        assertEquals(200L, evaluator.sketchPartsKeyed, "each square written out once, the first time")
         val corners = sketch.curves.filterIsInstance<SketchCurve.Line>().take(4).flatMap { it.ends }.toSet()
         repeat(STEPS) { step ->
             val moved = sketch.copy(points = sketch.points.map { if (it.id in corners) it.copy(x = it.x + 0.1 * (step + 1)) else it })
-            val before = evaluator.sketchPartsFound
+            val (before, keyed) = evaluator.sketchPartsFound to evaluator.sketchPartsKeyed
             assertEquals(emptyList(), evaluator.evaluate(extruded(moved)).problems)
             assertEquals(2L, evaluator.sketchPartsFound - before, "the moved square's part alone, cut and looked round, at step $step")
+            assertEquals(1L, evaluator.sketchPartsKeyed - keyed, "the moved square's part alone written out, at step $step")
         }
     }
 }

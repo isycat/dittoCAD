@@ -19,7 +19,7 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
     private val bends: List<Bend> = sampled.filterNot { it.closing }
 
     /** The points the net closes to, each once, however many of the spread a side of the net brings to it. */
-    private val closings: List<Vec3> = sampled.filter { it.closing }.fold(emptyList()) { kept, at ->
+    val closings: List<Vec3> = sampled.filter { it.closing }.fold(emptyList()) { kept, at ->
         if (kept.any { it.distanceTo(at.point) <= spread * SAME_CLOSING }) kept else kept + at.point
     }
 

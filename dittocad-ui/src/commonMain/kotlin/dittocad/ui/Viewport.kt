@@ -812,6 +812,7 @@ private class ViewportGestures(private val session: Session, private val picture
         // A part dragged is one edit; one only pressed on, a click.
         draggingPart?.let {
             session.view.partDragSays = null
+            session.view.partDragSnap = null
             session.endGesture()
             if (dragging) session.offerJoint(it.part, it.snapped)
         }
@@ -1408,9 +1409,11 @@ internal fun annotationsOf(
         withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel, session.evaluation.datums)
     }.orEmpty()
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
-    is Selection.Part -> session.freedomShown(picked.id)
-    // Two parts picked whole show the least clearance between them.
-    is Selection.Rows -> session.partClearanceShown()
+    is Selection.Part -> session.freedomShown(picked.id) + session.partDragSnapShown() + session.clashesShown(picked.id)
+    // Two parts picked whole show the least clearance between them, or how much they overlap where they clash.
+    is Selection.Rows -> session.partClearanceShown() + session.pickedClashShown()
+    // Nothing picked, the document looked at whole: where its parts clash.
+    Selection.Empty -> session.clashesShown(null)
     // Volumes picked say how much space they take up together.
     else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.netVolumeShown()
 }

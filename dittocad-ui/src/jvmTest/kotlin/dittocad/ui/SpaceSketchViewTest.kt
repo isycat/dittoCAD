@@ -1,7 +1,9 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
@@ -11,6 +13,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SpaceConstraint
 import dittocad.model.document.spaceConstrained
 import dittocad.viewport.Camera
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
 import kotlin.math.abs
@@ -60,6 +63,22 @@ class SpaceSketchViewTest {
         val (a, b) = space.lines.single().let { solved.points.getValue(it.start) to solved.points.getValue(it.end) }
         pointer().click(pixel((a + b) * 0.5), adding = false)
         assertEquals(listOf<SketchItem>(SketchItem.Curve(space.lines.single().id)), part.view.sketch.picked)
+    }
+
+    @Test
+    fun aPointOnAFreeFormEdgeIsFixedWhereItWasClicked() {
+        // An edge neither straight nor round cannot hold a point along itself: the point is fixed, and nothing fails.
+        val sketch = part.newSpaceSketch()
+        val straight = top.loops.first().coedges.first().edge
+        val (from, to) = straight.startVertex.position to straight.endVertex.position
+        val bent = BSplineCurve(2, listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0), listOf(from, (from + to) * 0.5 + Vec3(0.0, 0.0, 1.0), to))
+        val edge = Edge(bent, 0.0, 1.0, straight.startVertex, straight.endVertex)
+        val at = bent.point(0.5)
+        SketchPointer(part, sketch, camera, size, reach = 8f) { ModelHit.OnEdge(at, EdgeKey("F1", edge, emptySet())) }
+            .click(pixel(at), adding = false)
+        val space = checkNotNull(spaceOf(part, sketch))
+        assertIs<SpaceConstraint.Fixed>(space.constraints.single())
+        assertTrue(part.evaluation.spaceSketches.getValue(sketch).problems.isEmpty())
     }
 
     @Test

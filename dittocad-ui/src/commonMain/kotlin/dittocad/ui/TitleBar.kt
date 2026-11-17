@@ -128,7 +128,7 @@ private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) 
             if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
             group.forEach { id ->
                 val command = workspace.commands.first { it.id == id }
-                CommandMenuItem(workspace, command, close)
+                CommandMenuItem(workspace, command, close = close)
             }
         }
     }
@@ -136,11 +136,12 @@ private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) 
 
 /** A command's menu row: its icon and title, and the keys that do the same at the end; a click runs it. */
 @Composable
-fun CommandMenuItem(workspace: Workspace, command: Command, close: () -> Unit) {
+fun CommandMenuItem(workspace: Workspace, command: Command, letterAt: Int? = null, close: () -> Unit) {
     val shortcut = workspace.keymap.keysFor(command.id)
     val look = command.lookIn(workspace)
     MenuRow(
         look.title,
+        letterAt = letterAt,
         onClick = {
             close()
             workspace.runCommand(command.id)
@@ -156,7 +157,10 @@ fun CommandMenuItem(workspace: Workspace, command: Command, close: () -> Unit) {
     )
 }
 
-/** A menu row as cardSTUDIO's, the one every menu of the app has: compact, with [title] between what [leading] and [trailing] draw. */
+/**
+ * A menu row as cardSTUDIO's, the one every menu of the app has: compact, with [title] between what [leading] and
+ * [trailing] draw, its letter at [letterAt] underlined where its menu takes letters.
+ */
 @Composable
 fun MenuRow(
     title: String,
@@ -165,8 +169,10 @@ fun MenuRow(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    letterAt: Int? = null,
 ) = DropdownMenuItem(
-    text = { Text(title, style = MaterialTheme.typography.bodyMedium) },
+    // The letter that picks it underlined, where its menu takes letters (docs/ux-standards.md §4).
+    text = { Text(underlinedMark(markedAt(title, letterAt)), style = MaterialTheme.typography.bodyMedium) },
     onClick = onClick,
     // Lit under the pointer in the rounded shape every row of the app is lit in (owner report 236).
     modifier = modifier.height(MENU_ITEM_HEIGHT).padding(horizontal = MENU_ROW_INSET).clip(MaterialTheme.shapes.small),

@@ -248,7 +248,7 @@ fun bodyName(session: Session, body: String): String = toolOf(body)?.let { Names
  */
 internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is DraftFeature -> faces.map { it.value }.toSet()
-    is FaceMoveFeature -> setOf(face.value)
+    is FaceMoveFeature -> faces.map { it.value }.toSet()
     is FaceTurnFeature -> setOf(face.value)
     is FaceConstraintFeature -> setOf(moved.value)
     is FaceDeleteFeature -> faces.map { it.value }.toSet()

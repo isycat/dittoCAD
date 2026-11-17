@@ -1033,7 +1033,8 @@ data class Document(
         // straight edge, a construction line or a round face's axis, following it.
         // Version 107 mirrors of parts: a part's linked mirror image. Version 108 mirrors of assemblies, an assembly
         // instance's link reflected. Version 109 a part made reflected, a mirror image unlinked.
-        const val VERSION = 109
+        // Version 110 a face move of several faces, each along its own normal by the one distance.
+        const val VERSION = 110
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

@@ -134,15 +134,16 @@ internal class RollingBall(
      * No edge of the two faces but its neighbours at its corners may reach into the ball's tube where the ball rolls, or
      * the ball would roll into it. The tube's surface goes on round the whole of its centre's path; only where the ball
      * rolls along the edge counts: an edge further round it, as on the far side of a rounded corner, is no matter. Nor
-     * are the edges [ended] on the ball's own contact, where it rolls on across them onto the next face.
+     * are the edges [ended] on the ball's own contact, where it rolls on across them onto the next face. At an end
+     * [handed] on to another blend the ball goes no further than the edge does: the other blend's has it from there.
      */
-    fun requireRoom(ended: Set<Edge> = emptySet()) {
+    fun requireRoom(ended: Set<Edge> = emptySet(), handed: Set<Vertex> = emptySet()) {
         val ends = setOf(edge.startVertex, edge.endVertex)
         val crowding = (first.edges + second.edges).filter {
             it !== edge && it !in ended && it.startVertex !in ends && it.endVertex !in ends
         }.filter { other ->
             curveSurfaceContact(other.curve, other.start, other.end, surface, tolerance).let { contact ->
-                contact.liesOnSurface || contact.parameters.any { rolledOver(other.curve.point(it)) }
+                contact.liesOnSurface || contact.parameters.any { rolledOver(other.curve.point(it), handed) }
             }
         }
         if (crowding.isNotEmpty()) {
@@ -158,17 +159,21 @@ internal class RollingBall(
 
     /**
      * Whether [p], on the ball's tube, lies where the ball rolls: its centre's nearest point within the edge's stretch,
-     * or within a radius past either end, where the ball at the corner still reaches.
+     * or within a radius past either end, where the ball at the corner still reaches, but for an end [handed] on.
      */
-    private fun rolledOver(p: Vec3): Boolean {
+    private fun rolledOver(p: Vec3, handed: Set<Vertex>): Boolean {
         if (edge.isClosed) return true
         val at = { q: Vec3 -> path.parameter(q) }
         val (from, to, middle) = Triple(at(edge.startVertex.position), at(edge.endVertex.position), at(this.middle))
         val margin = size / maxOf(path.derivative(middle).length, tolerance.linear)
-        val period = path.period ?: return at(p) in minOf(from, to) - margin..maxOf(from, to) + margin
+        val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map { if (it in handed) 0.0 else margin }
+        val period = path.period
+            ?: return if (from <= to) at(p) in from - atStart..to + atEnd else at(p) in to - atEnd..from + atStart
         // Round a closed path the stretch is the way from one end to the other that passes the edge's middle.
-        val (low, high) = if (wrapped(middle - from, 0.0, period) <= wrapped(to - from, 0.0, period)) from to to else to to from
-        return wrapped(at(p) - low, -margin, period) <= wrapped(high - low, 0.0, period) + margin
+        val forward = wrapped(middle - from, 0.0, period) <= wrapped(to - from, 0.0, period)
+        val (low, high) = if (forward) from to to else to to from
+        val (before, after) = if (forward) atStart to atEnd else atEnd to atStart
+        return wrapped(at(p) - low, -before, period) <= wrapped(high - low, 0.0, period) + after
     }
 
     private fun closedEdge(curve: Curve): Edge {

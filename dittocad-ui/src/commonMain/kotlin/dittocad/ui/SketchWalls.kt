@@ -21,6 +21,7 @@ import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.solveSketch
 import dittocad.model.evaluation.swept
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -36,7 +37,7 @@ import kotlin.math.sqrt
  * everything made from it follow; one its constraints hold says so.
  */
 internal fun wallHandles(sketch: SketchedProfile, solved: SolvedSketch, regions: List<String>?, halfway: Vec3, seen: Vec3): List<Handle> {
-    val walls = wallsOf(sketch.definition, solved, regions)
+    val walls = KeptWalls.of(sketch.definition, solved, regions)
     if (walls.isEmpty()) return emptyList()
     val seenInPlane = solved.frame.toLocal(solved.frame.origin + seen).let { Vec2(it.x, it.y) }
     val placed = walls.map { it.placed(solved.geometry, seenInPlane) }
@@ -103,6 +104,23 @@ private class PlacedWall(val curve: SketchCurve, val at: Vec2, val out: Vec2, va
 /** What dragging a wall changes, the size it shows, and whether that is a position rather than a size. */
 internal class WallMove(val moves: Moves, val length: Double, val free: Boolean)
 
+/**
+ * The walls of the last sketch asked about, one entry: a face picked on an extrusion draws its walls' handles again
+ * though nothing of the sketch changed, and finding them matches every curve against every piece of the regions (a
+ * 727-sided prism's pick made 6 MB of it, PickGarbageTest). The same sketch is the same objects: an edit makes new ones.
+ */
+private object KeptWalls {
+    private class Kept(val sketch: SketchDefinition, val solved: SolvedSketch, val regions: List<String>?, val walls: List<Wall>)
+
+    @Volatile
+    private var last: Kept? = null
+
+    fun of(sketch: SketchDefinition, solved: SolvedSketch, regions: List<String>?): List<Wall> {
+        last?.takeIf { it.sketch === sketch && it.solved === solved && it.regions == regions }?.let { return it.walls }
+        return wallsOf(sketch, solved, regions).also { last = Kept(sketch, solved, regions, it) }
+    }
+}
+
 /** The walls of [sketch]'s regions named [regions], all where null: each curve one of them is bounded by, outward. */
 private fun wallsOf(sketch: SketchDefinition, solved: SolvedSketch, regions: List<String>?): List<Wall> {
     val swept = regionsOf(solved).swept(regions)
@@ -112,12 +130,14 @@ private fun wallsOf(sketch: SketchDefinition, solved: SolvedSketch, regions: Lis
     val pieces = swept.flatMap { region ->
         listOf(region.profile.outer to true) + region.profile.holes.map { it to false }
     }.flatMap { (loop, outer) -> piecesOf(loop, outer) }
+    val straights = pieces.filterIsInstance<Piece.Straight>()
+    val rounds = pieces.filterIsInstance<Piece.Round>()
     return drawn.mapNotNull { curve ->
         when (curve) {
             is SketchCurve.Line -> {
                 val a = points[curve.start] ?: return@mapNotNull null
                 val b = points[curve.end] ?: return@mapNotNull null
-                val on = pieces.filterIsInstance<Piece.Straight>().filter { onLine(it.from, a, b) && onLine(it.to, a, b) }
+                val on = straights.filter { onLine(it.from, a, b) && onLine(it.to, a, b) }
                 val outs = on.map { it.out }
                 // A line with regions swept on both sides of it is inside the extrusion: no wall.
                 val out = outs.firstOrNull()?.takeIf { first -> outs.all { (it dot first) > 0 } }
@@ -126,7 +146,7 @@ private fun wallsOf(sketch: SketchDefinition, solved: SolvedSketch, regions: Lis
             else -> {
                 val centre = curve.centre?.let(points::get) ?: return@mapNotNull null
                 val radius = radii[curve.id] ?: return@mapNotNull null
-                val on = pieces.filterIsInstance<Piece.Round>().filter { sameCircle(it, centre, radius) }
+                val on = rounds.filter { sameCircle(it, centre, radius) }
                 when {
                     on.isEmpty() -> null
                     curve is SketchCurve.Circle && on.any { it.middle == null } -> RoundWall(curve, null)
@@ -226,7 +246,8 @@ private class WallMoves {
             }
             walls.mapIndexed { index, wall -> geometry?.let { wall.standing(it) }?.let { it - now[index] } ?: 0.0 }
         }
-        return walls.indices.map { target -> moveFor(target, knobs, columns, walls.size, sketch.parameters) }
+        val amounts = leastSquares(columns, knobs.map { it.weight }, walls.size)
+        return walls.indices.map { target -> moveFor(target, knobs, columns, amounts[target], sketch.parameters) }
     }
 
     /** The knobs, as much of each, that move wall [target] out one millimetre and the other walls as little as can be. */
@@ -234,10 +255,9 @@ private class WallMoves {
         target: Int,
         knobs: List<Knob>,
         columns: List<List<Double>>,
-        walls: Int,
+        amounts: List<Double>,
         parameters: Map<String, Quantity>,
     ): WallMove {
-        val amounts = leastSquares(columns, knobs.map { it.weight }, walls, target)
         val moved = amounts.indices.sumOf { columns[it][target] * amounts[it] }
         if (amounts.isEmpty() || moved < MOVES) return WallMove(Moves.Not(HELD), 0.0, free = true)
         val terms = knobs.indices.filter { abs(amounts[it] / moved) > NEGLIGIBLE }.flatMap { k ->
@@ -357,18 +377,16 @@ private fun lengthOf(constraint: SketchConstraint): String? = when (constraint) 
 private fun millimetres(value: Double) = "$value mm"
 
 /**
- * The amounts of each knob, whose [columns] say how far each of [walls] walls moves for one step of it, that move wall
- * [target] one step and the others none, as near as can be, the knobs [weights] says are less wanted used least.
+ * For each of [walls] walls in turn, the amounts of each knob, whose [columns] say how far each wall moves for one step of
+ * it, that move that wall one step and the others none, as near as can be, the knobs [weights] says are less wanted
+ * used least. Every wall's equations share one matrix, so it is eliminated once with every wall's right side beside it:
+ * a wall at a time, a 727-sided prism's first pick took a quarter of an hour (PickGarbageTest).
  */
-private fun leastSquares(columns: List<List<Double>>, weights: List<Double>, walls: Int, target: Int): List<Double> {
+private fun leastSquares(columns: List<List<Double>>, weights: List<Double>, walls: Int): List<List<Double>> {
     val n = columns.size
-    if (n == 0) return emptyList()
-    // The normal equations of the weighted least squares, solved by elimination with partial pivoting.
-    val a = Array(n) { i -> DoubleArray(n + 1) }
-    for (i in 0 until n) {
-        for (j in 0 until n) a[i][j] = (0 until walls).sumOf { columns[i][it] * columns[j][it] } + if (i == j) weights[i] else 0.0
-        a[i][n] = columns[i][target]
-    }
+    if (n == 0) return List(walls) { emptyList() }
+    val width = n + walls
+    val a = normalEquations(columns, weights, walls)
     for (col in 0 until n) {
         val pivot = (col until n).maxBy { abs(a[it][col]) }
         val swap = a[col]
@@ -378,10 +396,24 @@ private fun leastSquares(columns: List<List<Double>>, weights: List<Double>, wal
         for (row in 0 until n) {
             if (row == col) continue
             val factor = a[row][col] / a[col][col]
-            for (k in col..n) a[row][k] -= factor * a[col][k]
+            if (factor == 0.0) continue
+            for (k in col until width) a[row][k] -= factor * a[col][k]
         }
     }
-    return (0 until n).map { if (a[it][it] == 0.0) 0.0 else a[it][n] / a[it][it] }
+    return (0 until walls).map { wall -> (0 until n).map { if (a[it][it] == 0.0) 0.0 else a[it][n + wall] / a[it][it] } }
+}
+
+/** The normal equations of the weighted least squares, every wall's right side beside them, to be eliminated with partial pivoting. */
+private fun normalEquations(columns: List<List<Double>>, weights: List<Double>, walls: Int): Array<DoubleArray> {
+    val n = columns.size
+    val a = Array(n) { i -> DoubleArray(n + walls).also { it[i] = weights[i] } }
+    // Most knobs move a few walls: each wall adds to the knobs that move it alone.
+    for (wall in 0 until walls) {
+        val moving = (0 until n).filter { columns[it][wall] != 0.0 }
+        for (i in moving) for (j in moving) a[i][j] += columns[i][wall] * columns[j][wall]
+    }
+    for (i in 0 until n) for (wall in 0 until walls) a[i][n + wall] = columns[i][wall]
+    return a
 }
 
 // A knob is nudged one millimetre to see what it moves. A size is wanted far before a curve moved by hand; a wall that

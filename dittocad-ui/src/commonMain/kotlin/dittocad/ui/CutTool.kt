@@ -50,15 +50,28 @@ internal fun Session.cutSetUp(selection: Selection = view.selection): Pair<List<
             if (selection.edges.isNotEmpty() || selection.vertices.isNotEmpty() || planes.size != selection.datums.size) return null
             planes to selection.faces.map { BodyId(it.body) }
         }
-        else -> {
-            val rows = selection.rows
-            val cutters = rows.mapNotNull(::rowCutter)
-            cutters to rows.filter { rowCutter(it) == null }.flatMap { movableBodies(it) }
-        }
+        else -> rowsCut(selection)
     }
     val targets = volumes.distinct().filter { it in evaluation.bodies && toolOf(it.value) == null }.sorted()
     if (targets.isEmpty()) return null
     return targets to cutters.singleOrNull()
+}
+
+// What rows picked cut with, and the volumes they cut: a plane, a sketch, or a flat face clicked with Ctrl beside the
+// volumes picked; none of either where a pick beside them cuts nothing, a round face, an edge, a construction line or point.
+private fun Session.rowsCut(selection: Selection): Pair<List<Cutter>, List<BodyId>> {
+    val rows = selection.rows
+    // Beside volumes picked as rows, a flat face clicked with Ctrl is what cuts them; any other pick on the model
+    // beside them, a round face or an edge, is no cut's.
+    val beside = selection.picksOnModel
+    fun cutting(row: Selection) = rowCutter(row) ?: (row as? Selection.Faces)?.faces?.singleOrNull()
+        ?.takeIf { beside }?.let { cutterOf(Pick.OnFace(it)) }
+
+    // Nor is construction geometry that cuts nothing, a line or a point.
+    fun cutsNothing(row: Selection) = cutting(row) == null &&
+        ((beside && row.picks.each().isNotEmpty()) || (row as? Selection.Feature)?.id?.let { it in evaluation.datums } == true)
+    if (rows.any(::cutsNothing)) return emptyList<Cutter>() to emptyList()
+    return rows.mapNotNull(::cutting) to rows.filter { cutting(it) == null }.flatMap { movableBodies(it) }
 }
 
 /** Whether the cut tool can open on what is picked: volumes, with or without what to cut them with, no tool open. */

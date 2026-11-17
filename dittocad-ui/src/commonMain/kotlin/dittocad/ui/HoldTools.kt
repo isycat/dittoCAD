@@ -13,9 +13,13 @@ import dittocad.model.document.PLANE_PLACES
 /**
  * One way a tool can be done (docs/ux-standards.md §3): its command [id], named by [marked], its label with the letter
  * that runs it from the hold menu marked by an `&` before it, as a heads-up answer's is, and what it places from the
- * selection of a part, null where the selection places none.
+ * selection of a part, null where the selection places none. Where working that out measures what is picked, [offered]
+ * says more cheaply whether it places something: the action bar asks every way at every pick (a B-spline face's
+ * centroid measured for each pick of a cup was 100 MB, BenchPickTest).
  */
 class Way(val id: String, val marked: String, internal val base: String, internal val datum: (Session) -> Datum?) {
+    internal var offered: ((Session) -> Boolean)? = null
+
     /** Whether the way can run now, for a way that places nothing from the selection: a sketch tool's, which draws. */
     internal var usable: ((Workspace) -> Boolean)? = null
 
@@ -114,10 +118,10 @@ object HoldTools {
             },
             Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE) {
                 ConstructionPicks.centreOf(it)?.let(ConstructionPicks::pointAt)
-            },
+            }.also { it.offered = ConstructionOffers::centreOffered },
             Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE) {
                 LinkedConstruction.linkedCentroidOf(it)
-            },
+            }.also { it.offered = ConstructionOffers::centroidOffered },
             Way(POINT_WHERE_LINE_MEETS_PLANE, "Point where &line meets plane", POINT_BASE) {
                 ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
             },
@@ -138,7 +142,7 @@ object HoldTools {
         tool.ways.map { way ->
             Command(way.id, way.title, CREATE, icon, forSelection = true, available = { workspace -> workspace.places(way) }) {
                 val session = checkNotNull(it.front)
-                session.add(way.base, ConstructionFeature(checkNotNull(way.datum(session))))
+                way.datum(session)?.let { session.add(way.base, ConstructionFeature(it)) }
             }
         }
     }
@@ -197,8 +201,9 @@ private class LineIds(
 )
 
 /** Whether [way] places something from what is picked in the part in front, outside a sketch. */
-private fun Workspace.places(way: Way): Boolean =
-    way.usable?.invoke(this) ?: (front?.let { it.view.sketch.feature == null && way.datum(it) != null } == true)
+private fun Workspace.places(way: Way): Boolean = way.usable?.invoke(this) ?: (
+    front?.let { it.view.sketch.feature == null && (way.offered?.invoke(it) ?: (way.datum(it) != null)) } == true
+    )
 
 /**
  * A tap on [tool] (docs/ux-standards.md §3): with something picked, the one way that can use it runs at once and says

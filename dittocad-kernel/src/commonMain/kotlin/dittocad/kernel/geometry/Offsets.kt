@@ -144,16 +144,20 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is ConicalSpiral -> bending(derivative(t), secondDerivative(t))
     is SectionAcross -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's end is not built yet")
     is TouchingBranch -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a curve through a touching point is not built yet")
-    is IntersectionCurve -> {
-        val p = point(t)
-        val tangent = derivative(t).normalized()
-        val (na, nb) = first.gradient(p) to second.gradient(p)
-        val (ka, kb) = first.hessian(p).form(tangent) to second.hessian(p).form(tangent)
-        val c = na dot nb
-        val squeeze = 1.0 - c * c
-        na * ((-ka + c * kb) / squeeze) + nb * ((-kb + c * ka) / squeeze)
-    }
+    is IntersectionCurve -> bendingBetween(first, second, point(t), derivative(t).normalized())
     is ContactCurve -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along another ball's contact is not built yet")
+}
+
+/**
+ * The curvature vector at [p] of the curve along [tangent] where [first] meets [second]: on each it bends by that
+ * surface's normal curvature along the tangent, which fixes both its shares across the curve.
+ */
+internal fun bendingBetween(first: Surface, second: Surface, p: Vec3, tangent: Vec3): Vec3 {
+    val (na, nb) = first.gradient(p) to second.gradient(p)
+    val (ka, kb) = first.hessian(p).form(tangent) to second.hessian(p).form(tangent)
+    val c = na dot nb
+    val squeeze = 1.0 - c * c
+    return na * ((-ka + c * kb) / squeeze) + nb * ((-kb + c * ka) / squeeze)
 }
 
 /** The curvature vector of a curve with velocity [velocity] and acceleration [acceleration]. */

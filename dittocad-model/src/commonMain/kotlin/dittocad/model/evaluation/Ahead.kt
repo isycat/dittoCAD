@@ -4,6 +4,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
@@ -31,15 +32,17 @@ internal class Chain(val steps: List<Feature>, val part: Part)
 internal object Ahead {
     /**
      * [part]'s chains, each of the steps that read one another: by what they name ([Feature.dependencies]) and by the
-     * faces their sketches lie on and use, which [makers] gives. Null where making them apart is not built or saves
-     * nothing: a part with elements, linked copies, scripts, files or cutting planes, which read every volume there
-     * or what no chain holds; one whose steps are fewer than [MIN_STEPS]; one with a step [known] from an evaluation
-     * before, whose results are kept already; or one whose steps all read one another.
+     * faces their sketches lie on and use, which [makers] gives; or, of a part with elements, each element of the part
+     * itself with all within it, which is made on its own volumes alone unless it is one of [reaching] out. Null where
+     * making them apart is not built or saves nothing: a part with linked copies, scripts, files or cutting planes,
+     * which read every volume there or what no chain holds; one whose steps are fewer than [MIN_STEPS]; one with a
+     * step [known] from an evaluation before, whose results are kept already; or one whose steps all read one another.
      */
-    fun chainsOf(part: Part, makers: (Feature) -> List<FeatureId>, known: (FeatureId) -> Boolean): List<Chain>? {
+    fun chainsOf(part: Part, makers: (Feature) -> List<FeatureId>, reaching: Set<ElementId>, known: (FeatureId) -> Boolean): List<Chain>? {
         val live = part.features.filterNot { it.suppressed }
+        if (part.elements.isNotEmpty()) return elementsOf(part, live, reaching, known)
         val steps = live.filter { it.takesAPlace }
-        val apart = part.elements.isEmpty() && steps.size >= MIN_STEPS && live.all(::standsApart) && steps.none { known(it.id) }
+        val apart = steps.size >= MIN_STEPS && live.all(::standsApart) && steps.none { known(it.id) }
         if (!apart) return null
         val at = steps.withIndex().associate { (index, step) -> step.id to index }
         val chain = IntArray(steps.size) { it }
@@ -50,6 +53,22 @@ internal object Ahead {
             it.size > 1
         }?.map { members -> together(part, members.map(steps::get)) }
     }
+
+    /**
+     * The elements of [part] itself that can be made ahead, each a chain of the steps within it: one that neither it nor
+     * any within it is a linked copy or reaches out, whose features stand apart and read nothing held in another
+     * element. Null where fewer than two are, or their steps are fewer than [MIN_STEPS].
+     */
+    private fun elementsOf(part: Part, live: List<Feature>, reaching: Set<ElementId>, known: (FeatureId) -> Boolean): List<Chain>? =
+        part.elements.filter { it.parent == null }.mapNotNull { top ->
+            val inside = part.within(top.id)
+            val held = live.filter { it.element in inside }
+            val alone = part.elements.none { it.id in inside && (it.link != null || it.id in reaching) } && held.all(::standsApart)
+            held.filter { it.takesAPlace }.takeIf { steps -> alone && steps.isNotEmpty() && steps.none { known(it.id) } }
+                ?.let {
+                    together(part, it, inside)
+                }?.takeIf { chain -> chain.part.features.all { it.element == null || it.element in inside } }
+        }.takeIf { chains -> chains.size > 1 && chains.sumOf { it.steps.size } >= MIN_STEPS }
 
     /**
      * What is to be made again once each of [chains] is [made] alone, each with the places among [chains] of what it
@@ -65,6 +84,8 @@ internal object Ahead {
         made: List<Evaluation>,
         linear: Double,
     ): List<Triple<Chain, List<Int>, (FeatureId) -> Aabb?>> {
+        // An element is made on its own volumes alone: what another made changes nothing of it.
+        if (part.elements.isNotEmpty()) return emptyList()
         val listed = part.features.withIndex().associate { (index, feature) -> feature.id to index }
         val solids = made.flatMapIndexed { index, evaluation ->
             evaluation.featureBodies.flatMap { (step, bodies) ->
@@ -118,8 +139,8 @@ internal object Ahead {
         return ways.fold(tool) { box, by -> box.union(Aabb(tool.min + by, tool.max + by)) }
     }
 
-    /** [steps] of [part] as one chain, in the part's order, with what they read that takes no place among them. */
-    fun together(part: Part, steps: List<Feature>): Chain {
+    /** [steps] of [part] as one chain, in the part's order, with what they read that takes no place among them and the [elements] they lie in. */
+    fun together(part: Part, steps: List<Feature>, elements: Set<ElementId> = emptySet()): Chain {
         val sketches = HashSet<FeatureId>()
         val reading = ArrayDeque(steps.flatMap { it.definition.sketchesRead })
         while (reading.isNotEmpty()) {
@@ -127,9 +148,12 @@ internal object Ahead {
             if (sketches.add(sketch)) (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch?.parent?.let(reading::add)
         }
         val own = steps.mapTo(HashSet()) { it.id }
-        val placed = { feature: Feature -> feature.definition is ConstructionFeature && !feature.takesAPlace }
+        val placed = { feature: Feature ->
+            feature.definition is ConstructionFeature && !feature.takesAPlace &&
+                feature.element.let { it == null || it in elements }
+        }
         val held = part.features.filter { it.id in own || it.id in sketches || placed(it) }
-        return Chain(held.filter { it.id in own }, part.copy(features = held))
+        return Chain(held.filter { it.id in own }, part.copy(features = held, elements = part.elements.filter { it.id in elements }))
     }
 
     /** The features that made the volumes [this] names outside what [Feature.dependencies] reads: one repeated whole, those kept out. */
@@ -137,10 +161,10 @@ internal object Ahead {
         (listOfNotNull(definition.repeatedBody) + definition.bodiesRead + scope?.exclude.orEmpty()).map { it.creator }
 
     /**
-     * Whether what [feature] makes can be made in a part cut down to its chain: it lies in no element, is no linked
-     * copy, and reads the volumes there one by one or by a box they keep clear of, never all of them together.
+     * Whether what [feature] makes can be made in a part cut down to its chain: it is no linked copy, and reads the
+     * volumes there one by one or by a box they keep clear of, never all of them together.
      */
-    private fun standsApart(feature: Feature): Boolean = feature.element == null && feature.link == null &&
+    private fun standsApart(feature: Feature): Boolean = feature.link == null &&
         when (val definition = feature.definition) {
             is CodeFeature, is PlaneCutFeature -> false
             is ImportedFeature -> !definition.fromFile

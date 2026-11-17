@@ -834,11 +834,13 @@ private fun regionsOf(
     memory?.begin()
     val (points, radii) = geometry.points to geometry.radii
     val ids = points.keys.toList()
-    val joined = sketch.constraints.filterIsInstance<SketchConstraint.Coincident>()
-        .fold(ids.associateWith { it }) { roots, joint ->
+    // Joined in place, one joint at a time: a map copied for each would grow as the square of the joints.
+    val joined = HashMap(ids.associateWith { it }).also { roots ->
+        sketch.constraints.filterIsInstance<SketchConstraint.Coincident>().forEach { joint ->
             val (a, b) = rootOf(roots, joint.a) to rootOf(roots, joint.b)
-            if (a == b) roots else roots + (b to a)
+            if (a != b) roots[b] = a
         }
+    }
     val roots = ids.associateWith { rootOf(joined, it) }
     val corners = roots.values.distinct()
     val indices = corners.withIndex().associate { (index, corner) -> corner to index }
@@ -889,8 +891,10 @@ private class RegionNames(
     private val radii = geometry.radii
 
     // A crossing is named by the curves that cross there, and which of their crossings it is.
-    private val crossingNames = crossings.map { (a, b) -> listOf(a.value, b.value).sorted().joinToString(CROSSING) }
-        .let { pairs -> pairs.mapIndexed { k, pair -> pair + ORDINAL + pairs.take(k).count { it == pair } } }
+    private val crossingNames = HashMap<String, Int>().let { before ->
+        crossings.map { (a, b) -> listOf(a.value, b.value).sorted().joinToString(CROSSING) }
+            .map { pair -> pair + ORDINAL + (before[pair] ?: 0).also { before[pair] = it + 1 } }
+    }
 
     private fun cornerName(index: Int): String? = when {
         index < corners.size -> corners[index].value

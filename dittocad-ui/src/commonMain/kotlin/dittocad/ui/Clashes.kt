@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
@@ -11,6 +12,7 @@ import dittocad.model.evaluation.Clash
 import dittocad.model.evaluation.ClashAnswer
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Interference
+import dittocad.viewport.Annotation
 import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
 import kotlin.concurrent.Volatile
@@ -61,6 +63,27 @@ internal fun Session.showClash(clash: Clash) = view.select(Selection.Rows(listOf
 /** [clash] in words: its two parts and how much space they share. */
 internal fun Session.clashInWords(clash: Clash): String =
     "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap by ${Units.written.length(clash.volume)}\u00b3"
+
+/**
+ * Where parts clash, said on the model while the document is looked at whole: each clash of [part], or every clash
+ * where it is null, the largest [CLASH_NOTES] first, its two parts and how much space they share written over the
+ * middle of their overlap as the view draws it.
+ */
+internal fun Session.clashesShown(part: PartId?): List<Annotation> {
+    if (view.inPart) return emptyList()
+    val seen = (joined().placements[active] ?: Transform.IDENTITY).inverse()
+    return clashes().filter { part == null || it.a == part || it.b == part }.sortedByDescending { it.volume }.take(CLASH_NOTES)
+        .mapNotNull { clash ->
+            clash.overlap.map { it.bounds }.reduceOrNull(Aabb::union)?.let { Annotation.Note(seen.point(it.center), clashInWords(clash)) }
+        }
+}
+
+/** The clash of the two parts picked whole, said over their overlap; none where they do not clash. */
+internal fun Session.pickedClashShown(): List<Annotation> =
+    pickedClash()?.let { clash -> clashesShown(clash.a).filter { it is Annotation.Note && it.text == clashInWords(clash) } }.orEmpty()
+
+/** The most clashes said on the model at once: the largest, so a model full of them is not covered in words. */
+const val CLASH_NOTES = 12
 
 /** The clashes of [part] in words, each with the other part and how much space they share. */
 internal fun Session.clashesOf(part: PartId?): List<String> =

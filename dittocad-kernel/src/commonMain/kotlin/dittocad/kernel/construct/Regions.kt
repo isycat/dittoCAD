@@ -459,6 +459,9 @@ class RegionMemory {
         loops.begin()
     }
 
+    // Each part last cut, by the first of its curves: found again without building its key while all it holds is as it was.
+    internal var seen = HashMap<Int, SeenPart>()
+
     // Each part of a drawing apart from the rest, cut, by all it was cut from; and its loops, by its cut and the size
     // they were looked for within.
     internal val cuts = Kept<GroupKey, GroupCutFound>()
@@ -466,6 +469,10 @@ class RegionMemory {
 
     /** How many parts of drawings apart from the rest were cut or looked round rather than kept, over its life: work, counted. */
     val groupsFound: Long get() = cuts.found + loops.found
+
+    /** How many parts of drawings apart from the rest had what they are cut from written out again, over its life: work, counted. */
+    var groupsKeyed = 0L
+        internal set
 
     /** What one finding of a drawing's regions asked for, kept for the next: what the next does not ask for is forgotten. */
     internal class Kept<K : Any, V : Any> {
@@ -481,6 +488,11 @@ class RegionMemory {
         }
 
         fun of(key: K, find: () -> V): V = next.getOrPut(key) { last[key] ?: find().also { found++ } }
+
+        /** Keeps [value], found for [key] without asking, for the next finding. */
+        fun keep(key: K, value: V) {
+            next[key] = value
+        }
     }
 
     internal fun of(key: Any, find: () -> List<Vec2>): List<Vec2> = next.getOrPut(key) { last[key] ?: find().also { found++ } }

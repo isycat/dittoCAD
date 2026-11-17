@@ -7,6 +7,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
@@ -168,8 +170,13 @@ class SpacePointer(
         val (withPoint, point) = sketch.addingSpacePoint(where.x, where.y, where.z)
         val held = when (model) {
             is ModelHit.OnFace -> SpaceConstraint.On(point, ModelPlace.Face(linkTo(BodyId(model.key.body), model.key.face.name)))
-            is ModelHit.OnEdge -> usedEdgeOf(BodyId(model.key.body), model.key.edge, session.evaluation.bodies)
-                ?.let { SpaceConstraint.On(point, ModelPlace.Edge(it)) }
+            // A straight or round edge holds it along itself; a free-form one cannot, so it is fixed where it was clicked.
+            is ModelHit.OnEdge -> if (model.key.edge.curve is Line || model.key.edge.curve is Circle) {
+                usedEdgeOf(BodyId(model.key.body), model.key.edge, session.evaluation.bodies)
+                    ?.let { SpaceConstraint.On(point, ModelPlace.Edge(it)) }
+            } else {
+                SpaceConstraint.Fixed(point)
+            }
             is ModelHit.OnVertex -> SpaceConstraint.Fixed(point)
             null -> null
         }

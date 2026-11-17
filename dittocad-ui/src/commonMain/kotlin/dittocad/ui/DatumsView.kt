@@ -50,7 +50,8 @@ fun iconOf(datum: Datum): ImageVector = when (datum) {
  */
 fun shownDatums(session: Session): Map<FeatureId, DatumGeometry> {
     val view = session.view
-    if (!view.inPart) return emptyMap()
+    // Looked at whole, every part's show while a pattern or a mirror of parts waits for its plane or line.
+    if (!view.inPart) return if (view.pickingForParts != null) session.assemblyDatums() else emptyMap()
     val part = session.part
     val around = listOf(null) + view.editing?.let { listOf(it) + part.ancestors(it) }.orEmpty()
     val selected = session.selectedDatums()

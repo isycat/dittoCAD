@@ -87,12 +87,15 @@ internal object ConstructionPicks {
      */
     fun centroidOf(session: Session): Vec3? = when (val picked = session.view.selection) {
         is Selection.Faces -> picked.faces.takeIf { faces ->
-            faces.size > 1 || faces.single().let(::roundOf) == null
+            faces.size > 1 || !isRound(faces.single())
         }?.let { faces -> dittocad.ui.centroidOf(faces) }
-        else -> session.constructionInputs().takeIf { it.others == 0 && it.lines.isEmpty() && it.planes.isEmpty() }?.points
-            ?.takeIf { it.size >= THREE }?.let { points -> points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble() }
-            ?: mixedCentroidOf(session)
+        else -> pointsCentroidOf(session) ?: mixedCentroidOf(session)
     }
+
+    /** The mean of three or more points picked, and nothing else; null otherwise. */
+    internal fun pointsCentroidOf(session: Session): Vec3? =
+        session.constructionInputs().takeIf { it.others == 0 && it.lines.isEmpty() && it.planes.isEmpty() }?.points
+            ?.takeIf { it.size >= THREE }?.let { points -> points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble() }
 
     /**
      * Of faces, edges and points picked together, two kinds or more, the mean of one place for each pick, each counting

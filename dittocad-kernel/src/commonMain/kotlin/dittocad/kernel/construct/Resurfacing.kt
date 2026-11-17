@@ -1175,10 +1175,12 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
     val (first, second) = a.normalAt(middle) to b.normalAt(middle)
     val apart = first.distanceTo(second)
     if (apart <= SMOOTH_NORMALS) return true
-    val across = (edge.curve.derivative((edge.start + edge.end) / 2) cross first).normalized()
+    // An edge that stands square to the first face there, as one between faces a delete is yet to bring together, runs along neither.
+    val square = edge.curve.derivative((edge.start + edge.end) / 2) cross first
+    val across = square.takeIf { it.length > 0.0 }?.normalized()
     val sense = if ((a.surface.gradient(middle) dot b.surface.gradient(middle)) < 0.0) 1.0 else -1.0
-    val bend = outcomeOf { abs((a.surface.hessian(middle) + b.surface.hessian(middle) * sense).form(across)) }.orNull() ?: return false
-    return apart * apart <= 2.0 * bend * tolerance.linear
+    val bend = across?.let { outcomeOf { abs((a.surface.hessian(middle) + b.surface.hessian(middle) * sense).form(it)) }.orNull() }
+    return bend != null && apart * apart <= 2.0 * bend * tolerance.linear
 }
 
 /**

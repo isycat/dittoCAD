@@ -203,7 +203,11 @@ something there ("Create link?", "Use the face's outline?"), the question must n
 - **It does not block.** The model can still be orbited, picked and edited while it shows; an edit, undo or redo that
   makes the question moot drops it.
 
-The same underlined letters mark the rows of hold menus ([§3](#3-hold-menus)) and right-click menus.
+The same underlined letters mark the rows of hold menus ([§3](#3-hold-menus)) and right-click menus. A right-click
+menu's rows are commands whose titles carry no mark, so each row takes the first letter of a word in its title as shown
+that no row above it has, else any free letter of it, else none; the menu has the keyboard while open, and the letter
+runs the row and closes the menu (MenuLettersTest). Since the letter is read from the title in the user's language, a
+translated menu marks its own letters with no table to keep.
 
 ## 5. Inferred actions say what they did
 
@@ -311,13 +315,16 @@ Held by SelectionGroupTest.
   SketchPatternTest).
 - **A 3D sketch is drawn about the model, not on a plane.** New 3D sketch opens one with the Line tool, and the
   view stays where it is. Each click places a point and joins it to the last. A point clicked on a face stays on it,
-  whether the face is flat, a cylinder, a cone, a sphere or a torus. A point on a straight edge stays on the edge's line, and a point
-  on a corner is fixed there. A point clicked in space goes on the plane through the last point that faces the view.
+  whether the face is flat, a cylinder, a cone, a sphere or a torus. A point on a straight edge stays on the edge's line, a point on a
+  round edge stays on its circle, and a point on a corner or on a free-form edge is fixed there. A point clicked in space goes on the plane through the last point that faces the view.
   Escape ends the line. The inspector says how defined the sketch is, offers what the picks can be held by (Fix,
   Coincident, Distance, Along X/Y/Z, Length, Parallel, Perpendicular, Angle) and lists every constraint with Delete
-  (SpaceSketchViewTest, SpaceSketchTest, SpaceSketchSolverTest).
+  A constraint that cannot be set up is left out and says its own reason: the face or edge it holds to not there
+  now, there but not of a shape it holds to (an edge neither straight nor round), or a size that does not evaluate. A piece that does not settle names its
+  constraints and leaves its points where they were drawn, and the pieces apart from it are solved (SpaceSketchViewTest, SpaceSketchTest, SpaceSketchSolverTest).
 - **A drag in an open sketch keeps up with the pointer, however large the sketch.** Each step solves only the shapes
-  it moves and finds the sketch's regions once, at once, without holding the frame for anything the sketch makes. The
+  it moves and finds the sketch's regions once, at once, without holding the frame for anything the sketch makes:
+  only the part of the drawing it moves is cut and walked again, every other part kept (LargeSketchWorkTest). The
   extrudes and sweeps of the sketch follow live: made from the newest step each time the engine is free, one at a time,
   the steps it had not started dropped (LargeSketchDragTest, EngineThreadTest, LargeSketchWorkTest, SketchSolverTest,
   RegionsTest).
@@ -565,7 +572,9 @@ ignore part of the selection (a fillet with a vertex picked too) or do nothing u
 not offered; an action whose inputs are all picked is, whatever the order they were picked in. Two points offer a line
 through them, three a plane, three or more their centroid; a round thing offers its axis and centre; a face offers to be
 moved, sketched on, cut with and built from; two planes offer where they meet, or midway between them; whole volumes
-offer Move, Rotate, Scale and Cut, and two points Move point to point.
+offer Move, Rotate, Scale and Cut, and two points Move point to point. A volume with a face, an edge or construction
+geometry picked beside it offers what takes both: Mirror in a flat face or plane, Pattern along an edge, a line or an
+axis, Cut with a flat face or plane; Move, Group and Delete, which would leave the pick beside it out, are not offered.
 
 What is offered is held by SelectionOffersTest, which picks each row below in a model and checks the bar offers
 exactly what the row lists; the test also checks this table is its own matrix, so neither changes without the other.
@@ -587,11 +596,11 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Ray from circle, Point at centre |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid |
 | flat face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut |
-| 2 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Turn face, Make parallel, Swap roles, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
-| 2 parallel flat faces | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
-| 3 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Point at centroid, Point where 3 planes meet, Cut |
+| 2 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make parallel, Swap roles, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
+| 2 parallel flat faces | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
+| 3 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
 | cylindrical face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Ray from cylinder, Point at centre, Cut |
-| flat and cylindrical face | Delete, Frame selection, Hide, Isolate, Fillet, Chamfer, Shell, Draft, Turn face, Make tangent, Swap roles, Point at centroid, Cut |
+| flat and cylindrical face | Delete, Frame selection, Hide, Isolate, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolate, Plane parallel through point, Point at centroid |
 | construction plane | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Make cutting plane, Sketch on it, Move up, Move down |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet, Ray where 2 planes meet |
@@ -605,6 +614,13 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | construction plane and point | Frame selection, Plane parallel through point |
 | volume | Frame selection, Group into a new element, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Pattern, Mirror, Move, Rotate, Cut, Scale |
 | extrusion | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Convert to code, Fillet, Chamfer, Shell, Pattern, Mirror, Move up, Move down, Move, Rotate, Cut, Scale |
+| volume and flat face | Frame selection, Hide, Isolate, Cut, Pattern, Mirror |
+| volume and cylindrical face | Frame selection, Hide, Isolate, Pattern |
+| volume and straight edge | Frame selection, Hide, Isolate, Pattern |
+| volume and construction plane | Delete, Frame selection, Group into a new element, Hide, Isolate, Cut, Mirror |
+| volume and construction line | Delete, Frame selection, Group into a new element, Hide, Isolate, Pattern |
+| 2 volumes | Delete, Frame selection, Group into a new element, Ungroup, Hide, Isolate, Cut, Move, Rotate, Scale |
+| flat face and straight edge | Frame selection, Hide, Isolate, Fillet, Chamfer, Turn face, Point at centroid, Point where line meets plane |
 | sketch | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Extrude, Cut, Revolve, Move up, Move down |
 | element | Duplicate, Delete, Frame selection, Edit, Rename, Group into a new element, Ungroup, Lock, Hide, Isolate, Copy as instance, Move up, Move down, Move, Rotate, Cut, Scale |
 | fillet across elements | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Fillet, Chamfer, Shell, Cut, Pattern, Mirror, Move up, Move, Rotate, Scale, Separate by element |

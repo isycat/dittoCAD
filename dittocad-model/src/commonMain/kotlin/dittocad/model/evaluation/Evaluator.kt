@@ -144,6 +144,9 @@ class Evaluator(
     /** How many parts of sketches' drawings, apart from the rest, were cut or looked round rather than kept: work, counted. */
     val sketchPartsFound: Long get() = parts.values.sumOf { it.fronts.partsFound }
 
+    /** How many parts of sketches' drawings, apart from the rest, had what they are cut from written out again: work, counted. */
+    val sketchPartsKeyed: Long get() = parts.values.sumOf { it.fronts.partsKeyed }
+
     /** How many times a sketch's regions were found on the plane it lies in, over the evaluator's life: once while neither changes. */
     val sketchesDrawn: Int get() = parts.values.sumOf { it.did.sketchesDrawn }
 
@@ -317,7 +320,10 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
         val problems = scope.problems + placements.problems + datumProblems
         stepFiles.readFor(part)
-        if (!passing && tasks.sideBySide) ahead(part, shared, links, run(false)::faceMakersOf, superseded)
+        if (!passing && tasks.sideBySide) {
+            run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut) { it in fronts.stepKeys } }
+                ?.let { ahead(part, it, shared, links, superseded) }
+        }
         return try {
             // Cuts are held back once: where that does not come to what the order makes, every step goes in its place.
             try {
@@ -1913,16 +1919,19 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     private fun sweptAlong(name: String, profiles: List<Profile>, frame: Frame, path: SweepPath): Body =
         united(name, profiles) { profile, named -> Solids.sweep(profile, frame, path, named, tolerance) }
 
-    /** One solid of [profiles], each made by [solid] with its faces named after [name], or after its own number where there are several. */
-    private fun united(name: String, profiles: List<Profile>, solid: (Profile, String) -> Outcome<Body>): Body =
+    /**
+     * One solid of [profiles], each made by [solid] with its faces named after [name], or after its own number where there
+     * are several: where they are [abutting], regions of one sketch swept straight, with no Boolean where they share whole walls.
+     */
+    private fun united(name: String, profiles: List<Profile>, abutting: Boolean = false, solid: (Profile, String) -> Outcome<Body>): Body =
         profiles.mapIndexed { index, profile -> kernel(solid(profile, if (profiles.size == 1) name else "$name.r$index")) }
-            .let { solids -> unitedApart(solids, tolerance.linear) { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } }
+            .let { solids -> unitedApart(solids, tolerance, abutting) { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } }
 
     /** [profiles] drawn in [frame] swept [distance] along its normal, one solid of them all. */
     private fun swept(name: String, profiles: List<Profile>, frame: Frame, distance: Double): Body {
         // A negative distance sweeps the profile, where it is drawn, the other way along the normal.
         val start = if (distance >= 0.0) frame else frame.copy(origin = frame.origin + frame.z * distance)
-        return united(name, profiles) { profile, named -> Solids.extrude(profile, start, abs(distance), named, tolerance) }
+        return united(name, profiles, abutting = true) { profile, named -> Solids.extrude(profile, start, abs(distance), named, tolerance) }
     }
 
     private fun <T> kernel(outcome: Outcome<T>): T = when (outcome) {
@@ -2132,12 +2141,11 @@ private fun pathSteps(
  */
 private fun PartEvaluator.ahead(
     part: Part,
+    chains: List<Chain>,
     shared: List<Parameter>,
     links: Map<FeatureId, Set<FeatureId>>,
-    makers: (Feature) -> List<FeatureId>,
     superseded: () -> Boolean,
 ) {
-    val chains = Ahead.chainsOf(part, makers) { it in fronts.stepKeys } ?: return
     val apart = { chain: Chain, from: List<PartEvaluator>, around: (FeatureId) -> Aabb? ->
         {
             PartEvaluator(tolerance, null, Tasks.ONE_BY_ONE).let { alone ->
@@ -2886,18 +2894,21 @@ private fun footprintOf(profile: Profile, frame: Frame): List<Vec3> {
 }
 
 /**
- * [solids] as one body: gathered, in order, into groups whose boxes meet, one to the next, within [linear], each group
- * put together by [union]; groups apart are one body together, as a union of them would be, with no Boolean: a sketch of many shapes side by
- * side costs a union of each one's neighbours, never one of every shape with all those before it (owner, performance).
+ * [solids] as one body: gathered, in order, into groups whose boxes meet, one to the next, within [tolerance], each group
+ * put together by [union], or where they are [abutting], sharing no volume, with no Boolean wherever they share whole
+ * walls ([Booleans.abutted]); groups apart are one body together, as a union of them would be, with no Boolean: a sketch
+ * of many shapes side by side costs a union of each one's neighbours at most, never one of every shape with all those
+ * before it (owner, performance).
  */
-private fun unitedApart(solids: List<Body>, linear: Double, union: (Body, Body) -> Body): Body {
+internal fun unitedApart(solids: List<Body>, tolerance: Tolerance, abutting: Boolean, union: (Body, Body) -> Body): Body {
     val group = IntArray(solids.size) { it }
     fun root(of: Int): Int = if (group[of] == of) of else root(group[of]).also { group[of] = it }
     for (a in solids.indices) {
         for (b in a + 1 until solids.size) {
-            if (solids[a].bounds.overlaps(solids[b].bounds, linear)) group[root(b)] = root(a)
+            if (solids[a].bounds.overlaps(solids[b].bounds, tolerance.linear)) group[root(b)] = root(a)
         }
     }
-    return solids.indices.groupBy(::root).values.map { members -> members.map(solids::get).reduce(union) }
+    return solids.indices.groupBy(::root).values.map { members -> members.map(solids::get) }
+        .map { met -> met.takeIf { abutting }?.let { Booleans.abutted(it, tolerance) } ?: met.reduce(union) }
         .reduce { sum, next -> Body(sum.faces + next.faces) }
 }

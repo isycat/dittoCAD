@@ -64,18 +64,35 @@ internal class Simplifier(
         coincident(a, b, tolerance) && (a.normalAt(edge.midpoint) dot b.normalAt(edge.midpoint)) > 0.0
 
     private fun merged(group: List<Face>): List<Face> {
-        val uses = group.flatMap { face -> face.loops.flatMap(Loop::coedges) }
-        val count = uses.groupingBy(Coedge::edge).eachCount()
-        if (group.size == 1 && count.values.all { it == 1 }) return group
-        val boundary = uses.filter { count.getValue(it.edge) == 1 }
         val first = group.minBy { it.name }
-        val surface = surfaceFor(group, first.surface) ?: return group
-        val regions = RegionTracer(surface, first.forward, tolerance).trace(boundary, emptyList(), group.flatMap(Face::loops))
+        val (surface, regions) = traced(group, first) ?: return group
         val origins = group.flatMap(Face::origins).toSet()
         return regions.mapIndexed { i, loops ->
             val name = if (regions.size == 1) first.name else FaceName("${first.name}#$i")
             Face(surface, first.forward, loops, name, origins + name)
         }
+    }
+
+    /** The one face [group] is together, under [name] and answering to [origins] too; null where it is not one face. */
+    fun mergedAs(group: List<Face>, name: FaceName, origins: Set<FaceName>): Face? {
+        val first = group.minBy { it.name }
+        val traced = traced(group, first)
+        val lone = group.singleOrNull()?.takeIf { traced == null }
+        return when {
+            lone != null && lone.name == name && lone.origins == origins -> lone
+            lone != null -> Face(lone.surface, lone.forward, lone.loops, name, origins)
+            else -> traced?.let { (surface, regions) -> regions.singleOrNull()?.let { Face(surface, first.forward, it, name, origins) } }
+        }
+    }
+
+    /** The surface the faces of [group] lie on together, as [first] of them does, with the loops of each face they make; null where they stay as they are. */
+    private fun traced(group: List<Face>, first: Face): Pair<Surface, List<List<Loop>>>? {
+        val uses = group.flatMap { face -> face.loops.flatMap(Loop::coedges) }
+        val count = uses.groupingBy(Coedge::edge).eachCount()
+        if (group.size == 1 && count.values.all { it == 1 }) return null
+        val boundary = uses.filter { count.getValue(it.edge) == 1 }
+        val surface = surfaceFor(group, first.surface) ?: return null
+        return surface to RegionTracer(surface, first.forward, tolerance).trace(boundary, emptyList(), group.flatMap(Face::loops))
     }
 
     /**

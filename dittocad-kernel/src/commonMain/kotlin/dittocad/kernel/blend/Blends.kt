@@ -256,8 +256,10 @@ private class BlendBuild(
 
     fun result(): Body {
         requireRoom()
-        val rolledAcross = past.values.flatMap { it.ends.keys }.toSet()
-        balls.values.forEach { it.requireRoom(rolledAcross) }
+        // An edge the ball rolls on across, or one blended itself, is no edge for a ball to run into: what is made is checked.
+        val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen
+        val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys
+        balls.values.forEach { it.requireRoom(rolledAcross, handed) }
         val faces = body.faces.map { face -> rebuilt(face).also { if (face.surface is Plane && touched(face)) requireSimple(it) } }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +

@@ -19,10 +19,16 @@ import kotlin.math.abs
  * [face] moved by [distance], as a feature added to [element], or to the part when that is null: an extension where it
  * moves out, a cut where it moves in, named so. The face alone moves, a piece a later feature split as much as a whole
  * face, and only on [body] where that is named, as for a face whose name a split left on several pieces. Returns the
- * part and the new feature's id.
+ * part and the new feature's id. [others] move with it, each along its own normal.
  */
-fun Part.pressingOrPulling(face: FaceName, distance: String, element: ElementId? = null, body: BodyId? = null): Pair<Part, FeatureId> {
-    val definition = FaceMoveFeature(FaceReference(face.value), distance, body)
+fun Part.pressingOrPulling(
+    face: FaceName,
+    distance: String,
+    element: ElementId? = null,
+    body: BodyId? = null,
+    others: List<FaceName> = emptyList(),
+): Pair<Part, FeatureId> {
+    val definition = FaceMoveFeature(FaceReference(face.value), distance, body, others.map { FaceReference(it.value) })
     return adding(definition.word, definition, element = element)
 }
 
@@ -126,14 +132,15 @@ internal fun Part.movedFaces(
     tolerance: Tolerance,
     refuse: (Problem) -> Nothing,
 ): Map<BodyId, Body> {
-    val name = FaceName(definition.face.value)
+    val names = definition.faces.map { FaceName(it.value) }
     val moving = bodies.filterKeys { definition.body == null || it == definition.body }.mapValues { (_, body) ->
-        body.faces.filter { it.name == name || name in it.origins }
+        body.faces.filter { face -> names.any { it == face.name || it in face.origins } }
     }.filterValues { it.isNotEmpty() }
-    if (moving.isEmpty()) {
+    val found = moving.values.flatten().flatMap { listOf(it.name) + it.origins }.toSet()
+    names.firstOrNull { it !in found }?.let { missing ->
         refuse(
             Problem(
-                "the face it moves, ${Names.ofFace(this, definition.face.value)}, is not there",
+                "the face it moves, ${Names.ofFace(this, missing.value)}, is not there",
                 remedy = "extend or cut a face the part has, or restore the element that made this one",
             ),
         )

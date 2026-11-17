@@ -56,7 +56,17 @@ internal fun Session.freedomShown(part: PartId): List<Annotation> {
             }
         }
     }
-    return listOf(note) + marks
+    return listOf(note) + marks + redundantShown(part)
+}
+
+/**
+ * Each joint of [part] the others already hold, which changes nothing, said where its faces are drawn, as a joint that
+ * cannot hold is: so a joint repeated is seen on the model, not only in its inspector.
+ */
+internal fun Session.redundantShown(part: PartId): List<Annotation> {
+    val joints = document.joints
+    return joined().redundant.mapNotNull { index -> joints.getOrNull(index)?.takeIf { it.a.part == part || it.b.part == part } }
+        .mapNotNull { joint -> jointFacesAt(joint).firstOrNull()?.let { Annotation.Note(it, "${joint.name}: $REDUNDANT") } }
 }
 
 /** [direction] in words: X, Y or Z where it runs along one, else its three parts. */

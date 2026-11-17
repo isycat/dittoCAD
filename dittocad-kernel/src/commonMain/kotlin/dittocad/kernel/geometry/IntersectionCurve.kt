@@ -62,13 +62,21 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
         return tangent * (((guide dot guide) - ((p - piece.position(at)) dot piece.acceleration(at))) / (tangent dot guide))
     }
 
-    /** Gauss–Newton steps from the nearest chord, each no longer than the piece it starts on, and kept on an open trace. */
+    /**
+     * Newton steps from the nearest chord, each no longer than the piece it starts on, and kept on an open trace. A
+     * step counts how the curve bends towards [p] or away: without that a point as far off as the curve's own radius of
+     * bending, as a ball's contact is from its centre's path, is closed in on by a fixed share a step and never reached.
+     */
     override fun parameter(p: Vec3): Double {
         val span = trace.lengths.last()
         val refined = (0 until NEAREST_STEPS).fold(trace.nearest(p)) { t, _ ->
             val velocity = derivative(t)
+            val off = point(t) - p
+            val bent = 1.0 + (off dot bendingBetween(first, second, point(t), velocity.normalized()))
             val reach = trace.locate(t).second.length
-            val next = t - (((point(t) - p) dot velocity) / (velocity dot velocity)).coerceIn(-reach, reach)
+            // Where the surfaces touch the bending is not told, and past the curve's own centre of bending it leads away.
+            val rate = (velocity dot velocity) * (bent.takeIf { it.isFinite() && it >= LEAST_BENT } ?: 1.0)
+            val next = t - ((off dot velocity) / rate).coerceIn(-reach, reach)
             if (trace.closed) next else next.coerceIn(0.0, span)
         }
         return trace.period?.let { wrapped(refined, 0.0, it) } ?: refined
@@ -145,6 +153,7 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
 
     private companion object {
         const val NEAREST_STEPS = 8
+        const val LEAST_BENT = 0.125
 
         /** The cosine of [RUN_TURN]. */
         val RUN_COSINE = cos(RUN_TURN)

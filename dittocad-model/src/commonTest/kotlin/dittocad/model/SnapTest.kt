@@ -131,4 +131,16 @@ class SnapTest {
             )
         assertTrue(again == null || again.joint.a != first.joint.a || again.joint.b != first.joint.b, "not the same faces again: $again")
     }
+
+    @Test
+    fun aPinLaidDownJustAboveThePlateSnapsToRestOnItAndOffersTangent() {
+        // Lying along X, a little tilted, its side 1.5 mm above the plate's top.
+        val at = Transform.translation(Vec3(5.0, 10.0, 16.5)) after Transform.rotation(Vec3.Y, (90.0 + 4.0) * PI / 180.0)
+        val snap = assertNotNull(snapped(pin(), at, Vec3(0.0, 0.0, 15.0)))
+        assertEquals(JointKind.TANGENT, snap.joint.holds)
+        val placed = snap.placements.getValue(p2)
+        listOf(Vec3.ZERO, Vec3(0.0, 0.0, 30.0)).forEach { end ->
+            assertEquals(15.0, placed.point(end).z, 1e-6, "its axis a radius above the plate's top: ${placed.point(end)}")
+        }
+    }
 }

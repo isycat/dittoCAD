@@ -183,7 +183,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         val distance = length(solid.distance, "distance")
         // A negative distance sweeps the regions, where they are drawn, the other way along the normal.
         val frame = sketch.frame.let { if (distance >= 0.0) it else it.copy(origin = it.origin + it.z * distance) }
-        return united(scope + solid.name, picked(profile, sketch)) { region, named ->
+        return united(scope + solid.name, picked(profile, sketch), abutting = true) { region, named ->
             Solids.extrude(region, frame, abs(distance), named, tolerance)
         }
     }
@@ -233,10 +233,17 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         }
     }
 
-    /** One solid of [regions], each made by [made] with its faces named after [name], or after its place among several. */
-    private fun united(name: String, regions: List<KernelProfile>, made: (KernelProfile, String) -> Outcome<Body>): Body =
-        regions.mapIndexed { index, region -> kernel(null, made(region, if (regions.size == 1) name else "$name.r$index")) }
-            .reduce { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) }
+    /**
+     * One solid of [regions], each made by [made] with its faces named after [name], or after its place among several:
+     * where they are [abutting], swept straight, with no Boolean where they share whole walls.
+     */
+    private fun united(
+        name: String,
+        regions: List<KernelProfile>,
+        abutting: Boolean = false,
+        made: (KernelProfile, String) -> Outcome<Body>,
+    ): Body = regions.mapIndexed { index, region -> kernel(null, made(region, if (regions.size == 1) name else "$name.r$index")) }
+        .let { solids -> unitedApart(solids, tolerance, abutting) { sum, next -> kernel("add", Booleans.union(sum, next, tolerance)) } }
 
     /** [solid]'s profile, drawn on the XY plane at its offset, turned about the Y axis. */
     private fun revolution(

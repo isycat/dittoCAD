@@ -435,10 +435,11 @@ fun handlesMoving(face: FaceKey, handles: List<Handle>, mesh: FaceMesh?): List<H
     val surface = face.face.surface
     val normal = surface.normal(surface.parameters(handle.at))
     val moves = abs(surface.signedDistance(handle.at)) <= ON_FACE && abs(normal dot handle.direction) >= ALONG_NORMAL
+    // Only a handle that moves the face is looked for on it: a prism's every wall has a handle, and each look scans the face.
+    if (!moves) return@mapNotNull null
     val middle = mesh?.let { Located.middleOf(face.face, it) { middleOf(face.face, it) } }
     val onFace = Located.on(face.face, handle.at) != Containment.OUTSIDE
     when {
-        !moves -> null
         // A radius's handle stays on the edge of the circle as seen, where it is on the face: a curved face's middle
         // can be anywhere round it.
         handle.axis != null && onFace -> handle

@@ -22,8 +22,8 @@ fun membersOf(selection: Selection): Members = selection.rows.fold(Members()) { 
     }
 }
 
-/** Whether what is selected can be grouped: it picks at least one element or volume of the part. */
-fun Session.canGroup(): Boolean = !part.topOf(membersOf(view.selection)).isEmpty
+/** Whether what is selected can be grouped: it picks at least one element or volume of the part, and nothing on the model beside. */
+fun Session.canGroup(): Boolean = !view.selection.picksOnModel && !part.topOf(membersOf(view.selection)).isEmpty
 
 /** Whether what is selected can be ungrouped: an element to dissolve, or a volume in an element to carry out of it. */
 fun Session.canUngroup(): Boolean = part.topOf(membersOf(view.selection)).let { top ->

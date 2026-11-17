@@ -361,6 +361,9 @@ class PartView(internal val session: Session) {
     /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
     internal val faceReach = FaceReach({ selection }) { work, done -> session.evaluations.runAside(work, done) }
 
+    /** The areas and centroids of the faces picked, each measured aside. */
+    internal val faceMeasures = FaceMeasures { work, done -> session.evaluations.runAside(work, done) }
+
     /** The handle the pointer is on, by its name, lit whole and taking a press before the model; null while none is. */
     var overHandle: String? by mutableStateOf(null)
 
@@ -384,6 +387,9 @@ class PartView(internal val session: Session) {
 
     /** What a part being dragged says in the heads-up place, and the note under it; null while none is dragged. */
     var partDragSays: Pair<String, String>? by mutableStateOf(null)
+
+    /** The joint a part being dragged has snapped to, drawn at the face it came to while the drag goes on; null otherwise. */
+    var partDragSnap: Joint? by mutableStateOf(null)
 
     /** Whether a part dragged passes through others, rather than stopping where it runs into one. */
     var dragThrough: Boolean by mutableStateOf(false)

@@ -138,6 +138,75 @@ class AheadTest {
         assertTrue(evaluator.computedAhead > 0)
     }
 
+    /** [count] elements, each a plate of its own with a hole through it and a pattern of that hole, 30 apart along y. */
+    private fun elements(count: Int = 4): Part = (0 until count).fold(Part()) { part, k ->
+        val (with, element) = part.addingElement("bracket ${k + 1}")
+        val plate = ExtrudeFeature(ProfileDefinition.Rectangle("34 mm", "20 mm"), "10 mm", origin = listOf("0 mm", "${k * 30} mm", "0 mm"))
+        val hole = ExtrudeFeature(
+            ProfileDefinition.Circle("3 mm"),
+            "30 mm",
+            origin = listOf("5 mm", "${k * 30 + 10} mm", "-10 mm"),
+            operation = Operation.Cut(),
+        )
+        val (holed, cut) = with.adding("plate", plate, element = element).first.adding("hole", hole, element = element)
+        holed.adding("holes", PatternFeature(cut, Placement.Along(Axis.X, "8 mm"), "4", Operation.Cut()), element = element).first
+    }
+
+    @Test
+    fun elementsAreMadeAheadEachOnItsOwn() {
+        val part = elements()
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
+        assertAsOnOneProcessor(part, evaluation)
+    }
+
+    @Test
+    fun aStepOfThePartItselfIsLeftToTheEvaluationInOrder() {
+        val part = elements().adding("slot", slot(10)).first
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertEquals(1, evaluator.computations - evaluator.computedAhead, "the slot alone")
+        assertAsOnOneProcessor(part, evaluation)
+    }
+
+    @Test
+    fun elementsMovedAndElementsWithinThemAreMadeAheadToo() {
+        // Each bracket is moved along x, and holds an element of its own with one more hole.
+        val part = elements().let { made ->
+            made.elements.fold(made) { part, bracket ->
+                val (with, inner) = part.addingElement("more of ${bracket.name}", parent = bracket.id)
+                val at = made.elements.indexOf(bracket)
+                val hole = ExtrudeFeature(
+                    ProfileDefinition.Circle("2 mm"),
+                    "30 mm",
+                    origin = listOf("17 mm", "${at * 30 + 4} mm", "-10 mm"),
+                    operation = Operation.Cut(),
+                )
+                with.adding("one more", hole, element = inner).first
+                    .let {
+                        it.copy(
+                            elements = it.elements.map { e ->
+                                if (e.id ==
+                                    bracket.id
+                                ) {
+                                    e.copy(origin = listOf("${at * 50} mm", "0 mm", "0 mm"))
+                                } else {
+                                    e
+                                }
+                            },
+                        )
+                    }
+            }
+        }
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertAsOnOneProcessor(part, evaluation)
+        assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
+    }
+
     /** A closed sketch of lines through [corners] in turn. */
     private fun outline(vararg corners: Pair<Double, Double>): SketchDefinition {
         val points = corners.mapIndexed { i, (x, y) -> SketchPoint(SketchPointId("P${i + 1}"), x, y) }

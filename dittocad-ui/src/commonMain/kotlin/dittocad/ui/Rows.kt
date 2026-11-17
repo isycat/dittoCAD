@@ -78,6 +78,12 @@ private fun Session.heldBeside(row: Selection): Selection.Mixed? = when (row) {
     else -> null
 }
 
+/**
+ * Whether this is rows with faces, edges or vertices picked on the model among them, as a volume and the face to mirror
+ * it in: what acts on volumes whole, Move, Group, Delete, would leave those picks out, so it is not offered.
+ */
+val Selection.picksOnModel: Boolean get() = this is Selection.Rows && rows.any { it.picks.each().isNotEmpty() }
+
 /** [rows] that the part still has: elements and volumes an edit took away are let go. */
 internal fun Session.stillThere(rows: Selection.Rows): Selection = rowsOf(
     rows.rows.filter { row ->

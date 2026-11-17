@@ -44,14 +44,25 @@ object Heals {
         refusingFaults(faces.toList(), FAULT) {
             // Fillets come off as fillets where they can, each with its chain; one that cannot is a face like any other.
             val unrounded = faces.takeIf { asked -> asked.all { it in rounds.value } }?.let { asked ->
-                Rounds.remove(body, asked.mapTo(HashSet(), rounds.value::getValue), tolerance)
+                // A fault on the way is that way refused, the others still to try.
+                val whole = asked.mapTo(HashSet(), rounds.value::getValue)
+                outcomeOf { refusingFaults(faces.toList(), FAULT) { Rounds.remove(body, whole, tolerance).orFail() } }
             }
             val healed =
                 unrounded?.takeIf { it is Outcome.Done }
                     ?: outcomeOf { filled(body, faces, worked) ?: closed(body, faces, tolerance, worked) }
-            healed.orNull() ?: capped(body, faces, tolerance, worked) ?: (unrounded ?: healed).orFail()
+            // A fillet under later ones is laid bare with those laid back before it is cut off flat under them.
+            healed.orNull() ?: relaid(body, faces, tolerance, worked) ?: capped(body, faces, tolerance, worked)
+                ?: (unrounded ?: healed).orFail()
         }
     }
+
+    /**
+     * [body] without [faces], fillets that will not come off alone for those laid over them after: both come off and the
+     * later ones are laid back on what is left; null where there are none over them or what that makes is no whole solid.
+     */
+    private fun relaid(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? =
+        Rounds.removeFromUnder(body, faces, tolerance)?.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
 
     /**
      * [body] without [faces], each a strip taken off with its ends closed flat ([Capping]), one after another; null

@@ -10,6 +10,7 @@ import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.rootsOfRate
 import dittocad.kernel.math.Aabb
@@ -312,5 +313,25 @@ class IntersectionTest {
         val crossing = rootsOfRate(0.0 to -0.3, 1.0 to 0.7, 1.0) { t -> t - 0.3 }
         assertEquals(1, crossing.size)
         assertNear(0.3, crossing.single(), 1e-6, "the root")
+    }
+
+    /**
+     * A point off a traced curve, as far out as a fillet's ball's contact lies from its centre's path, comes back to the
+     * parameter it was set off from: the steps towards it count how the curve bends, which a step along the tangent
+     * alone closes in on by a fixed share and never reaches.
+     */
+    @Test
+    fun aPointOffABendingTracedCurveComesBackToItsParameter() {
+        val loops = branches(Cylinder(Frame.WORLD, 5.0), Cylinder(Frame(Vec3.ZERO, Vec3.Y, Vec3.Z), 4.0))
+        assertEquals(2, loops.size)
+        loops.forEach { curve ->
+            val span = checkNotNull(curve.period)
+            for (t in (0 until 40).map { span * (it + 0.37) / 40 }) {
+                val on = curve.point(t)
+                val out = curve.first.gradient(on).normalized()
+                val back = curve.point(curve.parameter(on + out * 3.0))
+                assertTrue(back.distanceTo(on) < 1e-9, "at $t the point came back ${back.distanceTo(on)} off")
+            }
+        }
     }
 }

@@ -98,8 +98,8 @@ private fun audit(name: String, step: String, faces: List<String>): List<Deleted
  */
 private fun wrongWith(body: Body, face: Face, made: Body, was: Double): String? {
     val worked = Tolerance.DEFAULT.over(body)
-    val held = BodyCheck.findings(body, worked).mapTo(HashSet()) { it.message }
-    val findings = BodyCheck.findings(made, worked).map { it.message }.distinct().filterNot { it in held }
+    // A file's own edge off its own face is measured anew where the edge is longer: the kernel tells those from new ones by where they lie.
+    val findings = BodyCheck.findingsSince(made, listOf(body), worked).map { it.message }.distinct()
     val volume = MassProperties.of(made).volume
     return listOfNotNull(
         findings.takeIf { it.isNotEmpty() }?.joinToString("; ", "invalid: "),

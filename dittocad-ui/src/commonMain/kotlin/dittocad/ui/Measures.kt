@@ -1,16 +1,15 @@
 package dittocad.ui
 
-import dittocad.kernel.check.MassProperties
+import dittocad.kernel.check.areaMoments
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
-import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
 import kotlin.math.sqrt
 
-/** How much area [faces] cover together. */
-fun areaOf(faces: List<FaceKey>): Double = faces.sumOf { MassProperties.of(Body(listOf(it.face))).area }
+/** How much area [faces] cover together: each face's own measure, kept by the face, with no volume built round it. */
+fun areaOf(faces: List<FaceKey>): Double = faces.sumOf { it.face.areaMoments().first }
 
 /**
  * How long the outline round [faces] is: every edge of theirs once, but those two of them share, and a closed

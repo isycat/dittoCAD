@@ -7,6 +7,7 @@ import dittocad.constraints.SpaceSolution
 import dittocad.constraints.SpaceSystem
 import dittocad.kernel.construct.PathPiece
 import dittocad.kernel.construct.SweepPath
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
@@ -45,9 +46,12 @@ class SolvedSpaceSketch(
     val problems: List<Problem>,
 )
 
-/** What of the model a constraint holds to, as found among the bodies: a plane, a line, a cylinder or a sphere. */
+/** What of the model a constraint holds to, as found among the bodies: a plane, a line, a circle, a cylinder or a sphere. */
 private sealed interface Found {
     class Flat(val origin: Vec3, val normal: Vec3) : Found
+
+    /** A round edge: a circle or an arc of one, round [centre] square to [axis]. */
+    class Circle(val centre: Vec3, val axis: Vec3, val radius: Double) : Found
 
     class Straight(val origin: Vec3, val direction: Vec3) : Found
 
@@ -60,11 +64,15 @@ private sealed interface Found {
     class Ring(val centre: Vec3, val axis: Vec3, val major: Double, val minor: Double) : Found
 }
 
-/** [place] found among [bodies], or null where it is not there or is a face of another shape. */
+/** [place] found among [bodies], or null where it is not there or is of another shape. */
 private fun found(place: ModelPlace, bodies: Map<BodyId, Body>): Found? = when (place) {
     is ModelPlace.OfAxis -> Found.Straight(Vec3.ZERO, axisVector(place.axis))
-    is ModelPlace.Edge -> edgeOf(place.edge, bodies)?.takeIf { it.curve is Line }?.let {
-        Found.Straight(it.startVertex.position, (it.endVertex.position - it.startVertex.position).normalized())
+    is ModelPlace.Edge -> edgeOf(place.edge, bodies)?.let { edge ->
+        when (val curve = edge.curve) {
+            is Line -> Found.Straight(edge.startVertex.position, (edge.endVertex.position - edge.startVertex.position).normalized())
+            is Circle -> Found.Circle(curve.frame.origin, curve.frame.z, curve.radius)
+            else -> null
+        }
     }
     is ModelPlace.Face -> place.link.faces(bodies).firstOrNull()?.let { face ->
         when (val surface = face.surface) {
@@ -85,12 +93,40 @@ private fun axisVector(axis: Axis) = when (axis) {
     Axis.Z -> Vec3(0.0, 0.0, 1.0)
 }
 
-/** Why [constraint] could not be set up: what of the model it names is not there, or not of a shape it holds to. */
-private fun unfound(index: Int): Problem = Problem(
-    "constraint #${index + 1} of the sketch in space holds to a face or edge that is not there now, or is not flat, " +
-        "a cylinder, cone, sphere or torus, or straight",
+/** What of the model [place] is, as a constraint's problem names it. */
+private fun placeName(place: ModelPlace): String = when (place) {
+    is ModelPlace.Face -> "a face of ${place.link.body.value}"
+    is ModelPlace.Edge -> "an edge of ${place.edge.body.value}"
+    is ModelPlace.OfAxis -> "the ${place.axis.name} axis"
+}
+
+/** Why constraint #[index] is left out: what of the model it holds to is not there now. */
+private fun unfound(index: Int, place: ModelPlace): Problem = Problem(
+    "constraint #${index + 1} of the sketch in space holds to ${placeName(place)} that is not there now",
     remedy = "bring back what it holds to, or delete the constraint",
 )
+
+/** Why constraint #[index] is left out: what it holds to is not of a shape it can hold to, [why]. */
+private fun misshapen(index: Int, place: ModelPlace, why: String): Problem = Problem(
+    "constraint #${index + 1} of the sketch in space holds to ${placeName(place)} that is not of a shape it holds to: $why",
+    remedy = "hold it to a flat face, a cylinder, cone, sphere or torus, or a straight or round edge, or delete it",
+)
+
+/** Whether [place] is there among [bodies], whatever its shape. */
+private fun isThere(place: ModelPlace, bodies: Map<BodyId, Body>): Boolean = when (place) {
+    is ModelPlace.OfAxis -> true
+    is ModelPlace.Edge -> edgeOf(place.edge, bodies) != null
+    is ModelPlace.Face -> place.link.faces(bodies).isNotEmpty()
+}
+
+/** Why [place], there, cannot be held to: its shape. */
+private fun shapeWhy(place: ModelPlace): String = when (place) {
+    is ModelPlace.Edge -> "an edge neither straight nor round"
+    else -> "a free-form face"
+}
+
+/** Why a space sketch's constraint is left out, as setting it up found. */
+private class SpaceSetupFailure(val problem: Problem) : Exception(problem.message)
 
 /**
  * Solves [space] with [parameters]' values against what of the model it holds to among [bodies]: a constraint whose
@@ -98,26 +134,12 @@ private fun unfound(index: Int): Problem = Problem(
  */
 fun solveSpaceSketch(space: SpaceSketch, parameters: Map<String, Quantity>, bodies: Map<BodyId, Body>): SolvedSpaceSketch {
     val ids = space.points.map { it.id }
-    val index = ids.withIndex().associate { (at, id) -> id to at }
-    val lines = space.lines.associateBy { it.id }
-    val problems = ArrayList<Problem>()
-    val owners = ArrayList<Int>()
-    val relations = ArrayList<SpaceRelation>()
-    space.constraints.forEachIndexed { at, constraint ->
-        val made = runCatching { relationsOf(constraint, index, lines.mapValues { (_, l) -> l.start to l.end }, parameters, bodies) }
-            .getOrNull()
-        if (made == null) {
-            problems += unfound(at)
-        } else {
-            made.forEach {
-                relations += it
-                owners += at
-            }
-        }
-    }
+    val setup = SpaceSetup(space, parameters, bodies)
+    val (relations, owners, problems) = setup.all()
     val drawn = space.points.map { Vec3(it.x, it.y, it.z) }
-    val fixed = space.constraints.filterIsInstance<SpaceConstraint.Fixed>().mapNotNull { index[it.point] }.toSet()
+    val fixed = space.constraints.filterIsInstance<SpaceConstraint.Fixed>().mapNotNull { setup.index[it.point] }.toSet()
     val ownerOf = { relation: Int -> owners[relation] }
+    val named = { relations: Collection<Int> -> relations.distinct().sorted().joinToString { "#${it + 1}" } }
     return when (val solution = SpaceSketchSolver().solve(SpaceSystem(drawn, fixed, relations))) {
         is SpaceSolution.Solved -> SolvedSpaceSketch(
             ids.zip(solution.points).toMap(),
@@ -134,78 +156,128 @@ fun solveSpaceSketch(space: SpaceSketch, parameters: Map<String, Quantity>, bodi
             emptySet(),
             solution.conflicting.map(ownerOf).toSet(),
             problems + Problem(
-                "constraints ${solution.conflicting.map(ownerOf).distinct().sorted().joinToString { "#${it + 1}" }} cannot all hold",
+                "constraints ${named(solution.conflicting.map(ownerOf))} cannot all hold",
                 remedy = "remove one of them, or change a size",
             ),
         )
+        // The pieces that settle are solved; the others' points stay where they were drawn and their constraints are named, as on a plane.
         is SpaceSolution.Unsettled -> SolvedSpaceSketch(
-            ids.zip(drawn).toMap(),
+            ids.zip(solution.points).toMap(),
             0,
             emptySet(),
             emptySet(),
             emptySet(),
             problems + Problem(
-                "solving the sketch in space did not settle",
-                remedy = "draw its points nearer where its constraints put them, or remove a constraint",
+                "solving constraints ${named(
+                    solution.unsettled.map(ownerOf),
+                )} of the sketch in space did not settle from where it is drawn",
+                remedy = "drag their points nearer where the constraints put them, or remove one of them",
             ),
         )
     }
 }
 
-/** The relations [constraint] makes, by the points' indices, or throws where what it names is not there. */
-private fun relationsOf(
-    constraint: SpaceConstraint,
-    index: Map<SketchPointId, Int>,
-    lines: Map<SketchCurveId, Pair<SketchPointId, SketchPointId>>,
-    parameters: Map<String, Quantity>,
-    bodies: Map<BodyId, Body>,
-): List<SpaceRelation> {
-    val point = { id: SketchPointId -> index.getValue(id) }
-    val line = { id: SketchCurveId -> lines.getValue(id).let { (a, b) -> point(a) to point(b) } }
-    val size = { what: String -> length(checkNotNull(spaceValueOf(constraint)), what, parameters) }
-    val model = { place: ModelPlace -> checkNotNull(found(place, bodies)) }
-    return when (constraint) {
-        is SpaceConstraint.Coincident -> listOf(SpaceRelation.Coincident(point(constraint.a), point(constraint.b)))
-        is SpaceConstraint.Distance -> listOf(SpaceRelation.Distance(point(constraint.a), point(constraint.b), size("distance")))
-        is SpaceConstraint.Length -> line(constraint.line).let { (a, b) -> listOf(SpaceRelation.Distance(a, b, size("length"))) }
-        is SpaceConstraint.Along -> line(constraint.line).let { (a, b) ->
-            val direction = when (val found = model(constraint.place)) {
-                is Found.Straight -> found.direction
-                is Found.Flat -> found.normal
-                is Found.Round -> found.axis
-                is Found.Conical -> found.axis
-                is Found.Ring -> found.axis
-                is Found.Ball -> error("a line cannot run along a sphere")
+/**
+ * [space]'s constraints in the solver's terms, with [parameters]' values, against what of the model they hold to among
+ * [bodies]: each relation with the constraint it came from, and why each constraint left out is.
+ */
+private class SpaceSetup(
+    private val space: SpaceSketch,
+    private val parameters: Map<String, Quantity>,
+    private val bodies: Map<BodyId, Body>,
+) {
+    val index = space.points.withIndex().associate { (at, point) -> point.id to at }
+    private val lines = space.lines.associate { it.id to (it.start to it.end) }
+
+    /** Every relation, the constraint each came from, and the problems of those left out. */
+    fun all(): Triple<List<SpaceRelation>, List<Int>, List<Problem>> {
+        val made = space.constraints.mapIndexed { at, constraint ->
+            // A constraint that cannot be set up is left out and says why: its own reason, never another's.
+            try {
+                relationsOf(constraint, at).map { it to at } to null
+            } catch (failure: SpaceSetupFailure) {
+                emptyList<Pair<SpaceRelation, Int>>() to failure.problem
+            } catch (failure: SketchSetupFailure) {
+                emptyList<Pair<SpaceRelation, Int>>() to
+                    Problem("constraint #${at + 1} of the sketch in space: ${failure.problem.message}", remedy = failure.problem.remedy)
             }
-            listOf(SpaceRelation.Along(a, b, direction))
         }
-        is SpaceConstraint.Parallel -> listOf(line(constraint.a), line(constraint.b)).let { (p, q) ->
+        val relations = made.flatMap { it.first }
+        return Triple(relations.map { it.first }, relations.map { it.second }, made.mapNotNull { it.second })
+    }
+
+    private fun point(id: SketchPointId, at: Int) = index[id] ?: throw SpaceSetupFailure(lacking(at, "point ${id.value}"))
+
+    private fun line(id: SketchCurveId, at: Int) = lines[id]?.let { (a, b) -> point(a, at) to point(b, at) }
+        ?: throw SpaceSetupFailure(lacking(at, "line ${id.value}"))
+
+    // What it holds to, or why not: not there now, or there and of a shape it cannot hold to.
+    private fun model(place: ModelPlace, at: Int) = found(place, bodies)
+        ?: throw SpaceSetupFailure(if (isThere(place, bodies)) misshapen(at, place, shapeWhy(place)) else unfound(at, place))
+
+    private fun size(constraint: SpaceConstraint, what: String) = length(checkNotNull(spaceValueOf(constraint)), what, parameters)
+
+    /** The relations [constraint], the [at]th, makes, by the points' indices; throws where what it names is not there. */
+    private fun relationsOf(constraint: SpaceConstraint, at: Int): List<SpaceRelation> = when (constraint) {
+        is SpaceConstraint.Coincident -> listOf(SpaceRelation.Coincident(point(constraint.a, at), point(constraint.b, at)))
+        is SpaceConstraint.Distance ->
+            listOf(SpaceRelation.Distance(point(constraint.a, at), point(constraint.b, at), size(constraint, "distance")))
+        is SpaceConstraint.Length -> line(constraint.line, at).let { (a, b) ->
+            listOf(SpaceRelation.Distance(a, b, size(constraint, "length")))
+        }
+        is SpaceConstraint.Along -> line(constraint.line, at).let { (a, b) ->
+            listOf(SpaceRelation.Along(a, b, directionOf(model(constraint.place, at), constraint.place, at)))
+        }
+        is SpaceConstraint.Parallel -> listOf(line(constraint.a, at), line(constraint.b, at)).let { (p, q) ->
             listOf(SpaceRelation.Parallel(p.first, p.second, q.first, q.second))
         }
-        is SpaceConstraint.Perpendicular -> listOf(line(constraint.a), line(constraint.b)).let { (p, q) ->
+        is SpaceConstraint.Perpendicular -> listOf(line(constraint.a, at), line(constraint.b, at)).let { (p, q) ->
             listOf(SpaceRelation.Perpendicular(p.first, p.second, q.first, q.second))
         }
-        is SpaceConstraint.Angle -> listOf(line(constraint.a), line(constraint.b)).let { (p, q) ->
+        is SpaceConstraint.Angle -> listOf(line(constraint.a, at), line(constraint.b, at)).let { (p, q) ->
             listOf(SpaceRelation.Angle(p.first, p.second, q.first, q.second, angle(constraint.value, "angle", parameters)))
         }
-        is SpaceConstraint.On -> listOf(on(point(constraint.point), model(constraint.place), constraint.value?.let { size("distance") }))
-        is SpaceConstraint.AlongFace -> line(constraint.line).let { (a, b) ->
-            val flat = model(constraint.place) as? Found.Flat ?: error("a line runs along flat faces only")
+        is SpaceConstraint.On ->
+            on(point(constraint.point, at), model(constraint.place, at), constraint.value?.let { size(constraint, "distance") })
+        is SpaceConstraint.AlongFace -> line(constraint.line, at).let { (a, b) ->
+            val flat = model(constraint.place, at) as? Found.Flat
+                ?: throw SpaceSetupFailure(misshapen(at, constraint.place, "a line runs along flat faces only"))
             listOf(SpaceRelation.ParallelToPlane(a, b, flat.normal))
         }
         // Held where it is: one of the system's fixed points.
         is SpaceConstraint.Fixed -> emptyList()
     }
+
+    /** The direction a line runs along [found], the [at]th constraint's [place]: a sphere has none. */
+    private fun directionOf(found: Found, place: ModelPlace, at: Int): Vec3 = when (found) {
+        is Found.Straight -> found.direction
+        is Found.Flat -> found.normal
+        is Found.Circle -> found.axis
+        is Found.Round -> found.axis
+        is Found.Conical -> found.axis
+        is Found.Ring -> found.axis
+        is Found.Ball -> throw SpaceSetupFailure(misshapen(at, place, "a line cannot run along a sphere"))
+    }
 }
 
-/** The relation holding [point] on [found], [off] it out along a flat face's normal where given. */
-private fun on(point: Int, found: Found, off: Double?): SpaceRelation = when (found) {
-    is Found.Flat -> SpaceRelation.OnPlane(point, found.origin, found.normal, off ?: 0.0)
-    is Found.Straight -> SpaceRelation.OnLine(point, found.origin, found.direction)
-    is Found.Round -> SpaceRelation.OnCylinder(point, found.origin, found.axis, found.radius)
-    is Found.Ball -> SpaceRelation.OnSphere(point, found.centre, found.radius)
-    is Found.Conical -> SpaceRelation.OnCone(point, found.origin, found.axis, found.radius, found.slope)
-    is Found.Ring -> SpaceRelation.OnTorus(point, found.centre, found.axis, found.major, found.minor)
+/** Why constraint #[index] is left out: it names [what] the sketch lacks. */
+private fun lacking(index: Int, what: String) = Problem(
+    "constraint #${index + 1} of the sketch in space names $what, which the sketch does not have",
+    remedy = "delete the constraint",
+)
+
+/** The relations holding [point] on [found], [off] it out along a flat face's normal where given: on a circle, in its plane and round its axis. */
+private fun on(point: Int, found: Found, off: Double?): List<SpaceRelation> = when (found) {
+    is Found.Flat -> listOf(SpaceRelation.OnPlane(point, found.origin, found.normal, off ?: 0.0))
+    is Found.Straight -> listOf(SpaceRelation.OnLine(point, found.origin, found.direction))
+    is Found.Circle -> listOf(
+        SpaceRelation.OnPlane(point, found.centre, found.axis),
+        SpaceRelation.OnCylinder(point, found.centre, found.axis, found.radius),
+    )
+    is Found.Round -> listOf(SpaceRelation.OnCylinder(point, found.origin, found.axis, found.radius))
+    is Found.Ball -> listOf(SpaceRelation.OnSphere(point, found.centre, found.radius))
+    is Found.Conical -> listOf(SpaceRelation.OnCone(point, found.origin, found.axis, found.radius, found.slope))
+    is Found.Ring -> listOf(SpaceRelation.OnTorus(point, found.centre, found.axis, found.major, found.minor))
 }
 
 /** Each sketch of [part] drawn in space, solved with [parameters] against [bodies]: what the part made. */

@@ -59,11 +59,12 @@ private class MainSize(val counts: Double, val options: List<Pair<Edge?, Annotat
 private fun mainGroups(key: FaceKey, notation: Notation): List<MainSize> {
     val face = key.face
     val plane = face.surface as? Plane
-    val straight = face.edges.filter { it.curve is Line }.groupBy { edge ->
-        val along = (edge.endVertex.position - edge.startVertex.position).normalized()
-        face.edges.filter { it.curve is Line }.map { (it.endVertex.position - it.startVertex.position).normalized() }
-            .first { abs(abs(it dot along) - 1) <= PARALLEL }.let { if (it.x + it.y + it.z < 0) -it else it }.rounded()
-    }.values.map { group ->
+    val lines = face.edges.filter { it.curve is Line }
+    val ways = lines.map { (it.endVertex.position - it.startVertex.position).normalized() }
+    val straight = lines.indices.groupBy { index ->
+        val along = ways[index]
+        ways.first { abs(abs(it dot along) - 1) <= PARALLEL }.let { if (it.x + it.y + it.z < 0) -it else it }.rounded()
+    }.values.map { indices -> indices.map(lines::get) }.map { group ->
         val longest = group.maxOf(::chordOf)
         val options = group.filter { abs(chordOf(it) - longest) <= longest * SAME }.map { edge ->
             edge to Annotation.Span(

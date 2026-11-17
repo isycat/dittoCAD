@@ -76,6 +76,7 @@ internal class Fronts {
     private val regionMemories = HashMap<FeatureId, RegionMemory>()
     private var meetingsFoundByGone = 0L
     private var partsFoundByGone = 0L
+    private var partsKeyedByGone = 0L
 
     /** Where sketch [id]'s curved pieces meet, kept from its last finding of its regions. */
     fun regionsOf(id: FeatureId): RegionMemory = regionMemories.getOrPut(id) { RegionMemory() }
@@ -85,6 +86,9 @@ internal class Fronts {
 
     /** How many parts of a sketch's drawing apart from the rest were cut or looked round rather than kept, over this one's life. */
     val partsFound: Long get() = regionMemories.values.sumOf { it.groupsFound } + partsFoundByGone
+
+    /** How many parts of a sketch's drawing apart from the rest had what they are cut from written out again, over this one's life. */
+    val partsKeyed: Long get() = regionMemories.values.sumOf { it.groupsKeyed } + partsKeyedByGone
 
     /** How many cache keys were built rather than kept, over this one's life. */
     val keysBuilt: Int get() = sketchKeys.made + stepKeys.made + levelKeys.made
@@ -97,6 +101,7 @@ internal class Fronts {
         regionMemories.keys.filter { part.featureOrNull(it) == null }.forEach { gone ->
             meetingsFoundByGone += regionMemories.getValue(gone).found
             partsFoundByGone += regionMemories.getValue(gone).groupsFound
+            partsKeyedByGone += regionMemories.getValue(gone).groupsKeyed
             regionMemories -= gone
         }
     }

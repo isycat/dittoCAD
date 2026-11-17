@@ -1075,7 +1075,8 @@ private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: Fac
         val value = lengthOf(definitionOf(text, Dimension.LENGTH, values), values)
         if (checked is FieldCheck.Valid && value != null && value < 0.0) FieldCheck.Invalid("a distance is never negative") else checked
     }
-    Caption(Names.ofFace(session.part, definition.face.value))
+    // Every face it moves, as several picked together move.
+    Caption(definition.faces.joinToString(", ") { Names.ofFace(session.part, it.value) })
     val kinds = listOf(Makes.ADD, Makes.CUT)
     val kind = if (definition.cuts) Makes.CUT else Makes.ADD
     Choice("Type", kinds, kind, { if (it == Makes.CUT) "Cut" else "Extend" }, Makes::icon) { chosen ->
@@ -1154,7 +1155,7 @@ private fun AroundChoice(session: Session, feature: FeatureId, placement: Placem
 private const val ROUND_AXIS = "Round face's axis"
 
 // Said of a joint the others already hold.
-private const val REDUNDANT = "Already held by the other joints: it changes nothing"
+internal const val REDUNDANT = "Already held by the other joints: it changes nothing"
 
 /** A pattern: what its copies make, how many there are with the source, and how each is placed on from the last. */
 @Composable
@@ -1594,8 +1595,10 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
                 ReadOnlyRow(RelationKind.ARRANGEMENT.label, "All ${it.word.lowercase()}")
             }
         }
-        remember(selection.faces) { centroidOf(selection.faces) }?.let { ReadOnlyRow(CENTROID, pointText(it, Units.shown)) }
-        ReadOnlyRow("Total area", Units.shown.area(remember(selection.faces) { areaOf(selection.faces) }))
+        val measures = session.view.faceMeasures
+        val faces = remember(selection.faces) { selection.faces.map { it.face } }
+        ReadOnlyRow(CENTROID, measures.centroidOf(faces)?.let { pointText(it, Units.shown) } ?: MEASURING)
+        ReadOnlyRow("Total area", measures.areaOf(faces)?.let(Units.shown::area) ?: MEASURING)
         ReadOnlyRow("Outline", Units.shown.length(remember(selection.faces) { outlineOf(selection.faces) }))
         return
     }
@@ -1609,10 +1612,13 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     // element's numbers drive.
     FaceSizeRows(session, maker, face)
     // A round face: where its centre is and which way its axis runs, against the model's axes.
-    remember(face) { roundOf(face) }?.let { round ->
+    // A cylinder's or cone's centre is level with the middle of its area, measured aside.
+    val measures = session.view.faceMeasures
+    if (remember(face) { isRound(face) }) {
         diameterOf(face)?.let { ReadOnlyRow(DIAMETER, Units.shown.length(it)) }
-        ReadOnlyRow(CENTRE, pointText(round.centre, Units.shown))
-        round.axis?.let { axis ->
+        val round = roundOf(face) { measures.centroidOf(listOf(it.face)) }
+        ReadOnlyRow(CENTRE, round?.let { pointText(it.centre, Units.shown) } ?: MEASURING)
+        remember(face) { roundAxisOf(face) }?.let { axis ->
             val flat = face.face.surface is Plane
             ReadOnlyRow(if (flat) NORMAL else AXIS, axisAnglesText(axis, Units.shown))
             // Against its own sketch's axes too, where that sketch leans: the angles it was drawn to.
@@ -1622,7 +1628,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         }
     }
     // Any face's area and perimeter, to read: too rarely wanted to stand on the model.
-    ReadOnlyRow("Area", Units.shown.area(remember(face) { areaOf(listOf(face)) }))
+    ReadOnlyRow("Area", measures.areaOf(listOf(face.face))?.let(Units.shown::area) ?: MEASURING)
     ReadOnlyRow("Perimeter", Units.shown.length(remember(face) { outlineOf(listOf(face)) }))
 }
 
@@ -1754,6 +1760,9 @@ private fun diameterOf(face: FaceKey): Double? = when (val surface = face.face.s
     else -> null
 }
 private const val AXIS = "Axis"
+
+// What a reading shows while it is still being measured.
+private const val MEASURING = "…"
 private const val LOCAL_AXIS = "Axis to its sketch"
 private const val LOCAL_NORMAL = "Normal to its sketch"
 private const val NORMAL = "Normal"

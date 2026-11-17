@@ -12,6 +12,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Joining
+import dittocad.viewport.Annotation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -200,5 +201,20 @@ class ClashTest {
     private companion object {
         const val FRAMES = 8
         const val STEP = 9f
+    }
+
+    @Test
+    fun aClashIsSaidOnTheModelOverItsOverlapWithNothingPickedWithItsPartAndWithItsPair() {
+        // Nothing picked: the clash said over the middle of the overlap, 5 to 10 along X.
+        session.view.select(null)
+        val said = annotationsOf(session).filterIsInstance<Annotation.Note>().single()
+        assertEquals(session.clashInWords(session.clashes().single()), said.text)
+        assertTrue((said.at - Vec3(7.5, 5.0, 5.0)).length < 1e-6, "over the overlap: ${said.at}")
+        // The second part picked whole: its clash said with how it can move.
+        session.view.select(Selection.Part(p2))
+        assertTrue(said in annotationsOf(session))
+        // The two picked: their clash said, and no clearance, as they touch.
+        session.view.select(Selection.Rows(listOf(Selection.Part(PartId("P1")), Selection.Part(p2))))
+        assertEquals(listOf(said), annotationsOf(session))
     }
 }

@@ -250,7 +250,10 @@ private fun KeySettings(workspace: Workspace) {
         workspace.commands
             .filter { command ->
                 wanted.isEmpty() ||
-                    listOfNotNull(command.title, command.category, keymap.keysFor(command.id)).any { wanted in it.lowercase() }
+                    (listOfNotNull(command.title, command.category, keymap.keysFor(command.id)) + command.keywords).any {
+                        wanted in
+                            it.lowercase()
+                    }
             }
             .forEach { command ->
                 KeyRow(
@@ -340,7 +343,7 @@ private fun KeyRow(
         }
         // A quick list is listed under the name the user gave it.
         val title = if (command in QuickLists.COMMANDS) command.lookIn(workspace).title else command.title
-        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(command.listed(title), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Caption(command.category, Modifier.width(CATEGORY_COLUMN))
         // Where the keys act, any of the scopes, at least one (report 366).
         Row(Modifier.width(SCOPES_COLUMN).testTag(KEY_SCOPES)) {

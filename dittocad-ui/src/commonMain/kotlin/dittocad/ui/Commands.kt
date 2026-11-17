@@ -295,7 +295,8 @@ object Commands {
                             session.view.sketch.feature == null &&
                                 (
                                     session.selectedFeature() != null || session.selectedElement() != null ||
-                                        session.view.selection is Selection.Rows || session.view.selection is Selection.Faces
+                                        (session.view.selection is Selection.Rows && !session.view.selection.picksOnModel) ||
+                                        session.view.selection is Selection.Faces
                                     )
                             ) ||
                         session.removablePart() != null || session.removableAssembly() != null
@@ -593,8 +594,8 @@ object Commands {
             CREATE,
             Icons.Outlined.UnfoldMore,
             forSelection = true,
-            available = { it.onPart { session -> session.view.sketch.feature == null && session.faceToMove() != null } },
-        ) { it.session.pressOrPull(checkNotNull(it.session.faceToMove())) },
+            available = { it.onPart { session -> session.view.sketch.feature == null && session.facesToMove() != null } },
+        ) { it.session.pressOrPull(checkNotNull(it.session.facesToMove())) },
         Command(
             TURN_FACE,
             "Turn face",

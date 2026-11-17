@@ -261,13 +261,6 @@ fun sharedArrangement(faces: List<FaceKey>, notation: Notation): Arrangement? {
     return each.distinct().singleOrNull()?.let { word -> Arrangement.entries.firstOrNull { it.word == word } }
 }
 
-/** The centroid of [faces] taken together: of their area, each face's exact. Null where they bound no area. */
-fun centroidOf(faces: List<FaceKey>): Vec3? {
-    val (area, moment) = faces.map { it.face.areaMoments() }
-        .fold(0.0 to Vec3.ZERO) { (area, moment), (own, ownMoment) -> area + own to moment + ownMoment }
-    return (moment / area).takeIf { area > Tolerance.DEFAULT.linear * Tolerance.DEFAULT.linear }
-}
-
 /** A round face's centre and the unit direction of its axis, or a flat round face's normal; a sphere has none. */
 data class Round(val centre: Vec3, val axis: Vec3?)
 
@@ -275,8 +268,8 @@ data class Round(val centre: Vec3, val axis: Vec3?)
  * Where [face] is round, its centre and axis: a cylinder's or cone's on its axis, level with the middle of its area; a
  * sphere's or torus's own; a flat face bounded by circles of one centre, theirs. Null for any other face.
  */
-fun roundOf(face: FaceKey): Round? = when (val surface = face.face.surface) {
-    is Cylinder, is Cone -> axisOf(surface)?.let { axis -> centroidOf(listOf(face))?.let { Round(axis.foot(it), axis.direction) } }
+fun roundOf(face: FaceKey, centroid: (FaceKey) -> Vec3? = { centroidOf(listOf(it)) }): Round? = when (val surface = face.face.surface) {
+    is Cylinder, is Cone -> axisOf(surface)?.let { axis -> centroid(face)?.let { Round(axis.foot(it), axis.direction) } }
     is Sphere -> Round(surface.frame.origin, null)
     is Torus -> Round(surface.frame.origin, surface.frame.z)
     is Plane -> face.face.edges.map { it.curve }.takeIf { curves -> curves.isNotEmpty() && curves.all { it is Circle } }
@@ -287,33 +280,11 @@ fun roundOf(face: FaceKey): Round? = when (val surface = face.face.surface) {
     else -> null
 }
 
-/** [point] written as its three coordinates in [notation]. */
-fun pointText(point: Vec3, notation: Notation): String = listOf(point.x, point.y, point.z).joinToString(", ") { notation.length(it) }
-
-/**
- * Which way [direction] runs, as the angle it makes with each of the model's axes, X, Y and Z, written in [notation]:
- * a line's angles, either way along it, so none is more than a right angle.
- */
-fun axisAnglesText(direction: Vec3, notation: Notation): String = axisAnglesText(direction, MODEL_AXES, notation)
-
-/** Which way [direction] runs, as the angle it makes with each of [axes]' X, Y and Z, written in [notation]. */
-fun axisAnglesText(direction: Vec3, axes: Frame, notation: Notation): String {
-    val unit = direction.normalized()
-    return listOf("X" to (unit dot axes.x), "Y" to (unit dot axes.y), "Z" to (unit dot axes.z))
-        .joinToString("  ") { (axis, along) -> "$axis ${notation.angle(acos(abs(along).coerceIn(0.0, 1.0)))}" }
+/** The way [face] turns about, where it is round: a cylinder's or cone's axis, or what [roundOf] finds; null for no round face. */
+fun roundAxisOf(face: FaceKey): Vec3? = when (val surface = face.face.surface) {
+    is Cylinder, is Cone -> axisOf(surface)?.direction
+    else -> roundOf(face)?.axis
 }
 
-/**
- * The local axes of what [maker] makes, where they are not the model's: those of the sketch it is drawn in, as a sketch on a
- * leaning face or plane has them; null where it is drawn in none, or each of the sketch's axes runs along one of the model's.
- */
-internal fun Session.localAxesOf(maker: Feature): Frame? =
-    (listOf(maker.id).takeIf { maker.definition is SketchFeature } ?: maker.definition.sketchesRead)
-        .firstNotNullOfOrNull { evaluation.sketches[it]?.frame }
-        ?.takeIf { frame -> listOf(frame.x, frame.y, frame.z).any { !alongModelAxis(it) } }
-
-private fun alongModelAxis(direction: Vec3) = listOf(direction.x, direction.y, direction.z).any { abs(abs(it) - 1.0) <= ALONG }
-
-// The model's own axes, and how near one a direction runs to run along it.
-private val MODEL_AXES = Frame(Vec3.ZERO, Vec3.X, Vec3.Y)
-private const val ALONG = 1e-9
+/** Whether [roundOf] finds [face] round, without measuring it for a cylinder's or cone's centre. */
+fun isRound(face: FaceKey): Boolean = face.face.surface.let { it is Cylinder || it is Cone } || roundOf(face) != null

@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceLink
@@ -12,6 +13,7 @@ import dittocad.model.evaluation.faces
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
+import kotlin.concurrent.Volatile
 
 /**
  * The faces [feature] reads, or moves, that no volume has now, whose makers are not merely suppressed (bringing those
@@ -19,11 +21,31 @@ import dittocad.viewport.FaceKey
  */
 internal fun Session.goneFacesOf(feature: Feature): List<FaceReference> {
     val definition = feature.definition
-    val faces = evaluation.bodies.values.flatMap { body -> body.faces.flatMap { listOf(it.name) + it.origins } }.toSet()
+    val read = (definition.facesRead + definition.facesMoved).distinct()
+    if (read.isEmpty()) return emptyList()
+    val faces = KeptNames.of(evaluation.bodies)
     // A face read by link is found again by its link ([goneLinksOf]).
     val linked = feature.faceLinks.map { FaceReference(it.made) }.toSet()
-    return (definition.facesRead + definition.facesMoved).distinct().filter { reference ->
+    return read.filter { reference ->
         reference !in linked && FaceName(reference.value) !in faces && !suppressedMaker(reference.value)
+    }
+}
+
+/**
+ * Every name the faces of the last bodies asked about go by, their own and those they came from, one entry: a failure
+ * shown asks again at every pick, and a motor encoder file's names made 17 MB a pick (BenchPickTest).
+ */
+private object KeptNames {
+    private class Kept(val bodies: Map<BodyId, Body>, val names: Set<FaceName>)
+
+    @Volatile
+    private var last: Kept? = null
+
+    fun of(bodies: Map<BodyId, Body>): Set<FaceName> {
+        last?.takeIf { it.bodies === bodies }?.let { return it.names }
+        val names = bodies.values.flatMap { body -> body.faces.flatMap { listOf(it.name) + it.origins } }.toSet()
+        last = Kept(bodies, names)
+        return names
     }
 }
 

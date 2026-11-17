@@ -251,6 +251,27 @@ class SelectionOffersTest {
             row("extrusion") {
                 Selection.Feature(plate)
             },
+            row("volume and flat face") {
+                Selection.Rows(listOf(Selection.Body(BodyId("F1")), Selection.Faces(listOf(face(TOP, TOP_FAR)))))
+            },
+            row("volume and cylindrical face") {
+                Selection.Rows(listOf(Selection.Body(BodyId("F1")), Selection.Faces(listOf(hole))))
+            },
+            row("volume and straight edge") {
+                Selection.Rows(listOf(Selection.Body(BodyId("F1")), Selection.Edges(listOf(edge(ORIGIN, Vec3(0.0, 0.0, 20.0))))))
+            },
+            row("volume and construction plane") {
+                Selection.Rows(listOf(Selection.Feature(plate), Selection.Feature(high)))
+            },
+            row("volume and construction line") {
+                Selection.Rows(listOf(Selection.Feature(plate), Selection.Feature(upright)))
+            },
+            row("2 volumes") {
+                Selection.Rows(listOf(Selection.Feature(plate), Selection.Feature(disc)))
+            },
+            row("flat face and straight edge") {
+                picked(faces = listOf(face(TOP, TOP_FAR)), edges = listOf(edge(ORIGIN, Vec3(0.0, 0.0, 20.0))))
+            },
             row("sketch") {
                 Selection.Feature(sketch)
             },

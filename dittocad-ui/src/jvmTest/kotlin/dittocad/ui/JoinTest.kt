@@ -8,6 +8,7 @@ import dittocad.model.document.JointKind
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Ray
 import kotlin.test.Test
@@ -195,11 +196,16 @@ class JoinTest {
         session.dragPart(drag, Ray(middle + toHole + Vec3(8.0, 0.0, 200.0), -facing))
         assertNull(drag.snapped)
         assertEquals(28.0, axisNow().x, 1e-6)
+        assertTrue(session.partDragSnapShown().isEmpty(), "nothing snapped, nothing said on the model")
         // Three millimetres off, over the hole: it snaps onto the axis while still dragged, and nothing is made yet.
         session.dragPart(drag, Ray(middle + toHole + Vec3(3.0, 0.0, 200.0), -facing))
         assertEquals(JointKind.CONCENTRIC, assertNotNull(drag.snapped).holds)
         assertTrue((axisNow() - Vec3(20.0, 20.0, 0.0)).length < 1e-6, "on the hole's axis as it is dragged: ${axisNow()}")
         assertTrue(session.document.joints.isEmpty())
+        // The joint snapped to is said at the hole's wall as the drag goes on.
+        val said = session.partDragSnapShown().single() as Annotation.Note
+        assertEquals("Snaps: ${JointKind.CONCENTRIC.word}", said.text)
+        assertTrue((said.at - faceMiddle(round("P1"))).length < 1e-6)
         session.endGesture()
         session.offerJoint(p2, drag.snapped)
         assertEquals(JointKind.CONCENTRIC, assertNotNull(session.view.jointOffer).holds)
@@ -368,5 +374,22 @@ class JoinTest {
         session.dragPart(drag, ray(0.0, 20.0))
         assertEquals(axis.x, (round("P2").face.surface as Cylinder).frame.origin.x, 1e-6)
         session.endGesture()
+    }
+
+    @Test
+    fun aJointTheOthersAlreadyHoldIsMarkedOnTheModelWhereItsFacesAre() {
+        session.view.select(round("P1"))
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        val concentric = session.document.joints.single()
+        // Held fast too, where it stands: the concentric joint now holds nothing more.
+        val fixed = concentric.copy(name = "Held", holds = JointKind.FIXED)
+        assertNull(session.setJoints(listOf(concentric, fixed)))
+        assertEquals(setOf(0), session.joined().redundant)
+        val marks = session.redundantShown(p2).filterIsInstance<Annotation.Note>()
+        assertEquals(listOf("${concentric.name}: $REDUNDANT"), marks.map { it.text })
+        assertTrue(marks.single().at.let { (it - faceMiddle(round("P1"))).length < 1e-6 }, "at the joint's first face")
+        session.view.select(Selection.Part(p2))
+        assertTrue(session.freedomShown(p2).containsAll(marks), "shown with how the part can move")
     }
 }

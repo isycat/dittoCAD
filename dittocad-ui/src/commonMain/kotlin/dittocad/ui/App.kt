@@ -64,6 +64,7 @@ import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -236,11 +237,13 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
 }
 
 /**
- * A key pressed: Escape closes the newest popup first (report 328), then an open hold menu's keys run its rows, a
- * heads-up question's keys answer it, then the keymap runs, as [handleKey] says.
+ * A key pressed: Escape closes the newest popup first (report 328), an open menu takes its rows' letters, then an open
+ * hold menu's keys run its rows, a heads-up question's keys answer it, then the keymap runs, as [handleKey] says.
  */
 private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     if (event.key == Key.Escape && workspace.popups.closeNewest()) return true
+    // A menu open over the window takes its rows' letters first.
+    if (keysOf(event)?.let(workspace.popups::keys) == true) return true
     if (workspace.typing && !event.isCtrlPressed && !event.isAltPressed) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
     return workspace.front?.let { typedSize(it, event) } == true ||
@@ -630,12 +633,33 @@ private fun duration(time: Duration): String = time.inWholeMilliseconds.let { if
 private fun ContextMenu(workspace: Workspace, at: Offset, close: () -> Unit) {
     val groups = menuGroups(workspace)
     if (groups.isEmpty()) return close()
+    // Each row's letter, from its title as shown, runs it while the menu is open (docs/ux-standards.md §4).
+    val rows = groups.flatten()
+    val titles = rows.map { it.lookIn(workspace).title }
+    val letters = mnemonicsOf(titles)
+    val byLetter = rows.indices.mapNotNull { row -> letters[row]?.let { titles[row][it].uppercaseChar() to rows[row] } }.toMap()
     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
-        DropdownMenu(expanded = true, onDismissRequest = close) {
-            ClosesOnEscape(close)
+        val run = { keys: String ->
+            keys.singleOrNull()?.let(byLetter::get)?.let { command ->
+                close()
+                workspace.runCommand(command.id)
+                true
+            } == true
+        }
+        // The menu has the keyboard while open: its letters are read where it is, and through the popups otherwise.
+        // It takes the keyboard as it opens, so a letter reaches it before any row is reached with the arrows.
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(focus) { focus.requestFocus() }
+        val letterKeys = Modifier
+            .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && keysOf(event)?.let(run) == true }
+            .focusRequester(focus)
+            .focusable()
+        DropdownMenu(expanded = true, onDismissRequest = close, modifier = letterKeys) {
+            ClosesOnEscape(close, run)
+            var row = 0
             groups.forEachIndexed { index, group ->
                 if (index > 0) HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                group.forEach { CommandMenuItem(workspace, it, close) }
+                group.forEach { CommandMenuItem(workspace, it, letters[row++], close) }
             }
         }
     }
@@ -741,11 +765,12 @@ private fun Palette(workspace: Workspace) {
     val items = listed.map { command ->
         val look = command.lookIn(workspace)
         PaletteItem(
-            look.title,
+            command.listed(look.title),
             detail = command.category,
             icon = look.icon,
             shortcut = workspace.keymap.keysFor(command.id),
             enabled = command.available(workspace),
+            keywords = command.keywords,
         ) {
             workspace.recentCommands.ran(command.id)
             workspace.runCommand(command.id)

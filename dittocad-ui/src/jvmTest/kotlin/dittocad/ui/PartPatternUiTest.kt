@@ -1,13 +1,19 @@
 package dittocad.ui
 
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Axis
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.PartLink
 import dittocad.model.document.PatternWay
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchPlane
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.addingAssembly
 import dittocad.model.evaluation.dissolvingPattern
@@ -163,5 +169,35 @@ class PartPatternUiTest {
         assertTrue(session.document.part(image).reflected, "its part a mirror image of its own")
         assertEquals(-20.0, zsOf(image).min(), 1e-6, "standing where it stood")
         assertEquals(-10.0, zsOf(image).max(), 1e-6)
+    }
+
+    @Test
+    fun aPartsConstructionPlaneAndLineShowWhileAPatternOfPartsWaitsAndAreTakenWhenClicked() {
+        // The base, moved 100 along Y, holds a construction plane 8 above its origin and a line up its Z axis.
+        val base = PartId("P1")
+        session.changeDocument(
+            session.document.updatingPart(base) {
+                it.adding("plane", ConstructionFeature(Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "8 mm")))).first
+                    .adding("line", ConstructionFeature(Datum.Line(Axis.Z, listOf("0 mm", "0 mm", "0 mm")))).first
+            }.copy(places = listOf(Joining.placeOf(base, Transform.translation(Vec3(0.0, 100.0, 0.0))))),
+        )
+        session.view.select(Selection.Part(p2))
+        assertTrue(Workspace(session).runCommand(MIRROR_PARTS))
+        val name = checkNotNull(session.view.pickingForParts)
+        val shown = shownDatums(session)
+        assertEquals(2, shown.size, "the base's plane and line, shown where the base stands: $shown")
+        val (planeKey, plane) = shown.entries.single { it.value is DatumGeometry.Plane }
+        session.partRepeatPicked(name, Pick.OnDatum(planeKey))
+        assertEquals(PatternWay.Mirror(listOf(0.0, 0.0, 1.0), "8 mm"), session.document.patterns.single().way, "$plane")
+        assertTrue(shownDatums(session).isEmpty(), "none shown once nothing waits")
+        // A pattern takes the line, where the base stands, to repeat round.
+        session.view.select(Selection.Part(p2))
+        assertTrue(Workspace(session).runCommand(PATTERN_PARTS))
+        val pattern = checkNotNull(session.view.pickingForParts)
+        val lineKey = shownDatums(session).entries.single { it.value is DatumGeometry.Line }.key
+        session.partRepeatPicked(pattern, Pick.OnDatum(lineKey))
+        val round = session.document.patterns.single { it.name == pattern }.way as PatternWay.Round
+        assertEquals(listOf(0.0, 100.0, 0.0), round.origin)
+        assertEquals("120 deg", round.angle)
     }
 }

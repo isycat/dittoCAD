@@ -203,6 +203,15 @@ method and the branches leaving it are started along the directions the two curv
 
 The target keeps its face names and the tool's faces keep theirs.
 
+Solids that share no volume and meet only along walls they share whole, as the regions of one sketch extruded alike
+do, are put together with no Boolean (`Booleans.abutted`): each shared wall is taken out of both solids, their edges
+round it become one, and the faces merge and are named as the unions of one solid after another would merge and name
+them, followed face by face with nothing cut or traced until the end. Where that is not all there is to it (a wall
+shared in part, solids that meet along an edge only where faces on one surface lie round it, a merged face a later
+solid leaves in pieces) it answers nothing and the unions run. A wall along a spline that the two solids run opposite
+ways, which a union refuses, is taken out the same way (AbuttingTest: grids, rings, wedges, sectors, spline leaves
+and 300 random sets of cells in random order against the unions; extrusions only so far).
+
 ### Fillets and chamfers
 
 A fillet is the surface a ball of the radius touches as it rolls along the edge in contact with both faces. A chamfer
@@ -277,7 +286,8 @@ a new corner, and an edge made anew between two corners that all but meet runs s
 earlier one does not have the later one for a side of its own: by that the two are told apart (`Rounds.withLater`). The
 earlier one cannot come off and leave the later one as it is, so it goes with the later one's chain
 (`Heals.wholeOf`), and asked for together the later comes off first, chain after chain where they will not come off at
-once (`Rounds.remove`). Laying the later one back on the edges left is a gap. A fillet whose end stands on three faces
+once (`Rounds.remove`). Asked for alone the earlier one still goes: both come off, and the later one's fillets are
+laid back on the edges that are left, under the names they had (`Rounds.removeFromUnder`). A fillet whose end stands on three faces
 at once, as an upright one over a floor, the fillet at the floor's edge and the round below it, closes to a corner of
 five faces that meet at no one point: one face of it is taken to a corner of its own, a new edge between the two either
 side of it, and what is left splits again; the ways of taking one off are tried in turn, two more than the first at

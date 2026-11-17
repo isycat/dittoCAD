@@ -78,7 +78,9 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   (`/mnt/project-files/magnet-door-unstop-ajarifier.step` in cloud sessions). A ceiling moves only with a measurement
   that says why.
 - Before every push to `dev`, run `tools/check-submodules.sh`: each submodule commit `dev` points at must be on its
-  remote (kool's on its `dittocad` branch), and never behind what `origin/dev` points at. After a rebase, run
+  remote (kool's and compose-lib's on their `dittocad` branches), and never behind what `origin/dev` points at.
+  A compose-lib change dittoCAD needs goes on compose-lib's long-lived `dittocad` branch, with a PR to its `main`
+  kept open for upstreaming; dittoCAD never points at a PR's own branch. After a rebase, run
   `git submodule update` before `git add -A`, or the old pointer is staged back.
 - Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
   first, fast-forward only, never force. `main` changes only when the owner asks.

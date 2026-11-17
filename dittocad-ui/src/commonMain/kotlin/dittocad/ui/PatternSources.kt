@@ -14,6 +14,7 @@ import dittocad.model.document.AssemblyId
 import dittocad.model.document.PartId
 import dittocad.model.document.PartPattern
 import dittocad.model.document.PatternWay
+import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.partsWithin
 import dittocad.model.evaluation.patternHolding
@@ -75,13 +76,17 @@ internal fun Session.mirrorParts() {
 }
 
 /**
- * Gives pattern [name], waiting for a click, what [pick] gives it, the model as drawn: a mirror the plane of a flat face;
- * a pattern a round face's axis to repeat round, a straight edge to repeat along, or a flat face to repeat square to,
- * the way it faces, its copies half as far again apart as they are wide that way. Anything else changes nothing.
+ * Gives pattern [name], waiting for a click, what [pick] gives it, the model as drawn: a mirror the plane of a flat face
+ * or of a part's construction plane; a pattern a round face's axis or a construction line to repeat round, a straight
+ * edge to repeat along, or a flat face or a construction plane to repeat square to, the way it faces, its copies half
+ * as far again apart as they are wide that way. Anything else changes nothing.
  */
 internal fun Session.partRepeatPicked(name: String, pick: Pick?) {
+    // One click, taken or not, ends the wait.
+    view.pickingForParts = null
     val pattern = document.patterns.firstOrNull { it.name == name } ?: return
     val way = when (pick) {
+        is Pick.OnDatum -> assemblyDatums()[pick.feature]?.let { wayFromDatum(pattern, it) }
         is Pick.OnFace -> wayFromFace(pattern, pick.key.face)
         is Pick.OnEdge -> (pick.key.edge.curve as? Line)?.takeIf {
             pattern.way !is PatternWay.Mirror
@@ -108,6 +113,18 @@ private fun Session.wayFromFace(pattern: PartPattern, face: Face): PatternWay? {
         surface is Cone -> roundAbout(pattern, surface.frame.origin, surface.frame.z)
         else -> null
     }
+}
+
+/**
+ * What a part's construction geometry, where the part stands, gives [pattern]: a mirror a plane to reflect in; a pattern
+ * a line to repeat round or a plane to repeat square to.
+ */
+private fun Session.wayFromDatum(pattern: PartPattern, datum: DatumGeometry): PatternWay? = when {
+    datum is DatumGeometry.Plane && pattern.way is PatternWay.Mirror ->
+        PatternWay.Mirror(datum.frame.z.numbers(), startingSize(datum.frame.z dot datum.frame.origin))
+    datum is DatumGeometry.Plane -> rowAlong(pattern, datum.frame.z)
+    datum is DatumGeometry.Line && pattern.way !is PatternWay.Mirror -> roundAbout(pattern, datum.origin, datum.direction)
+    else -> null
 }
 
 /** [pattern] in a row along [direction], as many as it holds, half as far again apart as its sources are wide that way. */

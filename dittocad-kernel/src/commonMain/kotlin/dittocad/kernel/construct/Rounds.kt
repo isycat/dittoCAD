@@ -307,6 +307,23 @@ object Rounds {
     }
 
     /**
+     * [body] with the fillets [faces] taken off from under the fillets laid over them after: those come off first, and
+     * each is laid back where both the faces it rounded are still there to meet. One that rounded an edge of a fillet
+     * taken off has gone with it. Null where nothing lies over [faces].
+     */
+    fun removeFromUnder(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body>? {
+        val both = withLater(body, faces, tolerance).ifEmpty { return null }
+        val all = withSwept(body, tolerance)
+        val under = all.filter { round -> faces.any { it == round.face || it in round.chain } }.flatMapTo(HashSet()) { it.chain + it.face }
+        return outcomeOf {
+            val sharp = remove(body, both, tolerance).orFail()
+            val meeting = { round: Round -> round.pairs().any { (a, b) -> Blends.edgesBetween(sharp, a, b).isNotEmpty() } }
+            val back = all.filter { it.face in both && it.face !in under }.groupBy { it.chain + it.face }.values
+            rounded(sharp, body, back.map { chain -> chain.filter(meeting) }.filter { it.isNotEmpty() }, null, tolerance)
+        }
+    }
+
+    /**
      * Those of [all] laid over one of [under]: a fillet rounds an edge of one made before it, and so has it for a
      * side, while the earlier one, made when that edge was not there, does not have the later one for a side of its own.
      */
@@ -485,7 +502,7 @@ object Rounds {
                 if (face.name in before) {
                     face
                 } else {
-                    val between = face.name.value.removePrefix("$name[").substringBefore("]").split(SEPARATOR).toSet()
+                    val between = sidesNamed(face.name.value.removePrefix("$name["))
                     // Of the pieces of one fillet, each new face is the one that lay nearest where it lies.
                     val named = namesBy[between].orEmpty().filter { it !in taken }
                         .minByOrNull { places.getValue(it).distanceTo(face.bounds.center) }?.also(taken::add)
@@ -494,6 +511,14 @@ object Rounds {
             },
             filleted.motion,
         )
+    }
+
+    /** The names a blend's name says it lies between, from [after] its opening bracket: parted where no other is open, a side being a blend too. */
+    private fun sidesNamed(after: String): Set<String> {
+        val depths = after.runningFold(1) { depth, c -> depth + (OPENS[c] ?: 0) }.drop(1)
+        val between = after.take(depths.indexOf(0).takeIf { it >= 0 } ?: after.length)
+        val parts = between.indices.filter { between[it] == SEPARATOR && depths[it] == 1 }
+        return (listOf(-1) + parts).zip(parts + between.length).map { (from, to) -> between.substring(from + 1, to) }.toSet()
     }
 
     /** The name each face of [chain] had in [body], by the names of the faces it rounds: a ball's, those its fillets round. */
@@ -527,7 +552,10 @@ object Rounds {
     private val TURNS = listOf(0.0, 1.0, 2.0, 4.0)
 
     /** What separates the faces a blend's own name says it lies between. */
-    private const val SEPARATOR = "|"
+    private const val SEPARATOR = '|'
+
+    /** How many more brackets are open after a character of a blend's name. */
+    private val OPENS = mapOf('[' to 1, ']' to -1)
 
     /** How far apart two unit normals may be along the rail of a fillet a file fitted a B-spline to. */
     private const val FITTED = 1e-2

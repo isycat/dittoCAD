@@ -9,6 +9,7 @@ import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.Snapping
 import dittocad.model.evaluation.patternHolding
+import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.Ray
 
@@ -84,9 +85,15 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
     view.partDragSays = partDragWords(drag, snap?.joint, hit, passing)
     if (hit == null) {
         drag.snapped = snap?.joint
+        view.partDragSnap = snap?.joint
         changeDocument(Joining.placing(document, next))
     }
 }
+
+/** The joint a part being dragged snaps to, said at the face it came to, as the drag goes on. */
+internal fun Session.partDragSnapShown(): List<Annotation> = view.partDragSnap?.let { joint ->
+    jointFacesAt(joint).firstOrNull()?.let { listOf(Annotation.Note(it, "Snaps: ${joint.holds.word}")) }
+}.orEmpty()
 
 /**
  * [drag]'s part, free of joints, turned about the view's direction through its middle as the pointer goes round it,

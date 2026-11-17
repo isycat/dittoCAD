@@ -18,6 +18,7 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.PatternFeature
@@ -35,6 +36,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import dittocad.viewport.Scene
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
 /** The numbers of a volume's definition that are sizes on the model. */
@@ -231,9 +233,33 @@ private fun sweptDistance(
     choosing: Choosing,
 ): DrivenSize? {
     val length = lengthOf(distance, parameters)?.let(::abs)?.takeIf { it > 0.0 } ?: return null
+    return choosing.size(SizeField.DISTANCE, distance, KeptSides.of(feature, length, bodies))
+}
+
+/**
+ * The edges an extrusion's distance can be drawn on, of the last extrusion asked about, one entry: every face picked
+ * and every frame its sizes follow the view asks again, and finding them walks every side the extrusion made (a
+ * 727-sided prism's pick, PickGarbageTest). The same bodies are the same objects: an edit makes new ones.
+ */
+private object KeptSides {
+    private class Kept(val feature: FeatureId, val length: Double, val bodies: List<Body>, val candidates: List<Candidate>)
+
+    @Volatile
+    private var last: Kept? = null
+
+    fun of(feature: Feature, length: Double, bodies: List<Body>): List<Candidate> {
+        last?.takeIf { kept ->
+            kept.feature == feature.id && kept.length == length && kept.bodies.size == bodies.size &&
+                kept.bodies.indices.all { kept.bodies[it] === bodies[it] }
+        }?.let { return it.candidates }
+        return sidesOf(feature, length, bodies).also { last = Kept(feature.id, length, bodies.toList(), it) }
+    }
+}
+
+private fun sidesOf(feature: Feature, length: Double, bodies: List<Body>): List<Candidate> {
     val sides = bodies.flatMap { it.faces }
         .filter { makerOf(it.name) == feature.id && it.name.value.contains(SIDE) }
-    val candidates = sides.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+    return sides.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
         .mapNotNull { (edge, faces) ->
             val (from, to) = edge.startVertex.position to edge.endVertex.position
             val along = to - from
@@ -241,7 +267,6 @@ private fun sweptDistance(
                 ?: return@mapNotNull null
             Candidate(from, along, one.normalAt(edge.midpoint), other.normalAt(edge.midpoint))
         }
-    return choosing.size(SizeField.DISTANCE, distance, candidates)
 }
 
 // What names an extrusion's side; an edge as long as its distance to this share of it was swept the whole way.

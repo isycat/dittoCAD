@@ -22,7 +22,10 @@ fun Regions.found(corners: List<Vec2>, curves: List<Drawn>, frame: Frame, memory
     val pieces = curves.map { pieceOfDrawn(it, corners) }
     val margin = (pieces.maxOfOrNull(::extent) ?: return Found(whole, of(corners, curves, frame, memory))) * SIZE_MARGIN
     val drawing = DrawingParts(corners, curves, pieces.map(::boxOf), margin)
-    val cuts = drawing.parts().map { part -> drawing.cutOf(part, memory) }
+    val last = memory?.seen.orEmpty()
+    val seen = drawing.parts().map { part -> drawing.cutOf(part, memory, last[part.first()]) }
+    memory?.seen = seen.associateByTo(HashMap()) { it.cut.curves.first() }
+    val cuts = seen.map { it.cut }
     val cut = joined(corners, cuts)
     // Whether two pieces still meet is asked within the size of all the pieces cut, as for the drawing whole.
     val size = cuts.maxOf { it.found.size }
@@ -79,14 +82,34 @@ private class DrawingParts(val corners: List<Vec2>, val curves: List<Drawn>, val
     }
 
     /** [part], its curves by their places, cut where they cross, kept in [memory] while all it is cut from is as it was. */
-    fun cutOf(part: List<Int>, memory: RegionMemory?): GroupCut {
+    fun cutOf(part: List<Int>, memory: RegionMemory?, last: SeenPart?): SeenPart {
         val low = Vec2(part.minOf { boxes[it].low.x } - margin, part.minOf { boxes[it].low.y } - margin)
         val high = Vec2(part.maxOf { boxes[it].high.x } + margin, part.maxOf { boxes[it].high.y } + margin)
-        val own = (part.flatMapTo(HashSet()) { ends[it] } + looseWithin(low, high)).sorted()
+        val loose = looseWithin(low, high)
+        if (memory != null && last != null && unchanged(part, loose, last)) return last.also { memory.cuts.keep(it.key, it.cut.found) }
+        memory?.let { it.groupsKeyed++ }
+        val own = (part.flatMapTo(HashSet()) { ends[it] } + loose).sorted()
         val local = own.withIndex().associate { (index, corner) -> corner to index }
         val key = GroupKey(own.map(corners::get), part.map { renumbered(curves[it], local::getValue) }, margin)
-        return GroupCut(memory?.cuts?.of(key) { cutOf(key, memory) } ?: cutOf(key, null), own, part)
+        return SeenPart(
+            key,
+            GroupCut(
+                memory?.cuts?.of(key) {
+                    cutOf(key, memory)
+                } ?: cutOf(key, null),
+                own,
+                part,
+            ),
+            part.map(curves::get),
+            loose,
+        )
     }
+
+    // Whether [part] holds the very curves [last] did, between corners where they were, with the same loose corners near.
+    private fun unchanged(part: List<Int>, loose: List<Int>, last: SeenPart): Boolean =
+        last.key.margin == margin && last.cut.curves == part && last.loose == loose &&
+            part.indices.all { curves[part[it]] == last.drawn[it] } &&
+            last.cut.corners.indices.all { corners[last.cut.corners[it]] == last.key.corners[it] }
 
     private fun cutOf(key: GroupKey, memory: RegionMemory?): GroupCutFound {
         val cut = cutWithin(key.corners, key.curves, memory, key.margin)
@@ -113,8 +136,11 @@ internal class GroupCutFound(val cut: Cut, val size: Double)
 /** A part's loops, looked for within [size], the size of all the drawing's pieces cut: by its cut, the very one kept. */
 internal data class GroupLoopsKey(val cut: GroupCutFound, val size: Double)
 
+/** A part as last cut: what it was cut from, its [cut], the drawing's curves it held as they were drawn, and its loose corners near. */
+internal class SeenPart(val key: GroupKey, val cut: GroupCut, val drawn: List<Drawn>, val loose: List<Int>)
+
 /** A part cut, [found], with the drawing's corner each of its own first corners is, and the drawing's curve each of its curves is. */
-private class GroupCut(val found: GroupCutFound, val corners: List<Int>, val curves: List<Int>)
+internal class GroupCut(val found: GroupCutFound, val corners: List<Int>, val curves: List<Int>)
 
 /** [curve] with each corner it runs between renumbered by [to]. */
 private fun renumbered(curve: Drawn, to: (Int) -> Int): Drawn = when (curve) {

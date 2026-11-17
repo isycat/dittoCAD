@@ -138,11 +138,7 @@ internal fun Session.jointFailures(): List<Failure> {
     val joints = document.joints
     return joined().problems.entries.sortedBy { it.key }.mapNotNull { (index, problem) ->
         val joint = joints.getOrNull(index) ?: return@mapNotNull null
-        val at = listOf(joint.a, joint.b).mapNotNull { end ->
-            view.shown.faces.firstOrNull {
-                it.face.name.value == end.face.value && view.drawing.partOf(it.body) == end.part
-            }?.let(::faceMiddle)
-        }
+        val at = jointFacesAt(joint)
         Failure(
             "${joint.name} does not hold",
             problem.message,
@@ -154,6 +150,11 @@ internal fun Session.jointFailures(): List<Failure> {
             ),
         )
     }
+}
+
+/** The middles of [joint]'s two faces as the document looked at whole draws them; an end not drawn is left out. */
+internal fun Session.jointFacesAt(joint: Joint): List<Vec3> = listOf(joint.a, joint.b).mapNotNull { end ->
+    view.shown.faces.firstOrNull { it.face.name.value == end.face.value && view.drawing.partOf(it.body) == end.part }?.let(::faceMiddle)
 }
 
 /** [key], a face of a part drawn while the document is looked at whole, as the part and the face's name in it. */

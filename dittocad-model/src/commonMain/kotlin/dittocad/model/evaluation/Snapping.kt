@@ -25,7 +25,8 @@ data class Snap(val joint: Joint, val placements: Map<PartId, Transform>)
 
 /**
  * Joints inferred from geometry as a part is dragged: a face of the part come near a face of another part that it fits,
- * a flat face facing a flat face, a round face about another's axis or a ball about another's centre, takes the part
+ * a flat face facing a flat face, a round face about another's axis or resting on a flat one, or a ball about another's
+ * centre, takes the part
  * there, turned as little as it must be, and the joint that would hold it is what letting go offers.
  */
 object Snapping {
@@ -84,34 +85,62 @@ object Snapping {
     private fun fitOf(one: Seen, other: Seen, reach: Double): Pair<JointKind, Double>? {
         val (a, b) = one.surface to other.surface
         return when {
-            a is Plane && b is Plane -> {
-                val facing = (a.frame.z dot b.frame.z) * (if (one.face.forward == other.face.forward) 1.0 else -1.0)
-                val gap = abs(b.signedDistance(one.middle))
-                val apart = one.middle - other.middle
-                val across = (apart - b.frame.z * (apart dot b.frame.z)).length
-                (JointKind.MATE to gap + (1.0 + facing) * one.extent)
-                    .takeIf { facing <= -ALIGNED && gap <= reach && across <= one.extent + other.extent }
-            }
-            a is Cylinder && b is Cylinder -> {
-                val along = abs(a.frame.z dot b.frame.z)
-                val onAxis = a.frame.origin + a.frame.z * ((one.middle - a.frame.origin) dot a.frame.z)
-                val off = (onAxis - b.frame.origin).let { it - b.frame.z * (it dot b.frame.z) }.length
-                val apart = abs((one.middle - other.middle) dot b.frame.z)
-                (JointKind.CONCENTRIC to off + (1.0 - along) * one.extent).takeIf {
-                    along >= ALIGNED && off <= maxOf(reach, minOf(a.radius, b.radius)) && apart <= one.extent + other.extent + reach
-                }
-            }
+            a is Plane && b is Plane -> facing(one, a, other, b, reach)
+            a is Cylinder && b is Cylinder -> onAxis(one, a, other, b, reach)
             a is Sphere && b is Sphere -> {
                 val off = a.frame.origin.distanceTo(b.frame.origin)
                 (JointKind.BALL to off).takeIf { off <= maxOf(reach, minOf(a.radius, b.radius)) }
             }
+            a is Cylinder && b is Plane -> resting(one, a, other, b, reach)
+            a is Plane && b is Cylinder -> resting(other, b, one, a, reach)
             else -> null
         }
+    }
+
+    /** How flat face [one], its surface [a], faces flat face [other], its surface [b], within [reach]; null where it does not. */
+    private fun facing(one: Seen, a: Plane, other: Seen, b: Plane, reach: Double): Pair<JointKind, Double>? {
+        val facing = (a.frame.z dot b.frame.z) * (if (one.face.forward == other.face.forward) 1.0 else -1.0)
+        val gap = abs(b.signedDistance(one.middle))
+        val apart = one.middle - other.middle
+        val across = (apart - b.frame.z * (apart dot b.frame.z)).length
+        return (JointKind.MATE to gap + (1.0 + facing) * one.extent)
+            .takeIf { facing <= -ALIGNED && gap <= reach && across <= one.extent + other.extent }
+    }
+
+    /** How round face [one], its surface [a], lies about round face [other]'s axis, [b]'s, within [reach]; null where it does not. */
+    private fun onAxis(one: Seen, a: Cylinder, other: Seen, b: Cylinder, reach: Double): Pair<JointKind, Double>? {
+        val along = abs(a.frame.z dot b.frame.z)
+        val onAxis = a.frame.origin + a.frame.z * ((one.middle - a.frame.origin) dot a.frame.z)
+        val off = (onAxis - b.frame.origin).let { it - b.frame.z * (it dot b.frame.z) }.length
+        val apart = abs((one.middle - other.middle) dot b.frame.z)
+        return (JointKind.CONCENTRIC to off + (1.0 - along) * one.extent).takeIf {
+            along >= ALIGNED && off <= maxOf(reach, minOf(a.radius, b.radius)) && apart <= one.extent + other.extent + reach
+        }
+    }
+
+    /**
+     * How round face [round], its surface [cylinder], rests on flat face [flat], its surface [plane], within [reach], and
+     * how far it is from resting: its axis along the face within a few degrees, as far out in front of it as its radius,
+     * over it; null where it does not. Measured by the round face's middle, the part dragged's either way.
+     */
+    private fun resting(round: Seen, cylinder: Cylinder, flat: Seen, plane: Plane, reach: Double): Pair<JointKind, Double>? {
+        val outward = if (flat.face.forward) plane.frame.z else -plane.frame.z
+        val across = abs(cylinder.frame.z dot outward)
+        val onAxis = cylinder.frame.origin + cylinder.frame.z * ((round.middle - cylinder.frame.origin) dot cylinder.frame.z)
+        val out = (onAxis - plane.frame.origin) dot outward
+        val apart = round.middle - flat.middle
+        val aside = (apart - outward * (apart dot outward)).length
+        val gap = abs(out - cylinder.radius)
+        return (JointKind.TANGENT to gap + across * round.extent)
+            .takeIf { across <= LEANING && out > 0.0 && gap <= reach && aside <= round.extent + flat.extent }
     }
 
     // Faces within this many degrees of fitting are turned to fit; a part dragged is turned no further than that.
     private const val SNAP_DEGREES = 15.0
     private val ALIGNED = cos(SNAP_DEGREES * PI / 180.0)
+
+    // How far from lying along a face, as the sine of the angle, a round face's axis may be to rest on it.
+    private val LEANING = kotlin.math.sin(SNAP_DEGREES * PI / 180.0)
 
     // How far a point of a face this far from its middle moves as the face turns the most a snap turns it.
     private val ANGLE_REACH = 2.0 * kotlin.math.sin(SNAP_DEGREES * PI / 360.0)

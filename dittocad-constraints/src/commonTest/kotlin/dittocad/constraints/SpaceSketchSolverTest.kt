@@ -19,6 +19,27 @@ class SpaceSketchSolverTest {
     private fun near(want: Vec3, got: Vec3, what: String = "") = assertTrue(want.distanceTo(got) < 1e-6, "$what: wanted $want, got $got")
 
     @Test
+    fun aPieceThatDoesNotSettleLeavesTheOthersSolved() {
+        // Three distances that need a triangle, drawn nearly in a line, and apart from them a point held on a plane.
+        val system = SpaceSystem(
+            listOf(Vec3.ZERO, Vec3(1.0, 0.0, 0.0), Vec3(2.0, 0.1, 0.0), Vec3(5.0, 5.0, 3.0)),
+            setOf(0),
+            listOf(
+                SpaceRelation.Distance(0, 1, 50.0),
+                SpaceRelation.Distance(1, 2, 50.0),
+                SpaceRelation.Distance(0, 2, 70.0),
+                SpaceRelation.OnPlane(3, Vec3.ZERO, z),
+            ),
+        )
+        val unsettled = assertIs<SpaceSolution.Unsettled>(SpaceSketchSolver(stepsPerUnknown = 1).solve(system))
+        assertEquals(listOf(0, 1, 2), unsettled.unsettled, "the three distances of the piece that did not settle")
+        assertEquals(system.points.take(3), unsettled.points.take(3), "its points stay where they were drawn")
+        near(Vec3(5.0, 5.0, 0.0), unsettled.points[3], "the point apart is on the plane")
+        val solved = assertIs<SpaceSolution.Solved>(solver.solve(system))
+        assertEquals(3 + 2, solved.freedom, "the triangle turns three ways about the fixed point; the point slides about the plane")
+    }
+
+    @Test
     fun aLineUpZFromAFixedPointIsHeldButForItsLength() {
         // The origin fixed, a line from it drawn roughly up.
         val system = SpaceSystem(listOf(Vec3.ZERO, Vec3(0.3, -0.2, 9.0)), setOf(0), listOf(SpaceRelation.Along(0, 1, z)))

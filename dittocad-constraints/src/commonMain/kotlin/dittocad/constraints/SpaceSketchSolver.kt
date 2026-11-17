@@ -74,8 +74,11 @@ sealed interface SpaceSolution {
     /** No sketch satisfies the relations; [conflicting] is a smallest set of them, by index, that cannot hold together. */
     data class Conflict(override val points: List<Vec3>, val conflicting: List<Int>) : SpaceSolution
 
-    /** Solving stopped after the steps its unknowns allow, neither holding nor settled: where it got to answers nothing. */
-    data class Unsettled(override val points: List<Vec3>) : SpaceSolution
+    /**
+     * A piece of it, solving, stopped after the steps its unknowns allow, neither holding nor settled: its points stay
+     * where they were drawn, the other pieces' are solved, and [unsettled] lists, by index, the relations of those that did not settle.
+     */
+    data class Unsettled(override val points: List<Vec3>, val unsettled: List<Int> = emptyList()) : SpaceSolution
 }
 
 /**
@@ -84,15 +87,51 @@ sealed interface SpaceSolution {
  * and the rank of their Jacobian at the solution gives the freedom left, what can still move and what is redundant.
  */
 class SpaceSketchSolver(private val tolerance: Double = 1e-9, private val stepsPerUnknown: Int = STEPS_PER_UNKNOWN) {
+    /**
+     * [system] solved piece by piece: relations that share no point that moves are solved apart, so one piece that does
+     * not settle or cannot hold leaves the others solved.
+     */
     fun solve(system: SpaceSystem): SpaceSolution {
+        val pieces = piecesOf(system)
+        if (pieces.size <= 1) return solveWhole(system)
+        val solved = pieces.map { piece -> SolvedPiece(system, piece, solveWhole(piece.alone(system))) }
+        val points = system.points.indices.map { at ->
+            solved.firstOrNull { at in it.moves }?.solution?.points?.get(at) ?: system.points[at]
+        }
+        val conflicting = solved.flatMap { it.conflicting }.sorted()
+        val unsettled = solved.filter { it.solution is SpaceSolution.Unsettled }.flatMap { it.piece.relations }.sorted()
+        val loose = system.points.indices - system.fixed - pieces.flatMapTo(HashSet()) { it.points }
+        return when {
+            conflicting.isNotEmpty() -> SpaceSolution.Conflict(points, conflicting)
+            unsettled.isNotEmpty() -> SpaceSolution.Unsettled(points, unsettled)
+            else -> solved.map { it.solution as SpaceSolution.Solved }.let { whole ->
+                SpaceSolution.Solved(
+                    points,
+                    freedom = whole.sumOf { it.freedom } + AXES * loose.size,
+                    freePoints = whole.flatMapTo(HashSet()) { it.freePoints } + loose,
+                    redundant = solved.flatMap { it.redundant }.sorted(),
+                )
+            }
+        }
+    }
+
+    /** A piece of a system solved alone: where its points went, unless it did not settle, and its relations by their indices in the whole. */
+    private class SolvedPiece(system: SpaceSystem, val piece: SpacePiece, val solution: SpaceSolution) {
+        val moves: Set<Int> = if (solution is SpaceSolution.Unsettled) emptySet() else piece.points - system.fixed
+        val conflicting: List<Int> = (solution as? SpaceSolution.Conflict)?.conflicting.orEmpty().map(piece.relations::get)
+        val redundant: List<Int> = (solution as? SpaceSolution.Solved)?.redundant.orEmpty().map(piece.relations::get)
+    }
+
+    private fun solveWhole(system: SpaceSystem): SpaceSolution {
         val unknowns = SpaceUnknowns(system)
         val limit = stepsPerUnknown * (unknowns.count + 1)
         val all = system.relations.indices.toList()
         val relaxed = relax(system, unknowns, all, limit)
         val points = unknowns.points(relaxed.values)
-        if (!relaxed.settled) return SpaceSolution.Unsettled(points)
+        if (!relaxed.settled) return SpaceSolution.Unsettled(system.points, all)
         if (relaxed.residual > tolerance) {
-            return conflictingSet(system, unknowns, limit)?.let { SpaceSolution.Conflict(points, it) } ?: SpaceSolution.Unsettled(points)
+            return conflictingSet(system, unknowns, limit)?.let { SpaceSolution.Conflict(points, it) }
+                ?: SpaceSolution.Unsettled(system.points, all)
         }
         val jacobian = jacobian(system, unknowns, relaxed.values, all)
         val independent = independentRows(jacobian).toSet()
@@ -351,4 +390,40 @@ private fun angleTerms(relation: SpaceRelation.Angle, at: (Int) -> Vec3): List<S
             spanPartials(relation.a, relation.b, byP) + spanPartials(relation.c, relation.d, byQ),
         ),
     )
+}
+
+/** Relations, by index, that share points that move, and the points they hold: solved apart from the rest. */
+private class SpacePiece(val relations: List<Int>, val points: Set<Int>) {
+    /** The system of this piece alone: every point not of it held where it is. */
+    fun alone(system: SpaceSystem) =
+        SpaceSystem(system.points, system.fixed + (system.points.indices - points), relations.map(system.relations::get))
+}
+
+/** [system]'s relations in pieces that share no point that moves, each in the order of its relations. */
+private fun piecesOf(system: SpaceSystem): List<SpacePiece> {
+    val up = IntArray(system.points.size) { it }
+    fun root(at: Int): Int = if (up[at] == at) at else root(up[at]).also { up[at] = it }
+    val moving = system.relations.map { relation -> pointsOf(relation).filterNot { it in system.fixed } }
+    moving.forEach { points -> points.zipWithNext().forEach { (a, b) -> up[root(b)] = root(a) } }
+    // A relation of fixed points alone is a piece of its own: it holds, or it conflicts.
+    return system.relations.indices.groupBy { moving[it].firstOrNull()?.let(::root) ?: -1 - it }.values
+        .map { relations -> SpacePiece(relations, relations.flatMapTo(HashSet()) { pointsOf(system.relations[it]) }) }
+}
+
+/** The points [relation] holds. */
+private fun pointsOf(relation: SpaceRelation): List<Int> = when (relation) {
+    is SpaceRelation.Coincident -> listOf(relation.a, relation.b)
+    is SpaceRelation.Distance -> listOf(relation.a, relation.b)
+    is SpaceRelation.Along -> listOf(relation.a, relation.b)
+    is SpaceRelation.Parallel -> listOf(relation.a, relation.b, relation.c, relation.d)
+    is SpaceRelation.Perpendicular -> listOf(relation.a, relation.b, relation.c, relation.d)
+    is SpaceRelation.Angle -> listOf(relation.a, relation.b, relation.c, relation.d)
+    is SpaceRelation.ParallelToPlane -> listOf(relation.a, relation.b)
+    is SpaceRelation.OnPlane -> listOf(relation.point)
+    is SpaceRelation.OnLine -> listOf(relation.point)
+    is SpaceRelation.OnCylinder -> listOf(relation.point)
+    is SpaceRelation.OnSphere -> listOf(relation.point)
+    is SpaceRelation.OnCone -> listOf(relation.point)
+    is SpaceRelation.OnTorus -> listOf(relation.point)
+    is SpaceRelation.Pinned -> listOf(relation.point)
 }

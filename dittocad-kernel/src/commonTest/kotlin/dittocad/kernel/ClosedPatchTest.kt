@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.SurfaceIntersection
@@ -107,24 +108,66 @@ class ClosedPatchTest {
     }
 
     /**
-     * A flat cut through the point the patch closes to, or beside it by less than a thousandth of where it is looked
-     * for, is refused, and in a few thousand cells at most: the search went on to its limit of two million, most of a
-     * minute of a delete on the owner's solid (report 425). A cut well clear of the point is found as before.
+     * A flat cut through the point the patch closes to that meets it nowhere else is that point alone, told in a few
+     * cells: the search went on to its limit of two million, most of a minute of a delete on the owner's solid (report
+     * 425), and was then refused. A cut that passes beside the point is found, a twentieth or a hundredth of a millimetre off it as two millimetres off: the patches of the
+     * surface's own parameters are halved towards the point, and those the cut crosses grow flat a little way short
+     * of it. Cuts within a thousandth of where they were looked for were refused with those through the point.
      */
     @Test
-    fun aCutThroughThePointIsRefusedAtOnceAndOneClearOfItIsFound() {
+    fun aCutThroughThePointAloneIsThatPointAndOneBesideItIsFound() {
         val region = Aabb(foot - Vec3(8.0, 8.0, 8.0), foot + Vec3(8.0, 8.0, 8.0))
         val tilted = Vec3(0.3, 0.2, 1.0).normalized()
-        val beside = Frame(foot + Vec3(0.3, 0.1, 0.0), Vec3.Z, Vec3(cos(turn / 2), sin(turn / 2), 0.0))
-        val through = listOf(Frame(foot, Vec3.X, Vec3.Y), Frame.fromZ(foot, tilted), Frame.fromZ(foot + Vec3.Z * 0.05, tilted), beside)
-        through.forEach { frame ->
+        listOf(Frame(foot, Vec3.X, Vec3.Y), Frame.fromZ(foot, tilted)).forEach { frame ->
             val before = TracingWork.cells
-            val cut = intersect(Plane(frame), patch, Tolerance.DEFAULT, region)
-            assertTrue("closes to" in assertIs<SurfaceIntersection.Unsupported>(cut).reason, "the cut through ${frame.origin}: $cut")
-            assertTrue(TracingWork.cells - before <= CELLS_TO_REFUSE, "${TracingWork.cells - before} cells looked at")
+            val found = intersect(Plane(frame), patch, Tolerance.DEFAULT, region)
+            val cut = assertIs<SurfaceIntersection.Curves>(found, "the cut through ${frame.origin}: $found")
+            assertTrue(cut.curves.isEmpty() && cut.crossings.single().distanceTo(foot) <= 1e-9, "the cut through the point: $cut")
+            assertTrue(TracingWork.cells - before <= CELLS_AT_THE_POINT, "${TracingWork.cells - before} cells looked at")
         }
-        val clear = intersect(Plane(Frame(foot + Vec3.Z * 2.0, Vec3.X, Vec3.Y)), patch, Tolerance.DEFAULT, region)
-        assertTrue(assertIs<SurfaceIntersection.Curves>(clear).curves.isNotEmpty(), "the cut 2 above the point")
+        val upright = Frame(foot + Vec3(0.3, 0.1, 0.0), Vec3.Z, Vec3(cos(turn / 2), sin(turn / 2), 0.0))
+        val beside = listOf(Frame.fromZ(foot + Vec3.Z * 0.05, tilted), upright, Frame(foot + Vec3.Z * 2.0, Vec3.X, Vec3.Y))
+        beside.forEach { frame ->
+            val plane = Plane(frame)
+            val before = TracingWork.cells
+            val cut = assertIs<SurfaceIntersection.Curves>(intersect(plane, patch, Tolerance.DEFAULT, region), "the cut at ${frame.origin}")
+            assertTrue(TracingWork.cells - before <= CELLS_BESIDE_CLOSE, "${TracingWork.cells - before} cells looked at")
+            assertTrue(cut.curves.isNotEmpty(), "the cut at ${frame.origin} has a curve")
+            cut.curves.map { assertIs<IntersectionCurve>(it) }.forEach { curve ->
+                (0..SAMPLES).map { curve.point(curve.knots.last() * it / SAMPLES) }.forEach { p ->
+                    val off = maxOf(abs(plane.signedDistance(p)), abs(patch.signedDistance(p)))
+                    assertTrue(off <= 1e-9, "a curve's point at $p lies $off off a surface")
+                }
+            }
+        }
+    }
+
+    /**
+     * A flat cut along one of the patch's side borders, which run into the point, or along a quarter circle between
+     * them, is a curve from the arc at the top to the point, where it ends. A face beside such a corner moved in and
+     * back out again lands its plane there, and the cut was refused with every cut through the point (the owner's door
+     * stop, faces beside its corner patch). Towards the point no step is proven but ever shorter ones: the walk ends
+     * at the point once it heads for it.
+     */
+    @Test
+    fun aCutAlongAQuarterCircleEndsAtThePoint() {
+        val region = Aabb(foot - Vec3(8.0, 8.0, 8.0), foot + Vec3(8.0, 8.0, 8.0))
+        listOf(0.0, turn / 3).forEach { angle ->
+            val plane = Plane(Frame(foot, Vec3(cos(angle), sin(angle), 0.0), Vec3.Z))
+            val before = TracingWork.cells
+            val found = intersect(plane, patch, Tolerance.DEFAULT, region)
+            val cut = assertIs<SurfaceIntersection.Curves>(found, "the cut along $angle: $found")
+            assertTrue(TracingWork.cells - before <= CELLS_TO_THE_POINT, "${TracingWork.cells - before} cells looked at")
+            val curve = cut.curves.single { it.point(it.parameter(foot)).distanceTo(foot) <= 1e-9 }
+            assertTrue(cut.crossings.isEmpty(), "the point is the curve's end and no point alone: ${cut.crossings}")
+            val (from, to) = curve.parameter(foot) to curve.parameter(rim(angle))
+            val short = curve.point(to).distanceTo(rim(angle))
+            assertTrue(short <= 1e-9, "the curve passes $short off the arc's end")
+            (0..SAMPLES).map { curve.point(from + (to - from) * it / SAMPLES) }.forEach { p ->
+                val off = maxOf(abs(plane.signedDistance(p)), p.distanceTo(quarter(angle).let { it.point(it.parameter(p)) }))
+                assertTrue(off <= 1e-9, "the curve's point at $p lies $off off the plane or the quarter circle")
+            }
+        }
     }
 
     /**
@@ -214,8 +257,15 @@ class ClosedPatchTest {
         /** The most evaluations a ray at the point takes; the most measured is 14,436. */
         const val RAY_AT_POINT = 20_000L
 
-        /** The most cells a cut through the point looks at before it is refused; the most measured is 3994. */
-        const val CELLS_TO_REFUSE = 8000L
+        /** The most cells a cut that meets the patch at the point alone looks at; the most measured is 36. */
+        const val CELLS_AT_THE_POINT = 1000L
+
+        /** The most cells a cut close beside the point looks at; the most measured is 11,314. */
+        const val CELLS_BESIDE_CLOSE = 15_000L
+        const val SAMPLES = 32
+
+        /** The most cells a cut along a quarter circle to the point looks at; the most measured is 70,314. */
+        const val CELLS_TO_THE_POINT = 90_000L
 
         /** How near the mesh's area comes to the surface's from below, and how far past it its leaning triangles take it. */
         const val CLOSE = 0.01

@@ -13,19 +13,20 @@ import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
 
-/** The one face picked, where it is a face of the model a press or pull moves, not of a tool's. */
-internal fun Session.faceToMove(): FaceKey? =
-    (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { toolOf(it.body) == null }
+/** The faces picked, where they are faces of the model a press or pull moves, none of a tool's; null where none are. */
+internal fun Session.facesToMove(): List<FaceKey>? =
+    (view.selection as? Selection.Faces)?.faces?.takeIf { faces -> faces.isNotEmpty() && faces.none { toolOf(it.body) != null } }
 
 /**
- * Pushes or pulls [face] along its normal as a new face move, in the element its maker is in, with its distance open to
- * type, as a drag of its handle would start one.
+ * Pushes or pulls [faces] along their normals as a new face move, in the element the first one's maker is in, with its
+ * distance open to type, as a drag of its handle would start one: several picked move together, each along its own
+ * normal by the one distance.
  */
-internal fun Session.pressOrPull(face: FaceKey) {
+internal fun Session.pressOrPull(faces: List<FaceKey>) {
     // A copy's face is pressed or pulled on the original where every copy follows it.
-    val moved = part.followedOriginalOf(face.face.name) ?: face.face.name
-    val element = part.features.firstOrNull { it.id == makerOf(moved) }?.element
-    val (next, id) = part.pressingOrPulling(moved, PRESS_DISTANCE, element)
+    val moved = faces.map { part.followedOriginalOf(it.face.name) ?: it.face.name }.distinct()
+    val element = part.features.firstOrNull { it.id == makerOf(moved.first()) }?.element
+    val (next, id) = part.pressingOrPulling(moved.first(), PRESS_DISTANCE, element, others = moved.drop(1))
     change(next)
     made(id)
 }

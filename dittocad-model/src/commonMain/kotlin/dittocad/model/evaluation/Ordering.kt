@@ -115,7 +115,7 @@ internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listO
 // How an edit of a volume's own faces reads the features that made and split them, or the volumes it edits.
 private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> = when (val definition = definition) {
     // An edit of one piece of a split comes after the plane that made it.
-    is FaceMoveFeature -> listOf(Builds.MOVES to featuresIn(definition.face) + listOfNotNull(definition.body?.creator))
+    is FaceMoveFeature -> listOf(Builds.MOVES to definition.faces.flatMap(::featuresIn).toSet() + listOfNotNull(definition.body?.creator))
     is BlendFeature -> listOf(
         (if (definition.shape == BlendShape.CHAMFER) Builds.CHAMFERS else Builds.FILLETS) to
             definition.edges.flatMap { featuresIn(it.first) + featuresIn(it.second) } + definition.faces.flatMap(::featuresIn) +

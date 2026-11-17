@@ -135,7 +135,8 @@ private fun featuresChange(before: Part, after: Part): String? {
 
 /** A face move's edit, named for what it makes of its face: "Extend top of plate", "Cut top of plate"; null for any other. */
 private fun faceMoveChange(part: Part, feature: Feature): String? = (feature.definition as? FaceMoveFeature)?.let {
-    "${if (it.cuts) "Cut" else "Extend"} ${Names.ofFace(part, it.face.value)}"
+    "${if (it.cuts) "Cut" else "Extend"} ${Names.ofFace(part, it.face.value)}" +
+        if (it.others.isEmpty()) "" else " and ${it.others.size} more"
 }
 
 private fun featureChange(before: Feature, after: Feature): String {

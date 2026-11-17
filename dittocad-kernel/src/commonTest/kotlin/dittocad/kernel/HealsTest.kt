@@ -279,6 +279,27 @@ class HealsTest {
         }
     }
 
+    /**
+     * The earlier fillet deleted alone goes from under the later one, which is laid back on what is left: the block's
+     * upright sharp again and its top's rim rounded over the sharp corner (the door stop's radius 1 fillet off, its
+     * radius 4 ones kept).
+     */
+    @Test
+    fun aFilletDeletedFromUnderALaterOneLeavesTheLaterOne() {
+        val block = Solids.box(Vec3(40.0, 30.0, 20.0), "block").orThrow()
+        val uprights = block.edges.filter { edge -> abs(edge.curve.derivative(edge.start).normalized().z) > UPRIGHT }
+        val cornered = Blends.fillet(block, uprights, 6.0, "corner").orThrow()
+        val rimmed = Blends.fillet(cornered, cornered.faces.single { it.name == FaceName("block.top") }.edges, 2.0, "rim").orThrow()
+        val corner = rimmed.faces.first { it.name.value.startsWith("corner") }
+        val left = Heals.deleteFaces(rimmed, setOf(corner.name)).orThrow()
+        val others = uprights.filter { edge -> edge.midpoint.distanceTo(corner.bounds.center) > NEAR }
+        val sharp = Blends.fillet(block, others, 6.0, "corner").orThrow()
+        val afresh = Blends.fillet(sharp, sharp.faces.single { it.name == FaceName("block.top") }.edges, 2.0, "rim").orThrow()
+        assertNear(afresh.properties.volume, checkedProperties(left).volume, 1e-9, "without ${corner.name}, the rim's fillet kept:")
+        assertEquals(afresh.faces.map { it.name }.toSet(), left.faces.map { it.name }.toSet(), "the faces left, named as they were")
+        assertTrue(left.faces.none { it.name == corner.name }, "the corner's fillet is gone")
+    }
+
     private companion object {
         const val UPRIGHT = 0.5
         const val NEAR = 10.0

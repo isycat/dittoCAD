@@ -7,8 +7,10 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ModelPlace
 import dittocad.model.document.Part
@@ -19,12 +21,14 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SpaceConstraint
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.UsedEdge
 import dittocad.model.document.addingSpaceLine
 import dittocad.model.document.addingSpacePoint
 import dittocad.model.document.spaceConstrained
 import dittocad.model.evaluation.Evaluator
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -69,7 +73,31 @@ class SpaceSketchTest {
         val gone = part.copy(features = part.features.filterNot { it.id == block })
         val solved = Evaluator().evaluate(gone).spaceSketches.values.single()
         assertEquals(1, solved.problems.size, "${solved.problems}")
-        assertTrue(solved.problems.single().message.contains("#1"))
+        assertEquals("constraint #1 of the sketch in space holds to a face of F1 that is not there now", solved.problems.single().message)
+    }
+
+    @Test
+    fun eachConstraintThatCannotBeSetUpSaysItsOwnReason() {
+        val part = post(length = "width + 1")
+        val solved = Evaluator().evaluate(part).spaceSketches.values.single()
+        assertEquals(1, solved.problems.size, "${solved.problems}")
+        val message = solved.problems.single().message
+        assertTrue(message.startsWith("constraint #3 of the sketch in space: length 'width + 1'"), message)
+        assertTrue("not there now" !in message, "a size that does not evaluate is not a face gone: $message")
+    }
+
+    @Test
+    fun aPointHeldOnARoundEdgeLiesOnItsCircle() {
+        // A rod 10 mm round and 10 mm tall: a point drawn off its top rim is held on the rim, in its plane and round its axis.
+        val rod = Part().adding("rod", ExtrudeFeature(ProfileDefinition.Circle("10 mm"), "10 mm")).first
+        val rim = UsedEdge(BodyId(block.value), EdgeReference(FaceReference("${block.value}.side0"), FaceReference("${block.value}.top")))
+        val (drawn, point) = SketchDefinition().addingSpacePoint(7.0, 1.0, 9.0)
+        val part = rod.adding("held", SketchFeature(drawn.spaceConstrained(SpaceConstraint.On(point, ModelPlace.Edge(rim))))).first
+        val solved = Evaluator().evaluate(part).spaceSketches.values.single()
+        assertEquals(emptyList(), solved.problems)
+        val at = solved.points.values.single()
+        assertTrue(abs(at.z - 10.0) < 1e-6 && abs(hypot(at.x, at.y) - 10.0) < 1e-6, "on the rim: $at")
+        assertEquals(1, solved.freedom, "it slides round the rim")
     }
 
     @Test
