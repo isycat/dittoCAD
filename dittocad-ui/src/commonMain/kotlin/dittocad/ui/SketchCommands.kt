@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.LineStyle
 import androidx.compose.material.icons.outlined.LinearScale
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Looks
 import androidx.compose.material.icons.outlined.NearMe
@@ -281,7 +282,11 @@ object SketchCommands {
                 workspace.offsetPicked()
                     ?: return@Command mode.use(if (mode.tool == SketchTool.OFFSET) SketchTool.SELECT else SketchTool.OFFSET)
             val solved = part.evaluation.sketches[sketch] ?: return@Command
-            part.editSketch(sketch) { it.offset(solved, curves) ?: it }
+            var refused = false
+            part.editSketch(sketch) { it.offset(solved, curves) ?: it.also { refused = true } }
+            // Not made, it says why by the curves it would have copied.
+            val by = curves.flatMap { it.points }.firstNotNullOfOrNull(solved.geometry.points::get)
+            if (refused) part.refuse(offsetRefused(listOfNotNull(by?.let { lifted(solved.frame, it) })))
             mode.pick(null, adding = false)
         },
         // The offset picked, or the one a picked copy belongs to, drawn on the other side of what it copies.
@@ -339,7 +344,7 @@ object SketchCommands {
         Command(FINISH, "Finish the sketch", SKETCH, Icons.Outlined.Check, available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.open(null)
         },
-    ) + SketchTool.entries.filter { it.listed || it.way != null }.map { tool ->
+    ) + SketchTool.entries.filter { it.commanded }.map { tool ->
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.use(tool, Taking.ONCE)
         }
@@ -363,6 +368,7 @@ object SketchCommands {
         SketchTool.FILLET -> Icons.Outlined.RoundedCorner
         SketchTool.CHAMFER -> Glyphs.Chamfer
         SketchTool.OFFSET -> Icons.Outlined.FilterNone
+        SketchTool.USE_EDGE -> Icons.Outlined.Link
     }
 
     /** The flat face picked on its own, by the name its feature gave it, for a new sketch to be drawn on. */
@@ -382,7 +388,10 @@ class Picks(items: List<SketchItem>, sketch: SketchDefinition) {
     val points = items.filterIsInstance<SketchItem.Point>().map { it.id }
     private val curves = items.filterIsInstance<SketchItem.Curve>().mapNotNull { item -> sketch.curves.firstOrNull { it.id == item.id } }
     val lines = curves.filterIsInstance<SketchCurve.Line>()
-    val rounds = curves.filterNot { it is SketchCurve.Line }
+    val rounds = curves.filterIsInstance<SketchCurve.Round>()
+
+    // Splines, which a point can be held on and nothing else asks for.
+    val splines = curves.filterIsInstance<SketchCurve.Spline>()
     val count = items.size
 
     /** The one line of the sketch that ends at [point], or null where none or several do. */
@@ -406,9 +415,9 @@ class Need(val points: Int = 0, val lines: Int = 0, val rounds: Int = 0, val cur
         .replace("circle or arcs", "circles or arcs")
 
     /** Whether [picks] are all of this or a start on it. */
-    fun holds(picks: Picks): Boolean = picks.count == picks.points.size + picks.lines.size + picks.rounds.size &&
+    fun holds(picks: Picks): Boolean = picks.count == picks.points.size + picks.lines.size + picks.rounds.size + picks.splines.size &&
         picks.points.size <= points &&
-        (picks.lines.size - lines).coerceAtLeast(0) + (picks.rounds.size - rounds).coerceAtLeast(0) <= curves
+        (picks.lines.size - lines).coerceAtLeast(0) + (picks.rounds.size - rounds).coerceAtLeast(0) + picks.splines.size <= curves
 }
 
 /** The constraints a sketch's picks can take, each with what it needs picked. */
@@ -476,7 +485,7 @@ enum class ConstraintKind(val title: String, val icon: ImageVector, val needs: L
     },
     ON_CURVE("On the curve", Icons.Outlined.Commit, listOf(Need(points = 1, curves = 1))) {
         override fun of(picks: Picks, solved: SolvedSketch): SketchConstraint? {
-            val curve = (picks.lines + picks.rounds).singleOrNull()
+            val curve = (picks.lines + picks.rounds + picks.splines).singleOrNull()
             return if (picks.count == 2 && picks.points.size == 1 &&
                 curve != null
             ) {

@@ -386,6 +386,25 @@ The curves an outline adds are curves like any other: the region they bound can 
 curve can be picked, constrained, trimmed and unlinked (OutlineQuestionTest). The question shows until it is answered
 or the sketch has a curve drawn in it.
 
+Every edge is used as it is, whatever its shape: a line as a line, an arc as an arc, and a B-spline, an ellipse or a
+slanted circle as a spline of that very shape, never a run of lines through points of it. Only an edge seen end on is
+left out, and the notice says so (UsedSplineEdgesTest). A spline unlinked keeps its shape and moves whole.
+
+Any other edge of the model is brought into a sketch with the Use edge tool (U, or from the command palette): a click
+on the edge draws it as the curve it is, seen square to the sketch's plane, held on it as the model changes; an edge
+already used is not used again. A click that uses nothing says why by where it was clicked, and what to do instead: an
+edge used already, an edge seen end on, no edge there (UseEdgeToolTest). A point can be held on a spline with On the
+curve, as on a line or a round: past its ends, on the line its end runs on.
+
+A spline is offset as any curve is, alone or in a chain: its copy keeps its shape, as far off it all along, and follows
+it and the offset's one size. Where a spline's copy and the next copy end apart at a corner, an arc round the corner
+joins them, as far off it. Where they cross short of their ends, as offsetting in at a sharp corner, each is cut where
+they cross, and the cut follows the offset's size (UseEdgeToolTest).
+
+A spline is trimmed as any curve is: the stretch between the crossings either side of the trim goes, and what is left
+keeps the spline's very shape, ending exactly where what cut it crosses it, by a line, an arc or another spline. A piece
+of a spline on an edge stays on the edge (SplineTrimTest, UseEdgeToolTest).
+
 The inside of every closed loop is a region to pick, a loop drawn inside the outline included, however many loops lie
 round it: a circle inside the outline is picked and extruded alone. With nothing picked, the sketch swept whole leaves
 a loop's inside as a hole, as it always has: a plate with a hole (RegionsTest, NestedRegionsTest, OutlineRegionsTest).

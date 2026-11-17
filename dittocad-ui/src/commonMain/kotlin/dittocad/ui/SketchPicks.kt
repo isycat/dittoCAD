@@ -214,7 +214,7 @@ private fun CurveSection(
                     }
                 }
             }
-            is EquationCurve -> Unit
+            is EquationCurve, is SketchCurve.Spline -> Unit
         }
     }
 }

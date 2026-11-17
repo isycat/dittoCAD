@@ -301,7 +301,8 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
     fun length(a: Vec2, b: Vec2, away: Vec2? = null) = LiveSize(a, b, Units.onModel.length(a.distanceTo(b)), away = away)
     fun radius(centre: Vec2, rim: Vec2) = LiveSize(centre, rim, "R ${Units.onModel.length(centre.distanceTo(rim))}", radius = true)
     return when (mode.tool) {
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.CENTRE_RECTANGLE,
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.USE_EDGE,
+        SketchTool.CENTRE_RECTANGLE,
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS, SketchTool.TEXT,
         -> emptyList()
         SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })

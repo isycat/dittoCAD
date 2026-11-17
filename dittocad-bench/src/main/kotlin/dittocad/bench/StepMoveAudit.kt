@@ -14,6 +14,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.over
@@ -133,7 +134,8 @@ private const val OWN_REACH = 1.0
 /**
  * What is wrong with [moved], [body] with [face] moved [by], as moving the face back by as much shows: null where that
  * gives [body] again, its faces named as they were, each corner where one of its own was and as many, and its volume
- * within [VOLUME] of it. A move back that fails is a failure of its own: it is said as [BACK_FAILED]. A move that
+ * within [VOLUME] of it. A corner is where three faces or more meet: where a round face's seam ends is none, and a hole
+ * bored again may turn its seam another way. A move back that fails is a failure of its own: it is said as [BACK_FAILED]. A move that
  * closed the face up leaves none to move back: it is said as [CLOSED].
  */
 private fun backAgain(body: Body, moved: Body, face: Face, by: Double, failed: (Failure) -> Unit): String? {
@@ -143,19 +145,28 @@ private fun backAgain(body: Body, moved: Body, face: Face, by: Double, failed: (
         is Outcome.Failed -> return "$BACK_FAILED: ${back.failure.message}".also { failed(back.failure) }
     }
     val near = Tolerance.DEFAULT.over(body).linear
-    val unmatched = { from: Body, to: Body -> from.vertices.count { v -> to.vertices.none { it.position.distanceTo(v.position) <= near } } }
+    val (corners, cornersAgain) = cornersOf(body) to cornersOf(again)
+    val unmatched = { from: List<Vec3>, to: List<Vec3> -> from.count { v -> to.none { it.distanceTo(v) <= near } } }
     val (was, now) = MassProperties.of(body).volume to MassProperties.of(again).volume
     val (had, has) = body.faces.map { it.name.value }.toSet() to again.faces.map { it.name.value }.toSet()
     val wrong = listOfNotNull(
         "faces without ${had - has}, with ${has - had}".takeIf { had != has },
-        "${again.vertices.size} corners, not ${body.vertices.size}".takeIf { body.vertices.size != again.vertices.size },
-        "${unmatched(body, again)} of its corners not where they were, ${unmatched(again, body)} where none was"
-            .takeIf { unmatched(body, again) + unmatched(again, body) > 0 },
+        "${cornersAgain.size} corners, not ${corners.size}".takeIf { corners.size != cornersAgain.size },
+        "${unmatched(corners, cornersAgain)} of its corners not where they were, ${unmatched(cornersAgain, corners)} where none was"
+            .takeIf { unmatched(corners, cornersAgain) + unmatched(cornersAgain, corners) > 0 },
         "volume %.9g, not %.9g".format(now, was).takeIf { abs(now - was) > VOLUME * abs(was) },
     )
     return wrong.takeIf { it.isNotEmpty() }?.let { "$WRONG: moved back, ${it.joinToString("; ")}; moved, ${moved.faces.size} faces" }
         ?: "$DRIFTED: %.2g".format((now - was) / was).takeIf { abs(now - was) > DRIFT * abs(was) }
 }
+
+/** Where three faces or more of [body] meet. */
+private fun cornersOf(body: Body): List<Vec3> =
+    body.faces.flatMap { face -> face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().map { it to face } }
+        .groupBy({ it.first }, { it.second }).filterValues { it.size >= CORNER }.keys.map { it.position }
+
+/** How many faces meet at a corner, at the least. */
+private const val CORNER = 3
 
 /**
  * How far, as a share of it, a body moved there and back may hold a volume other than its own: a file's corners are

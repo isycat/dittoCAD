@@ -35,9 +35,15 @@ internal class MoveRange(
 
     private val rounds: List<Round> by lazy { Rounds.of(body, tolerance.over(body)) }
 
-    /** Whether the face is a fillet or the ball where fillets meet: a move makes it anew at another radius, and no walk follows it. */
+    /** How far out the face goes as a stretch of a chamfer that turns round corners, which then closes; null where it is none. */
+    private val closes: Double? by lazy { if (chamfer == null) ChamferChains.closesAt(body, face, tolerance) else null }
+
+    /**
+     * Whether the face is a fillet, the ball where fillets meet or a stretch of a chamfer round corners: a move makes
+     * it anew at another size, and no walk follows it.
+     */
     private val round: Boolean by lazy {
-        Rounds.roundOf(body, face, tolerance.over(body)) != null || rounds.any { face in it.chain }
+        Rounds.roundOf(body, face, tolerance.over(body)) != null || rounds.any { face in it.chain } || closes != null
     }
 
     /** Whether the face may go further than its faces can be made to meet as they lie: with the fillets beside it off. */
@@ -46,13 +52,16 @@ internal class MoveRange(
     /** The face as a chamfer, which a move cuts again at its new size ([ChamferMoves]): no walk follows it. */
     private val chamfer: Chamfer? by lazy { ChamferMoves.chamferOf(body, face, tolerance) }
 
-    /** A chamfer's ends are read off its section, each tried by one move ([ChamferMoves.ends]); an end that move does not make is sought. */
+    /**
+     * A chamfer's ends are read off its section, each tried by one move ([ChamferMoves.ends]), as is where a chamfer
+     * round corners closes; an end that move does not make is sought.
+     */
     fun found(): ClosedFloatingPointRange<Double> {
         val ends = chamfer?.let {
             whileWanted(going)
             ChamferMoves.ends(body, it, tolerance)
         }
-        return (ends?.first ?: reach(-1.0))..(ends?.second ?: reach(1.0))
+        return (ends?.first ?: reach(-1.0))..(ends?.second ?: closes?.takeIf(::moves) ?: reach(1.0))
     }
 
     /** How far the faces round the face can be made to meet each way, no body checked but one for each change on the way. */

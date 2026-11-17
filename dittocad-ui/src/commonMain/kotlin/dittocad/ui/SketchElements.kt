@@ -51,7 +51,7 @@ fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
             is SketchCurve.Line -> SketchCommands.toolIcon(SketchTool.LINE)
             is SketchCurve.Circle -> SketchCommands.toolIcon(SketchTool.CIRCLE)
             is SketchCurve.Arc -> SketchCommands.toolIcon(SketchTool.ARC)
-            is EquationCurve -> EQUATION_ICON
+            is EquationCurve, is SketchCurve.Spline -> EQUATION_ICON
         }
         ElementLine(SketchItem.Curve(curve.id), icon, names.curve(curve.id), conflict = false)
     }

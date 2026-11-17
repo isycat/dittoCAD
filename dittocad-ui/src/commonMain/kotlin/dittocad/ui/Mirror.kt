@@ -13,7 +13,9 @@ class Mirror(val axis: SketchCurve.Line, val curves: List<SketchCurve>)
 
 /** The mirror [picked] asks for: some curves, then the line to mirror them across; null for anything else. */
 fun mirrorOf(sketch: SketchDefinition, picked: List<SketchItem>): Mirror? {
+    // A spline keeps a shape of its own, which a mirror would have to turn over: it is not mirrored.
     val curves = picked.filterIsInstance<SketchItem.Curve>().mapNotNull { item -> sketch.curves.firstOrNull { it.id == item.id } }
+        .filterNot { it is SketchCurve.Spline }
     val axis = curves.lastOrNull() as? SketchCurve.Line ?: return null
     return Mirror(axis, curves.dropLast(1)).takeIf { it.curves.isNotEmpty() }
 }

@@ -20,6 +20,8 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.between
+import dittocad.kernel.geometry.offsetInPlane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -149,11 +151,14 @@ fun solveSketch(sketch: SketchDefinition, parameters: Map<String, Quantity>, use
     val radii = setup.circular.keys.associateWith { solution.radii[setup.circular.getValue(it)] }
     val ownerOf = { relation: Int -> setup.owners[relation] }
     val anchors = setup.traces.mapValues { (id, _) -> points.getValue((sketch.curves.first { it.id == id } as EquationCurve).anchor) }
-    val traces = setup.traces.mapValues { (id, trace) -> trace.points.map { anchors.getValue(id) + it } }
-    val splines = setup.traces.mapValues { (id, trace) ->
+    val equationTraces = setup.traces.mapValues { (id, trace) -> trace.points.map { anchors.getValue(id) + it } }
+    val drawnSplines = setup.traces.mapValues { (id, trace) ->
         val anchor = anchors.getValue(id).let { Vec3(it.x, it.y, 0.0) }
         trace.spline.copy(points = trace.spline.points.map { anchor + it })
     }
+    val shapes = setup.splineShapes(points)
+    val splines = drawnSplines + shapes
+    val traces = equationTraces + shapes.mapValues { (_, shape) -> traceOf(shape) }
     // Each text where its anchor solved, at its height and turn (report 509).
     val texts = sketch.texts.associate { text ->
         text.id to TextPlace(
@@ -240,6 +245,35 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
     }
 }
 
+/** A spline's shape as an edge or an offset has it: [whole], [anchor] the point that moves it, standing at [at] of it, and the [piece] of it the spline runs along. */
+private class DerivedShape(val whole: BSplineCurve, val anchor: Int?, val at: Vec2, val piece: Pair<Double, Double>)
+
+/** The stretch of [whole] [curve] runs along: its own piece, else [otherwise], else all of it. */
+private fun pieceOf(curve: SketchCurve?, whole: BSplineCurve, otherwise: Pair<Double, Double>?): Pair<Double, Double> =
+    (curve as? SketchCurve.Spline)?.piece?.let { (from, to) -> from to to } ?: otherwise ?: (whole.from to whole.to)
+
+/** Each spline of [sketch] held on an edge, as the edge has it: its start where the edge starts. */
+private fun edgeSplines(sketch: SketchDefinition, used: Map<Int, UsedPlace>): Map<SketchCurveId, BSplineCurve> =
+    sketch.constraints.withIndex().mapNotNull { (index, constraint) ->
+        (constraint as? SketchConstraint.UsesEdge)?.let { uses -> (used[index] as? UsedPlace.Curved)?.let { uses.curve to it.spline } }
+    }.toMap()
+
+/** The points a spline is drawn through: [TRACE_STEPS] along each span of its knots. */
+private fun traceOf(spline: BSplineCurve): List<Vec2> {
+    val spans = spline.knots.distinct().filter { it >= spline.from && it <= spline.to }
+    return spans.zipWithNext().flatMap { (a, b) -> (0 until TRACE_STEPS).map { a + (b - a) * it / TRACE_STEPS } }
+        .plus(spline.to).map { spline.point(it).let { p -> Vec2(p.x, p.y) } }
+}
+
+// How many points a spline is drawn through along each span of its knots.
+private const val TRACE_STEPS = 24
+
+// A place along a shape this near its end, as a share of it, is its end.
+private const val SAME_PLACE = 1e-12
+
+// How near an offset of a spline is fitted to the true offset, in millimetres.
+private const val OFFSET_FIT = 1e-6
+
 /** The names [sketch]'s sizes and origin read. */
 fun namesIn(sketch: SketchDefinition): Set<String> =
     ((if (sketch.face == null && sketch.on == null) sketch.origin else emptyList()) + sketch.constraints.mapNotNull(::valueOf))
@@ -286,6 +320,9 @@ private class Setup(
 ) {
     val pointIds: List<SketchPointId> = listOf(SketchPointId.ORIGIN) + sketch.points.map { it.id }
 
+    // Each spline held on an edge, as the edge has it.
+    private val edgeShapes = edgeSplines(sketch, used)
+
     /** Each curve a formula draws, evaluated. */
     val traces: Map<SketchCurveId, EquationTrace> =
         sketch.curves.filterIsInstance<EquationCurve>().associate { it.id to traceOf(it, parameters) }
@@ -311,12 +348,89 @@ private class Setup(
     val circular: Map<SketchCurveId, Int> =
         sketch.curves.filterIsInstance<SketchCurve.Round>().withIndex().associate { (index, curve) -> curve.id to index }
 
+    /**
+     * Each spline whose shape is an edge's or an offset's, as that has it: the edge's where it stands; an offset's of
+     * the shape it is drawn off as written, to the side of it its start is drawn on, moved with what moves that.
+     */
+    val derived: Map<SketchCurveId, DerivedShape> = sketch.constraints.withIndex().fold(
+        edgeShapes.mapValues { (id, whole) -> DerivedShape(whole, null, Vec2(0.0, 0.0), pieceOf(curves[id], whole, null)) },
+    ) { made, (index, constraint) ->
+        val offset = constraint as? SketchConstraint.Offset
+        val copy = offset?.let { curves[it.curve] } as? SketchCurve.Spline
+        val from = offset?.let { curves[it.from] }
+        when {
+            offset == null || copy == null -> made
+            from !is SketchCurve.Spline -> throw SketchSetupFailure(
+                Problem("constraint #${index + 1} offsets a spline from what is not one"),
+            )
+            else -> {
+                val source = made[from.id] ?: shapeOf(from).let { own ->
+                    DerivedShape(own, point(from.start, index), own.point(own.from).let { Vec2(it.x, it.y) }, own.from to own.to)
+                }
+                // Its side read where the copy's start is drawn, against the shape it is drawn off as written, there.
+                val standing = drawn[point(copy.start, index)] - (source.anchor?.let { drawn[it] - source.at } ?: Vec2(0.0, 0.0))
+                val t = source.whole.parameter(Vec3(standing.x, standing.y, 0.0))
+                val (on, runs) = source.whole.point(t) to source.whole.derivative(t)
+                val side = if ((standing - Vec2(on.x, on.y)) dot Vec2(-runs.y, runs.x) >= 0.0) 1.0 else -1.0
+                val whole = source.whole.offsetInPlane(size(offset.value, index) * side, Vec3.Z, OFFSET_FIT)
+                made + (copy.id to DerivedShape(whole, source.anchor, source.at, pieceOf(copy, whole, source.piece)))
+            }
+        }
+    }
+
+    /**
+     * [spline]'s ends held where its shape puts them: at an end of an edge's or an offset's whole shape, there; inside
+     * it, where it was trimmed, anywhere on it, as what cut it holds it; a spline of its own shape, as far apart as that
+     * puts them. [pin] holds a point of an edge's where it stands.
+     */
+    private fun derivedEnds(spline: SketchCurve.Spline, index: Int, pin: (Int, Vec2) -> SketchRelation?): List<SketchRelation> {
+        val shape = derived[spline.id] ?: return emptyList()
+        val whole = shape.whole
+        return listOf(spline.start to shape.piece.first, spline.end to shape.piece.second).flatMap { (end, t) ->
+            val p = point(end, index)
+            val atEnd = t - whole.from <= (whole.to - whole.from) * SAME_PLACE || whole.to - t <= (whole.to - whole.from) * SAME_PLACE
+            val at = whole.point(t.coerceIn(whole.from, whole.to)).let { Vec2(it.x, it.y) }
+            when {
+                !atEnd -> listOf(SketchRelation.OnSpline(p, shape.anchor, whole, shape.at))
+                shape.anchor == null -> listOfNotNull(pin(p, at))
+                else -> listOf(
+                    SketchRelation.HorizontalDistance(shape.anchor, p, at.x - shape.at.x),
+                    SketchRelation.VerticalDistance(shape.anchor, p, at.y - shape.at.y),
+                )
+            }
+        }
+    }
+
+    /** A point held on [spline]: on its edge's or its offset's whole shape where it has one, else on its own, moved with its start. */
+    private fun onSpline(point: Int, spline: SketchCurve.Spline, index: Int): SketchRelation.OnSpline =
+        derived[spline.id]?.let { SketchRelation.OnSpline(point, it.anchor, it.whole, it.at) }
+            ?: SketchRelation.OnSpline(point, point(spline.start, index), shapeOf(spline))
+
+    /**
+     * Each spline's shape, its points solved at [points]: an edge's or an offset's, moved with what moves it, cut to the
+     * stretch between where its ends solved; any other's own, moved whole to where its start solved.
+     */
+    fun splineShapes(points: Map<SketchPointId, Vec2>): Map<SketchCurveId, BSplineCurve> =
+        sketch.curves.filterIsInstance<SketchCurve.Spline>().associate { spline ->
+            val shape = derived[spline.id]
+            spline.id to if (shape == null) {
+                shapeOf(spline, points[spline.start])
+            } else {
+                val by = shape.anchor?.let { points.getValue(pointIds[it]) - shape.at } ?: Vec2(0.0, 0.0)
+                val moved = shape.whole.copy(points = shape.whole.points.map { it + Vec3(by.x, by.y, 0.0) })
+                val (s, t) = listOf(spline.start, spline.end).map { end ->
+                    points.getValue(end).let { moved.parameter(Vec3(it.x, it.y, 0.0)) }
+                }
+                if (s < t) moved.between(s, t) else moved
+            }
+        }
+
     // The points the edges curves use already hold, so curves meeting at a corner of the model hold it once; filled as
     // the relations are built, so declared before them.
     private val heldOnEdges = HashSet<Int>()
 
     private val built: List<Pair<SketchRelation, Int?>> =
-        arcEnds() + equationEnds() + sketch.constraints.flatMapIndexed { index, constraint ->
+        arcEnds() + equationEnds() + splineEnds() + sketch.constraints.flatMapIndexed { index, constraint ->
             relationsOf(constraint, index).map { it to index }
         }
 
@@ -330,10 +444,19 @@ private class Setup(
         built.map { it.first },
     )
 
-    /** Each arc keeps both its ends on its circle. */
-    private fun arcEnds(): List<Pair<SketchRelation, Int?>> = sketch.curves.filterIsInstance<SketchCurve.Arc>().flatMap { arc ->
+    /**
+     * Each arc keeps both its ends on its circle; but an arc on an edge of the model, which holds its centre, ends and
+     * radius where the edge has them: a file's arc may end a little off its circle, within the file's own tolerance, and
+     * is held as written.
+     */
+    private fun arcEnds(): List<Pair<SketchRelation, Int?>> {
+        val onEdges = sketch.constraints.filterIsInstance<SketchConstraint.UsesEdge>().map { it.curve }.toSet()
+        return sketch.curves.filterIsInstance<SketchCurve.Arc>().filter { it.id !in onEdges }.flatMap(::endsOnCircle)
+    }
+
+    private fun endsOnCircle(arc: SketchCurve.Arc): List<Pair<SketchRelation, Int?>> {
         val radius = circular.getValue(arc.id)
-        listOf(
+        return listOf(
             SketchRelation.OnCircle(point(arc.start, null), point(arc.centre, null), radius) to null,
             SketchRelation.OnCircle(point(arc.end, null), point(arc.centre, null), radius) to null,
         )
@@ -347,6 +470,20 @@ private class Setup(
             listOf(
                 SketchRelation.HorizontalDistance(anchor, point(end, null), at.x) to null,
                 SketchRelation.VerticalDistance(anchor, point(end, null), at.y) to null,
+            )
+        }
+    }
+
+    /** Each spline that uses no edge keeps its ends as far apart as its shape puts them: it moves whole, its shape its own. */
+    private fun splineEnds(): List<Pair<SketchRelation, Int?>> {
+        // One on an edge is held by it, and an offset's copy by what it copies.
+        val held = sketch.constraints.filterIsInstance<SketchConstraint.UsesEdge>().map { it.curve }.toSet() + derived.keys
+        return sketch.curves.filterIsInstance<SketchCurve.Spline>().filter { it.id !in held }.flatMap { spline ->
+            val (first, last) = spline.controls.first() to spline.controls.last()
+            val (start, end) = point(spline.start, null) to point(spline.end, null)
+            listOf(
+                SketchRelation.HorizontalDistance(start, end, last[0] - first[0]) to null,
+                SketchRelation.VerticalDistance(start, end, last[1] - first[1]) to null,
             )
         }
     }
@@ -382,7 +519,7 @@ private class Setup(
             val (c, d) = line(constraint.b, index)
             listOf(SketchRelation.Parallel(a, b, c, d))
         }
-        is SketchConstraint.Offset -> listOf(offset(constraint, index))
+        is SketchConstraint.Offset -> offset(constraint, index)
         is SketchConstraint.Symmetric -> line(constraint.line, index).let { (a, b) ->
             listOf(SketchRelation.Symmetric(point(constraint.a, index), point(constraint.b, index), a, b))
         }
@@ -463,9 +600,11 @@ private class Setup(
         return copies.withIndex().flatMap { (n, copy) -> copy.mapIndexed { i, to -> Triple(from[i], point(to, index), n + 1) } }
     }
 
-    /** A point held on a line, or on a circle's or an arc's round. */
-    private fun onCurve(constraint: SketchConstraint.OnCurve, index: Int): SketchRelation = when (curves[constraint.curve]) {
+    /** A point held on a line, on a circle's or an arc's round, or on a spline, as the edge it uses has it where it uses one. */
+    private fun onCurve(constraint: SketchConstraint.OnCurve, index: Int): SketchRelation = when (val curve = curves[constraint.curve]) {
         is SketchCurve.Line -> line(constraint.curve, index).let { (a, b) -> SketchRelation.OnLine(point(constraint.point, index), a, b) }
+        is SketchCurve.Spline ->
+            onSpline(point(constraint.point, index), curve, index)
         else -> round(constraint.curve, index).let { (centre, radius) ->
             SketchRelation.OnCircle(point(constraint.point, index), centre, radius)
         }
@@ -494,11 +633,17 @@ private class Setup(
                     pin(point(curve.centre, index), round?.centre),
                     pin(point(curve.start, index), round?.ends?.first),
                     pin(point(curve.end, index), round?.ends?.second),
+                    SketchRelation.Radius(round(curve.id, index).second, round?.radius ?: curve.radius),
                 )
+            }
+            is SketchCurve.Spline -> if (curve.id in derived) {
+                derivedEnds(curve, index, pin)
+            } else {
+                listOfNotNull(pin(point(curve.start, index), null), pin(point(curve.end, index), null))
             }
             is EquationCurve -> throw SketchSetupFailure(
                 Problem(
-                    "constraint #${index + 1} holds ${curve.id}, a curve a formula draws, to an edge: only a line, a circle or an arc can be",
+                    "constraint #${index + 1} holds ${curve.id}, a curve a formula draws, to an edge: only a line, a circle, an arc or a spline can be",
                 ),
             )
             null -> missing(constraint.curve, index)
@@ -506,23 +651,34 @@ private class Setup(
     }
 
     /** An offset, to the side its curve is drawn on from the curve it is offset from: a line's left or right, a circle's out or in. */
-    private fun offset(constraint: SketchConstraint.Offset, index: Int): SketchRelation {
+    private fun offset(constraint: SketchConstraint.Offset, index: Int): List<SketchRelation> {
         val distance = size(constraint.value, index)
-        return when (curves[constraint.curve]) {
+        return when (val copy = curves[constraint.curve]) {
             is SketchCurve.Line -> {
                 val (p, q) = line(constraint.curve, index)
                 val (a, b) = line(constraint.from, index)
-                SketchRelation.OffsetLine(p, q, a, b, distance, left = Predicates.orient2d(drawn[a], drawn[b], drawn[p]) >= 0)
+                // An end an arc joins round the corner it is copied from stands square off that corner, as it is made.
+                val source = curves.getValue(constraint.from) as SketchCurve.Line
+                val (copyLine, joints) = (copy as SketchCurve.Line) to sketch.curves.filterIsInstance<SketchCurve.Arc>()
+                val square = listOf(copyLine.start to source.start, copyLine.end to source.end).filter { (end, corner) ->
+                    joints.any { it.centre == corner && end in it.ends }
+                }.map { (end, corner) -> SketchRelation.Square(point(end, index), point(corner, index), a, b) }
+                listOf(SketchRelation.OffsetLine(p, q, a, b, distance, left = Predicates.orient2d(drawn[a], drawn[b], drawn[p]) >= 0)) +
+                    square
             }
+            // A spline's offset moves whole with what it is drawn off: its ends held where the offset's are.
+            is SketchCurve.Spline -> derivedEnds(copy, index) { p, at -> SketchRelation.Pinned(p, at) }
             else -> {
                 val outer = curves[constraint.curve]
                 val inner = curves[constraint.from]
                 val drawnRadius = { curve: SketchCurve? -> (curve as? SketchCurve.Round)?.radius ?: 0.0 }
-                SketchRelation.OffsetRadius(
-                    round(constraint.curve, index).second,
-                    round(constraint.from, index).second,
-                    distance,
-                    outward = drawnRadius(outer) >= drawnRadius(inner),
+                listOf(
+                    SketchRelation.OffsetRadius(
+                        round(constraint.curve, index).second,
+                        round(constraint.from, index).second,
+                        distance,
+                        outward = drawnRadius(outer) >= drawnRadius(inner),
+                    ),
                 )
             }
         }
@@ -788,8 +944,8 @@ private class Split(
             }
         }
         // Along its spline, its ends exactly at its corners; the kernel cuts it where a corner held on it lies.
-        is EquationCurve -> {
-            val (from, to) = cornerOf(curve.start) to cornerOf(curve.end)
+        is EquationCurve, is SketchCurve.Spline -> {
+            val (from, to) = curve.ends.let { (start, end) -> cornerOf(start) to cornerOf(end) }
             val spline = geometry.splines.getValue(curve.id)
             val points = spline.points.toMutableList().apply {
                 this[0] = places[from].let { Vec3(it.x, it.y, 0.0) }

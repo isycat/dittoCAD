@@ -360,6 +360,15 @@ class PartView(internal val session: Session) {
     /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
     var jointOffer: Joint? by mutableStateOf(null)
 
+    /** What a part being dragged says in the heads-up place, and the note under it; null while none is dragged. */
+    var partDragSays: Pair<String, String>? by mutableStateOf(null)
+
+    /** Whether a part dragged passes through others, rather than stopping where it runs into one. */
+    var dragThrough: Boolean by mutableStateOf(false)
+
+    /** Where the last sweep of a joint stopped short, a part running into another, in words; null where it did not. */
+    var stopped: String? by mutableStateOf(null)
+
     /** The sketch just started on a face, which asks whether to use the face's outline until answered or drawn in. */
     var outlineOffer: FeatureId? by mutableStateOf(null)
 

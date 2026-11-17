@@ -1,13 +1,22 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.SplineCrossings
+import dittocad.kernel.geometry.between
+import dittocad.kernel.geometry.offsetInPlane
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.splineOf
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.round
 import kotlin.math.sqrt
 
@@ -15,8 +24,10 @@ import kotlin.math.sqrt
  * [this] sketch with [curves] drawn again alongside, as [solved] has them, [at] from them or else a tenth of their size,
  * out from the middle of them all or, [inward], in towards it, each held that far off the curve it copies by one size
  * that stands for the whole chain: a line along its line, two lines that met at a corner meeting again where their
- * copies cross; a circle or an arc round the same centre, its radius that much more or less. Null where inward leaves a
- * circle or an arc no room.
+ * copies cross; a circle or an arc round the same centre, its radius that much more or less; a spline its shape that
+ * far off it, joined to the next copy by an arc round the corner where they turn away from each other, cut where they
+ * cross where they turn in. Null where inward leaves a circle or an arc no room, or a spline's copy and the next's
+ * neither end together, turn away nor cross.
  */
 fun SketchDefinition.offset(
     solved: SolvedSketch,
@@ -28,8 +39,8 @@ fun SketchDefinition.offset(
     val places = curves.flatMap(SketchCurve::points).mapNotNull(points::get)
     if (places.isEmpty()) return this
     val offsetting = Offsetting(solved, curves, places, if (inward) -1.0 else 1.0, at)
-    if (curves.any { it !is SketchCurve.Line && offsetting.radius(it) <= 0.0 }) return null
-    return curves.fold(offsetting.corners(this)) { sketch, curve -> offsetting.copy(sketch, curve) }
+    val cornered = offsetting.corners(this)?.takeIf { curves.none { it is SketchCurve.Round && offsetting.radius(it) <= 0.0 } }
+    return cornered?.let { offsetting.joints(curves.fold(it) { sketch, curve -> offsetting.copy(sketch, curve) }) }
 }
 
 /**
@@ -61,6 +72,100 @@ private class Offsetting(
     fun isOutward(line: SketchCurve.Line, copy: Vec2): Boolean =
         ((copy - points.getValue(line.start)) dot out.getValue(line.id)) * side >= 0.0
 
+    // Each spline's way out from the middle, or in towards it, as the side of it its offset is drawn to: 1 its left, -1
+    // its right, read where it is halfway along.
+    private val splineSides = curves.filterIsInstance<SketchCurve.Spline>().associate { spline ->
+        val shape = solved.geometry.splines.getValue(spline.id)
+        val half = (shape.from + shape.to) * HALF
+        val (at, runs) = shape.point(half) to shape.derivative(half)
+        val outward = (at.x - middle.x) * -runs.y + (at.y - middle.y) * runs.x
+        spline.id to (if (outward >= 0.0) 1.0 else -1.0) * side
+    }
+
+    /** [spline]'s copy, [distance] off it on its side. */
+    private val splineCopies = curves.filterIsInstance<SketchCurve.Spline>().associate { spline ->
+        spline.id to
+            solved.geometry.splines.getValue(spline.id).offsetInPlane(distance * splineSides.getValue(spline.id), Vec3.Z, SPLINE_FIT)
+    }
+
+    /** Whether [copy], a point of the copy of [spline], lies out from the middle of the curves. */
+    fun isOutward(spline: SketchCurve.Spline, copy: Vec2): Boolean {
+        val shape = solved.geometry.splines.getValue(spline.id)
+        val nearest = shape.parameter(Vec3(copy.x, copy.y, 0.0))
+        val (at, runs) = shape.point(nearest) to shape.derivative(nearest)
+        val left = (copy.x - at.x) * -runs.y + (copy.y - at.y) * runs.x >= 0.0
+        return left == (splineSides.getValue(spline.id) * side > 0.0)
+    }
+
+    /** Where the copy of [spline] ends at its end [corner]. */
+    private fun splineEnd(spline: SketchCurve.Spline, corner: SketchPointId): Vec2 = splineCopies.getValue(spline.id).let {
+        it.point(if (corner == spline.start) it.from else it.to)
+    }.let { Vec2(it.x, it.y) }
+
+    // The corners where a spline's copy and another's end apart, by the corner, to be joined round it; and each copy's
+    // end, by the curve copied and its end.
+    private var joined = emptyMap<SketchPointId, Pair<SketchCurve, SketchCurve>>()
+    private var copiedEnds = emptyMap<Pair<SketchCurveId, SketchPointId>, SketchPointId>()
+
+    /**
+     * Whether the copies of [spline] and [other] that end apart at [corner] turn away from each other there, to be
+     * joined round its outside: an arc from one end to the other no nearer either curve than the copies are. Where they
+     * turn in, they cross short of their ends, and an arc would loop back round.
+     */
+    private fun apartOutside(spline: SketchCurve.Spline, other: SketchCurve, corner: SketchPointId): Boolean {
+        val (a, b) = splineEnd(spline, corner) to alone(other, corner)
+        val centre = points.getValue(corner)
+        val middle = ((a + b) * HALF - centre).let { centre + it * (distance / it.length) }
+        return listOf(spline, other).all { gapTo(it, middle) >= distance * (1 - SAME_SHARE) }
+    }
+
+    /** Where the copies of [spline] and [other] cross nearest [corner], on the whole of each; null where they do not. */
+    private fun copiesCross(spline: SketchCurve.Spline, other: SketchCurve, corner: SketchPointId): Vec2? {
+        val copy = splineCopies.getValue(spline.id)
+        val crossings = when (other) {
+            is SketchCurve.Line -> SplineCrossings.withLine(copy, moved(other, other.start), moved(other, other.end))
+            is SketchCurve.Spline -> SplineCrossings.of(copy, splineCopies.getValue(other.id))
+            else -> other.centre?.let(points::get)?.let { SplineCrossings.withCircle(copy, it, radius(other)) }.orEmpty()
+        }
+        return crossings.minByOrNull { it.distanceTo(points.getValue(corner)) }
+    }
+
+    // Where each spline's copy starts and ends along its whole copy, where a corner cuts it short of its own ends.
+    private var cutStarts = emptyMap<SketchCurveId, Double>()
+    private var cutEnds = emptyMap<SketchCurveId, Double>()
+
+    /** [spline]'s copy cut where its end [corner] meets the next copy, at [at]. */
+    private fun cutAt(spline: SketchCurve.Spline, corner: SketchPointId, at: Vec2) {
+        val t = splineCopies.getValue(spline.id).parameter(Vec3(at.x, at.y, 0.0))
+        if (corner == spline.start) cutStarts = cutStarts + (spline.id to t) else cutEnds = cutEnds + (spline.id to t)
+    }
+
+    /** How far [at] is from [curve]: from a line's length, a spline, or a round's circle. */
+    private fun gapTo(curve: SketchCurve, at: Vec2): Double = when (curve) {
+        is SketchCurve.Line -> {
+            val (a, b) = points.getValue(curve.start) to points.getValue(curve.end)
+            val along = (((at - a) dot (b - a)) / ((b - a) dot (b - a))).coerceIn(0.0, 1.0)
+            at.distanceTo(a + (b - a) * along)
+        }
+        is SketchCurve.Spline -> solved.geometry.splines.getValue(curve.id).let { it.point(it.parameter(Vec3(at.x, at.y, 0.0))) }
+            .let { at.distanceTo(Vec2(it.x, it.y)) }
+        else -> curve.centre?.let(points::get)?.let { abs(at.distanceTo(it) - (solved.geometry.radii[curve.id] ?: 0.0)) }
+            ?: Double.MAX_VALUE
+    }
+
+    /**
+     * [sketch] with the copies' ends that stand apart at a corner joined by an arc round the corner, as far from it as
+     * the copies are from their curves: each copy's end stands square off its curve's end, so both lie on that circle.
+     */
+    fun joints(sketch: SketchDefinition): SketchDefinition = joined.entries.fold(sketch) { next, (corner, pair) ->
+        val (a, b) = pair.toList().map { copiedEnds[it.id to corner] ?: return@fold next }
+        val centre = points.getValue(corner)
+        val turn = { p: SketchPointId -> next.points.first { it.id == p }.let { atan2(it.y - centre.y, it.x - centre.x) } }
+        // The short way round, anticlockwise from one to the other.
+        val (from, to) = if (((turn(b) - turn(a)) % (2 * PI) + 2 * PI) % (2 * PI) <= PI) a to b else b to a
+        next.addingCurve { SketchCurve.Arc(it, corner, from, to, distance, construction = pair.first.construction) }.first
+    }
+
     // The new points at the corners two of the curves share, by the corner, once [corners] has made them.
     private var cornerPoints = emptyMap<SketchPointId, SketchPointId>()
 
@@ -70,19 +175,50 @@ private class Offsetting(
      * [sketch] with a new point at each corner two of the curves share, a line's or an arc's end: where their copies
      * meet, the meeting nearest where either copy's end would be on its own.
      */
-    fun corners(sketch: SketchDefinition): SketchDefinition {
+    fun corners(sketch: SketchDefinition): SketchDefinition? {
         val shared = curves.flatMap(SketchCurve::ends).groupingBy { it }.eachCount().filterValues { it == 2 }.keys
-        return shared.fold(sketch) { next, corner ->
+        return shared.fold(sketch as SketchDefinition?) { next, corner ->
+            next ?: return null
             val (first, second) = curves.filter { corner in it.ends }
             val alone = alone(first, corner)
-            val at = meetings(first, second).minByOrNull { it.distanceTo(alone) } ?: alone
-            next.addingPoint(at.x, at.y).let { (made, id) -> made.also { cornerPoints = cornerPoints + (corner to id) } }
+            val spline = listOf(first, second).filterIsInstance<SketchCurve.Spline>().firstOrNull()
+            val meeting = if (spline == null) {
+                Meeting.At(meetings(first, second).minByOrNull { it.distanceTo(alone) } ?: alone)
+            } else {
+                splineCorner(spline, if (spline === first) second else first, corner)
+            }
+            when (meeting) {
+                null -> null
+                Meeting.Joined -> next
+                is Meeting.At -> next.addingPoint(meeting.at.x, meeting.at.y).let { (made, id) ->
+                    made.also { cornerPoints = cornerPoints + (corner to id) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Where the copies of [spline] and [other] meet at [corner]: where they end together, as where the two run on
+     * smoothly into each other; where they turn away from each other, nowhere, joined by an arc round it; where they
+     * turn in, where they cross, each cut short there; null where they do not.
+     */
+    private fun splineCorner(spline: SketchCurve.Spline, other: SketchCurve, corner: SketchPointId): Meeting? {
+        val end = splineEnd(spline, corner)
+        return when {
+            alone(other, corner).distanceTo(end) <= SAME_END -> Meeting.At(end)
+            apartOutside(spline, other, corner) -> Meeting.Joined.also { joined = joined + (corner to (spline to other)) }
+            else -> copiesCross(spline, other, corner)?.let { at ->
+                cutAt(spline, corner, at)
+                if (other is SketchCurve.Spline) cutAt(other, corner, at)
+                Meeting.At(at)
+            }
         }
     }
 
     /** Where the copy of [curve] would end at its end [corner], on its own. */
     private fun alone(curve: SketchCurve, corner: SketchPointId): Vec2 = when (curve) {
         is SketchCurve.Line -> moved(curve, corner)
+        is SketchCurve.Spline -> splineEnd(curve, corner)
         else -> curve.centre?.let(points::get)?.let { centre ->
             (points.getValue(corner) - centre).let { centre + it * (radius(curve) / sqrt(it dot it)) }
         } ?: points.getValue(corner)
@@ -136,8 +272,24 @@ private class Offsetting(
                 val (withEnd, end) = rim(withStart, curve, curve.end)
                 withEnd.addingCurve { SketchCurve.Arc(it, curve.centre, start, end, radius(curve)) }
             }
-            // Offset takes lines, circles and arcs only, as the command picks them.
+            // Cut short where a corner cuts it, it runs along that piece of its whole copy.
+            is SketchCurve.Spline -> {
+                val whole = splineCopies.getValue(curve.id)
+                val (from, to) = (cutStarts[curve.id] ?: whole.from) to (cutEnds[curve.id] ?: whole.to)
+                val cut = curve.id in cutStarts || curve.id in cutEnds
+                val (withStart, start) = splineEnd(sketch, curve, curve.start)
+                val (withEnd, end) = splineEnd(withStart, curve, curve.end)
+                withEnd.addingCurve { id ->
+                    splineOf(id, start, end, whole.between(from, to), curve.construction).let {
+                        if (cut) it.copy(piece = listOf(from, to)) else it
+                    }
+                }
+            }
+            // Offset takes lines, circles, arcs and splines only, as the command picks them.
             is EquationCurve -> return sketch
+        }
+        withCopy.curves.firstOrNull { it.id == id }?.let { made ->
+            copiedEnds = copiedEnds + curve.ends.zip(made.ends).associate { (end, copied) -> (curve.id to end) to copied }
         }
         return withCopy.constrained(SketchConstraint.Offset(id, curve.id, written))
     }
@@ -148,6 +300,10 @@ private class Offsetting(
     private fun end(sketch: SketchDefinition, line: SketchCurve.Line, end: SketchPointId): Pair<SketchDefinition, SketchPointId> =
         cornerPoints[end]?.let { sketch to it } ?: moved(line, end).let { sketch.addingPoint(it.x, it.y) }
 
+    /** The copy of [spline]'s end [end]: the point at its corner, or a new one where its copy ends. */
+    private fun splineEnd(sketch: SketchDefinition, spline: SketchCurve.Spline, end: SketchPointId): Pair<SketchDefinition, SketchPointId> =
+        cornerPoints[end]?.let { sketch to it } ?: splineEnd(spline, end).let { sketch.addingPoint(it.x, it.y) }
+
     /** The copy of [arc]'s end [end]: the point at its corner, or a new one straight out from it. */
     private fun rim(sketch: SketchDefinition, arc: SketchCurve.Arc, end: SketchPointId): Pair<SketchDefinition, SketchPointId> {
         cornerPoints[end]?.let { return sketch to it }
@@ -156,6 +312,13 @@ private class Offsetting(
         return sketch.addingPoint(at.x, at.y)
     }
 }
+
+/** Why an offset was not made, and what to do instead: said by the curves it would copy, at [at]. */
+fun offsetRefused(at: List<Vec3>) = Problem(
+    "$OFFSET_REFUSED: that far, it leaves a circle or an arc no room, or a spline's copy meets the next's nowhere at a corner",
+    at = at,
+    remedy = "Offset to the other side, or by less",
+)
 
 /** Where the line through [a] square to [outA] crosses the line through [b] square to [outB]; null where they are parallel. */
 private fun crossing(a: Vec2, outA: Vec2, b: Vec2, outB: Vec2): Vec2? {
@@ -171,6 +334,23 @@ private const val SHARE = 0.1
 private const val HUNDRED = 100.0
 private const val HALF = 0.5
 
+/** How two copies meet at the corner of the curves they copy: at a point of their own, or joined by an arc round it. */
+private sealed interface Meeting {
+    class At(val at: Vec2) : Meeting
+
+    data object Joined : Meeting
+}
+
+// What an offset not made starts by saying.
+internal const val OFFSET_REFUSED = "That offset was not made"
+
+// How near a spline's offset is fitted to the true offset, and how near two copies' ends must come to be one corner.
+private const val SPLINE_FIT = 1e-6
+private const val SAME_END = 1e-5
+
+// A share of the distance an arc joining two copies may come nearer a curve than the copies are, for rounding.
+private const val SAME_SHARE = 1e-6
+
 // Lines whose directions' cross product is this small are taken as parallel.
 private const val PARALLEL = 1e-12
 
@@ -183,12 +363,26 @@ fun offsetChain(sketch: SketchDefinition, index: Int): List<Int> {
         .associate { (at, constraint) -> at to (constraint as SketchConstraint.Offset).curve }
     if (index !in offsets) return listOf(index)
     val ends = sketch.curves.associate { it.id to it.ends.toSet() }
+    val joints = jointsOf(sketch, offsets.values.toSet())
     val chain = generateSequence(setOf(index)) { reached ->
-        val reachedEnds = reached.flatMap { ends[offsets.getValue(it)].orEmpty() }.toSet()
+        val copiesEnds = reached.flatMap { ends[offsets.getValue(it)].orEmpty() }.toSet()
+        // Joined round a corner, a copy's chain runs on through the arc that joins it to the next.
+        val reachedEnds = copiesEnds + joints.filter { ends.getValue(it).any(copiesEnds::contains) }.flatMap(ends::getValue)
         val next = reached + offsets.filter { (_, curve) -> ends[curve].orEmpty().any { it in reachedEnds } }.keys
         next.takeIf { it.size > reached.size }
     }.last()
     return chain.sorted()
+}
+
+/**
+ * The arcs of [sketch] that join the copies [copies] of offsets round a corner: an arc no offset made, from the end of
+ * one copy to the end of another.
+ */
+private fun jointsOf(sketch: SketchDefinition, copies: Set<SketchCurveId>): List<SketchCurveId> {
+    val copyEnds = sketch.curves.filter { it.id in copies }.flatMap { it.ends }.toSet()
+    return sketch.curves.filterIsInstance<SketchCurve.Arc>().filter {
+        it.id !in copies && it.start in copyEnds && it.end in copyEnds
+    }.map { it.id }
 }
 
 /** [this] sketch with its size at [index] written as [expression]: an offset's for every offset of its chain, which share one distance. */
@@ -225,7 +419,12 @@ fun SketchDefinition.offsetAgain(solved: SolvedSketch, index: Int, flip: Boolean
     val places = froms.flatMap(SketchCurve::points).mapNotNull(points::get)
     if (copy == null || from == null || places.isEmpty()) return null
     // How far off it stands, and on which side of the curves it copies, as solved now.
-    val (distance, outward) = if (copy is SketchCurve.Line && from is SketchCurve.Line) {
+    val (distance, outward) = if (copy is SketchCurve.Spline && from is SketchCurve.Spline) {
+        val standing = points.getValue(copy.start)
+        val source = solved.geometry.splines.getValue(from.id)
+        val nearest = source.point(source.parameter(Vec3(standing.x, standing.y, 0.0))).let { Vec2(it.x, it.y) }
+        standing.distanceTo(nearest) to Offsetting(solved, froms, places, 1.0, null).isOutward(from, standing)
+    } else if (copy is SketchCurve.Line && from is SketchCurve.Line) {
         val (a, b) = points.getValue(from.start) to points.getValue(from.end)
         val standing = points.getValue(copy.start)
         val across = (b - a).let { abs((it.x * (standing.y - a.y) - it.y * (standing.x - a.x)) / sqrt(it dot it)) }
@@ -234,6 +433,8 @@ fun SketchDefinition.offsetAgain(solved: SolvedSketch, index: Int, flip: Boolean
         val (r, s) = radii.getValue(copy.id) to radii.getValue(from.id)
         abs(r - s) to (r > s)
     }
-    val removed = without(chain.map { SketchItem.Curve(it.curve) })
+    // The copies go, and the arcs that join them round corners.
+    val copies = chain.map { it.curve }
+    val removed = without((copies + jointsOf(this, copies.toSet())).map { SketchItem.Curve(it) })
     return removed.offset(solved, froms, inward = outward == flip, at = at ?: OffsetDistance(distance, first.value))
 }

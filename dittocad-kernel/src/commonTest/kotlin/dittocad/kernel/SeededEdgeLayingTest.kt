@@ -1,12 +1,12 @@
 package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.RegionTraces
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -25,12 +25,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val POINTS = 60
+private const val SLOPE = 0.3
 
 /** How far the file's edge lies off the plane: more than the loosest fit, so it is laid again. */
 private const val OFF = 0.002
 
 /**
- * A file's B-spline edge between a plane and a torus the plane cuts aslant, a pair with no closed form, fitted loosely:
+ * A file's B-spline edge between a plane and a cone the plane cuts aslant, a pair with no closed form, fitted loosely:
  * it is laid on the branch it stands for by following that branch from the edge's middle, without covering the region
  * round the edge in cells to find every branch there. Each such edge did that once or twice, the RC buggy file's spline
  * edges a sixth of its read.
@@ -38,10 +39,10 @@ private const val OFF = 0.002
 class SeededEdgeLayingTest {
     @Test
     fun aLooseEdgeIsLaidOnTheBranchThroughItsMiddle() {
-        val torus = Torus(Frame.WORLD, 10.0, 3.0)
+        val cone = Cone(Frame.WORLD, 10.0, SLOPE)
         val plane = Plane(Frame(Vec3(10.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(-1.0, 0.0, 1.0) * (1 / sqrt(2.0))))
         val region = Aabb(Vec3(4.0, -6.0, -6.0), Vec3(16.0, 6.0, 6.0))
-        val met = intersect(plane, torus, Tolerance.DEFAULT, region) as SurfaceIntersection.Curves
+        val met = intersect(plane, cone, Tolerance.DEFAULT, region) as SurfaceIntersection.Curves
         val branch = met.curves.first()
         val (from, to) = branch.let { (it as IntersectionCurve).knots.last() * 0.1 to it.knots.last() * 0.4 }
         val points = (0 until POINTS).map { branch.point(from + (to - from) * it / (POINTS - 1)) + plane.frame.z * OFF }
@@ -51,7 +52,7 @@ class SeededEdgeLayingTest {
         val body = Body(
             listOf(
                 Face(plane, true, listOf(Loop(listOf(Coedge(edge, true)))), FaceName("plane")),
-                Face(torus, true, listOf(Loop(listOf(Coedge(edge, false)))), FaceName("torus")),
+                Face(cone, true, listOf(Loop(listOf(Coedge(edge, false)))), FaceName("cone")),
             ),
         )
         val before = RegionTraces.covered

@@ -55,7 +55,7 @@ internal object FaceMoves {
             ChamferMoves.moved(body, it, distance, tolerance)
         }
         val ended = recut is Outcome.Done || (chamfer != null && ChamferMoves.endsBefore(chamfer, distance, tolerance.over(body)))
-        (recut?.takeIf { ended } ?: Rounds.moveBall(body, face, distance, tolerance))?.let { return it.orFail() }
+        (recut?.takeIf { ended } ?: remade(body, face, distance, tolerance, chamfer == null))?.let { return it.orFail() }
         val made = outcomeOf { refusingFaults(face) { movedAlone(body, face, distance, tolerance, going) } }
         // Where the fillets beside the face keep it from moving with them, they come off and go back round it moved.
         val around = if (made is Outcome.Done || !besideRounds(body, face, tolerance)) {
@@ -67,12 +67,28 @@ internal object FaceMoves {
         }
         // What cutting a chamfer again could not carry on, the face moved alone may still reach; where neither goes,
         // the chamfer's refusal names what stood in its way.
-        return made.orNull() ?: around?.orNull() ?: otherwise(body, face, distance, tolerance, withBoth(recut ?: made, around))
+        return made.orNull() ?: around?.orNull() ?: otherwise(Move(body, face, distance, tolerance, going), withBoth(recut ?: made, around))
     }
 
-    /** [face] moved by the slab it sweeps, where its walls run on along the move ([Slabs]); else what was [refused]. */
-    private fun otherwise(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, refused: Outcome<Body>): Body =
-        Slabs.moved(body, face, distance, tolerance) ?: refused.orFail()
+    /**
+     * [face] made anew where it is the ball where fillets meet ([Rounds.moveBall]) or, being no chamfer [alone], a
+     * stretch of a chamfer that turns round corners, the whole chamfer cut again ([ChamferChains]); null where neither.
+     */
+    private fun remade(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, alone: Boolean): Outcome<Body>? =
+        Rounds.moveBall(body, face, distance, tolerance) ?: ChamferChains.takeIf { alone }?.moved(body, face, distance, tolerance)
+
+    /**
+     * [face] moved by the slab it sweeps, where its walls run on along the move ([Slabs]), or past the holes it cuts
+     * into, filled for the move and bored again ([Bores]); else what was [refused].
+     */
+    private fun otherwise(move: Move, refused: Outcome<Body>): Body = with(move) {
+        Slabs.moved(body, face, distance, tolerance)
+            ?: Bores.moved(body, face, tolerance) { filled -> outcomeOf { moved(filled, face, distance, tolerance, going) }.orNull() }
+            ?: refused.orFail()
+    }
+
+    /** A move asked for: [face] of [body] by [distance]. */
+    private class Move(val body: Body, val face: FaceName, val distance: Double, val tolerance: Tolerance, val going: () -> Boolean)
 
     /**
      * [refused], and what stood in the way with the fillets beside the face off too, where that route was [around] and

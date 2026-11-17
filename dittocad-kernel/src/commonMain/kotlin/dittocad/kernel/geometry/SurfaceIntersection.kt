@@ -198,7 +198,7 @@ private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region
         is Torus -> when {
             square(plane, other.frame.z, tolerance) -> planeTorus(plane, other, tolerance)
             holdsAxis(plane, other.frame, tolerance) -> torusAcross(plane, other)
-            else -> traced(plane, other, tolerance, region, going)
+            else -> intersectionOrGap { tubeBranches(plane, other, tolerance) }
         }
         is Cone -> when {
             square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)

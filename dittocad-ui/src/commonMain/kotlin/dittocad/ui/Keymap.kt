@@ -250,6 +250,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.toolCommand(SketchTool.CIRCLE) to "C",
             SketchCommands.toolCommand(SketchTool.ARC) to "A",
             SketchCommands.toolCommand(SketchTool.TRIM) to "T",
+            SketchCommands.toolCommand(SketchTool.USE_EDGE) to "U",
             SketchCommands.CONSTRUCTION to "X",
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
             SketchCommands.LINEAR_PATTERN to "P",

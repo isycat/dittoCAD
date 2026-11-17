@@ -186,7 +186,13 @@ object ChamferMoves {
      * circle that its rails keep their distance from, as a cone between two cylinders about one axis, or that fills an
      * inside corner.
      */
-    fun chamferOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): Chamfer? {
+    fun chamferOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT, work: WedgeWork? = null): Chamfer? =
+        read(body, face, tolerance, work, alone = true)
+
+    /** [face] of [body] as a chamfer though it runs smoothly into a neighbour: one stretch of a chamfer that turns round corners ([ChamferChains]). */
+    internal fun stretchOf(body: Body, face: FaceName, tolerance: Tolerance): Chamfer? = read(body, face, tolerance, null, alone = false)
+
+    private fun read(body: Body, face: FaceName, tolerance: Tolerance, work: WedgeWork?, alone: Boolean): Chamfer? {
         val picked = body.faces.firstOrNull { it.name == face } ?: return null
         if (picked.surface !is Plane && picked.surface !is Cone) return null
         val fine = tolerance.over(body)
@@ -200,7 +206,7 @@ object ChamferMoves {
             sweepsOf(picked, around).mapNotNull { shapeOf(picked, pieces, around, it, fine) }.maxByOrNull { it.second }?.first
                 ?: return null
         // Asked last, of a face that is a chamfer but for this: a neighbour on a fitted surface costs a search to ask.
-        if (around.any { it.meeting == Meeting.SMOOTH }) return null
+        if (alone && around.any { it.meeting == Meeting.SMOOTH }) return null
         val names = { faces: List<Face> -> faces.mapTo(LinkedHashSet()) { it.name } }
         return Chamfer(
             names(shape.pieces),

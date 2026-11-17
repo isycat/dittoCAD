@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Vec2
+import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ShownAt
 import dittocad.model.document.SketchConstraint
@@ -192,7 +193,9 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
     val placed = mode.placed.map { it.at }
     val width = STROKE.toPx()
     when (mode.tool) {
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.TEXT -> Unit
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.USE_EDGE,
+        SketchTool.TEXT,
+        -> Unit
         SketchTool.LINE -> placed.lastOrNull()?.let { drawLineOrNothing(screen(it), screen(pointer), colour, width, dashed = true) }
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { corner ->
             polyline(
@@ -483,7 +486,7 @@ class SketchPointer(
     private val cameraOf: () -> Camera,
     private val size: Pair<Int, Int>,
     private val reach: Float,
-    hit: (Offset) -> ModelHit? = { null },
+    private val hit: (Offset) -> ModelHit? = { null },
 ) {
     /** Seen through a [camera] that stays as it is. */
     constructor(
@@ -603,11 +606,11 @@ class SketchPointer(
 
     private fun planeClick(at: Offset, adding: Boolean) {
         mode.arming?.let { return armedClick(it, at) }
-        if (mode.tool == SketchTool.SELECT || mode.tool == SketchTool.OFFSET) return pickOrOffset(at, adding)
+        if (mode.tool in PICKING) return pickOrOffset(at, adding)
         val placed = placedAt(at) ?: return
         val before = mode.placed
         when (mode.tool) {
-            SketchTool.SELECT, SketchTool.OFFSET -> Unit
+            SketchTool.SELECT, SketchTool.OFFSET, SketchTool.USE_EDGE -> Unit
             SketchTool.LINE -> line(before.lastOrNull(), placed)
             SketchTool.RECTANGLE -> if (before.isEmpty()) {
                 mode.placed = listOf(placed)
@@ -748,9 +751,18 @@ class SketchPointer(
         return onPlane(at)?.let { trimPiece(sketch, solved, curve, it) }
     }
 
-    /** A click at [at] with the selection tool, which picks, or the offset tool. */
-    private fun pickOrOffset(at: Offset, adding: Boolean) {
-        if (mode.tool == SketchTool.OFFSET) offsetAt(at) else mode.pick(itemAt(at), adding)
+    /** A click at [at] with the use-edge tool: the model's edge there drawn into the sketch as the curve it is, held on it. */
+    private fun useEdgeAt(at: Offset) {
+        val model = hit(at) as? ModelHit.OnEdge
+            ?: return session.noEdgeToUse(solved?.let { solved -> onPlane(at)?.let { lifted(solved.frame, it) } })
+        session.useEdge(feature, BodyId(model.key.body), model.key.edge, model.at)
+    }
+
+    /** A click at [at] with the selection tool, which picks, the offset tool or the use-edge tool. */
+    private fun pickOrOffset(at: Offset, adding: Boolean) = when (mode.tool) {
+        SketchTool.OFFSET -> offsetAt(at)
+        SketchTool.USE_EDGE -> useEdgeAt(at)
+        else -> mode.pick(itemAt(at), adding)
     }
 
     /**
@@ -765,7 +777,9 @@ class SketchPointer(
         val chain = connected(sketch, SketchItem.Curve(curve)).filterIsInstance<SketchItem.Curve>().map { it.id }.toSet()
         mode.placed = emptyList()
         session.startOffset(feature, curve, at) { drawn ->
-            marked(drawn, drawn.offset(solved, drawn.curves.filter { it.id in chain }) ?: drawn)
+            val made = drawn.offset(solved, drawn.curves.filter { it.id in chain })
+            if (made == null) onPlane(at)?.let { session.refuse(offsetRefused(listOf(lifted(solved.frame, it)))) }
+            marked(drawn, made ?: drawn)
         }
     }
 
@@ -958,3 +972,6 @@ private const val CIRCLE_STEPS = 72
 
 // How far the sketch's axes run either way from its origin, in millimetres.
 private const val AXIS_REACH = 10_000.0
+
+// The tools a click picks with rather than places a point: what is under it is what they act on.
+private val PICKING = setOf(SketchTool.SELECT, SketchTool.OFFSET, SketchTool.USE_EDGE)

@@ -121,7 +121,8 @@ private class Typed(
             mode.placed = listOf(from, Placed.Free(at(first.second)))
             mode.arcRadius = first.first
         }
-        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.CENTRE_RECTANGLE,
+        SketchTool.SELECT, SketchTool.TRIM, SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.OFFSET, SketchTool.USE_EDGE,
+        SketchTool.CENTRE_RECTANGLE,
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS, SketchTool.TEXT, SketchTool.SLOT,
         -> Unit
     }

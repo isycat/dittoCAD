@@ -25,7 +25,8 @@ import kotlin.math.sin
 /**
  * What draws in a sketch being edited: picking, or one of the curves. A tool not [listed] has no button of its own: it is
  * another way of one that has, on that one's hold menu ([way] its row there, with the letter that runs it marked by
- * an `&`). One that [places] points takes a size typed for its second where it [types].
+ * an `&`). One that [places] points takes a size typed for its second where it [types]. One [commanded] is a command of
+ * its own, with its key.
  */
 enum class SketchTool(
     val title: String,
@@ -33,6 +34,7 @@ enum class SketchTool(
     val listed: Boolean = true,
     val way: String? = null,
     val types: Boolean = places,
+    val commanded: Boolean = listed || way != null,
 ) {
     SELECT("Select"),
     LINE("Line", places = true),
@@ -51,6 +53,12 @@ enum class SketchTool(
 
     /** Offsets the chain or loop of curves clicked; its button is the Offset command's, which offsets what is picked. */
     OFFSET("Offset", listed = false),
+
+    /**
+     * Draws the model's edge clicked into the sketch as the curve it is, held on it as the model changes: by its key and
+     * the command palette, the bar being full.
+     */
+    USE_EDGE("Use edge", listed = false, commanded = true),
 }
 
 /**
@@ -316,7 +324,7 @@ fun curvePoints(curve: SketchCurve, solved: SolvedSketch): List<Vec2> {
             points[curve.end],
             solved.geometry.radii[curve.id] ?: curve.radius,
         )
-        is EquationCurve -> solved.geometry.traces[curve.id].orEmpty()
+        is EquationCurve, is SketchCurve.Spline -> solved.geometry.traces[curve.id].orEmpty()
     }
 }
 

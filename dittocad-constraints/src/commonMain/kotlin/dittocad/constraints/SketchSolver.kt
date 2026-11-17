@@ -1,10 +1,13 @@
 package dittocad.constraints
 
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -69,11 +72,21 @@ sealed interface SketchRelation {
     /** [p] and [q] mirror each other about the line through [a] and [b]: as far either side of it, level along it. */
     data class Symmetric(val p: Int, val q: Int, val a: Int, val b: Int) : SketchRelation
 
+    /** [p] square off the line through [a] and [b] at [q]: level with it along the line, however far off it. */
+    data class Square(val p: Int, val q: Int, val a: Int, val b: Int) : SketchRelation
+
     /** [to] where [from] is, turned [turn] radians anticlockwise about [centre]: a copy of a circular pattern. */
     data class Turned(val from: Int, val to: Int, val centre: Int, val turn: Double) : SketchRelation
 
     /** [to] [distance] on from [from] the way the line from [a] to [b] runs: a copy of a linear pattern along a line. */
     data class Stepped(val from: Int, val to: Int, val a: Int, val b: Int, val distance: Double) : SketchRelation
+
+    /**
+     * [point] on [shape] moved with [anchor], [at] of the shape where the anchor is, its start where [at] is null: a
+     * spline keeps its shape, moved whole, so a point on it is held so; with no anchor, on the shape where it stands, as
+     * on an edge. Past its ends, on the line its end runs on.
+     */
+    data class OnSpline(val point: Int, val anchor: Int?, val shape: BSplineCurve, val at: Vec2? = null) : SketchRelation
 
     /** The line from [a] to [b] turned [turn] radians, anticlockwise, to the line from [c] to [d], or a half turn more. */
     data class Angle(val a: Int, val b: Int, val c: Int, val d: Int, val turn: Double) : SketchRelation
@@ -499,8 +512,10 @@ private fun readsOf(relation: SketchRelation): Pair<List<Int>, List<Int>> = when
     is SketchRelation.OnSide -> listOf(relation.point, relation.a, relation.b) to emptyList()
     is SketchRelation.OffsetLine -> listOf(relation.p, relation.q, relation.a, relation.b) to emptyList()
     is SketchRelation.Symmetric -> listOf(relation.p, relation.q, relation.a, relation.b) to emptyList()
+    is SketchRelation.Square -> listOf(relation.p, relation.q, relation.a, relation.b) to emptyList()
     is SketchRelation.OffsetRadius -> emptyList<Int>() to listOf(relation.outer, relation.inner)
     is SketchRelation.OnCircle -> listOf(relation.point, relation.centre) to listOf(relation.radius)
+    is SketchRelation.OnSpline -> listOfNotNull(relation.point, relation.anchor) to emptyList()
     is SketchRelation.Tangent -> listOf(relation.a, relation.b, relation.centre) to listOf(relation.radius)
     is SketchRelation.RoundGap -> listOf(relation.a, relation.b) to listOfNotNull(relation.radiusA, relation.radiusB)
     is SketchRelation.Pinned -> listOf(relation.point) to emptyList()
@@ -573,6 +588,8 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
         alongTerm(relation.p, relation.q, relation.a, relation.b, c),
     )
     is SketchRelation.OnCircle -> listOf(c.span(relation.centre, relation.point) - c.radius(relation.radius))
+    is SketchRelation.Square -> listOf(alongTerm(relation.p, relation.q, relation.a, relation.b, c))
+    is SketchRelation.OnSpline -> listOf(onSplineTerm(relation, c))
     is SketchRelation.Tangent -> listOf(
         sideTerm(relation.centre, relation.a, relation.b, c) -
             (c.radius(relation.radius) + relation.gap) * (if (relation.left) 1.0 else -1.0),
@@ -674,6 +691,25 @@ private fun alongTerm(p: Int, q: Int, a: Int, b: Int, c: Coordinates): Term {
     val dgap = v * (1 / length)
     val dv = gap * (1 / length) - v * (value / (v dot v))
     return Term(value, c.at(p, dgap) + c.at(q, dgap * -1.0) + c.at(b, dv) + c.at(a, dv * -1.0))
+}
+
+/**
+ * How far [OnSpline.point] lies to the left of its spline, where the spline is nearest it: zero on it. Its slope is the
+ * spline's normal there, as the nearest point moves along the spline and not off it.
+ */
+private fun onSplineTerm(relation: SketchRelation.OnSpline, c: Coordinates): Term {
+    val shape = relation.shape
+    val start = relation.at ?: shape.point(shape.from).let { Vec2(it.x, it.y) }
+    val at = relation.anchor?.let { c.point(relation.point) - c.point(it) + start } ?: c.point(relation.point)
+    val t = shape.parameter(Vec3(at.x, at.y, 0.0))
+    val (on, runs) = shape.point(t) to shape.derivative(t)
+    val length = hypot(runs.x, runs.y)
+    if (length == 0.0) return Term(0.0, emptyList())
+    val normal = Vec2(-runs.y / length, runs.x / length)
+    return Term(
+        (at - Vec2(on.x, on.y)) dot normal,
+        c.at(relation.point, normal) + relation.anchor?.let { c.at(it, normal * -1.0) }.orEmpty(),
+    )
 }
 
 /** How far [point] lies to the left of the line from [a] to [b]: zero on it. */

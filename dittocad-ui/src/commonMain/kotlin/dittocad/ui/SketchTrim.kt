@@ -1,6 +1,10 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.SplineCrossings
+import dittocad.kernel.geometry.between
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.EquationCurve
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -8,6 +12,7 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.splineOf
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -69,6 +74,16 @@ fun SketchDefinition.trimmed(solved: SolvedSketch, piece: TrimPiece): SketchDefi
         is SketchCurve.Line -> withTo.lines(curve, fromPoint, toPoint)
         is SketchCurve.Arc -> withTo.arcs(curve.centre, curve.radius, listOf(curve.start to fromPoint, toPoint to curve.end))
         is SketchCurve.Circle -> withTo.arcs(curve.centre, curve.radius, listOf(toPoint to fromPoint))
+        is SketchCurve.Spline -> (shape as Shape.Bent).spline.let { whole ->
+            withTo.splines(
+                curve,
+                listOfNotNull(
+                    fromPoint?.let { Triple(curve.start, it, whole.from to checkNotNull(piece.from).place) },
+                    toPoint?.let { Triple(it, curve.end, checkNotNull(piece.to).place to whole.to) },
+                ),
+                whole,
+            )
+        }
         // A curve a formula draws has no shape to trim yet: Shape.of has none for it, so it never comes here.
         is EquationCurve -> return this
     }
@@ -96,6 +111,28 @@ private fun SketchDefinition.lines(
     listOfNotNull(cutFrom?.let { line.start to it }, cutTo?.let { it to line.end }).fold(this to emptyList()) { (sketch, made), (a, b) ->
         sketch.addingCurve { SketchCurve.Line(it, a, b) }.let { (next, id) -> next to made + id }
     }
+
+/**
+ * The pieces of [spline], as solved [shape], from the first to the second point of each of [ends] over the stretch of
+ * the shape its third gives: of a spline whose shape is an edge's or an offset's, that stretch of it, as a [piece]; of
+ * any other, a spline of that stretch's own shape.
+ */
+private fun SketchDefinition.splines(
+    spline: SketchCurve.Spline,
+    ends: List<Triple<SketchPointId, SketchPointId, Pair<Double, Double>>>,
+    shape: BSplineCurve,
+): Pair<SketchDefinition, List<SketchCurveId>> {
+    val derived = constraints.any {
+        (it is SketchConstraint.UsesEdge && it.curve == spline.id) ||
+            (it is SketchConstraint.Offset && it.curve == spline.id)
+    }
+    return ends.fold(this to emptyList()) { (sketch, made), (a, b, stretch) ->
+        val cut = shape.between(stretch.first, stretch.second)
+        sketch.addingCurve { id ->
+            splineOf(id, a, b, cut, spline.construction).let { if (derived) it.copy(piece = stretch.toList()) else it }
+        }.let { (next, id) -> next to made + id }
+    }
+}
 
 /** Arcs of the circle round [centre] counterclockwise between each pair of [ends] given both ends. */
 private fun SketchDefinition.arcs(
@@ -135,6 +172,8 @@ private class Carried(
         is SketchConstraint.Radius -> if (constraint.curve == curve) pieces.map { constraint.copy(curve = it) } else listOf(constraint)
         is SketchConstraint.Parallel -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Parallel(a, b) }
         is SketchConstraint.Collinear -> tied(constraint.a, constraint.b, constraint) { a, b -> SketchConstraint.Collinear(a, b) }
+        // A spline trimmed off an edge it uses keeps each piece on it.
+        is SketchConstraint.UsesEdge -> if (constraint.curve == curve) pieces.map { constraint.copy(curve = it) } else listOf(constraint)
         // An offset from a curve trimmed holds against its first piece left; one of a curve trimmed, on each piece.
         is SketchConstraint.Offset -> when (curve) {
             constraint.from -> pieces.take(1).map { constraint.copy(from = it) }
@@ -251,7 +290,7 @@ private sealed interface Shape {
                 val from = other.a - a
                 if (across == 0.0) emptyList() else listOf(pointAt((from.x * other.way.y - from.y * other.way.x) / across))
             }
-            is Turning -> other.meetings(this)
+            is Turning, is Bent -> other.meetings(this)
         }
     }
 
@@ -279,6 +318,7 @@ private sealed interface Shape {
                     listOf(-1.0, 1.0).map { (-qb + it * sqrt(discriminant)) / (2 * qa) }.distinct().map { other.a + way * it }
                 }
             }
+            is Bent -> other.meetings(this)
             is Turning -> {
                 val between = other.centre - centre
                 val distance = sqrt(between dot between)
@@ -293,6 +333,25 @@ private sealed interface Shape {
                     listOf(middle + Vec2(-unit.y, unit.x) * half, middle - Vec2(-unit.y, unit.x) * half).distinct()
                 }
             }
+        }
+    }
+
+    /** A spline as [spline] has it in the sketch's plane, a place along it its own parameter. */
+    class Bent(val spline: BSplineCurve) : Shape {
+        private val range = spline.to - spline.from
+        private val size = spline.points.maxOf { p -> spline.points.maxOf { it.distanceTo(p) } }
+        override val inside = (spline.from + range * EDGE)..(spline.to - range * EDGE)
+
+        override fun placeOf(point: Vec2) = spline.parameter(Vec3(point.x, point.y, 0.0))
+
+        override fun pointAt(place: Double) = spline.point(place).let { Vec2(it.x, it.y) }
+
+        override fun near(point: Vec2) = pointAt(placeOf(point)).distanceTo(point) <= size * NEAR
+
+        override fun meetings(other: Shape): List<Vec2> = when (other) {
+            is Straight -> SplineCrossings.withLine(spline, other.a, other.b)
+            is Turning -> SplineCrossings.withCircle(spline, other.centre, other.radius)
+            is Bent -> SplineCrossings.of(spline, other.spline)
         }
     }
 
@@ -316,6 +375,7 @@ private sealed interface Shape {
                     val sweep = ((to - from) % TURN + TURN) % TURN
                     Turning(centre, solved.geometry.radii[curve.id] ?: curve.radius, from, if (sweep == 0.0) TURN else sweep)
                 }
+                is SketchCurve.Spline -> solved.geometry.splines[curve.id]?.let { Bent(it) }
                 is EquationCurve -> null
             }
         }

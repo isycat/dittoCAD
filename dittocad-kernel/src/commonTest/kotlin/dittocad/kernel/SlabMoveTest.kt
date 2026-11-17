@@ -3,6 +3,7 @@ package dittocad.kernel
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -65,6 +66,18 @@ class SlabMoveTest {
         assertEquals(blind.faces.size - 1, moved.faces.size, "the hole's floor is gone")
         val drilledThrough = (40.0 * 30.0 - PI * RADIUS * RADIUS) * 17.0
         assertNear(drilledThrough, checkedProperties(moved).volume, relative = 1e-9, what = "17 high, drilled through")
+    }
+
+    /** The floor of that hole pushed 3 down goes right through the 2 under it: the hole is open, its floor gone, the block as high. */
+    @Test
+    fun aHolesFloorPushedThroughTheBottomOpensTheHole() {
+        val sunk = Frame(Vec3(20.0, 15.0, 2.0), Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0))
+        val block = Solids.box(Vec3(40.0, 30.0, 20.0), "block").orThrow()
+        val blind = Booleans.subtract(block, Solids.cylinder(RADIUS, 30.0, "hole", sunk).orThrow()).orThrow()
+        val floor = blind.faces.single { it.name.value.startsWith("hole") && it.surface is Plane }
+        val moved = Shells.moveFace(blind, floor.name, -3.0).orThrow()
+        assertEquals(blind.faces.map { it.name }.toSet() - floor.name, moved.faces.map { it.name }.toSet(), "the hole's floor is gone")
+        assertNear((40.0 * 30.0 - PI * RADIUS * RADIUS) * 20.0, checkedProperties(moved).volume, relative = 1e-9, what = "drilled through")
     }
 
     private companion object {

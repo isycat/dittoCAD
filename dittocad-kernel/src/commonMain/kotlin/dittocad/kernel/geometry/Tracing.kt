@@ -171,9 +171,6 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     private val margin = region.size.length * PAST_BORDER
     private var visited = 0
 
-    /** The most cells this search looks at: more where both surfaces answer by a formula. */
-    private val most = if (a.isSearched || b.isSearched) MAX_CELLS else MAX_CELLS * CLOSED_FORMS
-
     /** The cells of the region the curve crosses, and the smallest that it may touch in, none yet asked for a seed. */
     fun cells(): List<Found> = meeting.drawn?.let { (formed, surface) -> overParameters(formed, surface) } ?: cell(region)
 
@@ -190,7 +187,8 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     private fun overParameters(formed: Surface, surface: Surface): List<Found> {
         val base = checkNotNull(surface.splineBase)
         val (alongU, alongV) = stretches(base.breaksU, base.degreeU) to stretches(base.breaksV, base.degreeV)
-        val within = Sheet(surface::point, surface::normal) { from, radius -> seeded(formed, surface, from, radius) }
+        val seed = { from: Vec2, radius: Double -> seeded(formed, surface, from, radius) }
+        val within = Sheet(surface::point, surface::normal, bendFrom(surface) { it }, seed)
         val inside = alongU.flatMap { (fromU, toU) ->
             alongV.flatMap { (fromV, toV) -> patch(formed, surface, within, Vec2(fromU, fromV) to Vec2(toU, toV)) }
         }
@@ -213,11 +211,17 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     }
 
     /**
-     * What a patch is of: its points over two parameters, none where it has none, its normals, and the seed of the arc
-     * across a patch about parameters given, of a reach given. Without one a patch lies past a border, where the seed
-     * is found as any cell's is and nothing touches.
+     * What a patch is of: its points over two parameters, none where it has none, its normals, how it bends within a
+     * reach of parameters given where those say so sooner than their point does, and the seed of the arc across a patch
+     * about parameters given, of a reach given. Without a seed a patch lies past a border, where the seed is found as
+     * any cell's is and nothing touches.
      */
-    private class Sheet(val point: (Vec2) -> Vec3?, val normal: (Vec2) -> Vec3, val seed: ((Vec2, Double) -> List<Found>)? = null)
+    private class Sheet(
+        val point: (Vec2) -> Vec3?,
+        val normal: (Vec2) -> Vec3,
+        val bend: ((Vec3, Vec2, Double) -> Double)? = null,
+        val seed: ((Vec2, Double) -> List<Found>)? = null,
+    )
 
     /**
      * The surface past the border whose parameters are [at]: each point of the border carried straight on across it,
@@ -233,7 +237,20 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
                 ?.let { surface.point(at(st.x)) + it.normalized() * st.y }
         },
         normal = { st -> surface.normal(at(st.x)) },
+        bend = bendFrom(surface) { st -> at(st.x) },
     )
+
+    /**
+     * How a B-spline bends within a reach of the point a sheet of it has at parameters given, [near] the surface's own
+     * there: where its net closes to a point the bend is measured at its points nearest two beside that one, found
+     * from those parameters and not from nothing, as each of a flood of patches along such a surface would.
+     */
+    private fun bendFrom(surface: Surface, near: (Vec2) -> Vec2): ((Vec3, Vec2, Double) -> Double)? =
+        (surface as? BSplineSurface)?.let { own ->
+            { centre, at, reach ->
+                own.bends.bound(centre, reach) { own.curvature(own.parametersNear(it, near(at), reach * FAR + margin)) }
+            }
+        }
 
     /** The stretches between [breaks], each in as many as its [degree], and two at least. */
     private fun stretches(breaks: List<Double>, degree: Int): List<Pair<Double, Double>> = maxOf(degree, 2).let { each ->
@@ -245,9 +262,13 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val middle = (low + high) * HALF
         val (centre, reach) = spanned(sheet, low, high) ?: return emptyList()
         count(centre)
-        val bend = surface.curvatureBound(centre, reach)
+        val clear = maxOf(abs(formed.signedDistance(centre)), outside(centre))
+        val bend = when {
+            clear > reach * FAR -> Double.POSITIVE_INFINITY
+            else -> sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
+        }
         val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
-        if (abs(formed.signedDistance(centre)) > radius || outside(centre) > radius) return emptyList()
+        if (clear > radius) return emptyList()
         val turn = bend + formed.curvatureBound(centre, radius)
         val spread = PI * turn * radius
         val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
@@ -323,7 +344,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         whileWanted(going)
         visited += 1
         TracingWork.cells += 1
-        if (visited > most) fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces meet in too intricate a curve", listOf(at))
+        if (visited > MAX_CELLS) fail(FailureKind.UNSUPPORTED_GEOMETRY, "two surfaces meet in too intricate a curve", listOf(at))
     }
 
     /**
@@ -419,18 +440,10 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         const val CLOSING_CELL = 1e-3
 
         /**
-         * The most cells one search looks at, where a surface of the two is itself searched, before it is refused as too
-         * intricate: two million, the limit before, were most of a minute of a delete on a file's solid before it was
-         * refused.
+         * The most cells one search looks at before it is refused as too intricate. None of the kernel's tests looks at
+         * more; two million, the limit before, were most of a minute of a delete on a file's solid before it was refused.
          */
         const val MAX_CELLS = 200_000
-
-        /**
-         * How many times as many cells a search of two surfaces in closed form looks at: a cell of theirs takes a tenth
-         * of the time of a B-spline's, and a plane that crosses a torus nearly along it, beside a fillet a face moves
-         * past, asks 715,000.
-         */
-        const val CLOSED_FORMS = 10
         const val CORNERS = 8
         const val SEED_CLEAR = 4
         const val HALF = 0.5

@@ -6,6 +6,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.between
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -181,9 +182,12 @@ private fun splitAt(curve: Drawn, cuts: Set<Int>, places: List<Vec2>): List<Draw
     }
 }
 
-/** [curve] from [s] to [t], its ends put exactly at [start] and [end], where the cuts of a drawing are. */
+/**
+ * [curve] from [s] to [t], its ends put exactly at [start] and [end], where the cuts of a drawing are: a rational
+ * curve's piece weighed as it is.
+ */
 private fun between(curve: BSplineCurve, s: Double, t: Double, start: Vec2, end: Vec2): BSplineCurve {
-    val piece = splitAt(splitAt(curve, s).second, t).first
+    val piece = curve.between(s, t)
     val points = piece.points.toMutableList().apply {
         this[0] = flat(start)
         this[lastIndex] = flat(end)
@@ -192,34 +196,6 @@ private fun between(curve: BSplineCurve, s: Double, t: Double, start: Vec2, end:
 }
 
 private fun flat(at: Vec2) = Vec3(at.x, at.y, 0.0)
-
-/**
- * [curve] cut at [t] into the piece before and the piece after, each clamped: the knot [t] inserted until it is written
- * as often as the degree (Boehm), the control points of each side those of the curve there. A cut at an end leaves the
- * whole curve on that side.
- */
-private fun splitAt(curve: BSplineCurve, t: Double): Pair<BSplineCurve, BSplineCurve> {
-    val p = curve.degree
-    if (t <= curve.from) return curve to curve
-    if (t >= curve.to) return curve to curve
-    val already = curve.knots.count { it == t }
-    val inserted = (already until p).fold(curve.knots to curve.points) { (knots, points), _ ->
-        val k = knots.indexOfLast { it <= t }
-        val next = (0..points.size).map { i ->
-            when {
-                i <= k - p -> points[i]
-                i <= k -> ((t - knots[i]) / (knots[i + p] - knots[i])).let { a -> points[i] * a + points[i - 1] * (1 - a) }
-                else -> points[i - 1]
-            }
-        }
-        (knots.take(k + 1) + t + knots.drop(k + 1)) to next
-    }
-    val (knots, points) = inserted
-    val cut = knots.indexOfFirst { it == t }
-    val before = BSplineCurve(p, knots.take(cut + p) + t, points.take(cut))
-    val after = BSplineCurve(p, listOf(t) + knots.drop(cut), points.drop(cut - 1))
-    return before to after
-}
 
 /** How far round counterclockwise from [start] [point] is, about [centre], from none up to a whole turn. */
 private fun turnFrom(start: Vec2, point: Vec2, centre: Vec2): Double {

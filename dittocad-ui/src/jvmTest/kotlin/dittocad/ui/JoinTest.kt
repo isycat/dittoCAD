@@ -184,7 +184,8 @@ class JoinTest {
         val pin = round("P2")
         val middle = faceMiddle(pin)
         val facing = Vec3(0.0, 0.0, -1.0)
-        // A pixel a tenth of a millimetre: the pin snaps within the hole's radius of its axis.
+        // Let pass through the plate on its way, and a pixel a tenth of a millimetre: the pin snaps within the hole's radius of its axis.
+        session.view.dragThrough = true
         val drag = assertNotNull(
             session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing) { 0.1 },
         )
@@ -263,5 +264,69 @@ class JoinTest {
         assertEquals(held, session.document, "a sweep leaves it as it was")
         session.undo()
         assertNull(session.document.joints[1].at, "the sweep was no edit: one undo takes back the size")
+    }
+
+    @Test
+    fun aSweepStopsWhereThePinRunsIntoABlockOverItAndTurnsBack() {
+        session.view.select(round("P1"))
+        session.view.select(round("P2"), adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.JOIN))
+        val top = session.view.shown.faces.single { it.face.name.value == "F1.top" && session.view.drawing.partOf(it.body).value == "P1" }
+        val end = session.view.shown.faces.single { it.face.name.value == "F1.bottom" && session.view.drawing.partOf(it.body) == p2 }
+        session.view.select(top)
+        session.view.select(end, adding = true)
+        assertTrue(Workspace(session).runCommand(Commands.ADD_STOPS))
+        assertNull(
+            session.setJoints(session.document.joints.dropLast(1) + session.document.joints.last().copy(value = "-20 mm", upTo = "5 mm")),
+        )
+        session.drive(1, "-20 mm")
+        // A block over the hole, 32 mm above the plate's top: the pin, 30 long, meets it once its end is 2 mm up.
+        val (more, block) = session.document.addingPart("Block")
+        session.changeDocument(
+            more.updatingPart(block) {
+                it.adding(
+                    "block",
+                    ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "5 mm", origin = listOf("0 mm", "0 mm", "42 mm")),
+                ).first
+            },
+        )
+        val held = session.document
+        kotlinx.coroutines.runBlocking { session.sweep(1) }
+        assertEquals("Stopped where Pin runs into Block", session.view.stopped)
+        assertEquals(held, session.document, "a sweep leaves it as it was")
+    }
+
+    @Test
+    fun aPinDraggedIntoThePlatesSolidStopsShortUnlessLetThroughAndAClearStepAsksNothing() {
+        session.view.select(Selection.Part(p2))
+        val pin = round("P2")
+        val middle = faceMiddle(pin)
+        val facing = Vec3(0.0, 0.0, -1.0)
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(pin), Ray(middle + Vec3(0.0, 0.0, 200.0), -facing), facing) { 0.1 })
+        val axisNow = { (round("P2").face.surface as Cylinder).frame.origin.let { Vec3(it.x, it.y, 0.0) } }
+        val axisAtStart = axisNow()
+        val at = { x: Double, y: Double -> Ray(middle + (Vec3(x, y, 0.0) - axisAtStart) + Vec3(0.0, 0.0, 200.0), -facing) }
+        // Still clear of the plate's box: nothing is asked whether it lies inside the plate.
+        val asked = dittocad.model.evaluation.Collisions.pointsAsked
+        session.dragPart(drag, at(60.0, 30.0))
+        assertEquals(asked, dittocad.model.evaluation.Collisions.pointsAsked, "boxes apart: no point asked")
+        assertEquals(60.0, axisNow().x, 1e-6)
+        // Into the plate's solid, away from its hole: the step is not taken.
+        session.dragPart(drag, at(30.0, 32.0))
+        assertTrue(drag.blocked)
+        assertEquals(60.0, axisNow().x, 1e-6, "stopped where it was")
+        assertEquals("Pin" to "Stopped: runs into Part 1. Hold Alt to pass through parts", session.view.partDragSays)
+        // Alt held, it passes, while held.
+        session.dragPart(drag, at(30.0, 31.0), through = true)
+        assertEquals(30.0, axisNow().x, 1e-6)
+        assertEquals("Passing through parts", session.view.partDragSays?.second)
+        session.dragPart(drag, at(60.0, 30.0))
+        session.dragPart(drag, at(30.0, 32.0))
+        assertEquals(60.0, axisNow().x, 1e-6, "let go of Alt, it stops again")
+        // Let through by the palette's toggle, it goes.
+        assertTrue(Workspace(session).runCommand(Commands.DRAG_THROUGH))
+        session.dragPart(drag, at(30.0, 32.0))
+        assertEquals(30.0, axisNow().x, 1e-6)
+        session.endGesture()
     }
 }

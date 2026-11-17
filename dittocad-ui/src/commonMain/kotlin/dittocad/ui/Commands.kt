@@ -167,6 +167,7 @@ object Commands {
     const val MAKE_TANGENT = "constraint.tangent"
     const val JOIN = "joint.make"
     const val ADD_STOPS = "joint.stops"
+    const val DRAG_THROUGH = "joint.drag-through"
     const val HOLD_RADIUS = "constraint.radius"
     const val HOLD_DIAMETER = "constraint.diameter"
     const val MIRROR = "feature.mirror"
@@ -658,6 +659,17 @@ object Commands {
             forSelection = true,
             available = { it.onPart { session -> session.facesToJoin() != null } },
         ) { it.session.addStops() },
+        // A part dragged stops where it runs into another, or, with this, passes through.
+        Command(
+            DRAG_THROUGH,
+            "Drag parts through each other",
+            SELECTION,
+            Icons.Outlined.Link,
+            available = { it.onPart { session -> !session.view.inPart && session.document.parts.size > 1 } },
+            looks = { workspace ->
+                workspace.front?.takeIf { it.view.dragThrough }?.let { Look("Stop parts where they meet", Icons.Outlined.Link) }
+            },
+        ) { it.session.view.dragThrough = !it.session.view.dragThrough },
     ) + listOf(
         // One round face picked, held at the size it is now, open to type.
         Triple(HOLD_RADIUS, "Hold radius", FaceConstraintKind.RADIUS),

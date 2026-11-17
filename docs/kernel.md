@@ -238,8 +238,17 @@ the floor of a counterbore in it or the top of a boss on it, takes the step in: 
 openings in the floor open in the face (`StepsPassed`). A flat face that goes no other way, and whose every face
 beside it runs on along the move, goes by the slab it sweeps, added where it goes out and cut where it goes in
 (`Slabs`, `SlabMoveTest`): a wall pushed into a hole opens it to a notch and stands in two pieces that both answer to
-its name, and one pushed past a blind hole's floor opens the hole. Pulled back out, such a face does not close the hole
-again: the hole's wall beside it does not run along the move, and that way back is not built. A cone that ends on a fillet at its widest closes with the fillet, as a
+its name, and one pushed past a blind hole's floor opens the hole, as does the hole's own floor pushed through the
+back. A wall the face moves away from is made longer by the slab; only one it is taken along is asked how far it goes.
+A flat face beside round holes that lie across the move, their axes square to its normal, goes with the holes filled
+(`Heals.deleteFaces`), moved on the body without them, and each hole bored again where it was, its faces under their
+names (`Bores`, `BoreMoveTest`): pulled back out of a hole it was pushed into, it leaves the hole whole. That way is
+refused where boring the filled holes again does not give the body back face for face, where filling brings another
+face to lie beside the moved one in its plane, or where the body made holds a face the body never had. A chamfer that
+turns round rounded corners, flat along each straight edge and a cone round each corner at the one distance, is one
+chamfer whichever stretch of it is moved: it is taken off, its sharp edge back, and cut again that much smaller or
+larger, each stretch under its name, and it goes out until it closes to its sharp edge (`ChamferChains`,
+`ChamferChainMoveTest`). Cut wider than the wall it stands on it is still refused. A cone that ends on a fillet at its widest closes with the fillet, as a
 chamfer's turn round a rounded upright; where that leaves no body and the fillet runs into the cone along a rail, as
 a drafted bore under its rim's round, the cone is a face the fillet rounds and stays (`Rounds.removed`,
 `SurfaceMove.keepsRounded`, `PlacedCounterborePullTest`). Deleting faces (`Heals`) closes the

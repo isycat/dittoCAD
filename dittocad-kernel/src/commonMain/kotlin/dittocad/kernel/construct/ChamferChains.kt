@@ -1,0 +1,114 @@
+package dittocad.kernel.construct
+
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.offset
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.over
+import dittocad.numbers.Message
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
+
+/**
+ * A chamfer that turns round corners, moved by one of its faces: each stretch runs smoothly on into the next, flat
+ * along a straight edge and a cone round a rounded corner, all cut the one distance back from the edge. A face of it
+ * moved is the whole chamfer cut that much smaller or larger: it is taken off, its sharp edge back ([Heals]), and cut
+ * again at its new size ([Blends.chamfer]), each stretch under the name it had.
+ */
+internal object ChamferChains {
+    /** A chamfer round corners read off [body]: its [stretches], the body [sharp] without it, and its [size]. */
+    private class Chain(val body: Body, val stretches: List<Chamfer>, val sharp: Body, val size: Double) {
+        val names: Set<FaceName> = stretches.flatMapTo(HashSet()) { it.faces }
+    }
+
+    /** The chain read last: a drag and a search for how far a face goes move one chamfer of one body many times. */
+    @Volatile
+    private var kept: Chain? = null
+
+    /**
+     * [body] with the chamfer [face] is a stretch of moved [distance] along the face's outward normal; null where the
+     * face is no stretch of a chamfer that turns round corners at one distance all along, or that does not come off.
+     */
+    fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance): Outcome<Body>? {
+        val chain = chainOf(body, face, tolerance) ?: return null
+        val fine = tolerance.over(body)
+        val own = chain.stretches.first { face in it.faces }
+        val size = chain.size * (1.0 - distance / own.closesAt)
+        return outcomeOf {
+            when {
+                abs(size) <= fine.linear -> chain.sharp
+                size < 0.0 -> fail(
+                    FailureKind.INVALID_INPUT,
+                    Message.say(CLOSES, Message.Size.Length(own.closesAt)),
+                    faces = chain.names.toList(),
+                    fix = Message.say("pull it out {} at most", Message.Size.Length(own.closesAt)),
+                )
+                else -> cut(chain, size, distance, fine, tolerance)
+            }
+        }
+    }
+
+    /** How far out the chamfer [face] is a stretch of goes before it closes to its sharp edge; null where it is none. */
+    fun closesAt(body: Body, face: FaceName, tolerance: Tolerance): Double? =
+        chainOf(body, face, tolerance)?.stretches?.first { face in it.faces }?.closesAt
+
+    private fun chainOf(body: Body, face: FaceName, tolerance: Tolerance): Chain? =
+        kept?.takeIf { it.body === body && face in it.names } ?: read(body, face, tolerance)?.also { kept = it }
+
+    private fun read(body: Body, face: FaceName, tolerance: Tolerance): Chain? {
+        val fine = tolerance.over(body)
+        val strip = body.faces.singleOrNull { it.name == face }?.let { Strips.chainOf(body, it) }?.takeIf { it.size > 1 }
+        val stretches = strip?.mapNotNull { ChamferMoves.stretchOf(body, it.name, tolerance) }?.takeIf { it.size == strip.size }
+        val size = stretches?.first()?.distances?.first ?: return null
+        val even = stretches.all { stretch -> stretch.distances.toList().all { abs(it - size) <= fine.linear * EVEN } }
+        val sharp = if (even) Heals.deleteFaces(body, strip.mapTo(HashSet()) { it.name }, tolerance).orNull() else null
+        return sharp?.let { Chain(body, stretches, it, size) }
+    }
+
+    /** [chain]'s sharp body chamfered [size] along the edges the chain was cut from, each new face named for the stretch it is, moved [distance]. */
+    private fun cut(chain: Chain, size: Double, distance: Double, fine: Tolerance, tolerance: Tolerance): Body {
+        val sides = chain.stretches.flatMap { stretch -> stretch.first.flatMap { a -> stretch.second.map { b -> a to b } } }.distinct()
+        val edges = sides.flatMap { (a, b) -> Blends.edgesBetween(chain.sharp, a, b) }.distinct()
+        val made = Blends.chamfer(chain.sharp, edges, size, CUT, tolerance).orFail()
+        val stretches = chain.body.faces.filter { it.name in chain.names }
+        val named = made.faces.map { new ->
+            if (!new.name.value.startsWith(CUT)) return@map new
+            val was = stretches.firstOrNull { lies(new, it, distance, fine) } ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "cut again at its new size, the chamfer has a face that was no stretch of it: a chamfer that comes to turn another way is not built yet",
+                at = listOf(new.bounds.center),
+                faces = chain.names.toList(),
+            )
+            Face(new.surface, new.forward, new.loops, was.name, setOf(was.name))
+        }
+        val result = Body(named, null)
+        val findings = BodyCheck.newFindings(result, listOf(chain.body), fine)
+        if (findings.isNotEmpty()) {
+            fail(FailureKind.INVALID_RESULT, "cut again at its new size, the chamfer leaves no whole solid", faces = chain.names.toList())
+        }
+        return result
+    }
+
+    /** Whether [new] lies where [was], a stretch of the chamfer, lies once moved [distance] along its normal. */
+    private fun lies(new: Face, was: Face, distance: Double, tolerance: Tolerance): Boolean {
+        val moved = was.surface.offset(distance * (if (was.forward) 1.0 else -1.0))
+        return new.surface::class == was.surface::class &&
+            new.edges.all { abs(moved.signedDistance(it.midpoint)) <= tolerance.linear * EVEN }
+    }
+
+    private const val CLOSES = "the chamfer closes to a sharp edge once pulled out {}, and goes no further"
+
+    /** What the faces cut anew are named after until each is named for its stretch. */
+    private const val CUT = "chamfer~"
+
+    /** How many times the tolerance two distances may differ by and be the one distance, as a file holds them. */
+    private const val EVEN = 64.0
+}

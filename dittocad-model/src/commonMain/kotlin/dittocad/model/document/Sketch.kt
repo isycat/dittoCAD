@@ -149,6 +149,36 @@ sealed interface SketchCurve {
 
         override fun withRadius(radius: Double) = copy(radius = radius)
     }
+
+    /**
+     * A B-spline of a shape of its own, from [start] to [end]: of [degree], over [knots], through the control points
+     * [controls], each an x and a y in the sketch's plane as it was last placed or solved, the first at [start] and the
+     * last at [end], weighed by [weights] where it is rational. A curve taken from an edge of the model that is neither
+     * straight nor a circle square to the sketch: held on the edge while it uses it, else moved whole, its ends as far
+     * apart as they are. Where its shape is an edge's or an offset's, [piece] is the stretch of that shape it runs
+     * along, from and to by the shape's own parameters, where it does not run the whole of it, as once trimmed.
+     */
+    @Serializable
+    @SerialName("spline")
+    data class Spline(
+        override val id: SketchCurveId,
+        val start: SketchPointId,
+        val end: SketchPointId,
+        val degree: Int,
+        val knots: List<Double>,
+        val controls: List<List<Double>>,
+        val weights: List<Double>? = null,
+        override val construction: Boolean = false,
+        val piece: List<Double>? = null,
+    ) : SketchCurve {
+        override val points: List<SketchPointId> get() = listOf(start, end)
+        override val ends: List<SketchPointId> get() = listOf(start, end)
+
+        override fun asConstruction(construction: Boolean) = copy(construction = construction)
+
+        override fun through(id: SketchCurveId, point: (SketchPointId) -> SketchPointId) =
+            copy(id = id, start = point(start), end = point(end))
+    }
 }
 
 /** A constraint on a sketch: a geometric relation, or a size given as an expression and stored as written. */
@@ -310,12 +340,13 @@ sealed interface SketchConstraint {
 
     /**
      * [curve] held where [edge] of the model lies, seen square to the sketch: a line's ends at the edge's, a circle's or
-     * an arc's centre, radius and ends at its. It follows the edge as the model changes; taken away, the curve stays
-     * where it was, a curve like any other (report 352).
+     * an arc's centre, radius and ends at its, a spline on it whole. A spline on an edge that closes on itself lies on
+     * one [half] of it, the first from where the edge starts or the second. It follows the edge as the model changes;
+     * taken away, the curve stays where it was, a curve like any other (report 352).
      */
     @Serializable
     @SerialName("uses-edge")
-    data class UsesEdge(val curve: SketchCurveId, val edge: UsedEdge) : SketchConstraint
+    data class UsesEdge(val curve: SketchCurveId, val edge: UsedEdge, val half: Int? = null) : SketchConstraint
 }
 
 /**

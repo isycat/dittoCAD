@@ -33,7 +33,7 @@ object SketchDxf {
                             DxfCurve.Arc(at(curve.centre), radius(curve, curve.radius), at(curve.start), at(curve.end), curve.construction),
                         )
                     // DXF has no formula: the curve goes as the lines of its trace, each within a thousandth of a millimetre of it.
-                    is EquationCurve -> geometry?.traces?.get(curve.id).orEmpty().zipWithNext { a, b ->
+                    is EquationCurve, is SketchCurve.Spline -> geometry?.traces?.get(curve.id).orEmpty().zipWithNext { a, b ->
                         DxfCurve.Line(a, b, curve.construction)
                     }
                 }

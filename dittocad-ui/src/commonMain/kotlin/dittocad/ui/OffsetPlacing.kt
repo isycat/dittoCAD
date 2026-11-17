@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
@@ -55,7 +56,10 @@ fun Session.offsetTo(feature: FeatureId, pointer: Vec2) {
     val copy = sketch.curveOf((sketch.constraints[index] as SketchConstraint.Offset).curve) ?: return
     val distance = Nearest.toCurve(pointer, source, solved)?.distanceTo(pointer)?.takeIf { it > SMALLEST } ?: return
     val flip = sideOf(source, copy, solved) != pointerSide(source, pointer, solved)
-    val placed = sketch.offsetAgain(solved, index, flip, OffsetDistance(distance, startingSize(distance))) ?: return
+    val placed = sketch.offsetAgain(solved, index, flip, OffsetDistance(distance, startingSize(distance)))
+        ?: return refuse(offsetRefused(listOf(lifted(solved.frame, pointer))))
+    // Placed again, what it said while it could not be is said no more.
+    if (view.refused?.message?.startsWith(OFFSET_REFUSED) == true) view.refused = null
     editSketch(feature) { placed }
 }
 
@@ -80,15 +84,21 @@ fun Session.cancelOffset() {
 
 /** Which side of [source] its copy [copy] stands: left of a line, or outside a round. */
 private fun sideOf(source: SketchCurve, copy: SketchCurve, solved: SolvedSketch): Boolean = when (source) {
-    is SketchCurve.Line -> solved.geometry.points[copy.points.first()]?.let { pointerSide(source, it, solved) } ?: true
+    is SketchCurve.Line, is SketchCurve.Spline -> solved.geometry.points[copy.points.first()]?.let { pointerSide(source, it, solved) }
+        ?: true
     else -> (solved.geometry.radii[copy.id] ?: 0.0) > (solved.geometry.radii[source.id] ?: 0.0)
 }
 
-/** Which side of [source] [at] lies: left of a line, or outside a round. */
+/** Which side of [source] [at] lies: left of a line or a spline, or outside a round. */
 private fun pointerSide(source: SketchCurve, at: Vec2, solved: SolvedSketch): Boolean {
     val points = solved.geometry.points
     return when (source) {
         is SketchCurve.Line -> points[source.start]?.let { a -> points[source.end]?.let { Predicates.orient2d(a, it, at) >= 0 } } ?: true
+        is SketchCurve.Spline -> solved.geometry.splines[source.id]?.let { spline ->
+            val t = spline.parameter(Vec3(at.x, at.y, 0.0))
+            val (on, runs) = spline.point(t) to spline.derivative(t)
+            (runs.x * (at.y - on.y) - runs.y * (at.x - on.x)) >= 0.0
+        } ?: true
         else -> source.centre?.let(points::get)?.let { centre ->
             at.distanceTo(centre) > (solved.geometry.radii[source.id] ?: 0.0)
         } ?: true

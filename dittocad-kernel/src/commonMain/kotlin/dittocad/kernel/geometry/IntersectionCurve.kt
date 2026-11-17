@@ -32,7 +32,7 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     val leastRadius: Double get() = trace.leastRadius
 
     /** Where the parametrisation's pieces join: the trace's knots, whose parameters are the chord lengths up to them. */
-    val knots: List<Double> get() = trace.lengths.dropLast(if (trace.closed) 1 else 0)
+    val knots: List<Double> by lazy { trace.lengths.dropLast(if (trace.closed) 1 else 0) }
 
     /** The last parameter asked for and the curve's point there: a point and its tangent are most often asked together. */
     private var last: Pair<Double, Vec3>? = null

@@ -137,7 +137,7 @@ class UsedEdgesTest {
         }
         val evaluation = Evaluator().evaluate(broken)
         val failed = assertIs<FeatureOutcome.Failed>(evaluation.outcomes[sketch])
-        assertTrue("is not there" in failed.problem.message, failed.problem.message)
+        assertTrue("is no longer in the model" in failed.problem.message, failed.problem.message)
     }
 
     @Test

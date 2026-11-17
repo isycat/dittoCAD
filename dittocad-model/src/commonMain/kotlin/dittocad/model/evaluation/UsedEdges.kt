@@ -1,8 +1,10 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -30,6 +32,16 @@ sealed interface UsedPlace {
 
     /** A circle round [centre], or where it has [ends], the arc counterclockwise from the first to the second. */
     data class Round(val centre: Vec2, val radius: Double, val ends: Pair<Vec2, Vec2>? = null) : UsedPlace
+
+    /**
+     * Any other edge, as it is: [spline] in the sketch's plane, its z nothing, from where the edge starts to where it
+     * ends, exactly where a B-spline writes the edge (a B-spline, an ellipse, a circle seen aslant), else within
+     * [FITTED] of it.
+     */
+    data class Curved(val spline: BSplineCurve) : UsedPlace {
+        val start: Vec2 get() = spline.points.first().let { Vec2(it.x, it.y) }
+        val end: Vec2 get() = spline.points.last().let { Vec2(it.x, it.y) }
+    }
 }
 
 /** Where the edges a sketch's curves use lie, by the index of the constraint that uses each, and why any cannot be used. */
@@ -45,8 +57,9 @@ fun usedPlaces(sketch: SketchDefinition, frame: Frame, bodies: Map<BodyId, Body>
     val found = sketch.constraints.withIndex().mapNotNull { (index, constraint) ->
         val uses = constraint as? SketchConstraint.UsesEdge ?: return@mapNotNull null
         val curve = curves[uses.curve] ?: return@mapNotNull null
-        val place = edgeOf(uses.edge, bodies)?.let { placeOf(it, frame) }
-        Triple(index, place?.takeIf { fits(curve, it) }, problemOf(curve, place, index))
+        val edge = edgeOf(uses.edge, bodies)
+        val place = edge?.let { placeOf(it, frame, uses.half) }
+        Triple(index, place?.takeIf { fits(curve, it) }, problemOf(curve, place, index, found = edge != null))
     }
     return UsedPlaces(
         found.mapNotNull { (index, place, _) -> place?.let { index to it } }.toMap(),
@@ -66,40 +79,67 @@ fun edgeOf(used: UsedEdge, bodies: Map<BodyId, Body>): Edge? {
 
 /**
  * Where [edge] lies seen square to [frame]: a straight edge's ends, a circle's or an arc's centre, radius and ends where
- * its circle lies square to the frame's normal. Null for any other edge, and for a straight one seen end on.
+ * its circle lies square to the frame's normal, and any other edge as a spline; of an edge that closes on itself, the
+ * [half] asked for, where one is. Null for a straight edge seen end on, and an edge seen as no more than a point.
  */
-fun placeOf(edge: Edge, frame: Frame): UsedPlace? {
+fun placeOf(edge: Edge, frame: Frame, half: Int? = null): UsedPlace? {
     fun flat(point: Vec3) = frame.toLocal(point).let { Vec2(it.x, it.y) }
     return when (val curve = edge.curve) {
         is Line -> UsedPlace.Straight(flat(edge.startVertex.position), flat(edge.endVertex.position))
             .takeIf { it.start.distanceTo(it.end) > SEEN_END_ON }
         is Circle -> {
             val facing = curve.frame.z dot frame.z
-            if (abs(abs(facing) - 1.0) > SLANTED) return null
+            if (abs(abs(facing) - 1.0) > SLANTED) return curvedOf(edge, frame, half)
             val ends = (flat(edge.startVertex.position) to flat(edge.endVertex.position)).takeIf { !edge.isClosed }
             // The edge runs counterclockwise about its circle's axis; seen from behind, the other way round.
             UsedPlace.Round(flat(curve.frame.origin), curve.radius, ends?.let { if (facing > 0) it else it.second to it.first })
         }
-        else -> null
+        else -> curvedOf(edge, frame, half)
     }
 }
 
-/** Whether [place] is of [curve]'s kind: a line's straight, a circle's whole, an arc's a piece of one. */
+/**
+ * [edge] seen square to [frame] as a spline in its plane: the edge's own curve written as a B-spline, its control points
+ * seen square to the plane, which is the curve seen so exactly; of an edge that closes on itself, the [half] asked for,
+ * where one is. Null where it is seen as no more than a point.
+ */
+private fun curvedOf(edge: Edge, frame: Frame, half: Int?): UsedPlace.Curved? {
+    val period = edge.curve.period
+    val end = if (period != null && edge.end <= edge.start) edge.end + period else edge.end
+    val middle = (edge.start + end) / 2
+    val (from, to) = when (half) {
+        null -> edge.start to end
+        0 -> edge.start to middle
+        else -> middle to end
+    }
+    val spline = edge.curve.asSpline(from, to, FITTED)
+    val flat =
+        BSplineCurve(spline.degree, spline.knots, spline.points.map { frame.toLocal(it).let { p -> Vec3(p.x, p.y, 0.0) } }, spline.weights)
+    val reach = flat.points.maxOf { p -> flat.points.maxOf { it.distanceTo(p) } }
+    return UsedPlace.Curved(flat).takeIf { reach > SEEN_END_ON }
+}
+
+/** Whether [place] is of [curve]'s kind: a line's straight, a circle's whole, an arc's a piece of one, a spline's any other. */
 private fun fits(curve: SketchCurve, place: UsedPlace): Boolean = when (curve) {
     is SketchCurve.Line -> place is UsedPlace.Straight
     is SketchCurve.Circle -> place is UsedPlace.Round && place.ends == null
     is SketchCurve.Arc -> place is UsedPlace.Round && place.ends != null
+    is SketchCurve.Spline -> place is UsedPlace.Curved
     is EquationCurve -> false
 }
 
-/** Why the edge constraint #[index] holds [curve] to cannot hold it, found at [place]; null where it can. */
-private fun problemOf(curve: SketchCurve, place: UsedPlace?, index: Int): Problem? {
+/**
+ * Why the edge constraint #[index] holds [curve] to cannot hold it, found at [place], or no longer [found] in the model;
+ * null where it can. The curve stays where it was meanwhile.
+ */
+private fun problemOf(curve: SketchCurve, place: UsedPlace?, index: Int, found: Boolean): Problem? {
     val edge = "the model's edge constraint #${index + 1} holds ${curve.id} to"
     return when {
-        place == null -> Problem(
-            "$edge is not there, or is neither straight nor a circle square to the sketch",
+        !found -> Problem(
+            "$edge is no longer in the model, so the curve stays where it was",
             remedy = "unlink the curve, or use another edge",
         )
+        place == null -> Problem("$edge is now seen end on, as a point", remedy = "unlink the curve, or use another edge")
         !fits(curve, place) -> Problem("$edge is no longer of the curve's kind", remedy = "unlink the curve, or use the edge again")
         else -> null
     }
@@ -108,6 +148,9 @@ private fun problemOf(curve: SketchCurve, place: UsedPlace?, index: Int): Proble
 // How far apart a straight edge's ends must be seen to be a line, and how far from square a circle's axis may stand.
 private const val SEEN_END_ON = 1e-9
 private const val SLANTED = 1e-9
+
+/** How near, in millimetres, a spline written for an edge no B-spline writes exactly keeps to it. */
+const val FITTED = 1e-5
 
 /**
  * Each edge round the face [link] finds among [bodies], every piece of it, named by the two faces it lies between, as
@@ -126,18 +169,30 @@ fun outlineOf(link: FaceLink, bodies: Map<BodyId, Body>): List<Pair<UsedEdge, Ed
     }
 }
 
-/** A sketch with curves added on edges of the model, and how many edges it was asked to use could not be: neither straight nor round square to it. */
+/** A sketch with curves added on edges of the model, and how many edges it was asked to use could not be: seen end on. */
 class Using(val sketch: SketchDefinition, val unusable: Int)
 
 /**
  * [this] sketch, lying in [frame], with a curve on each of [edges] not already used, held there: a line on a straight
- * edge, a circle or an arc on a round one, sharing a point wherever two meet. An edge that is neither straight nor round
- * square to the sketch is counted, not used.
+ * edge, a circle or an arc on one round square to the sketch, a spline on any other, sharing a point wherever two meet;
+ * on an edge that closes on itself and is no circle square to the sketch, a spline on each half. An edge seen end on is
+ * counted, not used.
  */
 fun SketchDefinition.using(edges: List<Pair<UsedEdge, Edge>>, frame: Frame): Using {
     val taken = constraints.filterIsInstance<SketchConstraint.UsesEdge>().map { it.edge }.toSet()
     val fresh = edges.filter { it.first !in taken }.distinctBy { it.first }
-    val placed = fresh.map { (used, edge) -> used to placeOf(edge, frame) }
+    val placed = fresh.flatMap { (used, edge) ->
+        when (val place = placeOf(edge, frame)) {
+            is UsedPlace.Curved -> if (edge.isClosed) {
+                (0..1).map {
+                    Triple(used, it, placeOf(edge, frame, it))
+                }
+            } else {
+                listOf(Triple(used, null, place))
+            }
+            else -> listOf(Triple(used, null, place))
+        }
+    }
     val points = HashMap<Pair<Long, Long>, SketchPointId>()
 
     // A point at [at], or the one already made there, so curves meeting at a corner share it.
@@ -146,7 +201,7 @@ fun SketchDefinition.using(edges: List<Pair<UsedEdge, Edge>>, frame: Frame): Usi
         points[key]?.let { return this to it }
         return addingPoint(at.x, at.y).also { points[key] = it.second }
     }
-    val sketch = placed.fold(this) { sketch, (used, place) ->
+    val sketch = placed.fold(this) { sketch, (used, half, place) ->
         val (drawn, curve) = when (place) {
             null -> return@fold sketch
             is UsedPlace.Straight -> {
@@ -165,10 +220,26 @@ fun SketchDefinition.using(edges: List<Pair<UsedEdge, Edge>>, frame: Frame): Usi
                     }
                 }
             }
+            is UsedPlace.Curved -> {
+                val (withStart, start) = sketch.pointAt(place.start)
+                val (withEnd, end) = withStart.pointAt(place.end)
+                withEnd.addingCurve { splineOf(it, start, end, place.spline) }
+            }
         }
-        drawn.constrained(SketchConstraint.UsesEdge(curve, used))
+        drawn.constrained(SketchConstraint.UsesEdge(curve, used, half))
     }
-    return Using(sketch, placed.count { it.second == null })
+    return Using(sketch, placed.count { it.third == null })
+}
+
+/** A sketch's spline [id] from [start] to [end], of [shape], a B-spline in the sketch's plane. */
+fun splineOf(id: SketchCurveId, start: SketchPointId, end: SketchPointId, shape: BSplineCurve, construction: Boolean = false) =
+    SketchCurve.Spline(id, start, end, shape.degree, shape.knots, shape.points.map { listOf(it.x, it.y) }, shape.weights, construction)
+
+/** [spline]'s shape as a B-spline in the sketch's plane, its z nothing, moved so it starts at [start]. */
+fun shapeOf(spline: SketchCurve.Spline, start: Vec2? = null): BSplineCurve {
+    val first = spline.controls.first()
+    val (dx, dy) = start?.let { (it.x - first[0]) to (it.y - first[1]) } ?: (0.0 to 0.0)
+    return BSplineCurve(spline.degree, spline.knots, spline.controls.map { Vec3(it[0] + dx, it[1] + dy, 0.0) }, spline.weights)
 }
 
 /**
@@ -186,7 +257,11 @@ fun SketchDefinition.unlinking(curves: Set<SketchCurveId>, geometry: SketchGeome
         },
         curves = this.curves.map { curve ->
             val radius = geometry.radii[curve.id]?.takeIf { curve.id in curves }
-            radius?.let(curve::withRadius) ?: curve
+            val shape = geometry.splines[curve.id]?.takeIf { curve.id in curves && curve is SketchCurve.Spline }
+            when {
+                shape != null && curve is SketchCurve.Spline -> splineOf(curve.id, curve.start, curve.end, shape, curve.construction)
+                else -> radius?.let(curve::withRadius) ?: curve
+            }
         },
         constraints = constraints - freed.toSet(),
     )

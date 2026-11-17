@@ -25,6 +25,7 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
             is SketchCurve.Circle -> "Circle" + radius(id)
             is SketchCurve.Arc -> "Arc" + radius(id)
             is EquationCurve -> equationName(curve)
+            is SketchCurve.Spline -> "Spline"
         }
         // A construction curve is named as one: "Construction line 30 mm".
         return if (curve.construction) "Construction " + named.replaceFirstChar(Char::lowercase) else named

@@ -83,6 +83,7 @@ private class PlacedWall(val curve: SketchCurve, val at: Vec2, val out: Vec2, va
         is SketchCurve.Circle -> "Circle"
         is SketchCurve.Arc -> "Arc"
         is EquationCurve -> "Curve"
+        is SketchCurve.Spline -> "Spline"
     }
 
     /** How far the wall stands out as [geometry] solves the sketch, measured where it stands now. */

@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
@@ -15,9 +16,12 @@ internal fun SketchDefinition.curveOf(id: SketchCurveId): SketchCurve? = curves.
  * whole line, a circle or an arc round its whole circle.
  */
 internal object Nearest {
-    /** The point of [curve] nearest [point]: square to a line, on a round towards the point. */
+    /** The point of [curve] nearest [point]: square to a line, on a round towards the point, or on a spline. */
     fun toCurve(point: Vec2, curve: SketchCurve, solved: SolvedSketch): Vec2? = when (curve) {
         is SketchCurve.Line -> ends(curve, solved)?.let { (a, b) -> foot(point, a, b) }
+        is SketchCurve.Spline -> solved.geometry.splines[curve.id]?.let { spline ->
+            spline.point(spline.parameter(Vec3(point.x, point.y, 0.0))).let { Vec2(it.x, it.y) }
+        }
         else -> round(curve, solved)?.let { (centre, radius) ->
             (point - centre).takeIf { it.length > 0.0 }?.let { centre + it * (radius / it.length) }
         }

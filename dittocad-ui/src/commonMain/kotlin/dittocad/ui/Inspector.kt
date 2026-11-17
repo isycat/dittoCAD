@@ -354,6 +354,7 @@ private fun JointsSection(session: Session) {
         }
         joined.problems[index]?.let { FailureCard(Failure("${joint.name} does not hold", it.message, hint = it.remedy)) }
         if (index in joined.redundant) Caption(REDUNDANT)
+        if (joint.holds.stops) session.view.stopped?.let { Caption(it) }
         val scope = rememberCoroutineScope()
         InspectorButtons {
             if (joint.holds.stops) InspectorAction(SWEEP, Icons.Outlined.PlayArrow) { scope.launch { session.sweep(index) } }

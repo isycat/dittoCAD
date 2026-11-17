@@ -1,0 +1,145 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.sin
+
+/**
+ * [this] curve from [from] to [to] as a B-spline: exactly for a line, a circle, an ellipse and a B-spline, which a
+ * B-spline writes as they are (a circle's and an ellipse's arcs as rational quadratics); any other within [tolerance]
+ * of it, a cubic through points of it with its own direction at each, closer together where it bends.
+ */
+fun Curve.asSpline(from: Double, to: Double, tolerance: Double): BSplineCurve = when (this) {
+    is BSplineCurve -> between(from, to)
+    is Line -> BSplineCurve(1, listOf(from, from, to, to), listOf(point(from), point(to)))
+    is Circle -> conicArc(frame.origin, frame.x * radius, frame.y * radius, from, to)
+    is Ellipse -> conicArc(frame.origin, frame.x * major, frame.y * minor, from, to)
+    else -> hermiteThrough(::point, ::derivative, from, to, tolerance)
+}
+
+/**
+ * [this] curve, which lies in the plane square to [up], offset [distance] to its left in that plane, seen from [up]
+ * (to its right where [distance] is negative), within [tolerance]: a cubic through points of the offset, its direction
+ * there at each. Where it bends tighter than [distance] the offset folds back on itself, as an offset does.
+ */
+fun BSplineCurve.offsetInPlane(distance: Double, up: Vec3, tolerance: Double): BSplineCurve {
+    if (distance == 0.0) return this
+    val left = { t: Double -> (up cross derivative(t)).let { it * (1 / it.length) } }
+    // The left's turn along the curve: the turn of up × C', less what of it runs along the left itself.
+    val turning = { t: Double ->
+        val across = up cross derivative(t)
+        val turn = up cross secondDerivative(t)
+        val unit = across * (1 / across.length)
+        (turn - unit * (unit dot turn)) * (1 / across.length)
+    }
+    return hermiteThrough({ point(it) + left(it) * distance }, { derivative(it) + turning(it) * distance }, from, to, tolerance)
+}
+
+/**
+ * [this] curve from [s] to [t], clamped at both: each knot inserted until it is written as often as the degree, by
+ * Boehm's algorithm on the weighted control points (The NURBS Book, A5.1), so the piece of a rational curve is that
+ * curve exactly. A parameter outside the knots is taken at the nearer end.
+ */
+fun BSplineCurve.between(s: Double, t: Double): BSplineCurve = splitAt(s).second.splitAt(t).first
+
+/** [this] curve cut at [t] into the piece before it and the piece after, each clamped; at an end, the whole curve on both sides. */
+fun BSplineCurve.splitAt(t: Double): Pair<BSplineCurve, BSplineCurve> {
+    if (t <= from || t >= to) return this to this
+    val p = degree
+    val weighted = weights
+    // Each control point weighed, with its weight last: what knot insertion acts on for a rational curve.
+    val start = points.mapIndexed { i, q -> (weighted?.get(i) ?: 1.0).let { w -> doubleArrayOf(q.x * w, q.y * w, q.z * w, w) } }
+    val (knotsAfter, homogeneous) = (knots.count { it == t } until p).fold(knots to start) { (knots, net), _ ->
+        val k = knots.indexOfLast { it <= t }
+        val next = (0..net.size).map { i ->
+            when {
+                i <= k - p -> net[i]
+                i <= k -> ((t - knots[i]) / (knots[i + p] - knots[i])).let { a ->
+                    DoubleArray(WEIGHED) {
+                        net[i][it] * a +
+                            net[i - 1][it] * (1 - a)
+                    }
+                }
+                else -> net[i - 1]
+            }
+        }
+        (knots.take(k + 1) + t + knots.drop(k + 1)) to next
+    }
+    val cut = knotsAfter.indexOfFirst { it == t }
+    fun curve(knots: List<Double>, net: List<DoubleArray>) = BSplineCurve(
+        p,
+        knots,
+        net.map { Vec3(it[0] / it[WEIGHT], it[1] / it[WEIGHT], it[2] / it[WEIGHT]) },
+        net.map { it[WEIGHT] }.takeIf { weighted != null },
+    )
+    return curve(knotsAfter.take(cut + p) + t, homogeneous.take(cut)) to curve(listOf(t) + knotsAfter.drop(cut), homogeneous.drop(cut - 1))
+}
+
+/**
+ * The arc of the ellipse about [centre] with half axes [x] and [y], from angle [from] to [to] anticlockwise, as a
+ * rational quadratic: a piece for each quarter turn or less, its middle control point where the tangents at its ends
+ * meet, weighed by the cosine of half its turn (The NURBS Book, A7.1).
+ */
+fun conicArc(centre: Vec3, x: Vec3, y: Vec3, from: Double, to: Double): BSplineCurve {
+    val pieces = max(1, ceil((to - from) / (PI / 2) - SAME_TURN).toInt())
+    val turn = (to - from) / pieces
+    val at = { angle: Double, stretch: Double -> centre + (x * cos(angle) + y * sin(angle)) * stretch }
+    val middle = cos(turn / 2)
+    val points = listOf(at(from, 1.0)) + (0 until pieces).flatMap { i ->
+        val a = from + turn * i
+        listOf(at(a + turn / 2, 1 / middle), at(a + turn, 1.0))
+    }
+    val weights = listOf(1.0) + (0 until pieces).flatMap { listOf(middle, 1.0) }
+    val joints = (1 until pieces).flatMap { i -> (from + turn * i).let { listOf(it, it) } }
+    return BSplineCurve(2, listOf(from, from, from) + joints + listOf(to, to, to), points, weights)
+}
+
+/**
+ * The curve at [point], its direction [derivative], from [from] to [to] as a cubic B-spline through points of it, its
+ * direction there at each: a span halved until its middle lies within [tolerance] of the curve's, or it is
+ * [SMALLEST_SPAN] of the whole long.
+ */
+private fun hermiteThrough(
+    point: (Double) -> Vec3,
+    derivative: (Double) -> Vec3,
+    from: Double,
+    to: Double,
+    tolerance: Double,
+): BSplineCurve {
+    val range = to - from
+    fun piece(a: Double, b: Double): List<Vec3> {
+        val third = (b - a) / 3
+        return listOf(point(a) + derivative(a) * third, point(b) - derivative(b) * third, point(b))
+    }
+    fun middleOf(a: Double, b: Double): Vec3 = piece(a, b).let { (c1, c2, end) ->
+        (point(a) + (c1 + c2) * INNER_WEIGHT + end) * (1.0 / WEIGHTS_SUM)
+    }
+    val cuts = mutableListOf(from, to)
+    var i = 0
+    while (i < cuts.size - 1) {
+        val (a, b) = cuts[i] to cuts[i + 1]
+        val m = (a + b) / 2
+        if (b - a > range * SMALLEST_SPAN && middleOf(a, b).distanceTo(point(m)) > tolerance) cuts.add(i + 1, m) else i++
+    }
+    val points = listOf(point(from)) + cuts.zipWithNext { a, b -> piece(a, b) }.flatten()
+    val knots = listOf(from) + cuts.flatMap { listOf(it, it, it) } + to
+    return BSplineCurve(CUBIC, knots, points)
+}
+
+// The weighed coordinates of a control point, and where its weight is among them.
+private const val WEIGHED = 4
+private const val WEIGHT = 3
+private const val CUBIC = 3
+
+// A cubic's middle weighs its inner control points three times its ends, of eight in all (Bernstein, at a half).
+private const val INNER_WEIGHT = 3.0
+private const val WEIGHTS_SUM = 8.0
+
+// A turn this little past a quarter, as a share of one, is a quarter: rounding does not add a piece.
+private const val SAME_TURN = 1e-9
+
+// The shortest span a fitted spline is cut to, as a share of the whole.
+private const val SMALLEST_SPAN = 1.0 / 4096

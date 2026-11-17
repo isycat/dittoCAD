@@ -65,14 +65,34 @@ internal fun rulingBranches(
     val height = { theta: Double, sign: Double -> (-beta(theta) + sign * sqrt(max(0.0, discriminant(theta)))) / a }
     val at = { theta: Double, sign: Double -> cylinder.point(Vec2(theta, level + height(theta, sign))) }
     val deepest = { theta: Double -> cylinder.point(Vec2(theta, level - beta(theta) / a)) }
-    val meeting = Meeting(cylinder, other)
     val turns = Turns(discriminant, cylinder.radius, tolerance) { abs(other.signedDistance(deepest(it))) <= tolerance.linear }
-    val (touchAngles, crossings) = turns.touches to turns.crossings
+    return turningBranches(Meeting(cylinder, other), Turned(discriminant, turns.touches, turns.crossings, cylinder.radius), at, deepest)
+}
+
+/**
+ * What the lines of one surface, each at an angle, do at another, told by the discriminant [positive] where a line
+ * crosses it twice: the angles of its [touches] and [crossings], and the [size] of the surface the lines are of.
+ */
+internal class Turned(val positive: Harmonic, val touches: List<Double>, val crossings: List<Double>, val size: Double)
+
+/**
+ * The branches of [meeting] its lines' turns give: two that go all round where every line crosses twice, a loop
+ * between two crossings, and the branches through each touch. [at] is the curve's point on the line at an angle, by
+ * the sign of its root; [deepest] the point midway between the two.
+ */
+internal fun turningBranches(
+    meeting: Meeting,
+    turned: Turned,
+    at: (Double, Double) -> Vec3,
+    deepest: (Double) -> Vec3,
+): SurfaceIntersection.Curves {
+    val (first, other) = meeting.first to meeting.second
+    val (discriminant, touchAngles, crossings) = Triple(turned.positive, turned.touches, turned.crossings)
     val touched = { from: Double, to: Double -> touchAngles.any { wrapped(it, from, TWO_PI) < from + (to - from) } }
     val plain = when {
         crossings.isEmpty() && (discriminant(0.0) <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
         crossings.isEmpty() -> listOf(1.0, -1.0).map { sign ->
-            IntersectionCurve(cylinder, other, meeting.trace(0.0..TWO_PI, true) { theta -> at(theta, sign) })
+            IntersectionCurve(first, other, meeting.trace(0.0..TWO_PI, true) { theta -> at(theta, sign) })
         }
         else -> crossings.zip(crossings.drop(1) + (crossings.first() + TWO_PI))
             .filter { (from, to) -> discriminant((from + to) / 2) > 0.0 && !touched(from, to) }
@@ -80,15 +100,15 @@ internal fun rulingBranches(
                 val middle = (from + to) / 2
                 val half = (to - from) / 2
                 val guide = { phi: Double -> at(middle - half * cos(phi), if (sin(phi) >= 0.0) 1.0 else -1.0) }
-                IntersectionCurve(cylinder, other, meeting.trace(0.0..TWO_PI, true, guide))
+                IntersectionCurve(first, other, meeting.trace(0.0..TWO_PI, true, guide))
             }
     }
     if (touchAngles.isEmpty()) return SurfaceIntersection.Curves(plain)
-    val touches = touchAngles.map { Touch(cylinder, other, deepest(it)) }
+    val touches = touchAngles.map { Touch(first, other, deepest(it)) }
     val reached = List(REGION_SAMPLES) { TWO_PI * it / REGION_SAMPLES }.filter { discriminant(it) >= 0.0 }
         .flatMap { listOf(at(it, 1.0), at(it, -1.0)) } + touches.map(Touch::point)
     val box = Aabb.of(reached)
-    val margin = Vec3(1.0, 1.0, 1.0) * (box.size.length * REGION_MARGIN + cylinder.radius * REGION_MARGIN)
+    val margin = Vec3(1.0, 1.0, 1.0) * (box.size.length * REGION_MARGIN + turned.size * REGION_MARGIN)
     val region = Aabb(box.min - margin, box.max + margin)
     return SurfaceIntersection.Curves(plain + touchingBranches(meeting, touches, region), touches.map(Touch::point))
 }
@@ -98,7 +118,7 @@ internal fun rulingBranches(
  * [discriminant] D of the quadric along them: its [touches] and [crossings], as angles. [shallow] says whether the line at
  * an angle passes no deeper into the quadric than the tolerance.
  */
-private class Turns(discriminant: Harmonic, radius: Double, tolerance: Tolerance, shallow: (Double) -> Boolean) {
+internal class Turns(discriminant: Harmonic, radius: Double, tolerance: Tolerance, shallow: (Double) -> Boolean) {
     private val zeros = discriminant.zeros()
 
     // Where D comes down to a minimum without reaching zero, the line there passes through the quadric, deepest midway

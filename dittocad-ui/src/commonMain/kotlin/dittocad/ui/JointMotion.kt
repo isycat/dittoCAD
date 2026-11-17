@@ -1,6 +1,9 @@
 package dittocad.ui
 
 import dittocad.code.Checked
+import dittocad.model.document.PartId
+import dittocad.model.evaluation.Collisions
+import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.evaluateExpression
 import kotlinx.coroutines.delay
 
@@ -26,11 +29,33 @@ internal suspend fun Session.sweep(index: Int) {
     }
     beginGesture()
     val write = { size: Double -> if (joint.holds.length) Units.written.length(size) else Units.written.angle(size) }
+    val start = document
+    val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
+    val parts = document.parts.map { it.id }
+    // Parts already in each other's space are left to pass through each other.
+    val already = Collisions.pairs(start, bodies)
+    view.stopped = null
     try {
-        for (step in 0..2 * SWEEP_STEPS) {
-            val share = if (step <= SWEEP_STEPS) step.toDouble() / SWEEP_STEPS else (2 * SWEEP_STEPS - step).toDouble() / SWEEP_STEPS
+        var share = 0.0
+        var step = 0
+        var going = true
+        while (step <= 2 * SWEEP_STEPS) {
             if (document.joints.getOrNull(index)?.name != joint.name) break
-            drive(index, write(from + (to - from) * share))
+            val next = if (step <= SWEEP_STEPS) step.toDouble() / SWEEP_STEPS else (2 * SWEEP_STEPS - step).toDouble() / SWEEP_STEPS
+            drive(index, write(from + (to - from) * next))
+            // A part run into another stops the sweep there, back to where it was, and it turns back.
+            val moved = parts.filter { Joining.placementOf(document, it) != Joining.placementOf(start, it) }.toSet()
+            val hit = if (going && moved.isNotEmpty()) Collisions.first(document, bodies, moved, already) else null
+            if (hit != null) {
+                drive(index, write(from + (to - from) * share))
+                view.stopped = "Stopped where ${document.part(hit.first).name} runs into ${document.part(hit.second).name}"
+                going = false
+                step = 2 * SWEEP_STEPS - (share * SWEEP_STEPS).toInt()
+            } else {
+                share = next
+            }
+            if (step == SWEEP_STEPS) going = false
+            step++
             delay(SWEEP_FRAME_MILLIS)
         }
     } finally {

@@ -36,10 +36,11 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
      * of the spread that lie that near, or near enough to stand for one that does, and half as much again. It is
      * measured, not proven: a surface that bends far more sharply between those points than at any of them would
      * escape it. Near a point the net closes to the surface bends the more sharply the nearer that point, without
-     * bound at it, and no spread of points stands for that: the bend is measured there itself ([towards]), and those
-     * of the spread nearer the point than anything within reach of [p] stand for none of it.
+     * bound at it, and no spread of points stands for that: the bend is measured there itself ([towards]), by [bendNear]
+     * where the surface's point nearest one about [p] is found sooner than from nothing, and those of the spread nearer
+     * the point than anything within reach of [p] stand for none of it.
      */
-    fun bound(p: Vec3, reach: Double): Double {
+    fun bound(p: Vec3, reach: Double, bendNear: (Vec3) -> Double = bendAt): Double {
         val near = reach + spread
         val closing = closings.minByOrNull { it.distanceTo(p) }?.takeIf { it.distanceTo(p) <= near }
         val clear = closing?.let { it.distanceTo(p) - reach } ?: 0.0
@@ -48,7 +49,7 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
             val stands = point.distanceTo(p) <= near && (closing == null || point.distanceTo(closing) >= clear)
             if (stands) unbounded(bends[at].bend) else Double.NaN
         }
-        val towards = closing?.let { towards(it, p, reach) }
+        val towards = closing?.let { towards(it, p, reach, bendNear) }
         return maxOf(most ?: if (towards == null) sharpest else 0.0, towards ?: 0.0) * BEND_MARGIN
     }
 
@@ -57,10 +58,10 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
      * [p] and where it comes nearest the point within that reach, whichever is more. Without bound where the point
      * itself lies about that near ([closesWithin]).
      */
-    private fun towards(closing: Vec3, p: Vec3, reach: Double): Double {
+    private fun towards(closing: Vec3, p: Vec3, reach: Double, bendNear: (Vec3) -> Double): Double {
         val away = p.distanceTo(closing)
         if (away <= CLOSING_CLEAR * reach) return Double.POSITIVE_INFINITY
-        return maxOf(unbounded(bendAt(p)), unbounded(bendAt(p + (closing - p) * (reach / away))))
+        return maxOf(unbounded(bendNear(p)), unbounded(bendNear(p + (closing - p) * (reach / away))))
     }
 
     /** Whether a point the net closes to lies so near [p] that the bend within [reach] of it has no bound. */

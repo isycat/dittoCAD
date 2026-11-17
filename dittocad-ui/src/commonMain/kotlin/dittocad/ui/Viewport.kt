@@ -35,6 +35,7 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
@@ -585,6 +586,7 @@ private class ViewportGestures(private val session: Session, private val picture
 
     // The part picked whole that the primary button went down on, with the document looked at whole, which the drag moves.
     private var draggingPart: PartDrag? = null
+    private var passing = false
 
     // Whether the button held went down on nothing of an open sketch, so the drag draws a box to pick in.
     private var boxing = false
@@ -627,6 +629,8 @@ private class ViewportGestures(private val session: Session, private val picture
             lastAt = change.uptimeMillis
             val at = change.position
             followCtrl(event)
+            // Alt held while a part is dragged lets it pass through others, while it is held.
+            passing = event.keyboardModifiers.isAltPressed
             when (event.type) {
                 PointerEventType.Press -> if (held == null && !change.isConsumed) {
                     pressedAt = change.uptimeMillis
@@ -755,6 +759,7 @@ private class ViewportGestures(private val session: Session, private val picture
                 session.dragPart(
                     checkNotNull(draggingPart),
                     aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second),
+                    passing,
                 )
             }
             boxing -> session.view.sketch.box = SketchBox(start, at)
@@ -801,6 +806,7 @@ private class ViewportGestures(private val session: Session, private val picture
         }
         // A part dragged is one edit; one only pressed on, a click.
         draggingPart?.let {
+            session.view.partDragSays = null
             session.endGesture()
             if (dragging) session.offerJoint(it.part, it.snapped)
         }
