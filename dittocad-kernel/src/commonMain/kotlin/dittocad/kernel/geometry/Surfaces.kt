@@ -105,7 +105,7 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
         val spineBend = spine.curvatureNear(p, reach + radius)
         if (spineBend * radius < 1.0) maxOf(1.0 / radius, spineBend / (1.0 - spineBend * radius)) else Double.POSITIVE_INFINITY
     }
-    is Ruled -> notCrossable()
+    is Ruled -> bendBound(p, reach)
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> bends.bound(p, reach)
     is OffsetSurface -> bends.bound(p, reach)

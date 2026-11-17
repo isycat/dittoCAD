@@ -33,7 +33,7 @@ private const val PIECE = WIDTH / PIECES
 private const val TURN = 0.35
 
 /** The most the top is asked while one cutter is taken from the block and the block kept within it, a quarter above what it takes. */
-private const val CUT_ASKS = 100_000L
+private const val CUT_ASKS = 53_000L
 
 private fun height(x: Double) = 2.0 + 0.3 * sin(1.7 * x)
 

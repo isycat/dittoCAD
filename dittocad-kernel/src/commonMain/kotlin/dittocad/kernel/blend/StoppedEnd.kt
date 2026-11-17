@@ -1,0 +1,59 @@
+package dittocad.kernel.blend
+
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Containment
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
+import kotlin.math.abs
+
+/**
+ * One blend reaching a corner whose third face `z` turns away from it, as a pocket's round wall does from its flat wall
+ * where the two meet in a concave upright, or runs on smoothly from one of its faces while its edge runs on into one
+ * not blended, as a round wall from a corner's round: no edge of `z` there runs back over the blend, and one leaves the
+ * corner away from it, and one of the blend's faces goes on past the corner under where it would run. The blend's contacts would cross `z`'s surface only past its edges, if at all, so the blend
+ * cannot end on `z`. The edge has ended, and its blend ends with it, square to it, in a flat face across its section:
+ * swept on, it would cut a groove along the face beyond for as long as the body goes on under it. Each contact ends on
+ * that plane; where it ends on an edge of `z` the edge ends there too, and the face between the end and the corner is
+ * `z`'s, else the contact's own face's. Null at any other corner.
+ */
+internal fun Corners.stoppedEnd(vertex: Vertex, ending: Ending, z: Face, onX: Edge, onY: Edge): Joint? {
+    val into = leaving(ending.edge, vertex)
+    val leaving = listOf(onX, onY).map { leaving(it, vertex) dot into }
+    if (leaving.any { it > tolerance.angular } || leaving.none { it < -tolerance.angular }) return null
+    val (x, y) = ending.first to ending.second
+    val near = vertex.position
+    // One of its faces goes on past the end, under where the blend would run: past an end where it leaves the body, as
+    // round a convex corner's round, the blend runs on and is cut off further on.
+    val past = near - into * ending.size
+    val goesOn = listOf(x, y).count { face ->
+        abs(face.surface.signedDistance(past)) <= tolerance.linear && face.locate(past, tolerance) != Containment.OUTSIDE
+    }
+    if (goesOn != 1) return null
+    val plane = Plane(Frame.fromZ(near, into))
+    val (endX, endY) = listOf(x, y).map { Vertex(crossingNear(ending.contactOn(it), plane, near, ending.size, tolerance)) }
+    val sides = listOf(x to onX, y to onY).zip(listOf(endX, endY)).map { (faceAndEdge, end) ->
+        val (face, edge) = faceAndEdge
+        Triple(if (edge.distanceTo(end.position) <= tolerance.linear) z else face, edge, end)
+    }
+    val toCorner = sides.map { (_, _, end) -> segment(end, vertex) }
+    val section = sectionNear(ending.surface, plane, near, ending.size, tolerance, listOf(endX.position, endY.position))
+    val cap = along(section, endX, endY, near)
+    val capName = FaceName(listOf(x, y, z).map { it.name.value }.sorted().joinToString("|", "$name[", "].end"))
+    val face = Face(plane, true, listOf(closedLoop(listOf(cap) + toCorner, plane, true)), capName)
+    return Joint(
+        ends = sides.filter { (onFace) -> onFace === z }.associate { (_, edge, end) -> edge to end },
+        contacts = mapOf((ending.edge to x) to endX, (ending.edge to y) to endY),
+        links = sides.zip(toCorner).groupBy({ it.first.first }, { it.second }),
+        blendEnds = mapOf(ending.edge to listOf(cap)),
+        corners = listOf(face),
+    )
+}
+
+/** The unit direction [edge] leaves [vertex] in. */
+private fun leaving(edge: Edge, vertex: Vertex): Vec3 =
+    if (vertex === edge.startVertex) edge.curve.derivative(edge.start).normalized() else -edge.curve.derivative(edge.end).normalized()

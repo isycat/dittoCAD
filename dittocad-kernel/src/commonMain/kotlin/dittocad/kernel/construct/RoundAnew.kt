@@ -178,6 +178,8 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
     /** A point of the round's middle line, and how far it lies from each of the two faces, by their own normals. */
     private val centre: Vec3 = when (val surface = round.surface) {
         is BSplineSurface -> middle - surface.gradient(middle).normalized() / surface.bending(middle).sharpest
+        // On its own axis: an edge a file fitted along the round lies a little off it, and its middle line would too.
+        is Cylinder -> surface.frame.origin + surface.frame.z * ((middle - surface.frame.origin) dot surface.frame.z)
         else -> middle - surface.gradient(middle) * radius
     }
 

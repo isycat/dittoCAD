@@ -20,7 +20,8 @@ import kotlin.math.abs
 /**
  * Two blends of one kind sharing face `s` at a corner of three faces, any of them on curved faces or edges or of varying
  * radius: each touches `s` along its contact, so the two surfaces touch where those contacts cross, and their seam is
- * the branch of their meeting leaving that point, down to the edge `g` between their other faces. Where they reach `g`
+ * the branch of their meeting leaving that point, down to the edge `g` between their other faces. Two chamfers cross
+ * there instead, and their seam is the branch of their crossing between the same two points. Where they reach `g`
  * unevenly, the seam ends on the nearer one's contact with its other face, and that face cuts the farther one on to
  * where it reaches `g`, as two fillets of one radius do.
  */
@@ -92,6 +93,8 @@ internal class TouchingMitre(
      * level two radii below the face they share.
      */
     private fun seam(start: Vertex, to: Vec3): Curve {
+        // Chamfers do not touch where their contacts cross: they cross there, at the angle between their surfaces.
+        if (a.flat && b.flat) return between(a.surface, b.surface, start.position, to, tolerance)
         val margin = Vec3(1.0, 1.0, 1.0) * (start.position.distanceTo(to) * SEAM_MARGIN)
         val low = Vec3(minOf(start.position.x, to.x), minOf(start.position.y, to.y), minOf(start.position.z, to.z)) - margin
         val high = Vec3(maxOf(start.position.x, to.x), maxOf(start.position.y, to.y), maxOf(start.position.z, to.z)) + margin

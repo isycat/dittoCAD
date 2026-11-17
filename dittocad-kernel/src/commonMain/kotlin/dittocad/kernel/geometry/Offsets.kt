@@ -4,13 +4,14 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Matrix3
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
  * The surface moved [distance] along its natural normal: every analytic surface's offset is one of its own kind, which
- * keeps a rolling ball's centre path and its contacts exact. An offset that would turn a surface inside out has none.
+ * keeps a rolling ball's centre path and its contacts exact, and a B-spline's is drawn over its parameters. An offset that would turn a surface inside out has none.
  */
 internal fun Surface.offset(distance: Double): Surface = when (this) {
     is Plane -> Plane(Frame(frame.origin + frame.z * distance, frame.x, frame.y))
@@ -21,8 +22,8 @@ internal fun Surface.offset(distance: Double): Surface = when (this) {
     is Pipe -> copy(radius = positive(radius + distance))
     is Ruled -> notCrossable()
     is SetbackPatch -> notCrossable()
-    is BSplineSurface -> notOffset()
-    is OffsetSurface -> base.notOffset()
+    is BSplineSurface -> OffsetSurface(this, distance)
+    is OffsetSurface -> OffsetSurface(base, this.distance + distance)
 }
 
 /**
@@ -68,10 +69,11 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
     is Torus -> torusHessian(this, p)
     is Cone -> around(frame, p).let { (radial, distance) -> circling(frame.z, radial, 1.0 / (distance * sqrt(1.0 + slope * slope))) }
     is Pipe -> pipeHessian(this, p)
-    is Ruled -> notCrossable()
+    is Ruled -> distanceHessian(p)
     is SetbackPatch -> notCrossable()
-    is BSplineSurface -> distanceHessian(p)
-    is OffsetSurface -> distanceHessian(p)
+    is BSplineSurface -> pastSides(p, spanU to spanV, periodU != null, ::distanceGradient) ?: distanceHessian(p)
+    is OffsetSurface -> pastSides(p, base.spanU to base.spanV, periodU != null) { normal(parameters(it)) }
+        ?: distanceHessian(p)
 }
 
 /** The unit direction from [frame]'s z axis to [p], square to the axis, with the distance. */
@@ -165,3 +167,49 @@ internal fun bending(velocity: Vec3, acceleration: Vec3): Vec3 {
     val speed = velocity dot velocity
     return (acceleration - velocity * ((acceleration dot velocity) / speed)) / speed
 }
+
+/**
+ * The second derivatives of the signed distance at [p] where it lies past a side of its patch, spanning the [spans]
+ * of u and v and open along u unless [closedU]; null where it does not. Its nearest point is then on
+ * that side, and [p] stands off it sideways, not only along the normal there as a point over the side itself does.
+ * Out there the nearest point runs along the side and the distance is to the patch carried on straight past it: the
+ * patch's own bend across the side is not the surface's. Past one side they are measured from how the [gradient]
+ * changes about [p]; past two, at a corner, the gradient is the corner's normal and does not change. A fillet's centre
+ * path running on past a B-spline wall's end, where the wall's offset is flat, bent by the wall's bend at its end, and
+ * the fillet's derivatives there were a tenth out, its volume three parts in a million.
+ */
+private fun Surface.pastSides(
+    p: Vec3,
+    spans: Pair<ClosedFloatingPointRange<Double>, ClosedFloatingPointRange<Double>>,
+    closedU: Boolean,
+    gradient: (Vec3) -> Vec3,
+): Matrix3? {
+    val (spanU, spanV) = spans
+    val uv = parameters(p)
+    val pastU = !closedU && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
+    val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
+    val (offset, normal) = (p - point(uv)) to normal(uv)
+    val sideways = (offset - normal * (offset dot normal)).length > SIDEWAYS * maxOf(1.0, p.length)
+    return when {
+        !sideways || (!pastU && !pastV) -> null
+        pastU && pastV -> Matrix3.ZERO
+        else -> measuredHessian(p, gradient)
+    }
+}
+
+/** How far sideways, as a share of a point's distance from the origin, a point stands off a side of a patch to lie past it. */
+private const val SIDEWAYS = 1e-9
+
+/** The second derivatives of a distance whose [gradient] is known, measured about [p] over a step as fine as rounding allows. */
+private fun measuredHessian(p: Vec3, gradient: (Vec3) -> Vec3): Matrix3 {
+    val step = MEASURE_STEP * maxOf(1.0, p.length)
+    val (x, y, z) = listOf(Vec3.X, Vec3.Y, Vec3.Z).map { axis -> (gradient(p + axis * step) - gradient(p - axis * step)) / (step + step) }
+    // Each row as measured and each column, averaged: the distance's second derivatives are the same either way.
+    val measured = Matrix3(Vec3(x.x, y.x, z.x), Vec3(x.y, y.y, z.y), Vec3(x.z, y.z, z.z))
+    return (measured + Matrix3(x, y, z)) * HALF
+}
+
+/** The step, as a share of a point's distance from the origin, the gradient is measured over past its side: its error goes as its square. */
+private const val MEASURE_STEP = 1e-6
+
+private const val HALF = 0.5

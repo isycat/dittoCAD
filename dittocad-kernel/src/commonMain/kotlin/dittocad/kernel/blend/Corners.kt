@@ -1,7 +1,10 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
@@ -145,7 +148,8 @@ internal class Corners(
     /**
      * One straight blend reaching a corner of three faces whose third face is curved, or meets its two along curves, as
      * where an earlier fillet cut the edge short: its contacts end where they cross those curves, and the third face's
-     * surface cuts it between them. Null at any other corner.
+     * surface cuts it between them; where that face turns away from the blend, it stops square to its edge
+     * ([stoppedEnd]). Null at any other corner.
      */
     private fun curvedEnd(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? {
         val sweep = edges.mapNotNull(sweeps::get).singleOrNull() ?: return null
@@ -157,8 +161,12 @@ internal class Corners(
             edges.single { edge -> turns.count { it.touches(edge) && (it.face === a || it.face === b) } == 2 }
         }
         val (onX, onY) = between(x, z) to between(y, z)
-        val endX = Vertex(reachOn(sweep.contact(x), onX, z, vertex, sweep))
-        val endY = Vertex(reachOn(sweep.contact(y), onY, z, vertex, sweep))
+        val reached =
+            outcomeOf { listOf(x to onX, y to onY).map { (face, edge) -> Vertex(reachOn(sweep.contact(face), edge, z, vertex, sweep)) } }
+        val (endX, endY) = when (reached) {
+            is Outcome.Done -> reached.value
+            is Outcome.Failed -> return stoppedEnd(vertex, sweep.ending, z, onX, onY) ?: throw FailureException(reached.failure)
+        }
         val ends = listOf(endX.position, endY.position)
         val section = sectionNear(sweep.surface, z.surface, vertex.position, sweep.section.size, tolerance, ends)
         val cap = along(section, endX, endY, vertex.position)
@@ -376,7 +384,7 @@ internal class Corners(
         val names = faces.map(Face::name)
         val blended = edges.filter { it in sweeps || it in arcs }
         val arc = arcs.getValue(blended.first { it in arcs })
-        val partner = blended.singleOrNull { it !== arc.edge } ?: return cutEnd(vertex, arc.ending, turns, faces, tolerance)
+        val partner = blended.singleOrNull { it !== arc.edge } ?: return cutEnd(vertex, arc.ending, turns, faces)
         val partnerFaces = turns.filter { it.arriving.edge === partner || it.leaving.edge === partner }.map(Turn::face)
         val side = partnerFaces.singleOrNull { it !== arc.plane }
         val smooth = side != null && runsSmoothly(vertex, arc, partner, side)
@@ -423,7 +431,7 @@ internal class Corners(
      */
     private fun aloneEnd(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint {
         val blended = edges.filter { it in alone || it in arcs || it in sweeps }
-        if (blended.size == 1) return cutEnd(vertex, alone.getValue(blended.single()), turns, faces, tolerance)
+        if (blended.size == 1) return cutEnd(vertex, alone.getValue(blended.single()), turns, faces)
         return meetingAlone(vertex, turns, edges, faces, blended)
             ?: notBuilt("blends on curved edges or of varying radius meeting another blend at a corner", vertex, faces.map(Face::name))
     }
@@ -443,6 +451,8 @@ internal class Corners(
                     ?: runAcross(vertex, a, b, between)
                     ?: TouchingMitre(vertex, a, b, between, tolerance).joint()
             }
+            blended.size == CORNER_FACES && blended.map(::endingOf).all(Ending::flat) ->
+                ChamferApex(vertex, blended.map(::endingOf), faces, tolerance).joint()
             blended.size == CORNER_FACES && cones.size == CORNER_FACES -> SetbackCorner(
                 vertex,
                 cones,

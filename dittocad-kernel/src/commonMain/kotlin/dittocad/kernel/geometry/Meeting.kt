@@ -31,8 +31,12 @@ internal fun Surface.beyond(p: Vec3): Double {
     return (offset - normal * (offset dot normal)).length
 }
 
-/** Whether the nearest points to [p] and [q] lie on one part of a surface that has a border, with no gap of it between. */
-internal fun Surface.joined(p: Vec3, q: Vec3): Boolean = splineBase?.let { it.joined(p, q) } ?: true
+/**
+ * Whether the nearest points to [p] and [q] lie on one part of a surface that has a border, with no gap of it between.
+ * Their parameters are the surface's own: one set off from a B-spline knows those of a point it was just asked at, where
+ * its base searched its whole spread for each anew.
+ */
+internal fun Surface.joined(p: Vec3, q: Vec3): Boolean = splineBase?.let { it.joined(parameters(p), parameters(q)) } ?: true
 
 /** Whether neither surface's nearest point jumps a gap between [p] and [q]: past it the curve is another, on another slope. */
 internal fun Meeting.joined(p: Vec3, q: Vec3): Boolean = first.joined(p, q) && second.joined(p, q)

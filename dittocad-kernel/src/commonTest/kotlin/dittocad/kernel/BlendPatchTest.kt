@@ -53,6 +53,7 @@ class BlendPatchTest {
         },
     )
 
+    /** Its rims circles, each patch is made anew as the ball it is ([BallPatchMoveTest]); with B-spline rims, as a patch, below. */
     @Test
     fun aCornerPatchIsMadeAnewBetweenTheRoundsAMoveMakesAnew() {
         val patches = filed.faces.filter { it.surface is BSplineSurface }.map { it.name }.toSet()
@@ -60,7 +61,8 @@ class BlendPatchTest {
         listOf(0.005, -0.005, 0.5).forEach { distance ->
             val moved = Shells.moveFace(filed, FaceName("box.top"), distance).orThrow()
             val properties = checkedProperties(moved)
-            assertEquals(patches, moved.faces.filter { it.surface is BSplineSurface }.map { it.name }.toSet(), "patches after $distance")
+            // A patch with a circle among its rims is known for the ball it is, and made anew as that sphere.
+            assertEquals(patches, moved.faces.filter { it.surface is Sphere }.map { it.name }.toSet(), "balls after $distance")
             val balls = Shells.moveFace(rounded, FaceName("box.top"), distance).orThrow().properties
             assertNear(balls.volume, properties.volume, 1e-9, "the volume moved $distance, beside the block whose corners are balls:")
         }

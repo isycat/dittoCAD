@@ -98,7 +98,8 @@ object Blends {
 
     /**
      * The blend swept along its edges, their ends moved to make room for it; where that cannot be made, as a blend that
-     * takes the whole of an edge beside it, the blend cut away from the body instead. What the sweep said stands where
+     * takes the whole of an edge beside it, the blend cut away from the body instead, and where neither can, blends of
+     * both kinds made in turn ([InTurn]). What the sweep said stands where
      * the cut does not apply either, unless an edge turns round a corner tighter than the blend: then that is why, and
      * it is said of that edge ([tightCorner]). So it does where the cut applies and cannot be made, unless the blend's
      * size is what was refused: the size the sweep fits is no limit of the cut's, which carries a blend past the edges
@@ -111,18 +112,23 @@ object Blends {
         if (swept is Outcome.Done) return swept.value
         val tight = tightCorner(body, edges, section, tolerance)
         val refused = tight ?: (swept as Outcome.Failed).failure
-        val cut = SectionCut.of(body, edges, section, name, tolerance) ?: throw FailureException(refused)
-        return when (val made = outcomeOf(cut::result)) {
-            is Outcome.Done -> made.value.takeUnless { it.isEmpty } ?: fail(
+        val made = SectionCut.of(body, edges, section, name, tolerance)?.let { outcomeOf(it::result) }
+        if (made is Outcome.Done) {
+            return made.value.takeUnless { it.isEmpty } ?: fail(
                 FailureKind.INVALID_INPUT,
                 "the ${section.noun} leaves nothing of the volume",
                 edges.take(1).map { it.midpoint },
                 remedy = "use a smaller ${section.noun}",
             )
-            is Outcome.Failed -> throw FailureException(
-                if (refused.kind == FailureKind.INVALID_INPUT) made.failure.let { it.copy(fix = it.fix ?: refused.fix) } else refused,
-            )
         }
+        InTurn(body, edges, tolerance) { on, chosen -> blended(on, chosen, section, name, tolerance) }.result()?.let { return it }
+        throw FailureException(
+            if (made is Outcome.Failed && refused.kind == FailureKind.INVALID_INPUT) {
+                made.failure.let { it.copy(fix = it.fix ?: refused.fix) }
+            } else {
+                refused
+            },
+        )
     }
 
     /**

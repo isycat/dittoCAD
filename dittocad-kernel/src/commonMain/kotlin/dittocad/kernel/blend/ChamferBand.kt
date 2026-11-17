@@ -1,6 +1,7 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.math.Vec2
@@ -24,7 +25,9 @@ internal class ChamferBand(val edge: Edge, uses: List<Pair<Face, Coedge>>, val d
     /** The face's normal crossed with the way the face uses the edge points into the face. */
     private fun foot(face: Face): NormalFoot {
         val side = (if (face.forward) 1.0 else -1.0) * (if (face === first) 1.0 else -1.0)
-        return NormalFoot(edge.curve, face.surface, distance, side)
+        // A line runs on without end: the cut is taken about the edge, as far again past either end as the edge is long.
+        val within = (edge.curve as? Line)?.let { (edge.end - edge.start).let { length -> edge.start - length..edge.end + length } }
+        return NormalFoot(edge.curve, face.surface, distance, side, within)
     }
 
     private val onFirst = foot(first)

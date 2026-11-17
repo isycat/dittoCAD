@@ -11,16 +11,17 @@ import dittocad.kernel.topology.Vertex
  * or splits: a blend picked on one edge of a rounded outline follows the outline. At a vertex an edge runs on into
  * the one edge there whose direction continues its own and whose two faces continue its two without a crease, each
  * the same face or one tangent to it there; where none does, or more than one, the chain stops there.
- * The edges keep the order they were given in, the ones added after them.
+ * The edges keep the order they were given in, the ones added after them; only edges [joins] accepts are added.
  */
-internal fun tangentChains(body: Body, edges: List<Edge>): List<Edge> {
+internal fun tangentChains(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean = { true }): List<Edge> {
     if (edges.isEmpty()) return edges
     val links = Links(body)
     val chained = LinkedHashSet(edges)
     val waiting = ArrayDeque(edges.filterNot(Edge::isClosed))
     while (waiting.isNotEmpty()) {
         val edge = waiting.removeFirst()
-        listOf(edge.startVertex, edge.endVertex).mapNotNull { links.next(edge, it) }.filter(chained::add).forEach(waiting::add)
+        listOf(edge.startVertex, edge.endVertex).mapNotNull { links.next(edge, it) }.filter { joins(it) && chained.add(it) }
+            .forEach(waiting::add)
     }
     return chained.toList()
 }

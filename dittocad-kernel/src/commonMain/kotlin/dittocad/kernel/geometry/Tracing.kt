@@ -12,6 +12,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.max
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
@@ -289,7 +290,8 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val point = { st: Vec2 ->
             val (off, along) = slopes(surface.derivatives(at(st.x)))
             val from = surface.point(at(st.x))
-            (along dot along).takeIf { it > 0.0 }
+            // A border drawn into one point has its own slope only as rounding leaves it, which says no way along it.
+            (along dot along).takeIf { along.length > from.largestComponent * LEADING_OFF }
                 ?.let { off - along * ((off dot along) / it) }
                 ?.takeIf { it.length > from.largestComponent * LEADING_OFF }
                 ?.let { from + it.normalized() * st.y }
@@ -366,10 +368,13 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         breaks.zipWithNext().flatMap { (from, to) -> (0..each).map { from + (to - from) * it / each }.zipWithNext() }
     }
 
-    private fun patch(formed: Surface, surface: Surface, sheet: Sheet, corners: Pair<Vec2, Vec2>): List<Found> {
+    private fun patch(formed: Surface, surface: Surface, sheet: Sheet, corners: Pair<Vec2, Vec2>, known: Corners? = null): List<Found> {
         val (low, high) = corners
         val middle = (low + high) * HALF
-        val (centre, reach) = spanned(sheet, low, high) ?: return emptyList()
+        val at = known ?: cornersOf(sheet, low, high)
+        val centre = sheet.point(middle)
+        if (at == null || centre == null) return emptyList()
+        val reach = at.furthestFrom(centre)
         count(centre)
         val clear = maxOf(abs(formed.signedDistance(centre)), outside(centre))
         val bend = when {
@@ -381,12 +386,18 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val turn = bend + formed.curvatureBound(centre, radius)
         val spread = PI * turn * radius
         val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
+        // The other's distance changes over the patch by no more than its slope along the patch and the patch's bend allow.
+        val gap = abs(formed.signedDistance(centre))
+        val change = sin(angle) * radius + turn * radius * radius
         return when {
+            gap > change -> emptyList()
             radius * turn <= FLAT && angle > spread && angle < PI - spread ->
                 listOf(Found.Crossing(cube(centre, radius), seedOf(sheet, middle, radius)))
             sheet.seed != null && aboutClosing(surface, centre, reach) -> emptyList()
+            gap + change <= smallest * LEVEL_WITH && alongBorder(surface, sheet, low, high) -> emptyList()
             reach <= smallest -> unresolved(sheet, centre)
-            else -> halved(sheet, low, high).takeIf { corners !in it }?.flatMap { patch(formed, surface, sheet, it) }
+            else -> halved(sheet, low, high, at, middle to centre).takeIf { halves -> halves.none { it.first == corners } }
+                ?.flatMap { (half, its) -> patch(formed, surface, sheet, half, its) }
                 ?: unresolved(sheet, centre)
         }
     }
@@ -395,6 +406,18 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         sheet.seed != null -> { -> sheet.seed.invoke(middle, radius).takeIf { it.isNotEmpty() } }
         sheet.carried != null -> { -> sheet.carried.invoke(middle, radius) }
         else -> null
+    }
+
+    /**
+     * Whether a patch is past a border of [surface] or along one. One that lies on the other surface there, all of it
+     * nearer than cells go, holds no curve across it: the surfaces part level with each other, as a round leaves the
+     * face beside it.
+     */
+    private fun alongBorder(surface: Surface, sheet: Sheet, low: Vec2, high: Vec2): Boolean {
+        if (sheet.seed == null) return true
+        val base = checkNotNull(surface.splineBase)
+        val ends = { from: Double, to: Double, span: ClosedFloatingPointRange<Double> -> from <= span.start || to >= span.endInclusive }
+        return (base.periodU == null && ends(low.x, high.x, base.spanU)) || (base.periodV == null && ends(low.y, high.y, base.spanV))
     }
 
     /**
@@ -410,22 +433,46 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     /** A patch about [centre] too small to halve and still not told: nothing where it lies past a border, where nothing touches. */
     private fun unresolved(sheet: Sheet, centre: Vec3): List<Found> = listOfNotNull(Found.Unresolved(centre).takeIf { sheet.seed != null })
 
-    /** The middle of the patch between [low] and [high] and how far off it its corners lie; null where it has no points. */
-    private fun spanned(sheet: Sheet, low: Vec2, high: Vec2): Pair<Vec3, Double>? = sheet.point((low + high) * HALF)?.let { centre ->
-        listOf(low, high, Vec2(low.x, high.y), Vec2(high.x, low.y))
-            .map { sheet.point(it)?.distanceTo(centre) }
-            .takeIf { null !in it }
-            ?.let { centre to it.filterNotNull().max() }
+    /**
+     * The points of a patch's four corners: at its lowest parameters and its highest, and at the lowest of the first
+     * with the highest of the second ([lowHigh]) and the other way round ([highLow]). A patch halved hands them on to
+     * its halves, which share them, and the sheet is not asked for them again; nor for the middle of the [side] they
+     * share, the patch's own middle, which a half cut the other way asks for next.
+     */
+    private class Corners(val low: Vec3, val high: Vec3, val lowHigh: Vec3, val highLow: Vec3, val side: Pair<Vec2, Vec3>? = null) {
+        fun furthestFrom(centre: Vec3): Double =
+            maxOf(low.distanceTo(centre), high.distanceTo(centre), lowHigh.distanceTo(centre), highLow.distanceTo(centre))
     }
 
-    /** The patch between [low] and [high] in two, across the way it is wider. */
-    private fun halved(sheet: Sheet, low: Vec2, high: Vec2): List<Pair<Vec2, Vec2>> {
-        val middle = (low + high) * HALF
-        val wide = { from: Vec2, to: Vec2 -> sheet.point(from)?.let { start -> sheet.point(to)?.distanceTo(start) } ?: 0.0 }
-        return if (wide(Vec2(low.x, middle.y), Vec2(high.x, middle.y)) >= wide(Vec2(middle.x, low.y), Vec2(middle.x, high.y))) {
-            listOf(low to Vec2(middle.x, high.y), Vec2(middle.x, low.y) to high)
+    /** The corners of the patch between [low] and [high]; null where it has no point at one. */
+    private fun cornersOf(sheet: Sheet, low: Vec2, high: Vec2): Corners? {
+        val points = listOf(low, high, Vec2(low.x, high.y), Vec2(high.x, low.y)).map(sheet.point)
+        return if (null in points) null else points.filterNotNull().let { (a, b, c, d) -> Corners(a, b, c, d) }
+    }
+
+    /**
+     * The patch between [low] and [high], whose corners are [at], in two across the way it is wider, each with its own
+     * corners where the sheet has a point at the middle of every side.
+     */
+    private fun halved(sheet: Sheet, low: Vec2, high: Vec2, at: Corners, centre: Pair<Vec2, Vec3>): List<Pair<Pair<Vec2, Vec2>, Corners?>> {
+        val middle = centre.first
+        val point = { uv: Vec2 -> at.side?.takeIf { it.first == uv }?.second ?: sheet.point(uv) }
+        val both = { from: Vec3?, to: Vec3? -> if (from == null || to == null) null else from to to }
+        // How wide it is each way its corners say: the sheet is asked only for the middles of the two sides it is cut across.
+        val level = at.low.distanceTo(at.highLow) + at.lowHigh.distanceTo(at.high)
+        val upright = at.low.distanceTo(at.lowHigh) + at.highLow.distanceTo(at.high)
+        return if (level >= upright) {
+            val ends = both(point(Vec2(middle.x, low.y)), point(Vec2(middle.x, high.y)))
+            listOf(
+                (low to Vec2(middle.x, high.y)) to ends?.let { (under, over) -> Corners(at.low, over, at.lowHigh, under, centre) },
+                (Vec2(middle.x, low.y) to high) to ends?.let { (under, over) -> Corners(under, at.high, over, at.highLow, centre) },
+            )
         } else {
-            listOf(low to Vec2(high.x, middle.y), Vec2(low.x, middle.y) to high)
+            val ends = both(point(Vec2(low.x, middle.y)), point(Vec2(high.x, middle.y)))
+            listOf(
+                (low to Vec2(high.x, middle.y)) to ends?.let { (before, after) -> Corners(at.low, after, before, at.highLow, centre) },
+                (Vec2(low.x, middle.y) to high) to ends?.let { (before, after) -> Corners(before, at.high, at.lowHigh, after, centre) },
+            )
         }
     }
 
@@ -564,6 +611,9 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     private companion object {
         const val FLAT = 0.05
 
+        /** How many of the smallest cells off the other surface a patch along a border may lie, all of it, and be level with it. */
+        const val LEVEL_WITH = 16.0
+
         /** The share of the region a cell is of, at most, where a curve is taken to pass through a point a surface closes to. */
         const val CLOSING_CELL = 1e-3
 
@@ -610,13 +660,14 @@ internal class Marcher(private val meeting: Meeting, region: Aabb, private val c
     fun trace(seed: Vec3): Trace? {
         val ahead = meeting.tangentAt(seed, a.gradient(seed) cross b.gradient(seed))
         val forward = walk(seed, ahead)
-        if (forward.closed) return Trace(forward.points, meeting.tangents(forward.points, true), true, forward.curvatures)
+        if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures)
         val backward = walk(seed, -ahead)
         val points = backward.points.drop(1).asReversed() + forward.points
         if (points.size < 2) return null
         // At a point a surface closes to the surfaces' normals do not say which way the curve runs: the walk that came to it does.
-        val between = points.drop(if (backward.arrived == null) 0 else 1).dropLast(if (forward.arrived == null) 0 else 1)
-        val tangents = listOfNotNull(backward.arrived?.let { -it }) + meeting.tangents(between, false) + listOfNotNull(forward.arrived)
+        // Between them each point's tangent is the heading its walk took there: found on the way, not searched for again.
+        val between = backward.tangents.drop(1).asReversed().map { -it } + forward.tangents
+        val tangents = listOfNotNull(backward.arrived?.let { -it }) + between + listOfNotNull(forward.arrived)
         return Trace(points, tangents, false, backward.curvatures.asReversed() + forward.curvatures)
     }
 
@@ -636,10 +687,17 @@ internal class Marcher(private val meeting: Meeting, region: Aabb, private val c
     }
 
     /**
-     * A walk from a seed: its points, the curvature bound of each step, whether it came back to the seed, and the way
-     * it [arrived] where it ended at a point a surface closes to.
+     * A walk from a seed: its points, the unit [tangents] at them the way it went, the curvature bound of each step,
+     * whether it came back to the seed, and the way it [arrived] where it ended at a point a surface closes to, which
+     * has no tangent among them.
      */
-    private class Walk(val points: List<Vec3>, val curvatures: List<Double>, val closed: Boolean, val arrived: Vec3? = null)
+    private class Walk(
+        val points: List<Vec3>,
+        val tangents: List<Vec3>,
+        val curvatures: List<Double>,
+        val closed: Boolean,
+        val arrived: Vec3? = null,
+    )
 
     /** The last step of a walk, to [point], a point a surface closes to: its measured [bend] and the way it arrives. */
     private class Arrival(val point: Vec3, val bend: Double, val heading: Vec3)
@@ -668,17 +726,19 @@ internal class Marcher(private val meeting: Meeting, region: Aabb, private val c
     private fun walk(seed: Vec3, direction: Vec3): Walk {
         val points = arrayListOf(seed)
         val curvatures = arrayListOf<Double>()
+        val tangents = arrayListOf(direction)
         var heading = direction
         repeat(MAX_STEPS) {
             val here = points.last()
-            val ended = closing(here, heading, seed, points.size)?.let { Walk(points, curvatures + it, true) }
-                ?: arrival(here, heading)?.let { Walk(points + it.point, curvatures + it.bend, false, it.heading) }
+            val ended = closing(here, heading, seed, points.size)?.let { Walk(points, tangents, curvatures + it, true) }
+                ?: arrival(here, heading)?.let { Walk(points + it.point, tangents, curvatures + it.bend, false, it.heading) }
             if (ended != null) return ended
-            val (next, curvature) = step(here, heading) ?: return Walk(points, curvatures, false)
+            val (next, curvature) = step(here, heading) ?: return Walk(points, tangents, curvatures, false)
             points += next
             curvatures += curvature
             heading = meeting.tangentAt(next, heading)
-            if (left(next, here)) return Walk(points, curvatures, false)
+            tangents += heading
+            if (left(next, here)) return Walk(points, tangents, curvatures, false)
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(seed))
     }

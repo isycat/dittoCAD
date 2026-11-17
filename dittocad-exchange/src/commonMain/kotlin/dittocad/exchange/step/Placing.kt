@@ -10,11 +10,16 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.partedAlongV
 import dittocad.kernel.geometry.sideAlongU
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -73,6 +78,40 @@ internal fun poled(sphere: Sphere, loops: List<Loop>, forward: Boolean): Sphere 
     if (boundary.any { (it dot middle) <= HEMISPHERE }) return betweenHoles(sphere, loops) ?: holed(sphere, loops, forward) ?: sphere
     return Sphere(Frame.fromZ(centre, middle.anyPerpendicular(), -middle), sphere.radius)
 }
+
+/**
+ * A face of [sphere] bounded by [loops] in pieces none of which holds a pole: itself, or where it holds one whatever its
+ * frame, as a dome of a hemisphere or more does, the face less a cap round each pole it holds, and the caps, each
+ * framed with its poles off it ([poled]). The kernel's faces never hold a pole: a cut straight through the pole of a
+ * dome that held it was refused, the curve it left on the dome passing through the one point of it that has no
+ * parameters. A cap reaches half way from its pole to the face's boundary.
+ */
+internal fun capped(sphere: Sphere, loops: List<Loop>, forward: Boolean): List<Pair<Surface, List<Loop>>> {
+    val whole = Face(sphere, forward, loops, FaceName("capped"))
+    val levels = loops.flatMap { it.coedges }.flatMap { coedge ->
+        val edge = coedge.edge
+        (0 until POLE_SAMPLES).map { k -> sphere.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * k / POLE_SAMPLES)).y }
+    }
+    val caps = listOf(1.0, -1.0).mapNotNull { side ->
+        val pole = side * PI / 2
+        val held = (0 until POLE_SIDES).any { k ->
+            whole.locate(sphere.point(Vec2(2 * PI * k / POLE_SIDES, pole - side * BESIDE_POLE)), Tolerance.DEFAULT) == Containment.INSIDE
+        }
+        val level = (pole + levels.maxOf { it * side } * side) / 2
+        if (!held || abs(pole - level) < LEAST_CAP) return@mapNotNull null
+        val frame = sphere.frame
+        val circle = Circle(frame.copy(origin = frame.origin + frame.z * (sphere.radius * sin(level))), sphere.radius * cos(level))
+        val rim = Vertex(circle.point(0.0)).let { at -> Edge(circle, 0.0, 2 * PI, at, at) }
+        // Seen from outside, a circle run the way u rises has the north pole on its left.
+        Loop(listOf(Coedge(rim, forward == (side > 0.0)))) to Loop(listOf(Coedge(rim, forward != (side > 0.0))))
+    }
+    return listOf(sphere to loops + caps.map { it.second }) + caps.map { (cap, _) -> poled(sphere, listOf(cap), forward) to listOf(cap) }
+}
+
+/** How many places round a pole a face is looked at beside it, how far off it in radians, and the least cap cut off round it. */
+private const val POLE_SIDES = 4
+private const val BESIDE_POLE = 1e-4
+private const val LEAST_CAP = 1e-2
 
 /**
  * [sphere] with one pole in a hole a small circle of [loops] leaves in a face of a hemisphere or more, and the other
@@ -171,33 +210,43 @@ private const val INWARD = 1e-3
 private const val HEMISPHERE = 1e-6
 
 /**
- * The loops of the two halves of a whole sphere or torus, a face that only seams bound, as a file writes a ball or a
- * ring of an assembly's parts: the kernel's faces hold no seam and need some edge, so the face is held as two halves
- * joined along whole circles. A sphere is parted along the great circle through its poles and its frame's x, a torus
- * along its tube's circles at u = 0 and half a turn on. Each circle bounds one half one way and the other the other
- * way; a face turned against its surface runs each the other way. Null for any other surface.
+ * The pieces of a whole sphere or torus, a face that only seams bound, as a file writes a ball or a ring of an
+ * assembly's parts, each with the surface it is held on: the kernel's faces hold no seam and need some edge, so the face
+ * is held in pieces joined along whole circles. A sphere is held as the kernel's own turned balls are: a band round its
+ * equator and a cap over each pole, each cap framed with its poles off it ([poled]), since the kernel's faces never hold
+ * a pole. Parted in two along the great circle through both poles, each half's boundary ran through them, and one cut
+ * in nine of such a ball was refused; in two domes that each held one, a cut through a pole was. A torus is held as
+ * the kernel's own turned rings are too: its top and its bottom, parted along the circles round its axis where it is
+ * widest and narrowest, each with its seam off it ([seamed]). Parted along two of its tube's circles, each half ran
+ * the whole way round the tube, and one pocket in eight was refused ("a hole of a split face lies in no region"). Each
+ * circle bounds one piece one way and the next the other way; a face turned against its surface runs each the other
+ * way. Null for any other surface.
  */
-internal fun halves(surface: Surface, forward: Boolean): List<List<Loop>>? {
+internal fun halves(surface: Surface, forward: Boolean): List<Pair<Surface, List<Loop>>>? {
     val ring = { circle: Circle -> Vertex(circle.point(0.0)).let { at -> Edge(circle, 0.0, 2 * PI, at, at) } }
+    val loop = { edge: Edge, along: Boolean -> Loop(listOf(Coedge(edge, along))) }
     return when (surface) {
         is Sphere -> {
-            val meridian = ring(Circle(Frame(surface.frame.origin, surface.frame.x, surface.frame.z), surface.radius))
-            listOf(forward, !forward).map { along -> listOf(Loop(listOf(Coedge(meridian, along)))) }
+            val frame = surface.frame
+            val (south, north) = listOf(-1.0, 1.0).map { side ->
+                ring(Circle(frame.copy(origin = frame.origin + frame.z * (side * surface.radius * sin(CAP))), surface.radius * cos(CAP)))
+            }
+            // Seen from outside, a circle run the way u rises has the pole it runs round on its left.
+            val caps = listOf(listOf(loop(north, forward)), listOf(loop(south, !forward)))
+            listOf(surface to listOf(loop(north, !forward), loop(south, forward))) + caps.map { poled(surface, it, forward) to it }
         }
         is Torus -> {
-            val frame = surface.frame
-            val (start, opposite) = listOf(0.0, PI).map { u ->
-                val out = frame.x * cos(u) + frame.y * sin(u)
-                ring(Circle(Frame(frame.origin + out * surface.major, out, frame.z), surface.minor))
-            }
-            // Round the axis from one circle to the other: the face leaves the first behind and runs on to the second.
-            listOf(start to opposite, opposite to start).map { (from, to) ->
-                listOf(Loop(listOf(Coedge(from, !forward))), Loop(listOf(Coedge(to, forward))))
-            }
+            val (outer, inner) = listOf(surface.minor, -surface.minor).map { ring(Circle(surface.frame, surface.major + it)) }
+            // Seen from outside, the outer circle run the way u rises has the top on its left, and the inner one the bottom.
+            listOf(listOf(loop(outer, forward), loop(inner, !forward)), listOf(loop(inner, forward), loop(outer, !forward)))
+                .map { seamed(surface, it, forward) to it }
         }
         else -> null
     }
 }
+
+/** The latitude a whole sphere's caps end at: half a right angle. */
+private const val CAP = PI / 4
 
 /** Whether every row of [surface]'s net ends where it starts, and not every column: closed along v, open along u. */
 internal fun closedAlongVAlone(surface: BSplineSurface): Boolean {

@@ -246,19 +246,18 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     }
 
     /**
-     * The surfaces a face is held on, each with its loops: one, or two halves of a whole surface. A whole sphere or torus,
-     * its seams or a lone point at its pole all its bounds, is held as two halves: the kernel's faces hold no seam, and
-     * a face with no loop at all is no face. A whole B-spline surface closed both ways round is held as two bands.
+     * The surfaces a face is held on, each with its loops: one, or the pieces of a whole surface. A whole sphere or torus,
+     * its seams or a lone point at its pole all its bounds, is held in pieces ([halves]): the kernel's faces hold no seam,
+     * and a face with no loop at all is no face. A whole B-spline surface closed both ways round is held as two bands.
      */
     private fun parts(shared: Surface, bounded: List<Loop>, loops: List<Loop>, forward: Boolean): List<Pair<Surface, List<Loop>>> {
         wholeSpline(shared, bounded, forward)?.let { return it }
-        loops.takeIf { it.isEmpty() }?.let { halves(shared, forward) }?.let { two -> return two.map { shared to it } }
-        val surface = when (shared) {
-            is Torus -> seamed(shared, loops, forward)
-            is Sphere -> poled(shared, loops, forward)
-            else -> shared
+        loops.takeIf { it.isEmpty() }?.let { halves(shared, forward) }?.let { return it }
+        return when (shared) {
+            is Torus -> listOf(seamed(shared, loops, forward) to loops)
+            is Sphere -> capped(poled(shared, loops, forward), loops, forward)
+            else -> listOf(shared to loops)
         }
-        return listOf(surface to loops)
     }
 
     /** A face of all of a B-spline surface closed both ways round, bounded by its seams alone, as two bands ([closedBothWays]). */

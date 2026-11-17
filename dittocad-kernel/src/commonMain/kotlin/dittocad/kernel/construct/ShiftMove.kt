@@ -129,11 +129,32 @@ internal class ShiftMove(
     private fun cornerWith(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>, p: Vec3): Vec3? {
         // A patch where rounds meet places its own corners, where the lines the faces round it touch along cross.
         val patch = faces.firstOrNull { rounds[it.name] is BlendPatchAnew }
-        val placed = patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) }
+        val placed = patch?.let { done[it.name]?.footNear(p, surfaceWith(done, it)) } ?: ballFoot(done, faces, p)
             ?: parting(done, faces, p)?.let { (line, other) -> crossing(line, surfaceWith(done, other), p) }
         if (placed != null) return placed
         touching(faces)?.let { return onRound(done, it, faces, p) }
         return if (faces.any(::carries)) p + by else faces.firstNotNullOfOrNull { done[it.name] }?.let { p + it.gone(p) }
+    }
+
+    /**
+     * The corner at [p] of [faces] where a ball made anew touches a face its rounds run between, as it does at one
+     * point alone: the foot of its centre there. Null where there is no such ball and face, or the ball is not made yet.
+     */
+    private fun ballFoot(done: Map<FaceName, RoundAnew.Made>, faces: List<Face>, p: Vec3): Vec3? {
+        val ball = faces.firstOrNull { rounds[it.name] is BallAnew } ?: return null
+        val anew = rounds.getValue(ball.name) as BallAnew
+        // Its own normal there is the ball's: a patch a file wrote for it may close to a point at that very corner.
+        val out = (p - anew.sphere.frame.origin).normalized()
+        val wall = faces.firstOrNull { it !== ball && !anew.touches(it) && abs(abs(it.normalAt(p) dot out) - 1.0) <= SMOOTH }
+        val foot = wall?.let { done[ball.name]?.footNear(p, surfaceWith(done, it)) } ?: return null
+        // Rounds made anew that run along that face to the ball end there on their own lines: a file's rounds meet at
+        // its ball a little off one point, and the corner is theirs before it is the ball's.
+        val lines = faces.filter { it !== ball && rounds[it.name]?.touches(wall) == true }.mapNotNull { done[it.name]?.spine }
+        if (lines.isEmpty()) return foot
+        val on = surfaceWith(done, wall)
+        val met = generateSequence(foot) { at -> lines.map { it.point(it.parameter(at)) }.reduce(Vec3::plus) / lines.size.toDouble() }
+            .take(MEETING_STEPS).last()
+        return (met - on.gradient(met) * on.signedDistance(met)).takeIf { it.distanceTo(foot) <= LOOSEST_FIT } ?: foot
     }
 
     /**
@@ -283,6 +304,9 @@ internal class ShiftMove(
         /** How far apart two unit normals may be at a point for their faces to run smoothly into each other there. */
         const val SMOOTH = 1e-4
 
+        /** In how many steps the lines of the rounds at a ball's corner are brought to where they meet. */
+        const val MEETING_STEPS = 60
+
         // Newton steps along a line to where a surface crosses it.
         const val CROSSING_STEPS = 8
 
@@ -401,11 +425,12 @@ private class Remaking(
                 }
             }
         }
+        // A ball where three rounds meet at a corner is made anew where their middle lines then meet.
+        val ball = if (between.size == BallAnew.SIDES) BallAnew.sphereOf(round) else null
+        if (ball != null) return BallAnew(round, ball, between, tolerance)
         if (round.surface is BSplineSurface && between.size > 2) {
             return BlendPatchAnew(round, beside(round).filter { it.second !== round }, around, tolerance)
         }
-        // A ball where three rounds meet at a corner is made anew where their middle lines then meet.
-        if (round.surface is Sphere && between.size == BallAnew.SIDES) return BallAnew(round, between, tolerance)
         if (between.size != 2) notBuilt(round)
         return RoundAnew.of(round, between[0] to between[1], tolerance)
     }

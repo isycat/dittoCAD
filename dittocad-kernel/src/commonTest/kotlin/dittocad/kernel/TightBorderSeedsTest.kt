@@ -24,8 +24,11 @@ private const val CURVE_SAMPLES = 200
 /** The most nearest points searched for from the band's whole spread while one plane is met with it, a quarter above what it takes; 828 before. */
 private const val MOST_SEARCHES = 530L
 
-/** The most the band is evaluated meanwhile, a quarter above what it takes; 163,275 before. */
-private const val MOST_EVALUATIONS = 116_000L
+/**
+ * The most the band is evaluated meanwhile, a quarter above what it takes; 163,275 before, and 88,800 while a patch
+ * halved asked the middle of all four of its sides and its halves asked its own middle again.
+ */
+private const val MOST_EVALUATIONS = 95_000L
 
 /**
  * A ruled band half way round a point, its inner border an arc of [INNER] about it: carried on past that border the

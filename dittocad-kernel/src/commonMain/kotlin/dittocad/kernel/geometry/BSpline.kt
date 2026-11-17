@@ -257,6 +257,30 @@ private fun leastBeside(p: Vec3, at: Vec3, neighbours: List<Vec3>, axis: Vec3, p
     return hypot(maxOf(along - reach, 0.0), maxOf(off - sag, 0.0))
 }
 
+/** A point whose nearest was found: the parameters of that, and a distance within which no point of the surface lies of it. */
+private class FoundNearest(val p: Vec3, val uv: Vec2, val clear: Double)
+
+/**
+ * The last few points whose parameters were found on a surface, with them. A point's distance, normal and bending are
+ * asked for in turn, and a curve walked along the surface asks them where it stands, where it set out and where it
+ * steps to, turn about: with only the last one kept, each of those was searched for four times a step.
+ */
+private class LastFound {
+    private val kept = arrayOfNulls<FoundNearest>(KEPT)
+    private var next = 0
+
+    fun of(p: Vec3): FoundNearest? = kept.firstOrNull { it != null && it.p == p }
+
+    fun keep(found: FoundNearest) {
+        kept[next] = found
+        next = (next + 1) % KEPT
+    }
+
+    private companion object {
+        const val KEPT = 4
+    }
+}
+
 /** A point of a surface's spread, the [i]-th along u and the [j]-th along v: asked with no number boxed. */
 private fun interface SpreadPoint {
     fun at(i: Int, j: Int): Vec3
@@ -1025,13 +1049,12 @@ data class BSplineSurface(
     }
 
     /**
-     * Whether the nearest points to [p] and [q] lie as near along the surface as through space: the difference of their
+     * Whether the points at [a] and [b] lie as near along the surface as through space: the difference of their
      * parameters, carried by the slopes at either, reaches no more than [JOINED] times as far as the points lie apart.
      * Where it reaches further the surface comes round near itself, as a thread's turns do, and they lie on parts of it
      * with a gap between.
      */
-    internal fun joined(p: Vec3, q: Vec3): Boolean {
-        val (a, b) = parameters(p) to parameters(q)
+    internal fun joined(a: Vec2, b: Vec2): Boolean {
         val across = Vec2(shortWay(b.x - a.x, periodU), shortWay(b.y - a.y, periodV))
         val along = listOf(a, b).minOf { derivatives(it).let { (du, dv) -> (du * across.x + dv * across.y).length } }
         return along <= JOINED * point(a).distanceTo(point(b))
@@ -1187,11 +1210,8 @@ data class BSplineSurface(
     /** The [i]-th of the spread of parameters along u and the [j]-th along v, with the surface's point there. */
     private fun seed(i: Int, j: Int): Pair<Vec2, Vec3> = Vec2(basisU.samples[i], basisV.samples[j]) to spreadAt(i, j).point
 
-    /** A point whose nearest was found: the parameters of that, and a distance within which no point of the surface lies of it. */
-    private class Found(val p: Vec3, val uv: Vec2, val clear: Double)
-
-    /** The last point whose parameters were found, with them: its distance, normal and bending are asked for in turn. */
-    private var last: Found? = null
+    /** The last points whose parameters were found, with them ([LastFound]). */
+    private val last = LastFound()
 
     /**
      * The parameters of the point nearest [p]: the nearest of a spread of the surface's points, refined within its
@@ -1211,7 +1231,7 @@ data class BSplineSurface(
      */
     internal fun clearance(p: Vec3): Double = found(p).clear
 
-    private fun found(p: Vec3): Found = last?.takeIf { it.p == p } ?: nearest(p).also { last = it }
+    private fun found(p: Vec3): FoundNearest = last.of(p) ?: nearest(p).also(last::keep)
 
     /** How many nearest points have been searched for from the whole spread: the work [parametersNear] spares. */
     internal var searches = 0L
@@ -1231,7 +1251,7 @@ data class BSplineSurface(
      * every other of the spread that may lie nearer still ([dips]): a wall that doubles back holds a nearest on each of
      * its turns, and the spread's nearest may stand on the wrong one.
      */
-    private fun nearest(p: Vec3): Found {
+    private fun nearest(p: Vec3): FoundNearest {
         searches++
         val seed = nearestSeed(p)
         val first = searchedFrom(p, seed.uv)
@@ -1246,7 +1266,7 @@ data class BSplineSurface(
                 }
             }.first.minBy { point(it).distanceTo(p) }
         }
-        return Found(p, nearest, seed.clear)
+        return FoundNearest(p, nearest, seed.clear)
     }
 
     /**
@@ -1776,7 +1796,7 @@ data class BSplineSurface(
 }
 
 /** A 2 × 2 matrix by its rows, `a b` over `c d`: steps along a surface in parts of its two derivatives. */
-private class Matrix2(val a: Double, val b: Double, val c: Double, val d: Double) {
+internal class Matrix2(val a: Double, val b: Double, val c: Double, val d: Double) {
     val determinant: Double get() = a * d - b * c
 
     operator fun times(other: Matrix2) =
@@ -1984,13 +2004,6 @@ private class Stepping(var u: Double, var v: Double) {
 
 /** Where a step of [step] from [at] ends, no longer than [reach]. */
 private fun aimed(at: Double, step: Double, reach: Double): Double = at + step.coerceIn(-reach, reach)
-
-/** A B-spline surface has no offset of its own kind, so no ball rolls on it yet. */
-internal fun BSplineSurface.notOffset(): Nothing = fail(
-    FailureKind.UNSUPPORTED_GEOMETRY,
-    "blends across B-spline surfaces are not built yet",
-    listOf(net.first().first()),
-)
 
 /**
  * The least squares of a step towards the point [miss] away, on a surface of slopes [du] and [dv]: those of the

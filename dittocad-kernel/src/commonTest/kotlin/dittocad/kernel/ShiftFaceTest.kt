@@ -8,6 +8,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import kotlin.math.PI
+import kotlin.math.acos
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -44,5 +45,40 @@ class ShiftFaceTest {
     fun aHoleSentOutOfItsPlateIsRefused() {
         val plate = holed()
         assertIs<Outcome.Failed>(Shells.shiftFace(plate, plate.hole().name, Vec3(50.0, 0.0, 0.0)), "it would cut the plate's end")
+    }
+
+    /**
+     * Sent 17 to the side the hole's middle lies 3 from the plate's side, which cuts it: no stretching of the faces
+     * round it gives that, and a file's solid refused its holes moved so. The hole is bored again where it is sent.
+     */
+    @Test
+    fun aHoleSentPartWayOutOfItsPlateLeavesANotchInItsSide() {
+        val plate = holed()
+        val moved = Shells.shiftFace(plate, plate.hole().name, Vec3(0.0, -17.0, 0.0)).orThrow()
+        val within = 25.0 * (PI - acos(3.0 / 5.0)) + 3.0 * 4.0
+        assertNear(60.0 * 40.0 * 20.0 - within * 20.0, checkedProperties(moved).volume, 1e-6, "the plate less the part of the hole in it")
+        assertEquals(plate.hole().name, moved.hole().name, "the wall keeps its name")
+        assertEquals(3.0, (moved.hole().surface as Cylinder).frame.origin.y, 1e-9)
+    }
+
+    /** Two pockets 2 apart, as a file's part holds two magnets: one sent 4 towards the other runs into it. */
+    @Test
+    fun aPocketSentIntoTheOneBesideItRunsIntoIt() {
+        val pocket = { x: Double, name: String -> cylinder(5.0, 20.0, Frame.WORLD.copy(origin = Vec3(x, 20.0, 10.0)), name) }
+        val cut = { first: Double -> Booleans.subtract(box(60.0, 40.0, 20.0), pocket(first, "first")).orThrow() }
+        val plate = Booleans.subtract(cut(20.0), pocket(32.0, "second")).orThrow()
+        val wall = plate.faces.single { (it.surface as? Cylinder)?.frame?.origin?.x == 20.0 }
+        val moved = Shells.shiftFace(plate, wall.name, Vec3(4.0, 0.0, 0.0)).orThrow()
+        val both = Booleans.subtract(cut(24.0), pocket(32.0, "second")).orThrow()
+        assertNear(checkedProperties(both).volume, checkedProperties(moved).volume, 1e-6, "the plate less both pockets where they now are")
+        assertEquals(24.0, (moved.faces.single { it.name == wall.name }.surface as Cylinder).frame.origin.x, 1e-9)
+    }
+
+    /** Under the boss the hole would open into nothing: its mouth closed, it is no hole of the plate's any more. */
+    @Test
+    fun aHoleSentUnderABossIsRefused() {
+        val plate = Booleans.union(holed(), box(10.0, 10.0, 10.0, Vec3(30.0, 15.0, 20.0), "boss")).orThrow()
+        val hole = plate.faces.single { it.surface is Cylinder }
+        assertIs<Outcome.Failed>(Shells.shiftFace(plate, hole.name, Vec3(10.0, 0.0, 0.0)), "the boss would close its mouth")
     }
 }

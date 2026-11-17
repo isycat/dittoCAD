@@ -480,7 +480,8 @@ internal class Resurfacing(
                 findings.flatMap { it.faces }.distinct(),
             )
         }
-        return moved
+        val gone = body.faces.map { face -> abs(move.distanceOf(face)).takeUnless { stays(face) } }
+        return if (move.onItsWay) moved else notPassedThrough(moved, gone, tolerance, CLOSES)
     }
 
     /**

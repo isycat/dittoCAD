@@ -80,7 +80,8 @@ internal object Slabs {
      * is left though the face went [out]. A face pushed in right through its body leaves none: the hole it floored is open.
      */
     private fun named(made: Body, face: FaceName, end: FaceName, out: Boolean): Body? {
-        val (pieces, rest) = made.faces.partition { end in it.origins }
+        val (pieces, others) = made.faces.partition { end in it.origins }
+        val rest = others.map { it.asItsWall() }
         if ((pieces.isEmpty() && out) || rest.any { it.name.value.startsWith(SLAB) }) return null
         val nameOf = { index: Int -> if (pieces.size == 1) face else FaceName("${face.value}#$index") }
         val named = pieces.mapIndexed { index, piece -> piece.named(nameOf(index), face) }
@@ -93,6 +94,17 @@ internal object Slabs {
         val beside = made.faces.filter { face in it.origins }.flatMap { piece -> piece.edges.flatMap(users::getValue) }
             .flatMapTo(HashSet()) { it.origins }
         return beside.containsAll(walls)
+    }
+
+    /**
+     * [this] under the name of the wall of the body it is, where a side of the slab ran on from that wall and the two
+     * were made one face under the slab's name, as they are whenever that name comes first of the two: whether a
+     * pocket's floor pushed through its plate opened the pocket or was refused went by what the pocket was called.
+     */
+    private fun Face.asItsWall(): Face {
+        val (slabs, walls) = origins.partition { it.value.startsWith(SLAB) }
+        val wall = walls.minOrNull()?.takeIf { name in slabs }
+        return if (wall == null) this else Face(surface, forward, loops, wall, walls.toSet())
     }
 
     private fun Face.named(name: FaceName, whole: FaceName) = Face(surface, forward, loops, name, setOf(name, whole))

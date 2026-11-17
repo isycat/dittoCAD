@@ -59,8 +59,9 @@ class PlacingTest {
         val rim = ring(Frame(Vec3(0.0, 0.0, radius * cos(angle)), Vec3.X, Vec3.Y), radius * sin(angle))
         // Seen from outside, from above, the dome lies to the left of its rim run counterclockwise.
         val loops = listOf(Loop(listOf(Coedge(rim, true))))
+        // Framed as written it meshes too, one ring round the pole it holds: the halves of a ball bound by its seam alone are such.
         assertTrue(
-            Tessellator(0.02).mesh(Body(listOf(Face(sphere, true, loops, FaceName("dome"))))) !is dittocad.kernel.diagnostics.Outcome.Done,
+            Tessellator(0.02).mesh(Body(listOf(Face(sphere, true, loops, FaceName("dome"))))) is dittocad.kernel.diagnostics.Outcome.Done,
         )
         val framed = poled(sphere, loops, forward = true)
         assertTrue(kotlin.math.abs(framed.frame.z dot Vec3.Z) < 1e-12, "the poles square to the dome's middle: ${framed.frame.z}")

@@ -5,7 +5,6 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.EdgeCrossings
 import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Shells
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
@@ -17,7 +16,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /** How many holes the plate's row holds, each [APART] on from the last both ways, their rims' boxes overlapping. */
@@ -124,17 +122,19 @@ class EdgeCrossingsTest {
         checkedProperties(raised)
     }
 
-    /** The last step of a move made in steps is a result: a hole carried to where its rim crosses another's is refused. */
+    /**
+     * The last step of a move made in steps is a result: a hole carried to where its rim crosses another's is not left
+     * with its faces stretched across the other's. It is bored again there, and the two run into each other.
+     */
     @Test
-    fun aHoleCarriedToWhereItsRimCrossesAnothersIsRefused() {
-        val plate = Booleans.subtract(
-            holed(20.0, 5.0, "hole"),
-            cylinder(3.0, 20.0, Frame(Vec3(40.0, 20.0, -5.0), Vec3.X, Vec3.Y), "pin"),
-        ).orThrow()
+    fun aHoleCarriedToWhereItsRimCrossesAnothersRunsIntoIt() {
+        val pinAt = { x: Double -> cylinder(3.0, 20.0, Frame(Vec3(x, 20.0, -5.0), Vec3.X, Vec3.Y), "pin") }
+        val plate = Booleans.subtract(holed(20.0, 5.0, "hole"), pinAt(40.0)).orThrow()
         val pin = plate.faces.single { (it.surface as? Cylinder)?.radius == 3.0 }.name
         checkedProperties(Shells.shiftFace(plate, pin, Vec3(-8.0, 0.0, 0.0)).orThrow())
-        val refused = assertIs<Outcome.Failed>(Shells.shiftFace(plate, pin, Vec3(-16.0, 0.0, 0.0))).failure
-        assertTrue(refused.message.isNotBlank() && refused.at.isNotEmpty(), refused.message)
+        val crossed = checkedProperties(Shells.shiftFace(plate, pin, Vec3(-16.0, 0.0, 0.0)).orThrow())
+        val both = checkedProperties(Booleans.subtract(holed(20.0, 5.0, "hole"), pinAt(24.0)).orThrow())
+        assertNear(both.volume, crossed.volume, 1e-6, "the plate less both holes where they now are")
     }
 
     /**

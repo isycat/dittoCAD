@@ -68,7 +68,7 @@ class BallAnewTest {
 
             override fun gone(face: Face, p: Vec3): Vec3 = if (face === staying || face !in rounds) Vec3.ZERO else way
         }
-        val made = BallAnew(ball, rounds.map { listOf(it) }, Tolerance.DEFAULT).made(placing)
+        val made = BallAnew(ball, ball.surface as Sphere, rounds.map { listOf(it) }, Tolerance.DEFAULT).made(placing)
         val was = ball.surface as Sphere
         val now = made.surface as Sphere
         assertNear(was.frame.origin + way, now.frame.origin, 1e-9, "the ball's centre:")

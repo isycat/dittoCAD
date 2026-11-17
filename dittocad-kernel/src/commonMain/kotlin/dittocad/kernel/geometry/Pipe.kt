@@ -238,6 +238,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
      */
     internal fun pieces(): List<Triple<Double, Double, Double>> {
         val (low, high) = spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
+            ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "contacts along open centre paths are not built yet")
         return (0 until PIECES).map { index ->
             val (from, to) = low + (high - low) * index / PIECES to low + (high - low) * (index + 1) / PIECES

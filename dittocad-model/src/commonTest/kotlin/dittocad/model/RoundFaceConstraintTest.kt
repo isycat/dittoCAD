@@ -63,9 +63,9 @@ class RoundFaceConstraintTest {
     }
 
     @Test
-    fun aHoleHeldConcentricWithAShallowWiderOneBelowItIsRefusedForNow() {
-        // A counterbore: the wide hole 4 deep from the top, the narrow one through, so it runs on below it. The face move
-        // cannot yet carry the narrow wall's loop onto the wide hole's floor, and says so; this changes when it can.
+    fun aHoleHeldConcentricWithAShallowWiderOneRunsOnBelowIt() {
+        // A counterbore: the wide hole 4 deep from the top, the narrow one through, so it runs on below it. No stretching
+        // of the faces carries the narrow wall's loop onto the wide hole's floor: the hole is bored again there.
         val bored = Part()
             .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "10 mm")).first
             .adding(
@@ -85,8 +85,9 @@ class RoundFaceConstraintTest {
         val evaluation = Evaluator().evaluate(
             bored.adding("on axis", FaceConstraintFeature(big, small, FaceConstraintKind.CONCENTRIC)).first,
         )
-        val failed = assertIs<FeatureOutcome.Failed>(evaluation.outcomes.values.last())
-        assertTrue("a volume whose faces merge is not built yet" in failed.problem.message, failed.problem.message)
+        assertIs<FeatureOutcome.Done>(evaluation.outcomes.values.last())
+        assertEquals(20.0, cylinder(evaluation, small).frame.origin.x, 1e-9, "on the wide hole's axis")
+        assertEquals(60.0 * 40.0 * 10.0 - PI * (25.0 * 4.0 + 9.0 * 6.0), volume(evaluation), 1e-6, "the narrow hole below the wide one")
     }
 
     @Test

@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
@@ -14,6 +15,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
+import dittocad.kernel.topology.transformed
 import kotlin.math.abs
 
 /**
@@ -23,8 +25,11 @@ import kotlin.math.abs
  * the face closed, which the faces met anew one at a time do not come to.
  */
 internal object Bores {
-    /** A round hole: its [walls] on one cylinder, its [floors] flat across it, and the solid [tool] that bores it. */
-    internal class Bore(val walls: List<Face>, val floors: List<Face>, val tool: Body, val prefix: String) {
+    /**
+     * A round hole: its [walls] on one cylinder, its [floors] flat across it, and the solid [tool] that bores it, sent
+     * [by] from where the hole was where it is bored somewhere else.
+     */
+    internal class Bore(val walls: List<Face>, val floors: List<Face>, val tool: Body, val prefix: String, val by: Vec3? = null) {
         val faces: List<Face> get() = walls + floors
     }
 
@@ -64,6 +69,41 @@ internal object Bores {
         // A face that answers to no name the body had was made up where the filled holes left the faces round them to meet.
         val known = made?.takeIf { all -> all.faces.all { it.origins.any(had::contains) } }
         return known?.takeIf { BodyCheck.newFindings(it, listOf(body), tolerance.over(body)).isEmpty() }
+    }
+
+    /**
+     * [body] with the round hole [face] is the wall or the floor of sent [by] across its axis, where the faces round it
+     * would meet differently and it does not go by stretching them: the hole is filled and bored again where it is
+     * sent, as far out as the faces it opens in reach, so it may come out of a side of its body, or run into another
+     * hole. Null where the face is no such hole's, the hole does not fill, it leaves the body altogether, or sent
+     * there it would lie under something that closes its mouth.
+     */
+    fun shifted(body: Body, face: Face, by: Vec3, tolerance: Tolerance): Body? {
+        val worked = tolerance.over(body)
+        val bore = holeOf(body, face, worked)?.takeIf { abs(by dot (it.walls.first().surface as Cylinder).frame.z) <= worked.linear }
+        val taken = bore?.faces.orEmpty().mapTo(HashSet()) { it.name }
+        val filled = bore?.let { Heals.deleteFaces(body, taken, tolerance).orNull() }
+            ?.takeIf { it.faces.size == body.faces.size - taken.size }
+        val sent = bore?.let { Bore(it.walls, it.floors, it.tool.transformed(Transform.translation(by)), it.prefix, by) }
+        val made = filled?.let { bored(it, listOfNotNull(sent), tolerance) } ?: return null
+        val had = body.faces.mapTo(HashSet()) { it.name }
+        val walls = bore?.walls.orEmpty().mapTo(HashSet()) { it.name }
+        val known = made.faces.all { it.origins.any(had::contains) } && made.faces.any { it.origins.any(walls::contains) }
+        return made.takeIf { known && BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
+    }
+
+    /** The hole [face] is the wall or the floor of, where it is one hole, every face of it reached from that one. */
+    private fun holeOf(body: Body, face: Face, tolerance: Tolerance): Bore? {
+        val users = facesOfEdges(body)
+        val beside = { of: Face -> of.edges.flatMap(users::getValue) }
+        val cylinder = (listOf(face) + beside(face)).firstNotNullOfOrNull { wall ->
+            (wall.surface as? Cylinder)?.takeIf { hollow(wall, it) && (wall === face || floors(face, it, tolerance)) }
+        }
+        val bore = cylinder?.let { boreOf(body, it, "${BORE}0", tolerance, toMouths = true) } ?: return null
+        val reached = generateSequence(setOf(face)) { found ->
+            (found + found.flatMap(beside).filter { it in bore.faces }).takeIf { it.size > found.size }
+        }.last()
+        return bore.takeIf { reached.size == bore.faces.size }
     }
 
     /**
@@ -112,13 +152,28 @@ internal object Bores {
 
     private fun onAxis(cylinder: Cylinder, at: Vec3): Vec3 = cylinder.frame.origin + cylinder.frame.z * along(cylinder, at)
 
-    /** The hole of [body] on [cylinder]: every face on it, each flat face across it within it, and what bores them. */
-    private fun boreOf(body: Body, cylinder: Cylinder, name: String, tolerance: Tolerance): Bore? {
+    /**
+     * The hole of [body] on [cylinder]: every face on it, each flat face across it within it, and what bores them.
+     * [toMouths], the tool reaches as far out of each end with no floor as the faces the hole opens in do there: bored
+     * somewhere else it comes out through them whole, where one is not flat or a round has cut its rim.
+     */
+    private fun boreOf(body: Body, cylinder: Cylinder, name: String, tolerance: Tolerance, toMouths: Boolean = false): Bore? {
         val users = facesOfEdges(body)
         val walls = body.faces.filter { it.surface == cylinder }
-        val floors = walls.flatMap { wall -> wall.edges.flatMap(users::getValue) }.distinct().filter { floors(it, cylinder, tolerance) }
-        val reach = (walls + floors).flatMap { part -> part.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
-            .map { along(cylinder, it) }
+        val beside = walls.flatMap { wall -> wall.edges.flatMap(users::getValue) }.distinct()
+        val floors = beside.filter { floors(it, cylinder, tolerance) }
+        val corners = { part: Face -> part.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) } }
+        val own = (walls + floors).flatMap(corners).map { along(cylinder, it) }
+        val depths = floors.flatMap(corners).map { along(cylinder, it) }
+        val mouths = (beside - walls.toSet() - floors.toSet()).takeIf { toMouths }.orEmpty().flatMap { mouth ->
+            if (mouth.surface is Plane) corners(mouth) else mouth.bounds.let { box -> boxCorners(box.min, box.max) }
+        }.map { along(cylinder, it) }
+        // An end a floor lies at is closed: the tool ends there, whatever the faces round the hole reach past it.
+        val closed = { end: Double -> depths.any { abs(it - end) <= tolerance.linear } }
+        val reach = listOf(
+            if (closed(own.min())) own.min() else (own + mouths).min(),
+            if (closed(own.max())) own.max() else (own + mouths).max(),
+        )
         val frame = Frame(cylinder.frame.origin + cylinder.frame.z * reach.min(), cylinder.frame.x, cylinder.frame.y)
         val tool = Solids.cylinder(cylinder.radius, reach.max() - reach.min(), name, frame, tolerance).orNull()
         return tool?.let { Bore(walls, floors, it, "$name.") }
@@ -139,12 +194,23 @@ internal object Bores {
         Body(rest + pieces, null)
     }
 
-    /** The face of [bore] that [piece] of its tool is: the one of its kind the piece lies on, or the first of them. */
+    /**
+     * The face of [bore] that [piece] of its tool is: the one of its kind the piece lies on, or the first of them. Of a
+     * hole bored somewhere else a flat piece is a floor only at that floor's depth: one at a mouth closes the hole,
+     * and is no face of it.
+     */
     private fun ownerOf(piece: Face, bore: Bore, tolerance: Tolerance = Tolerance.DEFAULT): FaceName? {
-        val kind: List<Face> = if (piece.surface is Plane) bore.floors else bore.walls
-        val at = piece.edges.first().midpoint
+        val flat = piece.surface as? Plane
+        val kind: List<Face> = if (flat == null) bore.walls else bore.floors.filter { bore.by == null || level(it, flat, tolerance) }
+        val at = piece.edges.first().midpoint - (bore.by ?: Vec3.ZERO)
         return (kind.firstOrNull { it.locate(at, tolerance) != Containment.OUTSIDE } ?: kind.firstOrNull())?.name
     }
+
+    private fun boxCorners(min: Vec3, max: Vec3): List<Vec3> =
+        listOf(min.x, max.x).flatMap { x -> listOf(min.y, max.y).flatMap { y -> listOf(min.z, max.z).map { z -> Vec3(x, y, z) } } }
+
+    private fun level(floor: Face, flat: Plane, tolerance: Tolerance): Boolean =
+        (floor.surface as? Plane)?.let { abs((flat.frame.origin - it.frame.origin) dot it.frame.z) <= tolerance.linear } ?: false
 
     /** What the tools' faces are named after. */
     private const val BORE = "bore~"

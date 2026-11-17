@@ -1,10 +1,14 @@
 package dittocad.kernel.blend
 
+import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.ConicalSpiral
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SectionAcross
@@ -62,9 +66,10 @@ internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::conta
  * that face's surface cuts it, and each contact where it crosses the third face; the third face's edges with the blend's
  * two faces end there. A chamfer is cut along its rulings, so its contacts end where that cut does. Where the third face
  * runs on smoothly from one of the two, as the round of a corner from a wall, the contact on that one ends on the edge
- * the two touch along, and the other where the third face crosses it past the edge's end.
+ * the two touch along, and the other where the third face crosses it past the edge's end; where the third face does
+ * not cross it there, as a round wall running on from a corner's round along an edge not blended, it stops ([stoppedEnd]).
  */
-internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>, tolerance: Tolerance): Joint {
+internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {
     if (faces.size != CORNER_FACES || turns.size != CORNER_FACES) {
         fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
@@ -75,13 +80,16 @@ internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: Li
     }
     val z = faces.single { it !== ending.first && it !== ending.second }
     val smooth = smoothInto(z, vertex, ending, tolerance)
-    val between = { a: Face, b: Face ->
-        turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct().single { edge ->
-            turns.count { (it.arriving.edge === edge || it.leaving.edge === edge) && (it.face === a || it.face === b) } == 2
+    val between = { a: Face, b: Face -> between(turns, a, b) }
+    val near = vertex.position
+    // Where the face it runs on into does not cut it off, the blend stops square to its edge, if it can.
+    val onward = smooth?.let { face ->
+        when (val past = outcomeOf { onwardPast(vertex, ending, face, z, tolerance) }) {
+            is Outcome.Done -> past.value
+            is Outcome.Failed -> return stoppedEnd(vertex, ending, z, between(ending.first, z), between(ending.second, z))
+                ?: throw FailureException(past.failure)
         }
     }
-    val near = vertex.position
-    val onward = smooth?.let { onwardPast(vertex, ending, it, z, tolerance) }
     val across = (ending.surface as? Ruled)?.let { SectionAcross(it, z.surface, it.first.parameter(near), 0.0, 1.0) }
     val ends = listOf(ending.first, ending.second).associateWith { face ->
         Vertex(
@@ -103,6 +111,12 @@ internal fun cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: Li
         blendEnds = mapOf(ending.edge to listOf(cap)),
     )
 }
+
+/** The edge between faces [a] and [b] at the corner the [turns] go round. */
+private fun between(turns: List<Turn>, a: Face, b: Face): Edge =
+    turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct().single { edge ->
+        turns.count { (it.arriving.edge === edge || it.leaving.edge === edge) && (it.face === a || it.face === b) } == 2
+    }
 
 /** The face of the blend's two that [z] runs on smoothly from at [vertex], as a wall into a corner's round: they touch and do not cross. */
 private fun smoothInto(z: Face, vertex: Vertex, ending: Ending, tolerance: Tolerance): Face? =
@@ -195,10 +209,11 @@ internal fun crossingNear(curve: Curve, surface: Surface, near: Vec3, size: Doub
 private fun crossings(curve: Curve, surface: Surface, near: Vec3, size: Double, tolerance: Tolerance): List<Vec3> {
     val around = curve.parameter(near)
     val reach = around - size * CROSSING_REACH to around + size * CROSSING_REACH
-    // A contact round a spiral of centres runs only as far as the spiral does.
-    val spiral = ((curve as? ContactCurve)?.spine as? ConicalSpiral)?.span
+    // A contact round a spiral or a traced path of centres runs only as far as the path does.
+    val spine = (curve as? ContactCurve)?.spine
+    val span = (spine as? ConicalSpiral)?.span ?: (spine as? IntersectionCurve)?.let { 0.0..it.trace.lengths.last() }
     val (from, to) = curve.period?.let { around - it / 2 to around + it / 2 }
-        ?: spiral?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
+        ?: span?.let { maxOf(it.start, reach.first) to minOf(it.endInclusive, reach.second) }
         ?: reach
     return curveSurfaceContact(curve, from, to, surface, tolerance).parameters.map(curve::point)
 }

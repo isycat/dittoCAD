@@ -68,6 +68,8 @@ object Shells {
      * [body] with its face [face] carried by [by], its surface moved whole and unturned, as a hole moved across a plate:
      * the faces round it stretch or shrink to meet it, no face is added and none is cut, and every face keeps its name.
      * The faces that run smoothly into it go with it, whole or made anew, as [moveFace] takes them ([carriedWith]).
+     * A round hole sent where its faces would meet the body's differently, out of a side of it or into another hole,
+     * is filled and bored again there ([Bores.shifted]): its faces keep their names, and those it comes to are cut.
      */
     fun shiftFace(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
         val shifted = body.faces.firstOrNull { it.name == face }
@@ -77,12 +79,17 @@ object Shells {
         val size = shifted.bounds.let { (it.max - it.min).length } * SHIFT_STEP
         val steps = kotlin.math.ceil(by.length / size).toInt().coerceAtLeast(1)
         val worked = tolerance.over(body)
-        (1..steps).fold(body) { moved, step ->
-            // What goes with the face is found on the body each step leaves: a round made anew lies between its faces there.
-            val carried = carriedWith(moved, moved.faces.first { it.name == face }, by, worked)
-            val whole = carried.whole.map { it.name }.toSet()
-            val reach = moved.bounds.size.length
-            Resurfacing(moved, ShiftMove(whole, by / steps.toDouble(), worked, reach, step < steps, carried.anew), tolerance).result()
+        try {
+            (1..steps).fold(body) { moved, step ->
+                // What goes with the face is found on the body each step leaves: a round made anew lies between its faces there.
+                val carried = carriedWith(moved, moved.faces.first { it.name == face }, by, worked)
+                val whole = carried.whole.map { it.name }.toSet()
+                val reach = moved.bounds.size.length
+                Resurfacing(moved, ShiftMove(whole, by / steps.toDouble(), worked, reach, step < steps, carried.anew), tolerance).result()
+            }
+        } catch (refused: FailureException) {
+            // A round hole whose faces would meet the body's differently where it is sent is filled and bored again there.
+            Bores.shifted(body, shifted, by, tolerance) ?: throw refused
         }
     }
 

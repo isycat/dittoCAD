@@ -67,7 +67,8 @@ Surfaces: plane, cylinder, cone, sphere, torus; B-spline surfaces, rational or n
 definition; and surfaces defined by what makes them, evaluated on demand:
 
 - `Pipe`: what a ball sweeps as its centre runs along a spine, the surface of a fillet along a curved edge.
-- `Ruled`: straight segments between two curves at the same parameter, a chamfer along a curved edge.
+- `Ruled`: straight segments between two curves at the same parameter, a chamfer along a curved edge. Its curvature is
+  measured at a grid about a point, half as much again, as a B-spline's is, so other surfaces' curves across it are traced.
 - `SetbackPatch`: an n-sided corner patch defined by its boundary curves and the tangent planes across them.
 
 Curves: line, circle, ellipse, parabola, B-spline; and curves defined by the surfaces they lie on:
@@ -224,7 +225,9 @@ with a Boolean:
 - Every face the blend touches is rebuilt with the blend's contact curve in place of the edge.
 - At each vertex a `Joint` says where each edge and contact now ends and what closes the corner: a mitre where two
   blends meet, a sphere's patch where three fillets of one radius meet (`BallCorner`), a set-back patch where sizes
-  differ (`SetbackCorner`), a shared section where a blend runs on smoothly into the next (`SmoothRun`), a cut by the
+  differ (`SetbackCorner`), the point three chamfers' surfaces share where they meet on curved faces or edges, each two
+  meeting in a ridge from where their contacts cross up to it (`ChamferApex`), a shared section where a blend runs on
+  smoothly into the next (`SmoothRun`), a cut by the
   third face where a blend ends. Where that third face runs on smoothly from one of the blend's two, as a corner's round
   from a wall, the blend runs on past its edge's end until the round has cut it off (`Ending.cutEnd`); in an inside
   corner, a blend round a round's foot is cut off by the flat face the round comes to touch, where it stands out past it.
@@ -538,8 +541,13 @@ What the kernel does not do yet. Each case is refused with a failure that says s
 
 - **Sheet, wire and non-manifold bodies** are not modelled (§2). STEP files holding only surface models or tessellated
   shapes are not read.
-- **Blends at corners with curved faces or edges** on imported solids, beyond the corners built (ball corners, set-back
-  patches, smooth runs, mitres), are refused. These were the comparison's five lost fillets and chamfers.
+- **Blends at corners with curved faces or edges** beyond the corners built (ball corners, set-back patches, smooth
+  runs, mitres, chamfer apexes, blends of both kinds made in turn) are refused. Blends of both kinds that neither the
+  sweep nor the cut makes are made in turn, the concave ones first and the convex ones carried on round them, else the
+  other way round (`InTurn`). A blend whose third face at its end turns away from it, or whose edge runs on smoothly
+  into an edge not blended, stops square to its edge in a flat end face (`StoppedEnd`). Fillets roll on B-spline faces over
+  their offsets ([OffsetSurface]), and along traced edges, whose centre paths are open traces. Past a B-spline's side
+  the distance is to the patch carried on straight, and its bend there is measured from the gradient, not the side's.
 - **Variable-radius blends** are not built.
 - **Face moves on imported solids where rounds must be remade together** are refused, with the round named: a chain of
   rounds where one is remade and the next is carried whole, a round whose middle line becomes a traced curve, a smooth

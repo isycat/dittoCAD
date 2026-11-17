@@ -26,7 +26,6 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.transformed
-import dittocad.numbers.floatingPointArtifacts
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -52,13 +51,6 @@ class BlendCorpusTest {
         (0..3).flatMap { edge(body, "box.bottom", "box.side$it") + edge(body, "box.side$it", "box.side${(it + 1) % 4}") }
 
     private fun properties(outcome: Outcome<Body>): MassProperties = checkedProperties(outcome.orThrow())
-
-    private fun assertNotBuiltYet(outcome: Outcome<Body>, what: String) {
-        val failed = assertIs<Outcome.Failed>(outcome, "this case now works: give it its answer among the cases above")
-        assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, failed.failure.kind, failed.failure.message)
-        assertTrue(what in failed.failure.message && "not built yet" in failed.failure.message, failed.failure.message)
-        assertEquals(emptyList(), floatingPointArtifacts(failed.failure.message), failed.failure.message)
-    }
 
     /** The section a fillet of radius [r] takes from a wedge of angle [wedge]: the kite to the ball's centre less its sector. */
     private fun filletSection(r: Double, wedge: Double) = r * r * (1 / tan(wedge / 2) - (PI - wedge) / 2)
@@ -713,8 +705,9 @@ class BlendCorpusTest {
 
     /**
      * A box's upright filleted, then only the quarter circle it leaves on the top: the arc runs on smoothly into the two
-     * straight edges beside it. Alone it is not built; with its tangent chain the fillet follows them to the box's
-     * corners, as picking all three would (396b).
+     * straight edges beside it. Alone its fillet stops square to it at both ends, where the edges it runs on into are
+     * left sharp: it takes its section turned the quarter turn. With its tangent chain the fillet follows them to the
+     * box's corners, as picking all three would (396b).
      */
     @Test
     fun aFilletOnAnArcFollowsTheEdgesItRunsOnIntoSmoothly() {
@@ -727,7 +720,8 @@ class BlendCorpusTest {
         val chain = arc + edge(rounded, "box.top", "box.side0") + edge(rounded, "box.top", "box.side1")
         val before = 24000.0 - filletSection(r1, PI / 2) * 20.0
         val path = (40.0 - r1) + (30.0 - r1) + PI / 2 * (r1 - sectionCentroid(r2))
-        assertNotBuiltYet(Blends.fillet(rounded, arc, r2, "t"), "runs on smoothly")
+        val alone = checkedProperties(Blends.fillet(rounded, arc, r2, "t").orThrow())
+        assertNear(before - filletSection(r2, PI / 2) * PI / 2 * (r1 - sectionCentroid(r2)), alone.volume, what = "the arc alone")
         val picked = checkedProperties(Blends.fillet(rounded, arc, r2, "t", chain = true).orThrow())
         assertNear(before - filletSection(r2, PI / 2) * path, picked.volume, what = "the arc and the straight edges it runs on into")
         assertNear(checkedProperties(Blends.fillet(rounded, chain, r2, "t").orThrow()).volume, picked.volume)

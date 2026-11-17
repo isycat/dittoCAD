@@ -42,6 +42,7 @@ import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.contactLength
 import dittocad.kernel.geometry.curvatureBound
+import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
@@ -1117,12 +1118,19 @@ internal class Chart(
         return joined(Rings(a, b, period), patches, face, chordTolerance)
     }
 
-    /** The line in the chart where a cone's apex lies, at each of [ring]'s turns round it, running the way the ring does. */
+    /**
+     * The line in the chart where a cone's apex lies, or the pole of a sphere a dome holds, at each of [ring]'s turns
+     * round it, running the way the ring does. One ring round a sphere runs round the pole it holds the way u rises with
+     * the face above it: half a ball a file bounds by its seam alone, parted along its equator.
+     */
     private fun apexRing(ring: List<Vec2>): List<Vec2>? {
-        val cone = face.surface as? Cone ?: return null
-        if (cone.slope == 0.0 || abs(turns(ring)) != 1) return null
-        val apex = alongV.place(-cone.radius / cone.slope)
-        return ring.map { Vec2(it.x, apex) }
+        if (abs(turns(ring)) != 1) return null
+        val level = when (val surface = face.surface) {
+            is Cone -> (-surface.radius / surface.slope).takeIf { surface.slope != 0.0 }
+            is Sphere -> surface.ends().single { it.highest == ((turns(ring) > 0) == face.forward) }.level
+            else -> null
+        } ?: return null
+        return ring.map { Vec2(it.x, alongV.place(level)) }
     }
 
     /**

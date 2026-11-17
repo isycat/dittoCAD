@@ -140,7 +140,7 @@ private fun contactRoots(curve: ContactCurve, start: Double, end: Double, surfac
     val breaks = listOf(start) + knots.filter { it > start && it < end }.sorted() + end
     return certifiedRoots(curve, breaks, surface, tolerance) { t ->
         val at = period?.let { wrapped(t, 0.0, it) } ?: t
-        val piece = pieces.first { at <= it.second }
+        val piece = pieces.firstOrNull { at <= it.second } ?: pieces.last()
         piece.third / (curve.point(piece.first).distanceTo(curve.point(piece.second)) * ARC_PER_CHORD)
     }
 }

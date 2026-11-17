@@ -357,7 +357,14 @@ object Rounds {
         val closed = outcomeOf { Resurfacing(wider, Unrounding(closing, rails), tolerance).result() }
         // A cone that ends on the fillet at its widest closes with it, as a chamfer's turn does; where that leaves no
         // body, as with a drafted bore under its rim's round, the cone is a face the fillet rounds and stays.
-        return closed.orNull() ?: outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull()
+        // A ball a file wrote as a patch, where fillets that come off meet one that stays, is no fillet's to take: a
+        // wedge filled beside it would leave it standing, and is not cut to find that out.
+        val ended = body.faces.filter { it.name in closing }.flatMap { it.edges }.toSet().let { edges ->
+            body.faces.filter { it.name !in closing && it.surface.splineBase != null && it.edges.any(edges::contains) }
+                .any { BallAnew.sphereOf(it) != null }
+        }
+        val wedged = { if (ended) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
+        return closed.orNull() ?: wedged()
             ?: outcomeOf { Resurfacing(wider, Unrounding(closing, rails, keepsRounded = true), tolerance).result() }.orNull()
             ?: closed.orFail()
     }

@@ -3,6 +3,7 @@ package dittocad.kernel.boolean
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Closing
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
@@ -205,7 +206,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         // One edge used from both sides gives two rings at one height: the band below ends before the band above starts.
         val height = heights()
         val sorted = rings.sortedWith(compareBy(height, { it.windings }))
-        val closings = surface.ends().map { surface.scan(0.0).height(it.point) }
+        val closings = ringEnds.map { if (surface.splineBase != null) it.level else surface.scan(0.0).height(it.point) }
         val openBelow = sorted.first().windings < 0 && closings.any { it < height(sorted.first()) }
         val openAbove = sorted.last().windings > 0 && closings.any { it > height(sorted.last()) }
         val single = listOfNotNull(sorted.first().takeIf { openBelow }, sorted.last().takeIf { openAbove }).distinct()
@@ -228,10 +229,25 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             listOf(lower, upper)
         } + single.map { ring ->
             // Its band runs on to the closing: its parameter box does too, so the holes in the band are looked for there.
-            val levels = surface.ends().map { it.level }
+            val levels = ringEnds.map { it.level }
             val low = Vec2(ring.low.x, minOf(ring.low.y, levels.min()))
             val high = Vec2(ring.high.x, maxOf(ring.high.y, levels.max()))
             listOf(Traced(ring.loop, ring.windings, ring.area, low, high, ring.stands))
+        }
+    }
+
+    /**
+     * Where a band of the surface may end with no ring: the points it closes to, a B-spline's among them, a side of its
+     * parameters whose points are all one, as the patch a file writes a dome on closes to its pole. A pocket cut in such
+     * a dome left its rim "an unpaired ring" (149 of 220 pockets tried over one).
+     */
+    private val ringEnds: List<Closing> by lazy {
+        surface.ends().ifEmpty {
+            val patch = (surface as? BSplineSurface)?.takeIf { it.periodU != null } ?: return@ifEmpty emptyList()
+            listOf(false to patch.spanV.start, true to patch.spanV.endInclusive).mapNotNull { (top, level) ->
+                val row = patch.net.map { if (top) it.last() else it.first() }
+                Closing(level, row.first(), top).takeIf { row.all { it.distanceTo(row.first()) <= tolerance.linear } }
+            }
         }
     }
 
