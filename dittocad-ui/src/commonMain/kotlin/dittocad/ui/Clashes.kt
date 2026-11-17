@@ -20,15 +20,18 @@ import dittocad.viewport.SceneBody
  */
 internal fun Session.clashes(): List<Clash> = if (gesturing || document.parts.size < 2) emptyList() else clashing?.clashes.orEmpty()
 
-/** Where parts clash, as the view draws it from the part being edited: see-through, in the colour of a cut. */
+/** Where parts clash, as the view draws it from the part being edited: see-through, in the colour of a cut, faded where two other parts picked whole clash. */
 internal fun Session.clashBodies(): List<SceneBody> {
     if (gesturing || document.parts.size < 2) return emptyList()
     val seen = (joined().placements[active] ?: Transform.IDENTITY).inverse()
-    return clashing?.bodies.orEmpty().map { shown ->
+    val picked = pickedClash()?.let { clashes().indexOf(it) }
+    return clashing?.bodies.orEmpty().map { found ->
+        val index = found.id.removePrefix(CLASH).substringBefore('.').toIntOrNull()
+        val shown = if (picked == null || index == picked) found else SceneBody(found.id, found.body, found.mesh, CLASH_FADED)
         if (seen == Transform.IDENTITY) {
             shown
         } else {
-            shown.body.transformed(seen).let { body -> SceneBody(shown.id, body, shown.mesh.movedTo(body, shown.body, seen), CLASH_COLOUR) }
+            shown.body.transformed(seen).let { body -> SceneBody(shown.id, body, shown.mesh.movedTo(body, shown.body, seen), shown.color) }
         }
     }
 }
@@ -47,10 +50,19 @@ internal fun Session.searchClashes() {
 /** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
 internal fun clashing(body: String): Boolean = body.startsWith(CLASH)
 
+/** The clash between the two parts picked whole, where they clash; null else. */
+internal fun Session.pickedClash(): Clash? = partsToJoin()?.let { (a, b) -> clashes().firstOrNull { setOf(it.a, it.b) == setOf(a, b) } }
+
+/** Picks the two parts of [clash] whole, so it is drawn alone in full and they say how much they overlap. */
+internal fun Session.showClash(clash: Clash) = view.select(Selection.Rows(listOf(Selection.Part(clash.a), Selection.Part(clash.b))))
+
+/** [clash] in words: its two parts and how much space they share. */
+internal fun Session.clashInWords(clash: Clash): String =
+    "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap by ${Units.written.length(clash.volume)}\u00b3"
+
 /** The clashes of [part] in words, each with the other part and how much space they share. */
-internal fun Session.clashesOf(part: PartId?): List<String> = clashes().filter { part == null || it.a == part || it.b == part }.map {
-    "${document.part(it.a).name} and ${document.part(it.b).name} overlap by ${Units.written.length(it.volume)}\u00b3"
-}
+internal fun Session.clashesOf(part: PartId?): List<String> =
+    clashes().filter { part == null || it.a == part || it.b == part }.map { clashInWords(it) }
 
 /**
  * Where the parts, placed as [placements] says, clash, found once an evaluation ends, beside the engine, and meshed there
@@ -105,3 +117,4 @@ internal class Clashing private constructor(
 
 internal const val CLASH = "clash:"
 private val CLASH_COLOUR = Rgb(220, 80, 80)
+private val CLASH_FADED = Rgb(120, 70, 70)

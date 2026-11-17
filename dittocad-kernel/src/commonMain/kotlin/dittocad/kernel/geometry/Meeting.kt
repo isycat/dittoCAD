@@ -77,29 +77,29 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * the surfaces cross.
      */
     fun projection(near: Vec3, direction: Vec3, beside: Vec3 = near): Vec3? =
-        drawn?.let { (plane, surface) -> overParameters(plane, surface, Aim(near, direction, beside)) }
+        drawn?.let { (formed, surface) -> overParameters(formed, surface, Aim(near, direction, beside)) }
             ?: settled(near, inPlane(near, direction))
 
-    /** A plane and a surface drawn over a B-spline's parameters, where the two met are those. */
-    val drawn: Pair<Plane, Surface>? = listOf(first to second, second to first).firstNotNullOfOrNull { (one, other) ->
-        (one as? Plane)?.takeIf { other.splineBase != null }?.let { it to other }
+    /** A surface that answers by a formula and one drawn over a B-spline's parameters, where the two met are those. */
+    val drawn: Pair<Surface, Surface>? = listOf(first to second, second to first).firstNotNullOfOrNull { (one, other) ->
+        one.takeIf { !it.isSearched && other.splineBase != null }?.let { it to other }
     }
 
     /**
-     * The curve's point in the plane through [near] square to [direction], where [plane] meets a [surface] drawn over
+     * The curve's point in the plane through [near] square to [direction], where [formed] meets a [surface] drawn over
      * parameters: Newton's steps over those from the parameters of the point beside it, each an evaluation of the
      * surface where a step in space asks for its nearest point. Null where a step leaves the surface's own parameters
      * or none settles: past a border the surface is its slope carried on, which its parameters do not draw.
      */
-    private fun overParameters(plane: Plane, surface: Surface, aim: Aim): Vec3? {
+    private fun overParameters(formed: Surface, surface: Surface, aim: Aim): Vec3? {
         val base = checkNotNull(surface.splineBase)
         val (near, direction) = aim.near to aim.direction
         val steps = generateSequence(surface.parameters(aim.beside) to Double.MAX_VALUE) { (uv, _) ->
             val at = surface.point(uv)
             val (du, dv) = surface.derivatives(uv)
-            val (a, b) = (plane.frame.z dot du) to (plane.frame.z dot dv)
+            val (a, b) = formed.gradient(at).let { (it dot du) to (it dot dv) }
             val (c, d) = (direction dot du) to (direction dot dv)
-            val (f, g) = plane.signedDistance(at) to ((at - near) dot direction)
+            val (f, g) = formed.signedDistance(at) to ((at - near) dot direction)
             val determinant = a * d - b * c
             val step = Vec2((d * f - b * g) / determinant, (a * g - c * f) / determinant)
             within(base, uv - step)?.let { it to (du * step.x + dv * step.y).length }

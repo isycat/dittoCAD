@@ -232,6 +232,7 @@ private fun Inspected(session: Session, selection: Selection) {
             is Selection.Rows -> {
                 selection.rows.forEach { row -> Heading(inspectorTitle(session, row)) }
                 session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
+                session.pickedClash()?.let { ReadOnlyRow("Clashes", session.clashInWords(it)) }
             }
         }
     }
@@ -291,10 +292,11 @@ private fun DocumentInspector(session: Session) {
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
     JointsSection(session)
-    val clashes = session.clashesOf(null)
+    val clashes = session.clashes()
     if (clashes.isNotEmpty()) {
         Heading("Clashes")
-        clashes.forEach { Caption(it) }
+        // Each clash picks its two parts, drawing it alone in full.
+        clashes.forEach { clash -> TextButton(onClick = { session.showClash(clash) }) { Text(session.clashInWords(clash)) } }
     }
 }
 

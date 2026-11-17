@@ -183,6 +183,36 @@ sealed interface SketchConstraint {
     @SerialName("symmetric")
     data class Symmetric(val a: SketchPointId, val b: SketchPointId, val line: SketchCurveId) : SketchConstraint
 
+    /**
+     * A linear pattern: [copies] of [points], each copy's points in the order of [points], the n-th copy n times [value]
+     * on from them along the line [along] runs, from its start to its end, or along the sketch's X without one. A copy
+     * taken out leaves its place empty. A change to what is copied, or to the spacing, moves every copy.
+     */
+    @Serializable
+    @SerialName("linearPattern")
+    data class LinearPattern(
+        val points: List<SketchPointId>,
+        val copies: List<List<SketchPointId>>,
+        val value: String,
+        val along: SketchCurveId? = null,
+        val shownAt: ShownAt? = null,
+    ) : SketchConstraint
+
+    /**
+     * A circular pattern: [copies] of [points], each copy's points in the order of [points], the n-th copy turned n times
+     * [value] anticlockwise about [centre]; a copy taken out leaves its place empty. A change to what is copied, to the
+     * centre or to the angle moves every copy.
+     */
+    @Serializable
+    @SerialName("circularPattern")
+    data class CircularPattern(
+        val points: List<SketchPointId>,
+        val copies: List<List<SketchPointId>>,
+        val centre: SketchPointId,
+        val value: String,
+        val shownAt: ShownAt? = null,
+    ) : SketchConstraint
+
     /** Lines [a] and [b] on one straight line: both ends of [b] on the line through [a]. */
     @Serializable
     @SerialName("collinear")

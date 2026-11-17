@@ -56,5 +56,27 @@ internal fun angleOf(angle: SketchConstraint.Angle, sketch: SketchDefinition, so
     }
 }
 
+/**
+ * A circular pattern's angle, about its centre from the first point it copies to that point's first copy, a step round,
+ * reading [text]; drawn where it was dragged to, else at the point's distance from the centre.
+ */
+internal fun patternAngleOf(pattern: SketchConstraint.CircularPattern, solved: SolvedSketch, text: String): Annotation? {
+    val centre = solved.geometry.points[pattern.centre] ?: return null
+    val first = firstCopyOf(pattern, solved.geometry.points)?.takeIf { it.from != centre } ?: return null
+    val (from, to) = (first.from - centre) to (first.to - centre)
+    val towards = turned(from, turnBetween(from, to) / first.number)
+    val frame = solved.frame
+    val at = lifted(frame, centre)
+    val put = pattern.shownAt?.let { Vec2(it.x, it.y) }?.takeIf { it.length > 0.0 }
+    return Annotation.Angle(
+        at,
+        lifted(frame, centre + from) - at,
+        lifted(frame, centre + towards) - at,
+        put?.length ?: (from.length * ARC_REACH),
+        text,
+        put?.let { lifted(frame, centre + it) },
+    )
+}
+
 // An angle's arc reaches this share of the way from where its lines meet to the nearer of their far ends.
 private const val ARC_REACH = 0.4

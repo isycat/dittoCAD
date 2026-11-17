@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Compare
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Crop75
 import androidx.compose.material.icons.outlined.CropSquare
+import androidx.compose.material.icons.outlined.DonutLarge
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FilterNone
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.TripOrigin
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.VerticalAlignCenter
+import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -75,6 +77,8 @@ object SketchCommands {
     const val SWEEP = "sketch.sweep"
     const val FINISH = "sketch.finish"
     const val MIRROR = "sketch.mirror"
+    const val LINEAR_PATTERN = "sketch.linear-pattern"
+    const val CIRCULAR_PATTERN = "sketch.circular-pattern"
     const val OFFSET = "sketch.offset"
     const val FLIP_OFFSET = "sketch.flip-offset"
     const val UNLINK_CURVES = "sketch.unlink-curves"
@@ -144,6 +148,24 @@ object SketchCommands {
     /** The mirror what is picked in the open sketch asks for, if any. */
     private fun Workspace.mirrorPicked(): Mirror? = openSketch()?.let { (part, sketch) ->
         sketchOf(part, sketch)?.let { mirrorOf(it, part.view.sketch.picked) }
+    }
+
+    /** The pattern what is picked in the open sketch asks for, linear or [circular], if any. */
+    private fun Workspace.patternPicked(circular: Boolean): PatternPicks? = openSketch()?.let { (part, sketch) ->
+        sketchOf(part, sketch)?.let {
+            if (circular) circularPatternOf(it, part.view.sketch.picked) else linearPatternOf(it, part.view.sketch.picked)
+        }
+    }
+
+    /** Patterns what is picked in the open sketch, linear or [circular], and waits for its count and step to be typed. */
+    private fun Workspace.pattern(circular: Boolean) {
+        val (part, sketch) = checkNotNull(openSketch())
+        val picks = checkNotNull(patternPicked(circular))
+        val solved = part.evaluation.sketches[sketch] ?: return
+        var made: Int? = null
+        part.editSketch(sketch) { it.patterned(solved, picks).let { (next, index) -> next.also { made = index } } }
+        part.view.sketch.pick(null, adding = false)
+        part.view.sketch.patterning = made
     }
 
     /** The sketch to sweep: the one open, or the one selected. */
@@ -296,6 +318,16 @@ object SketchCommands {
             part.editSketch(sketch) { it.mirrored(solved, mirror) }
             part.view.sketch.pick(null, adding = false)
         },
+        // The curves picked copied in a row along X, or along the construction line picked last; how many and how far
+        // apart typed after, as "4, 20".
+        Command(LINEAR_PATTERN, "Linear pattern", SKETCH, Icons.Outlined.ViewWeek, forSelection = true, available = {
+            it.patternPicked(circular = false) != null
+        }) { it.pattern(circular = false) },
+        // The curves picked copied round the point picked with them, or the origin; how many, and the angle between
+        // them, typed after, as "6" for once round or "6, 30".
+        Command(CIRCULAR_PATTERN, "Circular pattern", SKETCH, Icons.Outlined.DonutLarge, forSelection = true, available = {
+            it.patternPicked(circular = true) != null
+        }) { it.pattern(circular = true) },
         Command(IMPORT_DXF, "Import DXF…", SKETCH, Icons.Outlined.FolderOpen, available = { it.files != null && it.openSketch() != null }) {
             val (part, sketch) = checkNotNull(it.openSketch())
             checkNotNull(it.files).request(FileRequest.ImportSketch(part, sketch))

@@ -81,6 +81,22 @@ class EngineThreadTest {
     }
 
     @Test
+    fun aDragsStepUnderWayWhenTheNextComesIsStillHandedOverButOneNotStartedIsSkipped() {
+        val ran = mutableListOf<String>()
+        val shown = mutableListOf<String>()
+        engine.runApart({
+            // Two more steps come while the first runs.
+            engine.runApart({ "second".also(ran::add) }, { shown += it.getOrThrow() })
+            engine.runApart({ "third".also(ran::add) }, { shown += it.getOrThrow() })
+            "first".also(ran::add)
+        }, { shown += it.getOrThrow() })
+        runEngine()
+        assertEquals(listOf("first", "third"), ran, "one step at a time, the newest next: the second never ran")
+        runHanded()
+        assertEquals(listOf("first", "third"), shown, "the first, newer than what was shown, then the newest")
+    }
+
+    @Test
     fun aResultSupersededAfterItWasHandedOverIsNotShown() {
         val shown = mutableListOf<String>()
         engine.run({ "first" }, { shown += it.getOrThrow() })

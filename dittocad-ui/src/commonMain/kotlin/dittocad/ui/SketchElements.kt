@@ -103,7 +103,7 @@ internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constr
     is SketchConstraint.Fixed, is SketchConstraint.UsesEdge -> ConstraintKind.FIXED
     is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
     is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
-    is SketchConstraint.PointGap, is SketchConstraint.CurveGap,
+    is SketchConstraint.PointGap, is SketchConstraint.CurveGap, is SketchConstraint.LinearPattern, is SketchConstraint.CircularPattern,
     -> ConstraintKind.DIMENSION
 }
 

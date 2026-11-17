@@ -62,7 +62,8 @@ fun constraintMarks(sketch: SketchDefinition, solved: SolvedSketch): List<Constr
             is SketchConstraint.UsesEdge -> ConstraintKind.FIXED to listOf(curveAt(constraint.curve))
             is SketchConstraint.Distance, is SketchConstraint.HorizontalDistance,
             is SketchConstraint.VerticalDistance, is SketchConstraint.Radius, is SketchConstraint.Angle, is SketchConstraint.Offset,
-            is SketchConstraint.PointGap, is SketchConstraint.CurveGap,
+            is SketchConstraint.PointGap, is SketchConstraint.CurveGap, is SketchConstraint.LinearPattern,
+            is SketchConstraint.CircularPattern,
             -> return@flatMapIndexed emptyList()
         }
         places.filterNotNull().map { ConstraintMark(index, kind, it) }

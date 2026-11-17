@@ -235,7 +235,11 @@ rolled anew between the two (`RoundAnew`): along a line as a cylinder, round a c
 as between a flat face and a bore slanted to it, as the pipe a ball sweeps (`SlantedRimRoundTest`). Where the move changes how the faces meet (a face closes up, an
 edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). A flat face moved past a step,
 the floor of a counterbore in it or the top of a boss on it, takes the step in: its walls and floor go, and the
-openings in the floor open in the face (`StepsPassed`). A cone that ends on a fillet at its widest closes with the fillet, as a
+openings in the floor open in the face (`StepsPassed`). A flat face that goes no other way, and whose every face
+beside it runs on along the move, goes by the slab it sweeps, added where it goes out and cut where it goes in
+(`Slabs`, `SlabMoveTest`): a wall pushed into a hole opens it to a notch and stands in two pieces that both answer to
+its name, and one pushed past a blind hole's floor opens the hole. Pulled back out, such a face does not close the hole
+again: the hole's wall beside it does not run along the move, and that way back is not built. A cone that ends on a fillet at its widest closes with the fillet, as a
 chamfer's turn round a rounded upright; where that leaves no body and the fillet runs into the cone along a rail, as
 a drafted bore under its rim's round, the cone is a face the fillet rounds and stays (`Rounds.removed`,
 `SurfaceMove.keepsRounded`, `PlacedCounterborePullTest`). Deleting faces (`Heals`) closes the
@@ -261,8 +265,9 @@ earlier one cannot come off and leave the later one as it is, so it goes with th
 once (`Rounds.remove`). Laying the later one back on the edges left is a gap. A fillet whose end stands on three faces
 at once, as an upright one over a floor, the fillet at the floor's edge and the round below it, closes to a corner of
 five faces that meet at no one point: one face of it is taken to a corner of its own, a new edge between the two either
-side of it, and what is left splits again; each way of taking one off is tried until one leaves a body, at corners of
-five or six faces (`CornerSplits.peeling`, `RoundOverACreaseTest`). Where a fillet ran out on a face the two it rounded never met, the corners it
+side of it, and what is left splits again; the ways of taking one off are tried in turn, two more than the first at
+most, at corners of five faces of the body the move began on (`CornerSplits.peeling`, `RoundOverACreaseTest`, which
+counts the bodies begun on). Where a fillet ran out on a face the two it rounded never met, the corners it
 leaves change how the faces meet (a corner splits, an edge flips) and are met anew after that change as before it.
 Where the gap needs no new corner it is filled as it stands (`Fills`): a loop of its rim that is a
 hole in a face that stays goes, and where the rim cuts across an edge between two faces that stay, as a pocket open to

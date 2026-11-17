@@ -171,6 +171,8 @@ private fun referencesOf(constraint: SketchConstraint): Pair<List<SketchPointId>
     is SketchConstraint.Radius -> emptyList<SketchPointId>() to listOf(constraint.curve)
     is SketchConstraint.Angle -> emptyList<SketchPointId>() to listOf(constraint.a, constraint.b)
     is SketchConstraint.UsesEdge -> emptyList<SketchPointId>() to listOf(constraint.curve)
+    is SketchConstraint.LinearPattern -> constraint.points + constraint.copies.flatten() to listOfNotNull(constraint.along)
+    is SketchConstraint.CircularPattern -> constraint.points + constraint.copies.flatten() + constraint.centre to emptyList()
 }
 
 /** [value] millimetres written to the millionth, with no trailing zeros: no rounding noise reaches the document. */

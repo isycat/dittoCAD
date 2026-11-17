@@ -69,6 +69,12 @@ sealed interface SketchRelation {
     /** [p] and [q] mirror each other about the line through [a] and [b]: as far either side of it, level along it. */
     data class Symmetric(val p: Int, val q: Int, val a: Int, val b: Int) : SketchRelation
 
+    /** [to] where [from] is, turned [turn] radians anticlockwise about [centre]: a copy of a circular pattern. */
+    data class Turned(val from: Int, val to: Int, val centre: Int, val turn: Double) : SketchRelation
+
+    /** [to] [distance] on from [from] the way the line from [a] to [b] runs: a copy of a linear pattern along a line. */
+    data class Stepped(val from: Int, val to: Int, val a: Int, val b: Int, val distance: Double) : SketchRelation
+
     /** The line from [a] to [b] turned [turn] radians, anticlockwise, to the line from [c] to [d], or a half turn more. */
     data class Angle(val a: Int, val b: Int, val c: Int, val d: Int, val turn: Double) : SketchRelation
 }
@@ -498,6 +504,8 @@ private fun readsOf(relation: SketchRelation): Pair<List<Int>, List<Int>> = when
     is SketchRelation.Tangent -> listOf(relation.a, relation.b, relation.centre) to listOf(relation.radius)
     is SketchRelation.RoundGap -> listOf(relation.a, relation.b) to listOfNotNull(relation.radiusA, relation.radiusB)
     is SketchRelation.Pinned -> listOf(relation.point) to emptyList()
+    is SketchRelation.Turned -> listOf(relation.from, relation.to, relation.centre) to emptyList()
+    is SketchRelation.Stepped -> listOf(relation.from, relation.to, relation.a, relation.b) to emptyList()
 }
 
 /** The coordinates of a sketch being solved, read by point and radius, and the terms the relations are built of. */
@@ -583,6 +591,8 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
         angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = true) * cos(relation.turn) -
             angleTerm(relation.a to relation.b, relation.c to relation.d, c, parallel = false) * sin(relation.turn),
     )
+    is SketchRelation.Turned -> turnedTerms(relation, c)
+    is SketchRelation.Stepped -> steppedTerms(relation, c)
     is SketchRelation.Pinned -> {
         val point = c.point(relation.point)
         listOf(
@@ -590,6 +600,49 @@ private fun termsOf(relation: SketchRelation, c: Coordinates): List<Term> = when
             Term(point.y - relation.at.y, listOf(c.y(relation.point) to 1.0)),
         )
     }
+}
+
+/** [Turned.to] less [Turned.from] turned about [Turned.centre], along x and along y: nothing where the copy holds. */
+private fun turnedTerms(relation: SketchRelation.Turned, c: Coordinates): List<Term> {
+    val (cos, sin) = cos(relation.turn) to sin(relation.turn)
+    val from = c.point(relation.from) - c.point(relation.centre)
+    val to = c.point(relation.to) - c.point(relation.centre)
+    val (p, q, o) = Triple(relation.from, relation.to, relation.centre)
+    return listOf(
+        Term(
+            to.x - (cos * from.x - sin * from.y),
+            listOf(c.x(q) to 1.0, c.x(p) to -cos, c.y(p) to sin, c.x(o) to cos - 1.0, c.y(o) to -sin),
+        ),
+        Term(
+            to.y - (sin * from.x + cos * from.y),
+            listOf(c.y(q) to 1.0, c.x(p) to -sin, c.y(p) to -cos, c.x(o) to sin, c.y(o) to cos - 1.0),
+        ),
+    )
+}
+
+/**
+ * [Stepped.to] less [Stepped.from] less [Stepped.distance] the way its line runs, along x and along y: nothing where
+ * the copy holds. A line of no length runs no way, and holds the copy where it is copied from.
+ */
+private fun steppedTerms(relation: SketchRelation.Stepped, c: Coordinates): List<Term> {
+    val runs = c.point(relation.b) - c.point(relation.a)
+    val length = runs.length
+    val (p, q, a, b) = listOf(relation.from, relation.to, relation.a, relation.b)
+    if (length == 0.0) return listOf(c.difference(c.x(q), c.x(p)), c.difference(c.y(q), c.y(p)))
+    val d = relation.distance
+    val cube = length * length * length
+    // The derivatives of d (b - a) / |b - a| by b; by a, the same the other way.
+    val (xx, xy, yy) = Triple(d * runs.y * runs.y / cube, -d * runs.x * runs.y / cube, d * runs.x * runs.x / cube)
+    return listOf(
+        Term(
+            c.point(q).x - c.point(p).x - d * runs.x / length,
+            listOf(c.x(q) to 1.0, c.x(p) to -1.0, c.x(b) to -xx, c.y(b) to -xy, c.x(a) to xx, c.y(a) to xy),
+        ),
+        Term(
+            c.point(q).y - c.point(p).y - d * runs.y / length,
+            listOf(c.y(q) to 1.0, c.y(p) to -1.0, c.x(b) to -xy, c.y(b) to -yy, c.x(a) to xy, c.y(a) to yy),
+        ),
+    )
 }
 
 /**

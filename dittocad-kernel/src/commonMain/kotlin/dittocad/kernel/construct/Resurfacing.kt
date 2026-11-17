@@ -220,7 +220,7 @@ internal class Resurfacing(
                     ?.takeIf { touching.onCurves(vertex, it) }
                     ?.let(::Vertex)
                     ?: Vertex(vertex.position).also { unmet += vertex }
-            splitting && facesAt.getValue(vertex).size in CornerSplits.PEELED ->
+            splitting && depth == 0 && facesAt.getValue(vertex).size == CornerSplits.PEELED && partedAt(vertex) == null ->
                 outcomeOf { meeting(vertex) }.orNull()?.let(::Vertex) ?: Vertex(vertex.position).also { fanned += vertex }
             splitting && facesAt.getValue(vertex).size == CORNER -> try {
                 Vertex(meeting(vertex))
@@ -286,7 +286,7 @@ internal class Resurfacing(
         val first = outcomeOf { onward(change).result() }
         // A change that may be made more ways than one is made the first way that leaves a body.
         val other = change.others.takeIf { first is Outcome.Failed }.orEmpty()
-            .firstNotNullOfOrNull { way -> outcomeOf { onward(way()).result() }.orNull() }
+            .firstNotNullOfOrNull { way -> if (given.another()) outcomeOf { onward(way()).result() }.orNull() else null }
         return when (val changed = other?.let { Outcome.Done(it) } ?: first) {
             is Outcome.Done -> changed.value
             is Outcome.Failed -> change.refused(changed.failure, listOf(WallCrossings.RUN_INTO, MEETS_ANEW), REFUSALS)
@@ -308,7 +308,7 @@ internal class Resurfacing(
 
     /** Whether every change the move brings to how the faces meet can be made: the moved body is not built or checked. */
     fun settles(): Boolean = change()?.let { change ->
-        onward(change).settles() || change.others.any { way -> tried { onward(way()).settles() } == true }
+        onward(change).settles() || change.others.any { way -> given.another() && tried { onward(way()).settles() } == true }
     } ?: true
 
     /**
@@ -317,7 +317,7 @@ internal class Resurfacing(
      * out; short edges whose corners have passed each other while no face closed are given up, their faces parting and
      * the faces at their ends meeting between them. None where the faces meet as they did.
      */
-    private fun change(): Change? = stepsPassed() ?: meetingChange()
+    private fun change(): Change? = fanned.firstOrNull()?.let(::peeled) ?: stepsPassed() ?: meetingChange()
 
     /** [change] where no step has been passed: how the faces round the moved ones meet anew. */
     private fun meetingChange(): Change? {
@@ -329,7 +329,6 @@ internal class Resurfacing(
         val flips = if (quiet && collapses.isEmpty()) flipping() else emptyList()
         val shut = closed.ifEmpty { if (changing) emptySet() else closedBetween(flips) }
         return when {
-            fanned.isNotEmpty() -> peeled(fanned.first())
             unmet.isNotEmpty() -> Change(
                 UNMET,
                 unmet.map { it.position },
@@ -1138,9 +1137,17 @@ internal class Began(whole: Body) {
             .groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
     }
 
+    private var others = 0
+
+    /** Whether another way of making a change may be tried: a few in all, as each may ask for more in its turn. */
+    fun another(): Boolean = others++ < OTHER_WAYS
+
     private companion object {
         /** How many times as far as a file's edge lies off its faces a curve may pass a corner the edge ends at. */
         const val REACH = 4.0
+
+        /** How many other ways of making its changes one move may try. */
+        const val OTHER_WAYS = 2
     }
 }
 

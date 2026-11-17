@@ -118,6 +118,16 @@ private fun renamed(
         is SketchConstraint.Angle -> constraint.copy(a = c(constraint.a), b = c(constraint.b))
         is SketchConstraint.Offset -> constraint.copy(curve = c(constraint.curve), from = c(constraint.from))
         is SketchConstraint.UsesEdge -> constraint.copy(curve = c(constraint.curve))
+        is SketchConstraint.LinearPattern ->
+            constraint.copy(
+                points = constraint.points.map(p),
+                copies = constraint.copies.map {
+                    it.map(p)
+                },
+                along = constraint.along?.let(c),
+            )
+        is SketchConstraint.CircularPattern ->
+            constraint.copy(points = constraint.points.map(p), copies = constraint.copies.map { it.map(p) }, centre = p(constraint.centre))
     }
 }
 

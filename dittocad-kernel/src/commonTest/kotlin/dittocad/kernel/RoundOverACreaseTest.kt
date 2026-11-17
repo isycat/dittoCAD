@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
@@ -13,6 +14,7 @@ import dittocad.kernel.topology.Body
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A fillet whose end stands on several faces at once comes off (the door stop's upright radius 4 fillet, which ends on
@@ -44,7 +46,10 @@ class RoundOverACreaseTest {
         val rounded = Booleans.union(bar, Blends.fillet(post, upright, 4.0, "round").orThrow()).orThrow()
         val fillet = rounded.faces.single { it.surface is Cylinder }
         assertEquals(6, fillet.edges.size, "the fillet's two rails, its top and the three faces it stands on")
+        val begun = MoveWork.begun
         val sharp = Rounds.remove(rounded, setOf(fillet.name)).orThrow()
+        // The corner the fillet closes to is split a way at a time: few bodies are begun on to find the way that holds.
+        assertTrue(MoveWork.begun - begun <= BEGUN, "${MoveWork.begun - begun} bodies begun on to take the fillet off")
         assertEquals(rounded.faces.size - 1, sharp.faces.size)
         assertNear(
             checkedProperties(Booleans.union(bar, post).orThrow()).volume,
@@ -52,5 +57,10 @@ class RoundOverACreaseTest {
             relative = 1e-9,
             what = "the bar with the sharp post",
         )
+    }
+
+    private companion object {
+        /** The body, and for each of three ways at most the corner split and what is left of it split again; three were begun on when written. */
+        const val BEGUN = 6L
     }
 }

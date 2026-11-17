@@ -796,6 +796,7 @@ private fun back(session: Session) {
         view.pickingCurves != null -> view.pickingCurves = null
         sketch.placing -> sketch.place(false)
         sketch.offsetting != null -> session.cancelOffset()
+        sketch.patterning != null -> sketch.patterning = null
         sketch.feature != null && sketch.placed.isNotEmpty() -> sketch.placed = emptyList()
         sketch.feature != null && sketch.chainedFrom != null -> sketch.chainedFrom = null
         // A constraint waiting for its picks stops waiting, and lets go of those it had.

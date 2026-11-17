@@ -50,6 +50,27 @@ class ClashTest {
     }
 
     @Test
+    fun aClashPickedFromTheListPicksItsTwoPartsAndIsDrawnAloneInFull() {
+        // A third cube placed half into the first the other way: three pairs clash.
+        val three = document.addingPart("Third").let { (more, third) ->
+            more.updatingPart(third) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
+                .let { Joining.placing(it, mapOf(third to Transform.translation(Vec3(0.0, 5.0, 0.0)))) }
+        }
+        val crowded = Session(three, "crowded").also {
+            it.view.enterPart(null)
+            it.searchClashes()
+        }
+        assertEquals(3, crowded.clashes().size)
+        val first = crowded.clashes().single { setOf(it.a, it.b) == setOf(PartId("P1"), p2) }
+        crowded.showClash(first)
+        assertEquals(first, crowded.pickedClash())
+        assertEquals(crowded.clashInWords(first), "Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3")
+        val (full, faded) = crowded.clashBodies().partition { it.id.startsWith("$CLASH${crowded.clashes().indexOf(first)}.") }
+        assertTrue(full.isNotEmpty() && faded.isNotEmpty())
+        assertTrue(faded.all { it.color != full.first().color }, "the other clashes faded")
+    }
+
+    @Test
     fun cubesPlacedHalfIntoEachOtherClashAndTheOverlapIsDrawnButNotPicked() {
         assertEquals(listOf("Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3"), session.clashesOf(p2))
         val overlap = session.view.shown.faces.filter { clashing(it.body) }

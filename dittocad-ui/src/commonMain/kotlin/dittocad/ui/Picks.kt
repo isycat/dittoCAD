@@ -188,13 +188,13 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
  * How wide [pixels] are in the model at a distance along a ray from the eye: wider the further in a perspective view,
  * the same everywhere in a parallel one. Generous, as the distance along a ray is at least the depth.
  */
-private fun Aim.widthAt(pixels: Float): (Double) -> Double {
+private fun Aim.widthAt(pixels: Float): SightTree.Reach {
     val perPixel = 2.0 * tan(camera.fieldOfView / 2) / size.second
     return if (camera.orthographic) {
         val width = pixels * perPixel * camera.distance
-        { width }
+        SightTree.Reach { width }
     } else {
-        { distance -> pixels * perPixel * distance }
+        SightTree.Reach { distance -> pixels * perPixel * distance }
     }
 }
 

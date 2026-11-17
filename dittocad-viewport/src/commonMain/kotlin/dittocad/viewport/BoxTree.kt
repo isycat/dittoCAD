@@ -11,6 +11,16 @@ import kotlin.math.min
  * that is unchanged; turning the view costs it nothing. Its nodes are flat arrays, so looking things up boxes nothing.
  */
 internal class BoxTree(boxes: List<Aabb>) {
+    /** How far a search may still go, asked before each node: a function type would box each answer. */
+    fun interface Within {
+        fun now(): Double
+    }
+
+    /** An item found, by its index: a function type would box each index past 127. */
+    fun interface Found {
+        fun item(index: Int)
+    }
+
     private val count = boxes.size
     private val lows = DoubleArray(count * AXES)
     private val highs = DoubleArray(count * AXES)
@@ -46,7 +56,7 @@ internal class BoxTree(boxes: List<Aabb>) {
      * the item is reached: [within] is asked again before each node, so it may shrink as [each] finds nearer things.
      * Returns how many nodes it looked at.
      */
-    fun entered(ray: Ray, within: () -> Double, each: (Int) -> Unit): Int {
+    fun entered(ray: Ray, within: Within, each: Found): Int {
         if (count == 0) return 0
         // Nodes waiting are at most two a level, and a halving tree of any size that fits in memory is under 64 deep.
         val pending = IntArray(minOf(firsts.size, STACK))
@@ -56,15 +66,15 @@ internal class BoxTree(boxes: List<Aabb>) {
         while (size > 0) {
             val node = pending[--size]
             visited++
-            if (entry(ray, node) >= within()) continue
+            if (entry(ray, node) >= within.now()) continue
             val second = seconds[node]
             if (second < 0) {
-                for (at in firsts[node] until firsts[node] + sizes[node]) each(order[at])
+                for (at in firsts[node] until firsts[node] + sizes[node]) each.item(order[at])
             } else {
-                // The nearer child last, so it is looked at first.
-                val (near, far) = if (entry(ray, node + 1) <= entry(ray, second)) node + 1 to second else second to node + 1
-                pending[size++] = far
-                pending[size++] = near
+                // The nearer child last, so it is looked at first; chosen without a pair, which would box both.
+                val firstNearer = entry(ray, node + 1) <= entry(ray, second)
+                pending[size++] = if (firstNearer) second else node + 1
+                pending[size++] = if (firstNearer) node + 1 else second
             }
         }
         return visited

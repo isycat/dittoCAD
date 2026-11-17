@@ -166,7 +166,8 @@ private fun SketchDefinition.withoutDrawn(items: List<SketchItem>): SketchDefini
         curves = keptCurves,
         texts = keptTexts,
         measuredAt = measuredAt.filter { at -> keptCurves.any { it.id == at.curve } },
-        constraints = constraints.filter { constraint -> refersOnlyTo(constraint, known, keptCurves.map { it.id }.toSet()) },
+        constraints = constraints.map { keptOfPattern(it, known) }
+            .filter { constraint -> refersOnlyTo(constraint, known, keptCurves.map { it.id }.toSet()) },
     )
 }
 

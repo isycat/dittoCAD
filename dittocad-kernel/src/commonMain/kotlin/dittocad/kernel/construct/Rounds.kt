@@ -274,7 +274,8 @@ object Rounds {
      */
     fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
         val all = withSwept(body, tolerance)
-        val chains = chainsOf(all, faces)
+        // A chain is listed from each of its fillets in turn: it is one chain however it is listed.
+        val chains = chainsOf(all, faces).distinctBy { chain -> chain.mapTo(HashSet()) { it.face } }
         val asked = chains.flatten()
         val named = { rounds: List<Round> -> rounds.mapTo(HashSet()) { it.face } }
         // A fillet laid over another comes off before it, as it was put on after it: the one under it is then whole again.

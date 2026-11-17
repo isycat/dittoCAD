@@ -20,7 +20,7 @@ import dittocad.model.evaluation.evaluateExpression
  */
 fun typesSize(session: Session): Boolean {
     val mode = session.view.sketch
-    return mode.feature != null && ((mode.tool.types && mode.placed.size == 1) || mode.offsetting != null)
+    return mode.feature != null && ((mode.tool.types && mode.placed.size == 1) || mode.offsetting != null || session.patternTyped() != null)
 }
 
 /**
@@ -76,12 +76,27 @@ fun Session.placeTyped(): Boolean {
         evaluateExpression(written, values).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH && it.value > 0.0 }?.value
     }
     val known = lengths.filterNotNull().takeIf { it.isNotEmpty() && it.size == lengths.size }
-    // An offset being placed takes the one distance typed.
-    if (feature != null && mode.offsetting != null) return (known?.size == 1).also { if (it) placeOffset(feature, sizes.single()) }
+    if (feature != null) typedApart(feature, typed.orEmpty(), sizes, known)?.let { return it }
     if (feature == null || from == null || known == null) return false
     mode.typed = null
     Typed(this, feature, from, sizes.zip(known)).place(mode.tool)
     return true
+}
+
+/**
+ * What [typed] does where it sizes no point the tool places: a pattern just made, or picked, takes its count, and after
+ * a comma its step; an offset being placed takes the one distance typed, as written in [sizes] and known in [known].
+ * Null where neither is waiting.
+ */
+private fun Session.typedApart(
+    feature: dittocad.model.document.FeatureId,
+    typed: String,
+    sizes: List<String>,
+    known: List<Double>?,
+): Boolean? = when {
+    patternTyped() != null -> placePattern(feature, typed)
+    view.sketch.offsetting != null -> (known?.size == 1).also { if (it) placeOffset(feature, sizes.single()) }
+    else -> null
 }
 
 /** The [sizes] typed, each as written with its length, for the tool's next point after [from], in sketch [feature]. */

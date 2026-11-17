@@ -177,8 +177,8 @@ internal class CornerSplits(
             { CornerSplits(body, listOf(corner), placed, tolerance, at).let { it.result() to it.made } }
         }
 
-        /** How many faces a corner has that splits a face at a time: more are a face closed to a point, and the ways to try too many. */
-        val PEELED = 5..6
+        /** How many faces a corner has that splits a face at a time: a fillet's two sides and the three faces its end stood on. */
+        const val PEELED = 5
 
         /** The faces at a corner taken off one that splits. */
         private const val CORNER = 3

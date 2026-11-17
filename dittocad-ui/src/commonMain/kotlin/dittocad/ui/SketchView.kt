@@ -354,6 +354,9 @@ fun itemsOf(constraint: SketchConstraint): List<SketchItem> = when (constraint) 
     is SketchConstraint.Angle -> listOf(SketchItem.Curve(constraint.a), SketchItem.Curve(constraint.b))
     is SketchConstraint.Offset -> listOf(SketchItem.Curve(constraint.curve), SketchItem.Curve(constraint.from))
     is SketchConstraint.UsesEdge -> listOf(SketchItem.Curve(constraint.curve))
+    is SketchConstraint.LinearPattern ->
+        (constraint.points + constraint.copies.flatten()).map(SketchItem::Point) + listOfNotNull(constraint.along?.let(SketchItem::Curve))
+    is SketchConstraint.CircularPattern -> (constraint.points + constraint.copies.flatten() + constraint.centre).map(SketchItem::Point)
 }
 
 /**
@@ -366,7 +369,11 @@ fun sketchSizes(sketch: SketchDefinition, solved: SolvedSketch, parameters: Map<
         val expression = sizeOf(constraint)?.takeIf { shownOnce(sketch, index) } ?: return@mapIndexedNotNull null
         // A radius reads "R", as the radius it measures does before it is a dimension.
         val text = labelOf(expression, parameters).let { if (constraint is SketchConstraint.Radius) "R $it" else it }
-        val dimension = if (constraint is SketchConstraint.Angle) Dimension.ANGLE else Dimension.LENGTH
+        val dimension = if (constraint is SketchConstraint.Angle || constraint is SketchConstraint.CircularPattern) {
+            Dimension.ANGLE
+        } else {
+            Dimension.LENGTH
+        }
         annotationOf(constraint, sketch, solved, text)?.let {
             index to
                 // Named by what it holds; told apart from the others by its place among the constraints.
@@ -392,6 +399,7 @@ private fun annotationOf(constraint: SketchConstraint, sketch: SketchDefinition,
         is SketchConstraint.Radius ->
             sketch.curves.firstOrNull { it.id == constraint.curve }?.let { radiusOf(it, solved, text, constraint.shownAt) }
         is SketchConstraint.Angle -> angleOf(constraint, sketch, solved, text)
+        is SketchConstraint.CircularPattern -> patternAngleOf(constraint, solved, text)
         else -> null
     }
     val label = shownAtOf(constraint)?.let { lift((a + b) * HALF + Vec2(it.x, it.y)) }
@@ -441,6 +449,8 @@ fun sizeOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Offset -> constraint.value
     is SketchConstraint.PointGap -> constraint.value
     is SketchConstraint.CurveGap -> constraint.value
+    is SketchConstraint.LinearPattern -> constraint.value
+    is SketchConstraint.CircularPattern -> constraint.value
     else -> null
 }
 
@@ -454,6 +464,8 @@ fun resized(constraint: SketchConstraint, expression: String): SketchConstraint 
     is SketchConstraint.Offset -> constraint.copy(value = expression)
     is SketchConstraint.PointGap -> constraint.copy(value = expression)
     is SketchConstraint.CurveGap -> constraint.copy(value = expression)
+    is SketchConstraint.LinearPattern -> constraint.copy(value = expression)
+    is SketchConstraint.CircularPattern -> constraint.copy(value = expression)
     else -> constraint
 }
 

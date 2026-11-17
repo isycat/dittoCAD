@@ -295,6 +295,13 @@ Held by SelectionGroupTest.
 - **A slot is three clicks.** The Slot tool takes the two centres and then a side: it draws both sides, touching both
   round ends, the ends as round as each other, and a construction line from centre to centre, held level or upright
   where drawn within a few degrees of it. Its length and then its width show as the pointer moves (SlotToolTest).
+- **A pattern in a sketch is three actions, and its copies stay linked.** Pick the curves, then Linear pattern (P) or
+  Circular pattern (Shift+P), then type how many in all and, after a comma, the step: "4, 20" for four 20 mm apart, "6" for six
+  once round. A linear pattern runs along X, or along a construction line picked last with the curves; a circular one
+  round a point picked with them, or the origin. Each copy is held a step on from what it copies, its circles and arcs
+  as round, so a change to them, or to the step, moves every copy; the step shows and is edited as a dimension, and a
+  pattern picked takes a new count typed. A copy deleted leaves the others where they stand (SketchPatternFlowTest,
+  SketchPatternTest).
 - **A 3D sketch is drawn about the model, not on a plane.** New 3D sketch opens one with the Line tool, and the
   view stays where it is. Each click places a point and joins it to the last. A point clicked on a face stays on it,
   whether the face is flat, a cylinder, a cone, a sphere or a torus. A point on a straight edge stays on the edge's line, and a point
@@ -303,8 +310,10 @@ Held by SelectionGroupTest.
   Coincident, Distance, Along X/Y/Z, Length, Parallel, Perpendicular, Angle) and lists every constraint with Delete
   (SpaceSketchViewTest, SpaceSketchTest, SpaceSketchSolverTest).
 - **A drag in an open sketch keeps up with the pointer, however large the sketch.** Each step solves only the shapes
-  it moves and finds the sketch's regions once; the extrudes and sweeps of the sketch wait, as they were, until the drag
-  is let go, and then follow it (LargeSketchDragTest, LargeSketchWorkTest, SketchSolverTest, RegionsTest).
+  it moves and finds the sketch's regions once, at once, without holding the frame for anything the sketch makes. The
+  extrudes and sweeps of the sketch follow live: made from the newest step each time the engine is free, one at a time,
+  the steps it had not started dropped (LargeSketchDragTest, EngineThreadTest, LargeSketchWorkTest, SketchSolverTest,
+  RegionsTest).
 - **A 3D sketch's points drag with the solver live.** With the selection tool, dragging a free point, or a line by its
   free ends, moves it on the face it sits on, or else on the plane through it that faces the view; its constraints
   hold all the way, and the whole drag is one undo (SpaceSketchViewTest).

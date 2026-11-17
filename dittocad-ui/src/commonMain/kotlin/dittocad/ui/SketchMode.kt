@@ -153,6 +153,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
     /** The size being typed for the next point the tool places, while one is. */
     var typed: String? by mutableStateOf(null)
 
+    /** The pattern just made, by its place among the sketch's constraints, while its count and step can be typed. */
+    var patterning: Int? by mutableStateOf(null)
+
     /** The offset being placed, while one is, following the pointer until it is placed. */
     var offsetting: OffsetPlacing? by mutableStateOf(null)
 
@@ -226,6 +229,7 @@ class SketchMode(private val changed: () -> Unit = {}) {
             offsetting = null
             it.finish()
         }
+        patterning = null
         tool = next
         this.taking = taking
         arming = null

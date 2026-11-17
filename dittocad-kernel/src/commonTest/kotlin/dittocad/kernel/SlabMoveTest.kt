@@ -1,0 +1,73 @@
+package dittocad.kernel
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Shells
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * A flat face whose walls run on along the move goes through whatever it meets, by the slab it sweeps (the door stop's
+ * magnet block: an end pushed 2 mm into a magnet pocket and a side pushed past the pockets' floors were refused, "the
+ * edge between ... would cross the edge between ..." and "an offset that closes faces up").
+ */
+class SlabMoveTest {
+    private val upright = Frame(Vec3(7.0, 15.0, -10.0), Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0))
+
+    /** A 40 × 30 × 20 block with a hole of radius 4 down through it on (7, 15): 3 from the wall x = 0. */
+    private val drilled: Body = Booleans.subtract(
+        Solids.box(Vec3(40.0, 30.0, 20.0), "block").orThrow(),
+        Solids.cylinder(RADIUS, 40.0, "hole", upright).orThrow(),
+    ).orThrow()
+
+    private val wall = FaceName("block.side3")
+
+    /**
+     * The wall pushed in 5 stands 2 short of the hole's middle: the hole is a notch in it, the wall in two pieces either
+     * side that both answer to its name, and of the hole what lies past the wall is left, the circle less its segment.
+     */
+    @Test
+    fun aWallPushedIntoAHoleOpensItToANotch() {
+        val moved = Shells.moveFace(drilled, wall, -5.0).orThrow()
+        val pieces = moved.faces.filter { wall in it.origins }
+        assertEquals(listOf("block.side3#0", "block.side3#1"), pieces.map { it.name.value })
+        val (r, d) = RADIUS to 2.0
+        val left = PI * r * r - (r * r * acos(d / r) - d * sqrt(r * r - d * d))
+        assertNear(35.0 * 30.0 * 20.0 - left * 20.0, checkedProperties(moved).volume, relative = 1e-9, what = "the block less the notch")
+    }
+
+    /** Pushed in 12 the wall is past the hole, which is gone: a plain block, the wall one face again under its name. */
+    @Test
+    fun aWallPushedPastAHoleTakesItAway() {
+        val moved = Shells.moveFace(drilled, wall, -12.0).orThrow()
+        assertEquals(6, moved.faces.size)
+        assertEquals(listOf(wall), moved.faces.filter { wall in it.origins }.map { it.name })
+        assertNear(28.0 * 30.0 * 20.0, checkedProperties(moved).volume, relative = 1e-9, what = "the block 28 long")
+    }
+
+    /**
+     * A blind hole 18 deep from the top leaves a floor 2 thick over the bottom. The bottom pushed in 3 takes the floor:
+     * the hole goes through a block 17 high.
+     */
+    @Test
+    fun aFacePushedPastABlindHolesFloorOpensTheHole() {
+        val sunk = Frame(Vec3(20.0, 15.0, 2.0), Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0))
+        val block = Solids.box(Vec3(40.0, 30.0, 20.0), "block").orThrow()
+        val blind = Booleans.subtract(block, Solids.cylinder(RADIUS, 30.0, "hole", sunk).orThrow()).orThrow()
+        val moved = Shells.moveFace(blind, FaceName("block.bottom"), -3.0).orThrow()
+        assertEquals(blind.faces.size - 1, moved.faces.size, "the hole's floor is gone")
+        val drilledThrough = (40.0 * 30.0 - PI * RADIUS * RADIUS) * 17.0
+        assertNear(drilledThrough, checkedProperties(moved).volume, relative = 1e-9, what = "17 high, drilled through")
+    }
+
+    private companion object {
+        const val RADIUS = 4.0
+    }
+}

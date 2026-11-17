@@ -235,6 +235,8 @@ private fun holds(constraint: SketchConstraint, line: SketchCurve.Line): Boolean
         is SketchConstraint.HorizontalDistance -> setOf(constraint.a, constraint.b) == ends
         is SketchConstraint.VerticalDistance -> setOf(constraint.a, constraint.b) == ends
         is SketchConstraint.Radius, is SketchConstraint.Fixed -> false
+        is SketchConstraint.LinearPattern -> constraint.along == line.id
+        is SketchConstraint.CircularPattern -> false
     }
 }
 
@@ -254,6 +256,8 @@ private fun valueOf(constraint: SketchConstraint): String? = when (constraint) {
     is SketchConstraint.Offset -> constraint.value
     is SketchConstraint.PointGap -> constraint.value
     is SketchConstraint.CurveGap -> constraint.value
+    is SketchConstraint.LinearPattern -> constraint.value
+    is SketchConstraint.CircularPattern -> constraint.value
     else -> null
 }
 
@@ -418,6 +422,45 @@ private class Setup(
             listOf(SketchRelation.Angle(a, b, c, d, turnFor(drawn[a], drawn[b], drawn[c], drawn[d], value)))
         }
         is SketchConstraint.UsesEdge -> usesEdge(constraint, index)
+        is SketchConstraint.LinearPattern -> linearPattern(constraint, index)
+        is SketchConstraint.CircularPattern -> circularPattern(constraint, index)
+    }
+
+    /**
+     * Each copy's points [LinearPattern.value] a step on from the copy before, the first from the points copied: along
+     * its line, or along X with no step across it.
+     */
+    private fun linearPattern(pattern: SketchConstraint.LinearPattern, index: Int): List<SketchRelation> {
+        val step = size(pattern.value, index)
+        val along = pattern.along?.let { line(it, index) }
+        return copiedPoints(pattern.points, pattern.copies, index).flatMap { (from, to, times) ->
+            val distance = step * times
+            along?.let { (a, b) -> listOf(SketchRelation.Stepped(from, to, a, b, distance)) } ?: listOf(
+                SketchRelation.HorizontalDistance(from, to, distance),
+                SketchRelation.VerticalDistance(from, to, 0.0),
+            )
+        }
+    }
+
+    /** Each copy's points turned [CircularPattern.value] anticlockwise about the centre from the copy before. */
+    private fun circularPattern(pattern: SketchConstraint.CircularPattern, index: Int): List<SketchRelation> {
+        val turn = angle(pattern.value, "constraint #${index + 1}", parameters)
+        val centre = point(pattern.centre, index)
+        return copiedPoints(pattern.points, pattern.copies, index).map { (from, to, times) ->
+            SketchRelation.Turned(from, to, centre, turn * times)
+        }
+    }
+
+    /**
+     * Each point copied, its copy and which copy it is, counted from 1, as the solver numbers points. A copy taken out
+     * leaves its place empty, so the copies after it keep their step.
+     */
+    private fun copiedPoints(points: List<SketchPointId>, copies: List<List<SketchPointId>>, index: Int): List<Triple<Int, Int, Int>> {
+        if (copies.any { it.isNotEmpty() && it.size != points.size }) {
+            throw SketchSetupFailure(Problem("constraint #${index + 1} copies ${points.size} points, but not every copy has as many"))
+        }
+        val from = points.map { point(it, index) }
+        return copies.withIndex().flatMap { (n, copy) -> copy.mapIndexed { i, to -> Triple(from[i], point(to, index), n + 1) } }
     }
 
     /** A point held on a line, or on a circle's or an arc's round. */

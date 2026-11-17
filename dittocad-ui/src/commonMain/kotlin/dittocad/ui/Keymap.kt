@@ -252,6 +252,8 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.toolCommand(SketchTool.TRIM) to "T",
             SketchCommands.CONSTRUCTION to "X",
             SketchCommands.constraintCommand(ConstraintKind.DIMENSION) to "D",
+            SketchCommands.LINEAR_PATTERN to "P",
+            SketchCommands.CIRCULAR_PATTERN to "Shift+P",
             Commands.EDIT_ELEMENT to "Enter",
             Commands.GROUP to "Ctrl+G",
             Commands.UNGROUP to "Ctrl+Alt+G",

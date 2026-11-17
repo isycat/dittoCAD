@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicLong
  * result, and [deliver] hands it the new one when it comes. Waiting even part of a frame for a quick result held each
  * frame of a chamfer edit back about 12 ms while the view turned (2026-11-13). A run started later supersedes the
  * earlier ones: one not yet started is skipped, and the result of one under way is dropped, so a quick run of edits
- * evaluates the latest. A fault that stops a run is handed over as its result is: the window never waits on a run that
+ * evaluates the latest; one apart, of a drag, under way when superseded is still handed over, for the window to show
+ * the newest it has. A fault that stops a run is handed over as its result is: the window never waits on a run that
  * will not end. The work runs on [engine], the engine's own thread unless a test steps through it, when a
  * result done before the run returns is shown at once.
  */
@@ -51,13 +52,15 @@ class EngineThread(
             result.join()?.let(done)
             return
         }
-        // What a later run superseded is never handed over, its fault included: the later run stands for it.
+        // What a later run superseded is never handed over, its fault included: the later run stands for it. A run apart
+        // that was under way when superseded is handed over still, newer than what is shown: a drag's result follows it.
+        val stands = { apart || latest.get() == ticket }
         result.whenComplete { value, failure ->
-            if (latest.get() == ticket && (value != null || failure != null)) {
+            if (stands() && (value != null || failure != null)) {
                 deliver {
                     // What is no exception, as memory running out, is the UI thread's to raise.
                     if (failure != null) throw failure.cause ?: failure
-                    if (latest.get() == ticket) value?.let(done)
+                    if (stands()) value?.let(done)
                 }
             }
         }

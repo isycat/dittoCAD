@@ -203,9 +203,14 @@ internal fun measuredBetween(constraint: SketchConstraint, sketch: SketchDefinit
         is SketchConstraint.VerticalDistance -> between(constraint.a, constraint.b)?.let { (a, b) -> a to Vec2(a.x, b.y) }
         is SketchConstraint.Offset -> offsetBetween(constraint, sketch, solved)
         is SketchConstraint.PointGap, is SketchConstraint.CurveGap -> Nearest.ofGap(constraint, sketch, solved)
+        is SketchConstraint.LinearPattern -> patternStep(constraint, solved)
         else -> null
     }
 }
+
+/** One step of a linear pattern: from the first point it copies a step on towards that point's first copy. */
+private fun patternStep(pattern: SketchConstraint.LinearPattern, solved: SolvedSketch): Pair<Vec2, Vec2>? =
+    firstCopyOf(pattern, solved.geometry.points)?.let { it.from to it.from + (it.to - it.from) * (1.0 / it.number) }
 
 /**
  * What an offset measures: from the middle of the offset line square across to the line it is offset from, or from
@@ -248,6 +253,7 @@ fun sizeMiddle(constraint: SketchConstraint, sketch: SketchDefinition, solved: S
         ?: (constraint as? SketchConstraint.Radius)?.let { radius -> sketch.curves.firstOrNull { it.id == radius.curve } }
             ?.centre?.let(solved.geometry.points::get)
         ?: (constraint as? SketchConstraint.Angle)?.let { angleVertex(it, sketch, solved) }
+        ?: (constraint as? SketchConstraint.CircularPattern)?.let { solved.geometry.points[it.centre] }
 
 /** Where a sizing constraint's size was dragged to, or null. */
 fun shownAtOf(constraint: SketchConstraint): ShownAt? = when (constraint) {
@@ -259,6 +265,8 @@ fun shownAtOf(constraint: SketchConstraint): ShownAt? = when (constraint) {
     is SketchConstraint.Offset -> constraint.shownAt
     is SketchConstraint.PointGap -> constraint.shownAt
     is SketchConstraint.CurveGap -> constraint.shownAt
+    is SketchConstraint.LinearPattern -> constraint.shownAt
+    is SketchConstraint.CircularPattern -> constraint.shownAt
     else -> null
 }
 
@@ -272,6 +280,8 @@ fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when 
     is SketchConstraint.Offset -> constraint.copy(shownAt = at)
     is SketchConstraint.PointGap -> constraint.copy(shownAt = at)
     is SketchConstraint.CurveGap -> constraint.copy(shownAt = at)
+    is SketchConstraint.LinearPattern -> constraint.copy(shownAt = at)
+    is SketchConstraint.CircularPattern -> constraint.copy(shownAt = at)
     else -> constraint
 }
 

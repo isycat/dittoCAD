@@ -176,6 +176,8 @@ private class Rename(private val from: String, private val to: String, private v
         is SketchConstraint.Offset -> constraint.copy(value = maths(constraint.value))
         is SketchConstraint.PointGap -> constraint.copy(value = maths(constraint.value))
         is SketchConstraint.CurveGap -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.LinearPattern -> constraint.copy(value = maths(constraint.value))
+        is SketchConstraint.CircularPattern -> constraint.copy(value = maths(constraint.value))
         else -> constraint
     }
 }

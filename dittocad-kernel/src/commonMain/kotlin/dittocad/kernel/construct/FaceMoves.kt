@@ -67,8 +67,12 @@ internal object FaceMoves {
         }
         // What cutting a chamfer again could not carry on, the face moved alone may still reach; where neither goes,
         // the chamfer's refusal names what stood in its way.
-        return made.orNull() ?: around?.orNull() ?: withBoth(recut ?: made, around).orFail()
+        return made.orNull() ?: around?.orNull() ?: otherwise(body, face, distance, tolerance, withBoth(recut ?: made, around))
     }
+
+    /** [face] moved by the slab it sweeps, where its walls run on along the move ([Slabs]); else what was [refused]. */
+    private fun otherwise(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, refused: Outcome<Body>): Body =
+        Slabs.moved(body, face, distance, tolerance) ?: refused.orFail()
 
     /**
      * [refused], and what stood in the way with the fillets beside the face off too, where that route was [around] and
