@@ -62,14 +62,11 @@ class ConstructionWaysTest {
     private val twoCorners get() = Selection.Vertices(listOf(corner(0.0, 0.0, 0.0), corner(70.0, 40.0, 20.0)))
 
     @Test
-    fun aLineAndARayRunThroughTwoPointsSlantedOrNot() {
+    fun aLineRunsThroughTwoPointsSlantedOrNot() {
         val line = made(HoldTools.LINE_FROM_POINTS, twoCorners) as DatumGeometry.Line
         assertOn(line, slantFrom)
         assertOn(line, slantTo)
-        val ray = made(HoldTools.RAY_FROM_POINTS, twoCorners) as DatumGeometry.Line
-        assertTrue(ray.ray && (ray.direction dot (slantTo - slantFrom)) > 0, "a ray runs from the first towards the second")
-        val back = made(HoldTools.RAY_FROM_POINTS, Selection.Vertices(listOf(corner(70.0, 0.0, 0.0), corner(0.0, 0.0, 0.0))))
-        assertTrue((back as DatumGeometry.Line).direction.x < 0, "along an axis, against it where the second lies that way")
+        assertTrue(!line.ray && (line.direction dot (slantTo - slantFrom)) > 0, "both ways, pointing from the first to the second")
         val mixed = made(HoldTools.LINE_FROM_POINTS, picked(vertices = listOf(corner(0.0, 0.0, 0.0)), datums = listOf(pointA)))
         assertOn(mixed as DatumGeometry.Line, Vec3(10.0, 10.0, 40.0))
     }
@@ -111,7 +108,6 @@ class ConstructionWaysTest {
         session.view.select(twoCorners)
         val offered = workspace.offers.now(workspace).map { it.second.title }
         assertTrue(MoveCommands.POINT_TO_POINT in offered && ToolHandle.ROTATE.title !in offered, "$offered")
-        assertEquals(Commands.ADD_RAY, workspace.keymap.commandFor("R", workspace.keyScopes()), "R is the ray tool's, not Rotate's")
         session.view.select(Selection.Body(BodyId("F1")))
         assertEquals(MoveCommands.ROTATE, workspace.keymap.commandFor("R", workspace.keyScopes()), "with a volume picked, R turns it")
     }

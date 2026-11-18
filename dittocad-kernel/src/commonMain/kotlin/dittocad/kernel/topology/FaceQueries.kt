@@ -35,6 +35,7 @@ import dittocad.kernel.geometry.chords
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.endsDrawn
 import dittocad.kernel.geometry.monotoneRoot
+import dittocad.kernel.geometry.ruled
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
@@ -110,8 +111,10 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
     is Plane, is Cylinder, is Ruled, is Pipe, is SetbackPatch -> rim
     // A cone's lines all end at its apex, which a face may hold with no edge there.
     is Cone -> swollen(rim, shape.ends().map { it.point })
-    // It may swell beyond its edges anywhere, within its control points' hull; a file's edges may lie past its border, outside that.
-    is BSplineSurface -> rim.union(shape.box)
+    // Elsewhere it may swell beyond its edges anywhere, within its control points' hull; a file's edges may lie past its
+    // border, outside that.
+    // Straight one way, as an extruded wall is, it is ruled and lies within its edges' box too (RC buggy's stacked shims).
+    is BSplineSurface -> if (shape.ruled) rim else rim.union(shape.box)
     is OffsetSurface -> rim.union(shape.box)
     is Sphere -> swollen(rim, AXES.flatMap { listOf(shape.frame.origin + it * shape.radius, shape.frame.origin - it * shape.radius) })
     is Torus -> swollen(rim, AXES.flatMap(shape::turningPoints))

@@ -811,6 +811,13 @@ data class Feature(
     val scale: String = UNSCALED,
     val mirroredIn: PlaneReference? = null,
     val link: FeatureLink? = null,
+    /**
+     * The turns of faces it makes, folded into it: each a face of what
+     * it makes turned about a fixed line in the coordinates it makes them in, as it makes them, one for each face
+     * however often that face is turned ("a stack of turns is 100% expressible as a 6 axis transform to a face").
+     * Format 115.
+     */
+    val faceTurns: List<FaceTurnFeature> = emptyList(),
 ) : Located {
     override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Feature =
         copy(location = location, rotation = rotation, origin = origin)
@@ -822,7 +829,8 @@ data class Feature(
     val namesStanding: Set<String>
         get() = (
             (location + rotation + origin).flatMap(::namesIn) + namesIn(scale) +
-                (mirroredIn as? PlaneReference.Principal)?.origin.orEmpty().flatMap(::namesIn)
+                (mirroredIn as? PlaneReference.Principal)?.origin.orEmpty().flatMap(::namesIn) +
+                faceTurns.flatMap { namesIn(it.angle) }
             ).toSet()
 }
 
@@ -1109,8 +1117,9 @@ data class Document(
         // overlaps with other parts ignored. Version 113 one location and one rotation for every element and volume, each
         // with an origin of its own, in place of origins, angles and placements; a part's origin folded into where each of
         // its instances is placed. Version 114 a fillet or chamfer that acts on some volumes alone, as Clone for each
-        // interaction splits it into a linked copy for each volume.
-        const val VERSION = 114
+        // interaction splits it into a linked copy for each volume. Version 115 a face turn folded into what made the face.
+        // Version 117 the Turns of faces made before folded into what made each face as the file is read.
+        const val VERSION = 117
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

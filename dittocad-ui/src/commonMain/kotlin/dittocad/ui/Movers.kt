@@ -6,7 +6,9 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Located
+import dittocad.model.document.UNSCALED
 import dittocad.model.document.isNothing
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joining
@@ -50,6 +52,18 @@ internal fun Session.locatedOf(document: Document, mover: Mover): Located? {
         is Mover.Volume -> part.featureOrNull(mover.feature)
         is Mover.Part -> null
     }
+}
+
+/**
+ * How [feature]'s own location and rotation carry what it makes, in the part's coordinates: from where it is made, as
+ * what comes after it acts on it, to where it stands. Null where it is grown or reflected too, which no turn survives.
+ */
+internal fun Session.ownMotionOf(feature: FeatureId): Transform? {
+    val made = part.featureOrNull(feature) ?: return null
+    if (made.scale.trim() != UNSCALED || made.mirroredIn != null) return null
+    val mover = Mover.Volume(feature)
+    val holder = Locating.frameOf(part, holderOf(document, mover), evaluation.parameters.inScope)
+    return placeOf(mover) after holder.inverse()
 }
 
 /** The element whose place [mover] stands in, null for the part itself. */

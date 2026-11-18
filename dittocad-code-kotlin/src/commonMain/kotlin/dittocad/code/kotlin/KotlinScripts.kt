@@ -138,8 +138,7 @@ class KotlinScripts(private val limits: ExecutionLimits = DEFAULT_LIMITS) : Fron
         return try {
             val runner = runner ?: Interpreter(compiled.tree, compiled.environment).also { runner = it }
             runner.reset(compiled.tree, compiled.environment, compiled.source.numbersIn(source))
-            runner.eval()
-            Checked.Accepted(run.result())
+            Checked.Accepted(run.result(runner.eval()))
         } catch (failure: ExecutionLimitException) {
             rejected(failure.message.orEmpty(), failure.position.index)
         } catch (failure: ScriptFailure) {

@@ -242,7 +242,6 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.EXTRUDE to "E",
             Commands.ADD_PLANE to "P",
             Commands.ADD_LINE to "L",
-            Commands.ADD_RAY to "R",
             Commands.ADD_POINT to "O",
             SketchCommands.toolCommand(SketchTool.SELECT) to "S",
             SketchCommands.toolCommand(SketchTool.LINE) to "L",

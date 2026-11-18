@@ -149,9 +149,17 @@ object Interference {
             // file gives a few microns apart: no clash. Nor is a screw's thread in its tapped hole, the band between the
             // screw at its nominal size and the hole at the thread's minor size (owner report 572).
             val thick = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> thickness(mass) > THINNEST }
-            val (threads, clashing) = thick.partition { (piece, mass) -> Threads.engaged(piece, mass) }
+            val threads = ArrayList<Body>()
+            // A piece that is a thread engaged and nothing more is no clash; one about a thread and more is what is left of
+            // it without the band the thread engages in, if anything.
+            val clashing = thick.mapNotNull { (piece, mass) ->
+                if (Threads.engaged(piece, mass)) return@mapNotNull null.also { threads += piece }
+                val rest = Threads.withoutThread(piece) ?: return@mapNotNull piece to mass
+                threads += piece
+                rest.takeIf { !it.isEmpty }?.let { it to MassProperties.of(it) }?.takeIf { (_, left) -> thickness(left) > THINNEST }
+            }
             val volume = clashing.sumOf { it.second.volume }
-            return ClashAnswer.Compared(Clash(a, b, volume, clashing.map { it.first }).takeIf { volume > least }, threads.map { it.first })
+            return ClashAnswer.Compared(Clash(a, b, volume, clashing.map { it.first }).takeIf { volume > least }, threads)
         }
     }
 

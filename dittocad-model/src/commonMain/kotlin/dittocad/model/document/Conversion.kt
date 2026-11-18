@@ -87,8 +87,8 @@ class Conversions(private val scripts: Frontend) {
             is Checked.Rejected ->
                 return Conversion.NotConvertible("distance '${definition.distance}': ${parsed.diagnostics.first().message}")
         }
-        val name = identifier(feature.name)
-        val input = if (name == BASE) "${BASE}_face" else BASE
+        val name = kotlinValueName(feature.name)
+        val input = if (name == BASE) "${BASE}Face" else BASE
         val body = DeclaredBody(name, Solid.Extrusion("", Profile.Faced(input), distance), Span(0, 0))
         val source = scripts.write(Declarations(bodies = listOf(body), inputs = listOf(DeclaredInput(input, Span(0, 0)))))
         return Conversion.Converted(CodeFeature(source, definition.operation, inputs = mapOf(input to link)))
@@ -153,8 +153,8 @@ class Conversions(private val scripts: Frontend) {
         profile: ProfileDefinition.Sketched,
         made: (Profile.Sketched) -> Solid,
     ): Conversion {
-        val name = identifier(feature.name)
-        val input = if (name == OUTLINE) "${OUTLINE}_sketch" else OUTLINE
+        val name = kotlinValueName(feature.name)
+        val input = if (name == OUTLINE) "${OUTLINE}Sketch" else OUTLINE
         val body = DeclaredBody(name, made(Profile.Sketched(input, profile.regions)), Span(0, 0))
         val source = scripts.write(Declarations(bodies = listOf(body), sketches = listOf(DeclaredInput(input, Span(0, 0)))))
         return Conversion.Converted(CodeFeature(source, operation, sketches = mapOf(input to profile.sketch)))
@@ -165,7 +165,17 @@ class Conversions(private val scripts: Frontend) {
 
     /** A script declaring [solid], made at the origin, moved to [placed] where that is elsewhere. */
     private fun placedCodeOf(feature: Feature, solid: Solid, placed: Point, operation: Operation): Conversion {
-        val body = DeclaredBody(identifier(feature.name), if (placed == Point.ORIGIN) solid else Solid.Moved(solid, placed), Span(0, 0))
+        val body = DeclaredBody(
+            kotlinValueName(feature.name),
+            if (placed ==
+                Point.ORIGIN
+            ) {
+                solid
+            } else {
+                Solid.Moved(solid, placed)
+            },
+            Span(0, 0),
+        )
         return Conversion.Converted(CodeFeature(scripts.write(Declarations(bodies = listOf(body))), operation))
     }
 
@@ -256,10 +266,5 @@ class Conversions(private val scripts: Frontend) {
 
         /** The face input a converted extrusion from a face declares. */
         const val BASE = "base"
-
-        fun identifier(name: String): String {
-            val cleaned = name.replace(Regex("[^A-Za-z0-9_]"), "_")
-            return if (cleaned.firstOrNull()?.isLetter() == true) cleaned else "body_$cleaned"
-        }
     }
 }

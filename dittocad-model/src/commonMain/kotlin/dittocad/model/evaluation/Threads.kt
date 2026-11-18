@@ -1,10 +1,15 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -36,10 +41,50 @@ internal object Threads {
         }
     }
 
-    /** Points along every edge of [piece], its ends and between. */
-    private fun pointsOf(piece: Body): List<Vec3> = piece.edges.flatMap { edge ->
+    /**
+     * [piece], where two parts overlap, without the band a thread engages in, where it lies about a screw's cylinder and
+     * a hole's cylinder on the same axis, at the outer and minor diameters of a standard thread: what is left is where
+     * they truly take up the same space, as a screw run on through solid material past its hole, its tip in the hole's
+     * drill point, or its head's fillet in the hole's mouth; nothing where the thread is all there is. Null where the
+     * piece lies about no thread, or the kernel could not take the band out of it.
+     */
+    fun withoutThread(piece: Body): Body? {
+        val cylinders = piece.faces.mapNotNull { face -> (face.surface as? Cylinder)?.let { Triple(it, face.forward, face) } }
+        val (screw, hole) = cylinders.filter { it.second }.firstNotNullOfOrNull { (screw, _, _) ->
+            cylinders.filterNot { it.second }.firstOrNull { (hole, _, _) ->
+                coaxial(screw.frame, hole.frame) && threadOf(2 * screw.radius, 2 * hole.radius)
+            }?.let { (hole, _, _) -> screw to hole }
+        } ?: return null
+        // The band runs along each length of the hole's wall in the piece, and no further: past the hole, the screw is in
+        // solid material, and all of it there is a clash.
+        val walls = cylinders.filter { (wall, outward, _) ->
+            !outward && abs(wall.radius - hole.radius) <= SIZE &&
+                coaxial(wall.frame, hole.frame)
+        }
+        return walls.fold(piece as Body?) { left, (_, _, wall) ->
+            val rest = left?.takeUnless { it.isEmpty } ?: return@fold left
+            val along = pointsOf(wall).map { (it - screw.frame.origin) dot screw.frame.z }
+            bandAlong(screw, hole, along.min(), along.max())?.let { band -> (Booleans.subtract(rest, band) as? Outcome.Done)?.value }
+        }
+    }
+
+    /** The band between [screw]'s and [hole]'s cylinders, a little past each, from [from] to [to] along the screw's axis. */
+    private fun bandAlong(screw: Cylinder, hole: Cylinder, from: Double, to: Double): Body? {
+        val start = Frame.fromZ(screw.frame.origin + screw.frame.z * from, screw.frame.z)
+        val outer = Solids.cylinder(screw.radius + MARGIN, to - from, "thread", start) as? Outcome.Done ?: return null
+        val inner = Solids.cylinder(hole.radius - MARGIN, to - from, "thread", start) as? Outcome.Done ?: return null
+        return (Booleans.subtract(outer.value, inner.value) as? Outcome.Done)?.value
+    }
+
+    /** Points along every edge of [wall], its ends and between. */
+    private fun pointsOf(wall: Face): List<Vec3> = pointsOf(wall.edges)
+
+    private fun pointsOf(edges: List<Edge>): List<Vec3> = edges.flatMap { edge ->
         (0..EDGE_STEPS).map { step -> edge.curve.point(edge.start + (edge.end - edge.start) * step / EDGE_STEPS) }
     }
+
+    /** Points along every edge of [piece], its ends and between. */
+    private fun pointsOf(piece: Body): List<Vec3> = pointsOf(piece.edges)
 
     /** The volume between [screw]'s and [hole]'s cylinders along the length of their axis [points] span. */
     private fun bandOf(points: List<Vec3>, screw: Cylinder, hole: Cylinder): Double {
@@ -126,12 +171,16 @@ internal object Threads {
     // Points taken along each edge of a piece, past its ends, to find where it lies.
     private const val EDGE_STEPS = 16
 
-    // How far from parallel, as one less the cosine of their angle, two axes may be and still be one.
-    private const val ANGLE = 1e-6
+    // How far past the screw's and the hole's sizes the band taken out reaches, in millimetres: so no sliver of either
+    // surface is left of the piece, and less than the thinnest overlap that counts.
+    private const val MARGIN = 0.005
 
     // How much fuller than the band between its cylinders a thread's piece may measure: the measuring's own error.
     private const val FULLER = 1e-3
 
     // Cubic millimetres a thread's piece may measure past its band: next to nothing.
     private const val TINY = 1e-6
+
+    // How far from parallel, as one less the cosine of their angle, two axes may be and still be one.
+    private const val ANGLE = 1e-6
 }

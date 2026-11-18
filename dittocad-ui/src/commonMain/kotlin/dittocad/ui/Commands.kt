@@ -193,7 +193,6 @@ object Commands {
     const val ADD_TO_BOX = "create.add-box"
     const val ADD_PLANE = "create.plane"
     const val ADD_LINE = "create.line"
-    const val ADD_RAY = "create.ray"
     const val ADD_POINT = "create.point"
     const val POINT_AT_CORNER = "create.point-at-corner"
     const val POINT_AT_CENTRE = "create.point-at-centre"
@@ -203,14 +202,9 @@ object Commands {
     const val PLANE_THROUGH_POINTS = "create.plane-through-points"
     const val LINE_ALONG_EDGE = "create.line-along-edge"
     const val LINE_THROUGH_POINT = "create.line-through-point"
-    const val RAY_ALONG_EDGE = "create.ray-along-edge"
-    const val RAY_THROUGH_POINT = "create.ray-through-point"
     const val LINE_WHERE_PLANES_MEET = "create.line-where-planes-meet"
-    const val RAY_WHERE_PLANES_MEET = "create.ray-where-planes-meet"
     const val LINE_FROM_CYLINDER = "create.line-from-cylinder"
-    const val RAY_FROM_CYLINDER = "create.ray-from-cylinder"
     const val LINE_FROM_CIRCLE = "create.line-from-circle"
-    const val RAY_FROM_CIRCLE = "create.ray-from-circle"
     const val UNLINK = "element.unlink"
     const val RELINK = "element.relink"
 
@@ -712,9 +706,6 @@ object Commands {
             Command(ADD_LINE, "Add construction line", CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
                 it.tapTool(HoldTools.LINE) { it.session.add("line", ConstructionFeature(Datum.Line())) }
             },
-            Command(ADD_RAY, "Add construction ray", CREATE, iconOf(Datum.Line(runs = Direction.ALONG)), available = { it.hasPart() }) {
-                it.tapTool(HoldTools.RAY) { it.session.add("ray", ConstructionFeature(Datum.Line(runs = Direction.ALONG))) }
-            },
             Command(ADD_POINT, "Add construction point", CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
                 it.tapTool(HoldTools.POINT) { it.session.add("point", ConstructionFeature(Datum.Point())) }
             },
@@ -732,7 +723,7 @@ object Commands {
         listOf(SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO, DELETE),
         listOf(ADD_PART, DrawingCommands.NEW_DRAWING, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
-        listOf(ADD_BOX, ADD_CYLINDER, ADD_SPHERE, ADD_PLANE, ADD_LINE, ADD_RAY, ADD_POINT),
+        listOf(ADD_BOX, ADD_CYLINDER, ADD_SPHERE, ADD_PLANE, ADD_LINE, ADD_POINT),
         listOf(FRAME_ALL, SHOW_ALL, PALETTE),
         listOf(SETTINGS, ReportCommands.REPORT_BUG),
     )

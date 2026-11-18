@@ -38,6 +38,7 @@ import dittocad.code.Point
 import dittocad.code.Profile
 import dittocad.code.Script
 import dittocad.code.Solid
+import dittocad.code.Span
 import dittocad.code.apply
 import dittocad.code.quantity
 import dittocad.code.units.Dimension
@@ -152,10 +153,22 @@ internal class ScriptRun(
     private val sketches = ArrayList<DeclaredInput>()
     private val roles = HashMap<ControlId, String>()
 
-    fun result() = Script(
-        Declarations(withRolesByName(parameters), bodies.toList(), inputs.toList(), sketches.toList()),
+    /**
+     * What the run leaves, [last] the value of the script's last statement: a script that declares no volume and ends
+     * with one, as `volume(cylinder(5.mm, 10.mm))` or `box(10.mm, 10.mm, 10.mm)`, makes that volume, its value as a
+     * lambda's is its last expression.
+     */
+    fun result(last: RuntimeValue? = null) = Script(
+        Declarations(withRolesByName(parameters), bodies.toList() + implicit(last), inputs.toList(), sketches.toList()),
         source.controls.map { control -> roles[control.id]?.let { control.copy(label = "${control.label} $it") } ?: control },
     )
+
+    private fun implicit(last: RuntimeValue?): List<DeclaredBody> =
+        (last as? KotlinValueHolder<*>)?.value.let { it as? Solid }?.takeIf { bodies.isEmpty() }?.let { solid ->
+            val written = source.text.trimEnd()
+            val start = written.lastIndexOf('\n') + 1
+            listOf(DeclaredBody(IMPLICIT_VOLUME, named(solid, IMPLICIT_VOLUME), Span(start, written.length)))
+        }.orEmpty()
 
     /** The model parameter [name], as the script reads it. */
     fun modelValue(name: String): Measure = Measure(Expression.Name(name), model.getValue(name))
@@ -283,6 +296,9 @@ internal class ScriptRun(
 
     private companion object {
         val IDENTIFIER = Regex("[A-Za-z][A-Za-z0-9_]*")
+
+        /** The name of the volume a script's last expression makes, where it declares none. */
+        const val IMPLICIT_VOLUME = "volume"
     }
 }
 

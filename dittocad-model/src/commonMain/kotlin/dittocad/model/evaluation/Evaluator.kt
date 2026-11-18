@@ -1046,7 +1046,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val definition = (feature.definition as? SketchFeature)?.let { "sketch " + fronts.sketchTexts.of(feature.id, it.sketch) }
             ?: feature.definition
         val parts = listOf(
-            feature.id, definition, feature.apart, read, sketched,
+            feature.id, definition, feature.apart, read, sketched, feature.faceTurns,
             run.datumKeyOf(
                 feature,
             ),
@@ -1114,9 +1114,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * What the feature makes. Whatever its computation throws is its own problem, said of it by name, and the model
          * before it stands: a fault in computing one feature never takes the evaluation with it.
          */
-        fun result(): Computed = runCatching(::computed).getOrElse {
+        fun result(): Computed = runCatching {
+            computed().let { if (it.outcome is FeatureOutcome.Done) it.withBodies(turning.folded(feature, it.bodies, tolerance)) else it }
+        }.getOrElse {
             Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(Names.inProblem(run.part, problemOf(it).copy(feature = feature.id))))
         }
+
+        /** This with the turns of faces folded into the feature made, as it is made (owner report 616). */
+        private fun Computed.turned(): Computed = withBodies(turning.folded(feature, bodies, tolerance))
 
         private fun computed(): Computed = when (val definition = feature.definition) {
             is CodeFeature -> runScript(definition)
@@ -1178,8 +1183,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private fun volumeOf(bodies: Collection<Body>, operation: Operation): Body =
             bodies.reduceOrNull { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } ?: throw FeatureFailure(
                 Problem(
-                    "the script declares no volume, so there is nothing to ${verbOf(operation)} with",
-                    remedy = "declare one, as val block by volume(box(...))",
+                    "the script makes no volume, so there is nothing to ${verbOf(operation)} with",
+                    remedy = "end it with the volume, as cylinder(5.mm, 10.mm), or declare one: val pin by volume(...)",
                 ),
             )
 
@@ -2403,6 +2408,10 @@ private class Computed(
     /** Whether it split a face in pieces, each named after what split it before: names that tell the order of the cuts. */
     val splits: Boolean = false,
 ) {
+    /** The same result with [bodies] in place of those it made. */
+    fun withBodies(bodies: Map<BodyId, Body>) =
+        Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems, colours, splits)
+
     /** The same result with the parameters a script declared, the script itself and its parameters' handles. */
     fun with(declared: Map<String, Quantity>, script: Script, handles: List<ScriptHandle>) =
         Computed(bodies, removed, outcome, tool, declared, script, handles, datum, derived, problems, colours)

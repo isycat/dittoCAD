@@ -70,9 +70,12 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      * Whether the blend is as wide as the circle's radius on the circle's inside: its contact with the plane closes to
      * the one point on the axis, its [apex], as a fillet round an upright rounded by its own radius does.
      */
-    val closesToApex: Boolean = !edge.isClosed && outward < 0.0 && abs(radius - setback) <= tolerance.linear
+    val closesToApex: Boolean = outward < 0.0 && abs(radius - setback) <= tolerance.linear
 
-    /** The point on the axis where a blend that [closesToApex] touches the plane: one vertex, shared by both its ends. */
+    /**
+     * The point on the axis where a blend that [closesToApex] touches the plane: one vertex, shared by both its ends.
+     * Round a whole circle the plane's face closes to it and is gone, the blend a dome or a cone over the wall.
+     */
     val apex: Vertex? = Vertex(centre).takeIf { closesToApex }
 
     /**
@@ -142,7 +145,10 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
         Face(
             surface,
             surfaceForward,
-            listOf(Loop(listOf(Coedge(onPlane, !onPlaneUse.second.forward))), Loop(listOf(Coedge(onWall, !onWallUse.second.forward)))),
+            listOfNotNull(
+                Loop(listOf(Coedge(onPlane, !onPlaneUse.second.forward))).takeUnless { closesToApex },
+                Loop(listOf(Coedge(onWall, !onWallUse.second.forward))),
+            ),
             FaceName(listOf(plane.name.value, wall.name.value).sorted().joinToString("|", "$name[", "]")),
         )
     }

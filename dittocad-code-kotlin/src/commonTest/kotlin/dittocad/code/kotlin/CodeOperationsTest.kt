@@ -161,6 +161,20 @@ class CodeOperationsTest {
         assertNear(plateVolume, volume(evaluation, plate), "the plate untouched")
     }
 
+    /** Owner report 605. */
+    @Test
+    fun aScriptsLastExpressionIsItsVolumeAsALambdasIs() {
+        listOf(
+            "volume(cylinder(5.mm, 30.mm).move(10.mm, 10.mm, -5.mm))",
+            "val r by param(5.mm)\ncylinder(r, 30.mm).move(10.mm, 10.mm, -5.mm)\n",
+        ).forEach { source ->
+            val document = Part()
+                .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+                .adding("hole", CodeFeature(source, Operation.Cut())).first
+            assertNear(plateVolume - pinsInPlate / 2, volume(evaluate(document), plate), "cut by the last expression of $source")
+        }
+    }
+
     @Test
     fun aScriptThatCutsAndDeclaresNoBodySaysSo() {
         val document = document(Operation.Cut()).updating(FeatureId("F2")) {
@@ -168,7 +182,7 @@ class CodeOperationsTest {
         }
         val evaluation = Evaluator(scripts = scripts).evaluate(document)
         val problem = assertIs<FeatureOutcome.Failed>(evaluation.outcomes[FeatureId("F2")]).problem
-        assertTrue("declares no volume" in problem.message, problem.message)
+        assertTrue("makes no volume" in problem.message, problem.message)
     }
 
     @Test

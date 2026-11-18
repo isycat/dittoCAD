@@ -175,8 +175,17 @@ sealed interface Target {
     /** How many times a volume is grown about its own origin. */
     data object Grow : Target
 
-    /** How far flat [face] is tilted about [about], through its middle, since the drag began: a turn of the face. */
-    data class FaceSpin(val face: dittocad.model.document.FaceReference, val about: dittocad.kernel.geometry.Line) : Target
+    /**
+     * How far flat [face] of [body] is tilted about [about], through its middle, since the drag began: a turn of the face.
+     * It lay through [at], facing [normal], as the drag began.
+     */
+    data class FaceSpin(
+        val face: dittocad.model.document.FaceReference,
+        val about: dittocad.kernel.geometry.Line,
+        val at: dittocad.kernel.math.Vec3,
+        val normal: dittocad.kernel.math.Vec3,
+        val body: String,
+    ) : Target
 
     /**
      * How far [face] is pressed or pulled, on [body] alone where its name is on several: the press-pull of it, added

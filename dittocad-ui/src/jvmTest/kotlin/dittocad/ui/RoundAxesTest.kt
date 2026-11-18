@@ -47,10 +47,6 @@ class RoundAxesTest {
         assertIs<Datum.OnAxis>((made().definition as ConstructionFeature).datum)
         assertEquals("Line from cylinder", view.announced?.name)
         assertOnAxis(line())
-        view.select(Selection.Faces(listOf(hole)))
-        workspace.runCommand(Commands.ADD_RAY)
-        assertEquals(Direction.ALONG, ((made().definition as ConstructionFeature).datum as Datum.OnAxis).runs)
-        assertTrue(line().ray, "a ray runs one way from the axis's origin")
     }
 
     @Test

@@ -199,8 +199,9 @@ class MoveToolTest {
         sample.beginGesture()
         sample.dragTo(null, checkNotNull(rings.first().drag(10.0)))
         sample.endGesture()
-        assertEquals(count + 1, sample.part.features.size, "one turn of the face")
-        assertIs<dittocad.model.document.FaceTurnFeature>(sample.part.features.last().definition)
+        // Folded into the plate that made the face, no element of its own (report 616).
+        assertEquals(count, sample.part.features.size, "no Turn element")
+        assertEquals(1, sample.part.feature(plate.creator).faceTurns.size, "one turn of the face, in the plate")
         assertEquals(emptyList(), sample.evaluation.problems)
     }
 

@@ -21,6 +21,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -176,7 +177,10 @@ class AbuttingTest {
 
     private val bulge = cubic(Vec2(40.0, 30.0), Vec2(28.0, 38.0), Vec2(12.0, 34.0), Vec2(0.0, 30.0))
 
-    /** A union of these two refuses: their walls along the one curve run opposite ways. */
+    /**
+     * Their walls along the one curve run opposite ways: a union of these two refused until the walls were seen to be
+     * one surface swept along the same profile. Both the union and the solids abutted make the one solid.
+     */
     @Test
     fun aCurvedWallAUnionRefusesIsTakenOut() {
         val solids = solids(
@@ -205,7 +209,9 @@ class AbuttingTest {
                 ),
             ),
         )
-        assertTrue(Booleans.union(solids[0], solids[1]) is Outcome.Failed)
+        val union = assertIs<Outcome.Done<Body>>(Booleans.union(solids[0], solids[1]), "the walls are one surface").value
+        assertEquals(emptyList(), BodyCheck.findings(union))
+        assertEquals(solids.sumOf { it.properties.volume }, union.properties.volume, 1e-9)
         val abutted = assertNotNull(Booleans.abutted(solids))
         assertEquals(emptyList(), BodyCheck.findings(abutted))
         assertEquals(

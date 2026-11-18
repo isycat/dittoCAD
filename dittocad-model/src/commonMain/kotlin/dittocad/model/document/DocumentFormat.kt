@@ -70,7 +70,9 @@ object DocumentFormat {
         val typed = if (written < COMBINE_CHILDREN) scripted.copy(parts = scripted.parts.map { it.withElementsApart() }) else scripted
         // Circles and arcs shared a centre point for good where one was drawn on another's centre, until files of
         // version 85 written before that ended: each now has its own, held concentric by a constraint.
-        return typed.copy(parts = typed.parts.map { it.withCentresApart() })
+        val centred = typed.copy(parts = typed.parts.map { it.withCentresApart() })
+        // A face turned by its rings was a Turn element before version TURNS_FOLDED; it is turned in what made it now.
+        return if (written < TURNS_FOLDED) centred.copy(parts = centred.parts.map(TurnsFolded::of)) else centred
     }
 
     /** [tree], written by format version [written], with what older files wrote as JSON read as files write it now. */
@@ -205,6 +207,7 @@ object DocumentFormat {
 
     /** The version whose things stand by one location and one rotation, each with an origin of its own. */
     private const val LOCATIONS = 113
+    private const val TURNS_FOLDED = 117
 
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"

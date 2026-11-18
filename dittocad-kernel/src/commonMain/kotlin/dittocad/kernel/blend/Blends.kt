@@ -266,7 +266,12 @@ private class BlendBuild(
         val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen
         val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys
         balls.values.forEach { it.requireRoom(rolledAcross, handed) }
-        val faces = body.faces.map { face -> rebuilt(face).also { if (face.surface is Plane && touched(face)) requireSimple(it) } }
+        // A face whose whole boundary closes to an apex is gone.
+        val faces = body.faces.filter { face ->
+            !touched(face) ||
+                face.loops.any { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } }
+        }
+            .map { face -> rebuilt(face).also { if (face.surface is Plane && touched(face)) requireSimple(it) } }
         val closed =
             rims.values.filter { it.edge.isClosed }.map(Rim::face) + balls.values.filter { it.edge.isClosed }.map(RollingBall::band) +
                 bands.values.filter { it.edge.isClosed }.map(ChamferBand::band)
@@ -386,7 +391,7 @@ private class BlendBuild(
     private fun straightBetweenPlanes(edge: Edge): Boolean = edge.curve is Line && usersOf(edge).all { it.first.surface is Plane }
 
     /** Whether the blend of [edge] touches [face] at an apex only, where its edge on the face closes to that one point. */
-    private fun touchesAtApex(edge: Edge, face: Face): Boolean = arcs[edge]?.let { it.closesToApex && it.plane === face } == true
+    private fun touchesAtApex(edge: Edge, face: Face): Boolean = rims[edge]?.let { it.closesToApex && it.plane === face } == true
 
     /** Whether the blend changes [face]'s boundary. */
     private fun touched(face: Face): Boolean = face.loops.any { loop ->
@@ -461,18 +466,20 @@ private class BlendBuild(
     /** [face] with each blended edge replaced by its contact line, each edge ended where the joints put it, and the links between. */
     private fun rebuilt(face: Face): Face {
         if (!touched(face)) return face
-        val loops = face.loops.map { loop ->
-            Loop(
-                loop.coedges.filterNot { it.edge in gone || touchesAtApex(it.edge, face) }.flatMap { use ->
-                    val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
-                    val replaced =
-                        balls[use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face) ?: bands[use.edge]?.contactUse(face)
-                            ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
-                    val links = joints[use.endVertex]?.links?.get(face) ?: past[use.endVertex]?.links?.get(face)
-                    listOf(replaced) + walk(replaced.endVertex, links.orEmpty())
-                },
-            )
-        }
+        val loops = face.loops.map { loop -> loop.coedges.filterNot { it.edge in gone || touchesAtApex(it.edge, face) } }
+            .filter { it.isNotEmpty() }
+            .map { kept ->
+                Loop(
+                    kept.flatMap { use ->
+                        val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
+                        val replaced =
+                            balls[use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face) ?: bands[use.edge]?.contactUse(face)
+                                ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
+                        val links = joints[use.endVertex]?.links?.get(face) ?: past[use.endVertex]?.links?.get(face)
+                        listOf(replaced) + walk(replaced.endVertex, links.orEmpty())
+                    },
+                )
+            }
         return Face(face.surface, face.forward, loops, face.name, face.origins)
     }
 

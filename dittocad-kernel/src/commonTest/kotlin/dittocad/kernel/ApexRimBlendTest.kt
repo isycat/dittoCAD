@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 
@@ -34,6 +35,36 @@ class ApexRimBlendTest {
     @Test
     fun aChamferAsWideAsTheRoundedUprightsComesToAnApexOverThem() = assertSmooth { Blends.chamfer(rounded, rim, it, "top").orThrow() }
 
+    /** A cylinder's top filleted by its own radius is a dome: a hemisphere on what is left of the cylinder. */
+    @Test
+    fun aCylindersTopFilletedByItsRadiusIsADome() {
+        val post = cylinder(5.0, 10.0)
+        val dome = Blends.fillet(post, post.edges.filter { abs(it.midpoint.z - 10.0) < 1e-6 }, 5.0, "dome").orThrow()
+        assertNear(PI * 25.0 * 5.0 + 2.0 / 3.0 * PI * 125.0, checkedProperties(dome).volume, what = "a dome on a 5 mm post:")
+    }
+
+    /**
+     * An obround boss's top filleted by its ends' radius, as wide as half the boss: each end's half turn is a quarter of
+     * a ball, each straight side a quarter of a cylinder, and the top is rounded right across.
+     */
+    @Test
+    fun anObroundBossFilletedByItsEndsRadiusIsRoundedRightAcross() {
+        val ends = listOf(10.0, 30.0).map { x -> cylinder(END, 10.0, Frame.WORLD.copy(origin = Vec3(x, 15.0, 20.0))) }
+        val boss = ends.fold(box(20.0, 2 * END, 10.0, at = Vec3(10.0, 15.0 - END, 20.0))) { made, end ->
+            Booleans.union(made, end).orThrow()
+        }
+        val bossed = Booleans.union(box(40.0, 30.0, 20.0), boss).orThrow()
+        val top = bossed.edges.filter { edge -> listOf(edge.midpoint, edge.startVertex.position).all { abs(it.z - 30.0) < 1e-6 } }
+        val rounded = Blends.fillet(bossed, top, END, "top").orThrow()
+        val squareCorner = END * END * (1.0 - PI / 4.0)
+        val removed = 2 * squareCorner * 20.0 + 2 * (PI * END * END * END / 2.0 - PI * END * END * END / 3.0)
+        assertNear(
+            24000.0 + 20.0 * 2 * END * 10.0 + PI * END * END * 10.0 - removed,
+            checkedProperties(rounded).volume,
+            what = "the obround boss:",
+        )
+    }
+
     /** The volume at the uprights' size against the line through two sizes just under it, on which it lies to rounding. */
     private fun assertSmooth(blend: (Double) -> Body) {
         val (under, nearer, at) = listOf(UPRIGHT - 2 * STEP, UPRIGHT - STEP, UPRIGHT).map { checkedProperties(blend(it)).volume }
@@ -44,5 +75,6 @@ class ApexRimBlendTest {
         const val HOLE = 4.0
         const val UPRIGHT = 2.0
         const val STEP = 1e-4
+        const val END = 4.0
     }
 }

@@ -799,9 +799,9 @@ private fun footOf(handle: Handle, camera: Camera, width: Int, height: Int, pixe
     return corners.takeIf { list -> list.all { it != null } }?.map { it!! }
 }
 
-// A ring of the move tool is this share of an arrow's length across, drawn through so many points; its angle snaps to
-// these steps of a degree, the large while Ctrl is held, the fine while Shift is.
-private const val RING_SHARE = 0.85f
+// A ring of the move tool is this share of an arrow's length across, well inside the arrows, drawn through so many points; its angle snaps
+// to these steps of a degree, the large while Ctrl is held, the fine while Shift is.
+private const val RING_SHARE = 0.6f
 private const val RING_POINTS = 72
 private const val ANGLE_STEP = 5.0
 private const val LARGE_ANGLE_STEP = 15.0
@@ -809,7 +809,7 @@ private const val FINE_ANGLE_STEP = 0.1
 private const val DEGREES_PER_RADIAN = 180 / PI
 
 /** The length of the move handle's arrows on the screen, as moonshine's gizmo has them. */
-val GIZMO_LENGTH = 110.dp
+val GIZMO_LENGTH = 85.dp
 
 /** How far out, as a share of an arrow's length, a coordinate being typed stands: past its head. */
 const val GIZMO_LABEL_AT = 1.25f

@@ -139,10 +139,10 @@ class InterferenceTest {
     fun aScrewPastItsHoleOrNotAThreadClashes() {
         // The hole 6 mm deep, the screw 9: it runs 3 mm through solid housing, as the RC buggy's M3x40 screws do through
         // Difi ház_1 between the two lengths of their holes.
+        // Only the 3 mm past the hole is a clash: along the hole, the thread is engaged.
         val past = answer(screwed("1.5 mm", long = "9 mm"))
-        val through = kotlin.math.PI * 1.5 * 1.5 * 3.0
-        val band = kotlin.math.PI * (1.5 * 1.5 - 1.2295 * 1.2295) * 6.0
-        assertEquals(through + band, past.clash?.volume ?: 0.0, 1e-3)
+        assertEquals(kotlin.math.PI * 1.5 * 1.5 * 3.0, past.clash?.volume ?: 0.0, 1e-3)
+        assertEquals(1, past.threaded.size)
         // A 3 mm pin in a 2 mm hole is no thread: no M3 thread is that deep.
         assertEquals(kotlin.math.PI * (1.5 * 1.5 - 1.0 * 1.0) * 6.0, answer(screwed("1.5 mm", hole = "1.0 mm")).clash?.volume ?: 0.0, 1e-3)
         // A 3.6 mm shank in an M3 thread's hole is no screw of that thread.

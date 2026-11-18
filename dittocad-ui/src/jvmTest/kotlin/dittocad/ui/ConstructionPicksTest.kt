@@ -222,7 +222,7 @@ class ConstructionPicksTest {
             edge.curve is Line && (edge.endVertex.position - edge.startVertex.position).let { abs(it.x) + abs(it.y) == 0.0 }
         }
         sample.view.select(Selection.Edges(listOf(EdgeKey("F1", upright, emptySet()))))
-        assertTrue(workspace.runCommand(Commands.RAY_ALONG_EDGE))
+        assertTrue(workspace.runCommand(Commands.LINE_ALONG_EDGE))
         val (ray, _) = added()
         val corners = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
         // The plate's own top corners, not the hole's, which a taller plate takes away.
@@ -235,7 +235,7 @@ class ConstructionPicksTest {
         val height = high.z - low.z
         sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
         val line = assertIs<DatumGeometry.Line>(sample.evaluation.datums[ray], "${sample.evaluation.outcomes[ray]}")
-        assertTrue(line.ray)
+        assertFalse(line.ray, "a line runs both ways; a ray is one with its Runs set one way")
         val foot = upright.startVertex.position
         assertEquals(0.0, Vec3(line.origin.x - foot.x, line.origin.y - foot.y, 0.0).length, 1e-6, "still along the upright edge")
         assertEquals(1.0, abs(line.direction.z), 1e-9)

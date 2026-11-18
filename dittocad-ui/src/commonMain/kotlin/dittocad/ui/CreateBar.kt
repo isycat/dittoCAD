@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 const val CREATE_BAR = "create-bar"
 
 /**
- * What can be made in the part: a sketch, a box, a cylinder, a construction plane, line, ray and point, and an element,
+ * What can be made in the part: a sketch, a box, a cylinder, a construction plane, line and point, and an element,
  * each its command's
  * icon, lit while it waits for its place. The contents alone, for whichever bar holds them.
  */
@@ -84,7 +84,6 @@ private val CREATES =
         Commands.ADD_SPHERE,
         Commands.ADD_PLANE,
         Commands.ADD_LINE,
-        Commands.ADD_RAY,
         Commands.ADD_POINT,
         Commands.NEW_ELEMENT,
     )

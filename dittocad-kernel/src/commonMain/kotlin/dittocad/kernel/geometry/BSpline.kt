@@ -1527,7 +1527,8 @@ data class BSplineSurface(
         }
     }
 
-    override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other == this
+    override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean =
+        other == this || (other is BSplineSurface && sameSweep(this, other, tolerance))
 
     /**
      * Each pair of neighbours of a spread of the surface's points, those along u and those along v: how far apart they

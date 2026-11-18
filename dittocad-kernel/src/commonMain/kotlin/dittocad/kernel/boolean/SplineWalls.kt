@@ -26,12 +26,13 @@ internal class SplineWalls(val faces: List<Face>, val walls: Set<Surface>)
 internal fun splineWalls(faces: List<Face>, tolerance: Tolerance): SplineWalls {
     val splines = faces.filter { it.surface is BSplineSurface }
     if (splines.size < 2) return SplineWalls(faces, emptySet())
-    val links = HashMap<Face, MutableSet<Face>>()
+    // In the faces' own order, so a wall is laid from the same piece every time it is read.
+    val links = LinkedHashMap<Face, MutableSet<Face>>()
     usesOf(splines).values.forEach { users ->
         val (a, b) = users.map { it.first }.distinct().takeIf { it.size == 2 } ?: return@forEach
         if (b !in links[a].orEmpty() && joining(a.surface as BSplineSurface, b.surface as BSplineSurface, tolerance) != null) {
-            links.getOrPut(a) { HashSet() } += b
-            links.getOrPut(b) { HashSet() } += a
+            links.getOrPut(a) { LinkedHashSet() } += b
+            links.getOrPut(b) { LinkedHashSet() } += a
         }
     }
     if (links.isEmpty()) return SplineWalls(faces, emptySet())

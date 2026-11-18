@@ -238,7 +238,7 @@ private fun Inspected(session: Session, selection: Selection) {
             is Selection.Rows -> {
                 selection.rows.forEach { row -> Heading(inspectorTitle(session, row)) }
                 session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
-                session.pickedClash()?.let { ReadOnlyRow("Overlap", session.clashInWords(it)) }
+                session.pickedClash()?.let { ReadOnlyRow("Overlap", "${Units.written.length(it.volume)}³") }
             }
         }
     }
@@ -823,8 +823,8 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
             Choice("Parallel to", SketchPlane.entries, datum.plane, SketchPlane::name) { set(datum.copy(plane = it)) }
         }
         is Datum.Line -> {
-            Heading(if (datum.runs == Direction.BOTH) "Construction line" else "Construction ray")
-            Caption(if (datum.runs == Direction.BOTH) "A line without bounds" else "A ray: from its point, without end one way")
+            Heading("Construction line")
+            Caption(if (datum.runs == Direction.BOTH) "Without end both ways" else "From its point, without end one way: a ray")
             Choice("Along", Axis.entries, datum.axis, Axis::name) { set(datum.copy(axis = it)) }
             Choice("Runs", Direction.entries, datum.runs, ::runsLabel) { set(datum.copy(runs = it)) }
         }

@@ -697,7 +697,6 @@ private val VOID_CREATE = listOf(
     Commands.ADD_SPHERE,
     Commands.ADD_PLANE,
     Commands.ADD_LINE,
-    Commands.ADD_RAY,
     Commands.ADD_POINT,
     Commands.NEW_ELEMENT,
 )

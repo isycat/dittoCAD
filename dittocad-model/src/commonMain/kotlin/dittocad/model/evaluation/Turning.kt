@@ -42,6 +42,10 @@ internal class Turning(
 
     private fun refuse(problem: Problem): Nothing = measures.refuse(problem)
 
+    /** [made] with the turns of faces folded into [feature] applied, one after another, as it is made (owner report 616). */
+    fun folded(feature: Feature, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
+        feature.faceTurns.fold(made) { so, turn -> so + turned(turn, measures.angle(turn.angle, "angle"), so, tolerance) }
+
     /**
      * The bodies among [bodies] with the face [definition] names turned by [angle] radians about its line, on each body
      * that has the face: its plane turns, the faces round it stretching or shrinking to meet it.

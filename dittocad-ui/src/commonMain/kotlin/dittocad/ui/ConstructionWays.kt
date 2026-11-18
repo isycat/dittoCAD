@@ -16,13 +16,12 @@ import kotlin.math.abs
  */
 internal object ConstructionWays {
     /**
-     * The line through the two points picked, vertices and construction points in any mix, both ways where [ray] is
-     * false, else from the first towards the second; null where two points apart are not all that is picked.
+     * The line through the two points picked, vertices and construction points in any mix, both ways, pointing from the
+     * first to the second; null where two points apart are not all that is picked.
      */
-    fun lineThrough2(session: Session, ray: Boolean): Datum? =
-        session.constructionInputs().takeIf { it.only(points = 2) }?.points?.let { (a, b) ->
-            if (a.distanceTo(b) <= APART) null else lineAt(a, b - a, if (ray) Direction.ALONG else Direction.BOTH)
-        }
+    fun lineThrough2(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 2) }?.points?.let { (a, b) ->
+        if (a.distanceTo(b) <= APART) null else lineAt(a, b - a, Direction.BOTH)
+    }
 
     /** The plane through the straight line and the point picked, the point off the line; null otherwise. */
     fun planeThroughLineAndPoint(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {

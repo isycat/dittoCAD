@@ -2,13 +2,15 @@ package dittocad.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,13 +22,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
  * Something the user may want to know of where nothing failed, in [words]: two parts that overlap, a pair of parts not
  * compared. Picking one does [pick] where it is somewhere on the model: picks what it is about, draws it and frames it.
  */
-internal class Warning(val words: String, val pick: (() -> Unit)? = null)
+internal class Warning(val words: String, val pick: (() -> Unit)? = null) {
+    // What it is about, on the list's first line, and what of it, on the second: the parts, then how much they overlap.
+    private val parted = SAYS.firstNotNullOfOrNull { says -> words.indexOf(says).takeIf { it > 0 } }
+
+    /** What the warning is about, as its row's first line says it. */
+    val about: String get() = parted?.let { words.substring(0, it) } ?: words
+
+    /** What of it, as its row's second line says it; null where one line says it all. */
+    val what: String? get() = parted?.let { words.substring(it + 1) }
+
+    private companion object {
+        // Where a warning's words go on from what it is about to what of it.
+        val SAYS = listOf(" overlap by ", " could not be compared")
+    }
+}
 
 /**
  * The document's warnings, largest overlap first: where parts clash (but those whose overlaps are ignored), and the pairs
@@ -64,13 +81,13 @@ internal fun WarningsSign(session: Session) {
         }
         DropdownMenu(expanded = open, onDismissRequest = {
             open = false
-        }, modifier = Modifier.widthIn(max = WARNINGS_WIDTH).testTag(WARNINGS_MENU)) {
+        }, modifier = Modifier.testTag(WARNINGS_MENU)) {
             ClosesOnEscape { open = false }
             warnings.forEach { warning ->
-                MenuRow(warning.words, onClick = {
+                WarningRow(warning) {
                     open = false
                     warning.pick?.invoke()
-                }, enabled = warning.pick != null)
+                }
             }
             if (ignored > 0) {
                 Caption(ignoredInWords(ignored), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
@@ -78,6 +95,31 @@ internal fun WarningsSign(session: Session) {
         }
     }
 }
+
+/**
+ * One warning in the list: what it is about on one line, what of it under that, each cut short with an ellipsis where
+ * the list is too narrow for it, never wrapped (a part's name from a file can run to a hundred letters).
+ */
+@Composable
+private fun WarningRow(warning: Warning, onClick: () -> Unit) = DropdownMenuItem(
+    text = {
+        Column {
+            Text(warning.about, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            warning.what?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    },
+    onClick = onClick,
+    enabled = warning.pick != null,
+    modifier = Modifier.width(WARNINGS_WIDTH).pointerTarget(),
+)
 
 /** How many overlaps are not warned of, said at the foot of the warnings. */
 internal fun ignoredInWords(count: Int): String =
@@ -91,4 +133,4 @@ const val WARNINGS_MENU = "warnings-menu"
 const val WARNINGS_TITLE = "Warnings"
 
 private val WARNING_ICON = 15.dp
-private val WARNINGS_WIDTH = 460.dp
+private val WARNINGS_WIDTH = 420.dp

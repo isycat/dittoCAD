@@ -90,7 +90,16 @@ internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
             middle,
             about.direction,
             0.0,
-            Moves.Numbers(listOf(Term(Target.FaceSpin(reference, about), 0.0, RADIANS_PER_DEGREE, writing = ::startingAngle))),
+            Moves.Numbers(
+                listOf(
+                    Term(
+                        Target.FaceSpin(reference, about, plane.frame.origin, plane.frame.z, face.body),
+                        0.0,
+                        RADIANS_PER_DEGREE,
+                        writing = ::startingAngle,
+                    ),
+                ),
+            ),
             free = true,
             gizmoAxis = axis,
             says = { startingAngle(it * RADIANS_PER_DEGREE) },
@@ -102,42 +111,5 @@ internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
 /** Whether Rotate turns a face: one flat face picked alone, of no tool, outside a sketch and any tool. */
 internal fun Session.faceToTurn(): FaceKey? = (view.selection as? Selection.Faces)?.faces?.singleOrNull()
     ?.takeIf { it.face.surface is Plane && toolOf(it.body) == null && view.tool == null && !inTool && view.sketch.feature == null }
-
-/**
- * The document as the drag began, flat [target] face tilted about its line by [expression], an angle more: the turn of
- * it about that line made then, else a new one.
- */
-internal fun Session.faceSpun(target: Target.FaceSpin, expression: String): Document {
-    val turn = quantityOf(expression, evaluation.parameters.inScope, Dimension.ANGLE)?.value ?: return gestureFrom
-    val start = gestureFrom
-    val held = start.partsById[active] ?: return start
-    val about = TurnAxis.Fixed(
-        target.about.origin.let {
-            listOf(it.x, it.y, it.z)
-        },
-        target.about.direction.let { listOf(it.x, it.y, it.z) },
-    )
-    val existing = held.features.firstOrNull { feature ->
-        (feature.definition as? FaceTurnFeature)?.let { it.face == target.face && it.about == about } == true && !feature.suppressed
-    }
-    val next = if (existing == null) {
-        val definition = FaceTurnFeature(target.face, about, Units.written.angle(turn))
-        held.adding(
-            freeName(
-                TURN_BASE,
-                held.features.map {
-                    it.name
-                },
-            ),
-            definition,
-            element = held.levelFor(definition, view.editing, evaluation),
-        ).first
-    } else {
-        val definition = existing.definition as FaceTurnFeature
-        val before = quantityOf(definition.angle, evaluation.parameters.inScope, Dimension.ANGLE)?.value ?: return start
-        held.updating(existing.id) { it.copy(definition = definition.copy(angle = Units.written.angle(before + turn))) }
-    }
-    return start.updatingPart(active) { next }
-}
 
 private const val RADIANS_PER_DEGREE = kotlin.math.PI / 180

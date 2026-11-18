@@ -49,8 +49,11 @@ the distinction matters, never the everyday word.
 - **path**: the curves a sweep or a pattern follows.
 - **equation curve**: a sketch curve a formula draws, y of x, x and y of t, or r of t, from its anchor. Listed as
   "Curve y = ...". Never "spline", "function curve" or "equation-driven curve".
-- **construction geometry**: planes, lines, rays and points that place things and add nothing to any volume. Drawn
+- **construction geometry**: planes, lines and points that place things and add nothing to any volume. Drawn
   yellow. Never "datum", "reference geometry" in anything a user reads.
+- **line** (construction): a straight construction line; each way from its point it runs without end, or not at all
+  (its Runs: both ways, along, against). **ray** is only the word for a line without end one way: never a tool, an
+  element kind, a command or a menu.
 - **plane**: a flat, unbounded construction surface; a principal plane is XY, XZ or YZ. A **cutting plane** is a plane
   whose cutting is switched on, drawn red; it divides every volume it crosses.
 - **face**, **edge**, **vertex**: the surfaces, curves and corners of a volume. Never "surface" for a face, "point" for a
