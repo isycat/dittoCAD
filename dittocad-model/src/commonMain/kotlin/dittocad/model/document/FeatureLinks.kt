@@ -14,6 +14,7 @@ fun Part.standsIn(feature: Feature): ElementId? = (sourceOf(feature) ?: feature)
 
 /** [definition] acting on the volumes [own] acts on: every other value [definition]'s. */
 fun actingAs(definition: FeatureDefinition, own: FeatureDefinition): FeatureDefinition {
+    if (definition is BlendFeature && own is BlendFeature) return definition.copy(on = own.on)
     val targets = own.operation?.targets ?: return definition
     val operation = definition.operation?.takeIf { it::class == own.operation!!::class } ?: return definition
     return definition.withOperation(operation.withTargets(targets))

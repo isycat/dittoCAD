@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.coincident
+import dittocad.kernel.boolean.withWallsRunOnBeside
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -31,11 +32,12 @@ internal object FaceMoves {
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body =
         refusingFaults(face) {
+            val laid = body.withWallsRunOnBeside(face, tolerance)
             // A round that fills the whole way between two walls moves with them ([slotRound]).
-            if (slotRound(body, face, tolerance.over(body))) {
-                movedAlone(body, face, distance, tolerance, going, chain = true)
+            if (slotRound(laid, face, tolerance.over(laid))) {
+                movedAlone(laid, face, distance, tolerance, going, chain = true)
             } else {
-                movedSo(Move(body, face, distance, tolerance, going), ready)
+                movedSo(Move(laid, face, distance, tolerance, going), ready)
             }
         }
 

@@ -222,8 +222,9 @@ private fun DrawScope.preview(mode: SketchMode, screen: (Vec2) -> Offset?, colou
             val radius = centre.distanceTo(pointer)
             polyline((0..CIRCLE_STEPS).map { centre + around(it) * radius }.mapNotNull(screen), colour, width, dashed = true)
         }
-        SketchTool.CENTRE_RECTANGLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS ->
-            otherWayPreview(mode, screen, colour, width)
+        SketchTool.CENTRE_RECTANGLE, SketchTool.POLYGON, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS,
+        SketchTool.ARC_3_POINTS,
+        -> otherWayPreview(mode, screen, colour, width)
         SketchTool.SLOT -> when (placed.size) {
             1 -> drawLineOrNothing(screen(placed[0]), screen(pointer), colour, width, dashed = true)
             2 -> polyline(slotOutline(placed[0], placed[1], pointer).mapNotNull(screen), colour, width, dashed = true)
@@ -262,6 +263,9 @@ private fun DrawScope.otherWayPreview(mode: SketchMode, screen: (Vec2) -> Offset
                 width,
                 dashed = true,
             )
+        }
+        SketchTool.POLYGON -> placed.firstOrNull()?.let { centre ->
+            polyline(polygonCorners(centre, pointer, mode.sides).mapNotNull(screen), colour, width, dashed = true)
         }
         SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS -> {
             val through = placed + pointer
@@ -658,8 +662,9 @@ class SketchPointer(
             SketchTool.FILLET, SketchTool.CHAMFER, SketchTool.TRIM, SketchTool.SPLIT, SketchTool.EXTEND -> reshape(at)
             SketchTool.TEXT -> write(placed)
             SketchTool.SLOT -> if (before.size < 2) mode.placed = before + placed else draw { it.withSlot(before[0], before[1], placed.at) }
-            SketchTool.CENTRE_RECTANGLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS, SketchTool.ARC_3_POINTS ->
-                otherWay(before, placed)
+            SketchTool.CENTRE_RECTANGLE, SketchTool.POLYGON, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS,
+            SketchTool.ARC_3_POINTS,
+            -> otherWay(before, placed)
             SketchTool.TANGENT_ARC -> tangentArc(before.firstOrNull(), placed)
         }
     }
@@ -713,6 +718,7 @@ class SketchPointer(
         draw { sketch ->
             when (mode.tool) {
                 SketchTool.CENTRE_RECTANGLE -> sketch.withCentreRectangle(all[0], all[1])
+                SketchTool.POLYGON -> sketch.withPolygon(all[0], all[1], mode.sides)?.first
                 SketchTool.ARC_3_POINTS -> sketch.withArcThrough(all[0], all[1], all[2])
                 else -> sketch.withCircleThrough(all)
             } ?: sketch

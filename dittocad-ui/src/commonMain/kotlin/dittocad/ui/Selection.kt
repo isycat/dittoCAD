@@ -111,8 +111,9 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
             if (changed.isEmpty()) {
                 MadeFaces.of(session.view.shown).of(selection.id).map { it.key }
             } else {
-                faces.filter { face ->
-                    makerOf(face.face.name) == selection.id || face.face.name.value in changed ||
+                // Another part's faces share this one's names and makers' ids: none of them is this feature's.
+                faces.filter { face -> !ofAnotherPart(face.body) }.filter { face ->
+                    makerOf(face) == selection.id || face.face.name.value in changed ||
                         face.face.origins.any { it.value in changed }
                 }
             }
@@ -173,7 +174,7 @@ fun featureOf(selection: Selection): FeatureId? = when (selection) {
     Selection.Empty, is Selection.Element, is Selection.Edges, is Selection.Vertices, is Selection.Mixed, is Selection.Part,
     is Selection.Assembly, is Selection.Rows,
     -> null
-    is Selection.Faces -> selection.faces.map { makerOf(it.face.name) }.distinct().singleOrNull()
+    is Selection.Faces -> selection.faces.map { makerOf(it) }.distinct().singleOrNull()
     is Selection.Body -> selection.id.creator
     is Selection.Bodies -> selection.ids.map { it.creator }.distinct().singleOrNull()
     is Selection.Feature -> selection.id

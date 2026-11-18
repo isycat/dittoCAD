@@ -451,7 +451,7 @@ class WindowContentTest {
         onNodeWithText("Commands").performClick()
         assertTrue(workspace.paletteOpen)
         onNodeWithTag(COMMAND_PALETTE_FIELD).assertIsFocused()
-        onNodeWithText("Ctrl+Z").assertExists()
+        onNodeWithText("Ctrl+T").assertExists()
         // The palette lists more commands than it shows at once: one further down found by typing it.
         onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("Frame")
         onNodeWithText("Frame all").assertExists()
@@ -510,7 +510,7 @@ class WindowContentTest {
         tab.assertExists()
         onNodeWithContentDescription("Close $START_TITLE").assertDoesNotExist()
         assertTrue(tab.fetchSemanticsNode().boundsInRoot.width <= with(density) { 64.dp.toPx() }, "icon-sized")
-        assertTrue(workspace.runCommand(Commands.CLOSE_TAB))
+        assertFalse(workspace.runCommand(Commands.CLOSE_TAB), "Close tab does not run on it")
         assertEquals(Tab.Start, workspace.tabs.first(), "Ctrl+W leaves it")
     }
 

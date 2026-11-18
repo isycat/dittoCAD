@@ -210,9 +210,12 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier = point
                     val taken = on?.takeIf { event.buttons.isPrimaryPressed && !change.isConsumed && !second }
                     if (now != null && taken != null) {
                         change.consume()
+                        val steps = session.view.handleSteps
                         holdGrab(session, taken.grab, change, now, deadZone)
                         val letGo = currentEvent.changes.first()
-                        lastClick = LetGo(letGo.position, letGo.uptimeMillis, taken.key)
+                        // A drag let go is no click: a press straight after it, where the handle it moved now stands,
+                        // takes the handle again, never pairing with it as a double click (report 576).
+                        lastClick = LetGo(letGo.position, letGo.uptimeMillis, taken.key).takeIf { session.view.handleSteps == steps }
                         session.view.overHandle = grips.now?.let { grabAt(it.drawn, letGo.position, reach) }?.key
                     }
                 }
@@ -415,7 +418,7 @@ private suspend fun AwaitPointerEventScope.holdAcross(
     deadZone: Float,
 ) {
     val (first, second) = grab.first to grab.second
-    val plane = PlaneSeen(first.at, AXIS_DIRECTIONS[grab.normal], now.seen)
+    val plane = PlaneSeen(first.at, (first.direction cross second.direction).normalized(), now.seen)
     val from = plane.at(down.position) ?: return
     val millimetresPerPixel = gizmoReach(first, now.seen.camera, now.seen.width, now.seen.height, 1f) ?: return
     session.view.dragging = LiveDrag(first, first.length, Snap.ZOOM, LiveDrag(second, second.length, Snap.ZOOM))
@@ -424,7 +427,7 @@ private suspend fun AwaitPointerEventScope.holdAcross(
         val to = plane.at(at) ?: return@hold
         val snap = snapOf(event)
         val step = stepFor(millimetresPerPixel, snap)
-        val (a, b) = listOf(first, second).map { it.length + stepped((to - from) dot AXIS_DIRECTIONS[checkNotNull(it.gizmoAxis)], step) }
+        val (a, b) = listOf(first, second).map { it.length + stepped((to - from) dot it.direction, step) }
         session.view.dragging = LiveDrag(first, a, snap, LiveDrag(second, b, snap))
         setting.to(if (a == first.length && b == second.length) null else first.drag(a).orEmpty() + second.drag(b).orEmpty())
     }
@@ -607,9 +610,11 @@ internal fun Density.centre(arrows: List<Handle>, seen: Seen): DrawnHandle? {
     val half = gizmoReach(arrows.first(), camera, seen.width, seen.height, CENTRE_HALF.toPx()) ?: return null
     // Each face square to an axis, on the side of it the eye is: its corners, around it.
     val towards = if (camera.orthographic) camera.facing else (camera.eye - origin).normalized()
-    val faces = AXIS_DIRECTIONS.map { axis ->
+    // Square to the arrows, as the thing they move is turned.
+    val axes = arrows.map { it.direction }.takeIf { it.size == AXIS_DIRECTIONS.size } ?: AXIS_DIRECTIONS
+    val faces = axes.map { axis ->
         val side = if ((axis dot towards) >= 0.0) 1.0 else -1.0
-        val (u, v) = AXIS_DIRECTIONS.filter { it != axis }
+        val (u, v) = axes.filter { it != axis }
         listOf(u + v, u - v, -u - v, -u + v).map { corner -> pixel(origin + (axis * side + corner) * half) }
     }
     val drawn = faces.filter { corners -> corners.all { it != null } }.map { corners -> corners.map { it!! } }
@@ -660,7 +665,7 @@ private fun Density.gizmoArrow(handle: Handle, screen: ScreenHandle, seen: Seen,
  */
 private fun square(across: Grab.Across, seen: Seen, length: Float): DrawnHandle? {
     val (first, second, camera) = Triple(across.first, across.second, seen.camera)
-    val facing = abs(AXIS_DIRECTIONS[across.normal] dot camera.facing)
+    val facing = abs((first.direction cross second.direction).normalized() dot camera.facing)
     val shown = ((facing - PLANE_EDGE_ON) / (PLANE_FADED_IN - PLANE_EDGE_ON)).coerceIn(0.0, 1.0).toFloat()
     val reach = gizmoReach(first, camera, seen.width, seen.height, length)?.takeIf { shown > 0f } ?: return null
     val (u, v) = first.direction * reach to second.direction * reach

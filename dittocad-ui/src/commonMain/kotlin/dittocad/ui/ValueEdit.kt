@@ -80,6 +80,9 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
         }
     }
 
+    /** Puts back the definition as it stood before what is typed was shown live, where it was; whether it was. */
+    fun takeBackShown(): Boolean = live.also { if (it) putBack() }
+
     /** Puts back the definition as it stood before typing began, taken live or not. */
     fun putBack() {
         val was = before
@@ -171,6 +174,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
             if (!(ctrl && nameAt(edit.value.text, edit.value.selection.start)?.let(goTo) == true)) edit.commit(entered = true)
         },
         putBack = edit::putBack,
+        takenBack = edit::takeBackShown,
     )
     Field(
         edit.value,

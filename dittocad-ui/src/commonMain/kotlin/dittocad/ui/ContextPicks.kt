@@ -124,7 +124,7 @@ private fun Session.contextFacesOf(): List<FaceKey> {
     val volumes = blend?.bodies.orEmpty().map { it.value }.toSet()
     val source = definition?.let(::sourceOf)
     return view.shown.faces.filter { key ->
-        key.body in targets || key.body in volumes || (blend != null && makerOf(key.face.name) == feature) ||
+        key.body in targets || key.body in volumes || (blend != null && makerOf(key) == feature) ||
             faces.any { it in key.face.origins } || (source != null && isOf(source, key))
     }
 }

@@ -71,8 +71,15 @@ class Workspace(
 ) {
     var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
-    var shown: Tab by mutableStateOf(tabs.last())
-        private set
+    private var inFront: Tab by mutableStateOf(tabs.last())
+
+    /** The tab in front. Another brought to front ends the tool open in the one that was, first (report 590). */
+    var shown: Tab
+        get() = inFront
+        private set(next) {
+            if (next != inFront) inFront.let { (it as? Tab.Part)?.session ?: (it as? Tab.Drawing)?.session }?.leaveTool()
+            inFront = next
+        }
     var paletteOpen: Boolean by mutableStateOf(false)
 
     /** The quick list the palette is open on, by its number, its commands alone listed; null for every command. */

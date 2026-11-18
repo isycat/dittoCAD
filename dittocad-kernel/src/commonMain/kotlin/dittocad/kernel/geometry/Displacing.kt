@@ -57,12 +57,26 @@ private fun moves(controls: List<Vec3>, targets: List<Pair<List<Pair<Int, Double
     val scale = (0 until count).maxOf { normal[it * count + it] }.takeIf { it > 0.0 }
         ?: fail(FailureKind.INVALID_INPUT, "a B-spline is displaced by no point of it")
     val held = HELD * scale
-    controls.forEachIndexed { k, control ->
-        normal[k * count + k] += held
-        right[k] = right[k] + guess(control) * held
+    for (k in 0 until count) normal[k * count + k] += held
+    val lower = cholesky(normal, count)
+    // Held to the guess, the points asked for are missed by as much as the hold pulls them off: each pass holds the
+    // controls to where the last put them instead, until the points are met as nearly as the net allows, the
+    // controls no point pulls on still where the guess has them.
+    var at = Array(count) { k -> guess(controls[k]) }
+    repeat(PASSES) {
+        val next = solved(lower, Array(count) { k -> right[k] + at[k] * held }, count)
+        val change = (0 until count).maxOf { next[it].distanceTo(at[it]) }
+        at = next
+        if (change <= SETTLED) return at
     }
-    return choleskySolved(normal, right, count)
+    return at
 }
+
+/** How many passes [moves] makes at most, each holding the controls to where the last put them. */
+private const val PASSES = 40
+
+/** How little the controls move from one pass to the next, in millimetres, once they have settled. */
+private const val SETTLED = 1e-12
 
 /** Each control point not zero at [uv], by its index in the net read row by row, with its share of the point there. */
 private fun BSplineSurface.shares(basisU: Basis, basisV: Basis, uv: Vec2): List<Pair<Int, Double>> {
@@ -78,12 +92,13 @@ private fun BSplineSurface.shares(basisU: Basis, basisV: Basis, uv: Vec2): List<
     return terms.map { (k, share) -> k to share / total }
 }
 
-/** The solution of `A x = b` for [a], symmetric and positive definite, [size] square and read row by row. */
-private fun choleskySolved(a: DoubleArray, b: Array<Vec3>, size: Int): Array<Vec3> {
+/** The lower factor L of [a], symmetric and positive definite, [size] square and read row by row: `A = L Lᵀ`. */
+private fun cholesky(a: DoubleArray, size: Int): DoubleArray {
     val lower = DoubleArray(size * size)
     for (i in 0 until size) {
         for (j in 0..i) {
-            val sum = a[i * size + j] - (0 until j).sumOf { lower[i * size + it] * lower[j * size + it] }
+            var sum = a[i * size + j]
+            for (k in 0 until j) sum -= lower[i * size + k] * lower[j * size + k]
             lower[i * size + j] = if (i == j) {
                 sqrt(sum.takeIf { it > 0.0 } ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a patch's net cannot be moved to fit its rims"))
             } else {
@@ -91,6 +106,11 @@ private fun choleskySolved(a: DoubleArray, b: Array<Vec3>, size: Int): Array<Vec
             }
         }
     }
+    return lower
+}
+
+/** The solution of `L Lᵀ x = b`, [lower] the factor [cholesky] gives. */
+private fun solved(lower: DoubleArray, b: Array<Vec3>, size: Int): Array<Vec3> {
     val forward = Array(size) { Vec3.ZERO }
     for (i in 0 until size) {
         forward[i] = (b[i] - (0 until i).fold(Vec3.ZERO) { s, k -> s + forward[k] * lower[i * size + k] }) / lower[i * size + i]

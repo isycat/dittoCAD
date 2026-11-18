@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Height
+import androidx.compose.material.icons.outlined.Hexagon
 import androidx.compose.material.icons.outlined.HorizontalRule
 import androidx.compose.material.icons.outlined.HorizontalSplit
 import androidx.compose.material.icons.outlined.LineStyle
@@ -92,6 +93,9 @@ object SketchCommands {
     const val EXPORT_DXF = "sketch.export-dxf"
     const val EQUATION_CURVE = "sketch.equation-curve"
 
+    /** The command that draws [drawing] through the points picked. */
+    fun pointDrawingCommand(drawing: PointDrawing) = "sketch.from-points.${drawing.name.lowercase()}"
+
     /** The command that draws with [tool]. */
     fun toolCommand(tool: SketchTool) = "sketch.tool.${tool.name.lowercase()}"
 
@@ -146,6 +150,12 @@ object SketchCommands {
     private fun Workspace.splitPicked(): Set<dittocad.model.document.SketchCurveId>? = openSketch()?.let { (part, sketch) ->
         val curves = sketchOf(part, sketch)?.curves.orEmpty().map { it.id }.toSet()
         part.view.sketch.picked.filterIsInstance<SketchItem.Curve>().map { it.id }.toSet().takeIf { it.isNotEmpty() && it != curves }
+    }
+
+    /** The open sketch with [drawing] drawn through the points picked in it, if they are what it takes. */
+    private fun Workspace.pointDrawnPicked(drawing: PointDrawing): SketchDefinition? = openSketch()?.let { (part, sketch) ->
+        val solved = part.evaluation.sketches[sketch] ?: return@let null
+        sketchOf(part, sketch)?.let { pointDrawn(drawing, it, solved, part.view.sketch.picked) }
     }
 
     /** The mirror what is picked in the open sketch asks for, if any. */
@@ -346,7 +356,17 @@ object SketchCommands {
         Command(FINISH, "Finish the sketch", SKETCH, Icons.Outlined.Check, available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.open(null)
         },
-    ) + SketchTool.entries.filter { it.commanded }.map { tool ->
+    ) + PointDrawing.entries.map { drawing ->
+        // A line between two points picked, a circle through three (report 532).
+        Command(pointDrawingCommand(drawing), drawing.title, SKETCH, toolIcon(drawing.tool), forSelection = true, available = {
+            it.pointDrawnPicked(drawing) != null
+        }) { workspace ->
+            val (part, sketch) = checkNotNull(workspace.openSketch())
+            val drawn = checkNotNull(workspace.pointDrawnPicked(drawing))
+            part.editSketch(sketch) { drawn }
+            part.view.sketch.pick(null, adding = false)
+        }
+    } + SketchTool.entries.filter { it.commanded }.map { tool ->
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
             checkNotNull(it.front).view.sketch.use(tool, Taking.ONCE)
         }
@@ -362,6 +382,7 @@ object SketchCommands {
         SketchTool.SELECT -> Icons.Outlined.NearMe
         SketchTool.LINE -> Icons.AutoMirrored.Outlined.ShowChart
         SketchTool.RECTANGLE, SketchTool.CENTRE_RECTANGLE -> Icons.Outlined.CropSquare
+        SketchTool.POLYGON -> Icons.Outlined.Hexagon
         SketchTool.CIRCLE, SketchTool.CIRCLE_2_POINTS, SketchTool.CIRCLE_3_POINTS -> Icons.Outlined.RadioButtonUnchecked
         SketchTool.ARC, SketchTool.ARC_3_POINTS, SketchTool.TANGENT_ARC -> Icons.Outlined.Looks
         SketchTool.SLOT -> Icons.Outlined.Crop75
@@ -629,5 +650,5 @@ private fun Picks.twoLines(): Pair<SketchCurve.Line, SketchCurve.Line>? = lines.
  */
 fun Workspace.selectionActions(): List<Command> {
     val sketching = front?.view?.sketch?.feature != null
-    return commands.filter { it.forSelection && it.available(this) && !(sketching && it.id in SketchCommands.SWEEPS) }
+    return commands.filter { it.inMenu(this) && !(sketching && it.id in SketchCommands.SWEEPS) }
 }

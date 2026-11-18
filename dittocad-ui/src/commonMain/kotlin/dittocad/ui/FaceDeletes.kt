@@ -36,7 +36,7 @@ fun Session.deleteMakersOf(faces: List<FaceKey>) = deleteMakersOf(faces, emptyLi
 /** [deleteMakersOf] with the faces [whole] deleted too, each from the solid it is a face of. */
 private fun Session.deleteMakersOf(faces: List<FaceKey>, whole: List<FaceName>) {
     val picked = view.selection
-    val byMaker = faces.groupBy { makerOf(it.face.name) }.entries
+    val byMaker = faces.groupBy { makerOf(it) }.entries
     val (next, healing) = byMaker.fold(part to emptyList<FeatureId>()) { (next, healing), (maker, of) ->
         val feature = next.features.firstOrNull { it.id == maker }
         when {

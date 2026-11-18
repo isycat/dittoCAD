@@ -8,6 +8,8 @@ import dittocad.model.document.SketchDefinition
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * The centre of the circle through [a], [b] and [c], or null where they lie all but in one line; through two, [c]
@@ -79,3 +81,37 @@ private const val HALF = 0.5
 
 // Three points closer to one line than this share of their spread squared have no circle through them worth drawing.
 private const val NEARLY_IN_LINE = 1e-9
+
+/**
+ * A regular polygon of [sides] about [centre] with a corner at [corner] (report 503): its corners on a construction
+ * circle round the centre, its sides held equal, so it stays regular as it is sized, turned or moved. Returns the
+ * sketch and the circle, which a radius typed holds; null where the corner is on the centre.
+ */
+fun SketchDefinition.withPolygon(centre: Placed, corner: Placed, sides: Int): Pair<SketchDefinition, SketchCurveId>? {
+    val radius = centre.at.distanceTo(corner.at).takeIf { it > 0.0 } ?: return null
+    val start = atan2(corner.at.y - centre.at.y, corner.at.x - centre.at.x)
+    val (withCentre, middle) = pointAt(centre)
+    val (withCircle, circle) = withCentre.addingCurve { SketchCurve.Circle(it, middle, radius, construction = true) }
+    val (withFirst, first) = withCircle.pointAt(corner)
+    val (withCorners, corners) = (1 until sides).fold(withFirst to listOf(first)) { (sketch, made), at ->
+        val angle = start + 2 * PI * at / sides
+        sketch.addingPoint(centre.at.x + radius * cos(angle), centre.at.y + radius * sin(angle)).let { (next, id) -> next to made + id }
+    }
+    val (withSides, lines) = corners.indices.fold(withCorners to emptyList<SketchCurveId>()) { (sketch, made), at ->
+        sketch.addingCurve { SketchCurve.Line(it, corners[at], corners[(at + 1) % sides]) }.let { (next, id) -> next to made + id }
+    }
+    val held = corners.map { SketchConstraint.OnCurve(it, circle) } + lines.zipWithNext { a, b -> SketchConstraint.Equal(a, b) }
+    return held.fold(withSides) { sketch, constraint -> sketch.constrained(constraint) } to circle
+}
+
+/** The corners of a regular polygon of [sides] about [centre] with one at [corner], as the tool previews it. */
+fun polygonCorners(centre: Vec2, corner: Vec2, sides: Int): List<Vec2> {
+    val radius = centre.distanceTo(corner)
+    val start = atan2(corner.y - centre.y, corner.x - centre.x)
+    return (0..sides).map { at -> (start + 2 * PI * at / sides).let { centre + Vec2(cos(it), sin(it)) * radius } }
+}
+
+/** The fewest and most sides a polygon is drawn with, and how many it has until another number is typed. */
+const val LEAST_SIDES = 3
+const val MOST_SIDES = 64
+const val FIRST_SIDES = 6

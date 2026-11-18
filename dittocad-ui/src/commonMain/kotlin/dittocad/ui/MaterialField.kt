@@ -72,7 +72,8 @@ const val MATERIAL_POPUP = "material-popup"
  * beside it where the base colour, how metallic and how rough it is, the colour it glows in and its opacity are set,
  * the model showing each as it is set (the owner, 2026-11-16). [chosen] is the user's own choice, null where they have
  * made none; then the swatch shows [shown], what the surface is otherwise, and says where that comes from, [given]. A
- * choice can be taken back, which shows the given one again. A drag in the popup is one edit, [begin] to [end].
+ * choice can be taken back, which shows the given one again. A drag in the popup is one edit, [begin] to [end]. Where
+ * [opening], as a command asks, the popup opens at once, and [opened] says it did.
  */
 @Composable
 fun MaterialRow(
@@ -82,9 +83,17 @@ fun MaterialRow(
     given: String,
     begin: () -> Unit,
     end: () -> Unit,
+    opening: Boolean = false,
+    opened: () -> Unit = {},
     onChange: (Material?) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    LaunchedEffect(opening) {
+        if (opening) {
+            open = true
+            opened()
+        }
+    }
     val material = chosen ?: shown
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))

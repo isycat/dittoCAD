@@ -12,10 +12,11 @@ data class SnapLink(val handle: SnappedHandle, val to: Anchor)
 
 /**
  * The handle a snap moved, found again by what owns it in part [part] and its [names]: one name for an arrow or a face's
- * handle, the move handle's three for its origin taken across the view.
+ * handle, the move handle's three for its origin taken across the view. A point to point snap from elsewhere on what
+ * moves holds that point instead: [from] is where it stands from the origin, in millimetres in the mover's own axes.
  */
 @Serializable
-data class SnappedHandle(val part: PartId, val of: HandleOwner, val names: List<String>)
+data class SnappedHandle(val part: PartId, val of: HandleOwner, val names: List<String>, val from: List<Double> = emptyList())
 
 /** What a handle belongs to: a feature, an element's placement, or the part's own place among the document's parts. */
 @Serializable

@@ -108,11 +108,12 @@ internal class Basis(val degree: Int, knots: List<Double>) {
      * Each stretch's own knots, clamped at both its ends, with the index of the first control point that draws it: at a
      * crease the curve or surface passes through a control point, the last of one stretch and the first of the next.
      */
-    fun slices(): List<Pair<List<Double>, Int>> = stretches.map { stretch ->
-        val inner = knots.filter { it > stretch.start && it < stretch.endInclusive }
-        (List(degree + 1) { stretch.start } + inner + List(degree + 1) { stretch.endInclusive }) to
-            knots.indexOfLast { it == stretch.start } - degree
-    }
+    fun slices(at: List<Double> = creases): List<Pair<List<Double>, Int>> =
+        (listOf(from) + at + to).zipWithNext { a, b -> a..b }.map { stretch ->
+            val inner = knots.filter { it > stretch.start && it < stretch.endInclusive }
+            (List(degree + 1) { stretch.start } + inner + List(degree + 1) { stretch.endInclusive }) to
+                knots.indexOfLast { it == stretch.start } - degree
+        }
 
     /** How often [t] is written among the knots. */
     fun multiplicity(t: Double): Int = written[t] ?: 0
@@ -971,6 +972,9 @@ data class BSplineSurface(
         abs(mean) + sqrt(maxOf(0.0, mean * mean - turn.determinant))
     }
 
+    /** How sharply each open side of the surface bends along itself ([SideBends.read]). */
+    internal val sideBends: SideBends by lazy { SideBends.read(this, basisU.samples, basisV.samples, closedU) }
+
     /** How sharply the surface bends at each of a spread of its points, and near the points its net closes to ([SurfaceBends.read]). */
     internal val bends: SurfaceBends by lazy {
         val bend = { uv: Vec2 ->
@@ -1604,7 +1608,7 @@ data class BSplineSurface(
     internal val smoothPieces: List<BSplineSurface> get() = piecesOnce.value
 
     private val piecesOnce: Lazy<List<BSplineSurface>> = lazy {
-        val (alongU, alongV) = basisU.slices() to basisV.slices()
+        val (alongU, alongV) = basisU.slices(turnsAlongU()) to basisV.slices(transposed().turnsAlongU())
         if (parted !== this) {
             parted.smoothPieces
         } else if (alongU.size == 1 && alongV.size == 1) {
@@ -1637,9 +1641,9 @@ data class BSplineSurface(
         if (parted !== this) {
             parted.creaseCurves
         } else {
-            (listOf(0).filter { closedU && basisU.creases.isNotEmpty() } + basisU.slices().drop(1).map { it.second })
+            (listOf(0).filter { closedU && turnsAlongU().isNotEmpty() } + basisU.slices(turnsAlongU()).drop(1).map { it.second })
                 .map { row -> BSplineCurve(degreeV, knotsV, net[row], weights?.get(row)) } +
-                basisV.slices().drop(1).map { (_, column) ->
+                basisV.slices(transposed().turnsAlongU()).drop(1).map { (_, column) ->
                     BSplineCurve(degreeU, knotsU, net.map { it[column] }, weights?.map { it[column] })
                 }
         }
@@ -1653,8 +1657,8 @@ data class BSplineSurface(
         val u = if (closedU) wrapped(uv.x, basisU.from, basisU.to - basisU.from) else uv.x
         val onSeam = seamTurns && minOf(u - basisU.from, basisU.to - u) <= AT_KNOT * (basisU.to - basisU.from)
         return onSeam ||
-            basisU.creases.any { abs(it - u) <= AT_KNOT * (basisU.to - basisU.from) } ||
-            basisV.creases.any { abs(it - uv.y) <= AT_KNOT * (basisV.to - basisV.from) }
+            smoothPieces.any { it.knotsU.first() != basisU.from && abs(it.knotsU.first() - u) <= AT_KNOT * (basisU.to - basisU.from) } ||
+            smoothPieces.any { it.knotsV.first() != basisV.from && abs(it.knotsV.first() - uv.y) <= AT_KNOT * (basisV.to - basisV.from) }
     }
 
     /** Whether the surface, closed in u, turns a corner along its seam: its normals either side of the seam differ. */
@@ -2015,6 +2019,12 @@ private class Descent(val slopes: Matrix2, val r: Double, val s: Double) {
  * bends no more sharply than half that ball within two gaps of there, so it cannot come back into the ball: no hill
  * beside hides a nearer point. Another turn of the surface that comes nearer is another sheet, sought apart. Not said
  * within reach of a point the net closes to, where the bend has no bound.
+ *
+ * On an open side of the surface ([SideBends]) the point may lie past the side: square off the side's own way, and off
+ * the surface outward across it, never inward. The surface beside then lies inward of the side's tangent, all of it on
+ * the far side from the point to first order; to second order it comes towards the point by the surface's bend times
+ * the gap off the surface ([a]) and, across the side, by the surface's bend and the side's own times the gap along the
+ * surface ([b]). Half a ball's bend between them, as square off, keeps all of it out of the ball.
  */
 private fun BSplineSurface.alone(p: Vec3, uv: Vec2): Boolean {
     val at = point(uv)
@@ -2023,8 +2033,28 @@ private fun BSplineSurface.alone(p: Vec3, uv: Vec2): Boolean {
     val gap = off.length
     // A point on the surface has found it: nothing lies nearer.
     if (gap <= ON_SURFACE) return true
-    val square = abs(off dot du) <= SQUARE_OFF * gap * du.length && abs(off dot dv) <= SQUARE_OFF * gap * dv.length
-    return square && bends.boundClearOfClosings(at, 2 * gap) * gap <= ALONE_BEND
+    val side = sideBends.bendNear(uv, at, 2 * gap)
+    if (side == null) {
+        val square = abs(off dot du) <= SQUARE_OFF * gap * du.length && abs(off dot dv) <= SQUARE_OFF * gap * dv.length
+        return square && bends.fitsClearOfClosings(at, 2 * gap) { it * gap <= ALONE_BEND }
+    }
+    val offU = offSide(off dot du, gap * du.length, uv.x.takeIf { sideBends.open(true, it) }, spanU)
+    val offV = offSide(off dot dv, gap * dv.length, uv.y.takeIf { sideBends.open(false, it) }, spanV)
+    // Where the derivatives cross to nothing the net closes to the point, and the bend there has no bound.
+    val normal = (du cross dv).takeIf { it.length > 0.0 }?.normalized()
+    val a = normal?.let { abs(off dot it) } ?: gap
+    val b = sqrt(maxOf(0.0, gap * gap - a * a))
+    return normal != null && offU && offV && bends.fitsClearOfClosings(at, 2 * gap) { it * (a + b) + side * b <= ALONE_BEND }
+}
+
+/**
+ * Whether a point lies off the surface as a nearest on it at [t] of [span] asks, along one parameter, its offset times
+ * the derivative that way [along] of [scale]: square across, or past an open end ([t], null off one) outward, within [SQUARE_OFF].
+ */
+private fun offSide(along: Double, scale: Double, t: Double?, span: ClosedFloatingPointRange<Double>): Boolean = when (t) {
+    span.start -> along <= SQUARE_OFF * scale
+    span.endInclusive -> along >= -SQUARE_OFF * scale
+    else -> abs(along) <= SQUARE_OFF * scale
 }
 
 private const val ON_SURFACE = 1e-9

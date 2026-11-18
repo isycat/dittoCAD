@@ -223,8 +223,8 @@ class Evaluation(
      * what it came from reach, and which edits of its own act on alone.
      */
     val derived: Map<BodyId, Derivation> = emptyMap(),
-    /** Where each scope stands in the document: the part under null, each element from where what holds it stands. */
-    val offsets: Map<ElementId?, Vec3> = emptyMap(),
+    /** Where each scope stands in the part: the part's own under null, each element where its location and rotation put it. */
+    val frames: Map<ElementId?, Transform> = emptyMap(),
     /** The parameter names each feature's expressions or script read. */
     val reads: Map<FeatureId, Set<String>> = emptyMap(),
     /**
@@ -264,7 +264,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches,
+            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches,
         )
     }
 
@@ -286,7 +286,7 @@ class Evaluation(
         return Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
             elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
-            datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, offsets, reads, materials, givenColours,
+            datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, frames, reads, materials, givenColours,
             faceMakers, placed, orders, inOrder, movedInSpace,
         )
     }
@@ -297,7 +297,7 @@ class Evaluation(
      */
     fun withSketchesOf(sketched: Evaluation): Evaluation = Evaluation(
         order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches + sketched.sketches, scripts, featureBodies,
-        datums, scriptHandles, derived, offsets, reads, materials, givenColours, faceMakers, placed, orders, inOrder = false,
+        datums, scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder = false,
         spaceSketches = spaceSketches + sketched.spaceSketches,
     )
 
@@ -309,8 +309,8 @@ class Evaluation(
         reads.all { (other, names) -> other == feature || name !in names } &&
         part.parameters.none { it.name != name && name in namesOf(it.expression) }
 
-    /** Where the scope [element] stands, which what it places by its own numbers is placed from; null for the part. */
-    fun offsetOf(element: ElementId?): Vec3 = offsets[element] ?: Vec3.ZERO
+    /** Where the scope [element] stands in the part, which what it places by its own numbers is placed from; null for the part. */
+    fun frameOf(element: ElementId?): Transform = frames[element] ?: Transform.IDENTITY
 
     /** The axis revolve [feature] turns about, a point on it and its direction; null for any other, or one that failed. */
     fun turnOf(feature: FeatureId): Pair<Vec3, Vec3>? = (outcomes[feature] as? FeatureOutcome.Done)?.turn

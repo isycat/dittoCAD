@@ -22,7 +22,7 @@ import dittocad.model.evaluation.makerOf
 fun pickHeading(session: Session): (@Composable RowScope.() -> Unit)? {
     val (words, parent) = when (val selection = session.view.selection) {
         is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
-            session.part.featureOrNull(makerOf(face.face.name))?.let { maker ->
+            session.part.featureOrNull(makerOf(face))?.let { maker ->
                 faceWords(face) to Parent(maker.name, Selection.Feature(maker.id))
             }
         }

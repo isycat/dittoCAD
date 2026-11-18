@@ -8,6 +8,7 @@ import dittocad.kernel.topology.locate
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
+import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
@@ -16,12 +17,15 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.document.linkingSnap
 import dittocad.model.document.unlinkingSnap
+import dittocad.model.evaluation.OrderStep
+import dittocad.model.evaluation.ScopeOrder
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.linkReads
 import dittocad.model.evaluation.linkWouldCycle
+import dittocad.model.evaluation.orderOf
 import dittocad.model.evaluation.planePointAt
 import dittocad.model.evaluation.point
 import dittocad.model.evaluation.reads
@@ -47,16 +51,31 @@ class SnapTarget(val point: Vec3, val on: Snapped, val plane: OriginPlane? = nul
  * settings say, asking, making the link at once, or not. Nothing is offered where the place snapped to cannot be named
  * so it lasts, or is on what the handles move, which a link would chase.
  */
-fun Session.offerLink(feature: FeatureId?, handles: List<Handle>, target: SnapTarget) {
+fun Session.offerLink(feature: FeatureId?, handles: List<Handle>, target: SnapTarget, from: Vec3 = Vec3.ZERO) {
     val linking = snapLinkChoice.linking
     if (linking == SnapLinking.NEVER) return
-    val handle = snappedHandleOf(feature, handles) ?: return
+    val handle = snappedHandleOf(feature, handles)?.let {
+        if (from == Vec3.ZERO) it else it.copy(from = listOf(from.x, from.y, from.z))
+    } ?: return
     // A volume the handle makes moves with it; a place on a face it only trims or cuts is still the face's maker's.
     val anchor = anchorOf(target, { part, body -> wouldCycle(handle, part, setOf(body.creator)) }) { part, anchor ->
         wouldCycle(handle, part, anchor.reads() - owned(handle))
     } ?: return
     val link = SnapLink(handle, anchor)
-    if (linking == SnapLinking.ALWAYS) amended = document.linkingSnap(link) else linkOffer = link
+    if (linking == SnapLinking.ALWAYS) linking(link) else linkOffer = link
+}
+
+/** Makes [link] part of the last edit; one it replaces, of the same numbers, is said in the heads-up as let go. */
+private fun Session.linking(link: SnapLink) {
+    val next = document.linkingSnap(link)
+    document.snapLinks.filter { it !in next.snapLinks }.takeIf { it.isNotEmpty() }?.let { view.letGo = (view.letGo + it).distinct() }
+    amended = next
+}
+
+/** Makes [links] again, as an edit: what they hold follows their places once more. */
+fun Session.keepLinks(links: List<SnapLink>) {
+    view.letGo = emptyList()
+    changeDocument(links.fold(document) { next, link -> next.linkingSnap(link) })
 }
 
 /** Answers the link the last snap offers: Yes and Always make it, as part of the snap; Always and Never are kept. */
@@ -68,7 +87,11 @@ fun Session.answerLink(answer: LinkAnswer) {
         LinkAnswer.NEVER -> snapLinkChoice.choose(SnapLinking.NEVER)
         LinkAnswer.YES, LinkAnswer.NO -> Unit
     }
-    if (answer == LinkAnswer.ALWAYS || answer == LinkAnswer.YES) amended = document.linkingSnap(link)
+    if (answer == LinkAnswer.ALWAYS || answer == LinkAnswer.YES) {
+        linking(link)
+        // Making the link ends the move it was offered by, as confirming it.
+        if (view.tool != null) applyMove()
+    }
 }
 
 /** Removes [link], as an edit: what it held stays where it is now. */
@@ -88,11 +111,14 @@ internal fun Session.linksFollowed(): Document? {
 /**
  * [next] without the links made by snapping it overrides: those of whose numbers it writes any otherwise than it is now.
  * Whatever sets a number a link holds, a drag, a typed value, a parameter or a script, lets the link go, and the number
- * stays as it was set.
+ * stays as it was set; the heads-up says so.
  */
 internal fun Session.releasing(next: Document): Document {
     val kept = next.snapLinks.filter { link -> link !in document.snapLinks || holds(link, next) }
-    return if (kept.size == next.snapLinks.size) next else next.copy(snapLinks = kept)
+    if (kept.size == next.snapLinks.size) return next
+    // A link let go is said in the heads-up, with a way to keep it.
+    view.letGo = (view.letGo + next.snapLinks.filter { it !in kept }).distinct()
+    return next.copy(snapLinks = kept)
 }
 
 // Whether [next] leaves the numbers [link] holds as they are: each written as a follow writes it, which leaves the
@@ -110,7 +136,11 @@ private fun Session.holds(link: SnapLink, next: Document): Boolean {
 private fun Session.following(document: Document, link: SnapLink): Document? {
     val all = handlesOf(this, link.handle.part, link.handle.of)
     val handles = link.handle.names.mapNotNull { name -> all.firstOrNull { it.name == name } }
-    val point = link.to.point(resultOf(link.to.part).evaluation.bodies)
+    val point = link.to.point(resultOf(link.to.part).evaluation.bodies)?.let { place ->
+        // A point held other than the origin stands where it does from it, in what moves' own axes as they are turned now.
+        val (x, y, z) = link.handle.from.takeIf { it.size == AXES } ?: return@let place
+        moverOf(link.handle)?.let { place - placeOf(it, document).direction(Vec3(x, y, z)) } ?: place
+    }
     val changes = point?.takeIf { handles.size == link.handle.names.size }?.let { place ->
         handles.map { handle ->
             handle.lengthReaching(place).takeIf {
@@ -120,6 +150,15 @@ private fun Session.following(document: Document, link: SnapLink): Document? {
     }?.takeIf { null !in it }?.flatMap { it.orEmpty() }
     return changes?.let { dragged(document, (link.handle.of as? HandleOwner.Feature)?.feature, it) }
 }
+
+/** What moves [handle]'s numbers. */
+private fun moverOf(handle: SnappedHandle): Mover? = when (val owner = handle.of) {
+    is HandleOwner.Feature -> Mover.Volume(owner.feature)
+    is HandleOwner.Element -> Mover.Element(owner.element)
+    HandleOwner.Part -> Mover.Part(handle.part)
+}
+
+private const val AXES = 3
 
 private fun Session.ownerThere(link: SnapLink): Boolean {
     val part = document.parts.firstOrNull { it.id == link.handle.part } ?: return false
@@ -138,8 +177,11 @@ private fun Session.snappedHandleOf(feature: FeatureId?, handles: List<Handle>):
     val targets = handles.flatMap { (it.moves as? Moves.Numbers)?.terms.orEmpty() }.map(Term::number)
     val names = handles.map(Handle::name)
     return when (val first = targets.firstOrNull() ?: return null) {
-        is Target.PartOrigin -> SnappedHandle(first.part, HandleOwner.Part, names)
-        is Target.ElementOrigin -> SnappedHandle(active, HandleOwner.Element(first.element), names)
+        is Target.Along -> when (val mover = first.movers.singleOrNull() ?: return null) {
+            is Mover.Part -> SnappedHandle(mover.part, HandleOwner.Part, names)
+            is Mover.Element -> SnappedHandle(active, HandleOwner.Element(mover.element), names)
+            is Mover.Volume -> SnappedHandle(active, HandleOwner.Feature(mover.feature), names)
+        }
         is Target.FaceMove -> part.faceMoving(first.face, first.body)?.let {
             SnappedHandle(active, HandleOwner.Feature(it), listOf(HandleName.DISTANCE))
         }
@@ -157,10 +199,47 @@ private fun Session.wouldCycle(handle: SnappedHandle, part: PartId, reads: Set<F
     if (part != handle.part) return false
     val holding = document.parts.firstOrNull { it.id == part } ?: return true
     val links = document.linkReads(part)
+    // A place made by what cuts or adds to what the handle moves would have to come first: what moves would no longer be
+    // cut by it, a link silently taking a volume out of a cut (smoke-model, 2026-11-18).
+    if (actsOnWhatMoves(handle, reads)) return true
     return when (val owner = handle.of) {
         is HandleOwner.Feature -> holding.linkWouldCycle(owner.feature, reads, links)
         is HandleOwner.Element -> owned(handle).any { holding.linkWouldCycle(it, reads, links) }
         HandleOwner.Part -> true
+    }
+}
+
+/**
+ * Whether any of [reads], or anything the part's order puts before one of them, acts on a volume made by what [handle]
+ * moves, as a cut through it does: the link would put what moves after it, out of its reach (smoke-model, 2026-11-18:
+ * "i move the top and there is an error", block's top held to a face made after the hole that cut it).
+ */
+private fun Session.actsOnWhatMoves(handle: SnappedHandle, reads: Set<FeatureId>): Boolean {
+    val own = owned(handle)
+    return own.isNotEmpty() && before(reads).any { reader -> evaluation.targetsOf(reader)?.targets.orEmpty().any { it.creator in own } }
+}
+
+/** [reads] and every feature of the part being edited that the order it goes in needs before any of them. */
+private fun Session.before(reads: Set<FeatureId>): Set<FeatureId> {
+    val orders = HashMap<ElementId?, ScopeOrder>()
+    fun orderOf(scope: ElementId?) = orders.getOrPut(scope) { evaluation.orders[scope] ?: part.orderOf(scope, evaluation) }
+    fun needs(step: OrderStep): Set<OrderStep> = when (step) {
+        is OrderStep.Apply -> part.featureOrNull(step.feature)?.let { orderOf(it.element).needs[step] }
+        is OrderStep.Include -> part.elementsById[step.element]?.let { orderOf(it.parent).needs[step] }
+    }.orEmpty()
+    // A feature within an element is reached in the scopes around by the element that holds it.
+    val start = reads.flatMap { read ->
+        val element = part.featureOrNull(read)?.element
+        listOf(OrderStep.Apply(read)) + listOfNotNull(element).plus(element?.let(part::ancestors).orEmpty()).map(OrderStep::Include)
+    }
+    val seen = start.toHashSet()
+    val pending = ArrayDeque(start)
+    while (pending.isNotEmpty()) needs(pending.removeLast()).filter(seen::add).forEach(pending::addLast)
+    return seen.flatMapTo(HashSet()) { step ->
+        when (step) {
+            is OrderStep.Apply -> listOf(step.feature)
+            is OrderStep.Include -> part.within(step.element).let { inside -> part.features.filter { it.element in inside }.map { it.id } }
+        }
     }
 }
 

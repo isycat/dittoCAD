@@ -106,9 +106,13 @@ internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listO
     definition.repeated?.let { Builds.COPIES to listOf(it) },
     ((definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.let { Builds.RUNS_UP_TO to listOf(it.plane) },
     planeBuilds(),
-    // The line its volumes are rotated about where they stand: a face's or a construction line's, made first.
-    placement?.about?.let { about ->
-        Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? TurnAxis.Construction)?.feature)
+    // The plane its volumes are reflected in where they stand: a face's or a construction plane's, made first.
+    mirroredIn?.let { plane ->
+        Builds.MIRRORS_IN to when (plane) {
+            is PlaneReference.Construction -> listOf(plane.feature)
+            is PlaneReference.Face -> featuresIn(FaceReference(plane.link.made))
+            is PlaneReference.Principal, is PlaneReference.Fixed -> emptyList()
+        }
     }?.takeIf { it.second.isNotEmpty() },
 ) + faceEditBuilds()
 

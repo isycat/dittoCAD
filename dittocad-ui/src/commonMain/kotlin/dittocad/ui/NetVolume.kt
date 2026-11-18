@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.runtime.mutableStateMapOf
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Outcome
@@ -8,6 +9,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Operation
 import dittocad.viewport.Annotation
+import kotlin.concurrent.Volatile
 
 /**
  * How much space the volumes selected take up together: [cubicMillimetres], what they occupy, each place counted once
@@ -28,7 +30,7 @@ data class NetVolume(val cubicMillimetres: Double, val atMost: Boolean, val arou
 
 /**
  * The net volume of what is selected, where it is volumes: those it stands for that are there, else, where it is only
- * cuts, what the cuts' volumes take away, negative; null for a selection of anything else.
+ * cuts, what the cuts' volumes take away, negative; null for a selection of anything else, and while it is first measured.
  */
 internal fun Session.netVolume(selection: Selection = view.selection): NetVolume? {
     val rows = selection.rows.filter(::standsForVolumes)
@@ -37,8 +39,8 @@ internal fun Session.netVolume(selection: Selection = view.selection): NetVolume
     val solids = rest.flatMap { view.bodiesOf(it) }.distinct().mapNotNull { evaluation.bodies[it] }
     val cutting = cuts.mapNotNull { cutVolume(it as Selection.Feature) }
     return when {
-        solids.isNotEmpty() -> volumes.of(solids)
-        cutting.isNotEmpty() -> volumes.of(cutting).let { it.copy(cubicMillimetres = -it.cubicMillimetres) }
+        solids.isNotEmpty() -> volumes.of(rows, solids)
+        cutting.isNotEmpty() -> volumes.of(rows, cutting)?.let { it.copy(cubicMillimetres = -it.cubicMillimetres) }
         else -> null
     }
 }
@@ -56,44 +58,55 @@ internal fun Session.netVolumeShown(): List<Annotation> =
     netVolume()?.let { listOf(Annotation.Note(it.around.center, it.text())) }.orEmpty()
 
 /**
- * Volumes measured, kept for the bodies they were measured on: a body an evaluation gives back unchanged is the same
- * object, so selecting it again, or another selection with it, measures nothing anew; a changed body is a new object,
- * measured once. [measured] counts each body measured and each overlap found, the work a test can count.
+ * Volumes measured [aside], off the window's thread (docs/threads.md: measuring grows with the part), and kept for the
+ * bodies they were measured on: a body an evaluation gives back unchanged is the same object, so selecting it again,
+ * or another selection with it, measures nothing anew; a changed body is a new object, measured once. While what is
+ * selected is measured again, as on each step of a drag, it shows what it measured last; only the latest bodies asked
+ * about are measured, those a drag went past are not. [measured] counts each body measured and each overlap found,
+ * the work a test can count.
  */
-class VolumeMeasures {
+class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> Unit = { work, done -> done(work()) }) {
+    // Read and written on the window's thread alone; the work aside is handed copies.
     private val single = HashMap<Body, Double>()
     private val joined = HashMap<List<Body>, Double?>()
+    private val totals = mutableStateMapOf<List<Body>, NetVolume>()
+
+    /** The bodies asked about last, and the rows they stand for with what was shown of them last. */
+    private var asked: List<Body>? = null
+    private var shown: Pair<List<Selection>, NetVolume>? = null
+
+    // The latest bodies asked about: work for earlier ones still waiting aside is skipped.
+    @Volatile
+    private var latest = 0
 
     /** How many volumes were measured and overlaps found: work, never time. */
     var measured = 0
         private set
 
-    /** The space [bodies] take up together, each place once where they overlap. */
-    fun of(bodies: List<Body>): NetVolume {
-        prune(bodies.size)
-        val groups = overlapping(bodies)
-        var atMost = false
-        val total = groups.sumOf { group ->
-            if (group.size == 1) {
-                volumeOf(group.single())
-            } else {
-                joinedOf(group) ?: group.sumOf(::volumeOf).also { atMost = true }
-            }
+    /**
+     * The space [bodies] take up together, each place once where they overlap, as [rows] select them: what was shown of
+     * the same rows last while the bodies are being measured, and null where the rows had none yet.
+     */
+    fun of(rows: List<Selection>, bodies: List<Body>): NetVolume? {
+        if (bodies !in totals && bodies != asked) measure(bodies)
+        val total = totals[bodies] ?: return shown?.takeIf { it.first == rows }?.second
+        shown = rows to total
+        return total
+    }
+
+    private fun measure(bodies: List<Body>) {
+        asked = bodies
+        val ticket = ++latest
+        val singles = HashMap(single)
+        val joins = HashMap(joined)
+        aside({ if (latest == ticket) measuring(bodies, singles, joins) else Measured.Skipped }) { done ->
+            if (done !is Measured.Done) return@aside
+            measured += done.count
+            single.putAll(done.singles)
+            joined.putAll(done.joined)
+            prune(bodies.size)
+            totals[bodies] = done.total
         }
-        return NetVolume(total, atMost, bodies.map { it.bounds }.reduce(Aabb::union))
-    }
-
-    private fun volumeOf(body: Body): Double = single.getOrPut(body) {
-        measured++
-        MassProperties.of(body).volume
-    }
-
-    // Overlapping volumes added together, their overlap counted once; null where they could not be.
-    private fun joinedOf(group: List<Body>): Double? = joined.getOrPut(group) {
-        measured++
-        group.drop(1).fold<Body, Body?>(group.first()) { all, next ->
-            all?.let { (Booleans.union(it, next) as? Outcome.Done)?.value }
-        }?.let { MassProperties.of(it).volume }
     }
 
     // Kept to a few times the bodies asked about at once: older measures go with the evaluations that made them.
@@ -101,12 +114,48 @@ class VolumeMeasures {
         val most = KEPT * maxOf(asked, 1) + KEPT_LEAST
         if (single.size > most) single.clear()
         if (joined.size > most) joined.clear()
+        if (totals.size > KEPT_LEAST) totals.clear()
+    }
+
+    /** What measuring aside came to: the total, what it measured anew and how many, or skipped for later bodies. */
+    sealed interface Measured {
+        class Done(val total: NetVolume, val singles: Map<Body, Double>, val joined: Map<List<Body>, Double?>, val count: Int) : Measured
+
+        data object Skipped : Measured
     }
 
     private companion object {
         const val KEPT = 4
         const val KEPT_LEAST = 64
     }
+}
+
+/** The space [bodies] take up together, measuring only what [singles] and [joins] do not hold yet. */
+private fun measuring(bodies: List<Body>, singles: Map<Body, Double>, joins: Map<List<Body>, Double?>): VolumeMeasures.Measured.Done {
+    val newSingles = HashMap<Body, Double>()
+    val newJoined = HashMap<List<Body>, Double?>()
+    fun volumeOf(body: Body): Double = singles[body] ?: newSingles.getOrPut(body) { MassProperties.of(body).volume }
+
+    // Overlapping volumes added together, their overlap counted once; null where they could not be.
+    fun joinedOf(group: List<Body>): Double? = if (group in joins) {
+        joins[group]
+    } else {
+        newJoined.getOrPut(group) {
+            group.drop(1).fold<Body, Body?>(group.first()) { all, next ->
+                all?.let { (Booleans.union(it, next) as? Outcome.Done)?.value }
+            }?.let { MassProperties.of(it).volume }
+        }
+    }
+    var atMost = false
+    val total = overlapping(bodies).sumOf { group ->
+        if (group.size == 1) {
+            volumeOf(group.single())
+        } else {
+            joinedOf(group) ?: group.sumOf(::volumeOf).also { atMost = true }
+        }
+    }
+    val net = NetVolume(total, atMost, bodies.map { it.bounds }.reduce(Aabb::union))
+    return VolumeMeasures.Measured.Done(net, newSingles, newJoined, newSingles.size + newJoined.size)
 }
 
 /**

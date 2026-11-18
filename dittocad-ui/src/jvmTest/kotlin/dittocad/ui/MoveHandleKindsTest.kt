@@ -62,7 +62,6 @@ class MoveHandleKindsTest {
             change(withOuter.copy(elements = withOuter.elements.map { if (it.id == inner) it.copy(parent = outer) else it }))
             Selection.Element(outer)
         },
-        "a part" to { Selection.Part(active) },
     )
 
     @Test
@@ -91,7 +90,8 @@ class MoveHandleKindsTest {
 
     private companion object {
         // Extrusions of a rectangle and a circle, code, a sketch, four kinds of construction geometry, a draft, a
-        // pattern, a mirror, a cut by a plane, two kinds of element, and the part.
-        const val KINDS = 15
+        // pattern, a mirror, a cut by a plane, and two kinds of element. The part being edited is the frame the view
+        // draws in, so it has no move handle there; another part moves where the parts stand together.
+        const val KINDS = 14
     }
 }

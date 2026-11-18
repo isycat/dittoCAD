@@ -287,8 +287,13 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
     /** How far each edge strays from the surface ([straysOf]). */
     internal val strays: Map<Edge, Double> by cached { straysOf(this) }
 
+    private val measuring = cached { measureOf(this) }
+
     /** What the face adds to its solid's volume, area and moments ([measureOf]), integrated once whichever solids hold it. */
-    internal val measure: Integrals by cached { measureOf(this) }
+    internal val measure: Integrals by measuring
+
+    /** Whether the face is measured already ([measure]): its area and moments are then had at once. */
+    val measured: Boolean get() = measuring.isInitialized()
 
     /** What a check finds of the face alone ([BodyCheck.alone]), found once whichever solids hold it. */
     internal val alone: BodyCheck.Alone by cached { BodyCheck.alone(this) }

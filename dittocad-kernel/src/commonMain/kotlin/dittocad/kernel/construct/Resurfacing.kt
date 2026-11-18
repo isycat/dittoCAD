@@ -38,6 +38,7 @@ import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.touchingCurves
+import dittocad.kernel.geometry.tracedThrough
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
@@ -218,7 +219,7 @@ internal class Resurfacing(
     private val vertices: Map<Vertex, Vertex> = body.vertices.associateWith { vertex ->
         val splitting = move.flips && depth < LEVELS
         when {
-            facesAt.getValue(vertex).all(::stays) && vertex !in rejoinedAt -> vertex
+            vertex in given.placed.corners || (facesAt.getValue(vertex).all(::stays) && vertex !in rejoinedAt) -> vertex
             splitting && facesAt.getValue(vertex).size == CornerSplits.SPLIT ->
                 outcomeOf { meeting(vertex) }.orNull()?.takeUnless { vertex !in unsplit && piecesAcross(vertex) }
                     ?.takeIf { touching.onCurves(vertex, it) }
@@ -321,7 +322,14 @@ internal class Resurfacing(
      * out; short edges whose corners have passed each other while no face closed are given up, their faces parting and
      * the faces at their ends meeting between them. None where the faces meet as they did.
      */
-    private fun change(): Change? = fanned.firstOrNull()?.let(::peeled) ?: stepsPassed() ?: meetingChange()
+    private fun change(): Change? = fanned.firstOrNull()?.let(::peeled) ?: stepsPassed() ?: bridgingChange() ?: meetingChange()
+
+    /** The change that bridges or slides each section between two rounds that the move parts ([BlendBridges]). */
+    private fun bridgingChange(): Change? {
+        val bridges = BlendBridges(body, surfaces::getValue, move, tolerance)
+        val built = bridges.of(unmet + lost.keys)
+        return if (built.isEmpty()) null else bridging(UNMET, bridges, built, given.placed, facesAt::getValue)
+    }
 
     /** [change] where no step has been passed: how the faces round the moved ones meet anew. */
     private fun meetingChange(): Change? {
@@ -889,6 +897,8 @@ internal class Resurfacing(
 
     /** [edge] moved: on its faces' offsets, between its moved vertices, running the way it ran. */
     private fun moved(edge: Edge): Edge {
+        // An edge a change made between corners it placed where they now lie is placed with them ([BlendBridges]).
+        if (edge in given.placed.edges) return edge
         val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
         val (start, end) = vertices.getValue(edge.startVertex) to vertices.getValue(edge.endVertex)
         // An edge a change has made on no curve yet is found where its faces meet, though both stay.
@@ -992,9 +1002,8 @@ internal class Resurfacing(
         val region = Aabb.of(listOf(start, end, middle)).let {
             Aabb(it.min - Vec3(reach, reach, reach), it.max + Vec3(reach, reach, reach))
         }
-        val (curves, byEnds) = meetingIn(edge, first to second, start to end, Searching(region, tolerance, going))
         // Along a curve the two only touch on, the steps towards a middle point crawl and stop short: its ends place it.
-        val miss = { curve: Curve ->
+        val miss = { curve: Curve, byEnds: Set<Curve> ->
             val placed = if (curve in byEnds) listOf(start, end) else listOf(start, end, middle)
             placed.maxOf { curve.point(curve.parameter(it)).distanceTo(it) }
         }
@@ -1002,9 +1011,15 @@ internal class Resurfacing(
         // corner do: once little is left of their radius the two lie close together, and the steps towards a middle
         // point may end on the other one. An open edge's curve is the one through both its corners; the middle only
         // chooses between several of those, and places a closed edge, which has no two corners.
-        val reached = curves.filter { if (edge.isClosed) miss(it) <= tolerance.linear * ENDS else passes(it, edge, start, end) }
+        val reaches = { curve: Curve, byEnds: Set<Curve> ->
+            if (edge.isClosed) miss(curve, byEnds) <= tolerance.linear * ENDS else passes(curve, edge, start, end)
+        }
+        val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), Searching(region, tolerance, going)) {
+            reaches(it, emptySet())
+        }
+        val reached = curves.filter { reaches(it, byEnds) }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
-        val found = reached.minByOrNull(miss) ?: fail(
+        val found = reached.minByOrNull { miss(it, byEnds) } ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "where two faces' offsets meet near an edge was not found",
             listOf(edge.midpoint),
@@ -1108,6 +1123,9 @@ internal class Rejoined(val edges: Set<Edge>, val corners: Set<Vertex>) {
 internal class Began(whole: Body) {
     val edges: Set<Edge> = whole.edges.toSet()
 
+    /** The corners and edges a change made where they now lie, which are not moved again ([BlendBridges]). */
+    val placed = Placed()
+
     val loose: Map<Vertex, Double> by lazy {
         whole.looseness.flatMap { (edge, by) -> listOf(edge.startVertex, edge.endVertex).map { it to maxOf(LOOSEST_FIT, by * REACH) } }
             .groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
@@ -1169,7 +1187,9 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
     val across = square.takeIf { it.length > 0.0 }?.normalized()
     val sense = if ((a.surface.gradient(middle) dot b.surface.gradient(middle)) < 0.0) 1.0 else -1.0
     val bend = across?.let { outcomeOf { abs((a.surface.hessian(middle) + b.surface.hessian(middle) * sense).form(it)) }.orNull() }
-    return bend != null && apart * apart <= 2.0 * bend * tolerance.linear
+    // A file's B-spline round touches its sides as nearly as the file fits it, not as the tolerance asks.
+    val gap = if (a.surface is BSplineSurface || b.surface is BSplineSurface) maxOf(tolerance.linear, LOOSEST_FIT) else tolerance.linear
+    return bend != null && apart * apart <= 2.0 * bend * gap
 }
 
 /**
@@ -1239,6 +1259,24 @@ private const val UNCLOSED = "a closed edge moved onto a curve that does not clo
 
 /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
 private const val ENDS = 10.0
+
+/**
+ * The change that makes each of [built], stretches where two rounds that ran on into each other across a section part
+ * and sections slid along a stretch made before ([BlendBridges]), its corners and edges kept in [placed].
+ */
+private fun bridging(
+    refusal: String,
+    bridges: BlendBridges,
+    built: List<BlendBridges.Bridge>,
+    placed: Placed,
+    facesAt: (Vertex) -> List<Face>,
+): Change = built.flatMap { it.was }.let { was ->
+    Change(refusal, was.map { it.position }, was.flatMap(facesAt).map { it.name }.distinct()) {
+        val (bridged, made) = bridges.result(built)
+        placed.add(made)
+        bridged to emptySet()
+    }
+}
 
 /**
  * A change in how the faces meet that the move brings, the body with it made, with the edges it made that lie on no
@@ -1324,18 +1362,25 @@ private fun fromTouch(edge: Edge, surfaces: Pair<Surface, Surface>, ends: Pair<V
 }
 
 /**
- * The curves [surfaces] meet in about [edge] [within] a region, with those its [ends] alone place. Two rounds that
- * touch at a corner of the edge, as a fillet's run round a corner of the edge it rounds, are met from that point, as
- * the fillet met them: a search of the region for every branch would end at the point, and it is long. Where that
- * fails, the region is searched.
+ * The curves [surfaces] meet in about [edge] [within] a region, with those its corners alone place: [ends] are its two
+ * corners and a point of both about its middle. Two rounds that touch at a corner of the edge, as a fillet's run round
+ * a corner of the edge it rounds, are met from that point, as the fillet met them: a search of the region for every
+ * branch would end at the point, and it is long. Where that fails, the region is searched.
  */
 private fun meetingIn(
     edge: Edge,
     surfaces: Pair<Surface, Surface>,
-    ends: Pair<Vec3, Vec3>,
+    ends: Triple<Vec3, Vec3, Vec3>,
     within: Searching,
+    alone: (Curve) -> Boolean,
 ): Pair<List<Curve>, Set<Curve>> {
-    fromTouch(edge, surfaces, ends)?.let { return listOf(it) to setOf(it) }
-    val meeting = intersect(surfaces.first, surfaces.second, within.tolerance, within.region, within.going) as? SurfaceIntersection.Curves
+    val (start, end, middle) = ends
+    val (first, second) = surfaces
+    fromTouch(edge, surfaces, start to end)?.let { return listOf(it) to setOf(it) }
+    // The branch through the middle is followed alone first, kept where it reaches the edge as [alone] asks: a search of
+    // the region for every branch was most of each move of a face beside a file's B-spline faces.
+    val through = if (edge.curve is TouchingBranch) null else tracedThrough(first, second, within.tolerance, within.region, middle)
+    through?.takeIf(alone)?.let { return listOf(it) to emptySet() }
+    val meeting = intersect(first, second, within.tolerance, within.region, within.going) as? SurfaceIntersection.Curves
     return meeting?.curves.orEmpty() to meeting?.touching.orEmpty().toSet()
 }

@@ -100,6 +100,36 @@ class SketchWaysTest {
     }
 
     @Test
+    fun aPolygonIsRegularAboutItsCentreWithACornerWherePlaced() {
+        draw(SketchTool.POLYGON, Vec2(20.0, 10.0), Vec2(30.0, 10.0))
+        val sides = definition().curves.filterIsInstance<SketchCurve.Line>()
+        assertEquals(FIRST_SIDES, sides.size)
+        val corners = sides.map { solved().geometry.points.getValue(it.start) }
+        corners.forEach { assertNear(10.0, it.distanceTo(Vec2(20.0, 10.0)), "each corner on the circle about the centre") }
+        val lengths = sides.map { solved().geometry.points.getValue(it.start).distanceTo(solved().geometry.points.getValue(it.end)) }
+        lengths.forEach { assertNear(10.0, it, "a hexagon's side is its radius") }
+        assertTrue(corners.any { it.distanceTo(Vec2(30.0, 10.0)) < 0.5 }, "a corner where it was placed")
+        assertEquals(emptySet(), solved().conflicting)
+    }
+
+    @Test
+    fun aPolygonsSizeAndSidesAreTyped() {
+        part.newSketch()
+        part.view.sketch.use(SketchTool.POLYGON)
+        click(0.0, 0.0)
+        val at = camera.project(Vec3(15.0, 0.0, 0.0), size.first, size.second)!!.pixel.let { Offset(it.x.toFloat(), it.y.toFloat()) }
+        pointer().hover(at)
+        "12, 8".forEach { part.typeSize(it) }
+        assertTrue(part.placeTyped())
+        val sides = definition().curves.filterIsInstance<SketchCurve.Line>()
+        assertEquals(8, sides.size, "eight sides, as typed after the size")
+        val circle = definition().curves.filterIsInstance<SketchCurve.Circle>().single()
+        assertTrue(circle.construction)
+        assertNear(12.0, solved().geometry.radii.getValue(circle.id), "its corners 12 from the centre")
+        assertEquals(8, part.view.sketch.sides, "the next polygon has as many")
+    }
+
+    @Test
     fun theCircleButtonsHoldMenuTakesTheOtherWays() = uiTest {
         part.newSketch()
         setContent { App(workspace) }

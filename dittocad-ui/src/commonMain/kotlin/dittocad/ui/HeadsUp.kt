@@ -65,7 +65,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         view.partDragSays != null -> checkNotNull(view.partDragSays).let { (said, note) -> Readout(said, note, modifier) }
         reaching?.handle?.ring == true -> Readout(PICK_TURN_LINE, null, modifier)
         view.cut?.let { it.cutter == null } == true -> Readout(PICK_CUTTER, null, modifier)
-        view.tool?.settingPivot == true -> Readout(PICK_PIVOT, null, modifier)
+        view.tool?.waitingFor == Waiting.ORIGIN -> Readout(PICK_ORIGIN, null, modifier)
         view.tool?.waitingFor == Waiting.AXIS -> Readout(PICK_AXIS_LINE, null, modifier)
         view.tool?.pointing == true -> Readout(if (view.tool?.from == null) PICK_FROM else PICK_TO, null, modifier)
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
@@ -93,8 +93,8 @@ const val PICK_AXIS_LINE = "Click an edge, a round face or a construction line t
 const val PICK_FROM = "Pick the point to move"
 const val PICK_TO = "Pick where it goes"
 
-/** What Set pivot waits for. */
-const val PICK_PIVOT = "Click where the pivot goes"
+/** What Set origin waits for: where the origin goes, nothing moved. */
+const val PICK_ORIGIN = "Click where its origin goes: nothing moves"
 
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"

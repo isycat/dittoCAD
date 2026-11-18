@@ -150,7 +150,7 @@ class SessionTest {
         workspace.tabs.toList().forEach(workspace::close)
         assertEquals(listOf<Tab>(Tab.Start), workspace.tabs, "closing every tab leaves the start page")
         assertEquals(Tab.Start, workspace.shown)
-        assertTrue(workspace.runKeys("Ctrl+W"))
+        assertTrue(!workspace.runKeys("Ctrl+W"), "Close tab does not run on the start page")
         assertEquals(listOf<Tab>(Tab.Start), workspace.tabs, "the start page never closes")
     }
 

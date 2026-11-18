@@ -39,7 +39,9 @@ class DatumVisibilityTest {
         assertTrue(shown(deck))
         // Its row's eye, as any element's.
         onNode(hasContentDescription("Hide") and inRowOf("deck"), useUnmergedTree = true).performClick()
-        assertFalse(shown(deck), "hidden from its row")
+        assertTrue(deck in bracket.view.hiddenDatums, "hidden from its row")
+        // Hidden and still selected, it is drawn faint, so what is picked is seen (report 581).
+        assertTrue(shown(deck), "selected, a hidden plane is drawn")
         assertEquals(
             Selection.Feature(deck),
             bracket.view.selection,
@@ -50,7 +52,9 @@ class DatumVisibilityTest {
         // Selected and hidden as a volume is, then every hidden thing shown again.
         bracket.view.select(Selection.Feature(deck))
         bracket.view.setHidden(bracket.view.shownBy(bracket.view.selection), true)
-        assertFalse(shown(deck), "hidden as selected")
+        bracket.view.pointing = null
+        bracket.view.select(Selection.Empty)
+        assertFalse(shown(deck), "hidden, and neither selected nor pointed at")
         assertTrue(bracket.view.hidesAny)
         bracket.view.showAll()
         assertTrue(shown(deck), "shown with everything else")
@@ -66,6 +70,8 @@ class DatumVisibilityTest {
         assertEquals(setOf(inside), all, "the element holds its plane")
         bracket.view.enter(boss)
         bracket.view.setHidden(Showing(bracket.bodiesMadeIn(boss), all), true)
+        // The element opened is selected, so what it holds is drawn faint till nothing is (report 581).
+        bracket.view.select(Selection.Empty)
         assertFalse(shown(inside), "hidden with the element")
     }
 

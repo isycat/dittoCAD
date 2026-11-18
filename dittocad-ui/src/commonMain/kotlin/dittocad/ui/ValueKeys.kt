@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -11,17 +12,34 @@ import androidx.compose.ui.input.key.type
 
 /**
  * The one rule every value field keeps with its keys (owner report 240): Enter takes what is typed, through [take], told
- * whether Ctrl was held; Escape puts the value back, through [putBack], and leaves the field for [home]. Nothing around
- * a field handles these keys before it, so no field is left without them.
+ * whether Ctrl was held; Escape puts the value back, through [putBack], and leaves the field for [home]. The keys bound
+ * to Undo and Redo leave the field as Escape does and undo or redo the model (report 576); where what was typed was
+ * already shown on the model, [takenBack] takes it back as that step instead. Nothing around a field handles these keys
+ * before it, so no field is left without them.
  */
-fun Modifier.valueKeys(home: FocusRequester?, take: (ctrl: Boolean) -> Unit, putBack: () -> Unit): Modifier = onPreviewKeyEvent { event ->
-    val down = event.type == KeyEventType.KeyDown
-    when {
-        down && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also { take(event.isCtrlPressed) }
-        down && event.key == Key.Escape -> true.also {
-            putBack()
-            home?.requestFocus()
+fun Modifier.valueKeys(
+    home: FocusRequester?,
+    take: (ctrl: Boolean) -> Unit,
+    putBack: () -> Unit,
+    takenBack: () -> Boolean = { false },
+): Modifier = composed {
+    val history = LocalHistoryKeys.current
+    onPreviewKeyEvent { event ->
+        val down = event.type == KeyEventType.KeyDown
+        val keys = keysOf(event)?.takeIf { down && history?.takes(it) == true }
+        when {
+            down && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also { take(event.isCtrlPressed) }
+            down && event.key == Key.Escape -> true.also {
+                putBack()
+                home?.requestFocus()
+            }
+            keys != null -> true.also {
+                val shown = takenBack()
+                if (!shown) putBack()
+                home?.requestFocus()
+                if (!shown) history?.runs(keys)
+            }
+            else -> false
         }
-        else -> false
     }
 }

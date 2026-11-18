@@ -5,17 +5,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.text.input.TextFieldValue
 import dittocad.code.kotlin.KotlinScripts
 import dittocad.drawing.DrawingEvaluator
 import dittocad.drawing.DrawnDrawing
 import dittocad.drawing.SheetLayout
 import dittocad.exchange.sheet.SheetPicture
+import dittocad.kernel.check.areaMoments
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
@@ -141,10 +144,18 @@ class Session(
     /** The part edits of a part change: the one being edited, or the one last edited while the document is looked at whole. */
     private var editedPart: PartId by mutableStateOf(opened.parts.first().id)
 
+    /**
+     * The part opened, which the view is seen from: an instance where one is opened, edited in place where it stands,
+     * every edit made on its source.
+     */
+    var seenAs: PartId by mutableStateOf(opened.parts.first().id)
+        private set
+
     /** The part being edited: a linked instance's source where an instance is opened, since an edit of either is made on it. */
     var active: PartId
         get() = editedPart
         internal set(part) {
+            seenAs = part
             editedPart = document.sourceOf(part)
         }
 
@@ -232,8 +243,8 @@ class Session(
      */
     val toolEdit = ToolEdit()
 
-    /** The volumes measured for what is selected, kept for the bodies they were measured on. */
-    val volumes = VolumeMeasures()
+    /** The volumes measured for what is selected, aside, kept for the bodies they were measured on. */
+    val volumes = VolumeMeasures { work, done -> evaluations.runAside(work, done) }
 
     inner class ToolEdit {
         /** Opens a tool: from here on, what changes the document is the tool's. */
@@ -266,10 +277,28 @@ class Session(
         }
     }
 
+    // Whether the drag under way was taken back by undo or redo: what it would still change, until it is let go, is not
+    // made (report 576: a drag going on after Ctrl+Z wrote the undone pull back as a step of its own).
+    private var dragDropped = false
+
     /** Starts a drag that changes the document as it goes; [endGesture] makes all it changed one edit. */
     fun beginGesture() {
+        dragDropped = false
         if (toolStart != null) dragInTool = document else gestureStart = document
     }
+
+    /** Takes back the drag under way, where one is, as if it had never begun; whether one was. */
+    private fun dropDrag(): Boolean {
+        val start = gestureStart ?: return false
+        gestureStart = null
+        dragDropped = true
+        view.dragging = null
+        if (start != document) show(start)
+        return true
+    }
+
+    /** The document as the drag under way began, or as it is where none is. */
+    val gestureFrom: Document get() = (if (toolStart != null) dragInTool else gestureStart) ?: document
 
     /** Puts the document back as it was when the drag began, the drag still under way: it has come back where it started. */
     fun backToGestureStart() {
@@ -278,6 +307,7 @@ class Session(
 
     /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone, or part of the open tool. */
     fun endGesture() {
+        dragDropped = false
         if (toolStart != null) {
             dragInTool = null
             return
@@ -405,8 +435,11 @@ class Session(
     /** Undoes the last [steps] edits, as many as there are at most; [forget]ting them, none is left to redo, as if never made. */
     fun undo(steps: Int = 1, forget: Boolean = false) {
         linkOffer = null
-        // Undo first takes back a tool still open, as Escape would.
+        // Undo first takes back a tool still open, as Escape would, and a drag under way.
         if (inTool) return cancelTool()
+        // A pick waited for is let go of, and the undo goes on: a pull whose handle waits is undone (report 576).
+        if (waitsForPick) cancelTool()
+        if (dropDrag()) return
         val count = steps.coerceAtMost(past.size).takeIf { it > 0 } ?: return
         val back = past.takeLast(count)
         future = (future + here + back.drop(1).reversed()).takeLast(HISTORY)
@@ -418,7 +451,11 @@ class Session(
     /** Redoes the next [steps] edits undone, as many as there are at most. */
     fun redo(steps: Int = 1) {
         linkOffer = null
-        if (inTool) return
+        // As undo does, redo first takes back a tool still open: it is never ignored.
+        if (inTool) return cancelTool()
+        // A pick waited for is let go of, a feature open in its context kept as it is, and the redo goes on.
+        if (waitsForPick || openTool() is OpenTool.Operation) leaveTool()
+        if (dropDrag()) return
         val count = steps.coerceAtMost(future.size).takeIf { it > 0 } ?: return
         val ahead = future.takeLast(count).reversed()
         past = (past + here + ahead.dropLast(1)).takeLast(HISTORY)
@@ -435,8 +472,11 @@ class Session(
      */
     internal var operationFrom: Int? = null
 
-    // What was hidden first, so the evaluation of the document lets go of what it no longer has.
+    // What was hidden first, so the evaluation of the document lets go of what it no longer has. A handle waiting for a
+    // click, and the size it opened, were the document's as it was: they go with it (report 576).
     private fun go(step: Step) {
+        view.reaching = null
+        view.editingSize = null
         view.hiding = step.hiding
         if (step.document != document) show(step.document)
     }
@@ -553,8 +593,8 @@ class Session(
     }
 
     private fun edit(proposed: Document, refreshing: Boolean = false) {
-        // What changes nothing is no edit, and nothing to undo.
-        if (proposed == document) return
+        // What changes nothing is no edit, and nothing to undo; nor is what a drag taken back would still change.
+        if (proposed == document || dragDropped) return
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
         proposed.parts.firstNotNullOfOrNull { next ->
             document.parts.firstOrNull { it.id == next.id }?.lockedChanged(next)
@@ -595,9 +635,17 @@ class Session(
         show(next)
     }
 
-    private fun show(next: Document) {
+    /** Shows [next] and evaluates it; [links] where it is what links made by snapping moved, which no step waits on. */
+    private fun show(next: Document, links: Boolean = false) {
         document = next
+        // While what links hold is evaluated, a drag's step waits for it: the part never shows a step the links lag.
+        if (following && !links && gestureStart != null) {
+            held = true
+            return
+        }
         if (next.parts.none { it.id == active }) active = next.parts.first().id
+        // An instance opened that is no longer one, as unlinked, is edited as itself.
+        if (next.parts.none { it.id == seenAs }) seenAs = active else editedPart = next.sourceOf(seenAs)
         val asked = ++revision
         val before = evaluated
         val dragging = gestureStart != null
@@ -610,11 +658,13 @@ class Session(
         // What the engine needs of the window's state is read here, never by the engine.
         val drawn = drawingsShown
         val notation = Units.onModel
+        // The faces picked, measured with the result that makes them anew: the inspector has their area as it shows them.
+        val picked = view.selection.picks.faces.map { it.body to it.face.name }
         // A drag in an open sketch solves the sketch here, at once, each step; what the sketch sweeps follows off this
         // thread, the newest step each time the engine is free, never holding a frame.
         val sketched = view.sketch.feature.takeIf { dragging }?.let { sketchedStep(next, before, it) }
         if (sketched != null) evaluated = sketched
-        running({ evaluate(next, before, drawn, notation, dragging) }) { ended ->
+        running({ evaluate(next, before, drawn, notation, dragging).also { measurePicked(it.parts.values, picked) } }) { ended ->
             evaluated(next, asked, ended, dragging, sketchDrag = sketched != null)
         }
     }
@@ -628,8 +678,15 @@ class Session(
         if (asked <= solidShown || (asked != revision && !sketchDrag)) return
         val result = ended.getOrElse {
             if (asked == revision) stopped(it)
+            release()
             return
         }
+        if (asked != revision || !followsLinks(result)) shown(next, asked, result, dragging)
+    }
+
+    /** Shows [result], the engine's evaluation of [next] asked for as edit [asked] while [dragging] or not. */
+    private fun shown(next: Document, asked: Int, result: Evaluated, dragging: Boolean) {
+        follows = 0
         solidShown = asked
         targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
         // A solid of an earlier step of a sketch drag shows with the sketch as the newest step left it.
@@ -642,11 +699,49 @@ class Session(
         stopping = null
         if (refusedMaking()) return
         view.follow()
-        // What links made by snapping hold moves to where their places are now, as one with the edit that moved
-        // them; bounded, so links that chase each other stop.
-        val followed = linksFollowed()
-        follows = if (followed != null && follows < document.snapLinks.size) follows + 1 else 0
-        if (followed != null && follows > 0) show(followed)
+        release()
+    }
+
+    /**
+     * Whether links made by snapping move what they hold in [result], which is then not shown: what they hold moves
+     * first, and the part shows when it is evaluated as one (owner, 2026-11-18: a cut linked to a plate's top took
+     * frames to catch up as the top was dragged). Bounded, so links that chase each other stop.
+     */
+    private fun followsLinks(result: Evaluated): Boolean {
+        if (follows >= document.snapLinks.size) return false
+        val followed = withResult(result) { linksFollowed() } ?: return false
+        follows++
+        following = true
+        show(followed, links = true)
+        return true
+    }
+
+    /** Whether what links hold is being evaluated where they moved it: the drag's next step waits for it. */
+    private var following = false
+
+    // A step of a drag made while what links hold was being evaluated: evaluated once that is shown.
+    private var held = false
+
+    /** Ends the wait for what links hold: the step of the drag made meanwhile, where there is one, is evaluated now. */
+    private fun release() {
+        following = false
+        if (held) {
+            held = false
+            show(document)
+        }
+    }
+
+    /** What [read] finds with [result] as the evaluation, in a snapshot of its own: nothing of it is shown. */
+    private fun <T> withResult(result: Evaluated, read: () -> T): T {
+        val trial = Snapshot.takeMutableSnapshot()
+        try {
+            return trial.enter {
+                evaluated = result
+                read()
+            }
+        } finally {
+            trial.dispose()
+        }
     }
 
     // The newest edit whose solid is shown, by its revision: an earlier one's, coming later, is never shown over it.
@@ -729,18 +824,33 @@ class Session(
         }
         val placing = evaluated.placing ?: return
         val parts = evaluated.parts
-        val search = Clashing.Search(made, { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }, placing, clashing)
+        // The meshes the view draws: a pair whose meshes only touch is never intersected exactly (report 572).
+        val meshOf = { id: PartId, body: Body -> parts[id]?.meshes?.byBody?.get(body)?.first }
+        val search = Clashing.Search(made, { id: PartId ->
+            parts[id]?.evaluation ?: unevaluated.evaluation
+        }, placing, clashing, meshOf = meshOf)
         if (search.done) {
             clashing = search.found()
             return
         }
         clashSearch = search
+        val started = TimeSource.Monotonic.markNow()
 
         // One pair behind after another while it is the search wanted, what is found shown once only the long pairs are left.
         fun searchOn(asked: Clashing.Search) {
             if (clashSearch !== asked) return
-            if (asked.settling) clashing = asked.found()
-            if (asked.done) clashSearch = null else evaluations.runBehind(asked::step, ::searchOn)
+            // What is found is shown again only where the clashes changed, or once all is asked.
+            if (asked.settling || asked.done) asked.found().takeIf { asked.done || it.clashes != clashing?.clashes }?.let { clashing = it }
+            if (asked.done) {
+                clashSearch = null
+                println(
+                    "clash search: ${asked.pairs} pairs of parts, ${asked.exact} pairs of bodies intersected exactly, " +
+                        "${asked.touching} only touching by their meshes, ${clashing?.clashes?.size ?: 0} clashes, " +
+                        "${started.elapsedNow().inWholeMilliseconds} ms",
+                )
+            } else {
+                evaluations.runBehind(asked::step, ::searchOn)
+            }
         }
         if (evaluations.hasBesides) searchOn(search)
     }
@@ -1067,3 +1177,10 @@ private fun targetsAfter(
 
 /** This evaluation as a mirror image shows it, where [reflected]; else as it is. */
 private fun Evaluation.reflectedWhere(reflected: Boolean): Evaluation = if (reflected) movedBy(MIRROR_IMAGE) else this
+
+/** Measures, on the engine's thread, the faces of [parts] that stand for those [picked], by body and name. */
+private fun measurePicked(parts: Collection<Session.PartResult>, picked: List<Pair<String, FaceName>>) {
+    for ((body, name) in picked) {
+        for (part in parts) part.scene.body(body)?.mesh?.faces?.firstOrNull { it.face.name == name }?.face?.areaMoments()
+    }
+}

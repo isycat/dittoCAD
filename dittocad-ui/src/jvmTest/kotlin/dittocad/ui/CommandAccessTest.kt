@@ -14,6 +14,7 @@ import androidx.compose.ui.test.withKeyDown
 import com.isycat.compose.components.COMMAND_PALETTE_FIELD
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * The brief: Ctrl+Space is a JetBrains-like searchable list of commands, what was used last first, and every key can
@@ -31,13 +32,15 @@ class CommandAccessTest {
         setContent { App(workspace) }
         workspace.paletteOpen = true
         waitForIdle()
-        onNodeWithText("Frame all").assertDoesNotExist()
+        val place = { paletteCommands(workspace).indexOfFirst { it.id == Commands.FRAME_ALL } }
+        val before = place()
         onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("Frame all")
         onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         workspace.paletteOpen = true
         waitForIdle()
         onNodeWithText("Frame all").assertExists()
+        assertTrue(place() < before, "listed before where it stood: ${place()} after $before")
         assertEquals(listOf(Commands.FRAME_ALL), workspace().recentCommands.ids, "kept for the next run")
     }
 
@@ -72,7 +75,7 @@ class CommandAccessTest {
         waitForIdle()
         assertEquals(1, workspace.paletteList)
         onNodeWithText("Frame all").assertExists()
-        onNodeWithText("Show all volumes").assertExists()
+        onNodeWithText("Show all volumes").assertDoesNotExist()
         onNodeWithText("Undo").assertDoesNotExist()
         onNodeWithTag(COMMAND_PALETTE_FIELD).performTextInput("frame")
         onNodeWithTag(COMMAND_PALETTE_FIELD).performKeyInput { pressKey(Key.Enter) }

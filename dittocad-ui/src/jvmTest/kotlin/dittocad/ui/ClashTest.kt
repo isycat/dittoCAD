@@ -8,6 +8,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
@@ -54,7 +55,7 @@ class ClashTest {
     }
 
     @Test
-    fun aClashPickedFromTheListPicksItsTwoPartsAndIsDrawnAloneInFull() {
+    fun aClashPickedFromTheWarningsPicksItsTwoPartsFramesThemAndDrawsItsOverlapAlone() {
         // A third cube placed half into the first the other way: three pairs clash.
         val three = document.addingPart("Third").let { (more, third) ->
             more.updatingPart(third) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
@@ -65,20 +66,30 @@ class ClashTest {
             it.searchClashes()
         }
         assertEquals(3, crowded.clashes().size)
+        assertEquals(emptyList(), crowded.clashBodies(), "no overlap drawn while no warning is picked")
         val first = crowded.clashes().single { setOf(it.a, it.b) == setOf(PartId("P1"), p2) }
-        crowded.showClash(first)
-        assertEquals(first, crowded.pickedClash())
+        val warning = crowded.warnings().single { it.words == crowded.clashInWords(first) }
         assertEquals(crowded.clashInWords(first), "Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3")
-        val (full, faded) = crowded.clashBodies().partition { it.id.startsWith("$CLASH${crowded.clashes().indexOf(first)}.") }
-        assertTrue(full.isNotEmpty() && faded.isNotEmpty())
-        assertTrue(faded.all { it.color != full.first().color }, "the other clashes faded")
+        val before = crowded.view.camera
+        assertNotNull(warning.pick).invoke()
+        assertEquals(first, crowded.pickedClash())
+        assertTrue(crowded.view.camera != before, "framed")
+        val drawn = crowded.clashBodies()
+        assertTrue(
+            drawn.isNotEmpty() && drawn.all {
+                it.id.startsWith("$CLASH${crowded.clashing?.clashes?.indexOf(first)}.")
+            },
+            "its overlap alone",
+        )
     }
 
     @Test
-    fun cubesPlacedHalfIntoEachOtherClashAndTheOverlapIsDrawnButNotPicked() {
+    fun cubesPlacedHalfIntoEachOtherClashAndTheOverlapIsDrawnOnlyPickedAndNeverPicked() {
         assertEquals(listOf("Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3"), session.clashesOf(p2))
+        assertTrue(session.view.shown.faces.none { clashing(it.body) }, "not drawn while not picked")
+        session.showClash(session.clashes().single())
         val overlap = session.view.shown.faces.filter { clashing(it.body) }
-        assertTrue(overlap.isNotEmpty(), "drawn")
+        assertTrue(overlap.isNotEmpty(), "drawn once picked")
         assertTrue(overlap.none { session.view.reaches(it) }, "not picked")
         assertFalse(session.view.inPart)
     }
@@ -203,18 +214,87 @@ class ClashTest {
         const val STEP = 9f
     }
 
+    /** A clash is a warning, never written on the model: with nothing picked, its part picked, or its two parts (owner report 573). */
     @Test
-    fun aClashIsSaidOnTheModelOverItsOverlapWithNothingPickedWithItsPartAndWithItsPair() {
-        // Nothing picked: the clash said over the middle of the overlap, 5 to 10 along X.
-        session.view.select(null)
-        val said = annotationsOf(session).filterIsInstance<Annotation.Note>().single()
-        assertEquals(session.clashInWords(session.clashes().single()), said.text)
-        assertTrue((said.at - Vec3(7.5, 5.0, 5.0)).length < 1e-6, "over the overlap: ${said.at}")
-        // The second part picked whole: its clash said with how it can move.
-        session.view.select(Selection.Part(p2))
-        assertTrue(said in annotationsOf(session))
-        // The two picked: their clash said, and no clearance, as they touch.
-        session.view.select(Selection.Rows(listOf(Selection.Part(PartId("P1")), Selection.Part(p2))))
-        assertEquals(listOf(said), annotationsOf(session))
+    fun aClashIsNeverWrittenOnTheModel() {
+        val words = session.clashInWords(session.clashes().single())
+        listOf(
+            Selection.Empty,
+            Selection.Part(p2),
+            Selection.Rows(listOf(Selection.Part(PartId("P1")), Selection.Part(p2))),
+        ).forEach { picked ->
+            session.view.select(picked)
+            assertTrue(
+                annotationsOf(session).filterIsInstance<Annotation.Note>().none {
+                    it.text == words
+                },
+                "not written with $picked picked",
+            )
+        }
+        assertEquals(listOf(words), session.warnings().map { it.words })
+    }
+
+    /**
+     * A part whose overlaps are meant, a press fit or a spring, is set to have them ignored: its clashes are warned of no
+     * more, but counted at the warnings' foot; the setting is one step to undo and is kept in the file, and an instance
+     * follows its source.
+     */
+    @Test
+    fun aPartWithItsOverlapsIgnoredIsWarnedOfNoMore() {
+        session.ignoreOverlaps(p2, true)
+        assertEquals(emptyList(), session.warnings())
+        assertEquals(1, session.ignoredClashes())
+        assertEquals("Ignore overlaps of Other", session.undoSteps.first())
+        val reopened = Session(DocumentFormat.decode(DocumentFormat.encode(session.document)), "reopened").also {
+            it.view.enterPart(null)
+            it.searchClashes()
+        }
+        assertTrue(reopened.document.part(p2).ignoreOverlaps, "kept in the file")
+        assertEquals(emptyList(), reopened.clashes())
+        session.undo()
+        assertEquals(1, session.warnings().size, "undone, warned of again")
+        // An instance of the part follows it.
+        session.instancePart(p2)
+        val instance = session.document.parts.single { it.link?.source == p2 }.id
+        session.ignoreOverlaps(p2, true)
+        assertTrue(session.ignoresOverlaps(instance))
+    }
+
+    /** Work behind the engine, kept to be run a step at a time as the window would between frames. */
+    private class Behind : Evaluations {
+        val waiting = ArrayDeque<() -> Unit>()
+
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = done(Result.success(work()))
+
+        override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) {
+            waiting.addLast { done(work()) }
+        }
+
+        override val hasBesides: Boolean get() = true
+    }
+
+    /**
+     * A search going on behind the engine makes no drawing anew: on Support Wabeco each pair asked made the view's
+     * drawing again, frame after frame, while its heavy pairs ran. Only the overlap of the clash picked is drawn, made
+     * again where it changed.
+     */
+    @Test
+    fun aSearchGoingOnMakesNoDrawingAnew() {
+        val behind = Behind()
+        val crowded = Session(three, "searching", evaluations = behind).also { it.view.enterPart(null) }
+        val first = crowded.view.drawing
+        var steps = 0
+        while (behind.waiting.isNotEmpty()) {
+            behind.waiting.removeFirst()()
+            steps++
+            assertSame(first, crowded.view.drawing, "step $steps made the drawing anew")
+        }
+        assertTrue(steps >= 3, "each pair asked a step at a time")
+        assertEquals(3, crowded.clashes().size)
+        // Its overlap drawn once a clash is picked, and the same drawing while nothing changes.
+        crowded.showClash(crowded.clashes().first())
+        val picked = crowded.view.drawing
+        assertTrue(picked !== first && picked.scene.bodies.any { clashing(it.id) })
+        assertSame(picked, crowded.view.drawing)
     }
 }

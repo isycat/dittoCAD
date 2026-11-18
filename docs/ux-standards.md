@@ -79,6 +79,47 @@ Added since and not kinds, each now taken out again:
 - **sphere** (5fe78dd): a solid, shown as Sphere; folded in format 84 into the solid kind ("imported"), its radius
   the shape's and its centre the solid's origin.
 
+### Same look, same thing, same actions
+
+
+Things that look alike are the same kind of thing and offer the same actions everywhere: in the elements panel, on the
+model, in the inspector and in Ctrl+Space. Different things never look the same, and the same things never look
+different. In the elements panel that means:
+
+- **One row, whatever it stands for.** Every row (a part, an assembly, an element, a volume, a sketch, construction
+  geometry, a piece of a split) is laid out, picked, carried, folded, renamed, hidden and given its menu by one path
+  (`TreeRow`). What a row stands for gives only its icon, its name and what it offers. A click picks it, Ctrl or Cmd
+  adds or takes it out, Shift picks the range, a double click opens it where it opens, a slow second click or F2
+  renames it, the right button opens its menu, and it can be carried: what it stands for goes where it is let go
+  where the model lets it go there, and where not, the row says why at the drop (a piece of a split stays under the
+  cut that made it). Rows of one part, the document's parts and assemblies, or a split's pieces are picked together;
+  a row of another of these replaces them. `TreeRowsTest` goes through every kind.
+- **Same indent, same tier.** Every row of one level has its icon in one column. Each level in has its icons one fixed
+  step in from those of the level it is in, so the tier always shows in where the icon stands. A row's fold arrow
+  stands in the step before its icon, under the icon of the row it is in; no icon ever stands where a fold arrow goes.
+  At the list's own level there is room for fold arrows only where a row there folds (, the owner, 2026-11-18): a list of which nothing folds
+  starts at its edge. This is how VS Code's explorer and Finder's list view stand, and another app's feature and assembly
+  lists.
+- **A row that holds rows folds.** (the owner, 2026-11-18). Every part and assembly row has a working fold
+  arrow, and so does every other row holding rows (an element holding anything, a cut by a plane above its pieces, a
+  sketch above the sketches in it or, open, its curves). What is in a part is listed, picked and edited inside it, its
+  ids being its own, so opening a part that is not being edited opens it for editing; a part of one solid keeps both
+  its row and its solid's.
+- **Folds are the view's.** What is folded or open, and where the list is scrolled, stays as it was when the panel is
+  hidden and shown again or another tab is looked at (report 586).
+- **Parts and assemblies are carried like any row** (report 578). Let go on an assembly row's middle third, a part or
+  assembly goes into it; on another part's or assembly's top or bottom third, beside it at its level, in one order of
+  parts and assemblies together (format 111). Undo takes it back.
+
+### Hidden and selected is seen
+
+
+Whatever is hidden (a volume, an element, a part, an assembly, a construction plane, line, ray or point) is drawn while
+it is selected, from any place (the elements panel, Ctrl+Space, a link), or the pointer is on its row: its volumes
+see-through and picked like a tool volume, its construction geometry as when shown. One rule for every kind
+(`PartView.revealed`), held by `HiddenSelectedShownTest`; a sketch selected is drawn on its plane, as before
+(SelectedSketchesTest). It stays hidden: once it is neither selected nor pointed at, it is not drawn.
+
 ## 1. Every input is standard
 
 - **Every action is a command.** It has a stable id, a name in [terminology.md](terminology.md)'s words, and keys
@@ -175,7 +216,7 @@ menu when they are.
 |---|---|
 | Plane | Plane on face; Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); *Plane offset from plane or face; Plane tangent to round face; Plane at angle about line* |
 | Line, Ray | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (a ray from the first towards the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); *Line normal to face at point* |
-| Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre) |
+| Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre); Polygon (regular, by its centre and a corner on a construction circle, sides held equal; its radius typed, and its sides after a comma, "20, 8"; 6 sides until another count is typed) |
 | Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
 | Arc (sketch) | Arc by centre; Arc from 3 points (its ends, then a point it passes through) |
 | Point | Point at vertex; Point at midpoint (of 2 points or a straight edge; between corners or on an edge it is linked to them and follows them, unlink fixes it where it lies); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; *Point along edge* |
@@ -350,8 +391,11 @@ Held by SelectionGroupTest.
   ([§5](#5-inferred-actions-say-what-they-did)); where nothing can go with it, nothing changes and the heads-up place
   says why (ImportedSolidTest).
 
-- **A tool changes state, never adds an operation**. Moving, rotating or scaling sets where the volumes stand, their placement, a value of the
-  feature that made them, shown in its inspector; applying it adds no element and no row (MoveToolTest).
+- **A tool changes state, never adds an operation**. Moving, rotating or scaling sets where a thing stands, its one location and one rotation
+  (and a volume's scale), values of the thing, shown in its inspector as Location and Rotation; applying it adds no
+  element and no row (MoveToolTest). Nothing shows or types an origin or a placement in an inspector: **Set origin**, on the right button's menu and in the move tool,
+  sets it on the model, nothing moved. A move, point to point or a rotation never changes an origin
+  (MoveToolTest.moveThenPointToPointThenRotateKeepsItsOriginAndTheHandleOnIt).
 
 - **A tool waiting for confirmation takes picks** (owner, 2026-11-16). A fillet, chamfer, shell or draft just made
   stays in its own edit context: each edge, face or volume clicked is added to it, or taken from it where it has it,
@@ -368,13 +412,20 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
   the tool, says in a line what it waits for, and offers **Apply (Enter)** and **Cancel (Escape)**, each named with the
   keys bound to it now. Apply is shown, not offered, while there is nothing to apply yet (a pick still to make), so the
   buttons never move.
-- **Picking while it is open** picks for it. The move tool moves the volumes picked, in place of those it moved; its
-  panel names them ("Moving"). A pick it waits for (a pivot, a point, a line to rotate about) is that pick, never a
-  change of what it moves.
+- **Picking while it is open** picks for it. The move tool moves what is picked, in place of what it moved; its
+  panel names it ("Moving"). A pick it waits for (an origin, a point, a line to rotate about) is that pick, never a
+  change of what it moves. With its rings shown (R), an edge or a construction line clicked is the line it rotates
+  about at once, its angle open to type, no step first to ask for one.
 - **Picking nothing**, or only what it cannot use, changes nothing it does: it stays open, its panel and its handle
-  shown, until Apply or Cancel. A tool is never left open without its panel.
-- **Point to point links only what moves.** Where the point moved from is on a volume the tool moves, the place it
-  lands on is offered as a link, as after any snap; from a point anywhere else nothing is asked (MoveToolTest).
+  shown, until Apply or Cancel. A tool is never left open without its panel. The move tool is the exception: picking
+  nothing, what it moves deselected, applies it, as Apply does, and so does making the link a snap
+  offers (Yes or Always: "clicking yes/always should do this"; MoveLinkCutTest).
+- **Point to point links only what moves.** Where the point moved from is on what the tool moves, the place it lands
+  on is offered as a link, as after any snap; the link holds that point, kept in the thing's own axes from its origin,
+  so turned later the thing is carried to keep the point there, its origin untouched (MoveToolTest).
+- **The move tool's handle stands on what it moves' origin, along its own axes.** Its arrows and rings point along the
+  thing's own X, Y and Z as it is turned; each ring rotates from where the thing stands as the drag starts, so many
+  rotations, about any of its axes or a line picked, compose into its one rotation (MoveToolTest).
 - **Round things are sized by their radius**. A circle, an arc, a
   cylinder, a cone's rim and a sphere show their radius on the model and in the inspector, as their features are made;
   where a number drives it, a picked round face's radius opens to type like any driven size (ViewportTest,
@@ -503,6 +554,14 @@ Already built, each held by its test:
   Escape closes. The report goes in a numbered folder where Settings, Bug reports, says, and a notice names it:
   BugReportTest (owner, 2026-11-16).
 
+- **Warnings wait behind one sign**. Something worth
+  knowing where nothing failed (two parts that overlap, a pair of parts not compared) is a warning: never written on
+  the model. The warning sign and how many there are stand at the left of the view's foot, before the status, only while
+  there are any. A click lists them, largest first; picking one picks what it is about, draws it (an overlap see-through,
+  in the colour of a cut, only while its parts are picked) and frames it. A part set to **Ignore overlaps** in its
+  inspector is warned of no more, and the list's foot counts what it does not say: ClashTest. A failure is not a
+  warning: it is a problem, marked on the model where it is (Failures).
+
 ## 11. Tools: open, set up, show, confirm
 
 A tool that makes or changes something from inputs (the cut, the move tool) has one life, the same for every tool:
@@ -529,6 +588,15 @@ A tool that makes or changes something from inputs (the cut, the move tool) has 
    elsewhere (Settings, Keys: "In a tool").
 
 The cut follows it (CutToolTest); the move tool follows it, with its handles as inputs (MoveToolTest).
+
+8. **Never left open half done**. Going anywhere else while a tool is open (another
+   edit context, a part or the document whole, another tab) ends it first, by one path (`Session.leaveTool`): what it
+   has to apply is applied, as clicking away from a move keeps it; one with nothing to apply yet, waiting for a pick, is
+   cancelled. Undo cancels a tool and lets go of a pick waited for; redo does the same, and keeps a feature open in its
+   context as it is. ToolLeavesTest goes through every tool and every way out.
+9. **No fault reaches the user bare**. Whatever nothing
+   else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
+   notice says what failed and where (`Workspace.caught`, FaultsTest).
 
 ## 12. Checklist for anything new
 
@@ -572,6 +640,11 @@ has a test:
   its own (New drawing, which opens its sheet in a tab; New document) are in the menu behind the hamburger, with their
   keys and in the palette (WindowContentTest).
 
+- **A list of items, each deleted on its own**. Each item (a volume's face edits) is headed by what it is, with an icon
+  alone to delete it at that row's end, named Delete by its tooltip; its own rows follow close together, and items stand
+  a clear gap apart and from what the section shows after them. Every such list goes through `InspectorItem`
+  (ImportedSolidTest).
+
 ## 14. What a selection offers
 
 The action bar offers, for what is selected, **every action that acts on it and no other**. An action that would
@@ -583,6 +656,24 @@ offer Move, Rotate, Scale and Cut, and two points Move point to point. A volume 
 geometry picked beside it offers what takes both: Mirror in a flat face or plane, Pattern along an edge, a line or an
 axis, Cut with a flat face or plane; Move, Group and Delete, which would leave the pick beside it out, are not offered.
 
+Three places offer commands, each only what applies where it is:
+
+- **The action bar** holds what acts on the selection's shape and view. Not on it: what sets what the inspector
+  already sets (Rename, its Name; Material; Make cutting plane or plain plane, its Kind), copies and instances
+  (Duplicate, Copy as instance), and one-off conversions (Convert to code, Unlink, Separate by element, Clone for each
+  interaction, Keep pieces together, Open its document).
+- **The right-click menu** holds the bar's actions and all of those, for what was clicked.
+- **The palette** (`Ctrl+Space`) lists every command that can run now and no other: nothing greyed out. On the home tab
+  that is the window's own commands (New tab, New document, Open, Settings), never Add part, Undo, Save or
+  Export.
+- **Keys only**: Move up and Move down (Alt+Up, Alt+Down) are on neither the bar nor the menu; the palette has them
+  while they can run.
+- **Whole volumes** are not offered Fillet, Chamfer or Shell beside them; edges and faces are. Rounding every edge of
+  a volume is reached from the palette and its key.
+
+Each is a property of the command (`inBar`, `offeredFor`), the same for every selection; MenuFitTest holds the
+menu and the palette, this table the bar.
+
 What is offered is held by SelectionOffersTest, which picks each row below in a model and checks the bar offers
 exactly what the row lists; the test also checks this table is its own matrix, so neither changes without the other.
 A new action joins the row of every selection it acts on, and a new kind of selection joins as a row.
@@ -593,7 +684,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 vertices | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint, Move point to point, Swap roles |
 | 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
 | 4 vertices | Frame selection, Point at centroid |
-| 1 construction point | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Line through point, Ray through point, Move down |
+| 1 construction point | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Line through point, Ray through point |
 | 2 construction points | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Ray from 2 points, Point at midpoint |
@@ -602,39 +693,43 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Ray from circle, Point at centre |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid |
-| flat face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut |
-| 2 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make parallel, Swap roles, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
-| 2 parallel flat faces | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
-| 3 flat faces meeting | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
-| cylindrical face | Delete, Frame selection, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Ray from cylinder, Point at centre, Cut |
-| flat and cylindrical face | Delete, Frame selection, Hide, Isolate, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make tangent, Swap roles, Point at centroid, Cut |
-| flat face and vertex | Frame selection, Hide, Isolate, Plane parallel through point, Point at centroid |
-| construction plane | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Make cutting plane, Sketch on it, Move up, Move down |
+| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Rotate |
+| 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make parallel, Swap roles, Line where 2 planes meet, Ray where 2 planes meet, Point at centroid, Cut |
+| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
+| 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
+| cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Ray from cylinder, Point at centre, Cut |
+| flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make tangent, Swap roles, Point at centroid, Cut |
+| flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid |
+| construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Sketch on it |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet, Ray where 2 planes meet |
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
 | 3 construction planes meeting | Frame selection, Point where 3 planes meet |
-| construction plane and flat face | Frame selection, Hide, Isolate, Line where 2 planes meet, Ray where 2 planes meet, Cut |
-| construction line | Duplicate, Delete, Suppress, Frame selection, Rename, Group into a new element, Hide, Isolate, Move up, Move down |
+| construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Ray where 2 planes meet, Cut |
+| construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view |
 | construction line and plane | Frame selection, Point where line meets plane |
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point |
-| construction line and flat face | Frame selection, Hide, Isolate, Point where line meets plane |
+| construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
 | construction plane and point | Frame selection, Plane parallel through point |
-| volume | Frame selection, Group into a new element, Hide, Isolate, Select the element that made it, Fillet, Chamfer, Shell, Pattern, Mirror, Move, Rotate, Cut, Scale |
-| extrusion | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Convert to code, Fillet, Chamfer, Shell, Pattern, Mirror, Move up, Move down, Move, Rotate, Cut, Scale |
-| volume and flat face | Frame selection, Hide, Isolate, Cut, Pattern, Mirror |
-| volume and cylindrical face | Frame selection, Hide, Isolate, Pattern |
-| volume and straight edge | Frame selection, Hide, Isolate, Pattern |
-| volume and construction plane | Delete, Frame selection, Group into a new element, Hide, Isolate, Cut, Mirror |
-| volume and construction line | Delete, Frame selection, Group into a new element, Hide, Isolate, Pattern |
-| 2 volumes | Delete, Frame selection, Group into a new element, Ungroup, Hide, Isolate, Cut, Move, Rotate, Scale |
-| flat face and straight edge | Frame selection, Hide, Isolate, Fillet, Chamfer, Turn face, Point at centroid, Point where line meets plane |
-| sketch | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Extrude, Cut, Revolve, Move up, Move down |
-| element | Duplicate, Delete, Frame selection, Edit, Rename, Group into a new element, Ungroup, Lock, Hide, Isolate, Copy as instance, Move up, Move down, Move, Rotate, Cut, Scale |
-| fillet across elements | Duplicate, Delete, Suppress, Frame selection, Edit, Rename, Group into a new element, Hide, Isolate, Fillet, Chamfer, Shell, Cut, Pattern, Mirror, Move up, Move, Rotate, Scale, Separate by element |
-| part | Duplicate, Frame selection, Rename, Hide, Isolate, Copy as instance, Move, Rotate, Cut, Scale |
-| assembly | Frame selection, Rename, Hide, Isolate, Copy as instance |
+| volume | Frame selection, Group into a new element, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Cut, Scale, Set origin |
+| extrusion | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Cut, Scale, Set origin |
+| volume and flat face | Frame selection, Hide, Isolated view, Cut, Pattern, Mirror |
+| volume and cylindrical face | Frame selection, Hide, Isolated view, Pattern |
+| volume and straight edge | Frame selection, Hide, Isolated view, Pattern |
+| volume and construction plane | Delete, Frame selection, Group into a new element, Hide, Isolated view, Cut, Mirror |
+| volume and construction line | Delete, Frame selection, Group into a new element, Hide, Isolated view, Pattern |
+| 2 volumes | Delete, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
+| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Turn face, Point at centroid, Point where line meets plane |
+| sketch | Delete, Suppress, Frame selection, Edit, Group into a new element, Extrude, Cut, Revolve |
+| element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Cut, Scale, Set origin |
+| fillet across elements | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Cut, Pattern, Mirror, Move, Rotate, Scale |
+| part | Frame selection, Hide, Isolated view, Move, Rotate, Cut, Scale |
+| assembly | Frame selection, Hide, Isolated view |
 
-A part imported from another document, or an assembly of them (report 516), offers what a part or an assembly does, and Open its document. Its row is marked with the open-in-new mark, which opens its document, and so does its inspector's title, "Imported from …". Only its name, its place and its parameters change here.
+A part imported from another document, or an assembly of them (report 516), offers what a part or an assembly does, and Open its document on its menu. Its row is marked with the open-in-new mark, which opens its document, and so does its inspector's title, "Imported from …". Only its name, its place and its parameters change here.
+
+In an open sketch the same holds for its own points (report 532): two points picked offer Line from 2 points and
+three Circle through the 3 points on the sketch's bar, drawn through those points so they move with them, offered only while
+the points alone are picked and the drawing is possible (SketchPointDrawingTest).
 
 Measures are not actions: the distance between two points, or along an edge, shows on the model as a size, typed into
 to set it (PickedSpans).
@@ -669,11 +764,14 @@ what it acts on, never at the bottom of the part because it came last:
    one element is offered Separate by element on its menu: it becomes one of its kind in each element, each placed
    there as point 1 says, all reading one new parameter for the size they are made around, so a value typed into
    either, or a drag of either, changes all. The geometry does not change (SeparateByElementTest).
-7. **Clone for each interaction** (owner report 451). An add, cut or intersection that acts on volumes in more than
-   one element is offered Clone for each interaction on its menu: it goes into the element nearest what it acts on
-   there, acting there alone, and a linked copy of it into each other such element, acting there alone, as point 1
-   places each. Every one stands where the feature stood, so the geometry does not change, and an edit of any is made
-   on all. Unlink on a copy makes it a feature of its own, where it stood (CloneForEachTest).
+7. **Clone for each interaction**. Any
+   feature that acts on more than one volume, an add, cut or intersection, a fillet or a chamfer alike, at one level
+   or several, is offered Clone for each interaction on its menu, by the one path: it acts on the first volume alone,
+   in the element nearest it, and a linked copy of it, straight after it, acts on each other volume alone, in the
+   element nearest that one, as point 1 places each. Every one stands where the feature stood and names what it makes
+   as the feature did, so no geometry, face, edge or link changes (), and an edit of
+   any is made on all. Unlink on a copy makes it a feature of its own, where it stood (CloneForEachTest,
+   CloneChangesNothingTest).
 8. **A row's place speaks for itself** (owner report 529). No row carries words about where it stands ("placed
    before ..."): its place in the list says that, and words give nothing to act on. A problem a row shows names
    something the user can see and says what to do about it; a drop that is refused says why at the drop.

@@ -232,9 +232,9 @@ object Joining {
         return PartPlace(part, listOf(origin.x, origin.y, origin.z), listOf(x.x, x.y, x.z), listOf(y.x, y.y, y.z))
     }
 
-    /** [document] with each part placed as [placements] says, the first part's place left as it is. */
-    fun placing(document: Document, placements: Map<PartId, Transform>): Document {
-        val moved = placements.filterKeys { it != document.parts.first().id }
+    /** [document] with each part placed as [placements] says, the first part's place left as it is unless not [keepingFirst]. */
+    fun placing(document: Document, placements: Map<PartId, Transform>, keepingFirst: Boolean = true): Document {
+        val moved = if (keepingFirst) placements.filterKeys { it != document.parts.first().id } else placements
         // Copies of a pattern follow their sources.
         return document.copy(places = document.places.filterNot { it.part in moved } + moved.map { (part, at) -> placeOf(part, at) })
             .placingPatterns()

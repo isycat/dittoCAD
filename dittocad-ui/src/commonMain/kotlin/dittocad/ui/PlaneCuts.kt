@@ -1,5 +1,8 @@
 package dittocad.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CallMerge
+import androidx.compose.material.icons.outlined.ContentCut
 import dittocad.kernel.geometry.Plane
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
@@ -75,3 +78,39 @@ fun Session.keepPiecesTogether() {
         current.copy(definition = definition.copy(cutting = definition.cutting?.copy(separate = false)))
     }
 }
+
+/**
+ * The commands that make a plane cutting or plain, and keep a cutting plane's or a feature's pieces together, listed
+ * under [create] and [selection]; on the menu, as the inspector sets them, not the bar.
+ */
+internal fun planeCutCommands(create: String, selection: String): List<Command> = listOf(
+    // A plane is made a cutting plane, or plain again: one element either way.
+    Command(
+        Commands.CUTTING_PLANE,
+        "Make cutting plane",
+        create,
+        Icons.Outlined.ContentCut,
+        forSelection = true,
+        inBar = false,
+        available = { it.onPart { session -> session.selectedPlane()?.let { plane -> !session.cuts(plane) } == true } },
+    ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = true) },
+    Command(
+        Commands.PLAIN_PLANE,
+        "Make plain plane",
+        create,
+        PlaneIcon,
+        forSelection = true,
+        inBar = false,
+        available = { it.onPart { session -> session.selectedPlane()?.let(session::cuts) == true } },
+    ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = false) },
+    // A piece, or a side's pieces, of a cutting plane or of a feature set apart, kept as one volume again.
+    Command(
+        Commands.KEEP_TOGETHER,
+        "Keep pieces together",
+        selection,
+        Icons.AutoMirrored.Outlined.CallMerge,
+        forSelection = true,
+        inBar = false,
+        available = { it.onPart { session -> session.piecesApart() != null } },
+    ) { it.session.keepPiecesTogether() },
+)

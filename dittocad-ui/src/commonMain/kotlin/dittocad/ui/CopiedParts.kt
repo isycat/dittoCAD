@@ -72,3 +72,24 @@ fun Session.copyPiece(): Copied? = when (val picked = view.selection) {
     }
     else -> null
 }
+
+/**
+ * A part, an assembly or an element copied: pasted in the
+ * document it was copied from, as a linked instance of it beside it, as Copy as instance places one; pasted anywhere
+ * else, where it cannot be linked, as [copy], a copy of its own. Duplicate stays a copy of its own everywhere.
+ */
+class CopiedForInstance(private val from: Session, private val picked: Selection, private val copy: Copied?) : Copied {
+    private fun instances(workspace: Workspace) = workspace.front === from && from.canInstance(picked)
+
+    override fun pastesIn(workspace: Workspace) = instances(workspace) || copy?.pastesIn(workspace) == true
+
+    override fun pasteIn(workspace: Workspace) = if (instances(workspace)) from.instanceOf(picked) else copy?.pasteIn(workspace) ?: Unit
+}
+
+/** What Copy keeps of what is picked where [this] is: what can be placed again as an instance, as one, else [copyPicked]'s copy. */
+fun Workspace.copyForPaste(): Copied? {
+    val copy = copyPicked()
+    val session = front ?: return copy
+    val picked = session.view.selection
+    return if (session.canInstance(picked)) CopiedForInstance(session, picked, copy) else copy
+}

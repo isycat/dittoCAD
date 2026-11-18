@@ -41,7 +41,7 @@ fun Session.rowStep(by: Int): Selection? = view.selection.rows.lastOrNull()?.let
  * shown, [row] alone is picked and becomes the anchor.
  */
 fun Session.pickRowsTo(row: Selection, keeping: Boolean) {
-    val pickable = { picked: Selection -> picked is Selection.Element || picked is Selection.Feature }
+    val pickable = { picked: Selection -> pickedTogether(picked, row) }
     val range = view.shownRows.anchor?.let { view.shownRows.between(it, row) }.orEmpty()
     if (range.isEmpty()) view.shownRows.anchor = row
     val picked = range.ifEmpty { listOf(row) }.filter(pickable)

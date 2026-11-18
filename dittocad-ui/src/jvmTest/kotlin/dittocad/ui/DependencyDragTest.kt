@@ -160,7 +160,7 @@ class DependencyDragTest {
         assertEquals(steps, session.undoSteps.size, "nothing to undo")
         assertTrue(workspace.runKeys("Alt+Down"))
         assertEquals(listOf("block", "post", "Fillet"), session.names())
-        assertTrue(RowCommands.MOVE_UP in menuGroups(workspace).flatten().map { it.id }, "in the row's menu")
+        assertTrue(RowCommands.MOVE_UP !in menuGroups(workspace).flatten().map { it.id }, "keys only, not in the row's menu")
     }
 
     @Test

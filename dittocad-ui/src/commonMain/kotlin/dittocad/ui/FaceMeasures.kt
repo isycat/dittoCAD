@@ -22,6 +22,8 @@ class FaceMeasures(private val aside: (() -> Pair<Double, Vec3>, (Pair<Double, V
 
     /** [face]'s area and its first moment of area, null while it is still being measured. */
     fun of(face: Face): Pair<Double, Vec3>? {
+        // Measured with the evaluation that made it, as a picked face is ([Session]): had at once, never waited for.
+        if (face.measured) return face.areaMoments()
         if (asked.add(face)) {
             while (asked.size > KEPT) asked.first().let { oldest -> asked.remove(oldest).also { measured.remove(oldest) } }
             aside({ face.areaMoments() }) { if (face in asked) measured[face] = it }

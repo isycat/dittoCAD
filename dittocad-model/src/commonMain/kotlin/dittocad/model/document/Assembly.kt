@@ -19,10 +19,17 @@ value class AssemblyId(val value: String) : Comparable<AssemblyId> {
  * An assembly of a document: the parts whose [Part.assembly] it is and the assemblies whose [parent] it is, held together
  * and moved as one, as another app hold their sub-assemblies. [parent] null is the document's own level. Where [link],
  * it is a linked instance of another assembly: it holds an instance of each part and assembly its source holds, placed
- * as the source places them and moved by the link, and follows every edit of the source.
+ * as the source places them and moved by the link, and follows every edit of the source. It is listed among the parts and
+ * assemblies beside it by [place], as a part is.
  */
 @Serializable
-data class Assembly(val id: AssemblyId, val name: String, val parent: AssemblyId? = null, val link: AssemblyLink? = null)
+data class Assembly(
+    val id: AssemblyId,
+    val name: String,
+    val parent: AssemblyId? = null,
+    val link: AssemblyLink? = null,
+    val place: Int = 0,
+)
 
 /**
  * What makes an assembly an instance of assembly [source]: everything in it stands where the source's own stands, moved

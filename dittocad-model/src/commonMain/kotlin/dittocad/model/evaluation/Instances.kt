@@ -19,7 +19,12 @@ fun Part.instancing(element: ElementId, name: String, offset: List<String>): Pai
             if (it.id ==
                 id
             ) {
-                it.copy(origin = plus(source.origin, offset), link = ElementLink(element))
+                it.copy(
+                    location = plus(source.location, offset),
+                    rotation = source.rotation,
+                    origin = source.origin,
+                    link = ElementLink(element),
+                )
             } else {
                 it
             }
@@ -42,9 +47,8 @@ fun Part.elementMaking(body: BodyId): ElementId? =
 /** Why instance [instance] cannot be unlinked; null where it can. */
 fun Part.whyNotUnlinkable(instance: ElementId): String? {
     val link = elementsById[instance]?.link ?: return "it is not an instance"
-    if (link.source !in elementsById) return "the element it is an instance of is not there"
-    // An element stands at an origin and turns no way, so the copy of a turned one would stand otherwise than it.
-    return "it is turned, and an element cannot be turned yet".takeUnless { link.angles.all(::isNoTurn) }
+    // Its copy is held where the instance stands, turned as it is, so it stands as the instance stood.
+    return "the element it is an instance of is not there".takeIf { link.source !in elementsById }
 }
 
 /**
@@ -83,8 +87,5 @@ fun Part.unlinkingInstance(instance: ElementId): Part? {
         nextFeature = unlinked.nextFeature + copies.features.size,
     )
 }
-
-/** Whether [angle] is written as no turn. */
-private fun isNoTurn(angle: String): Boolean = angle.trim().let { it == "0 deg" || it == "0" || it == "0deg" || it == "0 rad" }
 
 private const val FEATURE = "F"

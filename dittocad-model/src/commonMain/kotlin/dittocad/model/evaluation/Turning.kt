@@ -20,22 +20,22 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.TurnAxis
-import dittocad.model.document.VolumePlacement
 import kotlin.math.abs
 
 /**
- * Turns faces of [part] as their turn features ask, and volumes whole where their placement puts them, about lines found on the bodies,
- * among [datums] or, for a line along X, Y or Z, through its point, its coordinates as [measures] reads them from
- * [offset]; a turn that cannot be made is refused, saying why.
+ * Turns faces of [part] as their turn features ask, about lines found on the bodies, among [datums] or, for a line along
+ * X, Y or Z, through its point, its coordinates as [measures] reads them where the scope stands, [place]; and stands
+ * volumes whole where their feature's location and rotation put them. What cannot be made is refused, saying why.
  */
 internal class Turning(
     private val part: Part,
     private val datums: Map<FeatureId, DatumGeometry>,
-    private val offset: Vec3,
+    private val place: Transform,
     private val measures: Measures,
 ) {
     private fun length(expression: String, what: String) = measures.length(expression, what)
@@ -77,31 +77,31 @@ internal class Turning(
     }
 
     /**
-     * [made], the volumes one feature made, standing where [placement] puts them: each grown by its scale about its
-     * pivot, turned by its angle about its line, found among [made] as they were made or among [linkable], and then
-     * carried by its lengths; refused where one is grown that lies on a surface or a curve not yet grown in closed form.
+     * [made], the volumes [feature] made, standing where it puts them ([Located]): reflected in its mirror plane, found
+     * among [linkable] or [made] as they were made, where it names one; grown by its scale about its origin; then its
+     * origin taken to its location and turned by its rotation through it, all read where its scope stands. Refused where
+     * one is grown that lies on a surface or a curve not yet grown in closed form.
      */
-    fun placed(placement: VolumePlacement, made: Map<BodyId, Body>, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
-        val angle = measures.angle(placement.angle, "angle")
-        val (x, y, z) = placement.by.zip(listOf("x", "y", "z")) { expression, axis -> length(expression, "move $axis") }
-        val turn = if (angle == 0.0) {
-            Transform.IDENTITY
-        } else {
-            lineAbout(placement.about, linkable + made).let { line -> Transform.rotation(line.direction, angle, line.origin) }
-        }
-        val motion = Transform.translation(Vec3(x, y, z)) after turn
-        val reflected = placement.mirror?.let { plane ->
+    fun placed(feature: Feature, made: Map<BodyId, Body>, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
+        fun lengths(written: List<String>, what: String) = written.zip(AXES) { expression, axis -> length(expression, "$what $axis") }
+            .let { (x, y, z) -> Vec3(x, y, z) }
+        val location = lengths(feature.location, "location")
+        val origin = lengths(feature.origin, "origin")
+        val rotation = feature.rotation.zip(AXES) { expression, axis -> measures.angle(expression, "rotation $axis") }
+            .let { (a, b, c) -> Vec3(a, b, c) }
+        val motion = place after Locating.transformOf(location, rotation, origin) after place.inverse()
+        val reflected = feature.mirroredIn?.let { plane ->
             val frame = frameOf(plane, linkable + made)
             val reflection = Transform.reflection(frame.origin, frame.z)
             made.mapValues { (_, body) -> body.transformed(reflection) }
         } ?: made
-        return scaled(placement, reflected).mapValues { (_, body) -> body.transformed(motion) }
+        return scaled(feature.scale, place.point(origin), reflected).mapValues { (_, body) -> body.transformed(motion) }
     }
 
     /** Where [plane] lies among [bodies]: a principal plane through its point, a construction plane, a flat face's, or one fixed. */
     private fun frameOf(plane: PlaneReference, bodies: Map<BodyId, Body>): Frame = when (plane) {
         is PlaneReference.Principal -> plane.origin.zip(AXES) { expression, axis -> length(expression, "mirror origin $axis") }
-            .let { (x, y, z) -> frameOn(plane.plane, offset + Vec3(x, y, z)) }
+            .let { (x, y, z) -> frameOn(plane.plane, Vec3(x, y, z)).transformed(place) }
         is PlaneReference.Construction -> (datums[plane.feature] as? DatumGeometry.Plane)?.frame
             ?: refuse(Problem("the construction plane it reflects in is not there", remedy = "reflect in a plane the part has"))
         is PlaneReference.Face -> (plane.link.faces(bodies).firstOrNull()?.surface as? Plane)?.frame
@@ -109,15 +109,13 @@ internal class Turning(
         is PlaneReference.Fixed -> plane.plane.frame()
     }
 
-    /** [moving] grown by [placement]'s scale about its pivot; as they are where it is one. */
-    private fun scaled(placement: VolumePlacement, moving: Map<BodyId, Body>): Map<BodyId, Body> {
-        val factor = measures.number(placement.scale, "scale")
+    /** [moving] grown [scale] times about [pivot]; as they are where it is one. */
+    private fun scaled(scale: String, pivot: Vec3, moving: Map<BodyId, Body>): Map<BodyId, Body> {
+        val factor = measures.number(scale, "scale")
         if (factor <= 0.0) {
-            refuse(Problem("a scale of ${placement.scale} turns the volumes inside out or to nothing", remedy = "scale by more than 0"))
+            refuse(Problem("a scale of $scale turns the volumes inside out or to nothing", remedy = "scale by more than 0"))
         }
         if (factor == 1.0) return moving
-        val pivot = placement.pivot.zip(AXES) { expression, axis -> length(expression, "pivot $axis") }
-            .let { (x, y, z) -> offset + Vec3(x, y, z) }
         return moving.mapValues { (id, body) ->
             body.scaled(factor, pivot) ?: refuse(
                 Problem(
@@ -128,37 +126,10 @@ internal class Turning(
         }
     }
 
-    /**
-     * The line [about] names among [bodies], for a move that turns volumes whole: an edge run from its first vertex to
-     * its last, a round face's axis, a construction line, or X, Y or Z through its point.
-     */
-    private fun lineAbout(about: TurnAxis, bodies: Map<BodyId, Body>): Line = when (about) {
-        is TurnAxis.Edge -> lineOfEdge(about.edge, bodies) ?: refuse(
-            Problem(
-                "${faceName(about.edge.first)} and ${faceName(about.edge.second)} meet along no straight edge to rotate about",
-                remedy = "rotate about a straight edge the part has",
-            ),
-        )
-        is TurnAxis.OfFace -> axisOfFace(about.face, bodies) ?: refuse(
-            Problem(
-                "${faceName(about.face)} has no axis to rotate about",
-                remedy = "rotate about the axis of a cylinder or a cone",
-            ),
-        )
-        is TurnAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) } ?: refuse(
-            Problem("the construction line it rotates about is not there", remedy = "rotate about a construction line the part has"),
-        )
-        is TurnAxis.Principal -> principalLine(about)
-        is TurnAxis.Fixed -> Line(
-            Vec3(about.origin[0], about.origin[1], about.origin[2]),
-            Vec3(about.direction[0], about.direction[1], about.direction[2]),
-        )
-    }
-
     private fun principalLine(about: TurnAxis.Principal): Line = about.origin.zip(AXES) { expression, axis ->
         length(expression, "origin $axis")
     }
-        .let { (x, y, z) -> Line(offset + Vec3(x, y, z), unitAlong(about.axis)) }
+        .let { (x, y, z) -> Line(place.point(Vec3(x, y, z)), place.direction(unitAlong(about.axis))) }
 
     /** The line [definition] turns [face] of [body] about, run the way it names. */
     private fun lineOf(definition: FaceTurnFeature, body: Body, face: Face): Line = when (val about = definition.about) {

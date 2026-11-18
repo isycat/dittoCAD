@@ -132,7 +132,7 @@ class UsedSplineEdgesTest {
             (face.surface as? Plane)?.frame?.let { abs(it.origin.y) < 1e-9 && abs(it.z.y + 1) < 1e-9 } == true
         }
         val holeFaces = faces.filter { face -> face.surface !is Plane && face.edges.all { it.midpoint.y < 25.0 } }
-        assertEquals(2, holeFaces.size, "the hole's halves")
+        assertEquals(1, holeFaces.size, "the hole's halves, read as one wall")
         val later = raised.part.copy(
             features = raised.part.features.map {
                 if (it.id == sketch ||

@@ -24,8 +24,8 @@ class DissolveTest {
         val placed = withInner.copy(
             elements = withInner.elements.map {
                 when (it.id) {
-                    outer -> it.copy(origin = origin, priority = 2)
-                    inner -> it.copy(origin = listOf("0 mm", "20 mm", "0 mm"))
+                    outer -> it.copy(location = origin, priority = 2)
+                    inner -> it.copy(location = listOf("0 mm", "20 mm", "0 mm"))
                     else -> it
                 }
             },
@@ -56,6 +56,6 @@ class DissolveTest {
         assertEquals(2, dissolved.feature(FeatureId("F2")).priority, "the element's priority, its own on top")
         assertEquals(2, dissolved.element(ElementId("E2")).priority)
         val moved = nested(listOf("30 mm", "0 mm", "-5 mm")).dissolving(ElementId("E1"))
-        assertEquals(listOf("30 mm", "20 mm", "-5 mm"), moved.element(ElementId("E2")).origin, "origins added exactly")
+        assertEquals(listOf("30 mm", "20 mm", "-5 mm"), moved.element(ElementId("E2")).location, "locations added exactly")
     }
 }

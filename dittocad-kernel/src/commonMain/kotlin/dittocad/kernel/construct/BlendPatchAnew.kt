@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.asCubic
 import dittocad.kernel.geometry.displaced
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
@@ -138,6 +139,14 @@ internal class BlendPatchAnew(
             q - nearestStep(rows, values)
         }
 
+        /**
+         * Each rim's curve as a cubic B-spline over the edge's own span, as a rim laid anew is moved from it: in pieces
+         * short enough to follow where its points go, and so near the curve it was that it is that curve still.
+         */
+        private val splines: Map<Edge, BSplineCurve> by lazy {
+            neighbours.associate { (edge, _) -> edge to edge.curve.asCubic(edge.start, edge.end, tolerance.linear * RESAMPLED) }
+        }
+
         /** Each rim of the patch where it now lies, by the edge it was. */
         private val rims: Map<Edge, Curve> by lazy { neighbours.associate { (edge, beside) -> edge to rim(edge, beside) } }
 
@@ -157,10 +166,8 @@ internal class BlendPatchAnew(
                 curve is Line -> (end - start).normalized().let { way ->
                     if ((way dot curve.direction) < 0.0) Line(end, way * -1.0) else Line(start, way)
                 }
-                curve is BSplineCurve -> laid(edge, curve, on, start, end)
-                else -> notBuilt(
-                    "a patch where rounds meet whose rim beside ${beside.name} is a ${curve::class.simpleName} is not made anew yet",
-                )
+                // Any other rim, a circle on a curved face among them, is moved as the B-spline it is written as.
+                else -> laid(edge, splines.getValue(edge), on, start, end)
             }
         }
 
@@ -243,7 +250,23 @@ internal class BlendPatchAnew(
             val ends = listOf(edge.start to start - curve.point(edge.start), edge.end to end - curve.point(edge.end))
             val moved = curve.displaced(ends + inside, ::guess)
             // A rim on a plane is laid in it: its control points moved into the plane keep the curve in it.
-            return if (on is Plane) BSplineCurve(moved.degree, moved.knots, moved.points.map { footOn(on, it) }, moved.weights) else moved
+            val points = if (on is Plane) moved.points.map { footOn(on, it) } else moved.points
+            return pinned(BSplineCurve(moved.degree, moved.knots, points, moved.weights), edge, start, end)
+        }
+
+        /**
+         * [curve] ending exactly at [start] and [end], where it ends at the ends of [edge]'s span: its end control
+         * points are its ends there, and a fit that meets each only as nearly as it meets the rest is put right. The rims
+         * either side of a corner then meet at it, and the patch fits both there.
+         */
+        private fun pinned(curve: BSplineCurve, edge: Edge, start: Vec3, end: Vec3): BSplineCurve {
+            if (curve.weights != null) return curve
+            val (first, last) = curve.knots.first() to curve.knots.last()
+            val clamped = { at: Double -> curve.knots.count { it == at } > curve.degree }
+            val points = curve.points.toMutableList()
+            if (edge.start == first && clamped(first)) points[0] = start
+            if (edge.end == last && clamped(last)) points[points.size - 1] = end
+            return BSplineCurve(curve.degree, curve.knots, points, null)
         }
 
         override val surface: Surface by lazy {
@@ -251,7 +274,8 @@ internal class BlendPatchAnew(
             // Points along each rim, each with how far it goes.
             val rimsMoved = neighbours.map { (edge, _) ->
                 (0..RIM_POINTS).map { edge.start + (edge.end - edge.start) * it / RIM_POINTS }.map { t ->
-                    edge.curve.point(t).let { p -> p to onRim(rims.getValue(edge), edge, t) - p }
+                    (if (rims.getValue(edge) is BSplineCurve) splines.getValue(edge) else edge.curve).point(t)
+                        .let { p -> p to onRim(rims.getValue(edge), edge, t) - p }
                 }
             }
             val targets = rimsMoved.flatten().map { (p, by) -> was.parameters(p) to by }
@@ -265,14 +289,13 @@ internal class BlendPatchAnew(
                 }
                 weights.fold(Vec3.ZERO) { sum, (weight, by) -> sum + by * weight } / weights.sumOf { it.first }
             }
+            val fit = tolerance.linear * FIT
             val (us, vs) = targets.map { it.first.x } to targets.map { it.first.y }
             // A net too coarse to follow the rims is made finer where the patch lies, a knot in each piece there.
             generateSequence(was) { it.refined(halves(it.knotsU, us.min(), us.max()), halves(it.knotsV, vs.min(), vs.max())) }
                 .take(REFINES + 1)
                 .map { net -> net.displaced(targets, inside) }
-                .firstOrNull { moved ->
-                    targets.all { (uv, by) -> moved.point(uv).distanceTo(was.point(uv) + by) <= tolerance.linear * FIT }
-                }
+                .firstOrNull { moved -> targets.all { (uv, by) -> moved.point(uv).distanceTo(was.point(uv) + by) <= fit } }
                 ?: notBuilt("a patch where rounds meet cannot be made to follow its rims where the move puts them")
         }
 
@@ -342,6 +365,9 @@ internal class BlendPatchAnew(
 
         /** How many steps a corner takes towards where the faces round it meet. */
         const val SETTLING = 8
+
+        /** How near a rim's curve its cubic is written, as a share of the resolution. */
+        const val RESAMPLED = 1e-2
 
         /** How many times the net is made finer, at most, to follow the rims. */
         const val REFINES = 4

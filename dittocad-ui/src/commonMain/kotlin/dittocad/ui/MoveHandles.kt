@@ -9,7 +9,6 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.DraftFeature
-import dittocad.model.document.Element
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
@@ -19,7 +18,6 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.MirrorFeature
-import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneCutFeature
@@ -41,13 +39,21 @@ fun originHandlesOf(feature: Feature, parameters: Map<String, Quantity>, scope: 
         moveHandleOf(written, parameters, scope, movingAxesOf(feature.definition)) { Target.Origin(it) }
     }.orEmpty()
 
-/** The move handle of [element], its origin [written] from where what holds it stands, [scope]. */
-fun elementHandlesOf(element: Element, parameters: Map<String, Quantity>, scope: Vec3): List<Handle> =
-    moveHandleOf(element.origin, parameters, scope) { Target.ElementOrigin(element.id, it) }
-
-/** The move handle of [part], at its origin among the document's parts. */
-fun partHandlesOf(part: Part, parameters: Map<String, Quantity>): List<Handle> =
-    moveHandleOf(part.origin, parameters, Vec3.ZERO) { Target.PartOrigin(part.id, it) }
+/**
+ * The move handle of [movers], standing at the first's own origin where it stands: an arrow along each of its own
+ * axes, as it is turned (report: "the move handle is not showing in the correct orientation"), each setting how far
+ * along that axis it stands, the rest carried with it. Its location and rotation are all it sets, never its origin.
+ */
+internal fun Session.locationHandlesOf(movers: List<Mover>): List<Handle> {
+    val first = movers.firstOrNull() ?: return emptyList()
+    val place = placeOf(first)
+    val at = place.point(originOf(first))
+    return AXIS_DIRECTIONS.mapIndexed { axis, own ->
+        val direction = place.direction(own).normalized()
+        val term = Term(Target.Along(movers, direction), at dot direction, 1.0)
+        Handle(HandleName.LOCATION[axis], at, direction, at dot direction, Moves.Numbers(listOf(term)), free = true, gizmoAxis = axis)
+    }
+}
 
 /**
  * The move handle of an origin [written] as three lengths with [parameters], from [scope]: an arrow along each of the

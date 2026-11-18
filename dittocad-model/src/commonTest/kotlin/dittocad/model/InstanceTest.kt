@@ -40,7 +40,7 @@ class InstanceTest {
     /** A lug element at (10, 0, 0): a 10 × 10 × 4 mm plate and a 4 mm pin 6 mm tall on it, added together. */
     private fun lug(): Part {
         val (start, element) = Part().addingElement("lug")
-        val placed = start.copy(elements = start.elements.map { it.copy(origin = listOf("10 mm", "0 mm", "0 mm")) })
+        val placed = start.copy(elements = start.elements.map { it.copy(location = listOf("10 mm", "0 mm", "0 mm")) })
         return placed
             .adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "4 mm"), element = element).first
             .adding(
@@ -98,7 +98,7 @@ class InstanceTest {
                 if (it.id ==
                     lug
                 ) {
-                    it.copy(origin = listOf("15 mm", "0 mm", "0 mm"))
+                    it.copy(location = listOf("15 mm", "0 mm", "0 mm"))
                 } else {
                     it
                 }
@@ -107,7 +107,7 @@ class InstanceTest {
         assertSameBut(evaluate(sourceMoved), lug, instance, Vec3(25.0, 0.0, 0.0))
         // The instance moved alone.
         val instanceMoved = sourceMoved.copy(
-            elements = sourceMoved.elements.map { if (it.id == instance) it.copy(origin = listOf("40 mm", "5 mm", "0 mm")) else it },
+            elements = sourceMoved.elements.map { if (it.id == instance) it.copy(location = listOf("40 mm", "5 mm", "0 mm")) else it },
         )
         assertSameBut(evaluate(instanceMoved), lug, instance, Vec3(25.0, 5.0, 0.0))
     }
@@ -143,13 +143,13 @@ class InstanceTest {
         val (part, instance) = lug().instancing(lug, "lug 2", listOf("0 mm", "0 mm", "0 mm"))
         val turned = part.copy(
             elements = part.elements.map {
-                if (it.id == instance) it.copy(link = it.link?.copy(angles = listOf("0 deg", "0 deg", "90 deg"))) else it
+                if (it.id == instance) it.copy(rotation = listOf("0 deg", "0 deg", "90 deg")) else it
             },
         )
         val bounds = evaluate(turned).bodies.getValue(BodyId.of(FeatureId(instance.value), "F1")).bounds
         assertNear(Vec3(0.0, 0.0, 0.0), bounds.min, "a quarter turn about Z through (10, 0, 0)")
         assertNear(Vec3(10.0, 10.0, 10.0), bounds.max, "the pin stands as tall")
-        assertEquals("it is turned, and an element cannot be turned yet", turned.whyNotUnlinkable(instance))
+        assertEquals(null, turned.whyNotUnlinkable(instance), "a turned instance unlinks, turned as it is")
     }
 
     @Test

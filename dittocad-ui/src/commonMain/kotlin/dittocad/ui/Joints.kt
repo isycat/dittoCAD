@@ -25,11 +25,11 @@ import kotlin.math.abs
 /** The document's parts placed so its joints hold, as each part is made now. */
 internal fun Session.joined(): Joined = placing?.joined ?: Joined(emptyMap(), emptyMap(), 0)
 
-/** How part [part] is drawn from where the part being edited is: placed where its joints put it, seen from that part. */
+/** How part [part] is drawn from where the part opened stands: placed where its joints put it, seen from that part. */
 internal fun Session.seenFromActive(part: PartId): Transform {
     val placements = joined().placements
-    val active = placements[active] ?: Transform.IDENTITY
-    return active.inverse() after (placements[part] ?: Transform.IDENTITY)
+    val seen = placements[seenAs] ?: Transform.IDENTITY
+    return seen.inverse() after (placements[part] ?: Transform.IDENTITY)
 }
 
 /** The two faces picked, of two parts, while the document is looked at whole: what a joint joins. */

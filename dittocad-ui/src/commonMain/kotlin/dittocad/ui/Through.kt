@@ -160,9 +160,9 @@ internal fun distinct(names: List<String>): List<String> {
 internal fun hiddenLayers(session: Session): List<HiddenLayer> {
     val colour = MaterialTheme.colorScheme.primary.toArgb()
     val (gap, width) = with(LocalDensity.current) { STRIPE_GAP.toPx() to STRIPE_WIDTH.toPx() }
-    val selected = highlightedFaces(session, session.view.selection).filterNot { session.view.drawing.seeThrough(it.body) }
+    val selected = highlightedFaces(session, session.view.selection).filterNot { session.view.seeThrough(it.body) }
         .takeIf { session.view.selectionThrough }.orEmpty()
-    val pointed = (session.view.through?.pointed as? Pick.OnFace)?.key?.takeUnless { session.view.drawing.seeThrough(it.body) }
+    val pointed = (session.view.through?.pointed as? Pick.OnFace)?.key?.takeUnless { session.view.seeThrough(it.body) }
     return listOfNotNull(
         selected.takeIf { it.isNotEmpty() }?.let { HiddenLayer(it, colour, SELECTED_BEHIND, SELECTED_STRIPE, gap, width) },
         pointed?.let { HiddenLayer(listOf(it), colour, POINTED_BEHIND, POINTED_STRIPE, gap, width) },

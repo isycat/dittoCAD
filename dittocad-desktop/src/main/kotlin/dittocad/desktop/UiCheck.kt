@@ -17,7 +17,6 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
-import dittocad.model.document.PartId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
 import dittocad.render.Offscreen
@@ -379,13 +378,12 @@ internal class UiRun(private val worker: java.util.concurrent.ExecutorService, d
             val camera = session.view.camera
             val scene = session.view.drawing.scene
             val picking = Picking(scene)
-            val ids = session.document.parts.map { it.id }.toSet()
             scene.bodies.maxBy { body ->
                 body.body.edges.filter { seen(picking, camera, it.midpoint) }.maxOfOrNull { edge ->
                     val ends = listOf(edge.startVertex.position, edge.endVertex.position).map { camera.project(it, width, height)?.pixel }
                     if (ends.any { it == null }) 0.0 else ends[0]!!.distanceTo(ends[1]!!)
                 } ?: 0.0
-            }.id.substringBefore(PART_MARK).let(::PartId).takeIf { it in ids } ?: session.active
+            }.id.let(session.view.drawing::partOf)
         }
         step("entering the part seen most, framed") {
             session.view.enterPart(part)
@@ -696,6 +694,3 @@ private fun seen(picking: Picking, camera: Camera, point: Vec3): Boolean {
     val (ray, along) = camera.sightOf(point)
     return (picking.hitAt(ray)?.second ?: Double.POSITIVE_INFINITY) >= along - SEEN_SLACK * maxOf(1.0, abs(along))
 }
-
-/** What tells a part's id from its body's in the ids of the bodies the view draws of parts not being edited. */
-private const val PART_MARK = ":"

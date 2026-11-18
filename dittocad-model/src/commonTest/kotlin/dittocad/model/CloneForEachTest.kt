@@ -38,7 +38,17 @@ class CloneForEachTest {
     private fun part(): Part {
         val (one, left) = Part().addingElement("left")
         val (two, right) = one.addingElement("right")
-        val placed = two.copy(elements = two.elements.map { if (it.id == right) it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) else it })
+        val placed = two.copy(
+            elements = two.elements.map {
+                if (it.id ==
+                    right
+                ) {
+                    it.copy(location = listOf("5 mm", "0 mm", "0 mm"))
+                } else {
+                    it
+                }
+            },
+        )
         return placed.adding("plate", block("0 mm"), element = left).first
             .adding("block", block("20 mm"), element = right).first
             .adding("slot", cut).first

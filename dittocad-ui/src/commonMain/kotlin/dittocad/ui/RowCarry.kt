@@ -26,9 +26,10 @@ import dittocad.model.evaluation.unreached
 
 /**
  * Where a row carried in the elements panel goes: into [element], or to the part's own level where that is null; a
- * sketch's row taking a sketch carried, into [sketch].
+ * sketch's row taking a sketch carried, into [sketch]; an assembly's row taking a part or an assembly carried, into
+ * [members]' level.
  */
-data class Into(val element: ElementId?, val sketch: FeatureId? = null)
+data class Into(val element: ElementId?, val sketch: FeatureId? = null, val members: AssemblyLevel? = null)
 
 /** Where a carried row would go if let go now. */
 sealed interface Drop {
@@ -114,6 +115,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
     fun pull(by: Offset, pointer: Offset) {
         val item = carried ?: return
         this.by = by
+        if (pulledApart(item, pointer)) return
         // The middle of a row that takes things in; else the nearer half of another row.
         val taker = takers.entries.firstOrNull { (into, bounds) -> pointer in bounds.middle(into) && moved(item, into) != null }
         val unreached = taker?.key?.let { unreachedInto(item, it) }
@@ -126,6 +128,36 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
         held = unreached ?: (placing as? RowPlace.Held)?.why?.takeIf { inside == null }
         line = near?.takeIf { taker == null && placing != null }?.let(::lineOf)
         heldAt = held?.let { taker?.value?.bottomLeft ?: line?.first }
+    }
+
+    // A part or an assembly carried: into an assembly's row at its middle, else beside another part's or assembly's row.
+    private fun pullMember(item: Selection, pointer: Offset) {
+        val taker = takers.entries.firstOrNull { (into, bounds) ->
+            into.members != null && pointer in bounds.middle(into) && session.movedMember(item, into) != null
+        }
+        val near = rows.entries.firstOrNull { (row, bounds) -> row != item && memberOf(row) != null && pointer in bounds }
+            ?.let { (row, bounds) -> Drop.Beside(row, after = pointer.y > bounds.center.y) }
+        val beside = near?.takeIf { taker == null && session.besideMember(item, it) != null }
+        over = taker?.key?.let(Drop::Inside) ?: beside
+        line = beside?.let(::lineOf)
+        held = null
+        heldAt = null
+    }
+
+    // A part, an assembly or a piece carried, each of which goes by its own rules; false for any other row.
+    private fun pulledApart(item: Selection, pointer: Offset): Boolean = when {
+        memberOf(item) != null -> true.also { pullMember(item, pointer) }
+        item is Selection.Body || item is Selection.Bodies -> true.also { pullPiece(item, pointer) }
+        else -> false
+    }
+
+    // A piece goes nowhere, and says why wherever it is held over another row.
+    private fun pullPiece(item: Selection, pointer: Offset) {
+        val near = rows.entries.firstOrNull { (row, bounds) -> row != item && pointer in bounds }
+        over = null
+        line = null
+        held = PIECE_HELD.takeIf { near != null }
+        heldAt = near?.value?.bottomLeft
     }
 
     // The line a row put where [drop] says would stand on: the top or the bottom of the row it goes beside.
@@ -150,13 +182,24 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
     /** Lets go of the carried row: what it stands for goes where it is over, and is selected there. */
     fun letGo() {
         val item = carried ?: return
-        when (val drop = over) {
-            is Drop.Inside -> moved(item, drop.into)?.also { drop.into.element?.let(opened) }
-            is Drop.Beside -> session.placing(item, drop)
-            null -> null
-        }?.let { next ->
-            session.change(next)
-            session.view.select(item)
+        if (memberOf(item) != null) {
+            when (val drop = over) {
+                is Drop.Inside -> session.movedMember(item, drop.into)
+                is Drop.Beside -> session.besideMember(item, drop)
+                null -> null
+            }?.let { next ->
+                session.changeDocument(next)
+                session.view.select(item)
+            }
+        } else {
+            when (val drop = over) {
+                is Drop.Inside -> moved(item, drop.into)?.also { drop.into.element?.let(opened) }
+                is Drop.Beside -> session.placing(item, drop)
+                null -> null
+            }?.let { next ->
+                session.change(next)
+                session.view.select(item)
+            }
         }
         carried = null
         by = Offset.Zero
@@ -171,7 +214,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
     // An element's or a sketch's row takes things into it at its middle, leaving its top and bottom for going beside it;
     // the part's row, which nothing goes beside, takes them anywhere on it.
     private fun Rect.middle(into: Into): Rect = when {
-        into.element == null && into.sketch == null -> this
+        into.element == null && into.sketch == null && into.members == null -> this
         else -> Rect(left, top + height / EDGE_SHARE, right, bottom - height / EDGE_SHARE)
     }
 
@@ -185,6 +228,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
      * sketch in another, let go on the part's row, out to the part's own level as well; anything else into an element.
      */
     private fun moved(item: Selection, into: Into): Part? {
+        if (into.members != null) return null
         val sketch = (item as? Selection.Feature)?.id?.takeIf { sketchOf(session, it) != null }
         val parent = sketch?.let { sketchOf(session, it)?.parent }
         return when {
@@ -220,11 +264,11 @@ fun Part.movingInto(item: Selection, into: ElementId?): Part? = when (item) {
  */
 fun Session.holdsPick(item: Selection): Boolean {
     val makers = when (val picked = view.selection) {
-        is Selection.Faces -> picked.faces.map { makerOf(it.face.name) }
+        is Selection.Faces -> picked.faces.map { makerOf(it) }
         is Selection.Edges -> picked.edges.map { BodyId(it.body).creator }
         is Selection.Vertices -> picked.vertices.map { BodyId(it.body).creator }
         is Selection.Mixed ->
-            picked.faces.map { makerOf(it.face.name) } + picked.edges.map { BodyId(it.body).creator } +
+            picked.faces.map { makerOf(it) } + picked.edges.map { BodyId(it.body).creator } +
                 picked.vertices.map { BodyId(it.body).creator }
         else -> return false
     }.toSet()

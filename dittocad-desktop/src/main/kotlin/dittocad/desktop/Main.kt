@@ -1,18 +1,29 @@
 package dittocad.desktop
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.awt.SwingWindow
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.ApplicationScope
+import androidx.compose.ui.window.FrameWindowScope
+import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowExceptionHandler
+import androidx.compose.ui.window.WindowExceptionHandlerFactory
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
-import androidx.compose.ui.window.rememberWindowState
 import com.isycat.compose.startup.OpeningCard
 import com.isycat.compose.ui.TitleBarWindow
 import com.isycat.compose.ui.WindowsTitleBar
@@ -33,14 +44,21 @@ import dittocad.ui.ModelSurface
 import dittocad.ui.ReportFolders
 import dittocad.ui.Session
 import dittocad.ui.Workspace
+import dittocad.ui.caught
 import dittocad.ui.handleKey
 import dittocad.ui.selectHoleWall
+import dittocad.ui.warmInterface
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.EncodedImageFormat
+import java.awt.AWTEvent
+import java.awt.Toolkit
+import java.awt.event.ContainerEvent
 import java.io.File
 import java.nio.file.Path
 import java.util.jar.JarFile
 import javax.imageio.ImageIO
+import javax.swing.RootPaneContainer
+import javax.swing.SwingUtilities
 
 /**
  * Skia's frame watcher asks for a whole collection every 30 s once a thousand frames are drawn, which at 240 Hz is
@@ -56,6 +74,23 @@ private fun neverCollectOnASchedule() {
 }
 
 /**
+ * Gives every window the app makes the app's background as it is made, before Windows creates it: a window given it
+ * only once shown painted its first frame white under the interface. A
+ * window made by a check is given it as it is made too ([checkWindow]).
+ */
+private fun darkWindows(background: java.awt.Color) = Toolkit.getDefaultToolkit().addAWTEventListener(
+    { event ->
+        val container = (event as? ContainerEvent)?.container
+        val window = container?.let { SwingUtilities.getWindowAncestor(it) ?: it as? java.awt.Window }
+        if (window != null && !window.isDisplayable && window.background != background) {
+            window.background = background
+            (window as? RootPaneContainer)?.contentPane?.background = background
+        }
+    },
+    AWTEvent.CONTAINER_EVENT_MASK,
+)
+
+/**
  * Opens the app in a window on the start page, its title bar the app's own on Windows, with the opening card showing
  * what it is doing until the window has drawn, and opens each file named after it, as a double click on one names it.
  * With `--snapshot <png> [--select-hole] [--palette] [--card <png>]` it instead opens the files named, renders the
@@ -64,6 +99,7 @@ private fun neverCollectOnASchedule() {
  */
 fun main(args: Array<String>) {
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
+    darkWindows(java.awt.Color(DittoColorScheme.background.toArgb()))
     if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
     launch.gpuCheck?.let { gpuCheck(it, launch.files) }
     launch.uiCheck?.let { uiCheck(it, launch.files, launch.uiEdits) }
@@ -84,46 +120,19 @@ fun main(args: Array<String>) {
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card?.step(OPENING_WINDOW)
     application {
-        // Where the window was left last time, or centred the first time; a check's window opens where it is checked,
-        // off every screen, never where a person left the app's window.
-        val state = if (launch.orbitCheck != null) {
-            val (x, y) = checkPlace()
-            rememberWindowState(position = WindowPosition(x.dp, y.dp), size = DpSize(1440.dp, 900.dp))
-        } else {
-            rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
-        }
         val icon = rememberAppIcon()
         // Closing the window asks first when a part has changes not saved.
         val close = { if (workspace.documents.none(Session::dirty)) exitApplication() else workspace.quitting = true }
         // Keys nothing in the window took, should the keyboard rest outside its content, still reach the keymap.
         val keys = { event: KeyEvent -> handleKey(workspace, event) }
-        Window(onCloseRequest = close, title = APP_NAME, icon = icon, state = state, onKeyEvent = keys) {
-            // The window's own background shows wherever nothing is drawn yet: all of it until the first frame, and the
-            // model's place, which the interface leaves clear, until the GPU's first. Dark, as the app is, before it shows.
-            window.background = java.awt.Color(DittoColorScheme.background.toArgb())
-            window.contentPane.background = window.background
-            SideEffect { frame = window }
-            val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
-            LaunchedEffect(Unit) {
-                WindowsTitleBar.setDarkMode(window, enabled = true)
-                // The first frame has drawn by the time the second one starts.
-                withFrameNanos { }
-                // As soon as the window is there, while the start page covers the model's place (or before a file named
-                // at launch has opened): the GPU makes ready all a model's first picture and first turns need.
-                (drawing as? ModelSurface)?.warmUp()
-                withFrameNanos { }
-                card?.close()
-            }
-            launch.orbitCheck?.let { seconds ->
-                // The check's window is never seen and never takes the keyboard: far off every screen, or where
-                // dittocad.checkAt=x,y puts it, which must be off every screen too (just past the edge of the screen it
-                // is to be paced by: windows are paced by the screen nearest them).
-                SideEffect {
-                    window.isAutoRequestFocus = false
-                    window.focusableWindowState = false
-                    val (x, y) = checkPlace()
-                    window.setLocation(x, y)
-                }
+        val seconds = launch.orbitCheck
+        if (seconds != null) {
+            // The check's window is never seen: a tool window with no button on the taskbar, never focused, far off every
+            // screen (or where dittocad.checkAt=x,y puts it, off every screen too, just past the edge of the screen it is
+            // paced by: windows are paced by the screen nearest them).
+            SwingWindow(onKeyEvent = keys, create = { checkWindow("$APP_NAME orbit check") }, dispose = ComposeWindow::dispose) {
+                SideEffect { frame = window }
+                Opened(drawing, card = null)
                 LaunchedEffect(Unit) {
                     // The window closes however the check ends: one that failed never stays on the screen.
                     try {
@@ -132,9 +141,64 @@ fun main(args: Array<String>) {
                         exitApplication()
                     }
                 }
+                App(workspace, PictureWindow, icon, quit = ::exitApplication)
             }
+            return@application
+        }
+        // Where the window was left last time, or centred the first time.
+        val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
+        CaughtWindow(workspace, state, icon, close, keys) {
+            // The window's own background shows wherever nothing is drawn yet: all of it until the first frame, and the
+            // model's place, which the interface leaves clear, until the GPU's first. Dark, as the app is, before it shows.
+            window.background = java.awt.Color(DittoColorScheme.background.toArgb())
+            window.contentPane.background = window.background
+            SideEffect { frame = window }
+            val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
+            LaunchedEffect(Unit) { WindowsTitleBar.setDarkMode(window, enabled = true) }
+            Opened(drawing, card)
             App(workspace, titleBar, icon, quit = ::exitApplication)
         }
+    }
+}
+
+/**
+ * The app's window, where a fault never shows as a bare dialog nor closes it: it is logged, what was under way is taken
+ * back, and the tab says so (report 593). Faults on other threads go the same way.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ApplicationScope.CaughtWindow(
+    workspace: Workspace,
+    state: WindowState,
+    icon: Painter?,
+    onCloseRequest: () -> Unit,
+    onKeyEvent: (KeyEvent) -> Boolean,
+    content: @Composable FrameWindowScope.() -> Unit,
+) {
+    val faults = remember(workspace) {
+        Thread.setDefaultUncaughtExceptionHandler { _, fault -> workspace.caught(fault) }
+        WindowExceptionHandlerFactory { WindowExceptionHandler { fault -> workspace.caught(fault) } }
+    }
+    CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides faults) {
+        Window(onCloseRequest = onCloseRequest, title = APP_NAME, icon = icon, state = state, onKeyEvent = onKeyEvent, content = content)
+    }
+}
+
+/**
+ * Once the window's first frame has drawn: the GPU makes ready all a model's first picture and first turns need, while
+ * the start page covers the model's place (or before a file named at launch has opened), the interface a first pick
+ * composes is warmed off the window's thread ([warmInterface]), and the opening [card] closes.
+ */
+@Composable
+private fun Opened(drawing: ModelDrawing, card: OpeningCard?) {
+    LaunchedEffect(Unit) {
+        // The first frame has drawn by the time the second one starts.
+        withFrameNanos { }
+        (drawing as? ModelSurface)?.warmUp()
+        // And what the window composes for a first pick, off its thread.
+        warmInterface()
+        withFrameNanos { }
+        card?.close()
     }
 }
 

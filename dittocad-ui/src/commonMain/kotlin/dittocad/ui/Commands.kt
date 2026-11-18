@@ -79,9 +79,10 @@ import kotlin.reflect.KClass
 /**
  * A user-visible action with a stable id, its menu ([category]) and its icon. The command palette, the menu, the
  * selection's actions and key bindings all run the same commands, so each action exists once. [forSelection] marks the
- * actions offered beside a selection. One that does one thing or its opposite by what it acts on, as hide and show, is
- * named and drawn by what it does now through [looks]; its [title] and [icon] name it where nothing is acted on, as
- * among the keys.
+ * actions offered beside a selection, in its right-click menu and, unless [inBar] is false, its action bar, wherever
+ * [offeredFor] says what is picked is what the action is for (docs/ux-standards.md §14). One that does one thing or its
+ * opposite by what it acts on, as hide and show, is named and drawn by what it does now through [looks]; its [title]
+ * and [icon] name it where nothing is acted on, as among the keys.
  */
 class Command(
     val id: String,
@@ -91,8 +92,16 @@ class Command(
     val forSelection: Boolean = false,
     val available: (Workspace) -> Boolean = { true },
     val looks: (Workspace) -> Look? = { null },
+    val inBar: Boolean = true,
+    val offeredFor: (Workspace) -> Boolean = { true },
     val run: (Workspace) -> Unit,
 )
+
+/** Whether [this] is offered in the selection's right-click menu in [workspace] now. */
+fun Command.inMenu(workspace: Workspace): Boolean = forSelection && available(workspace) && offeredFor(workspace)
+
+/** Whether [this] is offered in the selection's action bar in [workspace] now. */
+fun Command.onBar(workspace: Workspace): Boolean = inBar && inMenu(workspace)
 
 /** What suppressing a feature is called: it stays defined, and the model is made as if it were not there. */
 const val SUPPRESS = "Suppress"
@@ -112,7 +121,7 @@ fun Command.lookIn(workspace: Workspace): Look = looks(workspace) ?: Look(title,
 /** Whether command [id] can run now. */
 fun Workspace.available(id: String): Boolean = commands.firstOrNull { it.id == id }?.available?.invoke(this) ?: false
 
-/** The commands every view offers; the palette and the menu list them all, those not available now greyed out. */
+/** The commands every view offers; the palette lists those that can run now. */
 object Commands {
     const val NEW_TAB = "document.new-tab"
     const val NEW_DOCUMENT = "document.new"
@@ -220,7 +229,8 @@ object Commands {
         Command(NEW_TAB, "New tab", FILE, Icons.Outlined.Tab) { it.openStart() },
         Command(NEW_DOCUMENT, "New document", FILE, Icons.Outlined.Add) { it.newDocument() },
         Command(ADD_PART, "Add part", PART, Icons.Outlined.ViewInAr, available = { it.hasPart() }) { it.session.addPart() },
-        Command(CLOSE_TAB, "Close tab", FILE, Icons.Outlined.Close) { it.requestClose(it.shown) },
+        // The start page never closes.
+        Command(CLOSE_TAB, "Close tab", FILE, Icons.Outlined.Close, available = { it.shown != Tab.Start }) { it.requestClose(it.shown) },
         Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
             checkNotNull(it.files).request(FileRequest.Open)
         },
@@ -243,6 +253,7 @@ object Commands {
             FILE,
             Icons.AutoMirrored.Outlined.OpenInNew,
             forSelection = true,
+            inBar = false,
             available = { it.files != null && it.front?.importedFrom() != null },
         ) { checkNotNull(it.files).request(FileRequest.OpenAt(checkNotNull(it.session.importedFrom()))) },
         Command(SAVE, "Save", FILE, Icons.Outlined.Save, available = { it.canSave() }) { it.save(ask = false) },
@@ -274,10 +285,11 @@ object Commands {
             EDIT,
             Icons.Outlined.FileCopy,
             forSelection = true,
+            inBar = false,
             available = { !it.typing && it.copyPicked()?.pastesIn(it) == true },
         ) { it.copyPicked()?.pasteIn(it) },
-        Command(COPY, "Copy", EDIT, Icons.Outlined.ContentCopy, available = { !it.typing && it.copyPicked() != null }) {
-            it.copied = it.copyPicked()
+        Command(COPY, "Copy", EDIT, Icons.Outlined.ContentCopy, available = { !it.typing && it.copyForPaste() != null }) {
+            it.copied = it.copyForPaste()
         },
         Command(PASTE, "Paste", EDIT, Icons.Outlined.ContentPaste, available = { !it.typing && it.copied?.pastesIn(it) == true }) {
             checkNotNull(it.copied).pasteIn(it)
@@ -417,6 +429,7 @@ object Commands {
             Icons.Outlined.DriveFileRenameOutline,
             // On every named thing's own menu, in the list and on the model (owner report 278), its row shown to rename in.
             forSelection = true,
+            inBar = false,
             available = { it.onPart { session -> session.view.selection.renamable() } },
         ) { workspace ->
             workspace.panels.unfold(Panel.ELEMENTS)
@@ -442,12 +455,12 @@ object Commands {
             available = { it.onPart { session -> session.canUngroup() } },
         ) { it.session.ungroup() },
         // A fillet, chamfer, shell or draft across elements: one in each, sharing the size they are made around (report 452).
-        Command(SEPARATE, "Separate by element", ELEMENT, Icons.Outlined.AccountTree, forSelection = true, available = {
+        Command(SEPARATE, "Separate by element", ELEMENT, Icons.Outlined.AccountTree, forSelection = true, inBar = false, available = {
             it.onPart { session -> session.separable() != null }
         }) { it.session.separateByElement() },
         lockCommand(ELEMENT),
         // An add, cut or intersection acting in several elements: a linked one in each, edited as one (report 451).
-        Command(CLONE_FOR_EACH, CLONE_FOR_EACH_TITLE, ELEMENT, Icons.Outlined.AccountTree, forSelection = true, available = {
+        Command(CLONE_FOR_EACH, CLONE_FOR_EACH_TITLE, ELEMENT, Icons.Outlined.AccountTree, forSelection = true, inBar = false, available = {
             it.onPart { session -> session.clonable() }
         }) { it.session.cloneForEach() },
         Command(
@@ -456,6 +469,7 @@ object Commands {
             ELEMENT,
             Icons.Outlined.LinkOff,
             forSelection = true,
+            inBar = false,
             available = { it.hasPart { session -> session.view.sketch.feature == null && session.linkedSelection() } },
         ) { it.session.unlinkSelected() },
         Command(
@@ -489,15 +503,15 @@ object Commands {
             SELECTION,
             Icons.Outlined.CenterFocusStrong,
             forSelection = true,
-            available = { it.onPart { session -> session.view.isolated || !session.selectedShown().isEmpty() } },
+            available = { it.onPart { session -> session.view.isolated || session.selectedShown().isolates } },
             looks = { workspace ->
                 workspace.front?.takeIf { session ->
-                    session.selectedShown().let { it.isEmpty() || session.view.isIsolated(it) } && session.view.isolated
+                    session.selectedShown().let { !it.isolates || session.view.isIsolated(it) } && session.view.isolated
                 }?.let { Look(STOP_ISOLATING, Icons.Outlined.CenterFocusWeak) }
             },
         ) { workspace ->
             val shown = workspace.session.selectedShown()
-            if (shown.isEmpty()) workspace.session.view.stopIsolating() else workspace.session.view.isolate(shown)
+            if (!shown.isolates) workspace.session.view.stopIsolating() else workspace.session.view.isolate(shown)
         },
         Command(
             SELECT_FEATURE,
@@ -520,6 +534,7 @@ object Commands {
             icon,
             forSelection = true,
             available = { it.onPart { session -> session.blendable().isNotEmpty() && session.onlyPicked(faces = true, edges = true) } },
+            offeredFor = ::onEdgesOrFaces,
         ) { it.session.blend(it.session.blendable(), shape) }
     } + listOf(
         // Faces picked are the openings of the volumes they lie on; a volume or body picked is hollowed closed all round.
@@ -534,6 +549,7 @@ object Commands {
                     (session.pickedFaces().isNotEmpty() || session.pickedBodies().isNotEmpty()) && session.onlyPicked(faces = true)
                 }
             },
+            offeredFor = ::onEdgesOrFaces,
         ) { it.session.shell(it.session.pickedFaces(), it.session.pickedBodies()) },
         Command(
             DRAFT,
@@ -553,32 +569,7 @@ object Commands {
             forSelection = true,
             available = { it.hasPart { session -> session.canCut() } },
         ) { it.session.openCut() },
-        // A plane is made a cutting plane, or plain again: one element either way.
-        Command(
-            CUTTING_PLANE,
-            "Make cutting plane",
-            CREATE,
-            Icons.Outlined.ContentCut,
-            forSelection = true,
-            available = { it.onPart { session -> session.selectedPlane()?.let { plane -> !session.cuts(plane) } == true } },
-        ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = true) },
-        Command(
-            PLAIN_PLANE,
-            "Make plain plane",
-            CREATE,
-            PlaneIcon,
-            forSelection = true,
-            available = { it.onPart { session -> session.selectedPlane()?.let(session::cuts) == true } },
-        ) { it.session.setCutting(checkNotNull(it.session.selectedPlane()), cutting = false) },
-        // A piece, or a side's pieces, of a cutting plane or of a feature set apart, kept as one volume again.
-        Command(
-            KEEP_TOGETHER,
-            "Keep pieces together",
-            SELECTION,
-            Icons.AutoMirrored.Outlined.CallMerge,
-            forSelection = true,
-            available = { it.onPart { session -> session.piecesApart() != null } },
-        ) { it.session.keepPiecesTogether() },
+    ) + planeCutCommands(CREATE, SELECTION) + listOf(
         Command(
             CUT_WITH_FACE,
             "Cut with this face",
@@ -706,31 +697,32 @@ object Commands {
                 workspace.session.mirror(repeated, plane)
             }
         },
-    ) + copyAsInstanceCommand(CREATE) + patternPartsCommand(CREATE) + mirrorPartsCommand(CREATE) + Primitive.entries.map { primitive ->
-        Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
-            it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
-        }
-    } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }) {
-        it.session.add("sphere", sphere(RADIUS))
-    } + listOf(
-        // A tap runs the one way the selection allows, or opens the menu of those it allows, else places it at the origin.
-        Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
-            it.tapTool(HoldTools.PLANE) { it.session.add("plane", ConstructionFeature(Datum.Plane())) }
-        },
-        Command(ADD_LINE, "Add construction line", CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
-            it.tapTool(HoldTools.LINE) { it.session.add("line", ConstructionFeature(Datum.Line())) }
-        },
-        Command(ADD_RAY, "Add construction ray", CREATE, iconOf(Datum.Line(runs = Direction.ALONG)), available = { it.hasPart() }) {
-            it.tapTool(HoldTools.RAY) { it.session.add("ray", ConstructionFeature(Datum.Line(runs = Direction.ALONG))) }
-        },
-        Command(ADD_POINT, "Add construction point", CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
-            it.tapTool(HoldTools.POINT) { it.session.add("point", ConstructionFeature(Datum.Point())) }
-        },
-    ) + HoldTools.COMMANDS + StandardView.entries.map { view ->
-        Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
-            it.session.view.turning = view.direction
-        }
-    } + SelectionGroups.COMMANDS + QuickLists.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL +
+    ) + copyAsInstanceCommand(CREATE) + partMaterialCommand(CREATE) + patternPartsCommand(CREATE) + mirrorPartsCommand(CREATE) +
+        Primitive.entries.map { primitive ->
+            Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
+                it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
+            }
+        } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }) {
+            it.session.add("sphere", sphere(RADIUS))
+        } + listOf(
+            // A tap runs the one way the selection allows, or opens the menu of those it allows, else places it at the origin.
+            Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
+                it.tapTool(HoldTools.PLANE) { it.session.add("plane", ConstructionFeature(Datum.Plane())) }
+            },
+            Command(ADD_LINE, "Add construction line", CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
+                it.tapTool(HoldTools.LINE) { it.session.add("line", ConstructionFeature(Datum.Line())) }
+            },
+            Command(ADD_RAY, "Add construction ray", CREATE, iconOf(Datum.Line(runs = Direction.ALONG)), available = { it.hasPart() }) {
+                it.tapTool(HoldTools.RAY) { it.session.add("ray", ConstructionFeature(Datum.Line(runs = Direction.ALONG))) }
+            },
+            Command(ADD_POINT, "Add construction point", CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
+                it.tapTool(HoldTools.POINT) { it.session.add("point", ConstructionFeature(Datum.Point())) }
+            },
+        ) + HoldTools.COMMANDS + StandardView.entries.map { view ->
+            Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
+                it.session.view.turning = view.direction
+            }
+        } + SelectionGroups.COMMANDS + QuickLists.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL +
         RoleCommands.ALL +
         ReportCommands.ALL
 
@@ -752,16 +744,16 @@ private fun Workspace.canSave() = files != null && document != null
 private fun Workspace.save(ask: Boolean) = checkNotNull(files).request(FileRequest.Save(checkNotNull(document), ask))
 
 /** Whether a document is in front and [test] holds for it. */
-private fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
+internal fun Workspace.hasPart(test: (Session) -> Boolean = { true }) = front?.let(test) == true
 
 /** Whether the arrow keys have a row [by] rows from the last picked to step to, while nothing is typed. */
 private fun Workspace.steps(by: Int) = !typing && hasPart { it.rowStep(by) != null }
 
 /** Whether a document is in front with no sketch open in it, and [test] holds for it: its own selection actions. */
-private fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session -> session.view.sketch.feature == null && test(session) }
+internal fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session -> session.view.sketch.feature == null && test(session) }
 
 /** The document in front, which a command for one is only available with. */
-private val Workspace.session: Session get() = checkNotNull(front) { "no document is in front" }
+internal val Workspace.session: Session get() = checkNotNull(front) { "no document is in front" }
 
 private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
 
@@ -804,6 +796,12 @@ private fun Session.givesFor(kind: KClass<out DatumGeometry>, pick: Pick): Boole
 
 /** The picked faces a feature can name: none of a tool volume's. */
 private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(it.body) == null }
+
+/**
+ * Whether a blend or a shell is offered beside what is picked: on edges and faces, not on whole volumes, where rounding
+ * every edge is reached from the palette and its key.
+ */
+private fun onEdgesOrFaces(workspace: Workspace): Boolean = workspace.front?.pickedBodies()?.isEmpty() == true
 
 /** The bodies a picked volume or body is: what a shell closed all round hollows. */
 private fun Session.pickedBodies(): List<BodyId> = when (val selection = view.selection) {

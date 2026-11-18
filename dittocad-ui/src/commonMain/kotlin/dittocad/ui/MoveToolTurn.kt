@@ -1,0 +1,59 @@
+package dittocad.ui
+
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
+import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceReference
+import dittocad.model.document.TurnAxis
+import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.axisOfFace
+import dittocad.model.evaluation.lineOfEdge
+
+/**
+ * Has the open move tool rotate about what [pick] is: a straight edge, a round face's axis or a construction line,
+ * where it lies now. False, nothing changed, where it is none of them.
+ */
+internal fun Session.turnAbout(pick: Pick?): Boolean {
+    val open = view.tool ?: return false
+    val bodies = evaluation.bodies
+    val about = when (pick) {
+        // A circle or an arc rotates it about the axis of the round face it bounds (report 521).
+        is Pick.OnEdge -> roundAxisOf(pick.key)?.also { view.announce(AXIS_FROM_ROUND) }?.let { lineOf(it) }
+            ?: pick.key.takeIf { it.edge.curve is Line }?.faces?.map { FaceReference(it.value) }?.sortedBy { it.value }
+                ?.takeIf { it.size == 2 }?.let { (first, second) -> lineOfEdge(EdgeReference(first, second), bodies) }
+        is Pick.OnFace -> pick.key.face.takeIf { it.surface is Cylinder || it.surface is Cone }
+            ?.let { axisOfFace(FaceReference(it.name.value), bodies) }?.also { view.announce(AXIS_FROM_ROUND) }
+        is Pick.OnDatum -> (evaluation.datums[pick.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
+        is Pick.OnVertex, null -> null
+    } ?: return false
+    open.about = about
+    open.handle = ToolHandle.ROTATE
+    // The angle opens for typing at once: R, a line clicked, a number typed (owner report 609).
+    view.editingSize = HandleName.TURN_ABOUT_LINE
+    return true
+}
+
+/** Turns what the open move tool moves by [expression], an angle, about the line it rotates about, as one drag would. */
+internal fun Session.turnBy(expression: String) {
+    val open = view.tool ?: return
+    val about = open.about ?: return
+    beginGesture()
+    dragTo(null, listOf(Change(Target.Spin(open.movers, about), expression)))
+    endGesture()
+}
+
+/**
+ * Whether a click on [pick] with the open move tool's rings shown picks the line it rotates about: an edge or a
+ * construction line, with no step to ask for one first. A face or a corner picks what moves, as ever.
+ */
+internal fun Session.turnsAboutClicked(pick: Pick?): Boolean =
+    view.tool?.handle == ToolHandle.ROTATE && (pick is Pick.OnEdge || pick is Pick.OnDatum) && turnAbout(pick)
+
+/** Where [about] lies in the part being edited now; null where it is not there. */
+private fun Session.lineOf(about: TurnAxis): Line? = when (about) {
+    is TurnAxis.Edge -> lineOfEdge(about.edge, evaluation.bodies)
+    is TurnAxis.OfFace -> axisOfFace(about.face, evaluation.bodies)
+    is TurnAxis.Construction -> (evaluation.datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
+    is TurnAxis.Principal, is TurnAxis.Fixed -> null
+}

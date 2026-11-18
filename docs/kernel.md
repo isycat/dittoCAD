@@ -321,6 +321,23 @@ round it are taken a ring at a time, never crossing the rim of an opening into t
 whatever it cuts off from the rest (`Neighbours`), until the gap heals and no other face goes with them. One wall of a
 pocket goes with the pocket, a boss's cap with the boss and what stands on it.
 
+A small round that ran on across a section into its neighbour, as a rim's round over a large upright round, parts
+from it where a move rolls the large round anew. The ball then leaves one side a way before or after it leaves the
+other, and between the two places a stretch of its own is rolled, a pipe named `X[sooner.late|later.early]`
+(`BlendBridges`, `SmallRoundBridgeTest`). Moved again, a stretch's section slides along it, and a stretch whose
+sections meet rolls shut. A stretch rolled past shut, which would open the other way, is refused.
+
+A file's corner blend over a round a move carries is carried with it and rolled anew as the kernel's own round is,
+along the rails it runs into its sides on (`FiledCornerRoundTest`, the door stop's face 31 over round 25). Two things
+about a file's B-spline blend make that possible. It touches its sides as nearly as the file fits it: within
+`LOOSEST_FIT`, not the tolerance (`smoothAlong`). Its rails are told from its arcs by how sharply each edge bends
+across the patch, read off the edges, since along a rail a file's patch may bend any way (`railOf` in `ShiftMove`). A
+blend whose arcs lie further off it than `LOOSEST_FIT` is still refused. A chamfer with one side carried, and every
+other face it meets carried or running on along the move, goes with them and keeps its width, as the chamfer round
+the foot of a wall and its round along the floor (`CarriedChamferTest`, the door stop's 41 and 32), or a countersink
+under a top's lip, which keeps its size as the top moves (`RoundAnewTest`). The owner chose this on 2026-11-18: met
+anew, a chamfer would grow, shrink or close up by the move.
+
 Corners on the curves two faces touch along are placed on those curves (`TouchingCorners`), and a split's short edge
 closes again where a move brings its corners together (`EdgeCollapses`). Where a corner changes more than a split in two
 can say (one corner becoming three, faces merging, a cross recess's flanks), the local re-solve still to be built is

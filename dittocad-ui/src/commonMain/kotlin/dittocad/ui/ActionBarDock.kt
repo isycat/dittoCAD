@@ -62,7 +62,7 @@ internal class Offers {
         val selection = session?.view?.selection
         kept?.takeIf { session?.gesturing == true && it.first === session && it.second == selection }?.let { return it.third }
         asked++
-        return workspace.commands.filter { it.forSelection && it.available(workspace) }.map { it to it.lookIn(workspace) }.also {
+        return workspace.commands.filter { it.onBar(workspace) }.map { it to it.lookIn(workspace) }.also {
             kept = if (session != null && selection != null) Triple(session, selection, it) else null
         }
     }

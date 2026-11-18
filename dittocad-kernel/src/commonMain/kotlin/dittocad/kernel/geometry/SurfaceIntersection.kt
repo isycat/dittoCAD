@@ -104,6 +104,26 @@ private fun aboutAConesAxis(a: Surface, b: Surface, tolerance: Tolerance): Surfa
     else -> null
 }
 
+/**
+ * The branch where [a] and [b] meet that runs through [near], a point of both where they cross, followed through
+ * [region] from there with no search of the region for every branch: as a moved edge's curve, which runs through its
+ * corners, is found first. Null where the pair has a closed form or is traced in smooth pieces, where the two lie near
+ * level with each other at [near], and where no branch is followed from it; the region is then searched.
+ */
+internal fun tracedThrough(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, near: Vec3): IntersectionCurve? {
+    val traced = { s: Surface -> s is BSplineSurface || s is OffsetSurface }
+    val crossing = { (a.gradient(near).normalized() cross b.gradient(near).normalized()).length >= CROSSING }
+    return when {
+        !traced(a) && !traced(b) -> null
+        smoothPieces(a).size > 1 || smoothPieces(b).size > 1 -> null
+        !crossing() || a.coincidesWith(b, tolerance, region.center) -> null
+        else -> branchNear(a, b, near, region)
+    }
+}
+
+/** The least sine of the angle between two surfaces' normals at a point for a branch to be followed from it alone. */
+private const val CROSSING = 0.05
+
 /** Branches traced within [region], for a pair with no closed form. */
 private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")

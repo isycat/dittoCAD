@@ -4,21 +4,18 @@ import dittocad.code.Checked
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Transform
-import dittocad.kernel.math.Vec3
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.NO_TURN
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
-import dittocad.model.document.TurnAxis
-import dittocad.model.document.VolumePlacement
-import kotlin.math.PI
+import dittocad.model.document.UNTURNED
 import kotlin.math.abs
-import kotlin.math.acos
 
 /** The places of the copies pattern [pattern] made in [evaluation], 2 for the first, each a volume of its own. */
 fun Part.copiesOf(pattern: FeatureId, evaluation: Evaluation): List<Int> {
@@ -73,17 +70,21 @@ fun Part.unlinkingCopy(pattern: FeatureId, place: Int, evaluation: Evaluation): 
     val source = feature(definition.source)
     // A copy along a path stands where the path turned and carried it, and one along a line on the model where that line
     // ran as it was made, which no number of the pattern's says alone: it stands there by the move it was made with.
-    val byMove = definition.placement is Placement.Path || (definition.placement as? Placement.Along)?.along != null
+    val byMove = definition.placement is Placement.Path || (definition.placement as? Placement.Along)?.along != null ||
+        (definition.placement as? Placement.Around)?.about != null
+    val frame = evaluation.frameOf(feature.element)
     val moved = if (byMove) {
-        (evaluation.outcomes[pattern] as? FeatureOutcome.Done)?.moves?.getOrNull(place - 2)?.let(::placementFrom)
+        (evaluation.outcomes[pattern] as? FeatureOutcome.Done)?.moves?.getOrNull(place - 2)?.let {
+            standFrom(frame.inverse() after it after frame)
+        }
     } else {
-        placementOf(definition, place - 2, evaluation.parameters.inScope)
+        standOf(definition, place - 2, evaluation.parameters.inScope)
     } ?: return null
-    // A copy is made as the pattern makes its copies: a volume of its own, placed where the copy stood, or added into or
-    // cut from what it targets, its own numbers carried there, since only a volume of its own is placed.
+    // A copy is made as the pattern makes its copies: a volume of its own, standing where the copy stood, or added into or
+    // cut from what it targets, its own numbers carried there, since only a volume of its own is moved whole.
     val cutOrAdded = definition.operation != Operation.NewBody
     val made = source.definition.operation?.let { source.definition.withOperation(definition.operation) } ?: source.definition
-    val (defined, placement) = if (cutOrAdded) made.movedBy(moved.by) to null else made to moved
+    val defined = if (cutOrAdded) made.movedBy(minus(moved.location, moved.origin)) else made
     val (added, copy) = adding("${source.name} $place", defined, feature.priority, feature.element)
     val renames = listOf("${pattern.value}.$place.${source.id.value}" to copy.value, "${pattern.value}/$place" to copy.value)
     val rename = { text: String ->
@@ -91,7 +92,7 @@ fun Part.unlinkingCopy(pattern: FeatureId, place: Int, evaluation: Evaluation): 
     }
     val unlinked = added.features.map {
         when (it.id) {
-            copy -> it.copy(placement = placement)
+            copy -> if (cutOrAdded) it else it.copy(location = moved.location, rotation = moved.rotation, origin = moved.origin)
             pattern -> it.copy(definition = definition.copy(unlinked = (definition.unlinked + place).sorted()))
             else -> it.copy(definition = DocumentFormat.rewritingNames(it.definition, rename))
         }
@@ -99,11 +100,14 @@ fun Part.unlinkingCopy(pattern: FeatureId, place: Int, evaluation: Evaluation): 
     return added.copy(features = unlinked) to copy
 }
 
+/** Where a copy stands: its [origin] at [location], turned by [rotation] through it. */
+private class Stand(val location: List<String>, val rotation: List<String>, val origin: List<String> = AT_ORIGIN)
+
 /**
- * Where [definition]'s copy at [index] among its moves stands, as a placement written in the pattern's own expressions:
- * its row's step along or around, then its row's step across. Null where a number it reads has no value.
+ * Where [definition]'s copy at [index] among its moves stands, written in the pattern's own expressions: its row's step
+ * along or around, then its row's step across. Null where a number it reads has no value.
  */
-private fun placementOf(definition: PatternFeature, index: Int, parameters: Map<String, Quantity>): VolumePlacement? {
+private fun standOf(definition: PatternFeature, index: Int, parameters: Map<String, Quantity>): Stand? {
     val count = numberOf(definition.count, parameters)?.toInt() ?: return null
     val (step, row) = if (index < count - 1) index + 1 to 0 else (index - (count - 1)).let { it % count to it / count + 1 }
     val by = AT_ORIGIN.indices.map { mutableListOf<String>() }
@@ -112,58 +116,33 @@ private fun placementOf(definition: PatternFeature, index: Int, parameters: Map<
     return when (val along = definition.placement) {
         is Placement.Along -> {
             if (step > 0) by[along.axis.ordinal] += "(${along.spacing}) * $step"
-            VolumePlacement(by = written(by))
+            Stand(written(by), UNTURNED)
         }
         is Placement.Around -> {
             val turn = numberOf(along.angle, parameters) ?: return null
             val shares = if (abs(abs(turn) - Repeats.FULL_TURN) <= Tolerance.DEFAULT.angular) count else count - 1
-            VolumePlacement(
-                by = written(by),
-                about = along.about ?: TurnAxis.Principal(along.axis, along.origin),
-                angle = if (step > 0) "(${along.angle}) * $step / $shares" else VolumePlacement().angle,
+            val angle = if (step > 0) "(${along.angle}) * $step / $shares" else NO_TURN
+            Stand(
+                plus(along.origin, written(by)),
+                UNTURNED.mapIndexed { axis, none ->
+                    if (axis ==
+                        along.axis.ordinal
+                    ) {
+                        angle
+                    } else {
+                        none
+                    }
+                },
+                along.origin,
             )
         }
         is Placement.Path -> null
     }
 }
 
-/**
- * [motion], a rigid move, as a placement: turned about a line through the part's origin, fixed along the move's own axis,
- * by its angle, then carried by its lengths.
- */
-private fun placementFrom(motion: Transform): VolumePlacement {
-    val (r0, r1, r2) = Triple(motion.row0, motion.row1, motion.row2)
-    val trace = r0.x + r1.y + r2.z
-    val angle = acos(((trace - 1.0) / 2.0).coerceIn(-1.0, 1.0))
-    val axis = when {
-        angle <= ANGLE_EPSILON -> Vec3.Z
-        PI - angle > ANGLE_EPSILON -> Vec3(r2.y - r1.z, r0.z - r2.x, r1.x - r0.y).normalized()
-        // A half turn: the axis is the column of (R + I) / 2 that is longest.
-        else -> listOf(
-            Vec3(r0.x + 1.0, r1.x, r2.x),
-            Vec3(r0.y, r1.y + 1.0, r2.y),
-            Vec3(r0.z, r1.z, r2.z + 1.0),
-        ).maxBy { it.length }.normalized()
-    }
-    val t = motion.translation
-    return VolumePlacement(
-        by = listOf(t.x, t.y, t.z).map { "${plain(it)} mm" },
-        about = TurnAxis.Fixed(listOf(0.0, 0.0, 0.0), listOf(axis.x, axis.y, axis.z)),
-        angle = if (angle <= ANGLE_EPSILON) VolumePlacement().angle else "${plain(angle * DEGREES_PER_HALF_TURN / PI)} deg",
-    )
-}
-
-private const val ANGLE_EPSILON = 1e-12
-private const val DEGREES_PER_HALF_TURN = 180.0
-private const val PLACES = 1_000_000_000L
-
-/** [value] written out in plain digits to nine places, no exponent, as an expression reads a number. */
-private fun plain(value: Double): String {
-    val scaled = kotlin.math.round(abs(value) * PLACES).toLong()
-    if (scaled == 0L) return "0"
-    val digits = (scaled % PLACES).toString().padStart(9, '0').trimEnd('0')
-    return (if (value < 0) "-" else "") + (scaled / PLACES) + (if (digits.isEmpty()) "" else ".$digits")
-}
+/** [motion], a rigid move in the copy's own scope, as where the copy stands: its origin at the scope's, carried and turned. */
+private fun standFrom(motion: Transform): Stand =
+    Stand(Locating.lengthsWritten(motion.translation), Locating.anglesWritten(Locating.rotationOf(motion)))
 
 /** Whether this stands where its own numbers put it, so carrying them carries it. */
 private fun FeatureDefinition.movesBy(): Boolean = movedBy(listOf("1 mm", "1 mm", "1 mm")) != this

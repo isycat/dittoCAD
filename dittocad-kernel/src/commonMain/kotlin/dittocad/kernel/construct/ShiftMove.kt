@@ -345,10 +345,11 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
     val around = body.faces.filter { other -> other.edges.any { it.startVertex in corners || it.endVertex in corners } }.toSet()
     // A flat face a round runs into is the round's side, not a round: it goes as a piece of the face moved, or stays.
     val alike = { one: Face, other: Face -> coincident(one, other, tolerance) || oneRound(one, other, tolerance) }
-    // A fillet laid along a round that goes rides on it wherever it lies, near the face moved or far ([rides]).
-    val rides = { carried: Face, other: Face -> rides(other, carried.takeUnless(pieces::contains), beside, tolerance) }
+    // A fillet laid along a round that goes rides on it wherever it lies, near the face moved or far ([rides]); a round
+    // rolled along a face that goes, between it and another, goes with it: it runs between them along its length.
+    val rides = { carried: Face, edge: Edge, other: Face -> laidOn(other, carried.takeUnless(pieces::contains), edge, beside, tolerance) }
     val joins = { carried: Face, edge: Edge, other: Face ->
-        (other.surface !is Plane || other in pieces) && (other in around || alike(carried, other) || rides(carried, other)) &&
+        (other.surface !is Plane || other in pieces) && (other in around || alike(carried, other) || rides(carried, edge, other)) &&
             smoothAlong(edge, carried, other, tolerance) && parted(edge, other)
     }
     // The pieces that meet the face at a corner, with no boundary between them to see, are the face to whoever picks it,
@@ -363,7 +364,34 @@ internal fun carriedWith(body: Body, face: Face, by: Vec3, tolerance: Tolerance)
         val joined = fresh.flatMap { from -> beside(from).filter { (edge, other) -> joins(from, edge, other) } }.map { it.second }.toSet()
         (joined - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
     }.last().first
-    return Remaking(carried, pieces, beside, parted, facesAtVertices(body)::getValue, tolerance).carried()
+    // A chamfer goes whole, as a piece of the face moved: never a round to make anew, and a side a round may run into.
+    val chamfers = chamfersCarried(body, carried, beside, parted, tolerance)
+    return Remaking(carried + chamfers, pieces + chamfers, beside, parted, facesAtVertices(body)::getValue, tolerance).carried()
+}
+
+/**
+ * The chamfers that go whole with [whole], the faces a move carries: each chamfer beside them that does not run on
+ * along the move, and every face it meets carried, running on along it, or another such chamfer, as the
+ * chamfer round the foot of a wall and its round carried along the floor, or a countersink under a top's lip. Carried,
+ * it keeps its width, where met anew it would grow, shrink or close up.
+ */
+private fun chamfersCarried(
+    body: Body,
+    whole: Set<Face>,
+    beside: (Face) -> List<Pair<Edge, Face>>,
+    parted: (Edge, Face) -> Boolean,
+    tolerance: Tolerance,
+): Set<Face> {
+    // A cone a carried round runs into, as a countersink under its lip, is a chamfer with its round taken off.
+    val underLip = { face: Face ->
+        face.surface is Cone && beside(face).any { (edge, other) -> other in whole && smoothAlong(edge, face, other, tolerance) }
+    }
+    val chamfers = whole.flatMap(beside).filter { (edge, face) -> face !in whole && parted(edge, face) }.map { it.second }.toSet()
+        .filter { underLip(it) || ChamferMoves.stretchOf(body, it.name, tolerance) != null }.toSet()
+    return generateSequence(chamfers) { kept ->
+        kept.filter { face -> beside(face).all { (edge, other) -> other in whole || other in kept || !parted(edge, other) } }.toSet()
+            .takeIf { it.size < kept.size }
+    }.last()
 }
 
 /**
@@ -452,11 +480,31 @@ private fun lengthwise(edge: Edge, round: Face, other: Face, tolerance: Toleranc
         is Cone -> surface.derivatives(uv).second.normalized()
         is Torus -> surface.derivatives(uv).first.normalized()
         is Pipe -> surface.spine.derivative(uv.x).normalized()
-        // A file's round written as a B-spline runs the way it bends least; a patch that bends alike both ways runs every way.
-        is BSplineSurface -> surface.bending(edge.midpoint).takeIf { it.runs }?.along ?: return true
+        is BSplineSurface -> return railOf(edge, round)
         else -> return true
     }
     return abs(edge.curve.derivative((edge.start + edge.end) / 2).normalized() dot runs) > LENGTHWISE
+}
+
+/**
+ * Whether [edge] is a rail of [round], a file's round written as a B-spline: it bends across the patch far less than
+ * the patch's sharpest edge does, as a rail does beside the arcs that end it. Which way the patch runs is read off its
+ * edges, not off the patch at the edge, which a file may fit loosely along its rails; a patch that bends alike both
+ * ways in its middle, as a ball or a corner's patch, runs every way.
+ */
+private fun railOf(edge: Edge, round: Face): Boolean {
+    val middle = round.edges.map { it.midpoint }.reduce(Vec3::plus) / round.edges.size.toDouble()
+    if (!round.surface.bending(middle - round.surface.gradient(middle) * round.surface.signedDistance(middle)).runs) return true
+    val bends = round.edges.associateWith { normalBend(it, round.surface) }
+    return bends.getValue(edge) < bends.values.max() * RAIL
+}
+
+/** How sharply [edge] bends across [surface] at its middle: its curvature along the surface's normal there. */
+private fun normalBend(edge: Edge, surface: Surface): Double {
+    val middle = (edge.start + edge.end) / 2
+    val step = (edge.end - edge.start) * STEP
+    val acceleration = (edge.curve.derivative(middle + step) - edge.curve.derivative(middle - step)) / (2 * step)
+    return abs(bending(edge.curve.derivative(middle), acceleration) dot surface.gradient(edge.midpoint).normalized())
 }
 
 /**
@@ -473,6 +521,13 @@ private fun outermost(round: Face, found: List<Pair<Edge, Face>>): List<Pair<Edg
 }
 
 /**
+ * Whether [other] rides on [round], a face that goes, along [edge] ([rides]), or is a round rolled along it, between it
+ * and another face, along its length.
+ */
+private fun laidOn(other: Face, round: Face?, edge: Edge, beside: (Face) -> List<Pair<Edge, Face>>, tolerance: Tolerance): Boolean =
+    rides(other, round, beside, tolerance) || (round != null && other.surface is Pipe && lengthwise(edge, other, round, tolerance))
+
+/**
  * Whether [other] is a fillet riding on the cylinder [round], of the faces [beside] it, each with the edge it lies
  * across: one the round runs smoothly into along its length part way round its arc. No face rides on no round, nor on
  * one that is no cylinder.
@@ -485,6 +540,12 @@ private fun rides(other: Face, round: Face?, beside: (Face) -> List<Pair<Edge, F
 
 // The cosine of half a right angle: an edge nearer a round's length than its girth runs along it.
 private const val LENGTHWISE = 0.7071067811865476
+
+// How much less sharply than a round's arcs its rails at most bend across it.
+private const val RAIL = 0.5
+
+// The share of an edge's span either side of its middle its acceleration is read over.
+private const val STEP = 1e-4
 
 // How far apart, as unit normals, two rails of a cylinder may lie that are at one end of its arc.
 private const val SAME_END = 1e-4

@@ -166,12 +166,30 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
 
     private val middle: Vec3 = round.edges.first().midpoint
 
+    /** How near its radius the round's middle lies from each face it runs between: a file's own fit for a file's round. */
+    private val within: Double = if (round.surface is BSplineSurface) maxOf(tolerance.linear, LOOSEST_FIT) else tolerance.linear
+
+    /**
+     * A circle across a file's round written as a B-spline, where it ends on another round: its radius and centre are
+     * the round's, exactly, where the surface's bend tells them only as nearly as the file fitted it.
+     */
+    private val section: Circle? = if (round.surface is BSplineSurface) {
+        round.edges.mapNotNull { it.curve as? Circle }.firstOrNull { circle ->
+            listOf(sides.first, sides.second).all {
+                abs(abs(it.first().surface.signedDistance(circle.frame.origin)) - circle.radius) <=
+                    within
+            }
+        }
+    } else {
+        null
+    }
+
     private val radius: Double = when (val surface = round.surface) {
         is Torus -> surface.minor
         is Cylinder -> surface.radius
         is Pipe -> surface.radius
         // A file's round written as a B-spline is rolled at the radius it bends at across its length.
-        is BSplineSurface -> 1.0 / abs(surface.bending(middle).sharpest)
+        is BSplineSurface -> section?.radius ?: (1.0 / abs(surface.bending(middle).sharpest))
         else -> notBuilt(
             "a ${surface::class.simpleName} that runs smoothly from the face moved into a face the move parts it from is not made anew yet",
         )
@@ -179,14 +197,11 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
 
     /** A point of the round's middle line, and how far it lies from each of the two faces, by their own normals. */
     private val centre: Vec3 = when (val surface = round.surface) {
-        is BSplineSurface -> middle - surface.gradient(middle).normalized() / surface.bending(middle).sharpest
+        is BSplineSurface -> section?.frame?.origin ?: (middle - surface.gradient(middle).normalized() / surface.bending(middle).sharpest)
         // On its own axis: an edge a file fitted along the round lies a little off it, and its middle line would too.
         is Cylinder -> surface.frame.origin + surface.frame.z * ((middle - surface.frame.origin) dot surface.frame.z)
         else -> middle - surface.gradient(middle) * radius
     }
-
-    /** How near its radius the round's middle lies from each face it runs between: a file's own fit for a file's round. */
-    private val within: Double = if (round.surface is BSplineSurface) maxOf(tolerance.linear, LOOSEST_FIT) else tolerance.linear
 
     private val apart: Pair<Double, Double> =
         (sides.first.first().surface.signedDistance(centre) to sides.second.first().surface.signedDistance(centre)).also {
@@ -235,8 +250,8 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
                 was is Cylinder && spine is Line && (spine.direction cross was.frame.z).length <= tolerance.angular ->
                     Cylinder(was.frame.copy(origin = at + was.frame.z * ((was.frame.origin - at) dot was.frame.z)), radius)
                 // A file's round is made anew as the cylinder or torus it stands for.
-                was is BSplineSurface && spine is Line -> Cylinder(Frame.fromZ(at, spine.direction), radius)
-                was is BSplineSurface && spine is Circle -> Torus(spine.frame, spine.radius, radius)
+                (was is BSplineSurface || was is Pipe) && spine is Line -> Cylinder(Frame.fromZ(at, spine.direction), radius)
+                (was is BSplineSurface || was is Pipe) && spine is Circle -> Torus(spine.frame, spine.radius, radius)
                 // Between a flat face and a cylinder it is not square to, the middle line is an ellipse: a ball rolled
                 // along it sweeps a pipe, as a rolling-ball fillet's does.
                 // Between faces whose offsets meet in no closed form, the middle line is traced, and the ball sweeps a
@@ -248,7 +263,7 @@ internal class RolledRound(private val round: Face, private val sides: Pair<List
             }
         }
 
-        override val turned: Boolean = standsFor is Pipe && !outward(round.surface, standsFor)
+        override val turned: Boolean = (standsFor is Pipe || round.surface is Pipe) && !outward(round.surface, standsFor)
 
         // A round that faces in toward its middle line, as a file's B-spline may, is written as a B-spline facing so.
         override val surface: Surface = standsFor.let { made ->

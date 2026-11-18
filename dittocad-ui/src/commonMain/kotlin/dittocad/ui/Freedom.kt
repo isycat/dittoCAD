@@ -40,7 +40,7 @@ internal fun Session.freedomShown(part: PartId): List<Annotation> {
     val bounds = bodies.map { it.body.bounds }.reduce { all, next -> all.union(next) }
     val size = (bounds.max - bounds.min).length * HALF
     if (size <= 0.0) return listOf(note)
-    val seen = (joined().placements[active] ?: Transform.IDENTITY).inverse()
+    val seen = (joined().placements[seenAs] ?: Transform.IDENTITY).inverse()
     val marks = joined().motions[part].orEmpty().map { motion ->
         when (motion) {
             is Motion.Translation -> {

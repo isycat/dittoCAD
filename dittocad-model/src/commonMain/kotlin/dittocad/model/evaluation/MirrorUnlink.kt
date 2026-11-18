@@ -5,7 +5,6 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
-import dittocad.model.document.VolumePlacement
 
 /** Why mirror [mirror] cannot be unlinked into a feature of its own; null where it can. */
 fun Part.whyNotUnlinkableMirror(mirror: FeatureId): String? {
@@ -15,7 +14,7 @@ fun Part.whyNotUnlinkableMirror(mirror: FeatureId): String? {
         source == null -> "the feature it reflects is not there"
         definition.operation != Operation.NewBody -> "its image is added into or cut from a volume, and only a volume of its own is placed"
         definition.body != null -> "it reflects a volume as the features before it left it, which no feature makes alone"
-        featureOrNull(mirror)?.placement != null -> "it is moved already, and a copy reflected and moved is not placed yet"
+        featureOrNull(mirror)?.moved == true -> "it is moved already, and a copy reflected and moved is not placed yet"
         source.definition.repeated != null -> "the feature it reflects repeats another, so a copy of it would follow that"
         else -> null
     }
@@ -39,7 +38,7 @@ fun Part.unlinkingMirror(mirror: FeatureId): Part? {
     return copy(
         features = features.map {
             if (it.id == mirror) {
-                it.copy(definition = made, placement = VolumePlacement(mirror = definition.plane))
+                it.copy(definition = made, mirroredIn = definition.plane)
             } else {
                 it.copy(definition = DocumentFormat.rewritingNames(it.definition, rename))
             }

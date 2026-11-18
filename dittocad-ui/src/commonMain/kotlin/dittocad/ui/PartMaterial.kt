@@ -1,0 +1,87 @@
+package dittocad.ui
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.runtime.Composable
+import dittocad.exchange.step.Colour
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Material
+import dittocad.model.document.PartId
+
+/**
+ * A part's material: the material of every volume it makes, set
+ * on the features that make them, so a volume set apart afterwards keeps its own. No new kind of thing: a part's material
+ * is its volumes'. An instance's is its source's, which it is made as.
+ */
+internal fun Session.materialOwner(part: PartId): PartId = document.parts.firstOrNull { it.id == part }?.link?.source ?: part
+
+/** The features of [part] that make its volumes. */
+private fun Session.volumeMakers(part: PartId): Set<FeatureId> = resultOf(part).evaluation.bodies.keys.mapTo(LinkedHashSet()) { it.creator }
+
+/** The material every volume of [part] has, where they all have the one; null where none is set or they differ. */
+internal fun Session.partMaterial(part: PartId): Material? {
+    val owner = materialOwner(part)
+    val makers = volumeMakers(owner)
+    val of = document.parts.firstOrNull { it.id == owner } ?: return null
+    return makers.map { of.featureOrNull(it)?.material }.distinct().singleOrNull()
+}
+
+/** Whether [part]'s volumes are set apart in more than one material. */
+internal fun Session.partMaterialsMixed(part: PartId): Boolean {
+    val owner = materialOwner(part)
+    val of = document.parts.firstOrNull { it.id == owner } ?: return false
+    return volumeMakers(owner).map { of.featureOrNull(it)?.material }.distinct().size > 1
+}
+
+/** Sets [material] on every volume of [part], or takes theirs away where it is null, as one step: "Set material of Wheel". */
+internal fun Session.setPartMaterial(part: PartId, material: Material?) {
+    val owner = materialOwner(part)
+    val makers = volumeMakers(owner)
+    changeDocument(
+        document.updatingPart(owner) { of ->
+            of.copy(features = of.features.map { if (it.id in makers) it.copy(material = material) else it })
+        },
+    )
+}
+
+/** The part inspector's material row: the material its volumes share, or the part's own colour, and where it comes from. */
+@Composable
+internal fun PartMaterialRow(session: Session, part: PartId) {
+    val colour = session.resultOf(session.materialOwner(part)).painting.partColour
+    MaterialRow(
+        MATERIAL,
+        session.partMaterial(part),
+        Material(Colour(colour.red, colour.green, colour.blue)),
+        if (session.partMaterialsMixed(part)) "its volumes' own" else "the part's colour",
+        session::beginGesture,
+        session::endGesture,
+        opening = session.view.materialAsked,
+        opened = { session.view.materialAsked = false },
+    ) { picked -> session.setPartMaterial(part, picked) }
+}
+
+/**
+ * The command that opens the material of the part picked whole, in the inspector (owner report 574), listed under
+ * [category]: in the selection's actions and the palette.
+ */
+internal fun partMaterialCommand(category: String) = Command(
+    PART_MATERIAL,
+    MATERIAL,
+    category,
+    Icons.Outlined.Palette,
+    forSelection = true,
+    // The inspector holds it, so the bar does not.
+    inBar = false,
+    available = { workspace ->
+        workspace.front?.let { session ->
+            val picked = session.view.selection as? Selection.Part
+            picked != null && session.view.sketch.feature == null && session.document.parts.any { it.id == picked.id && it.from == null }
+        } == true
+    },
+) { workspace ->
+    workspace.panels.unfold(Panel.INSPECTOR)
+    workspace.front?.view?.materialAsked = true
+}
+
+/** The id of the command that opens a part's material. */
+const val PART_MATERIAL = "part.material"

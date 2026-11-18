@@ -172,25 +172,20 @@ class RoundAnewTest {
 
     private fun <T> built(work: () -> T): Pair<T, Long> = MoveWork.built.let { before -> work() to MoveWork.built - before }
 
+    /** The countersinks and their lips go with the top and keep their size, as a chamfer keeps its width (owner, 2026-11-18). */
     @Test
-    fun aTopPulledOverRoundedCountersinksIsThePlateMadeThatThick() = listOf(0.5, 3.0, -0.5, -1.5).forEach { by ->
+    fun aTopPulledOverRoundedCountersinksIsThePlateMadeThatThick() = listOf(0.5, 3.0, -0.5, -1.5, -6.0).forEach { by ->
         val (moved, bodies) = built { Shells.moveFace(plate(THICK, SINK), top, by).orThrow() }
-        assertNear(checkedProperties(plate(THICK + by, SINK + by)).volume, checkedProperties(moved).volume, what = "moved $by:")
+        assertNear(checkedProperties(plate(THICK + by, SINK)).volume, checkedProperties(moved).volume, what = "moved $by:")
         assertEquals(1L, bodies, "bodies built for a move of $by")
     }
 
-    /**
-     * The top goes down until a countersink is no deeper than its round reaches down it, and up until the widening
-     * countersink nearest a side comes to that side, the side cutting its round short on the way there: real ends both,
-     * found to the range's micrometre.
-     */
+    /** The top goes down until its countersinks, which go with it, reach the bottom, and up without end: real ends both. */
     @Test
-    fun theRangeOfATopOverRoundedCountersinksEndsWhereACountersinkClosesAndWhereItMeetsASide() {
+    fun theRangeOfATopOverRoundedCountersinksEndsWhereTheCountersinksReachTheBottom() {
         val range = Shells.moveRange(plate(THICK, SINK), top)
-        val down = SINK - LIP * (1.0 - sqrt(0.5))
-        val up = NEAREST - (HOLE + SINK)
-        assertTrue(abs(range.start + down) <= 2e-3, "down $down as far as the countersink closes: $range")
-        assertTrue(abs(range.endInclusive - up) <= 2e-3, "up $up as far as a countersink meets a side: $range")
+        assertTrue(abs(range.start + (THICK - SINK)) <= 2e-3, "down ${THICK - SINK} as far as the countersinks reach the bottom: $range")
+        assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "up without end: $range")
     }
 
     /**

@@ -34,8 +34,15 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
     /** An edge as it is drawn, through [points], and the [faces] it bounds. */
     class Drawn(val key: EdgeKey, val points: List<Vec3>, val faces: List<FaceKey>)
 
-    /** One body's edges and vertices, kept for the next scene while the body is drawn as it was. */
-    private class BodyPicks(val body: SceneBody, val edges: List<Drawn>, val vertices: Map<VertexKey, List<FaceKey>>) {
+    /**
+     * One body's edges and vertices, kept for the next scene while the body is drawn as it was: found by [find] when
+     * first asked for, ahead of the pointer by [warm] off the window's thread, so a step of a drag that changes a body
+     * finds none of them on it.
+     */
+    private class BodyPicks(val body: SceneBody, find: () -> Pair<List<Drawn>, Map<VertexKey, List<FaceKey>>>) {
+        private val found by lazy(find)
+        val edges: List<Drawn> get() = found.first
+        val vertices: Map<VertexKey, List<FaceKey>> get() = found.second
         val byEdge: Map<EdgeKey, Drawn> by lazy { edges.associateBy { it.key } }
 
         // Its corners and the pieces of its edges in trees that hold for every view, made when the pointer first asks.
@@ -102,7 +109,9 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         byBody.fold(LinkedHashMap()) { all, body -> all.apply { putAll(body.vertices) } }
     }
 
-    private fun picksOf(body: SceneBody): BodyPicks {
+    private fun picksOf(body: SceneBody) = BodyPicks(body) { found(body) }
+
+    private fun found(body: SceneBody): Pair<List<Drawn>, Map<VertexKey, List<FaceKey>>> {
         // Each edge's faces, found once a body: by each face's own edges, not by every face asked per edge.
         val facesOf = body.body.faces.flatMap { face -> face.edges.map { it to face } }.also { work.add(it.size) }
             .groupBy({ it.first }, { it.second })
@@ -117,7 +126,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
             val all = faces.flatten().distinct()
             VertexKey(body.id, at, all.map { it.face.name }.toSet()) to all
         }
-        return BodyPicks(body, edges, vertices)
+        return edges to vertices
     }
 
     // Edges and vertices by their body and the names of their faces: how an edit finds them again.
@@ -133,6 +142,8 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      */
     suspend fun warm() {
         byBody.forEach { body ->
+            body.edges
+            yield()
             body.cornerTree
             body.pieceTree
             yield()

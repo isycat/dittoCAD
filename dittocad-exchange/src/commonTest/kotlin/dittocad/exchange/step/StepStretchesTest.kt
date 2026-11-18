@@ -61,7 +61,8 @@ class StepStretchesTest {
         val file = StepFile.parse(text, tasks)
         assertEquals(1, tasks.pieces.size)
         assertEquals(points(1..SHORT) + held + points(after), written(file))
-        assertEquals(StepValue.Text(decoys), file.entities.getValue(HOLDER).attributes().last())
+        // The string's line breaks are the file's (WrappedStringTest): it reads as its decoys on one line.
+        assertEquals(StepValue.Text(decoys.replace("\n", "")), file.entities.getValue(HOLDER).attributes().last())
     }
 
     @Test

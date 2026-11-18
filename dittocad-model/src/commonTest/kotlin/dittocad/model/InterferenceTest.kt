@@ -93,4 +93,87 @@ class InterferenceTest {
         val compared = meeting.asked(meeting.pairs.single()) as ClashAnswer.Compared
         assertEquals(500.0, compared.clash?.volume ?: 0.0, 1e-6)
     }
+
+    /**
+     * A housing 20 mm square and [deep] thick with a tapped hole [tapped] deep from its top, [hole] across (an M3
+     * thread's minor diameter, 2.459 mm, as files model a tapped hole), and a screw [screw] across and [long] down
+     * into it from the top: as the RC buggy's screws stand in their holes (owner report 572).
+     */
+    private fun screwed(
+        screw: String,
+        hole: String = "1.2295 mm",
+        tapped: String = "6 mm",
+        long: String = "6 mm",
+        deep: String = "10 mm",
+    ): Document = Document().updatingPart(p1) { part ->
+        part.adding("housing", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), deep)).first.adding(
+            "tapped hole",
+            ExtrudeFeature(
+                ProfileDefinition.Circle(hole),
+                "-$tapped",
+                origin = listOf("10 mm", "10 mm", deep),
+                operation = Operation.Cut(),
+            ),
+        ).first
+    }.addingPart("Screw").let { (two, screwPart) ->
+        two.updatingPart(screwPart) {
+            it.adding("shank", ExtrudeFeature(ProfileDefinition.Circle(screw), "-$long", origin = listOf("10 mm", "10 mm", deep))).first
+        }
+    }
+
+    private fun answer(document: Document): ClashAnswer.Compared {
+        val found = Interference.candidates(document, { Evaluator().evaluate(document.part(it)).bodies.values }, emptyMap())
+        return found.asked(found.pairs.single()) as ClashAnswer.Compared
+    }
+
+    @Test
+    fun aScrewInItsTappedHoleIsItsThreadEngagedNotAClash() {
+        val m3 = answer(screwed("1.5 mm"))
+        assertEquals(null, m3.clash, "an M3 screw in a hole at its minor diameter")
+        assertEquals(1, m3.threaded.size)
+        // An M6 ball stud in its hole at 4.917 mm, the owner's Lengőkar_gömb.
+        assertEquals(null, answer(screwed("3 mm", hole = "2.4585 mm")).clash)
+    }
+
+    @Test
+    fun aScrewPastItsHoleOrNotAThreadClashes() {
+        // The hole 6 mm deep, the screw 9: it runs 3 mm through solid housing, as the RC buggy's M3x40 screws do through
+        // Difi ház_1 between the two lengths of their holes.
+        val past = answer(screwed("1.5 mm", long = "9 mm"))
+        val through = kotlin.math.PI * 1.5 * 1.5 * 3.0
+        val band = kotlin.math.PI * (1.5 * 1.5 - 1.2295 * 1.2295) * 6.0
+        assertEquals(through + band, past.clash?.volume ?: 0.0, 1e-3)
+        // A 3 mm pin in a 2 mm hole is no thread: no M3 thread is that deep.
+        assertEquals(kotlin.math.PI * (1.5 * 1.5 - 1.0 * 1.0) * 6.0, answer(screwed("1.5 mm", hole = "1.0 mm")).clash?.volume ?: 0.0, 1e-3)
+        // A 3.6 mm shank in an M3 thread's hole is no screw of that thread.
+        assertEquals(true, answer(screwed("1.8 mm")).clash != null)
+    }
+
+    /**
+     * Parts that only touch never reach the kernel's exact intersection: their meshes, as the view draws them, hold no
+     * point of either inside the other deeper than twice the meshes' chord tolerance. Six cubes in a row, each face to
+     * face with the next, and a seventh half into the first: of the six pairs whose boxes meet, one is intersected
+     * exactly (Support Wabeco: touching parts' exact B-spline intersections held a core 26 s, owner report 572).
+     */
+    @Test
+    fun partsThatOnlyTouchAreNeverIntersectedExactly() {
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val row = (2..7).fold(Document().updatingPart(p1) { it.adding("cube", cube).first }) { built, _ ->
+            built.addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
+        }
+        val ids = row.parts.map { it.id }
+        val placements = ids.drop(1).dropLast(1).mapIndexed { index, id -> id to Transform.translation(Vec3(10.0 * (index + 1), 0.0, 0.0)) }
+            .toMap() + (ids.last() to Transform.translation(Vec3(0.0, 5.0, 0.0)))
+        val made = ids.associateWith { Evaluator().evaluate(row.part(it)).bodies.values.toList() }
+        val meshes = HashMap<dittocad.kernel.topology.Body, dittocad.kernel.mesh.BodyMesh>()
+        val meshOf = { _: PartId, body: dittocad.kernel.topology.Body ->
+            meshes.getOrPut(body) { (dittocad.kernel.mesh.Tessellator(0.02).mesh(body) as dittocad.kernel.diagnostics.Outcome.Done).value }
+        }
+        val found = Interference.candidates(row, { made.getValue(it) }, placements, meshOf)
+        val clashes = found.pairs.mapNotNull { found.clashOf(it) }
+        assertEquals(listOf(ids.first() to ids.last()), clashes.map { it.a to it.b })
+        assertEquals(500.0, clashes.single().volume, 1e-6)
+        assertEquals(1, found.exact, "only the pair that overlaps is intersected exactly")
+        assertEquals(found.pairs.size - 1, found.touching)
+    }
 }

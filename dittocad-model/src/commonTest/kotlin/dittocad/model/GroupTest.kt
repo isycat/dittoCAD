@@ -29,9 +29,9 @@ class GroupTest {
         val placed = withApart.copy(
             elements = withApart.elements.map {
                 when (it.id) {
-                    outer -> it.copy(origin = listOf("30 mm", "0 mm", "-5 mm"), priority = 2)
-                    inner -> it.copy(origin = listOf("0 mm", "20 mm", "0 mm"))
-                    apart -> it.copy(origin = listOf("0 mm", "-40 mm", "0 mm"))
+                    outer -> it.copy(location = listOf("30 mm", "0 mm", "-5 mm"), priority = 2)
+                    inner -> it.copy(location = listOf("0 mm", "20 mm", "0 mm"))
+                    apart -> it.copy(location = listOf("0 mm", "-40 mm", "0 mm"))
                     else -> it
                 }
             },

@@ -291,6 +291,10 @@ fun shownAt(constraint: SketchConstraint, at: ShownAt): SketchConstraint = when 
  */
 data class LiveSize(val from: Vec2, val to: Vec2, val text: String, val radius: Boolean = false, val away: Vec2? = null)
 
+/** A polygon's radius to its corner with how many sides it has, which a count typed after a comma changes; else [size]. */
+private fun withSides(mode: SketchMode, size: LiveSize): LiveSize =
+    if (mode.tool == SketchTool.POLYGON) size.copy(text = "${size.text}, ${mode.sides} sides") else size
+
 /**
  * The sizes of what the drawing tool would draw next, as the pointer moves: a line's length, a rectangle's width and
  * height, a circle's radius, an arc's radius. None until the first point is placed.
@@ -314,7 +318,7 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.RECTANGLE -> placed.firstOrNull()?.let { rectangleSides(it, pointer) }.orEmpty()
         // Its whole width and height, the corner across from the pointer's as far the other side of the centre.
         SketchTool.CENTRE_RECTANGLE -> placed.firstOrNull()?.let { rectangleSides(it * 2.0 - pointer, pointer) }.orEmpty()
-        SketchTool.CIRCLE -> listOfNotNull(placed.firstOrNull()?.let { radius(it, pointer) })
+        SketchTool.CIRCLE, SketchTool.POLYGON -> listOfNotNull(placed.firstOrNull()?.let { withSides(mode, radius(it, pointer)) })
         SketchTool.ARC -> listOfNotNull(placed.firstOrNull()?.let { centre -> radius(centre, placed.getOrNull(1) ?: pointer) })
     }.filter { it.from != it.to }
 }

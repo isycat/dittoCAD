@@ -157,26 +157,26 @@ sealed interface Target {
     /** Number [inner] of another feature, [feature]: what a handle changes in the sketch it was made from. */
     data class Of(val feature: FeatureId, val inner: Target) : Target
 
-    /** Coordinate [axis], 0 to 2, of [element]'s origin. */
-    data class ElementOrigin(val element: ElementId, val axis: Int) : Target
+    /**
+     * Where [movers] stand along [direction], in the view's coordinates: the first's handle, its origin carried where it
+     * stands, that far along it, the others carried as far.
+     */
+    data class Along(val movers: List<Mover>, val direction: Vec3) : Target
 
-    /** Coordinate [axis], 0 to 2, of how far a placement carries the volumes it places. */
-    data class Carry(val axis: Int) : Target
+    /** How far [movers] are turned about [about] since the drag began, in degrees: their rotation, turned so. */
+    data class Spin(val movers: List<Mover>, val about: dittocad.kernel.geometry.Line) : Target
 
-    /** A placement's angle, turning about the model's axis [axis], 0 to 2, through its pivot. */
-    data class Turn(val axis: Int) : Target
+    /** Coordinate [axis], 0 to 2, of [mover]'s location, written as typed. */
+    data class Location(val mover: Mover, val axis: Int) : Target
 
-    /** A placement's angle, about whatever line it turns about. */
-    data object TurnBy : Target
+    /** Angle [axis], 0 to 2, A, B or C, of [mover]'s rotation, written as typed. */
+    data class Rotation(val mover: Mover, val axis: Int) : Target
 
-    /** How many times a placement grows the volumes it places, about its pivot. */
+    /** How many times a volume is grown about its own origin. */
     data object Grow : Target
 
-    /** Coordinate [axis], 0 to 2, of a placement's pivot, which its handle stands on and its turn goes through. */
-    data class Pivot(val axis: Int) : Target
-
-    /** Coordinate [axis], 0 to 2, of [part]'s origin among the document's parts. */
-    data class PartOrigin(val part: PartId, val axis: Int) : Target
+    /** How far flat [face] is tilted about [about], through its middle, since the drag began: a turn of the face. */
+    data class FaceSpin(val face: dittocad.model.document.FaceReference, val about: dittocad.kernel.geometry.Line) : Target
 
     /**
      * How far [face] is pressed or pulled, on [body] alone where its name is on several: the press-pull of it, added
@@ -616,21 +616,21 @@ object HandleName {
     /** The move handle's arrows, by the coordinate of the origin each sets, named as the inspector names them. */
     val ORIGIN = listOf("Origin x", "Origin y", "Origin z")
 
-    /** The move tool's arrows, by the axis each carries what it places along, named as the inspector names them. */
-    val CARRY = listOf("Move by x", "Move by y", "Move by z")
+    /** The arrows that move a thing, by its own axis each runs along: each sets its location along it. */
+    val LOCATION = listOf("Location x", "Location y", "Location z")
 
     /** The move handle's one arrow of a plane through three points, along the plane's own normal. */
     const val ALONG_NORMAL = "Along its normal"
 
-    /** The move handle's origin point, which moves the origin in all three axes at once. */
-    const val ORIGIN_POINT = "Origin"
+    /** The move handle's point, which moves a thing along all three axes at once. */
+    const val ORIGIN_POINT = "Location"
 
-    /** The move tool's rings, by the model's axis each turns about. */
+    /** The move tool's rings, by the thing's own axis each turns it about. */
     val TURN = listOf("Rotate about x", "Rotate about y", "Rotate about z")
 
     /** The move tool's one ring about the edge, round face's axis or construction line picked. */
     const val TURN_ABOUT_LINE = "Rotate about the line picked"
-    const val SCALE = "Scale about the pivot"
+    const val SCALE = "Scale about its origin"
 
     /** The move handle's squares, by the axis each is square to: each moves the origin in the plane of the other two. */
     val MOVE_IN = listOf("Move in YZ", "Move in XZ", "Move in XY")

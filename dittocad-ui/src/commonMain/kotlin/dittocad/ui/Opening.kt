@@ -14,7 +14,7 @@ fun opening(session: Session, selection: Selection): (() -> Unit)? {
     val view = session.view
     val open = view.sketch.feature ?: view.operation
     return when (selection) {
-        is Selection.Part -> selection.id.takeIf { !view.inPart || it != session.active }?.let { ({ view.enterPart(it) }) }
+        is Selection.Part -> selection.id.takeIf { !view.inPart || it != session.seenAs }?.let { ({ view.enterPart(it) }) }
         is Selection.Element -> selection.id.takeIf { it != view.editing || open != null }?.let { ({ view.enter(it) }) }
         is Selection.Feature -> when {
             selection.id == open -> null
@@ -43,7 +43,7 @@ fun wholeOf(session: Session, pick: Pick): Selection? {
     }
     if (!view.inPart) return body?.let { Selection.Part(view.drawing.partOf(it)) }
     val feature = when (pick) {
-        is Pick.OnFace -> makerOf(pick.key.face.name)
+        is Pick.OnFace -> makerOf(pick.key)
         is Pick.OnEdge -> lastMaker(session, pick.key.faces)
         is Pick.OnVertex -> lastMaker(session, pick.key.faces)
         is Pick.OnDatum -> pick.feature

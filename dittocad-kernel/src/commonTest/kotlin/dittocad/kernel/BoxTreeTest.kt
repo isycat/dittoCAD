@@ -6,6 +6,7 @@ import dittocad.kernel.math.Vec3
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** A tree of boxes finds exactly the boxes testing each one would, in the same order, and the nearest a scan would. */
 class BoxTreeTest {
@@ -78,5 +79,55 @@ class BoxTreeTest {
                 assertEquals(near, asked.sorted(), "the boxes asked near $at")
             }
         }
+    }
+
+    /**
+     * With the most each box may give, a wide reach over thousands of points reads a few: the halves that may give
+     * the most are read first and every box that cannot give more than one found is passed over (a pull's range on a
+     * file's B-spline body asked the bend of all its points at every step of every trace). The largest is still the
+     * one a scan finds.
+     */
+    @Test
+    fun aWideReachWithCeilingsAsksAFewBoxes() {
+        val count = 2000
+        val points = List(count) { point(100.0) }
+        val sizes = DoubleArray(count) { random.nextDouble() }
+        val tree = BoxTree(points.map { Aabb(it, it) }, sizes)
+        val asked = (0 until 300).sumOf {
+            val at = point(50.0)
+            val margin = random.nextDouble(100.0, 300.0)
+            val near = points.indices.filter { Aabb(points[it], points[it]).contains(at, margin) }
+            var calls = 0
+            val found = tree.largest(at, margin) { index -> (if (index % 3 != 0) sizes[index] else Double.NaN).also { calls++ } }
+            assertEquals(near.filter { it % 3 != 0 }.maxOfOrNull { sizes[it] }, found, "the largest near $at")
+            calls
+        }
+        assertTrue(asked <= WIDE_ASKED * 300, "a wide reach asked ${asked / 300.0} boxes on average of $count")
+    }
+
+    /** Whether any box near a point is a hit is what a scan says, nodes that cannot hold one passed over. */
+    @Test
+    fun anyNearAPointIsWhatAScanSays() {
+        listOf(0, 1, 8, 9, 2000).forEach { count ->
+            val points = List(count) { point(100.0) }
+            val sizes = DoubleArray(count) { random.nextDouble() }
+            val tree = BoxTree(points.map { Aabb(it, it) }, sizes)
+            repeat(300) {
+                val at = point(110.0)
+                val margin = random.nextDouble(0.0, 200.0)
+                val limit = random.nextDouble()
+                val near = points.indices.filter { Aabb(points[it], points[it]).contains(at, margin) }
+                assertEquals(
+                    near.any { it % 3 != 0 && sizes[it] > limit },
+                    tree.any(at, margin, { it <= limit }) { it % 3 != 0 && sizes[it] > limit },
+                    "any above $limit near $at",
+                )
+            }
+        }
+    }
+
+    private companion object {
+        // The most boxes a wide reach asks on average, of 2000: 18 before the halves were read the likelier first.
+        const val WIDE_ASKED = 6
     }
 }

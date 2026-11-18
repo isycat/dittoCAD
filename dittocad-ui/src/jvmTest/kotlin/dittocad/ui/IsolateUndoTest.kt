@@ -40,7 +40,7 @@ class IsolateUndoTest {
     @Test
     fun undoTakesBackIsolatingThenHidingAndRedoPutsThemBack() {
         hideThenIsolate()
-        assertEquals(listOf("Isolate", "Hide"), session.undoSteps.take(2))
+        assertEquals(listOf("Isolated view", "Hide"), session.undoSteps.take(2))
         assertTrue(workspace.runCommand(Commands.UNDO))
         assertEquals(setOf(BodyId("F1")), session.view.hidden, "what was hidden before isolating")
         assertFalse(session.view.isolated)
@@ -58,7 +58,7 @@ class IsolateUndoTest {
         assertEquals(STOP_ISOLATING, isolate.lookIn(workspace).title, "on what is isolated, it stops")
         assertTrue(workspace.runCommand(Commands.ISOLATE))
         assertEquals(setOf(BodyId("F1")), session.view.hidden)
-        assertEquals("Isolate", isolate.lookIn(workspace).title)
+        assertEquals("Isolated view", isolate.lookIn(workspace).title)
 
         assertTrue(workspace.runCommand(Commands.ISOLATE))
         session.view.select(Selection.Empty)

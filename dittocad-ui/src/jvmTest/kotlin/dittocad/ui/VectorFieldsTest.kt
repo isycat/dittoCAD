@@ -62,12 +62,12 @@ class VectorFieldsTest {
     }
 
     @Test
-    fun aSketchsOriginIsOneRowOfThree() = uiTest {
+    fun aSketchsLocationIsOneRowOfThree() = uiTest {
         val sketch = added(SketchFeature(dittocad.model.document.SketchDefinition()))
         session.view.select(Selection.Feature(sketch))
         setContent { App(Workspace(session)) }
-        onNodeWithTag("$XYZ_FIELD:Origin:y").performTextReplacement("7")
-        onNodeWithTag("$XYZ_FIELD:Origin:y").performKeyInput { pressKey(Key.Enter) }
+        onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:y").performTextReplacement("7")
+        onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:y").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertEquals("7 mm", (definitionOf(sketch) as SketchFeature).sketch.origin[1])
     }

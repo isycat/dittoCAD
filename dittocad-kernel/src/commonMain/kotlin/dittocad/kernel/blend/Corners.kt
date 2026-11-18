@@ -391,6 +391,7 @@ internal class Corners(
         val cornered = side != null && faces.size == CORNER_FACES && side !== arc.wall
         return when {
             cornered && smooth -> smoothJunction(vertex, arc, partner, checkNotNull(side), edges)
+            arc.closesToApex || arcs[partner]?.closesToApex == true -> notBuilt(APEX_MEETING, vertex, names)
             cornered && partner in sweeps -> straightMitre(vertex, arc, sweeps.getValue(partner), edges)
             cornered && partner in arcs -> arcsMitre(vertex, arc, arcs.getValue(partner), edges)
             else -> null
@@ -409,7 +410,7 @@ internal class Corners(
     private fun smoothJunction(vertex: Vertex, arc: Rim, partner: Edge, side: Face, edges: List<Edge>): Joint {
         val g = edges.single { it !== arc.edge && it !== partner }
         val angle = (arc.edge.curve as Circle).parameter(vertex.position)
-        val onPlane = Vertex(arc.planeCircle.point(angle))
+        val onPlane = arc.apex ?: arcs[partner]?.apex ?: Vertex(arc.planeCircle.point(angle))
         val onWall = Vertex(arc.wallCircle.point(angle))
         val section = arc.sectionAt(onPlane, onWall, vertex.position)
         return Joint(
@@ -604,6 +605,7 @@ internal class Corners(
     private companion object {
         const val CORNER_FACES = 3
 
+        const val APEX_MEETING = "a blend as wide as the rounded corner it runs round meeting another blend at an angle"
         const val ARCS_MEETING = "blends on circular arcs meeting another blend at a corner they do not run smoothly through"
     }
 }

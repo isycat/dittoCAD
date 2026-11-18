@@ -6,6 +6,43 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The revision this build is made from, written into the code of every platform's build alike: the commit's short hash and
+// its time in UTC, and a plus where the worktree has edits not committed. Empty where there is no git to ask.
+fun git(vararg args: String): Provider<String> = providers
+    .exec {
+        commandLine("git", *args)
+        environment("TZ", "UTC")
+        isIgnoreExitValue = true
+    }.standardOutput.asText
+    .map { it.trim() }
+
+val revisionLabel = providers.provider {
+    runCatching {
+        val hash = git("rev-parse", "--short=8", "HEAD").get()
+        val time = git("show", "-s", "--format=%cd", "--date=format-local:%Y-%m-%d %H:%M", "HEAD").get()
+        val edited = if (git("status", "--porcelain", "--untracked-files=no").get().isEmpty()) "" else "+"
+        if (hash.isEmpty()) "" else "$hash$edited · $time UTC"
+    }.getOrDefault("")
+}
+
+val generateRevision by tasks.registering {
+    description = "Writes BuildRevision.kt: the commit this build is made from"
+    val out = layout.buildDirectory.file("generated/revision/dittocad/ui/BuildRevision.kt")
+    val label = revisionLabel
+    outputs.file(out)
+    outputs.upToDateWhen { false }
+    doLast {
+        out.get().asFile.apply {
+            parentFile.mkdirs()
+            writeText(
+                "package dittocad.ui\n\n" +
+                    "/** The commit this build is made from and its time, written by the build; empty where it could not be read. */\n" +
+                    "const val BUILD_REVISION = \"${label.get()}\"\n",
+            )
+        }
+    }
+}
+
 kotlin {
     jvmToolchain(libs.versions.jdk.get().toInt())
     jvm()
@@ -16,6 +53,7 @@ kotlin {
     }
 
     sourceSets {
+        commonMain { kotlin.srcDir(generateRevision.map { layout.buildDirectory.dir("generated/revision") }) }
         commonMain.dependencies {
             api(project(":dittocad-model"))
             api(project(":dittocad-drawing"))

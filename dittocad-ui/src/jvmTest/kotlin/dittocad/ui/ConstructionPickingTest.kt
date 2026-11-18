@@ -29,6 +29,8 @@ class ConstructionPickingTest {
     private val cases = listOf(
         "point on a face" to (Datum.Point(listOf("20 mm", "30 mm", "20 mm")) to Vec3(20.0, 30.0, 20.0)),
         "point on an edge" to (Datum.Point(listOf("35 mm", "0 mm", "20 mm")) to Vec3(35.0, 0.0, 20.0)),
+        // Report 547's screenshot: a midpoint standing clear of the model, nothing behind it.
+        "point off the model" to (Datum.Point(listOf("20 mm", "30 mm", "60 mm")) to Vec3(20.0, 30.0, 60.0)),
         "point at a vertex" to (Datum.Point(listOf("70 mm", "0 mm", "20 mm")) to Vec3(70.0, 0.0, 20.0)),
         "line along an edge, past the edge's end" to (Datum.Line(Axis.X, listOf("0 mm", "0 mm", "20 mm")) to Vec3(-15.0, 0.0, 20.0)),
     )

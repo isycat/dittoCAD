@@ -38,11 +38,6 @@ fun Session.unlinkInstance(element: ElementId) {
     view.select(Selection.Element(element))
 }
 
-/** Turns instance [element] through its origin by [angles], about X, then Y, then Z. */
-fun Session.turnInstance(element: ElementId, angles: List<String>) = change(
-    part.copy(elements = part.elements.map { if (it.id == element) it.copy(link = it.link?.copy(angles = angles)) else it }),
-)
-
 /** Adds together every volume [element] makes wherever they meet, its Combine children, or keeps each apart. */
 fun Session.setJoined(element: ElementId, joined: Boolean) =
     change(part.copy(elements = part.elements.map { if (it.id == element) it.copy(joined = joined) else it }))

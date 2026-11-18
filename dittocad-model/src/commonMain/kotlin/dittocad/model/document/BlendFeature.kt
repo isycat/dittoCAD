@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
  * it lies between, so every piece of it those faces share is blended, however the features after them split it; a
  * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287). With [chain],
  * every edge one of them runs on into smoothly is blended with it, round a rounded outline to its corners (report 396);
- * blends saved before format 69 have none.
+ * blends saved before format 69 have none. Held [on] some volumes, as each copy Clone for each interaction makes is,
+ * only their edges are blended (format 114).
  */
 @Serializable
 @SerialName("blend")
@@ -21,7 +22,12 @@ data class BlendFeature(
     val faces: List<FaceReference> = emptyList(),
     val bodies: List<BodyId> = emptyList(),
     val chain: Boolean = false,
+    val on: List<BodyId> = emptyList(),
 ) : FeatureDefinition {
+
+    override fun actingOnly(bodies: List<BodyId>): BlendFeature = copy(on = bodies)
+
+    override val heldTo: List<BodyId>? get() = on.takeIf { it.isNotEmpty() }
 
     override fun namesRead(scripts: Frontend?): Set<String> = namesIn(size)
 

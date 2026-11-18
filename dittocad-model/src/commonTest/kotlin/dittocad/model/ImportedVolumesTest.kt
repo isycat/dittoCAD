@@ -96,7 +96,7 @@ class ImportedVolumesTest {
         }
         val evaluator = Evaluator(tasks = counting)
         val bounds = evaluator.evaluate(part).bodies.mapValues { it.value.bounds }
-        evaluator.evaluate(part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) }))
+        evaluator.evaluate(part.copy(elements = part.elements.map { it.copy(location = listOf("5 mm", "0 mm", "0 mm")) }))
         val expected = listOf(base.faces.size, base.faces.size, block.faces.size, block.faces.size, 2)
         assertEquals(
             expected,
@@ -122,7 +122,7 @@ class ImportedVolumesTest {
         val evaluator = Evaluator()
         val before = evaluator.evaluate(part).bodies.mapValues { it.value.bounds }
         assertEquals(2, evaluator.filesRead, "the base, and the block once for both its places")
-        val moved = part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) })
+        val moved = part.copy(elements = part.elements.map { it.copy(location = listOf("5 mm", "0 mm", "0 mm")) })
         val after = evaluator.evaluate(moved).bodies.mapValues { it.value.bounds }
         assertEquals(2, evaluator.filesRead, "moving the element reads no file again")
         before.forEach { (id, bounds) -> assertTrue((after.getValue(id).min - bounds.min).distanceTo(Vec3(5.0, 0.0, 0.0)) <= 1e-12) }

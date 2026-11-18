@@ -148,6 +148,7 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             LocalMotion provides motion,
             LocalPopups provides workspace.popups,
             LocalKeys provides workspace.keymap::keysFor,
+            LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
             LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
         ) {
             val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
@@ -509,10 +510,10 @@ const val EDITING_PATH = "editing-path"
 /** Marks what the path says while isolating, and its way out. */
 const val ISOLATION = "isolation"
 
-private const val ISOLATED = "Isolated"
+private const val ISOLATED = "Isolated view"
 
 /** The way out of isolating, on the path. */
-const val STOP_ISOLATING = "Stop isolating"
+const val STOP_ISOLATING = "Exit isolated view"
 
 /** The plus at the top of the hierarchy: a part, or an assembly (owner, 2026-11-16). */
 @Composable
@@ -584,6 +585,8 @@ private fun Status(session: Session, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val problems = session.evaluation.problems
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        // The warnings wait here, never written on the model (owner report 573).
+        WarningsSign(session)
         if (session.evaluating) {
             CircularProgressIndicator(Modifier.size(STATUS_SPINNER), strokeWidth = 1.5.dp, color = colors.primary)
         } else {
@@ -772,15 +775,13 @@ private fun Confirmation(title: String, question: String, detail: String, answer
 const val CONFIRMATION = "confirmation"
 
 /**
- * Every command, those not available now greyed out, the selection's actions first, then those run from it last, each
- * with its menu, icon and keys.
+ * The commands that can run where the window is now, and only those: the selection's actions first, then those run from it last, each with its menu, icon and keys.
  */
 @Composable
 private fun Palette(workspace: Workspace) {
     val list = workspace.paletteList?.let(workspace.quickLists::at)
-    val (forSelection, rest) = workspace.commands.partition { it.forSelection && it.available(workspace) }
-    val listed = list?.commands?.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }
-        ?: (forSelection + workspace.recentCommands.first(rest) { it.id })
+    val listed = list?.commands?.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id && it.available(workspace) } }
+        ?: paletteCommands(workspace)
     val items = listed.map { command ->
         val look = command.lookIn(workspace)
         PaletteItem(
@@ -788,7 +789,6 @@ private fun Palette(workspace: Workspace) {
             detail = command.category,
             icon = look.icon,
             shortcut = workspace.keymap.keysFor(command.id),
-            enabled = command.available(workspace),
             keywords = command.keywords,
         ) {
             workspace.recentCommands.ran(command.id)
@@ -807,6 +807,12 @@ private fun Palette(workspace: Workspace) {
         placeholder =
         list?.let { "Search ${it.name}" } ?: "Search commands, elements, features and parameters",
     )
+}
+
+/** What the palette lists where [workspace] is now: each command that can run, the selection's actions first. */
+internal fun paletteCommands(workspace: Workspace): List<Command> {
+    val (forSelection, rest) = workspace.commands.filter { it.available(workspace) }.partition { it.forSelection }
+    return forSelection + workspace.recentCommands.first(rest) { it.id }
 }
 
 /**
@@ -853,3 +859,11 @@ private val HEADS_UP_TOP = 56.dp
 private val STATUS_DOT = 8.dp
 private val STATUS_SPINNER = 10.dp
 private val PATH_ARROW = 18.dp
+
+/** Undo and Redo by the keys the keymap binds them to, from a field too (report 576). */
+private fun historyKeysOf(workspace: Workspace) = HistoryKeys(
+    takes = { keys -> workspace.keymap.commandFor(keys, workspace.keyScopes()) in HISTORY_COMMANDS },
+    runs = { keys -> workspace.runKeys(keys) },
+)
+
+private val HISTORY_COMMANDS = setOf(Commands.UNDO, Commands.REDO)

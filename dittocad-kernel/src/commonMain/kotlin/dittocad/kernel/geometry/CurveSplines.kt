@@ -137,6 +137,10 @@ fun conicArc(centre: Vec3, x: Vec3, y: Vec3, from: Double, to: Double): BSplineC
     return BSplineCurve(2, listOf(from, from, from) + joints + listOf(to, to, to), points, weights)
 }
 
+/** [this] curve from [from] to [to] as a cubic B-spline through points of it within [tolerance], over its own parameters. */
+internal fun Curve.asCubic(from: Double, to: Double, tolerance: Double): BSplineCurve =
+    hermiteThrough(::point, ::derivative, from, to, tolerance)
+
 /**
  * The curve at [point], its direction [derivative], from [from] to [to] as a cubic B-spline through points of it, its
  * direction there at each: a span halved until its middle lies within [tolerance] of the curve's, or it is

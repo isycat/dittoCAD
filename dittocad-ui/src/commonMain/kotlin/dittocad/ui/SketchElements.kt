@@ -69,7 +69,7 @@ fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
                 .onPointerEvent(PointerEventType.Press) { mode.pick(line.item, adding = it.keyboardModifiers.addsToSelection) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Spacer(Modifier.width(indent + NESTED))
+            Spacer(Modifier.width(indent))
             val tint = if (line.conflict) colors.error else colors.onSurfaceVariant
             Icon(line.icon, null, Modifier.padding(horizontal = 6.dp).size(ROW_ICON), tint = tint)
             Text(
@@ -110,4 +110,3 @@ internal fun kindOf(constraint: SketchConstraint): ConstraintKind = when (constr
 // The elements panel's rows, matched: their height and icon, and how far a sketch's own rows stand in from the sketch's.
 private val ROW_HEIGHT = 32.dp
 private val ROW_ICON = 18.dp
-private val NESTED = 18.dp

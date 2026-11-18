@@ -68,7 +68,7 @@ fun Session.untypeSize(): Boolean {
 fun Session.placeTyped(): Boolean {
     val mode = view.sketch
     val feature = mode.feature
-    val typed = mode.typed
+    val typed = mode.typed?.let { sidesTaken(mode, it) }
     val from = mode.placed.singleOrNull()
     // Each size kept as a field keeps it: a bare number in the length unit shown, a parameter by its name.
     val values = evaluation.parameters.inScope
@@ -82,6 +82,18 @@ fun Session.placeTyped(): Boolean {
     mode.typed = null
     Typed(this, feature, from, sizes.zip(known)).place(mode.tool)
     return true
+}
+
+/**
+ * A polygon's size typed with its sides after a comma, "20, 8": the sides taken for [mode]'s polygon, the size left
+ * to place it by. Anything else, as typed. A count that is not a whole number of sides is left to fail as a size.
+ */
+private fun sidesTaken(mode: SketchMode, typed: String): String {
+    val parts = typed.split(',')
+    val sides = parts.getOrNull(1)?.trim()?.toIntOrNull()?.takeIf { it in LEAST_SIDES..MOST_SIDES }
+    if (mode.tool != SketchTool.POLYGON || parts.size != 2 || sides == null) return typed
+    mode.sides = sides
+    return parts.first()
 }
 
 /**
@@ -130,6 +142,7 @@ private class Typed(
         SketchTool.CIRCLE -> circle()
         SketchTool.RECTANGLE -> rectangle()
         SketchTool.CENTRE_RECTANGLE -> centreRectangle()
+        SketchTool.POLYGON -> polygon()
         SketchTool.ARC -> {
             mode.placed = listOf(from, Placed.Free(at(first.second)))
             mode.arcRadius = first.first
@@ -157,6 +170,19 @@ private class Typed(
         session.editSketch(feature) { sketch ->
             val drawn = drawnSo(sketch, mode) { it.withCircle(from, at(first.second)) }
             drawn.constrained(SketchConstraint.Radius(drawn.curves.last().id, first.first))
+        }
+        mode.placed = emptyList()
+        mode.drawn()
+    }
+
+    // Its corner at the radius typed, the way the pointer is, the construction circle its corners lie on held at it.
+    private fun polygon() {
+        session.editSketch(feature) { sketch ->
+            drawnSo(sketch, mode) { drawing ->
+                drawing.withPolygon(from, Placed.Free(at(first.second)), mode.sides)?.let { (drawn, circle) ->
+                    drawn.constrained(SketchConstraint.Radius(circle, first.first))
+                } ?: drawing
+            }
         }
         mode.placed = emptyList()
         mode.drawn()

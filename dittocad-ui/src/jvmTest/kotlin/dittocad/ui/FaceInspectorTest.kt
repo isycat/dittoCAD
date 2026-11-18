@@ -97,14 +97,14 @@ class FaceInspectorTest {
         pick("F1.side0")
         setContent { DittoTheme { InspectorContent(session) } }
         fun showing(label: String) = onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
-        listOf("Extent", "Distance", "Plane", "Origin", "Pieces").forEach { assertFalse(showing(it), "a side face shows no $it") }
+        listOf("Extent", "Distance", "Plane", LOCATION_ROW, "Pieces").forEach { assertFalse(showing(it), "a side face shows no $it") }
         pick("F1.top")
         waitForIdle()
         listOf("Extent", "Distance").forEach { assertTrue(showing(it), "the far end shows $it") }
-        listOf("Plane", "Origin", "Pieces").forEach { assertFalse(showing(it), "the far end shows no $it") }
+        listOf("Plane", LOCATION_ROW, "Pieces").forEach { assertFalse(showing(it), "the far end shows no $it") }
         session.view.select(Selection.Feature(FeatureId("F1")))
         waitForIdle()
-        listOf("Extent", "Distance", "Plane", "Origin", "Pieces").forEach { assertTrue(showing(it), "the extrusion itself shows $it") }
+        listOf("Extent", "Distance", "Plane", LOCATION_ROW, "Pieces").forEach { assertTrue(showing(it), "the extrusion itself shows $it") }
     }
 
     @Test

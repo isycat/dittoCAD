@@ -49,7 +49,13 @@ internal fun Session.workOf(feature: Feature): Work? = works.of(evaluation, view
     val definition = feature.definition
     val made = highlightedFaces(this, Selection.Feature(feature.id))
     val read = (definition.facesRead + definition.facesMoved).mapTo(HashSet()) { FaceName(it.value) }
-    val there = made.ifEmpty { if (read.isEmpty()) emptyList() else view.shown.faces.filter { key -> key.face.origins.any { it in read } } }
+    val there = made.ifEmpty {
+        if (read.isEmpty()) {
+            emptyList()
+        } else {
+            view.shown.faces.filter { key -> !ofAnotherPart(key.body) && key.face.origins.any { it in read } }
+        }
+    }
     if (there.isNotEmpty()) return@of Work(faces = there.mapTo(HashSet()) { it.face.name })
     val volume = volumesOf(definition, read).firstNotNullOfOrNull { evaluation.bodies[it] }
     val at = volume?.bounds?.center

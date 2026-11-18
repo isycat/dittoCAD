@@ -127,7 +127,7 @@ class ValueKeysTest {
         setContent { App(Workspace(sample)) }
         val origin = { (sample.part.feature(hole).definition as ExtrudeFeature).origin.first() }
         val before = origin()
-        val x = onNodeWithTag("$XYZ_FIELD:Origin:x")
+        val x = onNodeWithTag("$XYZ_FIELD:$LOCATION_ROW:x")
         x.performTextReplacement("72")
         x.press(Key.Escape)
         waitForIdle()

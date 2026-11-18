@@ -55,8 +55,10 @@ fun shownDatums(session: Session): Map<FeatureId, DatumGeometry> {
     val part = session.part
     val around = listOf(null) + view.editing?.let { listOf(it) + part.ancestors(it) }.orEmpty()
     val selected = session.selectedDatums()
+    // Hidden, it is drawn still while it is selected or pointed at (PartView.revealed).
+    val revealed = view.revealed().datums
     return session.evaluation.datums.filterKeys { id ->
-        id !in view.hiddenDatums && part.features.any { feature ->
+        (id !in view.hiddenDatums || id in revealed) && part.features.any { feature ->
             feature.id == id && !feature.suppressed && feature.element in around && (id in selected || !session.cuts(id))
         }
     }
@@ -89,11 +91,12 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     Canvas(Modifier.fillMaxSize()) {
         // A cutting plane, shown only while selected, in the colour of a cut; else picked or under the pointer, in the
         // accent; the rest muted.
+        // Hidden, and drawn only while selected or pointed at, it is a ghost: faint, as what is behind the model is.
         fun colourOf(id: FeatureId) = when {
             session.cuts(id) -> CutRed
             id in picked || id == hovered -> colors.primary
             else -> colors.secondary.copy(alpha = MUTED)
-        }
+        }.let { if (id in session.view.hiddenDatums) it.copy(alpha = it.alpha * HIDDEN_ALPHA) else it }
         sections.forEach { (id, pieces) ->
             pieces.filter { (a, b) -> seen((a + b) * HALF) }.forEach { (a, b) ->
                 val (from, to) = (drawn.pixel(a) ?: return@forEach) to (drawn.pixel(b) ?: return@forEach)
@@ -119,11 +122,11 @@ fun DatumsOverlay(session: Session, camera: () -> Camera, width: Int, height: In
  * The colour, as ARGB, of a construction plane's sheet: the accent where it is [lit], picked or pointed at, else muted;
  * a cutting plane's, [cuts], which shows only while selected, in the colour of a cut.
  */
-fun sheetColour(lit: Boolean, colors: ColorScheme, cuts: Boolean = false): Int = when {
+fun sheetColour(lit: Boolean, colors: ColorScheme, cuts: Boolean = false, ghost: Boolean = false): Int = when {
     cuts -> CutRed.copy(alpha = SHEET_LIT)
     lit -> colors.primary.copy(alpha = SHEET_LIT)
     else -> colors.secondary.copy(alpha = SHEET)
-}.toArgb()
+}.let { if (ghost) it.copy(alpha = it.alpha * HIDDEN_ALPHA) else it }.toArgb()
 
 /** Where [plane] meets the faces of [scene]: a piece of line across each triangle it passes through. */
 internal fun sectionOf(plane: DatumGeometry.Plane, scene: Scene): List<Pair<Vec3, Vec3>> {

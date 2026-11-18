@@ -27,7 +27,7 @@ import kotlin.math.abs
  * was drawn on.
  */
 internal fun Session.codeDriven(face: FaceKey, size: Annotation): DrivenSize? {
-    val feature = makerOf(face.face.name)
+    val feature = makerOf(face)
     val script = evaluation.scripts[feature] ?: return null
     val extrusion = extrusionOf(face, feature, script)
     val measured = extrusion?.let { measureOf(size, axesOf(it.plane)) }

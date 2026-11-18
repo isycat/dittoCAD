@@ -33,7 +33,9 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
+import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.makerOf
@@ -69,7 +71,7 @@ class Fix(val label: String, val apply: () -> Unit) {
  * and, with the document looked at whole, each joint that cannot hold.
  */
 fun Session.failures(): List<Failure> =
-    listOfNotNull(view.refused?.let { refusedFailure(it) }, conflictFailure(), stopping?.let { failureOf(it) }) +
+    listOfNotNull(view.refused?.let { refusedFailure(it) }, letGoFailure(), conflictFailure(), stopping?.let { failureOf(it) }) +
         evaluation.problems.map { failureOf(it) } + jointFailures()
 
 /** The faces the part's failures name: those a failing operation was working on. */
@@ -174,6 +176,38 @@ private fun Session.refusedFailure(problem: Problem) = Failure(
     pressing = true,
 )
 
+/** The links made by snapping an edit just let go: what each held, the place it followed, and a way to keep them. */
+private fun Session.letGoFailure(): Failure? {
+    val links = view.letGo.takeIf { it.isNotEmpty() } ?: return null
+    return Failure(
+        if (links.size == 1) "A link was let go" else "${links.size} links were let go",
+        links.joinToString("; ") { "${heldBy(it)} no longer follows ${describe(it)}" },
+        fixes = listOf(
+            Fix(
+                if (links.size ==
+                    1
+                ) {
+                    "Keep the link"
+                } else {
+                    "Keep the links"
+                },
+            ) { keepLinks(links) },
+            Fix("Dismiss") { view.letGo = emptyList() },
+        ),
+        pressing = true,
+    )
+}
+
+/** What [link] held, as the list names it: the numbers it set, and whose they are. */
+private fun Session.heldBy(link: SnapLink): String {
+    val whose = when (val owner = link.handle.of) {
+        is HandleOwner.Feature -> document.parts.firstOrNull { it.id == link.handle.part }?.featureOrNull(owner.feature)?.name
+        is HandleOwner.Element -> document.parts.firstOrNull { it.id == link.handle.part }?.elementsById?.get(owner.element)?.name
+        HandleOwner.Part -> document.partsById[link.handle.part]?.name
+    }.orEmpty()
+    return "$whose's ${link.handle.names.joinToString(", ") { it.lowercase() }}"
+}
+
 /** The constraint just added to the open sketch, where it over-constrains it: what it cannot hold with, and the ways out. */
 private fun Session.conflictFailure(): Failure? {
     val feature = view.sketch.feature ?: return null
@@ -215,15 +249,20 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
     // Where on the model each failure is, worked out again only where the failures or what they lie on changed, never
     // for a pick; where that shows, worked out as it is laid out, so a turn of the view lays the markers out again and
     // composes nothing.
-    val anchored by remember(session) { derivedStateOf { session.failing.map { failure -> failure to anchorOf(session, failure) } } }
+    val failures by remember(session) { derivedStateOf { session.failing.map { failure -> failure to anchorOf(session, failure) } } }
+    // Laid out as composed: a drag that changes the failures between composing and laying out must never place what was not composed.
+    val anchored = failures
     if (anchored.isEmpty()) return
     val picked = (session.view.selection as? Selection.Feature)?.id
-    val open = { failure: Failure -> failure.pressing || (failure.feature != null && failure.feature == picked) }
+    val carded = anchored.map { (failure, anchor) ->
+        anchor == null || failure.pressing ||
+            (failure.feature != null && failure.feature == picked)
+    }
     Layout(
         content = {
-            anchored.forEach { (failure, anchor) ->
+            anchored.forEachIndexed { index, (failure, anchor) ->
                 if (anchor != null) Marker(session, failure)
-                if (anchor == null || open(failure)) FailureCard(failure)
+                if (carded[index]) FailureCard(failure)
             }
         },
     ) { measurables, constraints ->
@@ -235,13 +274,13 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
         layout(constraints.maxWidth, constraints.maxHeight) {
             var top = CARD_TOP.roundToPx()
             var next = 0
-            anchored.forEach { (failure, anchor) ->
+            anchored.forEachIndexed { index, (_, anchor) ->
                 val at = anchor?.let { seen.project(it, width, height)?.pixel ?: OFF_VIEW }
                 if (at != null) {
                     val marker = placeables[next++]
                     marker.place(IntOffset((at.x - marker.width / 2.0).roundToInt(), (at.y - marker.height / 2.0).roundToInt()))
                 }
-                if (anchor == null || open(failure)) {
+                if (carded[index]) {
                     val card = placeables[next++]
                     if (at != null) {
                         card.place(IntOffset((at.x + MARKER.roundToPx()).roundToInt(), at.y.roundToInt()))
@@ -257,7 +296,8 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
 
 /** Where on the model [failure] is: its first point, else the middle of the first of its faces the scene draws. */
 private fun anchorOf(session: Session, failure: Failure): Vec3? =
-    failure.at.firstOrNull() ?: session.view.shown.faces.firstOrNull { it.face.name in failure.faces }?.let(::faceMiddle)
+    failure.at.firstOrNull() ?: session.view.shown.faces.firstOrNull { !ofAnotherPart(it.body) && it.face.name in failure.faces }
+        ?.let(::faceMiddle)
 
 @Composable
 private fun Marker(session: Session, failure: Failure) = Surface(

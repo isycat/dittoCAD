@@ -159,10 +159,7 @@ internal class SectionCut private constructor(
         // A turn makes the ball in two faces, a cap round the axis and the band below it, each read about its own
         // axis. They are one face here, the fillet's, read about an axis that leaves its poles and its seam off it.
         val (ball, rest) = turned.faces.partition { it.surface is Sphere }
-        val ends = listOf(arc.edge.start, arc.edge.end).map { (circle.point(it) - circle.frame.origin).normalized() }
-        val middle = (up + ends[0] + ends[1]).normalized()
-        val pole = (middle cross up).normalized()
-        return Body(rest + joined(ball, Sphere(Frame(centre, middle, pole cross middle), size), corner))
+        return Body(rest + joined(ball, ballAbout(centre, arc.edge, size), corner))
     }
 
     /** The two [faces] that share one edge as one face on [surface], named [name]: their loops joined where that edge was. */

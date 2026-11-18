@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -26,19 +27,21 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class ToolPanelTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
-    private val workspace = Workspace(sample)
+    internal val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    internal val workspace = Workspace(sample)
     private val plate = BodyId("F1")
 
     /**
      * Opens [kind] as a person would leave it, with nothing selected after: a new kind of tool does not compile here
      * until it is opened and checked.
      */
-    private fun open(kind: OpenTool) {
+    internal fun open(kind: OpenTool) {
         when (kind) {
             is OpenTool.Move -> {
                 sample.view.select(Selection.Body(plate))
                 sample.openMove(ToolHandle.MOVE)
+                // Picking nothing would apply the move, as Apply does: it is left with the plate picked.
+                return
             }
             is OpenTool.Cut -> {
                 sample.view.select(Selection.Body(plate))
@@ -61,8 +64,8 @@ class ToolPanelTest {
         sample.view.select(Selection.Empty)
     }
 
-    private val kinds = listOf(
-        OpenTool.Move(MoveTool(emptyList(), null, ToolHandle.MOVE)),
+    internal val kinds = listOf(
+        OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)),
         OpenTool.Cut(CutTool(listOf(plate))),
         OpenTool.Reach,
         OpenTool.PickFace,
@@ -115,24 +118,35 @@ class ToolPanelTest {
     private fun assertRan(command: String) = assertTrue(workspace.runCommand(command), "$command ran")
 
     @Test
-    fun pickingWhileMovingChangesWhatMovesAndPickingNothingLeavesTheToolOpen() {
-        open(OpenTool.Move(MoveTool(emptyList(), null, ToolHandle.MOVE)))
-        val tool = assertNotNull(sample.view.tool, "picking nothing leaves the tool open")
-        assertEquals(listOf(plate), tool.bodies)
-        assertEquals(true, inspectorShows(workspace, sample), "its panel shows with nothing picked")
+    fun pickingWhileMovingChangesWhatMoves() {
+        open(OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)))
+        val tool = assertNotNull(sample.view.tool)
+        assertEquals(listOf<Mover>(Mover.Volume(plate.creator)), tool.movers)
+        assertEquals(true, inspectorShows(workspace, sample), "its panel shows")
         assertEquals(true, handlesShown(sample)?.second?.isNotEmpty(), "its handle stays")
         val block = sample.evaluation.bodies.keys.first { it != plate && sample.movableBodies(Selection.Body(it)).isNotEmpty() }
         sample.view.select(Selection.Body(block))
-        assertEquals(listOf(block), tool.bodies)
-        assertEquals(block.creator, tool.placing, "it places what is picked now")
+        assertEquals(listOf<Mover>(Mover.Volume(block.creator)), tool.movers, "it moves what is picked now")
+    }
+
+    /** Owner, 2026-11-18. */
+    @Test
+    fun pickingNothingWhileMovingAppliesTheMove() {
+        open(OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)))
+        sample.dragTo(null, listOf(Change(Target.Location(Mover.Volume(plate.creator), 2), "12 mm")))
+        val steps = sample.undoSteps.size
+        sample.view.select(Selection.Empty)
+        assertNull(sample.view.tool, "the move is applied and closed")
+        assertEquals(steps + 1, sample.undoSteps.size, "as one edit")
+        assertEquals("12 mm", sample.part.feature(plate.creator).location[2])
     }
 
     @Test
     fun moveRotateAndScaleEachShowOnlyTheirOwnFieldsUnderTheirOwnTitle() {
         val own = mapOf(
-            ToolHandle.MOVE to listOf(MOVE_BY, POINT_TO_POINT),
-            ToolHandle.ROTATE to listOf(AXIS_ROW, PICK_AXIS),
-            ToolHandle.SCALE to listOf(CENTRE_ROW, PICK_CENTRE),
+            ToolHandle.MOVE to listOf(POINT_TO_POINT),
+            ToolHandle.ROTATE to listOf(PICK_AXIS),
+            ToolHandle.SCALE to listOf("Scale"),
         )
         own.forEach { (handle, shown) ->
             val fresh = ToolPanelTest()
@@ -142,7 +156,8 @@ class ToolPanelTest {
                 setContent { App(fresh.workspace) }
                 waitForIdle()
                 onNodeWithTag(TOOL_PANEL).assertTextEquals(handle.title)
-                shown.forEach { onNodeWithText(it).assertIsDisplayed() }
+                // Scale's field is named as its title is: both show.
+                shown.forEach { onAllNodesWithText(it).assertCountEquals(if (it == handle.title) 2 else 1) }
                 (own.values.flatten() - shown.toSet()).forEach { other ->
                     assertEquals(0, onAllNodesWithText(other).fetchSemanticsNodes().size, "${handle.title} shows no $other")
                 }

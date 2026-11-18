@@ -1,6 +1,8 @@
 package dittocad.model.evaluation
 
+import dittocad.model.document.Element
 import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -101,34 +103,39 @@ private fun Part.withSketchesIn(sketches: Set<FeatureId>): Set<FeatureId> {
 
 /**
  * The part with [elementIds] and [featureIds], held by element [from], carried into what holds [from], each where it
- * stood: [from]'s origin added to theirs, and its priority to theirs, so they keep their order at its place.
+ * stood: an element held turned and carried as [from] stood it, and its priority added to theirs, so they keep their
+ * order at its place. A feature held where [from] stands turned stands so by its own location and rotation where it
+ * cannot be carried by its numbers alone.
  */
 internal fun Part.lifting(from: ElementId, elementIds: Set<ElementId>, featureIds: Set<FeatureId>): Part {
     val gone = element(from)
-    val by = gone.origin.takeIf { origin -> origin.any { !isNothing(it) } }
+    val by = minus(gone.location, gone.origin).takeIf { carry -> carry.any { !isNothing(it) } }
+    val turned = gone.rotation.any { !dittocad.model.document.isNothing(it) }
     return copy(
         elements = elements.map { held ->
-            if (held.parent != from || held.id !in elementIds) {
-                held
-            } else {
-                held.copy(
-                    parent = gone.parent,
-                    priority = gone.priority + held.priority,
-                    origin = by?.let { plus(held.origin, it) } ?: held.origin,
-                )
-            }
+            if (held.parent == from && held.id in elementIds) held.liftedFrom(gone, by, turned) else held
         },
         features = features.map { held ->
-            if (held.element != from || held.id !in featureIds) {
-                held
-            } else {
-                held.copy(
-                    element = gone.parent,
-                    priority = gone.priority + held.priority,
-                    definition = by?.let { held.definition.movedBy(it) } ?: held.definition,
-                    placement = by?.let { held.placement?.movedBy(it) } ?: held.placement,
-                )
-            }
+            if (held.element == from && held.id in featureIds) held.liftedFrom(gone, by, turned) else held
         },
     )
+}
+
+/** [this], held by [gone], held by what holds it: turned as [gone] stands it where [turned], else carried [by]. */
+private fun Element.liftedFrom(gone: Element, by: List<String>?, turned: Boolean): Element {
+    val lifted = copy(parent = gone.parent, priority = gone.priority + priority)
+    return when {
+        turned -> lifted.standingIn(gone)
+        else -> lifted.copy(location = by?.let { plus(location, it) } ?: location)
+    }
+}
+
+/** [this], held by [gone], held by what holds it: turned as [gone] stands it where [turned], else carried [by]. */
+private fun Feature.liftedFrom(gone: Element, by: List<String>?, turned: Boolean): Feature {
+    val lifted = copy(element = gone.parent, priority = gone.priority + priority)
+    return when {
+        turned -> lifted.standingIn(gone)
+        by == null -> lifted
+        else -> lifted.copy(definition = definition.movedBy(by), location = plus(location, by), origin = plus(origin, by))
+    }
 }

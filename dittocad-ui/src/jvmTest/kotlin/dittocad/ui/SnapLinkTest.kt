@@ -290,6 +290,23 @@ class SnapLinkTest {
         assertEquals(22.0, plateDepth(), 1e-9, "and stays as typed")
     }
 
+    /** Owner, 2026-11-18: a link an edit lets go is said, with a way to keep it. */
+    @Test
+    fun aLinkLetGoIsSaidAndCanBeKept() {
+        val post = post("10 mm")
+        reach(Selection.Feature(post), HandleName.DISTANCE, Vec3(30.0, 20.0, 20.0), Snapped.FACE)
+        sample.answerLink(LinkAnswer.YES)
+        val link = sample.document.snapLinks.single()
+        height(post, "12 mm")
+        assertEquals(emptyList(), sample.document.snapLinks, "the typed height lets the link go")
+        val said = sample.failures().single { it.what == "A link was let go" }
+        assertTrue(checkNotNull(said.why).contains("no longer follows"), said.why)
+        said.fixes.single { it.label == "Keep the link" }.apply()
+        assertEquals(listOf(link), sample.document.snapLinks, "kept")
+        assertEquals(20.0, distanceOf(post), 1e-9, "and the post's top follows the plate's again")
+        assertTrue(sample.failures().none { it.what == "A link was let go" }, "nothing more to say")
+    }
+
     @Test
     fun noAndNeverMakeNoLinkAndNeverStopsAsking() {
         val post = post("10 mm")

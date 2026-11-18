@@ -31,7 +31,7 @@ sealed interface OpenTool {
         override val says: String get() = when {
             tool.pointing && tool.from == null -> PICK_FROM
             tool.pointing -> PICK_TO
-            tool.settingPivot -> PICK_PIVOT
+            tool.waitingFor == Waiting.ORIGIN -> PICK_ORIGIN
             tool.waitingFor == Waiting.AXIS -> PICK_AXIS_LINE
             else -> MOVE_TOOL_SAYS
         }
@@ -92,6 +92,12 @@ internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: v
  */
 internal val Session.toolOpen: Boolean get() = inTool || openTool() is OpenTool.Operation
 
+/** Whether what is open only waits for a pick on the model, a handle's reach, a face or a path: ended by a step back. */
+internal val Session.waitsForPick: Boolean get() = openTool().let {
+    it == OpenTool.Reach || it == OpenTool.PickFace ||
+        it == OpenTool.PickCurves
+}
+
 /** Applies the tool open, as Enter or Apply does: its work becomes one edit; one waiting for a pick has nothing to make yet. */
 fun Session.applyTool() {
     when (openTool()) {
@@ -118,6 +124,25 @@ fun Session.cancelTool() {
         }
         OpenTool.PickCurves -> view.pickingCurves = null
         null -> Unit
+    }
+}
+
+/**
+ * Ends the tool open because the user went somewhere else: another edit context, a part or the document whole, another
+ * tab, another tool. What it has to apply is applied, as clicking away from a move keeps it; a tool with nothing to apply
+ * yet, one waiting for a pick, is cancelled. Every tool ends this one way, so none is ever left open, half done, behind
+ * the user's back.
+ */
+fun Session.leaveTool() {
+    if (view.leavingTool) return
+    val tool = openTool() ?: return
+    view.leavingTool = true
+    try {
+        if (tool.applies) applyTool() else cancelTool()
+        // One whose Apply could not make what it shows is taken back whole: it never stays open.
+        if (openTool() != null) cancelTool()
+    } finally {
+        view.leavingTool = false
     }
 }
 

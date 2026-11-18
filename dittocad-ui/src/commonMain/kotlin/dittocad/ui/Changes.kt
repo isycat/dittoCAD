@@ -45,11 +45,24 @@ private fun partsChange(before: Document, after: Document): String? {
 private fun partChange(before: Part, after: Part): String? = orderChange(before, after) ?: regrouped(before, after) ?: when {
     unlinkedIn(before, after) != null -> "Unlink ${unlinkedIn(before, after)}"
     before.name != after.name -> "Rename ${before.name} to ${after.name}"
-    before.origin != after.origin -> "Move ${after.name}"
+    materialsOnly(before, after) -> materialChange(before, after)
+    before.ignoreOverlaps != after.ignoreOverlaps -> "${if (after.ignoreOverlaps) "Ignore" else "Count"} overlaps of ${after.name}"
     before.parameters != after.parameters -> parametersChange(before.parameters, after.parameters, "parameter")
     before.elements != after.elements && before.features == after.features -> elementsChange(before.elements, after.elements)
     else -> featuresChange(before, after)
 }
+
+/** Whether [after] changes nothing of [before] but the materials of features that were there. */
+private fun materialsOnly(before: Part, after: Part): Boolean =
+    before.features.size == after.features.size && before.features.zip(after.features).any { (old, new) -> old.material != new.material } &&
+        before.features.zip(after.features).all { (old, new) -> old.copy(material = new.material) == new } &&
+        before.copy(features = after.features) == after
+
+/** The materials [after] set: of the one volume's feature, or of the part where several. */
+private fun materialChange(before: Part, after: Part): String =
+    before.features.zip(after.features).filter { (old, new) -> old.material != new.material }.let { changed ->
+        "Set material of ${changed.singleOrNull()?.second?.name ?: after.name}"
+    }
 
 /** A change to the parameters, [what] they are: one added, removed or set. */
 private fun parametersChange(before: List<Parameter>, after: List<Parameter>, what: String): String? {

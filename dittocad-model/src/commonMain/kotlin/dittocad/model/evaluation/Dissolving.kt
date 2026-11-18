@@ -25,12 +25,11 @@ import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TurnAxis
-import dittocad.model.document.VolumePlacement
 
 /**
  * The part with [element] dissolved (owner report 248): what it held, its features and the elements in it, put in its
- * place in what holds it, and the element gone. Each stays where it stood: where the element's origin moved what it
- * held, that origin is added to theirs, an element's origin, or the numbers a feature places itself by. Each keeps its
+ * place in what holds it, and the element gone. Each stays where it stood: where the element's location carried what
+ * it held, that carry is added to theirs, an element's location, or the numbers a feature places itself by. Each keeps its
  * order among the others held there, at the element's place among those beside it. What it held now acts with what is
  * beside it, as anything there does.
  */
@@ -69,15 +68,6 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     // An instance stands where its element does, wherever the instance is listed.
     is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature -> this
 }
-
-/**
- * [this] placement measured from [by] further out: it carries by lengths, the same from anywhere; its pivot, and a
- * rotation about a line through a point, move with that point.
- */
-internal fun VolumePlacement.movedBy(by: List<String>): VolumePlacement = copy(
-    about = (about as? TurnAxis.Principal)?.let { it.copy(origin = plus(it.origin, by)) } ?: about,
-    pivot = plus(pivot, by),
-)
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {
     is Datum.Plane -> copy(origin = plus(origin, by))

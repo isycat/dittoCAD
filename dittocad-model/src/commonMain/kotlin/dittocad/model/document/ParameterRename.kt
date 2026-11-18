@@ -68,21 +68,17 @@ private class Rename(private val from: String, private val to: String, private v
 
     fun part(part: Part) = part.copy(
         parameters = part.parameters.map { parameter(it, named = false) },
-        origin = all(part.origin),
-        elements = part.elements.map {
-            it.copy(origin = all(it.origin), link = it.link?.let { link -> link.copy(angles = all(link.angles)) })
-        },
+        elements = part.elements.map { it.copy(location = all(it.location), rotation = all(it.rotation), origin = all(it.origin)) },
         features = part.features.map { feature ->
-            feature.copy(definition = definition(feature.name, feature.definition), placement = feature.placement?.let(::placement))
+            feature.copy(
+                definition = definition(feature.name, feature.definition),
+                location = all(feature.location),
+                rotation = all(feature.rotation),
+                origin = all(feature.origin),
+                scale = maths(feature.scale),
+                mirroredIn = feature.mirroredIn?.let(::plane),
+            )
         },
-    )
-
-    private fun placement(placement: VolumePlacement): VolumePlacement = placement.copy(
-        by = all(placement.by),
-        pivot = all(placement.pivot),
-        angle = maths(placement.angle),
-        scale = maths(placement.scale),
-        about = (placement.about as? TurnAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: placement.about,
     )
 
     private fun definition(name: String, definition: FeatureDefinition): FeatureDefinition = when (definition) {

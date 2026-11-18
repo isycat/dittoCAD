@@ -43,7 +43,7 @@ fun Document.refreshingImports(file: String, source: Document): Pair<Document, L
  */
 fun Part.importChanged(next: Part): String? {
     val link = from ?: return null
-    val made = { part: Part -> part.copy(name = "", origin = AT_ORIGIN, assembly = null, parameters = emptyList(), from = null) }
+    val made = { part: Part -> part.copy(name = "", assembly = null, parameters = emptyList(), from = null) }
     val sameParameters = parameters.map { it.name } == next.parameters.map { it.name }
     val sameLink = next.from?.let { it.file == link.file && it.part == link.part } == true
     if (made(this) == made(next) && sameParameters && sameLink) return null

@@ -6,7 +6,8 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 
 /**
  * What moves the row picked in the elements panel a place up its level or down, as carrying it there does: where a row
- * stands is where it applies, wherever what it builds on leaves a choice.
+ * stands is where it applies, wherever what it builds on leaves a choice. Run by its keys and from the palette, never
+ * offered beside the selection.
  */
 object RowCommands {
     const val MOVE_UP = "element.up"
@@ -23,7 +24,6 @@ object RowCommands {
             "Move up",
             ELEMENT,
             Icons.Outlined.ArrowUpward,
-            forSelection = true,
             available = { it.steps(up = true) },
         ) { it.front?.step(up = true) },
         Command(
@@ -31,7 +31,6 @@ object RowCommands {
             "Move down",
             ELEMENT,
             Icons.Outlined.ArrowDownward,
-            forSelection = true,
             available = { it.steps(up = false) },
         ) { it.front?.step(up = false) },
     )

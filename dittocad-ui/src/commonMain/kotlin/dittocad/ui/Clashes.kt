@@ -1,10 +1,11 @@
 package dittocad.ui
 
 import dittocad.kernel.diagnostics.Outcome
-import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
+import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
+import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
@@ -12,32 +13,45 @@ import dittocad.model.evaluation.Clash
 import dittocad.model.evaluation.ClashAnswer
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Interference
-import dittocad.viewport.Annotation
 import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
 import kotlin.concurrent.Volatile
 
 /**
- * Where the document's parts, placed, take up the same space, as the last evaluation found it; none while a drag is
- * under way, nor where the document has one part. Never found here: the kernel's intersections run behind the engine
- * ([Clashing]), never on the interface thread nor in composition.
+ * Where the document's parts, placed, take up the same space, as the last evaluation found it, but for the parts whose
+ * overlaps are ignored ([ignoresOverlaps]); none while a drag is under way, nor where the document has one part. Never
+ * found here: the kernel's intersections run behind the engine ([Clashing]), never on the interface thread nor in
+ * composition. Each is a warning ([warnings]), never written on the model (owner report 573).
  */
-internal fun Session.clashes(): List<Clash> = if (gesturing || document.parts.size < 2) emptyList() else clashing?.clashes.orEmpty()
+internal fun Session.clashes(): List<Clash> = if (gesturing ||
+    document.parts.size < 2
+) {
+    emptyList()
+} else {
+    clashing?.clashes.orEmpty().filterNot { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }
+}
 
-/** Where parts clash, as the view draws it from the part being edited: see-through, in the colour of a cut, faded where two other parts picked whole clash. */
+/**
+ * Where the two parts of the warning picked clash, as the view draws it from the part being edited: see-through, in the
+ * colour of a cut, and only while its two parts are picked whole; no other clash is drawn (owner report 573).
+ */
 internal fun Session.clashBodies(): List<SceneBody> {
     if (gesturing || document.parts.size < 2) return emptyList()
-    val seen = (joined().placements[active] ?: Transform.IDENTITY).inverse()
-    val picked = pickedClash()?.let { clashes().indexOf(it) }
-    return clashing?.bodies.orEmpty().map { found ->
-        val index = found.id.removePrefix(CLASH).substringBefore('.').toIntOrNull()
-        val shown = if (picked == null || index == picked) found else SceneBody(found.id, found.body, found.mesh, CLASH_FADED)
-        if (seen == Transform.IDENTITY) {
-            shown
-        } else {
-            shown.body.transformed(seen).let { body -> SceneBody(shown.id, body, shown.mesh.movedTo(body, shown.body, seen), shown.color) }
-        }
+    val clash = pickedClash() ?: return emptyList()
+    val picked = clashing?.clashes.orEmpty().indexOf(clash).takeIf { it >= 0 } ?: return emptyList()
+    val seen = (joined().placements[seenAs] ?: Transform.IDENTITY).inverse()
+    return clashing?.overlapOf(clash).orEmpty().mapIndexed { piece, drawn ->
+        SceneBody("$CLASH$picked.$piece", drawn.body, drawn.mesh, drawn.color)
     }
+        .map { shown ->
+            if (seen == Transform.IDENTITY) {
+                shown
+            } else {
+                shown.body.transformed(seen).let { body ->
+                    SceneBody(shown.id, body, shown.mesh.movedTo(body, shown.body, seen), shown.color)
+                }
+            }
+        }
 }
 
 /**
@@ -57,33 +71,15 @@ internal fun clashing(body: String): Boolean = body.startsWith(CLASH)
 /** The clash between the two parts picked whole, where they clash; null else. */
 internal fun Session.pickedClash(): Clash? = partsToJoin()?.let { (a, b) -> clashes().firstOrNull { setOf(it.a, it.b) == setOf(a, b) } }
 
-/** Picks the two parts of [clash] whole, so it is drawn alone in full and they say how much they overlap. */
-internal fun Session.showClash(clash: Clash) = view.select(Selection.Rows(listOf(Selection.Part(clash.a), Selection.Part(clash.b))))
+/** Picks the two parts of [clash] whole, so its overlap is drawn, and frames them. */
+internal fun Session.showClash(clash: Clash) {
+    view.select(Selection.Rows(listOf(Selection.Part(clash.a), Selection.Part(clash.b))))
+    view.frameSelection()
+}
 
 /** [clash] in words: its two parts and how much space they share. */
 internal fun Session.clashInWords(clash: Clash): String =
-    "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap by ${Units.written.length(clash.volume)}\u00b3"
-
-/**
- * Where parts clash, said on the model while the document is looked at whole: each clash of [part], or every clash
- * where it is null, the largest [CLASH_NOTES] first, its two parts and how much space they share written over the
- * middle of their overlap as the view draws it.
- */
-internal fun Session.clashesShown(part: PartId?): List<Annotation> {
-    if (view.inPart) return emptyList()
-    val seen = (joined().placements[active] ?: Transform.IDENTITY).inverse()
-    return clashes().filter { part == null || it.a == part || it.b == part }.sortedByDescending { it.volume }.take(CLASH_NOTES)
-        .mapNotNull { clash ->
-            clash.overlap.map { it.bounds }.reduceOrNull(Aabb::union)?.let { Annotation.Note(seen.point(it.center), clashInWords(clash)) }
-        }
-}
-
-/** The clash of the two parts picked whole, said over their overlap; none where they do not clash. */
-internal fun Session.pickedClashShown(): List<Annotation> =
-    pickedClash()?.let { clash -> clashesShown(clash.a).filter { it is Annotation.Note && it.text == clashInWords(clash) } }.orEmpty()
-
-/** The most clashes said on the model at once: the largest, so a model full of them is not covered in words. */
-const val CLASH_NOTES = 12
+    "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap by ${Units.written.length(clash.volume)}³"
 
 /** The clashes of [part] in words, each with the other part and how much space they share. */
 internal fun Session.clashesOf(part: PartId?): List<String> =
@@ -91,7 +87,7 @@ internal fun Session.clashesOf(part: PartId?): List<String> =
 
 /**
  * Where the parts clash, found once an evaluation ends, behind the engine, and meshed there ([Search]): the [clashes],
- * their [bodies] as drawn where the document has its parts, and the pairs [uncompared]. Each pair's answer is kept with
+ * each one's overlap as drawn ([overlapOf]), and the pairs [uncompared]. Each pair's answer is kept with
  * what it read, the two parts as made (each evaluation the same object while a part is unchanged) and where they stand:
  * a later search asks only the pairs of a part that changed or moved, and the parts' boxes that do not meet are never
  * compared.
@@ -99,9 +95,12 @@ internal fun Session.clashesOf(part: PartId?): List<String> =
 internal class Clashing private constructor(private val kept: Map<Pair<PartId, PartId>, Kept>, val uncompared: List<Uncompared>) {
     val clashes: List<Clash> = kept.values.mapNotNull { (it.answer as? ClashAnswer.Compared)?.clash }
 
-    val bodies: List<SceneBody> = kept.values.filter { it.clashes }.flatMapIndexed { index, found ->
-        found.drawn.mapIndexed { piece, drawn -> SceneBody("$CLASH$index.$piece", drawn.body, drawn.mesh, CLASH_COLOUR) }
-    }
+    /**
+     * [clash]'s overlap meshed, as the search drew it: the very same list while its pair's answer stands, however many
+     * searches since, so what the view draws of it is made again only where it changed.
+     */
+    fun overlapOf(clash: Clash): List<SceneBody> =
+        kept.values.firstOrNull { (it.answer as? ClashAnswer.Compared)?.clash == clash }?.drawn.orEmpty()
 
     // Whether [pairs] are the very answers kept here, and no other.
     private fun holds(pairs: Map<Pair<PartId, PartId>, Kept>): Boolean =
@@ -114,8 +113,6 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         val answer: ClashAnswer,
         val drawn: List<SceneBody>,
     ) {
-        val clashes: Boolean get() = (answer as? ClashAnswer.Compared)?.clash != null
-
         fun reads(parts: Pair<Evaluation, Evaluation>, placed: Pair<Transform, Transform>): Boolean =
             made.first === parts.first && made.second === parts.second && at == placed
     }
@@ -135,10 +132,18 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         placing: JointPlacing,
         private val before: Clashing?,
         private val budget: Long = PAIR_BUDGET,
+        meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
     ) {
         private val placements = placing.joined.placements
         private val made = document.parts.associate { it.id to evaluationOf(it.id) }
-        private val candidates = Interference.candidates(document, { made.getValue(it).bodies.values }, placements)
+        private val candidates = Interference.candidates(document, { made.getValue(it).bodies.values }, placements, meshOf)
+
+        /** How many pairs of bodies this search intersected exactly, and how many its meshes found only touching: work, counted. */
+        val exact: Int get() = candidates.exact
+        val touching: Int get() = candidates.touching
+
+        /** How many pairs of parts whose boxes meet there are to ask. */
+        val pairs: Int get() = candidates.pairs.size
         private val answers: MutableMap<Pair<PartId, PartId>, Kept> = candidates.pairs.mapNotNull { pair ->
             before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair)) }?.let { pair to it }
         }.toMap(LinkedHashMap())
@@ -214,4 +219,3 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
 
 internal const val CLASH = "clash:"
 private val CLASH_COLOUR = Rgb(220, 80, 80)
-private val CLASH_FADED = Rgb(120, 70, 70)

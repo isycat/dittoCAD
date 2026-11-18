@@ -210,7 +210,7 @@ class JointTest {
                     if (it.id ==
                         shaft
                     ) {
-                        it.copy(origin = listOf("100 mm", "50 mm", "0 mm"))
+                        it.copy(location = listOf("100 mm", "50 mm", "0 mm"))
                     } else {
                         it
                     }
@@ -225,7 +225,7 @@ class JointTest {
             start.copy(joints = listOf(joint)),
             { part -> Evaluator().evaluate(start.part(part)).bodies.values },
             emptyMap(),
-            { part, element -> Evaluator().evaluate(start.part(part)).offsetOf(element) },
+            { part, element -> Evaluator().evaluate(start.part(part)).frameOf(element).point(Vec3.ZERO) },
         )
         assertEquals(emptyMap(), joined.problems)
         val placement = joined.placements.getValue(p2)

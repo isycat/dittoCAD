@@ -26,8 +26,21 @@ fun toggledRow(current: Selection, row: Selection, isDatum: (FeatureId) -> Boole
         val datums = if (datum in picks.datums) picks.datums - datum else picks.datums + datum
         return picked(picks.faces, picks.edges, picks.vertices, datums)
     }
-    val now = current.rows.filter { it is Selection.Element || it is Selection.Feature }
+    val now = current.rows.filter { pickedTogether(it, row) }
     return rowsOf(if (row in now) now - row else now + row)
+}
+
+/**
+ * Whether rows [a] and [b] can be picked together in a list, Ctrl or Shift held: rows of one part (its elements and
+ * volumes), the document's parts and assemblies, or the pieces of a split. A row of another kind of these replaces them.
+ */
+fun pickedTogether(a: Selection, b: Selection): Boolean = rowRealm(a) != null && rowRealm(a) == rowRealm(b)
+
+private fun rowRealm(row: Selection): Int? = when (row) {
+    is Selection.Element, is Selection.Feature -> 0
+    is Selection.Part, is Selection.Assembly -> 1
+    is Selection.Body, is Selection.Bodies -> 2
+    else -> null
 }
 
 /** Several rows in words: "2 elements, 1 volume", "1 volume, 1 face". */

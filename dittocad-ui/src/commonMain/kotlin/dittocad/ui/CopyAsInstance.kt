@@ -53,18 +53,21 @@ internal fun copyAsInstanceCommand(category: String) = Command(
     category,
     Icons.Outlined.FilterNone,
     forSelection = true,
-    available = { workspace -> workspace.front?.let(Session::canCopyAsInstance) == true },
-) { workspace -> workspace.front?.copyAsInstance() }
+    // In the menu, not on the bar.
+    inBar = false,
+    available = { workspace -> workspace.front?.let { it.canInstance(it.view.selection) } == true },
+) { workspace -> workspace.front?.let { it.instanceOf(it.view.selection) } }
 
-/** Whether what is picked, outside a sketch, can be copied as an instance. */
-private fun Session.canCopyAsInstance(): Boolean = view.sketch.feature == null && when (val picked = view.selection) {
-    is Selection.Element -> canInstance(picked.id)
+/** Whether [picked], an element of the part being edited, a part or an assembly, can be placed again as an instance, outside a sketch. */
+internal fun Session.canInstance(picked: Selection): Boolean = view.sketch.feature == null && when (picked) {
+    is Selection.Element -> picked.id in part.elementsById && canInstance(picked.id)
     is Selection.Part -> document.parts.any { it.id == picked.id }
     is Selection.Assembly -> document.partsWithin(picked.id).isNotEmpty()
     else -> false
 }
 
-private fun Session.copyAsInstance() = when (val picked = view.selection) {
+/** Places a linked instance of [picked] beside it, as [canInstance] allows. */
+internal fun Session.instanceOf(picked: Selection) = when (picked) {
     is Selection.Element -> instance(picked.id)
     is Selection.Part -> instancePart(picked.id)
     is Selection.Assembly -> instanceAssembly(picked.id)

@@ -53,12 +53,23 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
         return maxOf(most ?: if (towards == null) sharpest else 0.0, towards ?: 0.0) * BEND_MARGIN
     }
 
-    /** [bound] where no point the net closes to lies within [reach] of [p] and what the spread stands for; without bound where one does. */
-    fun boundClearOfClosings(p: Vec3, reach: Double): Double {
+    /**
+     * Whether the bound [bound] takes where no point the net closes to lies within [reach] of [p], without bound where
+     * one does, [fits], which holding for a bound holds for any smaller. Asked thousands of times along each trace, it
+     * reads only the points that could fail it, not every one within reach to find the most.
+     */
+    fun fitsClearOfClosings(p: Vec3, reach: Double, fits: (Double) -> Boolean): Boolean {
         val near = reach + spread
-        if (closings.any { it.distanceTo(p) <= near }) return Double.POSITIVE_INFINITY
-        val most = tree.largest(p, near) { at -> if (bends[at].point.distanceTo(p) <= near) unbounded(bends[at].bend) else Double.NaN }
-        return (most ?: sharpest) * BEND_MARGIN
+        val fitting = { bend: Double -> fits(bend * BEND_MARGIN) }
+        return when {
+            closings.any { it.distanceTo(p) <= near } -> fits(Double.POSITIVE_INFINITY)
+            fitting(sharpest) -> true
+            else -> {
+                val standing = { at: Int -> bends[at].point.distanceTo(p) <= near }
+                val fails = tree.any(p, near, fitting) { at -> standing(at) && !fitting(unbounded(bends[at].bend)) }
+                !fails && tree.any(p, near, { false }, standing)
+            }
+        }
     }
 
     /**

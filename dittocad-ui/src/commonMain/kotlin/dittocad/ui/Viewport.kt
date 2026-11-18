@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.listenForWheelNotches
 import com.isycat.compose.ui.wheelNotches
+import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
@@ -152,13 +153,18 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
         val sheetColours = planes.keys.map {
-            sheetColour(it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature, colors, session.cuts(it))
+            sheetColour(
+                it == pickedFeature || it == (hovered as? Pick.OnDatum)?.feature,
+                colors,
+                session.cuts(it),
+                it in session.view.hiddenDatums,
+            )
         }
         val tangentEdges = session.view.tangentEdges
         val drawnAs = Triple(lineWidth, sheetColours, tangentEdges)
         val look =
             remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, drawnAs) {
-                val marks = marksOf(painted, Highlights(picked, pointed, failed, whole), reach, colors, session.view.drawing::seeThrough)
+                val marks = marksOf(painted, Highlights(picked, pointed, failed, whole), reach, colors, session.view::seeThrough)
                 Look(marks, EDGES, lineWidth, sheetColours, tangentEdges)
             }
         val corner = with(density) { CORNER_SNAP.toPx() }
@@ -479,17 +485,7 @@ private fun sizesShown(
     over: (Vec3) -> Over,
     labelPixels: Float,
 ): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
-    val sketching = session.view.sketch.feature
-    val sketch = sketchOf(session, sketching)
-    val solved = sketching?.let { session.evaluation.sketches[it] }
-    if (sketching != null && sketch != null && solved != null) {
-        val sizes = sketchSizesShown(sketch, solved, values)
-        return sizes.map { it.dragged(session, sketching, aim.camera, solved.frame, aim.size) } to { size, expression ->
-            sizes.firstOrNull {
-                it.shown.key == size.key
-            }?.let { chosen -> session.editSketch(sketching) { chosen.set(it, expression) } }
-        }
-    }
+    (openSketchSizes(session, values, aim) ?: typedTurn(session, aim, labelPixels))?.let { return it }
     val feature = sizedFeature(session)
     // A selected face shows its own sizes; a selected feature all of them.
     val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull()
@@ -523,6 +519,36 @@ private fun sizesShown(
     return placed to { size, expression -> session.setShownSize(face, feature?.id, size, expression) }
 }
 
+/** The open sketch's dimensions, each set in the sketch; null with no sketch open. */
+private fun openSketchSizes(
+    session: Session,
+    values: Map<String, Quantity>,
+    aim: Aim,
+): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>? {
+    val sketching = session.view.sketch.feature ?: return null
+    val sketch = sketchOf(session, sketching)
+    val solved = session.evaluation.sketches[sketching]
+    if (sketch == null || solved == null) return null
+    val sizes = sketchSizesShown(sketch, solved, values)
+    return sizes.map { it.dragged(session, sketching, aim.camera, solved.frame, aim.size) } to { size, expression ->
+        sizes.firstOrNull { it.shown.key == size.key }?.let { chosen -> session.editSketch(sketching) { chosen.set(it, expression) } }
+    }
+}
+
+/**
+ * The angle the open move tool turns by about the line picked, while it waits for one typed: written past its ring,
+ * where it opens for typing as any size does, and turning what moves by that much once set (owner report 609).
+ */
+private fun typedTurn(session: Session, aim: Aim, labelPixels: Float): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>? {
+    if (session.view.editingSize != HandleName.TURN_ABOUT_LINE || session.view.tool?.about == null) return null
+    val ring = session.toolHandles()?.second?.singleOrNull { it.name == HandleName.TURN_ABOUT_LINE } ?: return null
+    val (width, height) = aim.size
+    val reach = gizmoReach(ring, aim.camera, width, height, labelPixels) ?: return null
+    val note = Annotation.Note(ring.at + ring.direction * reach, startingAngle(0.0), fixed = true)
+    return listOf(DrivenSize(HandleName.TURN_ABOUT_LINE, startingAngle(0.0), note, dimension = Dimension.ANGLE)) to
+        { _, expression -> session.turnBy(expression) }
+}
+
 /** [own] sizes of a picked face, with the size a handle clicked opened for typing, of [whole], though the face shows others (report 484). */
 private fun withTyped(session: Session, own: List<DrivenSize>, whole: () -> List<DrivenSize>): List<DrivenSize> {
     val typing = session.view.editingSize?.takeIf { key -> own.none { it.key == key } } ?: return own
@@ -549,7 +575,7 @@ private fun waitingOrigin(session: Session, aim: Aim, labelPixels: Float): List<
 private fun sizedFeature(session: Session): Feature? {
     val id = when (val selection = session.view.selection) {
         is Selection.Feature -> selection.id
-        is Selection.Faces -> selection.faces.singleOrNull()?.let { makerOf(it.face.name) }
+        is Selection.Faces -> selection.faces.singleOrNull()?.let { makerOf(it) }
         else -> null
     }
     return session.part.featureOrNull(id)
@@ -933,6 +959,8 @@ private class ViewportGestures(private val session: Session, private val picture
             }
             view.pickingCurves != null -> if (curve == null) view.pickingCurves = null else session.pickCurve(curve, adding, double)
             view.sketch.placing -> if (primary) picture().placeAt(at)?.let(session::newSketchAt) else view.sketch.place(false)
+            // With the rings shown, an edge or a construction line clicked is what they rotate about (report 609).
+            primary && !double && session.turnsAboutClicked(picture().pickAt(at)) -> Unit
             else -> return false
         }
         return true
@@ -959,12 +987,12 @@ private class ViewportGestures(private val session: Session, private val picture
         is Pick.OnDatum, null -> null
     }?.let(::BodyId)
 
-    /** Gives the move tool what it waits for clicked at [at]: its pivot, the line it rotates about, or a point. */
+    /** Gives the move tool what it waits for clicked at [at]: the origin, the line it rotates about, or a point. */
     private fun clickMoveWaiting(primary: Boolean, at: Offset) {
         val tool = session.view.tool ?: return
         when {
-            tool.settingPivot -> {
-                if (primary) picture().aim.placeAt(at)?.let { session.pivotTo(it.first) }
+            tool.waitingFor == Waiting.ORIGIN -> {
+                if (primary) picture().aim.placeAt(at)?.let { session.originTo(it.first) }
                 tool.waitingFor = null
             }
             // The rotate tool takes an edge, a round face or a construction line clicked as the line it rotates about.
@@ -1090,31 +1118,32 @@ private suspend fun easeView(session: Session, to: Camera, shorter: Boolean) {
 /**
  * The drag handles the selection shows, with the feature whose sizes they drag: a selected extrusion's, with the move
  * handle at a selected feature's origin where it has one, or the one that moves a selected face of an extrusion along
- * its normal; a selected element's or part's move handle, of no feature, null. None while a sketch is open.
+ * its normal; a selected element's or part's move handle, of no feature, null. None while a sketch is open, nor
+ * while the move tool waits for a click on the model.
  */
 internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     if (session.view.sketch.feature != null) return null
+    // While the move tool waits for a click on the model, point to point, a centre or an axis, its handle is not the
+    // input and would only be in the way of the click: none is shown or picked until the wait ends.
+    if (session.view.tool?.waiting == true) return null
     // The move tool open shows its own handle, whatever is picked, until it is applied or cancelled.
     session.toolHandles()?.let { (move, handles) -> return (move to handles.filter { it.drags }).takeIf { handles.isNotEmpty() } }
     val values = session.evaluation.parameters.inScope
     fun of(id: FeatureId) = sizeHandlesOf(session, id)
     // A move handle dragged open stays on what was picked as it opened, whatever is picked after, until applied or cancelled.
-    return when (val selection = session.view.tool?.picked?.takeIf { session.view.tool?.placing == null } ?: session.view.selection) {
+    return when (val selection = session.view.tool?.picked?.takeIf { it != Selection.Empty } ?: session.view.selection) {
         // A feature shows the handles of its sizes; the starts of its sides show when they are picked, but for a cut or
         // an intersection, whose faces are not there to pick, which shows them all.
         is Selection.Feature ->
             // Of a size's two sides, the one turned most to the eye of those that drag: a sketched extrusion's start,
             // which its sketch moves, never hides its depth's end, from wherever it is seen.
             selection.id to towardsViewer(of(selection.id).filter { it.drags }, session.view.camera.facing) +
-                originHandles(session, selection.id) + movedFaceHandles(session, selection.id)
-        is Selection.Faces -> selection.faces.singleOrNull()?.let { face -> faceHandles(session, face, ::of) }
-        // An element moves from where what holds it stands; a part among the document's parts, by its own parameters.
-        is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { element ->
-            null to elementHandlesOf(element, values, session.evaluation.offsetOf(element.parent))
+                placeHandles(session, selection.id) + movedFaceHandles(session, selection.id)
+        is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
+            if (session.view.faceRings) null to session.faceRingsOf(face) else faceHandles(session, face, ::of)
         }
-        is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.let { part ->
-            null to partHandlesOf(part, session.resultOf(part.id).evaluation.parameters.inScope)
-        }
+        // An element, or a part among the document's parts, by its location, along its own axes from its origin.
+        is Selection.Element, is Selection.Part -> null to session.locationHandlesOf(session.moversOf(selection))
         else -> null
         // A handle that cannot drag is not shown: it would only be in the way.
     }?.let { (maker, handles) ->
@@ -1146,10 +1175,18 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
             madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
     }.orEmpty() + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 
-/** The arrows that carry the volumes [feature] made where its placement puts them; none where it has none. */
-private fun placementHandles(session: Session, feature: FeatureId): List<Handle> = session.part.featureOrNull(feature)?.let { maker ->
-    maker.placement?.let { carryHandlesOf(it, session.evaluation.parameters.inScope, session.evaluation.offsetOf(maker.element)) }
-}.orEmpty()
+/** The arrows that set the location of the volumes [feature] makes; none where it makes none. */
+private fun locationHandles(session: Session, feature: FeatureId): List<Handle> =
+    session.locationHandlesOf(session.moversOf(Selection.Feature(feature)))
+
+/**
+ * The move handle a feature picked shows: a volume's location,
+ * else, for what makes none, as a plane or a cut, the arrows at the origin it is drawn from.
+ */
+private fun placeHandles(session: Session, feature: FeatureId): List<Handle> =
+    // Opened in its own context, or picking curves for it, what it picks is under the pointer, never a move handle.
+    locationHandles(session, feature).takeIf { session.view.operation != feature && session.view.pickingCurves == null }.orEmpty()
+        .ifEmpty { originHandles(session, feature) }
 
 /**
  * Every handle that drags the numbers of [owner] of part [part], from every side, as a selection of it shows them but
@@ -1157,16 +1194,12 @@ private fun placementHandles(session: Session, feature: FeatureId): List<Handle>
  * element's are found in the part being edited.
  */
 internal fun handlesOf(session: Session, part: PartId, owner: HandleOwner): List<Handle> = when {
-    owner == HandleOwner.Part -> session.document.parts.firstOrNull { it.id == part }?.let {
-        partHandlesOf(it, session.resultOf(part).evaluation.parameters.inScope)
-    }.orEmpty()
+    owner == HandleOwner.Part -> session.locationHandlesOf(listOf(Mover.Part(part)))
     part != session.active -> emptyList()
     owner is HandleOwner.Feature ->
         sizeHandlesOf(session, owner.feature) + originHandles(session, owner.feature) + movedFaceHandles(session, owner.feature) +
-            placementHandles(session, owner.feature)
-    owner is HandleOwner.Element -> session.part.elements.firstOrNull { it.id == owner.element }?.let { element ->
-        elementHandlesOf(element, session.evaluation.parameters.inScope, session.evaluation.offsetOf(element.parent))
-    }.orEmpty()
+            locationHandles(session, owner.feature)
+    owner is HandleOwner.Element -> session.locationHandlesOf(listOf(Mover.Element(owner.element)))
     else -> emptyList()
 }.filter { it.drags }
 
@@ -1179,7 +1212,7 @@ internal fun handlesOf(session: Session, part: PartId, owner: HandleOwner): List
 private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
     val original = session.part.originalOf(face.face.name)
     if (original != face.face.name) return copyHandles(session, face, original, of)
-    val maker = makerOf(face.face.name)
+    val maker = makerOf(face)
     val mesh = session.view.shown.meshOf(face)
     // A tool volume's face is the cut's to size, never a face of the model to press or pull.
     val tool = toolOf(face.body) != null
@@ -1213,7 +1246,7 @@ private fun copyHandles(
     val mesh = session.view.shown.meshOf(face) ?: return null
     val middle = middleOf(face.face, mesh) ?: return null
     val normal = face.face.normalAt(middle)
-    val source = session.view.shown.faces.firstOrNull { it.face.name == original }
+    val source = session.view.shown.faces.firstOrNull { !ofAnotherPart(it.body) && it.face.name == original }
     val maker = makerOf(original)
     val sized = source?.let { key ->
         val sourceMesh = session.view.shown.meshOf(key)
@@ -1413,11 +1446,11 @@ internal fun annotationsOf(
         withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel, session.evaluation.datums)
     }.orEmpty()
     // A part picked whole, the document looked at whole, says how it can still move, over its middle.
-    is Selection.Part -> session.freedomShown(picked.id) + session.partDragSnapShown() + session.clashesShown(picked.id)
-    // Two parts picked whole show the least clearance between them, or how much they overlap where they clash.
-    is Selection.Rows -> session.partClearanceShown() + session.pickedClashShown()
-    // Nothing picked, the document looked at whole: where its parts clash.
-    Selection.Empty -> session.clashesShown(null)
+    is Selection.Part -> session.freedomShown(picked.id) + session.partDragSnapShown()
+    // Two parts picked whole show the least clearance between them. A clash is a warning, its overlap drawn, never
+    // written on the model (owner report 573).
+    is Selection.Rows -> session.partClearanceShown()
+    Selection.Empty -> emptyList()
     // Volumes picked say how much space they take up together.
     else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.netVolumeShown()
 }
@@ -1428,7 +1461,7 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
         // Its own sizes, but those a number drives, which are drawn to be edited; and its area.
         1 -> {
             val face = faces.single()
-            val blended = session.part.featureOrNull(makerOf(face.face.name))?.definition is BlendFeature
+            val blended = session.part.featureOrNull(makerOf(face))?.definition is BlendFeature
             ownSizes(session, face, over).filterNot { size ->
                 driven.any {
                     it.annotation == size ||

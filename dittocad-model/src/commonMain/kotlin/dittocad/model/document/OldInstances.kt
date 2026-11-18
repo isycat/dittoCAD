@@ -19,7 +19,7 @@ internal class OldInstances private constructor(val json: JsonObject, private va
     fun linked(index: Int, part: Part): Part = byPart.getOrNull(index).orEmpty().fold(part) { into, taken ->
         val source = into.elementsById[taken.source] ?: return@fold into
         val (added, id) = into.addingElement(taken.name, source.parent, source.joined)
-        val origin = source.origin.zip(taken.offset) { a, b ->
+        val origin = source.location.zip(taken.offset) { a, b ->
             if (b.trim() in NOTHING) {
                 a
             } else if (a.trim() in NOTHING) {
@@ -33,7 +33,7 @@ internal class OldInstances private constructor(val json: JsonObject, private va
                 if (it.id ==
                     id
                 ) {
-                    it.copy(origin = origin, link = ElementLink(taken.source, taken.angles))
+                    it.copy(location = origin, rotation = taken.angles, link = ElementLink(taken.source))
                 } else {
                     it
                 }

@@ -111,7 +111,10 @@ class ListAtScaleTest {
         check(session.part.elementsById.containsKey(element))
         PanelWork.by.clear()
         repeat(FOLDS) { fold ->
-            onNodeWithContentDescription(if (fold % 2 == 0) "Unfold" else "Fold", useUnmergedTree = true).performClick()
+            // The element's own arrow: the part's row folds too.
+            val arrow = androidx.compose.ui.test.hasContentDescription(if (fold % 2 == 0) "Unfold" else "Fold") and
+                androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(ELEMENT_ROW))
+            onNode(arrow, useUnmergedTree = true).performClick()
             waitForIdle()
         }
         assertTrue((PanelWork.by[LISTED] ?: 0) <= FOLDS * 2, "rows listed: ${PanelWork.by}")

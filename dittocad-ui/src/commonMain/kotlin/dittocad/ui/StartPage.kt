@@ -34,44 +34,52 @@ const val START_CHOICE = "start-choice"
 /** The page a new tab opens on: a new part, a part's file, the files opened lately, and the samples, each opening in this tab. */
 @Composable
 fun StartPage(workspace: Workspace, modifier: Modifier = Modifier) {
-    HintedColumn(modifier.fillMaxSize(), Alignment.CenterHorizontally) {
-        Column(
-            Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(START_TITLE, style = MaterialTheme.typography.headlineSmall)
-            StartChoice(Icons.Outlined.Add, "New document", "One empty part", workspace.keymap.keysFor(Commands.NEW_DOCUMENT)) {
-                workspace.newDocument()
-            }
-            workspace.files?.let { files ->
-                StartChoice(Icons.Outlined.FolderOpen, "Open…", "A document saved before", workspace.keymap.keysFor(Commands.OPEN)) {
-                    files.request(FileRequest.Open)
+    Box(modifier.fillMaxSize()) {
+        HintedColumn(Modifier.fillMaxSize(), Alignment.CenterHorizontally) {
+            Column(
+                Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(START_TITLE, style = MaterialTheme.typography.headlineSmall)
+                StartChoice(Icons.Outlined.Add, "New document", "One empty part", workspace.keymap.keysFor(Commands.NEW_DOCUMENT)) {
+                    workspace.newDocument()
                 }
-                if (files.recent.isNotEmpty()) Heading("Recent")
-                files.recent.forEach { place ->
-                    StartChoice(
-                        Icons.Outlined.History,
-                        place.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".$PART_EXTENSION"),
-                        place,
-                    ) {
-                        files.request(FileRequest.OpenRecent(place))
+                workspace.files?.let { files ->
+                    StartChoice(Icons.Outlined.FolderOpen, "Open…", "A document saved before", workspace.keymap.keysFor(Commands.OPEN)) {
+                        files.request(FileRequest.Open)
+                    }
+                    if (files.recent.isNotEmpty()) Heading("Recent")
+                    files.recent.forEach { place ->
+                        StartChoice(
+                            Icons.Outlined.History,
+                            place.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".$PART_EXTENSION"),
+                            place,
+                        ) {
+                            files.request(FileRequest.OpenRecent(place))
+                        }
                     }
                 }
+                Heading("Samples")
+                StartChoice(
+                    Icons.Outlined.ViewInAr,
+                    "Sample model",
+                    "A plate drawn in the window, a block written as code, and a hole through both",
+                ) {
+                    workspace.open(Session(SampleModel.document(), SampleModel.TITLE, evaluations = workspace.evaluations))
+                }
+                StartChoice(Icons.Outlined.Category, "Bracket", "Composed of elements: a plate, a boss with its own bore, and slots") {
+                    workspace.open(Session(BracketModel.document(), BracketModel.TITLE, evaluations = workspace.evaluations))
+                }
             }
-            Heading("Samples")
-            StartChoice(
-                Icons.Outlined.ViewInAr,
-                "Sample model",
-                "A plate drawn in the window, a block written as code, and a hole through both",
-            ) {
-                workspace.open(Session(SampleModel.document(), SampleModel.TITLE, evaluations = workspace.evaluations))
-            }
-            StartChoice(Icons.Outlined.Category, "Bracket", "Composed of elements: a plate, a boss with its own bore, and slots") {
-                workspace.open(Session(BracketModel.document(), BracketModel.TITLE, evaluations = workspace.evaluations))
-            }
+        }
+        if (BUILD_REVISION.isNotEmpty()) {
+            Caption(BUILD_REVISION, Modifier.align(Alignment.BottomEnd).padding(12.dp).testTag(BUILD_REVISION_TAG))
         }
     }
 }
+
+/** Marks the build's revision at the foot of the start page. */
+const val BUILD_REVISION_TAG = "build-revision"
 
 /** A choice on the start page: its icon, title and what it opens, and the keys that do the same. */
 @Composable

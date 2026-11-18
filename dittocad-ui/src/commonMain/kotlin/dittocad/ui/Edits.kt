@@ -2,6 +2,8 @@ package dittocad.ui
 
 import dittocad.code.ControlValue
 import dittocad.code.units.Dimension
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -37,8 +39,9 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TurnAxis
-import dittocad.model.document.VolumePlacement
 import dittocad.model.document.sphere
+import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.Locating
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.isWithin
@@ -68,10 +71,73 @@ fun Session.setActsOn(feature: FeatureId, body: BodyId, on: Boolean) = update(fe
 internal fun Session.dragged(document: Document, feature: FeatureId?, changes: List<Change>): Document =
     changes.fold(document) { document, step ->
         when (val target = step.number) {
-            is Target.PartOrigin -> document.updatingPart(target.part) { it.copy(origin = it.origin.setting(target.axis, step.expression)) }
+            is Target.Along -> along(document, target, step.expression)
+            is Target.Spin -> spun(target, step.expression)
+            is Target.FaceSpin -> faceSpun(target, step.expression)
+            is Target.Location -> located(document, target.mover, target.axis, step.expression, rotation = false)
+            is Target.Rotation -> located(document, target.mover, target.axis, step.expression, rotation = true)
+            // A volume grows about its origin: one as made has its middle given it first, as its handle stands there.
+            is Target.Grow -> centred(document, Mover.Volume(checkNotNull(feature))).updatingPart(active) { next ->
+                next.updating(feature) { it.copy(scale = step.expression) }
+            }
             else -> document.updatingPart(active) { next -> withChange(next, feature, target, step.expression) }
         }
     }
+
+/** [document] with [target]'s movers carried along its direction so the first's handle stands [expression] along it. */
+private fun Session.along(document: Document, target: Target.Along, expression: String): Document {
+    val first = target.movers.firstOrNull() ?: return document
+    val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return document
+    val at = placeOf(first, document).point(originOf(first, document))
+    val by = target.direction * (wanted - (at dot target.direction))
+    return moving(document, target.movers, Transform.translation(by))
+}
+
+/** The document as the drag began, [target]'s movers turned about its line by [expression], an angle. */
+private fun Session.spun(target: Target.Spin, expression: String): Document {
+    val angle = quantityOf(expression, evaluation.parameters.inScope, Dimension.ANGLE)?.value ?: return document
+    return moving(gestureFrom, target.movers, Transform.rotation(target.about.direction, angle, target.about.origin))
+}
+
+/** [document] with coordinate or angle [axis] of [mover]'s location, or its rotation, written as [expression]. */
+private fun Session.located(document: Document, mover: Mover, axis: Int, expression: String, rotation: Boolean): Document {
+    if (mover is Mover.Part) return partLocated(document, mover, axis, expression, rotation)
+    val centred = centred(document, mover)
+    val thing = locatedOf(centred, mover) ?: return document
+    val moved = if (rotation) {
+        thing.located(rotation = thing.rotation.setting(axis, expression))
+    } else {
+        thing.located(location = thing.location.setting(axis, expression))
+    }
+    return centred.updatingPart(active) { held ->
+        when (moved) {
+            is dittocad.model.document.Element -> held.copy(elements = held.elements.map { if (it.id == moved.id) moved else it })
+            is dittocad.model.document.Feature -> held.updating(moved.id) { moved }
+            else -> held
+        }
+    }
+}
+
+/** [document] with coordinate or angle [axis] of part [mover]'s place set to [expression], in numbers, as a part's place is kept. */
+private fun Session.partLocated(document: Document, mover: Mover.Part, axis: Int, expression: String, rotation: Boolean): Document {
+    val values = evaluation.parameters.ofDocument
+    val place = Joining.placementOf(document, mover.part)
+    val turn = Locating.rotationOf(place)
+    val next = if (rotation) {
+        val angle = quantityOf(expression, values, Dimension.ANGLE)?.value ?: return document
+        Locating.transformOf(place.translation, turn.with(axis, angle))
+    } else {
+        val length = lengthOf(expression, values) ?: return document
+        Locating.transformOf(place.translation.with(axis, length), turn)
+    }
+    return Joining.placing(document, mapOf(mover.part to next))
+}
+
+private fun Vec3.with(axis: Int, value: Double) = when (axis) {
+    0 -> copy(x = value)
+    1 -> copy(y = value)
+    else -> copy(z = value)
+}
 
 private fun List<String>.setting(axis: Int, expression: String) = mapIndexed { index, written ->
     if (index ==
@@ -86,10 +152,6 @@ private fun List<String>.setting(axis: Int, expression: String) = mapIndexed { i
 /** [part] with what [target] names, of [feature] where it is a feature's number, set to [expression]. */
 private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, expression: String): Part = when (target) {
     is Target.Parameter -> part.withParameter(target.name, expression)
-    is Target.ElementOrigin -> part.copy(
-        elements = part.elements.map { if (it.id == target.element) it.copy(origin = it.origin.setting(target.axis, expression)) else it },
-    )
-    is Target.PartOrigin -> part.copy(origin = part.origin.setting(target.axis, expression))
     // The first step of a drag adds the face move, the next ones change it; it goes where the face's maker is.
     is Target.FaceMove -> part.faceMoving(target.face, target.body)?.let { moving ->
         part.updating(moving) { it.made((it.definition as FaceMoveFeature).copy(distance = expression)) }
@@ -107,34 +169,8 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
         val written = ControlValue.parse(expression)?.let { scripts.withControl(code.source, target.id, it).valueOrNull() }
         current.copy(definition = code.copy(source = written ?: code.source))
     }
-    is Target.Carry, is Target.Turn, is Target.TurnBy, is Target.Grow, is Target.Pivot -> placedAlike(checkNotNull(feature)).fold(part) {
-            next,
-            maker,
-        ->
-        next.updating(maker) { current ->
-            current.copy(placement = (current.placement ?: VolumePlacement()).withNumber(target, expression))
-        }
-    }
     is Target.Of -> part.updating(target.feature) { current -> current.made(current.definition.withNumber(target.inner, expression)) }
     else -> part.updating(checkNotNull(feature)) { current -> current.made(current.definition.withNumber(target, expression)) }
-}
-
-/** The features whose placements are set as [feature]'s is: all the move tool moves, where it moves [feature]'s volumes. */
-private fun Session.placedAlike(feature: FeatureId): List<FeatureId> = view.tool?.makers?.takeIf { feature in it } ?: listOf(feature)
-
-/**
- * [this] placement with [target] written as [expression]: a ring turns it about its axis through its pivot, and a pivot
- * moved takes a turn about a model's axis with it.
- */
-private fun VolumePlacement.withNumber(target: Target, expression: String): VolumePlacement = when (target) {
-    is Target.Carry -> copy(by = by.mapIndexed { index, written -> if (index == target.axis) expression else written })
-    is Target.Turn -> copy(angle = expression, about = TurnAxis.Principal(Axis.entries[target.axis], pivot))
-    is Target.TurnBy -> copy(angle = expression)
-    is Target.Grow -> copy(scale = expression)
-    is Target.Pivot -> pivot.mapIndexed { index, written -> if (index == target.axis) expression else written }.let { moved ->
-        copy(pivot = moved, about = (about as? TurnAxis.Principal)?.copy(origin = moved) ?: about)
-    }
-    else -> this
 }
 
 /** [this] definition with its size [field] written as [expression]; one without that size stays as it is. */
@@ -186,8 +222,8 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
         is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
             copy(sketch = sketch.sketch.withNumber(target, expression))
         } ?: this
-        is Target.Carry, is Target.Turn, is Target.TurnBy, is Target.Grow, is Target.Pivot,
-        is Target.Parameter, is Target.Control, is Target.Of, is Target.ElementOrigin, is Target.PartOrigin, is Target.FaceMove,
+        is Target.Along, is Target.Spin, is Target.Location, is Target.Rotation, is Target.Grow, is Target.FaceSpin,
+        is Target.Parameter, is Target.Control, is Target.Of, is Target.FaceMove,
         -> this
     }
 }

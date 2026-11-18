@@ -217,7 +217,7 @@ private fun Inspected(session: Session, selection: Selection) {
             }
         }
         when (selection) {
-            Selection.Empty -> if (session.view.inPart) PartInspector(session, session.active) else DocumentInspector(session)
+            Selection.Empty -> if (session.view.inPart) PartInspector(session, session.seenAs) else DocumentInspector(session)
             is Selection.Part -> PartInspector(session, selection.id)
             is Selection.Assembly -> AssemblyInspector(session, selection.id)
             // Read by value: an edit of another feature passes over the inspector of this one.
@@ -238,7 +238,7 @@ private fun Inspected(session: Session, selection: Selection) {
             is Selection.Rows -> {
                 selection.rows.forEach { row -> Heading(inspectorTitle(session, row)) }
                 session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
-                session.pickedClash()?.let { ReadOnlyRow("Clashes", session.clashInWords(it)) }
+                session.pickedClash()?.let { ReadOnlyRow("Overlap", session.clashInWords(it)) }
             }
         }
     }
@@ -260,16 +260,24 @@ private fun PartInspector(session: Session, part: PartId) {
     if (source != null) {
         Caption(instanceCaption(source.name))
         session.document.whyNotUnlinkable(part)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
-    } else {
-        // Where it stands among the document's parts, by its own parameters.
-        XyzField("Origin", shown.origin, expressionCheck(session.resultOf(part).evaluation.parameters.inScope, Dimension.LENGTH)) {
-                index,
-                written,
-            ->
-            session.dragTo(null, listOf(Change(Target.PartOrigin(part, index), written)))
-        }
     }
+    // Where it stands among the document's parts, each instance on its own: its location and rotation.
+    StandingFields(session, Selection.Part(part))
     SnapLinksSection(session, part, HandleOwner.Part)
+    // What its volumes are made of, the part's colour where none is set; an instance's is its source's (report 574).
+    if (shown.from == null) PartMaterialRow(session, part)
+    // Where its overlaps are meant, as a press fit's or a spring's, they are warned of no more (owner report 573); an
+    // instance follows its source, so its switch is its source's.
+    val owner = source ?: shown
+    SwitchField(
+        IGNORE_OVERLAPS,
+        owner.ignoreOverlaps,
+        { session.ignoreOverlaps(owner.id, it) },
+        tag = IGNORE_OVERLAPS,
+        note = source?.let {
+            { Caption("Set on ${it.name}, which it is an instance of") }
+        },
+    )
     // A part made reflected says so: its sketches are drawn as its features make it, before the reflection.
     if (shown.reflected) Caption(REFLECTED_CAPTION)
     session.patternOf(part)?.let { PartPatternSection(session, it) }
@@ -277,7 +285,6 @@ private fun PartInspector(session: Session, part: PartId) {
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
     ReadOnlyRow("Moves", session.freedomOf(part))
-    session.clashesOf(part).forEach { ReadOnlyRow("Clashes", it) }
     // A problem names a feature of its own part, which is selected only where that part is being edited.
     Problems(session, session.resultOf(part), fixing = session.view.inPart && part == session.active)
 }
@@ -302,18 +309,10 @@ private fun DocumentInspector(session: Session) {
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
     JointsSection(session)
-    val clashes = session.clashes()
-    val comparing = session.stillComparing()
-    val refused = session.notCompared()
-    if (clashes.isNotEmpty() || comparing != null || refused.isNotEmpty()) {
-        Heading("Clashes")
-        // Each clash picks its two parts, drawing it alone in full.
-        clashes.forEach { clash -> TextButton(onClick = { session.showClash(clash) }) { Text(session.clashInWords(clash)) } }
-        // What was not compared is said, never passed over as parts clear of each other.
-        comparing?.let { ReadOnlyRow("Clashes", it) }
-        refused.forEach { ReadOnlyRow("Clashes", it) }
-    }
 }
+
+/** The part inspector's switch that stops a part's overlaps with other parts being warned of, and its tag. */
+const val IGNORE_OVERLAPS = "Ignore overlaps"
 
 /** The document's joints, each how it holds, at what size where it holds one, why where it cannot, and a way to remove it. */
 @Composable
@@ -414,18 +413,9 @@ private fun ElementInspector(session: Session, element: Element) {
         }
         DeleteButton(ELEMENT_DELETE_TIP) { session.deleteElement(element.id) }
     }
-    // Where all it holds stands, from where what holds it stands.
-    XyzField("Origin", element.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) { index, written ->
-        session.dragTo(null, listOf(Change(Target.ElementOrigin(element.id, index), written)))
-    }
-    element.link?.let { link ->
-        val angle =
-            remember(session.evaluation.parameters.inScope) { expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE) }
-        XyzField("Rotation", link.angles, angle) { index, written ->
-            session.turnInstance(element.id, link.angles.mapIndexed { at, old -> if (at == index) written else old })
-        }
-        part.whyNotUnlinkable(element.id)?.let { Caption("Cannot be unlinked: $it", Modifier.padding(vertical = 4.dp)) }
-    }
+    // Where all it holds stands, from where what holds it stands: its location and rotation.
+    StandingFields(session, Selection.Element(element.id))
+    element.link?.let { part.whyNotUnlinkable(element.id)?.let { Caption("Cannot be unlinked: $it", Modifier.padding(vertical = 4.dp)) } }
     // Its volumes one solid wherever they meet, or each its own, the tooltip saying which; an instance's as its source's.
     if (source == null) {
         HoverTooltip(tooltip = { Tip(COMBINE_CHILDREN_TIP) }) {
@@ -497,7 +487,7 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
     }
     FaceEdits(session, feature.id)
-    if (face == null) PlacementFields(session, feature.id)
+    if (face == null) StandingFields(session, Selection.Feature(feature.id))
     // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
     if (face == null && feature.definition !is SketchFeature && feature.definition !is ConstructionFeature) {
         // A sweep of separate regions comes apart as a sweep each in a composed element, never as pieces within it (316).
@@ -582,6 +572,11 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
         DeleteButton("Delete this feature") { session.delete(feature) }
     }
 }
+
+/** Whether [feature] makes a volume, which its Location row places. */
+@Composable
+private fun makesVolume(session: Session, feature: FeatureId): Boolean =
+    watched(session, feature, "volume") { session.evaluation.bodies.keys.any { it.creator == feature } }
 
 /**
  * What [read] finds in [session], read so that only a change of what it finds composes its reader again: an
@@ -728,8 +723,12 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Extr
     val placed = definition.profile is ProfileDefinition.Rectangle || definition.profile is ProfileDefinition.Circle
     if (face == null && placed) {
         Choice("Plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
-        XyzField("Origin", definition.origin, length) { index, written ->
-            set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
+        // One that makes a volume stands by its Location, as everything does; one that makes none, as a cut, by where
+        // its profile is drawn, which is its location.
+        if (!makesVolume(session, feature)) {
+            XyzField(LOCATION_ROW, definition.origin, length) { index, written ->
+                set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
+            }
         }
     }
     Targets(session, feature, definition.operation.targets)
@@ -1043,16 +1042,21 @@ private fun FaceEdits(session: Session, maker: FeatureId) {
     if (edits.isEmpty()) return
     Heading("Face edits")
     edits.forEach { edit ->
-        (session.evaluation.outcomes[edit.id] as? FeatureOutcome.Failed)?.let { FailureCard(session.failureOf(it.problem)) }
-        when (val definition = edit.definition) {
-            is FaceMoveFeature -> FaceMoveEditor(session, edit.id, definition)
-            is FaceTurnFeature -> FaceTurnEditor(session, edit.id, definition)
-            is DraftFeature -> DraftEditor(session, edit.id, definition)
-            is FaceConstraintFeature -> FaceConstraintEditor(session, edit.id, definition)
-            is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
-            else -> Caption(edit.name)
+        val title = when (val definition = edit.definition) {
+            is FaceMoveFeature -> definition.faces.joinToString(", ") { Names.ofFace(session.part, it.value) }
+            is FaceDeleteFeature -> "Deleted ${definition.faces.joinToString { Names.ofFace(session.part, it.value) }}"
+            else -> edit.name
         }
-        InspectorButtons { DeleteButton("Delete this face edit") { session.delete(edit.id) } }
+        InspectorItem(title, { session.delete(edit.id) }) {
+            (session.evaluation.outcomes[edit.id] as? FeatureOutcome.Failed)?.let { FailureCard(session.failureOf(it.problem)) }
+            when (val definition = edit.definition) {
+                is FaceMoveFeature -> FaceMoveEditor(session, edit.id, definition, named = false)
+                is FaceTurnFeature -> FaceTurnEditor(session, edit.id, definition)
+                is DraftFeature -> DraftEditor(session, edit.id, definition)
+                is FaceConstraintFeature -> FaceConstraintEditor(session, edit.id, definition)
+                else -> Unit
+            }
+        }
     }
 }
 
@@ -1067,7 +1071,7 @@ private fun FaceDeleteEditor(session: Session, definition: FaceDeleteFeature) {
  * two it is, and how far, a length never negative (owner report 283).
  */
 @Composable
-private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: FaceMoveFeature) {
+private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: FaceMoveFeature, named: Boolean = true) {
     val values = session.evaluation.parameters.inScope
     val length = expressionCheck(values, Dimension.LENGTH)
     val positive = { text: String ->
@@ -1075,8 +1079,8 @@ private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: Fac
         val value = lengthOf(definitionOf(text, Dimension.LENGTH, values), values)
         if (checked is FieldCheck.Valid && value != null && value < 0.0) FieldCheck.Invalid("a distance is never negative") else checked
     }
-    // Every face it moves, as several picked together move.
-    Caption(definition.faces.joinToString(", ") { Names.ofFace(session.part, it.value) })
+    // Every face it moves, as several picked together move; in a list of edits, the item's title says it.
+    if (named) Caption(definition.faces.joinToString(", ") { Names.ofFace(session.part, it.value) })
     val kinds = listOf(Makes.ADD, Makes.CUT)
     val kind = if (definition.cuts) Makes.CUT else Makes.ADD
     Choice("Type", kinds, kind, { if (it == Makes.CUT) "Cut" else "Extend" }, Makes::icon) { chosen ->
@@ -1484,9 +1488,14 @@ private fun CodeEditor(session: Session, feature: FeatureId, definition: CodeFea
         if (text.text != source) session.update(feature) { it.copy(definition = definition.copy(source = text.text)) }
     }
     OperationChoice(session, feature, definition.operation)
-    // Where what it makes stands: the script's own zero.
-    XyzField("Origin", definition.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) { index, written ->
-        session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
+    // Where what it makes stands: its Location, as everything's; the script's own zero only while it makes nothing.
+    if (!makesVolume(session, feature)) {
+        XyzField(LOCATION_ROW, definition.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) {
+                index,
+                written,
+            ->
+            session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
+        }
     }
     Targets(session, feature, definition.operation.targets)
     FaceInputs(session, feature, definition)
@@ -1553,7 +1562,7 @@ private fun BodyInspector(session: Session, body: BodyId) {
         }
         InspectorAction(ISOLATE_TITLE, Icons.Outlined.CenterFocusStrong) { session.view.isolate(Showing(setOf(body))) }
     }
-    PlacementFields(session, body.creator)
+    StandingFields(session, Selection.Feature(body.creator))
     Heading("Made of")
     composition.volumes.forEach { volume ->
         val feature = session.part.featureOrNull(volume.feature) ?: return@forEach

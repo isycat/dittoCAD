@@ -575,7 +575,7 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
         if (from <= to) ordered else ordered.asReversed()
     }
     is BSplineCurve -> curve.pieces(from, to)
-    is ContactCurve -> if (curve.period == null) {
+    is ContactCurve -> if (curve.period == null || curve.spine is IntersectionCurve) {
         breaks(curve.spine, from, to)
     } else {
         val pieces = max(1, ceil(abs(to - from) / (checkNotNull(curve.period) / CONTACT_PIECES_PER_TURN)).toInt())

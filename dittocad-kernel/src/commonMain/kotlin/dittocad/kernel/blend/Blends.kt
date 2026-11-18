@@ -222,7 +222,7 @@ private class BlendBuild(
     private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->
         listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactStretch(sweep, face) }
     }.toMap() + arcs.values.flatMap { arc ->
-        listOf(arc.plane to arc.planeCircle, arc.wall to arc.wallCircle).map { (face, circle) ->
+        listOfNotNull((arc.plane to arc.planeCircle).takeUnless { arc.closesToApex }, arc.wall to arc.wallCircle).map { (face, circle) ->
             val from = joints.getValue(arc.edge.startVertex).contacts.getValue(arc.edge to face)
             val to = joints.getValue(arc.edge.endVertex).contacts.getValue(arc.edge to face)
             val start = circle.parameter(from.position)
@@ -385,6 +385,9 @@ private class BlendBuild(
     /** Whether [edge] is straight between two planar faces, the case a straight sweep builds. */
     private fun straightBetweenPlanes(edge: Edge): Boolean = edge.curve is Line && usersOf(edge).all { it.first.surface is Plane }
 
+    /** Whether the blend of [edge] touches [face] at an apex only, where its edge on the face closes to that one point. */
+    private fun touchesAtApex(edge: Edge, face: Face): Boolean = arcs[edge]?.let { it.closesToApex && it.plane === face } == true
+
     /** Whether the blend changes [face]'s boundary. */
     private fun touched(face: Face): Boolean = face.loops.any { loop ->
         loop.coedges.any { it.endVertex in joints || it.endVertex in past || it.edge in rims || it.edge in curved }
@@ -460,7 +463,7 @@ private class BlendBuild(
         if (!touched(face)) return face
         val loops = face.loops.map { loop ->
             Loop(
-                loop.coedges.filterNot { it.edge in gone }.flatMap { use ->
+                loop.coedges.filterNot { it.edge in gone || touchesAtApex(it.edge, face) }.flatMap { use ->
                     val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
                     val replaced =
                         balls[use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face) ?: bands[use.edge]?.contactUse(face)
@@ -475,7 +478,8 @@ private class BlendBuild(
 
     /** The face a blend sweeps along [edge] between [one] and [other]: its two contact edges and the ends the joints give it. */
     private fun sweptFace(edge: Edge, one: Face, other: Face, surface: Surface, forward: Boolean): Face {
-        val boundary = listOf(contactEdges.getValue(edge to one), contactEdges.getValue(edge to other)) +
+        // A blend that closes to an apex on a face touches it at that point only, and has no contact edge there.
+        val boundary = listOf(one, other).filterNot { touchesAtApex(edge, it) }.map { contactEdges.getValue(edge to it) } +
             joints.getValue(edge.startVertex).blendEnds.getValue(edge) +
             joints.getValue(edge.endVertex).blendEnds.getValue(edge)
         val loop = closedLoop(boundary, surface, forward)

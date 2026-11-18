@@ -59,7 +59,7 @@ internal fun draftSize(feature: Feature, parameters: Map<String, Quantity>, scen
     val plane = frameOn(draft.plane, Vec3(origin[0], origin[1], origin[2]))
     val neutral = if (draft.flipped) Frame(plane.origin, plane.x, -plane.y) else plane
     val named = draft.faces.map { it.value }.toSet()
-    val points = scene.bodies.flatMap { it.mesh.faces }.filter { face ->
+    val points = scene.bodies.filterNot { ofAnotherPart(it.id) }.flatMap { it.mesh.faces }.filter { face ->
         face.face.name.value in named ||
             face.face.origins.any { it.value in named }
     }

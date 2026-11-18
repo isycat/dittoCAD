@@ -53,6 +53,10 @@ private const val ZOOM_FRAMES = 60
 private const val CLICK_FRAMES = 12
 private const val TAB_FRAMES = 40
 
+/** A frame longer than this is told by the stall watch, a few in each phase at most. */
+private const val STALL_NANOS = 40_000_000L
+private const val STALLS_TOLD = 3
+
 private const val NANOS_IN_SECOND = 1_000_000_000L
 private const val NANOS_IN_MILLI = 1e6
 
@@ -80,6 +84,7 @@ internal suspend fun orbitCheck(
     warmed: () -> Boolean,
 ) {
     surfaceNow = surface
+    watch = StallWatch.asked()
     val limit = seconds * NANOS_IN_SECOND
     // A large file takes long to open: its frames are measured until it has, and what it evaluates has settled.
     val opened = System.nanoTime()
@@ -115,6 +120,7 @@ internal suspend fun orbitCheck(
     // The model where it was before zooming, so the pointer sweeps over it, not past it.
     session.view.camera = beforeZooming
     pointerChecks(workspace, session, target, limit, turn)
+    watch?.close()
 }
 
 /**
@@ -147,6 +153,8 @@ private suspend fun chamferCheck(session: Session, limit: Long, turn: (Int) -> U
         println("orbit check: no chamfer, as no part took one on an edge of its first faces")
         return
     }
+    // Held as one drag, as dragging its handle holds it.
+    session.beginGesture()
     paced("editing a chamfer while turning", limit) { frame ->
         turn(frame)
         if (frame % 2 == 0) {
@@ -156,6 +164,7 @@ private suspend fun chamferCheck(session: Session, limit: Long, turn: (Int) -> U
             }
         }
     }
+    session.endGesture()
 }
 
 /** The checks that move the pointer over [target], and the switch of tab. */
@@ -216,11 +225,16 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
     val surfaceBefore = surfaceNow()
     // When the slowest frame ended, by the clock: what a recording of the run is searched at.
     var worst = 0L to java.time.LocalTime.now()
+    var told = 0
     while (more()) {
         withFrameNanos { each(took.size) }
         val now = System.nanoTime()
         took += now - last
         if (now - last > worst.first) worst = now - last to java.time.LocalTime.now()
+        if (now - last > STALL_NANOS && told < STALLS_TOLD) {
+            told++
+            watch?.tell(name, last, now)
+        }
         last = now
     }
     if (took.isEmpty()) return 0
@@ -248,6 +262,9 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
  * their textures came to, since it was made.
  */
 internal class SurfaceCounts(val presented: Int, val skipped: Int, val asked: SurfaceAsked = SurfaceAsked(), val presentMode: String = "")
+
+// Where the threads stood in slow frames, where asked for (-Ddittocad.stallWatch=true).
+private var watch: StallWatch? = null
 
 // The model surface's counts as the check runs: none where the model is not drawn on a surface of its own.
 private var surfaceNow: () -> SurfaceCounts = { SurfaceCounts(0, 0) }

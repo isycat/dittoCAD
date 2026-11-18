@@ -25,6 +25,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.makerOf
@@ -45,6 +46,12 @@ import dittocad.viewport.TangentEdges
 class PartView(internal val session: Session) {
     /** The rows the elements panel shows, where they stand, for the arrow keys to step through. */
     val shownRows = ShownRows()
+
+    /**
+     * Which rows of the elements panel are folded or opened, and where its list is scrolled to: kept with the view, so
+     * hiding the panel, or opening another tab and coming back, keeps them as they were (report 586).
+     */
+    val folds = TreeFolds()
 
     /** Whether a part is being edited, the session's [Session.part]; false while the document is looked at as a whole. */
     var inPart: Boolean by mutableStateOf(true)
@@ -124,6 +131,10 @@ class PartView(internal val session: Session) {
             operation != null -> operation
             else -> when (val picked = selection) {
                 is Selection.Feature -> picked.id.takeIf { session.part.isOperation(it) }
+                // An element of cuts alone shows its first cut's tool, as the cut picked would: what isolating it shows.
+                is Selection.Element -> toolsOf(picked).firstOrNull()?.takeIf {
+                    session.evaluation.elementBodies[picked.id].isNullOrEmpty()
+                }
                 is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> picked.picks.let { picks ->
                     val bodies = picks.faces.map { it.body } + picks.edges.map { it.body } + picks.vertices.map { it.body }
                     bodies.firstNotNullOfOrNull(::toolOf)
@@ -149,10 +160,14 @@ class PartView(internal val session: Session) {
             tool,
             hidden,
             session.active,
+            session.seenAs,
             session.scene,
             session.document.parts.map { session.resultOf(it.id).scene },
             session.joined().placements,
             session.gesturing,
+            // The overlap of the clash picked, the one drawn (owner report 573): the same list while its pair's answer
+            // stands, so a search going on draws nothing anew (Wabeco: a drawing a step while its pairs were asked).
+            session.pickedClash()?.takeUnless { inPart }?.let { session.clashing?.overlapOf(it) },
         )
         lastDrawing?.takeIf { it.first == made }?.second ?: drawingOf(tool).also { lastDrawing = made to it }
     }
@@ -174,7 +189,8 @@ class PartView(internal val session: Session) {
         }
         // Outside a part's editing context its volumes take the part's own colour (owner report 511).
         val own = if (inPart) ownBodies else ownBodies.map(session.painting::outsideContext)
-        val theirs = session.document.parts.filter { it.id != session.active }.flatMap { part ->
+        // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
+        val theirs = session.document.parts.filter { it.id != session.seenAs }.flatMap { part ->
             // Each where its joints place it, seen from the part being edited; a part neither made anew nor moved since
             // the last drawing is drawn as it was, so a drag moves the meshes of the parts it moves alone.
             val placed = session.seenFromActive(part.id)
@@ -183,7 +199,8 @@ class PartView(internal val session: Session) {
                 ?: result.scene.bodies.map(result.painting::outsideContext).map {
                     val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
                     val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed).also { meshesMoved++ }
-                    SceneBody("${part.id.value}$PART_MARK${it.id}", body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes)
+                    val id = "$OTHER_PART${part.id.value}$PART_MARK${it.id}"
+                    SceneBody(id, body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes)
                 }.also { theirsDrawn[part.id] = Triple(result.scene, placed, it) }
             bodies.map { it to part.id }
         }
@@ -194,16 +211,29 @@ class PartView(internal val session: Session) {
             Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + shownTools),
             all,
             theirs.associate { (body, part) -> body.id to part },
-            session.active,
+            session.seenAs,
             shownTools,
         )
     }
 
     /** The scene as the viewport draws it: every part, the element being edited in its place, and every body not hidden. */
-    val shown: Scene get() = drawing.scene
+    val shown: Scene get() = ghosted
 
     /** What the viewport paints: [shown], and beside a failure what of the last good result it changed, faded. */
-    val painted: Scene by derivedStateOf(referentialEqualityPolicy()) { session.withLastGood(drawing.scene) }
+    val painted: Scene by derivedStateOf(referentialEqualityPolicy()) { session.withLastGood(ghosted) }
+
+    /**
+     * What is hidden and yet selected or pointed at ([revealed]), drawn see-through while it is (owner, 2026-11-18): over
+     * the drawing, never in it, since what a selection holds is found from the drawing.
+     */
+    internal val ghosts: Set<BodyId> by derivedStateOf(structuralEqualityPolicy()) { revealed().bodies }
+
+    // The drawing's scene with [ghosts] in it; the drawing's own where there are none.
+    private val ghosted: Scene by derivedStateOf(referentialEqualityPolicy()) {
+        val base = drawing
+        val drawn = ghosts
+        if (drawn.isEmpty()) base.scene else Scene(base.scene.bodies + base.every.filter { BodyId(it.id) in drawn })
+    }
 
     /**
      * [PartView.reaches] for the view as it is now, read once: asking it of every face of a scene reads nothing more of
@@ -228,6 +258,9 @@ class PartView(internal val session: Session) {
             }
         }
     }
+
+    /** Whether the tool open is being ended by [Session.leaveTool], so what ending it does does not end it again. */
+    internal var leavingTool = false
 
     /** What the pointer is on in a panel, lit in the viewport as a face under the pointer is. */
     var pointing: Selection? by mutableStateOf(null)
@@ -385,11 +418,20 @@ class PartView(internal val session: Session) {
     /** Why what was just made was not kept, said until the next pick (report 308); null while nothing was refused. */
     var refused: Problem? by mutableStateOf(null)
 
+    /** The links made by snapping an edit just let go, said until the next pick: a move never lets one go unsaid. */
+    var letGo: List<SnapLink> by mutableStateOf(emptyList())
+
+    /** Whether the face picked alone shows the rings that tilt it, Rotate asked for it; until the next pick. */
+    var faceRings: Boolean by mutableStateOf(false)
+
     /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
     var jointOffer: Joint? by mutableStateOf(null)
 
     /** What a part being dragged says in the heads-up place, and the note under it; null while none is dragged. */
     var partDragSays: Pair<String, String>? by mutableStateOf(null)
+
+    /** Whether a command asked the picked part's material to open in the inspector, until it has. */
+    var materialAsked: Boolean by mutableStateOf(false)
 
     /** The joint a part being dragged has snapped to, drawn at the face it came to while the drag goes on; null otherwise. */
     var partDragSnap: Joint? by mutableStateOf(null)
@@ -518,7 +560,7 @@ class PartView(internal val session: Session) {
             if (drawn != null) sketch.picked = visit.sketchPicks.filter { it.isIn(drawn, solved) }
         }
 
-        private fun here() = Visit(inPart, session.active, editing, operation, sketch.feature, sketch.picked, selection)
+        private fun here() = Visit(inPart, session.seenAs, editing, operation, sketch.feature, sketch.picked, selection)
     }
 
     // The face last clicked to pick its part whole, while the document is looked at whole: a joint's first face.
@@ -532,6 +574,8 @@ class PartView(internal val session: Session) {
      */
     fun select(key: FaceKey?, adding: Boolean = false) = steps.taking {
         refused = null
+        letGo = emptyList()
+        faceRings = false
         jointOffer = null
         val now = selection.picks
         selection = when {
@@ -560,6 +604,8 @@ class PartView(internal val session: Session) {
     fun select(picked: Selection) = steps.taking {
         opening = null
         refused = null
+        letGo = emptyList()
+        faceRings = false
         jointOffer = null
         selection = picked
         session.retargetTool()
@@ -571,6 +617,8 @@ class PartView(internal val session: Session) {
      * closes it.
      */
     fun enter(element: ElementId?, operation: FeatureId? = null) = steps.taking {
+        // The tool open ends first, applied or cancelled, before the context changes under it (report 590).
+        session.leaveTool()
         sketch.open(null)
         // An instance holds nothing of its own: going into it goes into its source, where an edit of it is made.
         editing = element?.let { session.part.sourceOf(it) }
@@ -581,6 +629,7 @@ class PartView(internal val session: Session) {
 
     /** Opens [part] for editing, or with null goes to the document as a whole; nothing stays picked, and no sketch open. */
     fun enterPart(part: PartId?) = steps.taking {
+        session.leaveTool()
         part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let { session.active = it }
         inPart = part != null
         sketch.open(null)
@@ -616,6 +665,11 @@ class PartView(internal val session: Session) {
         session.hiding = Hiding()
     }
 
+    /** Every body of the part being edited there is to draw, hidden or not. */
+    internal val drawnBodies: Set<BodyId> by derivedStateOf {
+        drawing.every.filterNot { ofAnotherPart(it.id) }.mapTo(HashSet()) { BodyId(it.id) }
+    }
+
     /** Every body there is to draw, hidden or not, by each feature that made one of its faces. */
     internal val bodiesByMaker: Map<FeatureId, Set<BodyId>> by derivedStateOf {
         val bodies = drawing.every
@@ -624,7 +678,9 @@ class PartView(internal val session: Session) {
             body.mesh to (makersOf[body.mesh] ?: body.mesh.faces.mapTo(HashSet()) { makerOf(it.face.name) })
         }
         makersOf = makers
-        bodies.flatMap { body -> makers.getValue(body.mesh).map { it to BodyId(body.id) } }
+        // Only the part being edited's own: another part's features share its ids (F1 in every imported part), and its
+        // bodies counted as this part's made one solid's eye hide the whole document (owner report 571).
+        bodies.filterNot { ofAnotherPart(it.id) }.flatMap { body -> makers.getValue(body.mesh).map { it to BodyId(body.id) } }
             .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
     }
 
@@ -766,6 +822,16 @@ fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[f
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"
 
+// What the id of each body of a part not being edited starts with.
+private const val OTHER_PART = "part:"
+
+/**
+ * Whether the scene body [body] is of a part other than the one being edited. Feature and element ids are a part's own,
+ * so the same id names features of other parts too (every imported part's first is F1): whatever finds faces or bodies
+ * by the feature or element that made them asks this first, or it acts on every part in the document (owner report 571).
+ */
+fun ofAnotherPart(body: String): Boolean = body.startsWith(OTHER_PART)
+
 /**
  * Frames the model, its first evaluation come, unless the view has been turned, moved or zoomed since it opened; how it
  * projects, as the settings applied when the tab opened say, is kept.
@@ -787,3 +853,9 @@ internal fun Session.everyPartsBounds(): Aabb? = document.parts.mapNotNull { par
     val placed = if (part.id == active) Transform.IDENTITY else seenFromActive(part.id)
     if (placed == Transform.IDENTITY) bounds else Aabb.of(bounds.corners.map(placed::point))
 }.reduceOrNull(Aabb::union)
+
+/**
+ * The feature that made [face], as [makerOf] finds it from the face's name, among the features of the part being edited;
+ * for a face of another part, an id no feature of it has, since that part's features share its ids (owner report 571).
+ */
+fun makerOf(face: FaceKey): FeatureId = if (ofAnotherPart(face.body)) FeatureId(face.body) else makerOf(face.face.name)

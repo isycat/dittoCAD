@@ -40,6 +40,9 @@ enum class SketchTool(
     LINE("Line", places = true),
     RECTANGLE("Rectangle", places = true, way = "Rectangle from 2 &corners"),
     CENTRE_RECTANGLE("Centre rectangle", places = true, listed = false, way = "C&entre rectangle"),
+
+    /** A regular polygon by its centre and a corner, its sides typed with its size (report 503). */
+    POLYGON("Polygon", places = true, listed = false, way = "&Polygon"),
     CIRCLE("Circle", places = true, way = "Circle by &centre and radius"),
     CIRCLE_2_POINTS("Circle from 2 points", places = true, listed = false, way = "Circle from &2 points", types = false),
     CIRCLE_3_POINTS("Circle from 3 points", places = true, listed = false, way = "Circle from &3 points", types = false),
@@ -172,6 +175,9 @@ class SketchMode(private val changed: () -> Unit = {}) {
 
     /** The size being typed for the next point the tool places, while one is. */
     var typed: String? by mutableStateOf(null)
+
+    /** How many sides the polygon tool draws: as last typed after its size, "20, 8", else [FIRST_SIDES]. */
+    var sides: Int by mutableStateOf(FIRST_SIDES)
 
     /** The pattern just made, by its place among the sketch's constraints, while its count and step can be typed. */
     var patterning: Int? by mutableStateOf(null)

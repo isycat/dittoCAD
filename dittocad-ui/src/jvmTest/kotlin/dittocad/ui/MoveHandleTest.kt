@@ -127,12 +127,13 @@ class MoveHandleTest {
     }
 
     @Test
-    fun anElementAndThePartHaveTheMoveHandleAndAFaceDoesNot() {
+    fun anElementHasTheMoveHandleAndThePartEditedAndAFaceDoNot() {
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         bracket.view.select(Selection.Element(bracket.part.elements.first().id))
         assertEquals(3, handlesShown(bracket)?.second.orEmpty().count { it.gizmoAxis != null }, "an element has its origin")
         bracket.view.select(Selection.Part(bracket.active))
-        assertEquals(3, handlesShown(bracket)?.second.orEmpty().count { it.gizmoAxis != null }, "and so has the part")
+        // The part being edited is the frame the view draws in: moving it would move nothing in view.
+        assertEquals(0, handlesShown(bracket)?.second.orEmpty().count { it.gizmoAxis != null }, "the part edited has none")
         bracket.view.select(Selection.Empty)
         assertEquals(null, handlesShown(bracket), "nothing selected, nothing to move")
         val face = sample.scene.faces.first { makerOf(it.face.name) == FeatureId("F1") }

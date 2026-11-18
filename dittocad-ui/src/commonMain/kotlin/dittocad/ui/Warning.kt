@@ -1,0 +1,94 @@
+package dittocad.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+
+/**
+ * Something the user may want to know of where nothing failed, in [words]: two parts that overlap, a pair of parts not
+ * compared. Picking one does [pick] where it is somewhere on the model: picks what it is about, draws it and frames it.
+ */
+internal class Warning(val words: String, val pick: (() -> Unit)? = null)
+
+/**
+ * The document's warnings, largest overlap first: where parts clash (but those whose overlaps are ignored), and the pairs
+ * of parts not compared, still or because the kernel could not. Warnings are never written on the model; they wait
+ * behind the warning sign at the view's foot.
+ */
+internal fun Session.warnings(): List<Warning> =
+    clashes().sortedByDescending { it.volume }.map { clash -> Warning(clashInWords(clash)) { showClash(clash) } } +
+        listOfNotNull(stillComparing()?.let(::Warning)) + notCompared().map(::Warning)
+
+/**
+ * The warning sign and how many warnings there are, at the left of the view's foot beside the status, where there are
+ * any; a click lists them, and picking one does what it does ([Warning.pick]). Overlaps ignored are counted at the
+ * list's foot, so none passes unsaid.
+ */
+@Composable
+internal fun WarningsSign(session: Session) {
+    val warnings = session.warnings()
+    val ignored = session.ignoredClashes()
+    if (warnings.isEmpty() && ignored == 0) return
+    var open by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Box {
+        Row(
+            Modifier.pointerTarget().clickable { open = true }.padding(end = 8.dp).testTag(WARNINGS),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.WarningAmber, WARNINGS_TITLE, Modifier.size(WARNING_ICON), tint = colors.tertiary)
+            Text(
+                "${warnings.size}",
+                style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
+                color = colors.tertiary,
+                modifier = Modifier.padding(start = 3.dp),
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = {
+            open = false
+        }, modifier = Modifier.widthIn(max = WARNINGS_WIDTH).testTag(WARNINGS_MENU)) {
+            ClosesOnEscape { open = false }
+            warnings.forEach { warning ->
+                MenuRow(warning.words, onClick = {
+                    open = false
+                    warning.pick?.invoke()
+                }, enabled = warning.pick != null)
+            }
+            if (ignored > 0) {
+                Caption(ignoredInWords(ignored), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+        }
+    }
+}
+
+/** How many overlaps are not warned of, said at the foot of the warnings. */
+internal fun ignoredInWords(count: Int): String =
+    "${if (count == 1) "1 overlap" else "$count overlaps"} not warned of: a part of each has $IGNORE_OVERLAPS on"
+
+/** Marks the warning sign, and the list of warnings it opens. */
+const val WARNINGS = "warnings"
+const val WARNINGS_MENU = "warnings-menu"
+
+/** What the warning sign is called. */
+const val WARNINGS_TITLE = "Warnings"
+
+private val WARNING_ICON = 15.dp
+private val WARNINGS_WIDTH = 460.dp

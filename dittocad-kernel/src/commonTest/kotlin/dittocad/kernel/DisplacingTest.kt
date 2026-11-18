@@ -76,4 +76,22 @@ class DisplacingTest {
         val between = rim.zipWithNext { a, b -> (a + b) * 0.5 }.maxOf { uv -> moved.point(uv).distanceTo(bump.point(uv) + grown(uv)) }
         assertTrue(maxOf(missed, between) <= 1e-9, "the rim missed by $missed at its points and $between between them")
     }
+
+    /**
+     * Rims turned about the patch's middle while the guess says the net stays: the hold on the guess pulls the rims
+     * off where they are asked to go by no more than the solve's own rounding, as the corner patch's rims beside the
+     * door stop's wall moved 2 mm were followed to 2.7e-7 mm and no nearer.
+     */
+    @Test
+    fun aGuessFarFromTheRimsHoldsThemOffNoFurther() {
+        val middle = bump.point(Vec2(0.5, 0.5))
+        val (c, s) = cos(0.05) to sin(0.05)
+        val turned = { uv: Vec2 ->
+            val p = bump.point(uv) - middle
+            Vec3(p.x * c - p.y * s, p.x * s + p.y * c, p.z) - p
+        }
+        val moved = bump.displaced(rims.map { it to turned(it) }) { Vec3.ZERO }
+        val missed = rims.maxOf { uv -> moved.point(uv).distanceTo(bump.point(uv) + turned(uv)) }
+        assertTrue(missed <= 1e-10, "a rim point missed by $missed")
+    }
 }

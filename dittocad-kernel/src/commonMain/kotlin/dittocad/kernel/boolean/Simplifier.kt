@@ -3,7 +3,9 @@ package dittocad.kernel.boolean
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
@@ -36,6 +38,7 @@ internal class Simplifier(
     private val tolerance: Tolerance,
     private val anchors: Set<FaceName> = emptySet(),
     private val untouched: Set<Face> = emptySet(),
+    private val across: (Face, Face) -> Boolean = { _, _ -> true },
 ) {
     fun run(faces: List<Face>): List<Face> = joinEdges(mergeFaces(faces))
 
@@ -47,7 +50,7 @@ internal class Simplifier(
         usesOf(faces).filterValues { it.size == 2 }.forEach { (edge, users) ->
             val (a, b) = users.map { it.first }
             val (first, second) = groups.find(index.getValue(a)) to groups.find(index.getValue(b))
-            val joins = first != second && !(a in untouched && b in untouched) && !apart(from[first], from[second])
+            val joins = first != second && !(a in untouched && b in untouched) && !apart(from[first], from[second]) && across(a, b)
             if (joins && sameSide(a, b, edge)) {
                 groups.union(first, second)
                 from[groups.find(first)] = (from[first] + from[second]).toHashSet()
@@ -262,6 +265,19 @@ internal class Simplifier(
  */
 fun Body.withSplitEdgesJoined(tolerance: Tolerance): Body =
     Simplifier(tolerance).joinEdges(faces).let { joined -> if (joined === faces) this else Body(joined) }
+
+/**
+ * This solid with each face a file wrote in pieces round a closed surface, as a cylinder's wall in two halves, one face
+ * again, answering to every piece's name, and the arcs its rims were written in joined into whole circles: the seams
+ * between the pieces separate nothing, and no one picks, sees or follows them. B-spline pieces of one wall that closes
+ * on itself are laid on the one surface they make together first ([splineWalls]), and join so too.
+ */
+fun Body.withSeamsMerged(tolerance: Tolerance): Body {
+    val laid = splineWalls(faces, tolerance)
+    val closed = { face: Face -> face.surface.let { it is Cylinder || it is Cone || it is Sphere || it is Torus || it in laid.walls } }
+    val merged = Simplifier(tolerance, across = { a, b -> closed(a) && closed(b) }).run(laid.faces)
+    return if (merged.size == faces.size) this else Body(merged)
+}
 
 internal fun usesOf(faces: List<Face>): Map<Edge, List<Pair<Face, Coedge>>> =
     faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { face to it } } }.groupBy { it.second.edge }

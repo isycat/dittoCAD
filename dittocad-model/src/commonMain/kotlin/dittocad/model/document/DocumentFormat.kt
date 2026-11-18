@@ -1,5 +1,6 @@
 package dittocad.model.document
 
+import dittocad.model.evaluation.LocationsResolved
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -37,19 +38,12 @@ object DocumentFormat {
         }
         val format = tree[FORMAT_KEY]?.jsonPrimitive?.content ?: Document.FORMAT
         require(format == Document.FORMAT) { "not a dittoCAD document (format '$format')" }
-        // An add was called a join before version ADDS; no other kind was ever named "join".
-        val named = if (written < ADDS) renamed(tree, "join", "add") as JsonObject else tree
-        // A cut by a plane first named its construction plane alone; it names any plane now.
-        val planed = planesReferenced(named) as JsonObject
-        // A turn of a face first named the face whose shared edge it turns about; it names the line now.
-        val turned = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
-        // A feature kept a colour for its volumes and its faces before version MATERIALS; each is a material of that base.
-        val coloured = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
-        // Move elements and spheres were kinds of their own before; each is folded into what it is now.
-        val read = folded(coloured, written)
+        val read = migrated(tree, written)
         // An instance was a feature of its own before version LINKED; it is an element linked to its source now.
         val instances = if (written < LINKED) OldInstances.taken(read) else null
-        val unlinked = instances?.json ?: read
+        // Things stood by an origin, angles and a placement before version LOCATIONS; each by its location and rotation now.
+        val located = if (written < LOCATIONS) LocationsFolded.of(instances?.json ?: read) else null
+        val unlinked = located?.json ?: instances?.json ?: read
         val decoded = if (written < PARTS) {
             Document.of(json.decodeFromJsonElement(Part.serializer(), JsonObject(unlinked - VERSION_KEY - FORMAT_KEY)))
         } else {
@@ -57,6 +51,14 @@ object DocumentFormat {
         }
         val document =
             instances?.let { decoded.copy(parts = decoded.parts.mapIndexed { index, part -> it.linked(index, part) }) } ?: decoded
+        val apart = tidied(document, written)
+        val resolved = located?.let { LocationsResolved.of(apart, it.turns, it.partOrigins) } ?: apart
+        // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
+        return resolved.copy(version = Document.VERSION, decimals = resolved.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
+    }
+
+    /** [document], read from a file of format version [written], as one written now holds it once read. */
+    private fun tidied(document: Document, written: Int): Document {
         val features = document.parts.flatMap { it.features }
         val programs = features.filter { it.definition is CodeFeature }.takeIf { written < SCRIPTS }.orEmpty()
         require(programs.isEmpty()) {
@@ -68,9 +70,21 @@ object DocumentFormat {
         val typed = if (written < COMBINE_CHILDREN) scripted.copy(parts = scripted.parts.map { it.withElementsApart() }) else scripted
         // Circles and arcs shared a centre point for good where one was drawn on another's centre, until files of
         // version 85 written before that ended: each now has its own, held concentric by a constraint.
-        val apart = typed.copy(parts = typed.parts.map { it.withCentresApart() })
-        // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
-        return apart.copy(version = Document.VERSION, decimals = apart.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
+        return typed.copy(parts = typed.parts.map { it.withCentresApart() })
+    }
+
+    /** [tree], written by format version [written], with what older files wrote as JSON read as files write it now. */
+    private fun migrated(tree: JsonObject, written: Int): JsonObject {
+        // An add was called a join before version ADDS; no other kind was ever named "join".
+        val named = if (written < ADDS) renamed(tree, "join", "add") as JsonObject else tree
+        // A cut by a plane first named its construction plane alone; it names any plane now.
+        val planed = planesReferenced(named) as JsonObject
+        // A turn of a face first named the face whose shared edge it turns about; it names the line now.
+        val turned = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
+        // A feature kept a colour for its volumes and its faces before version MATERIALS; each is a material of that base.
+        val coloured = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
+        // Move elements and spheres were kinds of their own before; each is folded into what it is now.
+        return folded(coloured, written)
     }
 
     /** [this] with the source of every code feature of every part made by [rewrite]. */
@@ -188,6 +202,9 @@ object DocumentFormat {
 
     /** The version whose spheres are solids made as spheres, no kind of their own. */
     private const val SPHERE_SOLIDS = 84
+
+    /** The version whose things stand by one location and one rotation, each with an origin of its own. */
+    private const val LOCATIONS = 113
 
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"

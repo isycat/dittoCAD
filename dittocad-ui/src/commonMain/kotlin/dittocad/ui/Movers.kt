@@ -1,0 +1,175 @@
+package dittocad.ui
+
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Document
+import dittocad.model.document.ElementId
+import dittocad.model.document.Located
+import dittocad.model.document.isNothing
+import dittocad.model.evaluation.Evaluation
+import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.Locating
+import kotlin.math.abs
+
+/**
+ * Where [mover] stands as the view draws it, in [document]: what carries what it holds from its own coordinates to the
+ * view's, those of the part being edited. Its handle stands where this takes its origin.
+ */
+internal fun Session.placeOf(mover: Mover, document: Document = this.document): Transform {
+    val values = evaluation.parameters.inScope
+    return when (mover) {
+        is Mover.Part -> Joining.placementOf(document, seenAs).inverse() after Joining.placementOf(document, mover.part)
+        is Mover.Element, is Mover.Volume -> {
+            val part = document.partsById[active] ?: return Transform.IDENTITY
+            val thing = locatedOf(document, mover) ?: return Transform.IDENTITY
+            Locating.frameOf(part, holderOf(document, mover), values) after Locating.transformOf(thing, values)
+        }
+    }
+}
+
+/** Where [mover]'s handle stands in the view: its own origin, carried where it stands. */
+internal fun Session.handleOf(mover: Mover): Vec3 = placeOf(mover).point(originOf(mover))
+
+/**
+ * [mover]'s own origin, in its own coordinates; a part's is its own zero. One standing as it was made has its origin at
+ * its middle, where its handle stands, until it is moved or given one.
+ */
+internal fun Session.originOf(mover: Mover, document: Document = this.document): Vec3 {
+    val thing = locatedOf(document, mover) ?: return Vec3.ZERO
+    if (asMade(thing)) middleOf(mover)?.let { return placeOf(mover, document).inverse().point(it) }
+    return Locating.vectorOf(thing.origin, Dimension.LENGTH, evaluation.parameters.inScope)
+}
+
+/** The element or volume [mover] is, in [document]'s part being edited; null for a part, or one not there. */
+internal fun Session.locatedOf(document: Document, mover: Mover): Located? {
+    val part = document.partsById[active] ?: return null
+    return when (mover) {
+        is Mover.Element -> part.elementsById[mover.element]
+        is Mover.Volume -> part.featureOrNull(mover.feature)
+        is Mover.Part -> null
+    }
+}
+
+/** The element whose place [mover] stands in, null for the part itself. */
+private fun holderOf(document: Document, mover: Mover): ElementId? = when (mover) {
+    is Mover.Element -> document.parts.firstNotNullOfOrNull { it.elementsById[mover.element] }?.parent
+    is Mover.Volume -> document.parts.firstNotNullOfOrNull { it.featureOrNull(mover.feature) }?.element
+    is Mover.Part -> null
+}
+
+/**
+ * [document] with each of [movers] moved by [motion], given in the view's coordinates: its location and rotation set so
+ * it stands where [motion] takes it from where it stands in [document]; its origin as it is. A number that does not
+ * change keeps how it is written.
+ */
+internal fun Session.moving(document: Document, movers: List<Mover>, motion: Transform): Document = movers.fold(document) { was, mover ->
+    val at = centred(was, mover)
+    val now = placeOf(mover, at)
+    when (mover) {
+        is Mover.Part -> {
+            val active = Joining.placementOf(at, seenAs)
+            Joining.placing(at, mapOf(mover.part to (active after motion after now)))
+        }
+        is Mover.Element, is Mover.Volume -> standing(at, mover, motion after now)
+    }
+}
+
+/**
+ * [document] with [mover] standing at [place], in the view's coordinates: its location and rotation set from where
+ * what holds it stands, its origin as it is.
+ */
+private fun Session.standing(document: Document, mover: Mover, place: Transform): Document {
+    val part = document.partsById[active] ?: return document
+    val thing = locatedOf(document, mover) ?: return document
+    val values = evaluation.parameters.inScope
+    val own = Locating.frameOf(part, holderOf(document, mover), values).inverse() after place
+    val origin = Locating.vectorOf(thing.origin, Dimension.LENGTH, values)
+    val location = written(thing.location, own.point(origin), Dimension.LENGTH, values, Locating::lengthsWritten)
+    val was = Locating.turnOf(Locating.vectorOf(thing.rotation, Dimension.ANGLE, values))
+    val rotation = if (sameTurn(was, own)) thing.rotation else Locating.anglesWritten(Locating.rotationOf(own))
+    val moved = thing.located(location = location, rotation = rotation)
+    return document.updatingPart(active) { held ->
+        when (moved) {
+            is dittocad.model.document.Element -> held.copy(elements = held.elements.map { if (it.id == moved.id) moved else it })
+            is dittocad.model.document.Feature -> held.updating(moved.id) { moved }
+            else -> held
+        }
+    }
+}
+
+/** [now], three numbers, written as [was] where each is the same, else as [write] writes them. */
+private fun written(
+    was: List<String>,
+    now: Vec3,
+    dimension: Dimension,
+    values: Map<String, Quantity>,
+    write: (Vec3) -> List<String>,
+): List<String> {
+    val before = Locating.vectorOf(was, dimension, values)
+    val fresh = write(now)
+    return listOf(before.x to now.x, before.y to now.y, before.z to now.z).mapIndexed { axis, (old, new) ->
+        if (abs(old - new) <= SAME) was[axis] else fresh[axis]
+    }
+}
+
+/** Whether [one] and [other] turn the same way, whatever they carry. */
+private fun sameTurn(one: Transform, other: Transform): Boolean = listOf(Vec3.X, Vec3.Y, Vec3.Z).all { axis ->
+    (one.direction(axis) - other.direction(axis)).length <= SAME
+}
+
+/** [document] with [mover]'s own origin set to [point], in the view's coordinates, its location following, nothing moved. */
+internal fun Session.originSet(document: Document, mover: Mover, point: Vec3): Document {
+    val thing = locatedOf(document, mover) ?: return document
+    val place = placeOf(mover, document)
+    val origin = Locating.lengthsWritten(place.inverse().point(point))
+    val holder = document.partsById[active]?.let { Locating.frameOf(it, holderOf(document, mover), evaluation.parameters.inScope) }
+        ?: return document
+    val moved = thing.located(location = Locating.lengthsWritten(holder.inverse().point(point)), origin = origin)
+    return document.updatingPart(active) { held ->
+        when (moved) {
+            is dittocad.model.document.Element -> held.copy(elements = held.elements.map { if (it.id == moved.id) moved else it })
+            is dittocad.model.document.Feature -> held.updating(moved.id) { moved }
+            else -> held
+        }
+    }
+}
+
+/** Where [mover] stands, as written: its location and its rotation; a part's in numbers, as its place is kept. */
+internal fun Session.standingOf(mover: Mover): Pair<List<String>, List<String>>? = when (mover) {
+    is Mover.Part -> document.partsById[mover.part]?.let {
+        val place = Joining.placementOf(document, mover.part)
+        Locating.lengthsWritten(place.translation) to Locating.anglesWritten(Locating.rotationOf(place))
+    }
+    else -> locatedOf(centred(document, mover), mover)?.let { it.location to it.rotation }
+}
+
+/** Whether [thing] stands where it was made, its origin the part's zero: never moved, nor given an origin of its own. */
+private fun asMade(thing: Located): Boolean =
+    thing.origin.all(::isNothing) && thing.location.all(::isNothing) && thing.rotation.all(::isNothing)
+
+/** The middle of what [mover] holds, as drawn, to the micrometre; null where it holds nothing drawn. */
+private fun Session.middleOf(mover: Mover): Vec3? =
+    bodiesOf(listOf(mover)).mapNotNull { evaluation.bodies[it]?.bounds }.reduceOrNull { all, box -> all.union(box) }
+        ?.let { (it.min + it.max) * HALF }?.let { Vec3(roundedMm(it.x), roundedMm(it.y), roundedMm(it.z)) }
+
+/**
+ * [document] with [mover], where it stands as it was made, given its middle for its origin, its location following,
+ * nothing moved: its handle stood there already, so what moves it moves it from there, and its origin is then its own.
+ */
+internal fun Session.centred(document: Document, mover: Mover): Document {
+    val thing = locatedOf(document, mover)?.takeIf(::asMade) ?: return document
+    return middleOf(mover)?.let { originSet(document, mover, it) } ?: document
+}
+
+private fun roundedMm(length: Double) = kotlin.math.round(length * MICRONS) / MICRONS
+
+/** Where scope [element] stands from the part's zero: the point its own zero is carried to. */
+internal fun Evaluation.offsetOf(element: ElementId?): Vec3 = frameOf(element).point(Vec3.ZERO)
+
+private const val HALF = 0.5
+private const val MICRONS = 1000.0
+
+// Two numbers this near, in millimetres or radians, are one: a number not moved keeps how it is written.
+private const val SAME = 1e-9

@@ -57,7 +57,7 @@ internal fun withSource(definition: FeatureDefinition, source: Input.Source): Fe
 
 /** Whether face [key] is of what [source] repeats: of its body where it names one, else made by its feature. */
 internal fun isOf(source: Input.Source, key: FaceKey): Boolean =
-    source.body?.let { key.body == it.value } ?: (makerOf(key.face.name) == source.feature)
+    source.body?.let { key.body == it.value } ?: (makerOf(key) == source.feature)
 
 /**
  * What a click on [pick] picks for pattern or mirror [feature], [definition], to repeat: the volume of another

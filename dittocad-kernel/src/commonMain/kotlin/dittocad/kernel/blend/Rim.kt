@@ -66,14 +66,30 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     /** The blend's size, which every distance at its ends scales with. */
     val size: Double get() = setback
 
-    /** The blend's surface: for a fillet the torus its ball's centre circle sweeps, its seam opposite the blend; for a chamfer the cone. */
+    /**
+     * Whether the blend is as wide as the circle's radius on the circle's inside: its contact with the plane closes to
+     * the one point on the axis, its [apex], as a fillet round an upright rounded by its own radius does.
+     */
+    val closesToApex: Boolean = !edge.isClosed && outward < 0.0 && abs(radius - setback) <= tolerance.linear
+
+    /** The point on the axis where a blend that [closesToApex] touches the plane: one vertex, shared by both its ends. */
+    val apex: Vertex? = Vertex(centre).takeIf { closesToApex }
+
+    /**
+     * The blend's surface: for a fillet the torus its ball's centre circle sweeps, its seam opposite the blend, or the
+     * ball itself where that circle closes to a point; for a chamfer the cone.
+     */
     val surface: Surface = when (section) {
-        is Section.Round -> Torus(
-            Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y),
-            radius + outward * setback,
-            setback,
-            atan2(-up, -outward) - PI,
-        )
+        is Section.Round -> if (closesToApex) {
+            ballAbout(centre + axis * (up * setback), edge, setback)
+        } else {
+            Torus(
+                Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y),
+                radius + outward * setback,
+                setback,
+                atan2(-up, -outward) - PI,
+            )
+        }
         is Section.Flat -> Cone(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback, -outward / up)
     }
 
@@ -101,7 +117,8 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     fun sectionAt(onPlane: Vertex, onWall: Vertex, near: Vec3): Edge = when (section) {
         is Section.Flat -> segment(onPlane, onWall)
         is Section.Round -> {
-            val angle = circle.parameter(onPlane.position)
+            // An apex lies on the axis, at no angle round it: the wall's contact gives the angle there.
+            val angle = circle.parameter((if (closesToApex) onWall else onPlane).position)
             along(Circle(Frame.fromZ(ballCircle.point(angle), circle.derivative(angle)), setback), onPlane, onWall, near)
         }
     }
@@ -144,7 +161,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
         val along = wall.edges.filter { beside(it) && overArc(it) }.map { other ->
             other.heights().min() / (if (other in moving) 2.0 else 1.0)
         }
-        return (across + along + listOfNotNull(radius.takeIf { outward < 0.0 })).minOrNull() ?: Double.MAX_VALUE
+        return (across + along + listOfNotNull(radius.takeIf { outward < 0.0 && !closesToApex })).minOrNull() ?: Double.MAX_VALUE
     }
 
     /**

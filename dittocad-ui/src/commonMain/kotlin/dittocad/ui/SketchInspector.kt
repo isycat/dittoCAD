@@ -75,7 +75,7 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
     }
     val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
     val placed = parent != null || face != null || sketch.on != null
-    XyzField(if (placed) "Offset" else "Origin", sketch.origin, length) { index, written ->
+    XyzField(if (placed) "Offset" else LOCATION_ROW, sketch.origin, length) { index, written ->
         session.editSketch(feature) { it.copy(origin = it.origin.mapIndexed { at, old -> if (at == index) written else old }) }
     }
     Heading("Constraints")

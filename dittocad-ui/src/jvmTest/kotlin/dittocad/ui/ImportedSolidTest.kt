@@ -2,8 +2,12 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.boolean.Booleans
@@ -72,6 +76,12 @@ class ImportedSolidTest {
         session.view.select(Selection.Feature(feature.id))
         waitForIdle()
         onNodeWithText("Face edits").assertExists()
+        // Each edit is an item headed by what it moves, deleted by an icon on that row, with no word beside it (report 584).
+        val item = hasAnyAncestor(hasTestTag(INSPECTOR_ITEM))
+        onAllNodes(hasText(DELETE_TITLE) and item, useUnmergedTree = true).assertCountEquals(0)
+        onNode(hasTestTag(ITEM_DELETE) and item, useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(emptyList(), session.part.faceEditsOf(feature.id), "deleted from its item")
     }
 
     /**

@@ -42,6 +42,23 @@ internal fun checkPlace(): Pair<Int, Int> =
     System.getProperty("dittocad.checkAt")?.split(',')?.mapNotNull { it.trim().toIntOrNull() }?.takeIf { it.size == 2 }
         ?.let { it[0] to it[1] } ?: (OFF_SCREEN to OFF_SCREEN)
 
+/**
+ * A check's window: a tool window, so no button on the taskbar, never focused, at [checkPlace] off every screen, and the
+ * app's icon wherever Windows shows one. Its kind is set as it is made, before Windows creates it, as it is fixed from
+ * then on; its background is the app's, never Swing's white, wherever nothing is drawn yet (467).
+ */
+internal fun checkWindow(title: String) = ComposeWindow().apply {
+    type = java.awt.Window.Type.UTILITY
+    this.title = title
+    iconImage = cardIcon()
+    isAutoRequestFocus = false
+    focusableWindowState = false
+    val (x, y) = checkPlace()
+    setBounds(x, y, WINDOW_WIDTH, WINDOW_HEIGHT)
+    background = java.awt.Color(DittoColorScheme.background.toArgb())
+    contentPane.background = background
+}
+
 /** How long the window's thread may take to answer after any step before the app counts as frozen. */
 private const val ANSWER_SECONDS = 5L
 
@@ -108,19 +125,7 @@ fun windowCheck(files: List<String>): Nothing {
         // A tool window: no button on the taskbar, never focused, far off every screen, and the app's icon wherever
         // Windows shows one. Its kind is set as it is made, before Windows creates it, as it is fixed from then on.
         SwingWindow(
-            create = {
-                ComposeWindow().apply {
-                    type = java.awt.Window.Type.UTILITY
-                    title = "$APP_NAME window check"
-                    iconImage = cardIcon()
-                    isAutoRequestFocus = false
-                    focusableWindowState = false
-                    setBounds(OFF_SCREEN, OFF_SCREEN, WINDOW_WIDTH, WINDOW_HEIGHT)
-                    // As the app's own window: its background, never Swing's white, wherever nothing is drawn yet (467).
-                    background = java.awt.Color(DittoColorScheme.background.toArgb())
-                    contentPane.background = background
-                }
-            },
+            create = { checkWindow("$APP_NAME window check") },
             dispose = ComposeWindow::dispose,
         ) {
             awtWindow = window

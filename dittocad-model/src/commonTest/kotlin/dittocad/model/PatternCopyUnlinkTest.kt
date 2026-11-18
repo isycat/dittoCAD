@@ -17,7 +17,6 @@ import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TurnAxis
-import dittocad.model.document.VolumePlacement
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.copiesOf
@@ -155,7 +154,9 @@ class PatternCopyUnlinkTest {
     @Test
     fun aCopyOfAPlacedFeatureStandsWhereItStood() {
         val (part, cube) = cube()
-        val placed = part.updating(cube) { it.copy(placement = VolumePlacement(by = listOf("0 mm", "5 mm", "0 mm"), angle = "30 deg")) }
+        val placed = part.updating(cube) {
+            it.copy(location = listOf("0 mm", "5 mm", "0 mm"), rotation = listOf("0 deg", "0 deg", "30 deg"))
+        }
         val (patterned, pattern) = placed.adding("row", PatternFeature(cube, Placement.Along(Axis.X, "20 mm"), "3"))
         everyCopyStaysWhereItStood(patterned, pattern)
     }

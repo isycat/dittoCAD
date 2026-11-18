@@ -391,12 +391,16 @@ private class Parser(private val text: String, private var at: Int = 0) {
         else -> c.isDigit() || c == '.' || c.uppercaseChar() == 'E'
     }
 
-    /** A string between apostrophes, a doubled apostrophe standing for one; the control directives left as written. */
+    /**
+     * A string between apostrophes, a doubled apostrophe standing for one; the control directives left as written. A
+     * line break in it is the file's, not the string's: writers wrap long lines inside strings, and a break that is the
+     * string's own is written as a control directive, so a name wrapped after "Difi ház_1" reads "Difi ház_1:1".
+     */
     private fun string(): String {
         expect('\'')
         // Most strings hold no apostrophe, and most of those nothing at all: they are cut from the text as they stand.
         val end = text.indexOf('\'', at)
-        if (end >= 0 && text.getOrNull(end + 1) != '\'') return decoded(text.substring(at, end)).also { at = end + 1 }
+        if (end >= 0 && text.getOrNull(end + 1) != '\'') return decoded(unbroken(text.substring(at, end))).also { at = end + 1 }
         val out = StringBuilder()
         while (true) {
             val c = text.getOrNull(at++) ?: fail("a string runs to the end of the file")
@@ -405,13 +409,16 @@ private class Parser(private val text: String, private var at: Int = 0) {
                     out.append('\'')
                     at++
                 } else {
-                    return decoded(out.toString())
+                    return decoded(unbroken(out.toString()))
                 }
             } else {
                 out.append(c)
             }
         }
     }
+
+    /** [raw] without the line breaks the file wraps its lines at. */
+    private fun unbroken(raw: String): String = if ('\n' in raw || '\r' in raw) raw.filterNot { it == '\n' || it == '\r' } else raw
 
     private fun binary(): String {
         expect('"')

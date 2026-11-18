@@ -97,6 +97,14 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
             workspace.runCommand(id)
         }
     }
+    // What the points picked draw, offered only while they are what it takes (report 532).
+    PointDrawing.entries.map { SketchCommands.pointDrawingCommand(it) to it }.forEach { (id, drawing) ->
+        if (workspace.commands.firstOrNull { it.id == id }?.available?.invoke(workspace) == true) {
+            ToolButton(SketchCommands.toolIcon(drawing.tool), drawing.title + keysOf(workspace, id), lit = false) {
+                workspace.runCommand(id)
+            }
+        }
+    }
     Divider()
     // Made from the sketch or its picked regions: offered only where what is picked is regions, or nothing.
     // All four ways a sketch makes a volume stand here, so none is hidden in a menu (report 502: "we are missing revolve

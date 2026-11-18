@@ -65,7 +65,7 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "view.frame-selection" to listOf("Zoom to selection", "Focus", "Fit selection"),
     "view.show-all" to listOf("Unhide", "Unhide all", "Show hidden"),
     "selection.hide" to listOf("Hide body", "Hide part"),
-    "selection.isolate" to listOf("Solo", "Hide others", "Show only"),
+    "selection.isolate" to listOf("Isolate", "Solo", "Hide others", "Show only"),
     "selection.feature" to listOf("Select feature", "Select parent", "Go to feature"),
     "selection.previous" to listOf("Back", "Selection history"),
     "selection.next" to listOf("Forward", "Selection history"),

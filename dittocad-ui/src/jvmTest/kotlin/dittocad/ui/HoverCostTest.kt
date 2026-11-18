@@ -49,6 +49,19 @@ class HoverCostTest {
     }
 
     @Test
+    fun aChangedVolumeFindsItsEdgesAndCornersWhenFirstAskedNotAsItsSceneIsMade() {
+        // As each step of a drag makes a new scene with one volume changed: the window's thread makes the new scene's
+        // pickables, and finds nothing of the changed volume until a pick or the warming aside asks.
+        val first = Pickables(Scene((0 until FEW).map(::plate))).also { runBlocking { it.warm() } }
+        val changed = Scene((0 until FEW).map { if (it == 0) plate(FEW) else plate(it) })
+        val next = Pickables(changed, first)
+        assertEquals(0L, next.work.count, "work done as the scene's pickables were made")
+        runBlocking { next.warm() }
+        assertTrue(next.work.count > 0, "warmed, the changed volume's edges were found")
+        assertEquals(first.vertices.size, next.vertices.size, "as many corners")
+    }
+
+    @Test
     fun aPickLooksAtFarLessThanTheModelHolds() {
         val (fewPoints, few) = pickWork(FEW)
         val (manyPoints, many) = pickWork(MANY)

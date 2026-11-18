@@ -131,6 +131,19 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
     fun largest(point: Vec3, margin: Double, value: IndexValue): Double? =
         root?.let { largestIn(it, Near(point, margin, value), Double.NaN) }?.takeUnless { it.isNaN() }
 
+    /**
+     * Whether [hit] holds for any of the boxes holding [point] within [margin], asked in turn until one does. A node is
+     * passed over where [passed] holds for the most its boxes may give: none of them can be a hit.
+     */
+    fun any(point: Vec3, margin: Double, passed: (Double) -> Boolean, hit: (Int) -> Boolean): Boolean {
+        fun anyIn(node: Node): Boolean = !passed(node.most) && node.box.contains(point, margin) &&
+            when (node) {
+                is Leaf -> node.indices.any { !passed(ceiling(it)) && boxes[it].contains(point, margin) && hit(it) }
+                is Split -> if (node.high.most > node.low.most) anyIn(node.high) || anyIn(node.low) else anyIn(node.low) || anyIn(node.high)
+            }
+        return root?.let(::anyIn) ?: false
+    }
+
     private class Near(val point: Vec3, val margin: Double, val value: IndexValue)
 
     /** The larger of [best] and the largest under [node]: a node none of whose boxes may give more than [best] is not read. */
@@ -139,12 +152,23 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         return when (node) {
             is Leaf -> {
                 var most = best
-                for (index in node.indices) if (boxes[index].contains(near.point, near.margin)) most = larger(most, near.value.of(index))
+                for (index in node.indices) {
+                    val raises = !(ceiling(index) <= most) && boxes[index].contains(near.point, near.margin)
+                    if (raises) most = larger(most, near.value.of(index))
+                }
                 most
             }
-            is Split -> largestIn(node.high, near, largestIn(node.low, near, best))
+            // The half that may give more is read first, so the other is the likelier passed over.
+            is Split -> if (node.high.most > node.low.most) {
+                largestIn(node.low, near, largestIn(node.high, near, best))
+            } else {
+                largestIn(node.high, near, largestIn(node.low, near, best))
+            }
         }
     }
+
+    /** The most box [index] may give [largest]: without bound where none was given. */
+    private fun ceiling(index: Int): Double = ceilings?.get(index) ?: Double.POSITIVE_INFINITY
 
     /** The larger of [a] and [b], either not a number where it was given none. */
     private fun larger(a: Double, b: Double): Double = when {

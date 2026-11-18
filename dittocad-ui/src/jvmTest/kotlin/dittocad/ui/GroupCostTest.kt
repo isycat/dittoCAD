@@ -60,7 +60,7 @@ class GroupCostTest {
     @Test
     fun movingAGroupReadsAndMeshesNothingAgainAndCostsWhatItsVolumesDissolvedCost() {
         val group = Session(opened, "stand")
-        val moved = costOf(group) { part -> part.copy(elements = part.elements.map { it.copy(origin = listOf("5 mm", "0 mm", "0 mm")) }) }
+        val moved = costOf(group) { part -> part.copy(elements = part.elements.map { it.copy(location = listOf("5 mm", "0 mm", "0 mm")) }) }
         assertEquals(0, moved.first, "no file read again")
         assertEquals(0, moved.second, "no body meshed again")
         val dissolved = Session(Document.of(opened.parts.single().dissolving(element)), "stand")

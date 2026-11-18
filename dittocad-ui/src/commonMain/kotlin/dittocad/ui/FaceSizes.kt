@@ -253,7 +253,7 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
  */
 fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
     PanelWork.seen(FACE_SIZE_FIELDS)
-    val feature = part.featureOrNull(makerOf(face.face.name))
+    val feature = part.featureOrNull(makerOf(face))
     // The view as it stands, not watched: which sizes a face has and what they read is the same whichever way it is
     // seen, so turning the view never works them out again for the inspector (BenchFrameProbe 2026-11-17).
     val camera = Snapshot.withoutReadObservation { view.camera }

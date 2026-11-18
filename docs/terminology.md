@@ -92,22 +92,33 @@ the distinction matters, never the everyday word.
   it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. An assembly's instance holds an instance of each part
   and assembly its source holds. **Copy as instance** makes one of what is selected; **Unlink** makes it hold a copy of
   its own. Never
-  "reference", "linked copy". **Clone for each interaction** (report 451, the owner's words) makes a linked copy of an
-  add, cut or intersection for each element it acts in: a feature linked to its source, of its source's kind.
-- **move**: changing where something is placed, by the move handle or its placement. Never "transform", "translate".
-  A move is no element: it changes the **placement**, where the volumes a feature makes stand, a value of that feature.
-  A move is an operation: it is never an element, and adds no row (owner, 2026-11-16).
-- **scale**: growing or shrinking volumes the same every way about the pivot, by a factor; part of a move. Never
+  "reference", "linked copy". **Clone for each interaction** (report 451, the owner's words) makes a linked copy of a
+  feature for each other volume it acts on (an add, cut or intersection, a fillet or a chamfer): a feature linked to
+  its source, of its source's kind.
+- **location**: where a thing stands, three lengths, X, Y and Z, from where what holds it stands: an assembly, a part,
+  an element, a volume. Every thing has exactly one.
+  Its origin stands there. Never "position", "offset", "move by", "placement".
+- **rotation**: how a thing is turned, three angles, A, B and C, about X, then Y, then Z, through its origin. Every
+  thing has exactly one, apart from its location ("rotation is not location"). Rotating again, by a ring or about a
+  line picked, composes into the same three angles. Never "angles", "orientation", "turn axis".
+- **origin**: a thing's own point, in its own coordinates, that it rotates and scales about and that stands at its
+  location; where its move handle stands. Only **Set origin** (right button, or in the move tool) changes it, and it
+  moves nothing. A thing never moved and never given one has its origin at its middle. Never "pivot", "centre".
+  No row, field, arrow or tip that sets where a thing stands says "origin": a rectangle's or circle's extrusion and a
+  code volume show Location only; one that makes no volume, as a cut or a sketch, calls where it is drawn its Location.
+- **move**: changing where something stands, its location and rotation, by the move handle, a value typed, point to
+  point or a ring. Never "transform", "translate". A move is an operation: it is never an element, adds no row and
+  never changes an origin (owner, 2026-11-16, 2026-11-18).
+- **scale**: growing or shrinking a volume the same every way about its origin, by a factor; part of a move. Never
   "resize", "stretch".
 - **operation**: anything a person does to elements (move, rotate, scale, delete, edit). An operation changes the
   parameters of the elements it acts on, and is never an element itself, never a row, never stored: the document is (owner, 2026-11-16). See
   [ux-standards.md §0](ux-standards.md#0-object-model).
 - **snap**: a drag landing exactly on something; it may make a link.
 - **snap action**: anything that brings one thing exactly onto another, a snap by a drag or by picks (point to point
-  with the move tool, a handle clicked and then a target); each offers to make a link afterwards. Setting a pivot is no
-  snap action: the pivot is no element, so nothing is offered.
+  with the move tool, a handle clicked and then a target); each offers to make a link afterwards. Setting an origin is no
+  snap action: nothing moves, so nothing is offered.
 - **point to point**: a move from one point picked to another, the first point landing on the second; a snap action.
-- **pivot**: where the move tool's handle stands, what it rotates and scales about; picked with Pick centre in the Scale panel; rotate picks an axis instead. Not an element.
 - **unlink**: ending a link, leaving the thing where it is.
 - **dissolve**: putting a composite element's children in its place.
 - **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,
@@ -121,12 +132,20 @@ the distinction matters, never the everyday word.
 - **action bar**: the bar of what the edit context allows. Never "toolbar", "ribbon".
 - **edit context**: what is open for editing (a part, an element, a sketch), shown in the path at the top; Escape goes
   back out. Never "mode", "workspace", "environment".
+- **isolated view**: the view showing only what is picked, everything else hidden until it is left: **Isolated view**
+  (I) enters it, **Exit isolated view** leaves it, the banner at the view's top saying "Isolated view". A cut or other
+  operation that changes nothing in its reach shows its tool, see-through. Never "isolate", "solo", "focus mode".
 - **heads-up**: what an interaction says while it lasts, shown large at the top of the view.
 - **size**: a length, angle or count drawn on the model and edited there. In a sketch, a size that holds the sketch is a
   **dimension**.
 - **handle**: something on the model that is dragged to change it: an arrow, a ring, the move handle.
 - **notice**: a message banner, neutral; a **problem**: what failed and why, in the error colour. Never "error" in a
   label.
+- **warning**: something worth knowing where nothing failed, such as two parts that **overlap**, listed behind the
+  warning sign at the view's foot, in the warning colour; never written on the model. Parts **overlap** where they take up
+  the same space ("A and B overlap by 12 mm³"); a screw in its tapped hole is its **thread engaged**, not an overlap.
+  **Ignore overlaps**, on a part, stops its overlaps being warned of (a press fit, a spring). Never "interference",
+  "collision", "clash" in a label.
 - **hold menu**: the menu a long press opens: on the model, over everything that can be picked there; on a tool's
   button or key, the ways that tool can be done. A button with one carries the **hold mark**. Never "dropdown",
   "flyout".

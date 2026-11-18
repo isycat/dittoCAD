@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
@@ -21,6 +22,7 @@ object MoveCommands {
     const val TOOL_APPLY = "tool.apply"
     const val TOOL_CANCEL = "tool.cancel"
     const val TOOL_HANDLE = "tool.switch-handle"
+    const val SET_ORIGIN = "feature.set-origin"
 
     private const val EDIT = "Edit"
 
@@ -53,9 +55,15 @@ object MoveCommands {
             it.front?.openMove(ToolHandle.ROTATE)
         },
         Command(SCALE, ToolHandle.SCALE.title, EDIT, Icons.Outlined.OpenInFull, forSelection = true, available = {
-            it.front?.canRotate() == true
+            it.front?.canScale() == true
         }) {
             it.front?.openMove(ToolHandle.SCALE)
+        },
+        // Its own origin, which it rotates and scales about, set on the model, nothing moved.
+        Command(SET_ORIGIN, SET_ORIGIN_TITLE, EDIT, Icons.Outlined.MyLocation, forSelection = true, available = {
+            it.front?.canSetOrigin() == true
+        }) {
+            it.front?.openSetOrigin()
         },
         Command(TOOL_APPLY, APPLY, EDIT, Icons.Outlined.CheckCircle, available = { it.inTool() }) { it.front?.applyTool() },
         Command(TOOL_CANCEL, CANCEL, EDIT, Icons.Outlined.Close, available = { it.inTool() }) { it.front?.cancelTool() },
@@ -76,7 +84,24 @@ object MoveCommands {
  * to point, and never turn or grow.
  */
 internal fun Session.canRotate(): Boolean = view.tool != null ||
-    (!inTool && view.sketch.feature == null && (volumesPicked()))
+    (!inTool && view.sketch.feature == null && (volumesPicked())) || faceToTurn() != null
+
+/** Whether one thing with an origin of its own is picked, an element or a volume, and no tool is open. */
+internal fun Session.canSetOrigin(): Boolean = view.tool == null && !inTool && view.sketch.feature == null &&
+    view.selection.let { it is Selection.Body || it is Selection.Feature || it is Selection.Element } &&
+    moversOf().singleOrNull().let { it != null && it !is Mover.Part }
+
+/** Opens the move tool on what is picked, waiting for the place its origin goes. */
+internal fun Session.openSetOrigin() {
+    openMove(ToolHandle.MOVE)
+    view.tool?.waitingFor = Waiting.ORIGIN
+}
+
+/** Set origin, as menus name it. */
+const val SET_ORIGIN_TITLE = "Set origin"
+
+/** Whether the move tool can open on what is picked with its scale handle, or is open: whole volumes alone. */
+internal fun Session.canScale(): Boolean = view.tool != null || (!inTool && view.sketch.feature == null && volumesPicked())
 
 /** Whether what is picked is two points, and Move moves the first's volume to put it on the second. */
 internal fun Session.movesPointToPoint(): Boolean = view.tool == null && view.sketch.feature == null && twoPointsPicked() != null

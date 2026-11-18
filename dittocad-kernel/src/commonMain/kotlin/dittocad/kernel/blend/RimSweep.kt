@@ -135,19 +135,8 @@ internal class RimSweep(private val body: Body, wedges: List<Wedge>, private val
             val at = loop.indexOfFirst { it.edge === shared }
             loop.drop(at + 1) + loop.take(at)
         }
-        val surface = if (one.surface is Sphere) ball(wedge) else one.surface
+        val surface = if (one.surface is Sphere) ballAbout(checkNotNull(wedge.centre), wedge.edge, wedge.size) else one.surface
         return Face(surface, one.forward, listOf(Loop(round(one) + round(other))), one.name)
-    }
-
-    /** The ball of [wedge]'s fillet round an arc of its own radius, read about an axis square to the middle of its face. */
-    private fun ball(wedge: Wedge): Sphere {
-        val centre = checkNotNull(wedge.centre)
-        val circle = wedge.edge.curve as Circle
-        val up = (circle.frame.origin - centre).normalized()
-        val ends = listOf(wedge.edge.start, wedge.edge.end).map { (circle.point(it) - circle.frame.origin).normalized() }
-        val middle = (up + ends[0] + ends[1]).normalized()
-        val pole = (middle cross up).normalized()
-        return Sphere(Frame(centre, middle, pole cross middle), wedge.size)
     }
 
     /**

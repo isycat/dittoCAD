@@ -73,8 +73,8 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * A part of the part: the features and elements whose element or [parent] it is. Its features act on its own bodies
  * only, those it and its elements make; the features around it act on those bodies as on any other. The part itself
  * is the element with no id, so [parent] null means the part. [priority] orders it among the features and elements
- * beside it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands at its
- * [origin], three lengths from the origin of what holds it: moving the origin moves all of it as it is. Where [joined],
+ * beside it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands where
+ * its [location] and [rotation] put it in what holds it ([Locating]): moving it moves all of it as it is. Where [joined],
  * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them; otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element with a
  * [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed again.
  * Where [locked] (owner report 487), nothing in it, however deep, nor where it stands, can be changed until it is
@@ -86,25 +86,45 @@ data class Element(
     val name: String,
     val parent: ElementId? = null,
     val priority: Int = 0,
-    val origin: List<String> = AT_ORIGIN,
+    override val location: List<String> = AT_ORIGIN,
+    override val rotation: List<String> = UNTURNED,
+    override val origin: List<String> = AT_ORIGIN,
     val joined: Boolean = true,
     val link: ElementLink? = null,
     val locked: Boolean = false,
-)
+) : Located {
+    override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Element =
+        copy(location = location, rotation = rotation, origin = origin)
+}
 
 /**
  * What makes an element an instance of element [source]: it
  * stands for everything the source holds, its elements and features, however deep, each volume the same as the source
- * makes it, turned [angles] about X, then Y, then Z through the instance's origin and standing at it. It follows every
- * edit of the source, and an edit made on it is made on the source. Unlinked, it holds a copy of its own.
+ * makes it, standing where the instance's own location and rotation put it. It follows every edit of the source, and
+ * an edit made on it is made on the source, but for where it stands, which is its own. Unlinked, it holds a copy of its own.
  */
 @Serializable
-data class ElementLink(val source: ElementId, val angles: List<String> = UNTURNED)
+data class ElementLink(val source: ElementId)
 
-/** Three angles of nothing: an instance turned no way. */
+/**
+ * Where a thing stands in what holds it: its
+ * [location], X, Y and Z, is where its own [origin] stands; its [rotation], A, B and C, turns it about X, then Y, then Z
+ * through that origin. Move, drag, snap, point to point and the rotate rings set location and rotation only; the origin
+ * changes only by Set origin, which never moves what it holds.
+ */
+interface Located {
+    val location: List<String>
+    val rotation: List<String>
+    val origin: List<String>
+
+    /** The same thing standing at [location], turned by [rotation], its own origin at [origin]. */
+    fun located(location: List<String> = this.location, rotation: List<String> = this.rotation, origin: List<String> = this.origin): Located
+}
+
+/** Three angles of nothing: a rotation that turns nothing. */
 val UNTURNED = listOf("0 deg", "0 deg", "0 deg")
 
-/** Three lengths of nothing: an origin where what holds it has its own. */
+/** Three lengths of nothing: where what holds a thing has its own origin. */
 val AT_ORIGIN = listOf("0 mm", "0 mm", "0 mm")
 
 /** A body's identity: the feature that made it, and for a program, the name it declared the body under. */
@@ -518,6 +538,16 @@ sealed interface FeatureDefinition {
     /** The definition with [operation] in place of its own; a sketch, a press-pull or a blend, which take none, stay as they are. */
     fun withOperation(operation: Operation): FeatureDefinition = this
 
+    /**
+     * The definition acting on [bodies] alone, as each copy Clone for each interaction makes does: an operation's
+     * targets listed, a blend's volumes; null for one that cannot be held to some volumes.
+     */
+    fun actingOnly(bodies: List<BodyId>): FeatureDefinition? =
+        operation?.takeIf { it.targets != null }?.let { withOperation(it.withTargets(TargetScope(TargetMode.LISTED, bodies))) }
+
+    /** The volumes alone it acts on where it is held to some apart from what it reads, as a blend Clone for each made; else null. */
+    val heldTo: List<BodyId>? get() = null
+
     /** The definition acting on [scope]: an operation's targets, or a cutting plane's; one that acts on none stays as it is. */
     fun withTargets(scope: TargetScope): FeatureDefinition = operation?.let { withOperation(it.withTargets(scope)) } ?: this
 
@@ -757,9 +787,11 @@ enum class BlendShape(val word: String) {
  * None of it changes what the feature makes. Where [apart], each volume the feature leaves in pieces that do not touch,
  * as an extrusion of separate regions or a cut through a volume, goes on as one derived volume per piece. [material]
  * is what the volumes it makes look like, and [faceMaterials] what faces do, by their names, chosen by the user over
- * what a file or the view gives them; none of them is kept where none was chosen. [placement] is where the volumes it
- * makes stand, moved, rotated and scaled from where its own numbers put them; none where they stand there. Where
- * [link], it is a linked copy of another feature, made as that is in every value but the volumes it acts on.
+ * what a file or the view gives them; none of them is kept where none was chosen. The volumes it makes stand where its
+ * [location] and [rotation] put them ([Located]), grown [scale] times about its [origin] and, where [mirroredIn] names a
+ * plane, first reflected in it, as a mirror unlinked from what it reflected stands; moved whole, with all that was added
+ * to them and cut from them. Where [link], it is a linked copy of another feature, made as that is in every value but
+ * the volumes it acts on.
  */
 @Serializable
 data class Feature(
@@ -773,9 +805,38 @@ data class Feature(
     val apart: Boolean = false,
     val material: Material? = null,
     val faceMaterials: Map<String, Material> = emptyMap(),
-    val placement: VolumePlacement? = null,
+    override val location: List<String> = AT_ORIGIN,
+    override val rotation: List<String> = UNTURNED,
+    override val origin: List<String> = AT_ORIGIN,
+    val scale: String = UNSCALED,
+    val mirroredIn: PlaneReference? = null,
     val link: FeatureLink? = null,
-)
+) : Located {
+    override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Feature =
+        copy(location = location, rotation = rotation, origin = origin)
+
+    /** Whether its volumes stand anywhere but where its own numbers make them. */
+    val moved: Boolean get() = location != origin || rotation.any { !isNothing(it) } || scale.trim() != UNSCALED || mirroredIn != null
+
+    /** Parameter names where it stands reads. */
+    val namesStanding: Set<String>
+        get() = (
+            (location + rotation + origin).flatMap(::namesIn) + namesIn(scale) +
+                (mirroredIn as? PlaneReference.Principal)?.origin.orEmpty().flatMap(::namesIn)
+            ).toSet()
+}
+
+/** No turn at all. */
+const val NO_TURN = "0 deg"
+
+/** No growth at all: the scale a volume starts with. */
+const val UNSCALED = "1"
+
+/** Whether [written], a length or an angle, is nothing: a zero with or without its unit. */
+fun isNothing(written: String): Boolean = written.trim().let {
+    it == "0" || it == "0 mm" || it == "0 deg" || it == "0.0 mm" ||
+        it == "0.0 deg"
+}
 
 /**
  * What makes a feature a linked copy of feature [source]: it is made as the source is, in every value but the volumes it acts on, which are its own, and stands where
@@ -794,10 +855,12 @@ data class SizeAt(val x: Double, val y: Double, val z: Double)
 
 /**
  * A part of a [Document]: its own parameters, its features and the elements they are composed into, evaluated on its
- * own with the document's parameters in scope. The order features evaluate in is derived, never stored. It stands at
- * its [origin] among the document's parts: everything in it is placed from there. It is in [assembly], or at the
+ * own with the document's parameters in scope. The order features evaluate in is derived, never stored. It stands among
+ * the document's parts where its place puts it ([Document.places]), each instance where its own does. It is in [assembly], or at the
  * document's own level where that is null. Where [link], it is a linked instance of another part, made as that is made.
- * Where [from], it was imported from another document and stays linked to it ([DocumentLink]).
+ * Where [from], it was imported from another document and stays linked to it ([DocumentLink]). It is listed among the
+ * parts and assemblies beside it by [place]: the lower first, and where equal parts before assemblies, each in the order
+ * the document holds them.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -810,12 +873,14 @@ data class Part(
     val nextFeature: Int = 1,
     val elements: List<Element> = emptyList(),
     val nextElement: Int = 1,
-    val origin: List<String> = AT_ORIGIN,
     val assembly: AssemblyId? = null,
     val link: PartLink? = null,
     val from: DocumentLink? = null,
     // Made as its features make it, then reflected in the plane of its own Y and Z axes: a mirror image unlinked.
     val reflected: Boolean = false,
+    // Whether where it overlaps other parts is meant, as a press fit or a spring is: no warning says so (report 573).
+    val ignoreOverlaps: Boolean = false,
+    val place: Int = 0,
 ) {
     // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
     // and per face.
@@ -1040,7 +1105,12 @@ data class Document(
         // Version 107 mirrors of parts: a part's linked mirror image. Version 108 mirrors of assemblies, an assembly
         // instance's link reflected. Version 109 a part made reflected, a mirror image unlinked.
         // Version 110 a face move of several faces, each along its own normal by the one distance.
-        const val VERSION = 110
+        // Version 111 parts and assemblies in one order at each level, as their rows are dragged. Version 112 a part's
+        // overlaps with other parts ignored. Version 113 one location and one rotation for every element and volume, each
+        // with an origin of its own, in place of origins, angles and placements; a part's origin folded into where each of
+        // its instances is placed. Version 114 a fillet or chamfer that acts on some volumes alone, as Clone for each
+        // interaction splits it into a linked copy for each volume.
+        const val VERSION = 114
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

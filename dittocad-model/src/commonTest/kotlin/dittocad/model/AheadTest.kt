@@ -241,7 +241,7 @@ class AheadTest {
                                 if (e.id ==
                                     bracket.id
                                 ) {
-                                    e.copy(origin = listOf("${at * 50} mm", "0 mm", "0 mm"))
+                                    e.copy(location = listOf("${at * 50} mm", "0 mm", "0 mm"))
                                 } else {
                                     e
                                 }
