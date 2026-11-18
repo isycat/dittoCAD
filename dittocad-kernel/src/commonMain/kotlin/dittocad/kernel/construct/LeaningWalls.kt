@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
@@ -25,17 +26,20 @@ import kotlin.math.sqrt
  * offset: what of them lies between that face and its plane moved in is taken off them, by a block standing on the
  * moved plane, reaching past the leaning face's outline as far as the offsets of the faces round it can.
  *
- * Built for leaning faces that are flat, meet the opened face along a straight edge and meet their other neighbours
- * smoothly or in edges that stand out of the body; any other is refused, and says so.
+ * Leaning faces that are flat, meet the opened face along a straight edge and meet their other neighbours smoothly or
+ * in edges that stand out of the body each get such a block; any other is refused, and says so. Where any leaning face
+ * is not flat or meets the opened face otherwise, as an eased chamfer's band, the way out instead stays within the body
+ * moved in round them all and out through the opened face ([curved]).
  */
 internal class LeaningWalls(private val body: Body, private val thickness: Double, private val tolerance: Tolerance) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
     /**
      * A leaning [face] beside an opened one, the [block] that cuts the hollow back to its offset, and the block's face
-     * [inner] that lies on that offset: what the hollow is left with there.
+     * [inner] that lies on that offset: what the hollow is left with there. A block that [bounds] the way out is what
+     * it must stay within instead, and leaves the hollow as it is.
      */
-    class Wall(val face: Face, val block: Body, val inner: FaceName)
+    class Wall(val face: Face, val block: Body, val inner: FaceName, val bounds: Boolean = false)
 
     /** The cosine between [face]'s normal and each neighbour's, at the ends and the middle of each edge they share. */
     private fun leans(face: Face): List<Pair<Face, Double>> = face.edges.flatMap { edge ->
@@ -52,11 +56,22 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
     fun leaning(face: Face): List<Face> =
         leans(face).filter { abs(it.second) > SMOOTH_NORMALS && it.second < 1.0 - SMOOTH_NORMALS }.map { it.first }.distinct()
 
-    /** The walls to keep beside [opened], named after [name]: one for each face that leans beside it. */
-    fun beside(opened: Face, name: (FaceName) -> String): List<Wall> = leaning(opened).map { wall ->
-        val shared = opened.edges.filter { wall in facesOf.getValue(it) }
-        val edge = shared.singleOrNull()?.takeIf { wall.surface is Plane && it.curve is Line }
-            ?: refuse(opened, wall, "is not flat along one straight edge")
+    /**
+     * The walls to keep beside [opened], named after [name]: one for each face that leans beside it, where each is flat
+     * along a straight edge, else one for them all ([curved]), its faces named as the hollow's behind them are, by [behind].
+     */
+    fun beside(opened: Face, name: (FaceName) -> String, behind: (FaceName) -> FaceName): List<Wall> {
+        val (flat, others) = leaning(opened).partition { wall ->
+            val shared = opened.edges.filter { wall in facesOf.getValue(it) }
+            wall.surface is Plane && shared.singleOrNull()?.curve is Line
+        }
+        // A flat one running smoothly on into one that is not, as an eased chamfer's middle into its ends, keeps its wall
+        // with it: the block under the flat one alone would meet the other's surface where they touch.
+        return if (others.isEmpty()) flat.map { flatWall(opened, it, name) } else listOf(curved(opened, others.first(), behind))
+    }
+
+    private fun flatWall(opened: Face, wall: Face, name: (FaceName) -> String): Wall {
+        val edge = opened.edges.single { wall in facesOf.getValue(it) }
         val out = wall.normalAt(edge.midpoint)
         val along = (edge.endVertex.position - edge.startVertex.position).normalized()
         val across = out cross along
@@ -88,9 +103,29 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
         val origin = edge.midpoint - out * thickness + along * lengths.min() + across * low
         val size = Vec3(lengths.max() - lengths.min(), high - low, 2 * thickness)
         val named = name(wall.name)
-        when (val block = Solids.box(size, named, Frame(origin, along, across), tolerance)) {
+        return when (val block = Solids.box(size, named, Frame(origin, along, across), tolerance)) {
             is Outcome.Done -> Wall(wall, block.value, FaceName("$named.$INNER"))
             is Outcome.Failed -> refuse(opened, wall, "is too small to keep a wall under")
+        }
+    }
+
+    /**
+     * What the way out through [opened] must stay within beside a leaning [wall] that is not flat or meets the opened face
+     * along no one straight edge, as an eased chamfer's band: the body with every face moved in by the thickness, as the
+     * hollow's are, but for the opened face and those it runs smoothly on into, which move out by it. Within it the way
+     * out keeps clear of every leaning face's offset, the wall under each as thick as the rest, and reaches past the
+     * opened face; the hollow lies within it already.
+     */
+    private fun curved(opened: Face, wall: Face, behind: (FaceName) -> FaceName): Wall {
+        val out = generateSequence(setOf(opened)) { reached ->
+            reached.flatMap { face -> leans(face).filter { it.second >= 1.0 - SMOOTH_NORMALS }.map { it.first } }
+                .toSet().plus(reached).takeIf { it.size > reached.size }
+        }.last()
+        val move = OffsetMove({ if (it in out) thickness else -thickness }, tolerance, true)
+        val within = outcomeOf { Resurfacing(body, move, tolerance, behind).result() }
+        return when (within) {
+            is Outcome.Done -> Wall(wall, within.value, behind(wall.name), bounds = true)
+            is Outcome.Failed -> refuse(opened, wall, "the body moved in round it and out through the opened face is not built")
         }
     }
 

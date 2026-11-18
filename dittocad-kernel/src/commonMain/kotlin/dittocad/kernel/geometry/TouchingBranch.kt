@@ -51,13 +51,25 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
     /** The point of [first] over the plane point [at]. */
     fun lift(at: Vec2): Vec3 = point + space(at) + normal * height(first, at)
 
+    /** [surface]'s second derivatives as a height over the tangent plane: its bends along each axis and its twist. */
+    private fun bends(surface: Surface): Triple<Double, Double, Double> {
+        val h = surface.hessian(point)
+        val rise = surface.gradient(point) dot normal
+        return Triple(-h.form(across) / rise, -(across dot (h * along)) / rise, -h.form(along) / rise)
+    }
+
+    /**
+     * How far from the point both surfaces stay heights over the tangent plane bending much as they bend at it: a share
+     * of the radius the more sharply bent of them turns on. A branch's cap is exact that far out, however near the point
+     * the surfaces it is traced between end.
+     */
+    val reach: Double = listOf(first, second).maxOf { surface ->
+        val (a, b, c) = bends(surface)
+        abs((a + c) / 2) + sqrt(((a - c) / 2) * ((a - c) / 2) + b * b)
+    }.let { sharpest -> if (sharpest == 0.0) Double.POSITIVE_INFINITY else CHART / sharpest }
+
     /** The unit directions, all four ways along the two null directions, in which the curve leaves the point. */
     val directions: List<Vec3> = run {
-        val bends = { surface: Surface ->
-            val h = surface.hessian(point)
-            val rise = surface.gradient(point) dot normal
-            Triple(-h.form(across) / rise, -(across dot (h * along)) / rise, -h.form(along) / rise)
-        }
         val (a1, b1, c1) = bends(first)
         val (a2, b2, c2) = bends(second)
         val (a, b, c) = Triple(a1 - a2, b1 - b2, c1 - c2)
@@ -80,6 +92,9 @@ internal class Touch(val first: Surface, val second: Surface, val point: Vec3) {
     private companion object {
         const val HEIGHT_STEPS = 6
         const val OSCULATING = 1e-9
+
+        /** The share of the radius of the more sharply bent surface the heights over the tangent plane are taken out to. */
+        const val CHART = 0.5
     }
 }
 
@@ -309,13 +324,18 @@ private const val HANDOVER = 0.05
 /** The first cap length tried, against the region's size, doubled until the surfaces cross at [HANDOVER]. */
 private const val FIRST_CAP = 1e-6
 
-/** A cap reaching further than this share of the region means the surfaces stay nearly tangent: they osculate. */
+/**
+ * A cap reaching further than this share of the region, and further than the touch's own [Touch.reach], means the
+ * surfaces stay nearly tangent: they osculate. A region drawn about a short seam, as two small fillets' mitre down to a
+ * crease, is no measure of that alone: the fillets cross at a steady angle, and their cap needs a share of their radius.
+ */
 private const val LONGEST_CAP = 0.125
 
 /** The cap leaving [touch] in [direction], out to where the surfaces cross at [HANDOVER]. */
 internal fun capOf(meeting: Meeting, touch: Touch, direction: Vec3, region: Aabb): Cap {
     val size = region.size.length
-    return generateSequence(size * FIRST_CAP) { it * 2 }.takeWhile { it <= size * LONGEST_CAP }
+    val longest = maxOf(size * LONGEST_CAP, minOf(size, touch.reach))
+    return generateSequence(size * FIRST_CAP) { it * 2 }.takeWhile { it <= longest }
         .map { Cap(touch, direction, it) }
         .firstOrNull { meeting.crossingSine(it.point(it.length)) >= HANDOVER }
         ?: fail(

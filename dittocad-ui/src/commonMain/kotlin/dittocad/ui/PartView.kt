@@ -836,11 +836,12 @@ class PartView(internal val session: Session) {
 
     // [picked] as an edit left it: picks found again in [scene], and anything else kept where it is still there.
     private fun stillThere(picked: Selection, scene: Scene, bodies: Set<BodyId>): Selection = when (picked) {
+        // Found in what the viewport looks up picks in for this scene, made once and kept: never made again for this.
         is Selection.Mixed -> foundAgain(picked.copy(datums = picked.datums.filter { it in session.evaluation.datums }), scene) {
-            Pickables(scene)
+            picks.pickablesOf(scene)
         }
         is Selection.Faces, is Selection.Edges, is Selection.Vertices ->
-            foundAgain(picked, scene) { Pickables(scene) }
+            foundAgain(picked, scene) { picks.pickablesOf(scene) }
         is Selection.Body -> if (picked.id in bodies) picked else Selection.Empty
         is Selection.Bodies -> picked.ids.filter { it in bodies }.let { kept ->
             when (kept.size) {
@@ -923,8 +924,18 @@ class Drawing(
     /** Whether the body [body] of the scene is of a part other than the one being edited. */
     fun ofAnother(body: String): Boolean = body in others
 
+    /** How many times the bodies were sorted by part: once a drawing, however many rows ask (each eye asks per step). */
+    internal var sorted = 0
+        private set
+
+    // Each part's bodies, sorted out once: every part's row asks for its own on each step of a drag or an edit.
+    private val byPart: Map<PartId, Set<BodyId>> by lazy {
+        sorted++
+        every.groupBy({ partOf(it.id) }, { BodyId(it.id) }).mapValues { (_, bodies) -> bodies.toSet() }
+    }
+
     /** The bodies of [part], hidden or not. */
-    fun bodiesOf(part: PartId): Set<BodyId> = every.filter { partOf(it.id) == part }.map { BodyId(it.id) }.toSet()
+    fun bodiesOf(part: PartId): Set<BodyId> = byPart[part].orEmpty()
 }
 
 /**

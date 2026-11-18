@@ -168,23 +168,25 @@ private fun BoxScope.ScrollArrow(state: ScrollableState, down: Boolean, viewport
     ) {
         val interaction = remember { MutableInteractionSource() }
         val hovered by interaction.collectIsHoveredAsState()
+        // The band takes no pointer at all: what shows faded under it is clicked, and scrolled by the wheel, as the
+        // rest of the column is. Only the arrow takes a click, to scroll a step.
         Box(
-            Modifier.fillMaxWidth().height(ScrollHintDefaults.FadeHeight)
-                // The arrow lies over the content, so the wheel works here too, the way the column scrolls.
-                .scrollable(state, Orientation.Vertical, reverseDirection = true)
-                .hoverable(interaction).pointerHoverIcon(PointerIcon.Hand)
-                .clickable(interactionSource = interaction, indication = null) {
-                    // Never by more than what shows between the two faded ends, so nothing slides past unseen.
-                    val step = (viewport() - 2 * fade).takeIf { it > 0f }?.coerceAtMost(most) ?: most
-                    scope.launch { state.animateScrollBy(if (down) step else -step) }
-                },
+            Modifier.fillMaxWidth().height(ScrollHintDefaults.FadeHeight),
             contentAlignment = if (down) Alignment.BottomCenter else Alignment.TopCenter,
         ) {
             Icon(
                 if (down) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
                 contentDescription = if (down) "Scroll down" else "Scroll up",
                 tint = if (hovered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 2.dp).size(24.dp),
+                modifier = Modifier
+                    .scrollable(state, Orientation.Vertical, reverseDirection = true)
+                    .hoverable(interaction).pointerHoverIcon(PointerIcon.Hand)
+                    .clickable(interactionSource = interaction, indication = null) {
+                        // Never by more than what shows between the two faded ends, so nothing slides past unseen.
+                        val step = (viewport() - 2 * fade).takeIf { it > 0f }?.coerceAtMost(most) ?: most
+                        scope.launch { state.animateScrollBy(if (down) step else -step) }
+                    }
+                    .padding(vertical = 2.dp).size(24.dp),
             )
         }
     }

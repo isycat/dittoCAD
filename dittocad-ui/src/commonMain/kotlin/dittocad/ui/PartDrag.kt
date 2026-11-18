@@ -41,6 +41,9 @@ internal class PartDrag(
 
     /** Whether the last step was held back, the part running into another. */
     var blocked = false
+
+    /** Whether it has moved yet: a press let go where it went down is a click, and begins no drag. */
+    var begun = false
 }
 
 /**
@@ -63,7 +66,8 @@ internal fun Session.partDragAt(pick: Pick?, ray: Ray, facing: Vec3, perPixel: (
     val placements = joined().placements
     val world = viewFrame().point(seen)
     val grabbed = (placements[part] ?: Transform.IDENTITY).inverse().point(world)
-    beginGesture()
+    // The drag begins as it first moves (dragPart): a click on a part picked makes nothing anew, as a drag's steps are
+    // drawn apart from the model at rest.
     return PartDrag(part, grabbed, seen, facing, (perPixel(seen) ?: MILLIMETRES_PER_PIXEL) * SNAP_PIXELS, assembly)
 }
 
@@ -82,6 +86,10 @@ internal fun millimetresPerPixel(camera: Camera, width: Int, height: Int, at: Ve
 internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false, turning: Boolean = false) {
     val across = ray.direction dot drag.facing
     if (kotlin.math.abs(across) < EDGE_ON) return
+    if (!drag.begun) {
+        drag.begun = true
+        beginGesture()
+    }
     // What is dragged is picked, as it would be clicked.
     val picked = drag.assembly?.let(Selection::Assembly) ?: Selection.Part(drag.part)
     if (view.selection != picked) view.select(picked)

@@ -1,11 +1,14 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.construct.Rounds
+import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.Circle
@@ -53,7 +56,11 @@ object Blends {
                 remedy = "use a positive distance",
             )
         }
-        blended(body, if (chain) tangentChains(body, edges) else edges, Section.Flat(distance), name, tolerance)
+        val picked = if (chain) tangentChains(body, edges) else edges
+        smoothOf(body, picked, tolerance).firstOrNull()?.let { (edge, faces) ->
+            smoothRefused(edge, faces, "chamfer")
+        }
+        blended(body, picked, Section.Flat(distance), name, tolerance)
     }
 
     fun fillet(
@@ -71,7 +78,48 @@ object Blends {
                 remedy = "use a positive radius",
             )
         }
-        blended(body, if (chain) tangentChains(body, edges) else edges, Section.Round(radius), name, tolerance)
+        val picked = if (chain) tangentChains(body, edges) else edges
+        val smooth = smoothOf(body, picked, tolerance)
+        if (smooth.isEmpty()) return@outcomeOf blended(body, picked, Section.Round(radius), name, tolerance)
+        val resized = rounder(body, smooth, radius, tolerance)
+        val rest = (picked - smooth.mapTo(HashSet()) { it.first }).flatMap { edge ->
+            body.faces.filter { edge in it.edges }.map { it.name }.let { (a, b) -> edgesBetween(resized, a, b) }
+        }.distinct()
+        if (rest.isEmpty()) resized else blended(resized, rest, Section.Round(radius), name, tolerance)
+    }
+
+    /**
+     * Those of [edges] whose two faces run smoothly into each other along them, each with those faces: an edge a round
+     * leaves where it meets the face it rounds into, drawn as a line though there is no corner there.
+     */
+    private fun smoothOf(body: Body, edges: List<Edge>, tolerance: Tolerance): List<Pair<Edge, List<Face>>> =
+        edges.distinct().mapNotNull { edge ->
+            body.faces.filter { edge in it.edges }.takeIf { it.size == 2 && smoothAlong(edge, it[0], it[1], tolerance) }?.let { edge to it }
+        }
+
+    /** Why a blend of [edge], between [faces] that run smoothly into each other along it, is refused: there is nothing to [blend]. */
+    private fun smoothRefused(edge: Edge, faces: List<Face>, blend: String): Nothing {
+        val between = faces.joinToString(" and ") { it.name.value }
+        fail(
+            FailureKind.INVALID_INPUT,
+            "the edge between $between is smooth: its faces run into each other with no corner to $blend",
+            listOf(edge.midpoint),
+            faces.map { it.name },
+            remedy = "pick an edge where two faces meet at an angle",
+        )
+    }
+
+    /**
+     * [body] with the round each of [smooth] runs along made anew at [radius], with the whole chain it runs on into
+     * ([Rounds.resize]): a fillet picked on the line where an inside corner's round meets a wall rounds that corner by
+     * [radius]. One that runs along no round has no corner to round, and is refused saying so.
+     */
+    private fun rounder(body: Body, smooth: List<Pair<Edge, List<Face>>>, radius: Double, tolerance: Tolerance): Body {
+        val rounds = Rounds.withSwept(body, tolerance)
+        val along = smooth.map { (edge, faces) ->
+            rounds.firstOrNull { edge in it.rails } ?: smoothRefused(edge, faces, "round")
+        }
+        return along.distinctBy { it.chain }.fold(body) { made, round -> Rounds.resize(made, round.face, radius, tolerance).orFail() }
     }
 
     /**
@@ -201,9 +249,17 @@ private class BlendBuild(
     private val bands: Map<Edge, ChamferBand> = curved.filter { section is Section.Flat }
         .associateWith { ChamferBand(it, usersOf(it), section.size, name) }
     private val openBands = bands.filterKeys { !it.isClosed }
+
+    /** Closed edges whose ball rolls over a ring narrower than it onto the face past the ring ([OverStrip]). */
+    private val overStrips: Map<Edge, OverStrip> = curved.filter { it !in bands }.mapNotNull { edge ->
+        val rolled = { moved: List<Pair<Face, Coedge>> -> outcomeOf { RollingBall(edge, moved, section, name, tolerance) }.orNull() }
+        OverStrip.of(edge, usersOf(edge), uses, tolerance, rolled)?.let { edge to it }
+    }.toMap()
+    private val buried: Set<Face> = overStrips.values.mapTo(HashSet()) { it.strip }
+    private val pastStrips: Map<Edge, Edge> = overStrips.entries.associate { (edge, over) -> over.past to edge }
     private val balls: Map<Edge, RollingBall> = curved.filter {
         it !in bands
-    }.associateWith { RollingBall(it, usersOf(it), section, name, tolerance) }
+    }.associateWith { RollingBall(it, overStrips[it]?.uses ?: usersOf(it), section, name, tolerance) }
     private val openBalls = balls.filterKeys { !it.isClosed }
     private val rims: Map<Edge, Rim> = chosen.filter {
         it.curve is Circle && it !in curved && it !in varying && it !in varyingRims
@@ -267,11 +323,11 @@ private class BlendBuild(
     fun result(): Body {
         requireRoom()
         // An edge the ball rolls on across, or one blended itself, is no edge for a ball to run into: what is made is checked.
-        val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen
+        val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen + pastStrips.keys
         val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys
         balls.values.forEach { it.requireRoom(rolledAcross, handed) }
-        // A face whose whole boundary closes to an apex is gone.
-        val faces = body.faces.filter { face ->
+        // A face whose whole boundary closes to an apex is gone, and so is a ring a ball rolls over.
+        val faces = body.faces.filter { face -> face !in buried }.filter { face ->
             !touched(face) ||
                 face.loops.any { loop -> loop.coedges.any { !touchesAtApex(it.edge, face) } }
         }
@@ -399,7 +455,9 @@ private class BlendBuild(
 
     /** Whether the blend changes [face]'s boundary. */
     private fun touched(face: Face): Boolean = face.loops.any { loop ->
-        loop.coedges.any { it.endVertex in joints || it.endVertex in past || it.edge in rims || it.edge in curved }
+        loop.coedges.any {
+            it.endVertex in joints || it.endVertex in past || it.edge in rims || it.edge in curved || it.edge in pastStrips
+        }
     }
 
     /** The contact line of [sweep] on [face], between where the joints at the edge's two ends stop it. */
@@ -482,7 +540,8 @@ private class BlendBuild(
                         if (touchesAtApex(use.edge, face)) return@fold made + walk(made.last().endVertex, links)
                         val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
                         val replaced =
-                            balls[use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face) ?: bands[use.edge]?.contactUse(face)
+                            balls[pastStrips[use.edge] ?: use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face)
+                                ?: bands[use.edge]?.contactUse(face)
                                 ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
                         made + replaced + walk(replaced.endVertex, links)
                     },

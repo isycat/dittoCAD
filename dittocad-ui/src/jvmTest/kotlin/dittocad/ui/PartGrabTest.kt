@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec3
@@ -40,6 +41,28 @@ class PartGrabTest {
         }
         waitForIdle()
         assertTrue(session.document != before, "moved: ${session.view.selection}")
+        assertEquals(Selection.Part(right), session.view.selection)
+    }
+
+    @Test
+    fun aClickOnAPartPickedMakesNothingAnew() = uiTest {
+        // A press let go where it went down is a click: no drag begins, so the drawing and what the pointer looks things
+        // up in stay as they are (the RC buggy's clicks took up to 108 ms, each making them twice).
+        setContent { App(Workspace(session)) }
+        session.view.select(Selection.Part(right))
+        waitForIdle()
+        val view = onNodeWithContentDescription("model view")
+        val size = view.fetchSemanticsNode().size
+        val at = assertNotNull(session.view.camera.project(Vec3(45.0, 5.0, 10.0), size.width, size.height)).pixel
+        val made = session.view.picks.made
+        val drawing = session.view.drawing
+        repeat(3) {
+            mainClock.advanceTimeBy(1_000)
+            view.performMouseInput { click(androidx.compose.ui.geometry.Offset(at.x.toFloat(), at.y.toFloat())) }
+            waitForIdle()
+        }
+        assertEquals(made, session.view.picks.made, "nothing made anew to pick in")
+        assertTrue(drawing === session.view.drawing, "the drawing as it was")
         assertEquals(Selection.Part(right), session.view.selection)
     }
 

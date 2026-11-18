@@ -70,7 +70,7 @@ internal class Corners(
     /** The resolution the body was made at: a file's faces that run on into each other meet only as nearly as it fits. */
     private val fit: Tolerance = tolerance,
     /** The faces' turns at any vertex of the body. */
-    private val turnsAt: (Vertex) -> List<Turn> = { emptyList() },
+    internal val turnsAt: (Vertex) -> List<Turn> = { emptyList() },
 ) {
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()

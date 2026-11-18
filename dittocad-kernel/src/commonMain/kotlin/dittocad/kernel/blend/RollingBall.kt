@@ -133,9 +133,10 @@ internal class RollingBall(
     /**
      * No edge of the two faces but its neighbours at its corners may reach into the ball's tube where the ball rolls, or
      * the ball would roll into it. The tube's surface goes on round the whole of its centre's path; only where the ball
-     * rolls along the edge counts: an edge further round it, as on the far side of a rounded corner, is no matter. Nor
-     * are the edges [ended] on the ball's own contact, where it rolls on across them onto the next face. At an end
-     * [handed] on to another blend the ball goes no further than the edge does: the other blend's has it from there.
+     * rolls along the edge counts: an edge further round it, as on the far side of a rounded corner or lying on the tube
+     * where another fillet's contact runs on the same circle, is no matter. Nor are the edges [ended] on the ball's own
+     * contact, where it rolls on across them onto the next face. At an end [handed] on to another blend the ball goes no
+     * further than the edge does: the other blend's has it from there.
      */
     fun requireRoom(ended: Set<Edge> = emptySet(), handed: Set<Vertex> = emptySet()) {
         val ends = setOf(edge.startVertex, edge.endVertex)
@@ -143,7 +144,13 @@ internal class RollingBall(
             it !== edge && it !in ended && it.startVertex !in ends && it.endVertex !in ends
         }.filter { other ->
             curveSurfaceContact(other.curve, other.start, other.end, surface, tolerance).let { contact ->
-                contact.liesOnSurface || contact.parameters.any { rolledOver(other.curve.point(it), handed) }
+                if (contact.liesOnSurface) {
+                    liesWhereRolled(other, handed)
+                } else {
+                    contact.parameters.any {
+                        rolledOver(other.curve.point(it), handed)
+                    }
+                }
             }
         }
         if (crowding.isNotEmpty()) {
@@ -155,6 +162,17 @@ internal class RollingBall(
                 remedy = "use a smaller radius",
             )
         }
+    }
+
+    /**
+     * Whether [other], an edge lying on the ball's tube, as another fillet's contact on the circle this one's contact
+     * runs along, lies anywhere the ball rolls: one of its ends does, or the edge passes the ball at the blended edge's
+     * middle.
+     */
+    private fun liesWhereRolled(other: Edge, handed: Set<Vertex>): Boolean {
+        if (listOf(other.startVertex, other.endVertex).any { rolledOver(it.position, handed) }) return true
+        val passing = other.parameterOf(middle)
+        return passing > other.start && passing < other.end && rolledOver(other.curve.point(passing), handed)
     }
 
     /**

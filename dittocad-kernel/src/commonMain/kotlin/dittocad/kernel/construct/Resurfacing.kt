@@ -157,6 +157,11 @@ internal class Resurfacing(
         (whole.edges - shut.flatMap { it.edges }.toSet()).toSet().let { known -> body.edges.filterNot { it in known }.toSet() }
     }
 
+    /**
+     * The corners met anew: those of the faces closed up, and those the edges [rejoined] end at that the closing made.
+     * The far end of such an edge, a corner of the body as it was whose faces all stay, stays where it was: the faces
+     * there meet as they met, and a search for where they meet, as a file's round touching a cone, may not settle again.
+     */
     private val rejoinedAt: Set<Vertex> =
         rejoinedBefore.corners + (rejoined + shut.flatMap { it.edges }).flatMap { listOf(it.startVertex, it.endVertex) }
 
@@ -775,8 +780,8 @@ internal class Resurfacing(
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses: steps towards where
         // all three meet stall beside that line, so the point is taken on it.
         val near = towards(corner, three)
-        val found = touching.corner(corner, three) ?: outcomeOf { meeting(three, near) }.orNull()
-            ?: onTouching(moved, near)?.takeIf(on) ?: return null
+        val found = touching.corner(corner, three) ?: touching.onStayingEdge(corner, three)?.takeIf(on)
+            ?: outcomeOf { meeting(three, near) }.orNull() ?: onTouching(moved, near)?.takeIf(on) ?: return null
         val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
         return found to (outside <= tolerance.linear)
     }
@@ -876,7 +881,9 @@ internal class Resurfacing(
      */
     private fun touchingLine(first: Surface, second: Surface, near: Vec3): Curve? {
         edgeBetween(first, second, near)?.let { return it }
-        if (first.splineBase != null || second.splineBase != null) return null
+        // A pipe a fillet rolled along a curved edge is no more found by a search than a file's B-spline is: each point of
+        // it is found from its spine, a traced curve, and a search over the body for where it touches another is long.
+        if (listOf(first, second).any { it.splineBase != null || it is Pipe }) return null
         val reach = body.bounds.size.length
         val region = Aabb(near - Vec3(reach, reach, reach), near + Vec3(reach, reach, reach))
         return touchingCurves(first, second, tolerance, region, going).minByOrNull { it.point(it.parameter(near)).distanceTo(near) }

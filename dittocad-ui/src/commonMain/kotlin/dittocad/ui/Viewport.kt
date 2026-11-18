@@ -902,7 +902,7 @@ private class ViewportGestures(private val session: Session, private val picture
         draggingPart?.let {
             session.view.partDragSays = null
             session.view.partDragSnap = null
-            session.endGesture()
+            if (it.begun) session.endGesture()
             if (dragging) session.offerJoint(it.part, it.snapped)
         }
         draggingPart = null

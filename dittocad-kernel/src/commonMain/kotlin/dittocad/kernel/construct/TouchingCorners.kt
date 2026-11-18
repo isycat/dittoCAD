@@ -29,6 +29,19 @@ internal class TouchingCorners(
     private val edgesAt: Map<Vertex, List<Edge>>,
 ) {
     /**
+     * Where the one face of [three] round [vertex] that moves crosses the edge there between the two that stay: their
+     * surfaces have not moved, so the corner stays on the curve they meet along ([crossingAlong]). Asked before any
+     * search from the corner, which may settle on the far side of a round that runs out tangent there, off its face.
+     * Null where not exactly one of them moves, or no edge at the corner lies between the other two.
+     */
+    fun onStayingEdge(vertex: Vertex, three: List<Face>): Vec3? {
+        val (staying, moving) = three.partition(stays)
+        val moved = moving.singleOrNull()?.let(surfaces::getValue)?.takeIf { staying.size == 2 } ?: return null
+        val edge = edgesAt.getValue(vertex).singleOrNull { facesOf.getValue(it).containsAll(staying) } ?: return null
+        return crossingAlong(edge, moved, vertex.position)
+    }
+
+    /**
      * Where [vertex], a corner of [faces], goes on such a curve: where a face of the corner crosses it at an angle, or,
      * where the faces lie on no more than two surfaces between them, as four pieces of a tube's straight and bend, where
      * two of the curves cross. Null where no such curve ends at the corner, or the point found is not on every face's
@@ -139,6 +152,29 @@ internal fun crossingOn(line: Curve, other: Surface, near: Vec3, steps: Int): Ve
     }
     return line.point(at).takeIf { it.isFinite }
 }
+
+/**
+ * Where [surface] crosses [edge] within its span, nearest [near]: found where the surface's side turns between points
+ * along the edge, then by halving. Steps along the curve stall where it runs level with the surface, as a round's foot
+ * does where the round runs out tangent to a wall; the side alone does not. Null where the edge holds no crossing.
+ */
+internal fun crossingAlong(edge: Edge, surface: Surface, near: Vec3): Vec3? {
+    val side = { t: Double -> surface.signedDistance(edge.curve.point(t)) }
+    val stations = (0..EDGE_STATIONS).map { edge.start + (edge.end - edge.start) * it / EDGE_STATIONS }
+    return stations.zipWithNext().filter { (a, b) -> side(a) * side(b) <= 0.0 }
+        .map { (a, b) -> edge.curve.point(halved(a, b, side)) }
+        .minByOrNull { it.distanceTo(near) }
+}
+
+/** Where [side] turns between [from] and [to], where it has opposite signs, by halving the span [HALVINGS] times. */
+private fun halved(from: Double, to: Double, side: (Double) -> Double): Double = (0 until HALVINGS).fold(from to to) { (a, b), _ ->
+    val middle = (a + b) / 2
+    if (side(a) * side(middle) <= 0.0) a to middle else middle to b
+}.let { (a, b) -> (a + b) / 2 }
+
+/** How many pieces an edge is cut into to find where a surface crosses it, and how often a crossing's piece is halved. */
+private const val EDGE_STATIONS = 32
+private const val HALVINGS = 60
 
 /**
  * [edge]'s own curve, a file's B-spline between two faces that stay on the surfaces [faces], its ends carried to [ends], where a move has shifted its corners a little along where its faces meet: as an edge that runs into a face

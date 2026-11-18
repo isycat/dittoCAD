@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.coincident
+import dittocad.kernel.boolean.withSplitEdgesJoined
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
@@ -14,6 +15,7 @@ import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -200,7 +202,10 @@ object Rounds {
                 ?.let { edge to it }
         }
         val (near, far) = railed.takeIf { it.size == 2 && it.first().second !== it.last().second } ?: return null
-        val arc = Arc(swept.radius, swept.sweep, swept.convex)
+        // A pipe with no arc turns through the angle between its faces' normals at its rails.
+        val sweep = swept.sweep.takeUnless { it.isNaN() }
+            ?: acos((face.normalAt(near.first.midpoint) dot face.normalAt(far.first.midpoint)).coerceIn(-1.0, 1.0))
+        val arc = Arc(swept.radius, sweep, swept.convex)
         return Round(face.name, setOf(near.second.name) to setOf(far.second.name), arc, setOf(near.first, far.first), chain.names())
     }
 
@@ -225,11 +230,10 @@ object Rounds {
                     // a hole of their radius crossing one is no fillet, and no part of them.
                     neighbours[edge].orEmpty().filter {
                         it !in found && sameRadius(it) && when {
-                            // One along a curved edge runs on across its ends alone: a fillet it runs out on along
-                            // its side is one it rounds.
-                            seen.sweptOf(member) != null || seen.sweptOf(it) != null -> listOf(member, it).all { either ->
-                                endOf(seen, either, edge)
-                            }
+                            // One along a curved edge runs on across its ends, or in a mitre along an edge that is
+                            // no rail of either, as the one over a round meets the next where the faces under them
+                            // cross: a fillet it runs out on along its side is one it rounds.
+                            seen.sweptOf(member) != null || seen.sweptOf(it) != null -> sweptMeets(seen, member, it, edge, found)
                             // Two that touch along a rail of either, as an inside round running out on an outside one,
                             // round different edges.
                             listOf(member, it).any { either -> runsAlong(either.surface, edge.curve) } -> false
@@ -248,6 +252,18 @@ object Rounds {
         }
         return if (whole) chain else setOf(face)
     }
+
+    /** Whether [member] of the chain [found] and [other], one of them along a curved edge, run on into each other across [edge]. */
+    private fun sweptMeets(seen: Seen, member: Face, other: Face, edge: Edge, found: Set<Face>): Boolean {
+        val both = listOf(member, other)
+        val mitre = { !smooth(member, other, edge) && both.none { railOf(seen, it, edge) } && roundIn(seen, other, found + other) != null }
+        return both.all { endOf(seen, it, edge) } || mitre()
+    }
+
+    /** Whether [edge] runs along [face] as a rail of a fillet does: smoothly into the face across it. */
+    private fun railOf(seen: Seen, face: Face, edge: Edge): Boolean =
+        seen.neighbours[edge].orEmpty().any { it !== face && smooth(face, it, edge) } ||
+            (seen.sweptOf(face) == null && runsAlong(face.surface, edge.curve))
 
     /** Whether [edge] is an end of the fillet [face], a section across it, and no rail along it. */
     private fun endOf(seen: Seen, face: Face, edge: Edge): Boolean =
@@ -438,11 +454,59 @@ object Rounds {
 
     /**
      * [body] with its fillet [face] at [radius], with the whole chain it runs on into: taken off and put back, the faces
-     * it rounds trimmed back to it anew, each face of it keeping its name.
+     * it rounds trimmed back to it anew, each face of it keeping its name. Blends laid over it after, as a tray's floor
+     * round runs round the round of an inside corner, come off first and go back after it ([resizedUnder]).
      */
     fun resize(body: Body, face: FaceName, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        val chains = piecesOf(body, chainsOf(of(body, tolerance), setOf(face)).single(), tolerance)
-        rounded(removed(body, chains.flatten(), tolerance), body, chains, radius, tolerance)
+        resizedUnder(body, face, radius, tolerance) ?: run {
+            val chains = piecesOf(body, chainsOf(of(body, tolerance), setOf(face)).single(), tolerance)
+            rounded(removed(body, chains.flatten(), tolerance), body, chains, radius, tolerance)
+        }
+    }
+
+    /**
+     * [resize] of [face] under the blends laid over it after: each whole, every face its name says it is of, the balls
+     * and canals it turns corners with as well as its fillets, is deleted ([Heals]), [face] resized, and each laid back
+     * at its own radius on the edges between the faces its fillets rounded, under its own name, those under first. Null
+     * where no blend lies over [face]; refused where one laid over it is no fillet.
+     */
+    private fun resizedUnder(body: Body, face: FaceName, radius: Double, tolerance: Tolerance): Body? {
+        val blends = blendsOver(body, face).ifEmpty { return null }
+        val radii = blends.map { (named, faces) ->
+            faces.firstNotNullOfOrNull { roundOf(body, it.name, tolerance)?.radius } ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "$named is laid over ${face.value} and is no fillet, so it cannot be laid back over it at another radius",
+                faces = faces.map { it.name },
+            )
+        }
+        val names = blends.flatMapTo(HashSet()) { (_, faces) -> faces.map { it.name } }
+        // The edges the blends left their faces with, parted where they met each other, are whole again under them.
+        val bare = Heals.deleteFaces(body, names, tolerance).orFail().withSplitEdgesJoined(tolerance.over(body))
+        return blends.zip(radii).fold(resize(bare, face, radius, tolerance).orFail()) { made, (blend, size) ->
+            val (named, faces) = blend
+            val edges = faces.map { sidesNamed(it.name.value.removePrefix("$named[")) }.filter { it.size == 2 }.distinct()
+                .flatMap { sides -> sides.toList().let { (a, b) -> Blends.edgesBetween(made, FaceName(a), FaceName(b)) } }.distinct()
+            Blends.fillet(made, edges, size, named, tolerance).orFail()
+        }
+    }
+
+    /**
+     * The blends laid over [face] after it, each by its name with its faces, and those laid over them, in the order
+     * they were laid: a blend's face is named for it with the faces it lies between, `name[side|side]`.
+     */
+    private fun blendsOver(body: Body, face: FaceName): List<Pair<String, List<Face>>> {
+        val blendOf = { of: Face -> of.name.value.substringBefore('[', "").takeIf { named -> named.isNotEmpty() } }
+        val byBlend = body.faces.filter { blendOf(it) != null }.groupBy { checkNotNull(blendOf(it)) }
+        val over = ArrayList<Pair<String, List<Face>>>()
+        val under = HashSet(listOf(face.value))
+        while (true) {
+            val next = byBlend.entries.firstOrNull { (named, faces) ->
+                over.none { it.first == named } && faces.none { it.name.value in under } &&
+                    faces.any { sidesNamed(it.name.value.removePrefix("$named[")).any(under::contains) }
+            } ?: return over
+            over += next.key to next.value
+            under += next.value.map { it.name.value }
+        }
     }
 
     /**
@@ -502,14 +566,15 @@ object Rounds {
      */
     fun sharpAround(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Sharp> = outcomeOf {
         MoveWork.readied++
-        val all = of(body, tolerance)
+        val all = withSwept(body, tolerance)
         val beside = all.filter { round -> faces.any { it in round.sides.first || it in round.sides.second } }
         // A fillet laid over one beside the faces rounds an edge of it: it comes off first, and goes back after it.
         val held = generateSequence(beside) { held -> (held + laterThan(all, held)).distinct().takeIf { it.size > held.size } }.last()
         val chains = underFirst(chainsOf(all, held.mapTo(HashSet()) { it.face }))
         val asked = chains.flatten()
         val bare = when {
-            held.size > beside.size -> removeAmong(body, asked.mapTo(HashSet()) { it.face }, tolerance) { of(it, tolerance) }.orFail()
+            held.size > beside.size ->
+                removeAmong(body, asked.mapTo(HashSet()) { it.face }, tolerance) { withSwept(it, tolerance) }.orFail()
             else -> removed(body, asked, tolerance)
         }
         Sharp(bare, chains)
@@ -655,22 +720,34 @@ object Rounds {
 internal class Swept(val radius: Double, val ends: Set<Edge>, val sweep: Double, val convex: Boolean) {
     companion object {
         /**
-         * [face] as one: a single loop on a surface of no closed form, its arcs all of one radius, each a section of
-         * the ball rolled, the face's normal along it pointing to or from its centre; null for any other face.
+         * [face] as one: a single loop on a surface of no closed form, its arcs all of one radius, each a section of the
+         * ball rolled, the face's normal along it pointing to or from its centre; or a pipe of one radius, as our own
+         * fillets make along a curved edge, whose ball is its own, though it end in mitres with no arc. Null for any other
+         * face. A pipe with no arc has no [sweep] of its own here: it is read from its rails ([NO_SWEEP]).
          */
         fun of(face: Face): Swept? {
-            val loop = face.loops.singleOrNull()?.takeIf { face.surface.splineBase != null } ?: return null
+            val pipe = (face.surface as? Pipe)?.takeUnless { it.varies }
+            val loop = face.loops.singleOrNull()?.takeIf { face.surface.splineBase != null || pipe != null } ?: return null
             val arcs = loop.coedges.map { it.edge }.filter { edge ->
                 val circle = edge.curve as? Circle ?: return@filter false
                 val out = (edge.midpoint - circle.frame.origin).normalized()
                 (face.normalAt(edge.midpoint) cross out).length <= SQUARE
             }
-            val first = arcs.firstOrNull() ?: return null
+            val first = arcs.firstOrNull() ?: return pipe?.let { piped(face, it, loop.coedges.first().edge.midpoint) }
             val circle = first.curve as Circle
-            if (arcs.any { abs((it.curve as Circle).radius - circle.radius) > RADII * circle.radius }) return null
             val convex = ((first.midpoint - circle.frame.origin) dot face.normalAt(first.midpoint)) > 0.0
             return Swept(circle.radius, arcs.toSet(), abs(first.end - first.start), convex)
+                .takeIf { arcs.all { abs((it.curve as Circle).radius - circle.radius) <= RADII * circle.radius } }
         }
+
+        /** [face], on [pipe] and with no arc, as one: its ball the pipe's, outside where the face faces away from the spine at [at]. */
+        private fun piped(face: Face, pipe: Pipe, at: Vec3): Swept {
+            val out = at - pipe.spine.point(pipe.spine.parameter(at))
+            return Swept(pipe.radius, emptySet(), NO_SWEEP, (out dot face.normalAt(at)) > 0.0)
+        }
+
+        /** The sweep of a pipe with no arc to read it from. */
+        const val NO_SWEEP = Double.NaN
 
         /** How far from the line to its arc's centre, as a sine, a file's fitted face's normal may point along an end. */
         private const val SQUARE = 1e-2

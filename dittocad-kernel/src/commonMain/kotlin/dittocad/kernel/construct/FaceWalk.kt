@@ -84,10 +84,17 @@ internal class FaceWalk(
     private tailrec fun onward(step: Step, done: Double, limit: Double, stages: Int): Stand {
         val left = limit - done
         if (step.asked(left, Resurfacing::settles)) return Stand(step.at, done, left, arrives = true)
-        // A face that does not go the least way as its faces meet now has no stretch to be taken over.
-        if (!step.asked(RESOLUTION, Resurfacing::meetsAsItDid)) return Stand(step.at, done, 0.0, arrives = false)
+        // A face that does not go the least way, as its faces meet now or through a change made at once, has no stretch
+        // to be taken over. One whose faces meet anew as soon as it moves at all, as at a corner of four whose surfaces
+        // meet only there, goes as far as that change settles, and is taken half way there to make it.
+        val now = step.asked(RESOLUTION, Resurfacing::meetsAsItDid)
+        if (!now && !step.asked(RESOLUTION, Resurfacing::settles)) return Stand(step.at, done, 0.0, arrives = false)
         val settled = step.lastThat(left, Resurfacing::settles)
-        val unchanged = if (step.asked(settled, Resurfacing::meetsAsItDid)) settled else step.lastThat(settled, Resurfacing::meetsAsItDid)
+        val unchanged = when {
+            !now -> 0.0
+            step.asked(settled, Resurfacing::meetsAsItDid) -> settled
+            else -> step.lastThat(settled, Resurfacing::meetsAsItDid)
+        }
         val to = (unchanged + settled) / 2
         // Where the first change and the next lie together, the first cannot be made on its own.
         val next = if (stages == 0 || settled - unchanged <= RESOLUTION) null else step.made(to)

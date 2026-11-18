@@ -243,8 +243,26 @@ private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region
             throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
             else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going)
         }
-        is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going)
+        is Pipe -> pipeOnPlane(plane, other, tolerance, region) ?: traced(plane, other, tolerance, region, going)
+        is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going)
     }
+
+/**
+ * Where every ball of [pipe] over [region] touches [plane], as a fillet's canal touches a face it rounds into: the two
+ * touch along the balls' feet on the plane and do not cross, which a trace cannot follow. Null where any ball does not.
+ */
+private fun pipeOnPlane(plane: Plane, pipe: Pipe, tolerance: Tolerance, region: Aabb?): SurfaceIntersection? {
+    val spine = pipe.spine
+    val (low, high) = spine.period?.let { 0.0 to it } ?: region?.corners?.map(spine::parameter)?.let { it.min() to it.max() } ?: return null
+    val touches = (0..TOUCH_SAMPLES).all { step ->
+        val u = low + (high - low) * step / TOUCH_SAMPLES
+        abs(abs(plane.signedDistance(spine.point(u))) - pipe.radiusAt(u)) <= tolerance.linear
+    }
+    return if (touches && high > low) touchingAlong(ContactCurve(spine, plane)) else null
+}
+
+/** The balls of a pipe sampled to find whether it touches a plane all along. */
+private const val TOUCH_SAMPLES = 16
 
 /** Whether the plane is square to [axis]. */
 private fun square(plane: Plane, axis: Vec3, tolerance: Tolerance) = (plane.frame.z cross axis).length <= tolerance.angular

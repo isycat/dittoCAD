@@ -1447,19 +1447,19 @@ data class BSplineSurface(
      */
     private fun searchedFrom(p: Vec3, start: Vec2): Vec2 {
         // A surface smooth throughout, as most of a file's are, has one piece to search: no lists made for it.
-        val alone = basisU.stretches.size == 1 && basisV.stretches.size == 1 && !(closedU && nearSeam(start.x))
+        val alone = searchU.stretches.size == 1 && searchV.stretches.size == 1 && !(closedU && nearSeam(start.x))
         if (alone && basisU.reaches(start.x) && basisV.reaches(start.y)) {
             val from = Vec2(start.x.coerceIn(basisU.from, basisU.to), start.y.coerceIn(basisV.from, basisV.to))
             return settled(p, WHOLE, within(WHOLE, p, offRest(WHOLE, from)), MAX_HOPS)
         }
-        val alongU = basisU.stretchesNear(start.x) + when {
+        val alongU = searchU.near(start.x) + when {
             !closedU -> emptyList()
-            start.x - basisU.from <= basisU.reach -> listOf(basisU.stretches.lastIndex to basisU.to)
+            start.x - basisU.from <= basisU.reach -> listOf(searchU.stretches.lastIndex to basisU.to)
             basisU.to - start.x <= basisU.reach -> listOf(0 to basisU.from)
             else -> emptyList()
         }
         return alongU
-            .flatMap { (i, u) -> basisV.stretchesNear(start.y).map { (j, v) -> Piece(i, j) to Vec2(u, v) } }
+            .flatMap { (i, u) -> searchV.near(start.y).map { (j, v) -> Piece(i, j) to Vec2(u, v) } }
             .map { (piece, from) -> settled(p, piece, within(piece, p, offRest(piece, from)), MAX_HOPS) }
             .minBy { point(it).distanceTo(p) }
     }
@@ -1470,8 +1470,8 @@ data class BSplineSurface(
      * begun on such a side has nothing to lead it off. A side closed to a point rests too, and is left the same way.
      */
     private fun offRest(piece: Piece, start: Vec2): Vec2 = Vec2(
-        offRest(start.x, basisU.from, basisU.to, basisU.reach, rests.first).coerceIn(basisU.stretches[piece.u]),
-        offRest(start.y, basisV.from, basisV.to, basisV.reach, rests.second).coerceIn(basisV.stretches[piece.v]),
+        offRest(start.x, basisU.from, basisU.to, basisU.reach, rests.first).coerceIn(searchU.stretches[piece.u]),
+        offRest(start.y, basisV.from, basisV.to, basisV.reach, rests.second).coerceIn(searchV.stretches[piece.v]),
     )
 
     /** Whether the surface comes to rest along its sides: where u is least, and most, then where v is. */
@@ -1479,8 +1479,22 @@ data class BSplineSurface(
         restingEnds(net, hull.size.length) to restingEnds(net.first().indices.map { j -> net.map { it[j] } }, hull.size.length)
     }
 
-    /** A smooth piece of the surface: a stretch between creases along u and one along v. */
+    /** A smooth piece of the surface: a stretch between creases it turns at along u ([searchU]) and one along v. */
     private data class Piece(val u: Int, val v: Int)
+
+    /**
+     * The stretches a search for a nearest keeps within along u: between the creases the surface turns at. Where pieces
+     * were joined, or a side carried on straight, the knots are written as a crease's are, and the surface passes on
+     * smoothly: a search goes on across, as it does within a piece, and is not made again on each side.
+     */
+    private val searchU by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        SearchStretches(basisU, basisU.creases.filter { turnsAt(basisU, it, true) })
+    }
+
+    /** As [searchU], along v. */
+    private val searchV by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        SearchStretches(basisV, basisV.creases.filter { turnsAt(basisV, it, false) })
+    }
 
     private tailrec fun settled(p: Vec3, piece: Piece, uv: Vec2, hops: Int): Vec2 {
         val beside = neighbours(piece, uv).takeIf { hops > 0 }.orEmpty()
@@ -1495,8 +1509,8 @@ data class BSplineSurface(
 
     /** The pieces that share the side of [piece] that [uv] lies on, each with the parameters of the same point in it. */
     private fun neighbours(piece: Piece, uv: Vec2): List<Pair<Piece, Vec2>> {
-        val (rangeU, rangeV) = basisU.stretches[piece.u] to basisV.stretches[piece.v]
-        val lastU = basisU.stretches.lastIndex
+        val (rangeU, rangeV) = searchU.stretches[piece.u] to searchV.stretches[piece.v]
+        val lastU = searchU.stretches.lastIndex
         return listOfNotNull(
             when {
                 uv.x == rangeU.start && piece.u > 0 -> piece.copy(u = piece.u - 1) to uv
@@ -1507,7 +1521,7 @@ data class BSplineSurface(
             },
             when {
                 uv.y == rangeV.start && piece.v > 0 -> piece.copy(v = piece.v - 1) to uv
-                uv.y == rangeV.endInclusive && piece.v < basisV.stretches.lastIndex -> piece.copy(v = piece.v + 1) to uv
+                uv.y == rangeV.endInclusive && piece.v < searchV.stretches.lastIndex -> piece.copy(v = piece.v + 1) to uv
                 else -> null
             },
         )
@@ -1548,8 +1562,8 @@ data class BSplineSurface(
      * of the side would stop short along the side.
      */
     private fun stepped(piece: Piece, p: Vec3, bent: Boolean, at: Stepping) {
-        val rangeU = basisU.stretches[piece.u]
-        val rangeV = basisV.stretches[piece.v]
+        val rangeU = searchU.stretches[piece.u]
+        val rangeV = searchV.stretches[piece.v]
         val (beforeU, beforeV) = (at.u >= rangeU.endInclusive) to (at.v >= rangeV.endInclusive)
         val sums = sums(Vec2(at.u, at.v), if (bent) 2 else 1, beforeU, beforeV)
         at.take(p, sums, bent)
@@ -1978,6 +1992,44 @@ private class Model(val point: Vec3, val du: Vec3, val dv: Vec3, val duu: Vec3, 
 
 /** Whether [t] lies in a basis's domain or within a sample's gap of it. */
 private fun Basis.reaches(t: Double): Boolean = t >= from - reach && t <= to + reach
+
+/**
+ * Whether the surface turns at the crease [t] of [basis], along u ([alongU]) or v: across it any line of the net turns further
+ * than [SEAM_TURN] at the point the surface passes through, the slopes each side of it lying along the legs, or a
+ * leg is nothing; or the pieces need not meet there at all.
+ */
+private fun BSplineSurface.turnsAt(basis: Basis, t: Double, alongU: Boolean): Boolean {
+    if (basis.multiplicity(t) > basis.degree) return true
+    val k = (if (alongU) knotsU else knotsV).indexOfLast { it == t } - basis.degree
+    val lines = if (alongU) {
+        net.first().indices.map { j -> Triple(net[k - 1][j], net[k][j], net[k + 1][j]) }
+    } else {
+        net.map { row -> Triple(row[k - 1], row[k], row[k + 1]) }
+    }
+    return lines.any { (before, at, after) ->
+        val (into, out) = (at - before) to (after - at)
+        val size = into.length * out.length
+        size == 0.0 || (into dot out) <= 0.0 || (into cross out).length > SEAM_TURN * size
+    }
+}
+
+/**
+ * The sine of the most a surface may turn at a crease that a search goes on across: one from a point off it by d
+ * that ends past such a turn of θ instead of at it lies off the nearest by d θ² / 2 at most, below the linear
+ * tolerance within a model's reach. Pieces a file wrote to meet smoothly turn by millionths.
+ */
+private const val SEAM_TURN = 1e-4
+
+/** The [stretches] of [basis] between [creases], where a search for a nearest keeps within each. */
+private class SearchStretches(basis: Basis, creases: List<Double>) {
+    val stretches: List<ClosedFloatingPointRange<Double>> = (listOf(basis.from) + creases + basis.to).zipWithNext { a, b -> a..b }
+    private val reach = basis.reach
+
+    /** As [Basis.stretchesNear] gives them, between these creases. */
+    fun near(t: Double): List<Pair<Int, Double>> = stretches.indices
+        .filter { t >= stretches[it].start - reach && t <= stretches[it].endInclusive + reach }
+        .map { it to t.coerceIn(stretches[it].start, stretches[it].endInclusive) }
+}
 
 /**
  * A search for a surface's nearest point as it stands: the parameters [u] and [v] it has reached, and once [take]n there,

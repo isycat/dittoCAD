@@ -189,7 +189,7 @@ object Shells {
             val walls = LeaningWalls(body, thickness, tolerance)
             val flat = body.faces.filter { it.name in open && it.surface is Plane }
             // Beside a face that leans next to one opened straight, the hollow is cut back to that face's own offset.
-            val straight = flat.filter(walls::smooth).associateWith { face -> walls.beside(face) { "${behind(it).value}.$KEPT" } }
+            val straight = flat.filter(walls::smooth).associateWith { face -> walls.beside(face, { "${behind(it).value}.$KEPT" }, behind) }
             val carried = straight.keys.map { it.name }.toSet()
             val stays = flat.map { it.name }.toSet() - carried
             val move = OffsetMove(
@@ -207,7 +207,8 @@ object Shells {
             val movedIn = ShellChecks(thickness, tolerance).hollow(body, flat.filter { it.name in stays }, move, name)
             // Where the leaning face's offset is still a face of the hollow, the hollow lies within it already.
             val hollow = straight.values.flatten().fold(movedIn) { cut, wall ->
-                if (cut.faceNamed(behind(wall.face.name)) != null) cut else made(Booleans.subtract(cut, wall.block, tolerance))
+                val within = wall.bounds || cut.faceNamed(behind(wall.face.name)) != null
+                if (within) cut else made(Booleans.subtract(cut, wall.block, tolerance))
             }
             val opened = straight.entries.fold(made(Booleans.subtract(body, hollow, tolerance))) { cut, (face, leaning) ->
                 val floor = hollow.faceNamed(behind(face.name)) ?: fail(
@@ -217,7 +218,9 @@ object Shells {
                     remedy = "use thinner walls",
                 )
                 val straightOut = made(Prisms.of(floor, thickness, "${behind(face.name).value}.$OPENING", tolerance))
-                val opening = leaning.fold(straightOut) { way, wall -> made(Booleans.subtract(way, wall.block, tolerance)) }
+                val opening = leaning.fold(straightOut) { way, wall ->
+                    made(if (wall.bounds) Booleans.intersect(way, wall.block, tolerance) else Booleans.subtract(way, wall.block, tolerance))
+                }
                 made(Booleans.subtract(cut, opening, tolerance))
             }
             val kept = straight.values.flatten().associate { it.inner to behind(it.face.name) }

@@ -1411,7 +1411,9 @@ private fun TreeRow(
                     }
                     wasSelected && !again && session.view.renaming == null -> renameLater = scope.launch {
                         delay(doubleClick)
-                        session.view.renaming = stands
+                        // Only while it is still what is picked: another row picked meanwhile, with Ctrl say, is not
+                        // a slow second click on this one.
+                        if (session.view.selection == stands) session.view.renaming = stands
                     }
                     else -> session.view.select(stands)
                 }
@@ -1443,17 +1445,30 @@ private fun RowName(
     rename: (String) -> Unit,
 ) {
     if (session.view.renaming != stands) return RowText(name, modifier, dim)
-    var value by remember { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
+    // Each time it opens, from the name as it is now, never one held from before (an undo between): and what was not
+    // typed in it is never taken, the field left by a click elsewhere included.
+    var value by remember(stands, name) { mutableStateOf(TextFieldValue(name, TextRange(0, name.length))) }
+    var typed by remember(stands, name) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     fun done(take: Boolean) {
         if (session.view.renaming != stands) return
         session.view.renaming = null
-        value.text.trim().takeIf { take && it.isNotEmpty() && it != name }?.let(rename)
+        value.text.trim().takeIf { take && typed && it.isNotEmpty() && it != name }?.let(rename)
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
     // Gone with the name taken, the field gives the keyboard back to the window, so its keys keep working.
     val home = LocalHome.current
+    // Something else picked, a row clicked beside it or one added with Ctrl, ends it, as a click away does: what was
+    // typed is taken, and the keyboard goes back to the window.
+    val picked = session.view.selection
+    val pickedAtOpen = remember { picked }
+    LaunchedEffect(picked) {
+        if (picked != pickedAtOpen) {
+            done(take = true)
+            home?.requestFocus()
+        }
+    }
     val keys = Modifier.valueKeys(
         home,
         take = {
@@ -1464,7 +1479,10 @@ private fun RowName(
     )
     Field(
         value,
-        { value = it },
+        {
+            if (it.text != value.text) typed = true
+            value = it
+        },
         modifier.padding(end = 4.dp).focusRequester(focus).then(keys).testTag(ROW_RENAME).onFocusChanged { state ->
             if (focused && !state.isFocused) done(take = true)
             focused = state.isFocused

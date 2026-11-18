@@ -13,7 +13,10 @@ import kotlin.test.assertEquals
  * walls. The sizes here are ones that were refused; the sweep ([MatrixSweep]) holds each body against its closed
  * form. Its size is its count of cases, which is held here; nothing is timed. Under walls thinner than the blend each
  * body shells closed and opened at the top, held against the closed forms of its hollow: the eased fillets' canals
- * and the eased chamfers' ruled bands move in, the chamfers' as B-splines drawn over their own parameters.
+ * and the eased chamfers' ruled bands move in, the chamfers' as B-splines drawn over their own parameters. Opened
+ * through a side, held against a second route, the way out stays within the body moved in round it, out through that
+ * side, so the wall under a chamfer's eased band keeps its thickness; a fillet's canal meets the way out where it
+ * touches the side. Both were refused: the band is not flat, and the canal touching the side was traced.
  */
 class LargerRimTest {
     private fun swept(shape: String, radii: List<Double>, share: Double): MatrixSweep =
@@ -37,19 +40,19 @@ class LargerRimTest {
     @Test
     fun aTrianglesLargerRimHoldsItsVolume() = holds(swept("triangle", listOf(1.6, 2.6), SHARE))
 
-    /** The smaller radius of each shape, its fillet and chamfer shelled closed and opened at the top. */
+    /** The smaller radius of each shape, its fillet and chamfer shelled closed, opened at the top and through a side. */
     @Test
-    fun aHexagonsLargerRimShellsClosedAndOpenAtTheTop() = shells("hexagon", 0.8)
+    fun aHexagonsLargerRimShellsClosedAndOpen() = shells("hexagon", 0.8)
 
     @Test
-    fun aParallelogramsLargerRimShellsClosedAndOpenAtTheTop() = shells("parallelogram", 1.0)
+    fun aParallelogramsLargerRimShellsClosedAndOpen() = shells("parallelogram", 1.0)
 
     @Test
-    fun aTrianglesLargerRimShellsClosedAndOpenAtTheTop() = shells("triangle", 1.6)
+    fun aTrianglesLargerRimShellsClosedAndOpen() = shells("triangle", 1.6)
 
     private fun shells(shape: String, radius: Double) {
         val sweep = MatrixSweep(shape, MatrixSweep.SHAPES.getValue(shape))
-        sweep.run(listOf(radius), listOf(SHARE), { _, size -> listOf(size * THIN) }, side = null)
+        sweep.run(listOf(radius), listOf(SHARE), { _, size -> listOf(size * THIN) })
         assertEquals(emptyList(), sweep.table(), shape)
         assertEquals(SHELLED, sweep.tried, "$shape: the cases tried")
     }
@@ -63,7 +66,7 @@ class LargerRimTest {
         /** Walls this share of the blend's size leave a blend in the hollow, still larger than what is left of the uprights. */
         const val THIN = 0.4
 
-        /** One radius: its uprights, a fillet and a chamfer, each shelled closed and opened at the top. */
-        const val SHELLED = 7
+        /** One radius: its uprights, a fillet and a chamfer, each shelled closed, opened at the top and through a side. */
+        const val SHELLED = 9
     }
 }

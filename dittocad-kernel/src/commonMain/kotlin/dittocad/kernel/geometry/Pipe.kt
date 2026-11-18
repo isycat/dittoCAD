@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -52,17 +53,34 @@ data class Pipe(
      * taken only near where it is asked keeps that fold from bounding the rest.
      */
     internal fun easedCurvature(p: Vec3, reach: Double): Double {
-        val near = curvatureGrid.filter { (at, _) -> at.distanceTo(p) <= reach + gridStep }
-        return (near.maxOfOrNull { it.second } ?: 0.0) * CURVATURE_MARGIN
+        val within = reach + gridStep
+        // Only the rings whose box comes within reach are looked through: a bound is asked of every cell a trace covers.
+        // A ring wholly within reach gives its own greatest, and its points are not looked at one by one.
+        val near = curvatureGrid.filter { it.box.contains(p, within) }.map { ring ->
+            if (ring.box.corners.all { it.distanceTo(p) <= within }) {
+                ring.greatest
+            } else {
+                ring.points.filter { (at, _) -> at.distanceTo(p) <= within }.maxOfOrNull { it.second } ?: 0.0
+            }
+        }
+        return (near.maxOrNull() ?: 0.0) * CURVATURE_MARGIN
     }
 
-    private val curvatureGrid: List<Pair<Vec3, Double>> by lazy {
+    /** One ring of the grid, all the way round at one place along the span: its points with their curvatures, its box and greatest. */
+    private class GridRing(val points: List<Pair<Vec3, Double>>) {
+        val box: Aabb = Aabb.of(points.map { it.first })
+        val greatest: Double = points.maxOf { it.second }
+    }
+
+    private val curvatureGrid: List<GridRing> by lazy {
         val span = (spine as EasedSpine).span
         val step = (span.endInclusive - span.start) / CURVATURE_STEPS_U
-        (0..CURVATURE_STEPS_U).flatMap { i ->
-            (0 until CURVATURE_STEPS_V).map { j ->
-                Vec2(span.start + step * i, TWO_PI * j / CURVATURE_STEPS_V).let { uv -> point(uv) to principal(uv, step / 2) }
-            }
+        (0..CURVATURE_STEPS_U).map { i ->
+            GridRing(
+                (0 until CURVATURE_STEPS_V).map { j ->
+                    Vec2(span.start + step * i, TWO_PI * j / CURVATURE_STEPS_V).let { uv -> point(uv) to principal(uv, step / 2) }
+                },
+            )
         }
     }
 
@@ -152,20 +170,36 @@ data class Pipe(
 
     /**
      * For a canal: the ball whose circle passes through [p], where (p − c)·c' = −r·r', by Newton's method from the nearest
-     * centre; along an eased spine from the least of |p − c|² − r² over its balls, where that holds.
+     * centre; along an eased spine from the least of |p − c|² − r² over its balls, where that holds, then by Newton's method.
      */
-    private fun generator(p: Vec3): Double = least { u -> spine.point(u).distanceTo(p).let { it * it } - radiusAt(u).let { it * it } }
-        ?: (0 until CANAL_STEPS).fold(spine.parameter(p)) { u, _ ->
+    private fun generator(p: Vec3): Double = generated.firstOrNull { it.first == p }?.second
+        ?: freshGenerator(p).also { generated = (listOf(p to it) + generated).take(REMEMBERED) }
+
+    private fun nearestBall(p: Vec3): Double = nearest.firstOrNull { it.first == p }?.second
+        ?: freshNearestBall(p).also { nearest = (listOf(p to it) + nearest).take(REMEMBERED) }
+
+    /**
+     * The last points a canal's ball was found for, each way, with it: a point's distance, its parameters and its normal
+     * are asked in turn of one point, and each search runs along the whole spine.
+     */
+    private var generated: List<Pair<Vec3, Double>> = emptyList()
+    private var nearest: List<Pair<Vec3, Double>> = emptyList()
+
+    private fun freshGenerator(p: Vec3): Double {
+        // A least value is found only to the square root of the precision it is told to, so Newton's method closes in from there.
+        val start = least { u -> spine.point(u).distanceTo(p).let { it * it } - radiusAt(u).let { it * it } } ?: spine.parameter(p)
+        return (0 until CANAL_STEPS).fold(start) { u, _ ->
             val offset = p - spine.point(u)
             val velocity = spine.derivative(u)
             val rate = rateAt(u)
             val miss = (offset dot velocity) + radiusAt(u) * rate
             u - miss / ((offset dot acceleration(u)) - (velocity dot velocity) + rate * rate + radiusAt(u) * bendAt(u))
         }
+    }
 
     /** For a canal: the ball nearest [p] past its own radius, where (p − c)·c' = −r'·|p − c|, by Newton's method. */
-    private fun nearestBall(p: Vec3): Double = least { u -> spine.point(u).distanceTo(p) - radiusAt(u) }
-        ?: (0 until CANAL_STEPS).fold(spine.parameter(p)) { u, _ ->
+    private fun freshNearestBall(p: Vec3): Double =
+        (0 until CANAL_STEPS).fold(least { u -> spine.point(u).distanceTo(p) - radiusAt(u) } ?: spine.parameter(p)) { u, _ ->
             val offset = p - spine.point(u)
             val velocity = spine.derivative(u)
             val distance = offset.length
@@ -196,10 +230,24 @@ data class Pipe(
         val values = samples.map(measure)
         // Each sample less than both beside it is closed in on: two may come near alike, the lesser only once closed in on.
         val dips = (1 until START_SAMPLES).filter { values[it] <= values[it - 1] && values[it] <= values[it + 1] }.map { index ->
+            // Each section keeps one of its two inner points, asked once; Newton's method closes in from where they stop.
             var (low, high) = samples[index] - step to samples[index] + step
+            var (a, b) = high - (high - low) * GOLDEN to low + (high - low) * GOLDEN
+            var (atA, atB) = measure(a) to measure(b)
             repeat(GOLDEN_STEPS) {
-                val (a, b) = high - (high - low) * GOLDEN to low + (high - low) * GOLDEN
-                if (measure(a) < measure(b)) high = b else low = a
+                if (atA < atB) {
+                    high = b
+                    b = a
+                    atB = atA
+                    a = high - (high - low) * GOLDEN
+                    atA = measure(a)
+                } else {
+                    low = a
+                    a = b
+                    atA = atB
+                    b = low + (high - low) * GOLDEN
+                    atB = measure(b)
+                }
             }
             ((low + high) / 2).let { it to measure(it) }
         }
@@ -327,7 +375,8 @@ data class Pipe(
     private companion object {
         const val CURVATURE_STEPS_U = 64
         const val START_SAMPLES = 96
-        const val GOLDEN_STEPS = 48
+        const val GOLDEN_STEPS = 24
+        const val REMEMBERED = 2
         const val GOLDEN = 0.6180339887498949
         const val CURVATURE_STEPS_V = 32
         const val CURVATURE_MARGIN = 1.25

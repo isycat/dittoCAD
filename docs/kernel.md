@@ -240,7 +240,11 @@ with a Boolean:
   Where the edge between two fillets' other faces ends a little way off, both running smoothly into a flat face between
   them there, the ball rolls across that face and never comes to the edge: the fillets end on its arcs and a cylinder of
   its own lies between them, the edge and the face's tip under it (`RunAcross`; a joint may say what it does at the
-  vertex past its own, `Past`).
+  vertex past its own, `Past`). Where the third face turns into a fourth across a crease a little way along the edge
+  between it and one of the blend's faces, as a rib's round ending on a shoulder whose flat turns into a cone just
+  inside the rib's wall, and that contact crosses the third face's surface only past the crease, the blend runs on over
+  the crease: its end is cut by the third face up to the crease and by the fourth from there, the short edge is covered
+  whole, and the crease edge runs on to the cut (`overCrease`).
 
 Open: where the third face at a blend's end runs on smoothly from the blend's wall, the contact on its other face
 crosses the third face twice, as far from the vertex each way (the vertex lies on the line through the contact's centre
@@ -248,6 +252,22 @@ square to the third face). The nearer is taken, so for a blend in an inside corn
 whether it runs on in front of the third face or is cut back before it: a 0.5 mm fillet over the end of a 2 mm round,
 laid on two bodies that differ by a few ulps, comes out 0.068 mm3 apart. The existing tests expect it run on at some
 such ends and cut back at others; the rule that tells them apart is not found yet.
+
+Two fillets of one radius that meet in a mitre down to a crease beside a round, as a 0.5 mm fillet round a rib's foot
+whose wall stands 0.4 mm from where the shoulder turns into a cone, touch at the top of the mitre and part at a steady,
+shallow angle. The seam's cap (`TouchingBranch`) runs out until they cross at its handover angle, as far as a share of
+the radius of the more sharply bent of the two (`Touch.reach`): a share of the short seam's own search box alone took
+them for surfaces that osculate (`RoundChainOverACreaseTest`, the wall moved in by 0.2 mm and built so).
+
+A closed edge whose face on one side is a ring narrower than the fillet, its far rim a valley onto another face, as a
+cone ring round a boss's foot on a plate: where the ball touching the boss and the plate passes over the whole ring,
+that ball rolls, the fillet lies between two faces that share no edge, and the ring and its far rim lie under it and go
+(`OverStrip`, `FilletOverANarrowRingTest`).
+
+Open: the same along an open edge, as a rib's wall standing on a strip of cone narrower than its foot fillet. The ball
+along each of the rib's sides runs on past the side's end into the mitre with the wall's fillet and crosses the valley
+on the way: its centre's path kinks there from the cone's offset to the plate's, and the fillet needs the kinked ball's
+patch and a small flat cap where the valley comes out from under it. Not built: such a rib's foot is refused.
 
 Where that construction does not apply (a blend as large as a face beside its edge, or larger) the blend's section
 is swept along the edge and cut from the body, or added to it in an inside corner (`SectionCut`). The blend keeps its
@@ -269,7 +289,11 @@ rolled anew between the two (`RoundAnew`): along a line as a cylinder, round a c
 as between a flat face and a bore slanted to it, and along a middle line with no closed form, traced where the two
 offsets meet, as the pipe a ball sweeps (`SlantedRimRoundTest`, `TracedRoundMoveTest`). Two rounds made anew that
 touched at a corner of the edge between them are met from that point, as the fillet met them. Where the move changes how the faces meet (a face closes up, an
-edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`). A flat face moved past a step,
+edge flips, a corner splits) it is taken through each change in turn (`FaceWalk`), the first of them too where the
+faces meet anew as soon as the face moves at all, as at a corner of four whose surfaces meet only there. Where two of
+a split corner's three faces stay, its new corner lies on their own edge, found where the moved surface crosses it
+along the edge's span: a round's foot running out tangent to a wall runs level with a flat face pulled past that corner,
+and steps towards it stall (`ShoulderPulledPastARoundsFootTest`). A flat face moved past a step,
 the floor of a counterbore in it or the top of a boss on it, takes the step in: its walls and floor go, and the
 openings in the floor open in the face (`StepsPassed`). A flat face that goes no other way, and whose every face
 beside it runs on along the move, goes by the slab it sweeps, added where it goes out and cut where it goes in

@@ -28,7 +28,7 @@ internal fun UiRun.flowsWalk(session: Session): String {
     }
     // Each row once: what is found under a row's tag holds the row's own parts too, each within the row.
     val rows = step("finding parts' rows") {
-        nodesTagged(PART_ROW).map { it.boundsInRoot }.filter { it.height > 0f }.sortedBy { it.top }
+        nodesTagged(PART_ROW).filter { it.layoutInfo.isPlaced }.map { it.boundsInRoot }.filter { it.height > 0f }.sortedBy { it.top }
             .fold(emptyList<Rect>()) { kept, next ->
                 if (kept.any { it.contains(next.center) || next.contains(it.center) }) {
                     kept
@@ -46,12 +46,16 @@ internal fun UiRun.flowsWalk(session: Session): String {
         "tree: Ctrl and a click on another part's row picks both" to { ctrlPicks(session, rows) },
         "keys: Ctrl+Z undoes a rename and Ctrl+Y does it again" to { undoesByKey(session, row) },
         "keys: Ctrl+Space opens the commands to search, Escape closes them" to { palette() },
+        "keys: Escape lets go of what is picked" to { escapeClears(session, row) },
+        "keys: F frames the whole model" to { framesAll(session) },
         "tree: the right button on a row opens its menu" to { rowMenu(row) },
         "keys: H, after a click on the row, hides the part, and H again shows it" to { hides(session, row) },
         "keys: I, after a click on the row, isolates the part, Escape stops it" to { isolates(session, row) },
         "inspector: a part picked shows its material" to { inspects(session, row) },
         "model: a click picks what the pointer lit before it: a part whole by its face, an edge or a vertex by itself" to
             { modelPicks(session) },
+        // Last: taking a part away and back may move the rows found at the start.
+        "keys: Delete on a part picked takes it away, and Ctrl+Z puts it back" to { deletesAndUndoes(session) },
     )
     val gaps = flows.mapNotNull { (flow, walk) ->
         val why = runCatching(walk).getOrElse { "failed: ${it.message}" }
@@ -64,8 +68,17 @@ internal fun UiRun.flowsWalk(session: Session): String {
 }
 
 private fun UiRun.rowPicks(session: Session, row: Rect): String? {
-    clickAt(row.center, "a part's row")
+    pickRow(session, row)
     return if (session.view.selection is Selection.Part) null else "picked ${session.view.selection}"
+}
+
+/**
+ * A click on [row] with nothing picked before it: a click on the row already picked, then a wait, is a slow second
+ * click, which opens its name for typing as in any file list, and the keys after it would be typed there.
+ */
+private fun UiRun.pickRow(session: Session, row: Rect) {
+    step("letting go of what is picked") { session.view.select(Selection.Empty) }
+    clickAt(row.center, "a part's row")
 }
 
 private fun UiRun.pickedPart(session: Session): PartId? = session.view.selection.let { it as? Selection.Part }?.id
@@ -90,7 +103,7 @@ private fun UiRun.foldLists(session: Session, row: Rect): String? {
 }
 
 private fun UiRun.renames(session: Session, row: Rect): String? {
-    clickAt(row.center, "a part's row")
+    pickRow(session, row)
     val part = pickedPart(session) ?: return "nothing picked to rename"
     val was = session.document.part(part).name
     key(KeyEvent.VK_F2, what = "F2")
@@ -119,8 +132,10 @@ private fun UiRun.ctrlPicks(session: Session, rows: List<Rect>): String? {
 }
 
 private fun UiRun.undoesByKey(session: Session, row: Rect): String? {
-    clickAt(row.center, "a part's row")
-    val part = pickedPart(session) ?: return "nothing picked"
+    val state = { "${session.view.selection}, renaming ${session.view.renaming}, keys held ${workspace.keysOwned}" }
+    val before = state()
+    pickRow(session, row)
+    val part = pickedPart(session) ?: return "nothing picked: ${state()}; before $before"
     val was = session.document.part(part).name
     key(KeyEvent.VK_F2, what = "F2")
     WALKED.forEach { key(KeyEvent.getExtendedKeyCodeForChar(it.code), it, "typing $it") }
@@ -135,6 +150,44 @@ private fun UiRun.undoesByKey(session: Session, row: Rect): String? {
     return when {
         undone != was -> "Ctrl+Z left it \"$undone\" (was \"$was\", named \"$named\", keys held elsewhere $owned)"
         redone != WALKED -> "Ctrl+Y left it \"$redone\""
+        else -> null
+    }
+}
+
+private fun UiRun.escapeClears(session: Session, row: Rect): String? {
+    pickRow(session, row)
+    key(KeyEvent.VK_ESCAPE, what = "Escape")
+    return if (session.view.selection == Selection.Empty) null else "still picked: ${session.view.selection}"
+}
+
+private fun UiRun.framesAll(session: Session): String? {
+    val camera = session.view.camera
+    step("turning the view off the model") { session.view.camera = camera.turnedTo(camera.facing.let { -it }) }
+    val turned = session.view.camera
+    key(KeyEvent.VK_F, 'f', "F")
+    repeat(SETTLE_FRAMES) { frame("the view framing") }
+    return if (session.view.camera != turned) null else "F left the view as it was"
+}
+
+private fun UiRun.deletesAndUndoes(session: Session): String? {
+    // Found again: a part clicked on the model brings its row into view, which scrolls the list.
+    // A row in view whole, never one half under the list's top as it scrolls.
+    val row =
+        step("finding a part's row") {
+            // The second row in view whole: the first may stand under the list's top fade as it scrolls.
+            nodesTagged(PART_ROW).filter { it.layoutInfo.isPlaced }.map { it.boundsInRoot }.filter { it.height >= WHOLE_ROW }
+                .sortedBy { it.top }.distinctBy { it.top }.let { it.getOrNull(1) ?: it.firstOrNull() }
+        }
+            ?: return "no part row in view"
+    pickRow(session, row)
+    val part = pickedPart(session) ?: return "nothing picked: ${session.view.selection}, in a part ${session.view.inPart}, row at $row"
+    key(KeyEvent.VK_DELETE, what = "Delete")
+    val gone = session.document.parts.none { it.id == part }
+    holdingCtrl { key(KeyEvent.VK_Z, what = "Ctrl+Z") }
+    val back = session.document.parts.any { it.id == part }
+    return when {
+        !gone -> "Delete left the part"
+        !back -> "Ctrl+Z did not bring it back"
         else -> null
     }
 }
@@ -167,7 +220,7 @@ private fun UiRun.rowMenu(row: Rect): String? {
 }
 
 private fun UiRun.hides(session: Session, row: Rect): String? {
-    clickAt(row.center, "a part's row")
+    pickRow(session, row)
     val picked = session.view.selection
     val shown = { step("reading what is hidden") { session.view.hidesAny } }
     key(KeyEvent.VK_H, 'h', "H")
@@ -181,7 +234,7 @@ private fun UiRun.hides(session: Session, row: Rect): String? {
 }
 
 private fun UiRun.isolates(session: Session, row: Rect): String? {
-    clickAt(row.center, "a part's row")
+    pickRow(session, row)
     key(KeyEvent.VK_I, 'i', "I")
     val isolated = session.view.isolated
     repeat(2) { key(KeyEvent.VK_ESCAPE, what = "Escape") }
@@ -193,7 +246,7 @@ private fun UiRun.isolates(session: Session, row: Rect): String? {
 }
 
 private fun UiRun.inspects(session: Session, row: Rect): String? {
-    clickAt(row.center, "a part's row")
+    pickRow(session, row)
     repeat(SETTLE_FRAMES) { frame("the inspector") }
     val texts = step("reading the window") { textsUnder(APP_ROOT) }
     return if (session.view.selection is Selection.Part && MATERIAL !in texts) "the inspector lacks $MATERIAL" else null
@@ -229,6 +282,7 @@ private fun litAs(session: Session, hovering: Pick?): Selection = when (hovering
 }
 
 private const val SETTLE_FRAMES = 10
+private const val WHOLE_ROW = 30f
 private const val CLICKS = 8
 private const val WALKED = "Walked"
 private const val MATERIAL = "Material"

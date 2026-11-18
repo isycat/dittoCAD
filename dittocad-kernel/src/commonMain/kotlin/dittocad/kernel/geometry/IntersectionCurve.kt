@@ -129,6 +129,8 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
         val refined = (0 until NEAREST_STEPS).fold(trace.nearest(p) to false) { (t, settled), _ ->
             if (settled) return@fold t to true
             val velocity = derivative(t)
+            // Where the surfaces touch, as at a canal's crease, the curve has no way to go and no step leads anywhere.
+            if (!velocity.isFinite || velocity.length <= SETTLED) return@fold t to true
             val off = point(t) - p
             val bent = 1.0 + (off dot bendingBetween(first, second, point(t), velocity.normalized()))
             val reach = trace.locate(t).second.length
