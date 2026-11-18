@@ -120,7 +120,6 @@ private fun ParameterRow(
             Modifier.focusRequester(focus),
             name = { place -> ParameterName(session, scope, parameter, place) { renameProblem = it } },
             action = {
-                ParameterLock(session, scope, parameter)
                 if (pointed && !isNumber(parameter.expression)) {
                     InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
                 }
@@ -129,6 +128,8 @@ private fun ParameterRow(
                         session.removeParameter(scope, parameter.name)
                     }
                 }
+                // Last, so the buttons that come under the pointer open to its left and it never moves from under it.
+                ParameterLock(session, scope, parameter)
             },
         )
         renameProblem?.let {

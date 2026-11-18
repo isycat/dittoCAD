@@ -1,5 +1,9 @@
 package dittocad.ui
 
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performMouseInput
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -15,6 +19,7 @@ import kotlin.test.assertTrue
  * A parameter is locked unless it is made drivable: a drag never changes a locked one, nor leaves its link; a drivable
  * one changes as a size it gives is dragged.
  */
+@OptIn(ExperimentalTestApi::class)
 class ParameterLockTest {
     private fun block() = Part().withParameter("t", "10 mm")
         .adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "t")).first
@@ -93,5 +98,17 @@ class ParameterLockTest {
         assertEquals("20 mm", sample.part.parameters.first { it.name == "thickness" }.expression)
         assertEquals("thickness", (sample.part.feature(plate).definition as ExtrudeFeature).distance.trim())
         assertEquals("thickness is locked: unlock it to change it here", sample.view.announced?.name)
+    }
+
+    /** The buttons that come under the pointer open beside the lock, never moving it from under the click. */
+    @Test
+    fun aClickOnTheLockInTheInspectorOpensIt() = uiTest {
+        val session = Session(block(), "click")
+        session.view.select(Selection.Part(session.active))
+        setContent { App(Workspace(session)) }
+        val lock = onNodeWithTag("$PARAMETER_LOCK:t", useUnmergedTree = true)
+        lock.performMouseInput { click(center) }
+        waitForIdle()
+        assertEquals(true, session.part.parameters.single().drivable, "a click opens the lock")
     }
 }
