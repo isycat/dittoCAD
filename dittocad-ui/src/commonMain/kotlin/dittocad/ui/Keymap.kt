@@ -208,6 +208,9 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
         private const val SCHEMES = "keys.schemes"
         private const val CHOSEN = "keys.scheme"
 
+        /** The commands whose keys act while held, not as pressed: a modifier alone may be their keys. */
+        val HELD = setOf(Commands.PEEK)
+
         val DEFAULTS = mapOf(
             Commands.NEW_TAB to "Ctrl+T",
             Commands.NEW_DOCUMENT to "Ctrl+N",
@@ -227,6 +230,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.COPY to "Ctrl+C",
             Commands.PASTE to "Ctrl+V",
             Commands.PALETTE to "Ctrl+Space",
+            Commands.PEEK to "Ctrl",
             Commands.FRAME_ALL to "F",
             Commands.FRAME_SELECTION to "Shift+F",
             Commands.SHOW_ALL to "Shift+H",
@@ -304,6 +308,7 @@ fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
     MoveCommands.MOVE -> setOf(KeyScope.MOVABLE_PICKED)
+    Commands.PEEK -> setOf(KeyScope.MOVE_TOOL)
     MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.ROTATABLE_PICKED)
     else -> setOf(KeyScope.ALL)
 }

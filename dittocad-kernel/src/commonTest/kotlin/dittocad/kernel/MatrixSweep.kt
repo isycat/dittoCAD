@@ -1,11 +1,14 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.Ease
+import dittocad.kernel.blend.EasedStretch
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Easing
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -13,8 +16,8 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.acos
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tan
@@ -58,12 +61,6 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         (next(i) - points[i]).length / (turn(i) + turn((i + points.size - 1) % points.size))
     }
 
-    /** Half the angle inside each corner. */
-    private val halves = points.indices.map { i ->
-        val (one, two) = (next(i) - points[i]) to (next((i + 1) % points.size) - next(i))
-        (PI - atan2(one.x * two.y - one.y * two.x, one.x * two.x + one.y * two.y)) / 2
-    }
-
     private val body: Body = Solids.extrude(Profile.polygon(points), Frame.WORLD, HEIGHT, "p").orThrow()
 
     /** A blend of a rim: the [radius] of the uprights it runs round, and its [size], a fillet's radius where [round]. */
@@ -85,48 +82,54 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
      */
     private fun volume(outline: Outline, height: Double, rim: Rim): Double? {
         val (radius, round, size) = rim
-        if (size > radius + EXACT) return mitred(outline, height, rim)
+        if (size > radius + EXACT) return eased(height, rim)
         val section = if (round) size * size * (1 - PI / 4) else size * size / 2
         val fromWall = if (round) size * (5.0 / 6 - PI / 4) / (1 - PI / 4) else size / 3
         return (outline.area - radius * radius * (tangents - PI)) * height - (outline.length - 2 * radius * tangents) * section -
             2 * PI * (radius - fromWall) * section
     }
 
-    /**
-     * What the sharp outline, moved in until its sides lie [from] off the uprights' axes, keeps beyond a rounding of
-     * [radius] about them: at each corner the point between its two sides and the rounding's arc, nothing once the
-     * sides have moved in past where the arc crosses the corner's middle line.
-     */
-    private fun beyond(from: Double, radius: Double): Double = halves.sumOf { half ->
-        val reach = if (radius <= 0.0) 0.0 else (PI / 2 - half) - acos((from / radius).coerceIn(-1.0, 1.0))
-        if (reach <= 0.0) 0.0 else radius * (from / sin(half)) * sin(reach) - reach * radius * radius
+    /** Half the turn at each corner, the one at the end of side i by its index. */
+    private val halfTurns = points.indices.map { i ->
+        val (one, two) = (next(i) - points[i]) to (next((i + 1) % points.size) - next(i))
+        atan2(one.x * two.y - one.y * two.x, one.x * two.x + one.y * two.y) / 2
+    }
+
+    /** What is left straight of each side once its corners are rounded by [radius]. */
+    private fun straights(radius: Double): List<Double> = points.indices.map { i ->
+        (next(i) - points[i]).length - radius * (tan(halfTurns[(i + points.size - 1) % points.size]) + tan(halfTurns[i]))
     }
 
     /**
-     * The volume of a prism [height] high on [outline] whose rim is blended by more than its uprights' radius: the
-     * straight blends run on past each corner and meet in a mitre, so each level under the top is the sharp outline
-     * moved in by the blend's depth there, cut to the rounded column. What the blend takes at a level is summed by
-     * Simpson's rule, a fillet's over the angle its section turns through, where it is smooth. Null where the blend
-     * is deeper than the outline can move in.
+     * The volume of a prism [height] high on [outline] whose rim is blended by more than its uprights' radius. Round
+     * each corner the blend is the one just as wide as the uprights' radius, by Pappus; along each side's straight run
+     * it is the blend's own section, but for a stretch at each end over which its size eases down to the radius
+     * ([easedTaken]), as long as the kernel's rule has it ([EasedStretch.lengthFor]), within 0.45 of the run and, at a
+     * corner sharper than square, no steeper than the bisector draws away. Null where that is too short for the easing ([dittocad.kernel.blend.EasedCorner]).
      */
-    private fun mitred(outline: Outline, height: Double, rim: Rim): Double? {
+    private fun eased(height: Double, rim: Rim): Double? {
         val (radius, round, size) = rim
-        if (size >= deepest) return null
-        val taken = { moved: Double ->
-            moved * outline.length - moved * moved * tangents - radius * radius * (tangents - PI) + beyond(radius - moved, radius)
+        val section = { s: Double -> if (round) s * s * (1 - PI / 4) else s * s / 2 }
+        val fromWall = { s: Double -> if (round) s * (5.0 / 6 - PI / 4) / (1 - PI / 4) else s / 3 }
+        // At a corner sharper than square the easing grows no faster than nine tenths of the bisector draws away from the side.
+        val easing = { straight: Double, corner: Int ->
+            EasedStretch.lengthFor(
+                Ease(
+                    size,
+                    radius,
+                    straight * SHARED,
+                    STEEPEST / tan(halfTurns[corner]),
+                ),
+            )
         }
-        // A fillet's section at the angle t: moved in `size (1 - sin t)` at the depth `size (1 - cos t)`.
-        val slice = { t: Double -> if (round) taken(size * (1 - sin(t))) * size * sin(t) else taken(size * (1 - t)) * size }
-        val end = if (round) PI / 2 else 1.0
-        val weight = { k: Int ->
-            when {
-                k == 0 || k == PANELS -> 1.0
-                k % 2 == 1 -> 4.0
-                else -> 2.0
-            }
+        val runs = straights(radius).mapIndexed { i, straight ->
+            Triple(straight, easing(straight, (i + points.size - 1) % points.size), easing(straight, i))
         }
-        val sum = (0..PANELS).sumOf { k -> slice(end * k / PANELS) * weight(k) }
-        return (outline.area - radius * radius * (tangents - PI)) * height - sum * end / PANELS / 3
+        if (runs.any { (_, a, b) -> listOf(a, b).any { !Easing(size, radius, 0.0, it).keepsCirclesApart(1.0) } }) return null
+        val removed = runs.sumOf { (straight, a, b) ->
+            (straight - a - b) * section(size) + easedTaken(a, size, radius, round) + easedTaken(b, size, radius, round)
+        } + 2 * PI * (radius - fromWall(radius)) * section(radius)
+        return (area - radius * radius * (tangents - PI)) * height - removed
     }
 
     /** What walls [walls] thick leave of [rim] in the hollow: of the uprights' radius and of the rim's blend. */
@@ -137,6 +140,8 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
 
     /** The hollow of a shell closed all round: the same shape on the outline moved in, with what the walls leave. */
     private fun hollow(rim: Rim, walls: Double): Double? {
+        // The walls' inner face under an eased blend is no eased blend of what they leave: its stretches are as long.
+        if (rim.size > rim.radius + EXACT) return null
         val inside = left(rim, walls)
         return if (walls + maxOf(inside.radius, inside.size) >= deepest) null else volume(inset(walls), HEIGHT - 2 * walls, inside)
     }
@@ -154,9 +159,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
     private fun openHollow(rim: Rim, walls: Double): Double? {
         if (rim.round) {
             val inside = left(rim, walls)
-            // The hollow's flat top: under a mitred rim the sharp outline moved in, else its corners rounded by what is left.
-            val mitred = inside.size > inside.radius + EXACT
-            val top = if (mitred) inset(walls + inside.size).area else level(walls + inside.size, inside.radius - inside.size)
+            val top = level(walls + inside.size, inside.radius - inside.size)
             return hollow(rim, walls)?.let { it + walls * top }
         }
         val foot = HEIGHT - rim.size - walls * (sqrt(2.0) - 1)
@@ -266,8 +269,69 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
         private const val EXACT = 1e-12
         private const val CAUSE_LENGTH = 240
 
-        /** The panels of Simpson's rule over a blend's depth: its error is far under [CLOSE] of a volume. */
+        /** The panels of Simpson's rule along an eased chamfer, and each way over an eased fillet's canal: its error is far under [CLOSE] of a volume. */
         private const val PANELS = 2000
+        private const val CANAL_PANELS = 200
+
+        /** The share of a run a stretch easing at one of its ends may take, another easing at its other. */
+        private const val SHARED = 0.45
+        private const val STEEPEST = 0.9
+
+        /**
+         * What a blend takes over a stretch [length] long along a straight edge between square faces as its size eases from
+         * [from] to [to] by the smootherstep. A chamfer's section is a right triangle at every point. A fillet's balls sweep
+         * a canal surface: each touches it on a circle leaning back along their centres' path, (p − c)·c' = −ρρ'. What it
+         * takes is summed, by the divergence theorem with the field half the point's offset across the edge, over the canal
+         * alone, which bounds it with the two faces, on which that field lies flat, and its two ends, square to the edge,
+         * along which it lies too: half the offset, dotted with the normal into the blend, over the canal's area, by
+         * Simpson's rule over each way. The canal is drawn from its definition here, not from the kernel's surface.
+         */
+        fun easedTaken(length: Double, from: Double, to: Double, round: Boolean): Double {
+            val size = { u: Double -> (u / length).let { x -> from + (to - from) * x * x * x * (x * (x * 6 - 15) + 10) } }
+            val rate = { u: Double -> (u / length).let { x -> (to - from) / length * 30 * x * x * (1 - x) * (1 - x) } }
+            val simpson = { n: Int, f: (Double) -> Double ->
+                (0..n).sumOf { k ->
+                    f(k.toDouble() / n) * (
+                        if (k == 0 || k == n) {
+                            1.0
+                        } else if (k % 2 == 1) {
+                            4.0
+                        } else {
+                            2.0
+                        }
+                        )
+                } / n / 3
+            }
+            if (!round) return length * simpson(PANELS) { x -> size(x * length).let { it * it / 2 } }
+            // Across the edge: y in from the side, z down from the top; x along it. The balls' centres are (u, ρ, ρ).
+            val point = { u: Double, w: Double ->
+                val r = size(u)
+                val velocity = doubleArrayOf(1.0, rate(u), rate(u))
+                val speed = sqrt(velocity.sumOf { it * it })
+                val tangent = velocity.map { it / speed }
+                val lean = rate(u) / speed
+                val square = { d: List<Double> -> d.indices.map { d[it] - tangent[it] * (d.indices.sumOf { k -> d[k] * tangent[k] }) } }
+                val toTop = square(listOf(0.0, 0.0, -1.0)).let { v -> v.map { it / sqrt(v.sumOf { c -> c * c }) } }
+                val toSide = square(listOf(0.0, -1.0, 0.0))
+                val along = toSide.indices.sumOf { toSide[it] * toTop[it] }
+                val across = toSide.indices.map { toSide[it] - toTop[it] * along }.let { v -> v.map { it / sqrt(v.sumOf { c -> c * c }) } }
+                val turn = atan2(toSide.indices.sumOf { toSide[it] * across[it] }, along) * w
+                val out = (0..2).map { -lean * tangent[it] + sqrt(1 - lean * lean) * (cos(turn) * toTop[it] + sin(turn) * across[it]) }
+                listOf(u, r, r).indices.map { listOf(u, r, r)[it] + out[it] * r } to out
+            }
+            val step = 1e-5
+            val taken = { u: Double, w: Double ->
+                val (p, out) = point(u, w)
+                val du = (0..2).map { (point(u + step, w).first[it] - point(u - step, w).first[it]) / (2 * step) }
+                val dw = (0..2).map { (point(u, w + step).first[it] - point(u, w - step).first[it]) / (2 * step) }
+                val area = sqrt(
+                    (du[1] * dw[2] - du[2] * dw[1]).let { it * it } + (du[2] * dw[0] - du[0] * dw[2]).let { it * it } +
+                        (du[0] * dw[1] - du[1] * dw[0]).let { it * it },
+                )
+                -(p[1] * out[1] + p[2] * out[2]) / 2 * area
+            }
+            return length * simpson(CANAL_PANELS) { x -> simpson(CANAL_PANELS) { w -> taken(x * length, w) } }
+        }
 
         /** The prisms swept: square, blunt and sharp corners. */
         val SHAPES: Map<String, List<Vec2>> = mapOf(

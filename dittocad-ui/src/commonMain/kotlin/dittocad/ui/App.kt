@@ -299,6 +299,8 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
     // Ctrl held while a handle waits shows the planes through the origin, to reach one.
     val ctrl = event.key == Key.CtrlLeft || event.key == Key.CtrlRight
     if (ctrl) workspace.front?.view?.reaching?.planes = event.type == KeyEventType.KeyDown
+    // A key held for what acts while it is held, as Ctrl to look under the tool open (report 648).
+    if (workspace.holdKey(event)) return true
     return when (event.type) {
         KeyEventType.KeyDown -> keyDown(workspace, event)
         // A tool's key let go ends what its hold began, or acts as its tap (docs/ux-standards.md §2).

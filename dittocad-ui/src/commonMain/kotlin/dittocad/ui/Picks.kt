@@ -51,8 +51,21 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         private val pieceEdges by lazy { edges.flatMapIndexed { index, drawn -> List(drawn.points.size - 1) { index } }.toIntArray() }
         val pieceTree by lazy { SightTree.ofPieces(edges.flatMap { it.points.zipWithNext() }) }
 
+        private val firstPieces by lazy {
+            val first = IntArray(edges.size)
+            var at = 0
+            edges.forEachIndexed { index, drawn ->
+                first[index] = at
+                at += maxOf(0, drawn.points.size - 1)
+            }
+            first
+        }
+
         /** The index in [edges] of the edge piece [piece] is of. */
         fun edgeOf(piece: Int): Int = pieceEdges[piece]
+
+        /** The index in its edge's points of the point piece [piece] starts at. */
+        fun startOf(piece: Int): Int = piece - firstPieces[edgeOf(piece)]
 
         /** The box about its edges as drawn, which holds its corners too: lowest x, y, z, then highest; null without edges. */
         val box: DoubleArray? by lazy {
@@ -220,19 +233,31 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         val ray = aim.rayAt(pixel)
         val within = aim.widthAt(edgeReach)
         val found = Gathered()
-        val near = ArrayList<Drawn>()
+        val seen = ArrayList<Triple<EdgeKey, Vec3, Float>>()
         nearBodies(ray, within) { body ->
             found.clear()
             work.add(body.pieceTree.near(ray, within, found, found.stackFor(body.pieceTree)))
-            // Each edge once, however many of its pieces pass near.
-            found.edgesOf(body::edgeOf)
-            found.sortedEach { near += body.edges[it] }
+            // Only the pieces the tree finds near the ray are measured, an edge's pieces in a row: a curved edge is
+            // drawn in many, and measuring each of them for every edge near the pointer made each pick slow.
+            var edge = -1
+            var reached = false
+            found.sortedEach { piece ->
+                val index = body.edgeOf(piece)
+                val drawn = body.edges[index]
+                if (index != edge) {
+                    edge = index
+                    reached = drawn.faces.any(reach)
+                }
+                if (reached) {
+                    work.add(1)
+                    val start = body.startOf(piece)
+                    val point = closestToRay(drawn.points[start], drawn.points[start + 1], ray.origin, ray.direction)
+                    val pixels = point?.let { aim.pixelsFrom(it, pixel) }
+                    if (point != null && pixels != null && pixels <= edgeReach) seen += Triple(drawn.key, point, pixels)
+                }
+            }
         }
-        return near.filter { it.faces.any(reach) }.flatMap { drawn ->
-            work.add(drawn.points.size)
-            drawn.points.zipWithNext().mapNotNull { (a, b) -> closestToRay(a, b, ray.origin, ray.direction) }
-                .mapNotNull { point -> aim.pixelsFrom(point, pixel)?.takeIf { it <= edgeReach }?.let { Triple(drawn.key, point, it) } }
-        }.sortedBy { it.third }
+        return seen.sortedBy { it.third }
             .asSequence()
             .filter { hidden || aim.visible(it.second) }
             .map { it.first }

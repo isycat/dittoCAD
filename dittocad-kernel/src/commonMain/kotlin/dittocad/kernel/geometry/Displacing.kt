@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /** How firmly each control point is held to the move [displaced]'s guess gives it, beside the pull of the points asked for. */
@@ -130,8 +131,19 @@ internal fun BSplineSurface.refined(alongU: List<Double>, alongV: List<Double>):
     alongV.fold(alongU.fold(this) { surface, t -> surface.withKnotAlongU(t) }.transposed()) { surface, t -> surface.withKnotAlongU(t) }
         .transposed()
 
-/** This surface with one knot more at [t] along u (Boehm): its rows of control points remade in their weights' space. */
+/**
+ * This surface with one knot more at [t] along u (Boehm): its rows of control points remade in their weights' space. A
+ * [t] a rounding away from a knot it has is that knot: written as a knot of its own it would bound a piece too short to
+ * hold its points, along which the surface's slope is out by the reciprocal of the rounding. Where that knot is written
+ * as often as the degree already, the surface keeps no finer net there and stays as it is.
+ */
 private fun BSplineSurface.withKnotAlongU(t: Double): BSplineSurface {
+    val near = knotsU.firstOrNull { abs(it - t) <= KNOT_ROUNDING * (knotsU.last() - knotsU.first()) }
+    if (near != null && knotsU.count { it == near } >= degreeU) return this
+    return withKnotAlongUAt(near ?: t)
+}
+
+private fun BSplineSurface.withKnotAlongUAt(t: Double): BSplineSurface {
     val lifted = net.indices.map { i -> net[i].indices.map { j -> (weights?.get(i)?.get(j) ?: 1.0).let { net[i][j] * it to it } } }
     val remade = Basis(degreeU, knotsU).inserting(t).mapIndexed { i, share ->
         val (here, before) = lifted.getOrNull(i).takeIf { share > 0.0 } to lifted.getOrNull(i - 1).takeIf { share < 1.0 }
@@ -150,3 +162,6 @@ private fun BSplineSurface.withKnotAlongU(t: Double): BSplineSurface {
         weights?.let { remade.map { row -> row.map { it.second } } },
     )
 }
+
+/** Knots this near, as a share of the span they lie in, differ by rounding alone. */
+private const val KNOT_ROUNDING = 1e-12

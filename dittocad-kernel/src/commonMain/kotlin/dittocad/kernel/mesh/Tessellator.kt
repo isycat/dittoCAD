@@ -18,6 +18,7 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ConicalSpiral
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.EasedSpine
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
@@ -298,6 +299,9 @@ class Tessellator(
                 is NormalFoot -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))
                 is SectionAcross -> ceil(span * SECTION_STEPS)
                 is ConicalSpiral -> ceil(span / turnFor(curve.rho + abs(curve.rhoRate) * maxOf(abs(edge.start), abs(edge.end))))
+                is EasedSpine -> (1.0 / curve.curvatureBound).let { radius ->
+                    ceil(abs(span) * curve.greatestSpeed / (radius * turnFor(radius)))
+                }
                 is IntersectionCurve -> ceil(curve.chords(edge.start, edge.end, chordsFor))
                 // Its speed is least between its ends, so the span times the faster end's speed bounds its length.
                 is BSplineCurve -> chords(edge).count
@@ -565,7 +569,7 @@ class Tessellator(
             // Measured over a spread of its points where the face lies; the refinement checks every triangle against the surface itself.
             is BSplineSurface, is OffsetSurface -> chart.reach
             // Measured on the chart's own points: the face's bounds would trace its edges' extremes.
-            is Pipe -> if (surface.rate == 0.0) {
+            is Pipe -> if (!surface.varies) {
                 reachAt(1.0 / surface.curvatureBound(chart.point(points.first()), points.maxOf { it.distanceTo(points.first()) }))
             } else {
                 // A canal's bending is taken as its narrowest ball's, or its spine's bend past its widest ball where that is more.
@@ -1270,7 +1274,7 @@ internal class Chart(
                 // A pipe bends round its balls as they do, and along its spine as the spine does on the side it turns towards.
                 is Pipe -> {
                     val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
-                    val radii = if (surface.rate == 0.0) listOf(surface.radius) else widthsAlong(face, surface)
+                    val radii = if (!surface.varies) listOf(surface.radius) else widthsAlong(face, surface)
                     val spineBend = surface.spine.curvatureBound()
                     val along = if (spineBend * radii.max() < 1.0) spineBend / (1.0 - spineBend * radii.max()) else Double.POSITIVE_INFINITY
                     val (alongU, across) = reach(along) to reach(1.0 / radii.min())

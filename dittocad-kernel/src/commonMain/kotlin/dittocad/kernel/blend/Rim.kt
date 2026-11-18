@@ -53,15 +53,24 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     private val intoWall = wall.normalAt(point) cross travel(onWallUse.second)
 
     /** Whether the plane's face lies outside the circle (1) or inside it (-1). */
-    private val outward = if ((intoPlane dot radial) > 0.0) 1.0 else -1.0
+    val outward = if ((intoPlane dot radial) > 0.0) 1.0 else -1.0
 
     /** Whether the wall runs up the axis from the circle (1) or down it (-1). */
-    private val up = if ((intoWall dot axis) > 0.0) 1.0 else -1.0
+    val up = if ((intoWall dot axis) > 0.0) 1.0 else -1.0
 
     val convex: Boolean = (intoPlane dot wall.normalAt(point)) < 0.0
 
-    private val radius = circle.radius
-    private val setback = section.size
+    val radius = circle.radius
+
+    /**
+     * Whether the blend is wider than the circle's radius on the circle's inside, as a top blended by more than the
+     * upright under it is rounded: no ball of its size rolls round the arc. A ball of the arc's own radius closes over
+     * it as at an [apex], and the blends either side ease down to that radius as they come to it ([EasedCorner]). A whole
+     * circle has no blends either side to ease, and a blend of it is refused as too wide, not made narrower.
+     */
+    val swallows: Boolean = outward < 0.0 && !edge.isClosed && section.size > radius + tolerance.linear
+
+    private val setback = if (swallows) radius else section.size
 
     /** The blend's size, which every distance at its ends scales with. */
     val size: Double get() = setback

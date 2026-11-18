@@ -61,7 +61,7 @@ private fun searchedContact(curve: Curve, start: Double, end: Double, surface: S
             is Line -> lineSphereRoots(curve, surface, tolerance)
             is Circle -> circleSphereRoots(curve, surface)
             is Ellipse, is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch,
-            is SectionAcross, is ConicalSpiral, is Parabola, is BSplineCurve,
+            is SectionAcross, is ConicalSpiral, is EasedSpine, is Parabola, is BSplineCurve,
             -> null
         }
         is Cone -> (curve as? Line)?.let { lineConeRoots(it, surface, tolerance) }
@@ -103,7 +103,7 @@ private fun planeRoots(curve: Curve, plane: Plane): List<Double>? {
         is Parabola -> quadraticRoots((curve.bend dot normal) / 2.0, curve.derivative(0.0) dot normal, height)
 
         is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross,
-        is ConicalSpiral, is BSplineCurve,
+        is ConicalSpiral, is EasedSpine, is BSplineCurve,
         -> null
     }
 }
@@ -115,7 +115,7 @@ private fun curveCentre(curve: Curve): Vec3? = when (curve) {
     is TorusSection -> curve.origin
     is Parabola -> curve.start
     is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross, is ConicalSpiral,
-    is BSplineCurve,
+    is EasedSpine, is BSplineCurve,
     -> null
 }
 
@@ -386,7 +386,9 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         val within = extremes.filter { it.first > knots[index] && it.first < knots[index + 1] }.sortedBy { it.first }
         rootsBetween(
             listOf(knots[index] to values.getValue(index)) + within + (knots[index + 1] to values.getValue(index + 1)),
+            curve,
             distance,
+            rate,
             tolerance,
         )
     }.distinct()
@@ -414,16 +416,31 @@ private fun soughtAt(curve: Curve, start: Double, end: Double): List<Double> = i
 
 /**
  * The roots of [distance] between consecutive [marks], each a parameter with the distance there, between which it only
- * rises or only falls: a mark on the surface, and a crossing between two marks either side of it.
+ * rises or only falls: a mark on the surface, and a crossing between two marks either side of it. A mark within the
+ * tolerance that nears the surface towards a crossing more than [TOUCH_REACH] tolerances on is no contact of its own but
+ * that crossing's approach, where two surfaces about to touch let a curve run within the tolerance of one for a while:
+ * the crossing is the root. Nearer, the two are one touch, placed at the mark.
  */
-private fun rootsBetween(marks: List<Pair<Double, Double>>, distance: (Double) -> Double, tolerance: Tolerance): List<Double> =
-    marks.zipWithNext().mapNotNull { (a, b) ->
-        when {
-            abs(a.second) <= tolerance.linear -> a.first
-            a.second * b.second < 0.0 -> monotoneRoot(distance, a.first, b.first, a.second, b.second)
-            else -> null
-        }
-    } + listOfNotNull(marks.last().takeIf { abs(it.second) <= tolerance.linear }?.first)
+private fun rootsBetween(
+    marks: List<Pair<Double, Double>>,
+    curve: Curve,
+    distance: (Double) -> Double,
+    rate: (Double) -> Double,
+    tolerance: Tolerance,
+): List<Double> = marks.zipWithNext().mapNotNull { (a, b) ->
+    val crosses = a.second * b.second < 0.0
+    val crossing = { monotoneRoot(distance, a.first, b.first, a.second, b.second) }
+    val on = abs(a.second) <= tolerance.linear
+    when {
+        on && crosses && a.second * rate(a.first) < 0.0 -> crossing().takeIf { t ->
+            // Where the distance jumps, as across a pipe's spine, its sign changes with no crossing.
+            abs(distance(t)) <= tolerance.linear && curve.point(a.first).distanceTo(curve.point(t)) > tolerance.linear * TOUCH_REACH
+        } ?: a.first
+        on -> a.first
+        crosses -> crossing()
+        else -> null
+    }
+} + listOfNotNull(marks.last().takeIf { abs(it.second) <= tolerance.linear }?.first)
 
 /**
  * The spans between consecutive [knots] along [curve] that [surface] may come within the tolerance of, each by the
@@ -464,7 +481,7 @@ private fun Curve.speedLimit(): Double? = when (this) {
     is Ellipse -> max(major, minor)
     is BSplineCurve -> speedLimit
     is TorusSection, is IntersectionCurve, is ContactCurve, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross,
-    is ConicalSpiral, is Parabola,
+    is ConicalSpiral, is EasedSpine, is Parabola,
     -> null
 }
 

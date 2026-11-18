@@ -292,6 +292,14 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
   volume's with its feature (format 28), from the middle of what it measures, so it moves with it.
 - A size nothing drives is shown as measured, and offers to become driven (a constraint or a parameter).
 - Angles to the global and local axes are drawn only where they say something.
+- A number that drives a size reads on whatever measures it is picked: a face, an edge, two vertices (`thickness = 20`),
+  through one matcher (`drivenAt`), edited there the same way.
+- A length on the model is its magnitude, never `-50`: a number negated whole is shown and typed without its minus,
+  its way shown by where it is drawn, and set keeping its sign (`DrivenSize.negated`).
+- A value that follows a parameter or a link has the link mark before its text.
+- No line is ever drawn through text, a size's own or another's: every line stops at every text's box.
+- A size set off beside a face has an extension line at each end, starting a small gap off the measured edge's end,
+  running in the face's plane parallel to its edges, on past the size's line (`witnessed`); `--ui-edit face-sizes` draws one.
 
 ## Numbers, units and expressions
 

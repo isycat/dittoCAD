@@ -516,8 +516,9 @@ class Session(
      * on it, with every body made outside it as the part has it. Null is the part itself. With [operation], what that
      * operation changed as it left it; with [tool], that operation's tool volume too.
      */
-    fun sceneFor(element: ElementId?, operation: FeatureId? = null, tool: FeatureId? = null): Scene {
+    fun sceneFor(element: ElementId?, operation: FeatureId? = null, tool: FeatureId? = null, under: Boolean = false): Scene {
         val scene = when {
+            operation != null && under -> resultOf(active).underOperation.getOrPut(operation) { underOperation(operation, ::sceneBody) }
             operation != null -> resultOf(active).inOperation.getOrPut(operation) { inOperation(operation) }
             element != null -> resultOf(active).inPlace.getOrPut(element) { inPlace(element) }
             else -> scene
@@ -979,7 +980,9 @@ class Session(
         val meshed = previous?.meshes?.byBody.orEmpty()
         // A mesh a step of a drag patched is shown for no volume once the drag is over.
         val before = if (dragging) meshed else meshed.filterValues { !it.first.passing }
-        val kept = previous?.meshes?.sources.orEmpty()
+        // A source's mesh is kept as it was: one meshed as a source, or as a body shown where it stood, as each volume of a
+        // group is until the group first moves (report 551: the first move of a group meshed all it holds again).
+        val kept = previous?.meshes?.sources.orEmpty() + before.mapValues { it.value.first }
         // What is meshed anew: each body moved from another as that other, once, and each other body itself; all of it
         // at once, on as many processors as the platform has, each body on its own.
         val anew = evaluated.bodies.entries.filter { (_, body) -> body !in before }
@@ -1007,6 +1010,7 @@ class Session(
                     ?: meshOf(body, id.creator).also { bodiesMeshed++ }
                 )
         }
+        keepSources(evaluated.bodies.values, kept, sources)
         // Each part's colours start further along the palette, so parts side by side tell apart.
         val painting = Painting(part, evaluated, colours, PALETTE)
         val scene = Scene(evaluated.bodies.entries.map { (id, body) -> painting.sceneBody(id, body, meshes.getValue(body).first) })
@@ -1086,6 +1090,7 @@ class Session(
         internal val atRest: Boolean get() = evaluation.inOrder && meshes.byBody.values.none { it.first.passing }
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()
+        internal val underOperation = HashMap<FeatureId, Scene>()
         internal val tools = HashMap<FeatureId, SceneBody>()
     }
 
@@ -1186,3 +1191,10 @@ private fun measurePicked(parts: Collection<Session.PartResult>, picked: List<Pa
         for (part in parts) part.scene.body(body)?.mesh?.faces?.firstOrNull { it.face.name == name }?.face?.areaMoments()
     }
 }
+
+/**
+ * Every source one of [bodies] is moved from keeps the mesh it had in [kept] among [sources], for the next edit to move
+ * again, however this one found the body's own mesh: kept as it was, a source not asked for would be lost (report 551).
+ */
+private fun keepSources(bodies: Collection<Body>, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>) =
+    bodies.forEach { body -> body.motion?.source?.let { source -> kept[source]?.let { sources.getOrPut(source) { it } } } }

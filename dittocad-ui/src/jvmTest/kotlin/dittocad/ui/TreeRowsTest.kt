@@ -243,8 +243,63 @@ class TreeRowsTest {
         assertEquals(iconX(row(PART_ROW, "41 - Ressort")) + with(density) { 22.dp.toPx() }, iconX(row(VOLUME_ROW, "Ressort")), 0.5f)
     }
 
+    @Test
+    fun foldingAnyRowChangesNothingElse() = uiTest {
+        val session = session()
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        waitForIdle()
+        val view = session.view
+        fun state() = listOf(session.active, view.inPart, view.editing, view.selection, view.operation, view.camera)
+        val before = state()
+        // Every kind of row that folds, opened then folded: the part edited, parts beside it and in an assembly, an
+        // assembly, an element, and a cut holding its pieces.
+        val folding = listOf(
+            row(PART_ROW, "41 - Ressort"),
+            row(PART_ROW, "Held"),
+            row(ASSEMBLY_ROW, "Blocage vertical"),
+            row(ELEMENT_ROW, "boss"),
+            row(VOLUME_ROW, "slice"),
+            row(PART_ROW, "bracket"),
+        )
+        folding.forEach { matcher ->
+            repeat(2) {
+                onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(matcher), useUnmergedTree = true).performClick()
+                mainClock.advanceTimeBy(SPACED)
+                waitForIdle()
+                assertEquals(before, state(), "folding $matcher")
+            }
+        }
+        // A part not being edited lists its rows read only under it, and a click on one opens the part and picks it.
+        onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(row(PART_ROW, "41 - Ressort")), useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(before, state())
+        onNode(row(VOLUME_ROW, "Ressort")).performClick()
+        waitForIdle()
+        val spring = session.document.parts.single { it.name == "41 - Ressort" }
+        assertEquals(spring.id, session.active)
+        assertEquals(Selection.Feature(spring.features.single().id), view.selection)
+    }
+
+    @Test
+    fun aClickSoonAfterAFoldArrowPicksTheRowWithoutOpeningIt() = uiTest {
+        val session = session()
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        val boss = row(ELEMENT_ROW, "boss")
+        onNode(hasTestTag(ROW_FOLD) and hasAnyAncestor(boss), useUnmergedTree = true).performClick()
+        onNode(boss).performClick()
+        waitForIdle()
+        assertEquals(null, session.view.editing, "not opened")
+        assertEquals(Selection.Element(ElementId("E1")), session.view.selection)
+    }
+
     private companion object {
         const val STEPS = 6
+
+        // Between two clicks that are not one double click.
+        const val SPACED = 1000L
     }
 
     // Presses on [from]'s row and lets go [at] the share of [to]'s row's height down it.

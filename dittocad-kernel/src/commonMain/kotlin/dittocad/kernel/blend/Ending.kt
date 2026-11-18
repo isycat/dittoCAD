@@ -90,11 +90,13 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
     val smooth = smoothInto(z, vertex, ending, tolerance)
     val between = { a: Face, b: Face -> between(turns, a, b) }
     val near = vertex.position
-    // Where the face it runs on into does not cut it off, the blend stops square to its edge, if it can.
+    // Where the face it runs on into does not cut it off, the blend runs out along the edge it runs on into, if it can,
+    // else stops square to its edge.
     val onward = smooth?.let { face ->
         when (val past = outcomeOf { onwardPast(vertex, ending, face, z, tolerance) }) {
             is Outcome.Done -> past.value
-            is Outcome.Failed -> return stoppedEnd(vertex, ending, z, between(ending.first, z), between(ending.second, z))
+            is Outcome.Failed -> return faded(vertex, turns, edgesAt(turns), faces)
+                ?: stoppedEnd(vertex, ending, z, between(ending.first, z), between(ending.second, z))
                 ?: throw FailureException(past.failure)
         }
     }
@@ -177,6 +179,9 @@ private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, toleran
     )
 }
 
+/** The edges at the corner the [turns] go round. */
+private fun edgesAt(turns: List<Turn>): List<Edge> = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
+
 /** The edge between faces [a] and [b] at the corner the [turns] go round. */
 private fun between(turns: List<Turn>, a: Face, b: Face): Edge =
     turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct().single { edge ->
@@ -249,7 +254,7 @@ private fun beyond(face: Face, point: Vec3, tolerance: Tolerance): Boolean {
  * since nothing is proven to cross it yet; others where the surfaces meet.
  */
 private fun capCurve(ending: Ending, cutter: Surface, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve {
-    val canal = (ending.surface as? Pipe)?.takeIf { it.rate != 0.0 }
+    val canal = (ending.surface as? Pipe)?.takeIf { it.varies }
         ?: return sectionNear(ending.surface, cutter, ends.first, ending.size, tolerance, ends.toList())
     val from = canal.parameters(ends.first).y
     val to = from + wrapped(canal.parameters(ends.second).y - from, -PI, TWO_PI)

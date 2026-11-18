@@ -23,7 +23,8 @@
     # towards the pole; 'face-drag:<volume>/<face>:<mm>' drags that face's press-pull handle in steps; 'sketch-bar' opens a
     # sketch and reads its bar; 'pattern-parts' patterns a part along another part's straight edge (UiBarChecks.kt).
     # 'rotate-volume' and 'turn-face-twice' (UiTurnChecks.kt), 'rotate-face-about-edge' and 'rotate-about-pivot'
-    # (UiPivotChecks.kt) build their own box and run on every deploy unasked.
+    # (UiPivotChecks.kt) and 'move-element-with-rotated-face' (UiElementChecks.kt) build their own box and run on
+    # every deploy unasked.
     # @{ File = '<step file>'; Edits = @('ball-cut', 'sketch-bar', 'pattern-parts') }
     UiEdits    = @()
 }

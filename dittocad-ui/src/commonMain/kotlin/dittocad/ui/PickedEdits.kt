@@ -62,5 +62,19 @@ fun Session.turnMoveRing(axis: Vec3, degrees: Double): Boolean {
     return true
 }
 
+/**
+ * Moves what the open move tool moves [by] millimetres along its arrow along [axis], in one drag of the arrow as the
+ * pointer gives it; false where no such arrow shows.
+ */
+fun Session.dragMoveArrow(axis: Vec3, by: Double): Boolean {
+    val (feature, handles) = handlesShown(this) ?: return false
+    val arrow = handles.filter { !it.ring }.firstOrNull { (it.direction.normalized() dot axis.normalized()) > 1 - ALIGNED } ?: return false
+    val changes = arrow.drag(arrow.length + by) ?: return false
+    beginGesture()
+    dragTo(feature, changes)
+    endGesture()
+    return true
+}
+
 /** How near to one the share of a ring's axis along the axis asked for must be for it to be that ring. */
 private const val ALIGNED = 1e-9

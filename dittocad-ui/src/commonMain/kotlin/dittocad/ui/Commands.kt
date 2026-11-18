@@ -35,6 +35,7 @@ import androidx.compose.material.icons.outlined.IosShare
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.PushPin
@@ -158,6 +159,9 @@ object Commands {
     const val UNSUPPRESS_FEATURES = "feature.unsuppress"
     const val PALETTE = "view.command-palette"
     const val FRAME_ALL = "view.frame-all"
+
+    /** Held, draws the volumes a tool open acts on as they were before it, to pick what it took away (report 648). */
+    const val PEEK = "view.peek-under"
     const val FRAME_SELECTION = "view.frame-selection"
     const val SHOW_ALL = "view.show-all"
     const val CLEAR_SELECTION = "selection.clear"
@@ -370,6 +374,13 @@ object Commands {
             Icons.Outlined.Visibility,
             available = { it.hasPart { session -> session.view.hidesAny } },
         ) { it.session.view.showAll() },
+        Command(
+            PEEK,
+            "Look under the tool",
+            VIEW,
+            Icons.Outlined.Layers,
+            available = { it.front?.view?.let { view -> view.inPart && view.operation != null } == true },
+        ) { it.session.view.peeking = !it.session.view.peeking },
         Command(PALETTE, "Command palette", VIEW, Icons.Outlined.Search) {
             it.paletteOpen = !it.paletteOpen || it.paletteList != null
             it.paletteList = null

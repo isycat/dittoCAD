@@ -75,9 +75,12 @@ private fun line(from: Vertex, to: Vertex): Edge =
 private fun face(name: String, surface: Surface, same: Boolean, loop: List<Coedge>) =
     Face(surface, same, listOf(Loop(loop)), FaceName(name))
 
-/** A thread's ridge alone: two flanks ruled between helices, as a file gives a thread's, a band at their root and two flat ends. */
-private fun threadRidge(): Body {
-    val curves = listOf(helix(ROOT, START), helix(ROOT, START + WIDTH), helix(CREST, START + WIDTH / 2))
+/**
+ * A thread's ridge alone, of [turns]: two flanks ruled between helices, as a file gives a thread's, a band at their root
+ * and two flat ends.
+ */
+internal fun threadRidge(turns: Int = TURNS): Body {
+    val curves = listOf(helix(ROOT, START, turns), helix(ROOT, START + WIDTH, turns), helix(CREST, START + WIDTH / 2, turns))
     val (low, high, crest) = curves
     val starts = curves.map { Vertex(it.point(it.from)) }
     val ends = curves.map { Vertex(it.point(it.to)) }

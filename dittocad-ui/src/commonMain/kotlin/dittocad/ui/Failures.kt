@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
@@ -148,12 +149,19 @@ private fun Session.fixesOf(problem: Problem): List<Fix> {
     val suppress = Fix("Suppress ${feature.name}") { update(feature.id) { it.copy(suppressed = true) } }
     val delete = Fix("Delete ${feature.name}") { delete(feature.id) }
     val farthest = farthestMoveFix(feature) ?: farthestTurnFix(feature) ?: largestBlendFix(feature)
+    // A blend of edges picked alone may end where the edge it runs on into smoothly starts: taking those in mends it.
+    val tangent = (feature.definition as? BlendFeature)?.takeIf { !it.chain && it.edgesNamed.isNotEmpty() }?.let { blend ->
+        Fix(INCLUDE_TANGENT) { update(feature.id) { it.copy(definition = blend.copy(chain = true)) } }
+    }
     // Each once, however many of what it reads are gone (report 588).
     return (
         listOf(edit) + restore + replaceFaceFixes(feature) +
-            listOfNotNull(parameter, farthest, value, suppress, delete, undoFix())
+            listOfNotNull(parameter, farthest, tangent, value, suppress, delete, undoFix())
         ).distinctBy { it.label }
 }
+
+/** The fix that has a blend take in the edges its edges run on into smoothly. */
+const val INCLUDE_TANGENT = "Include the tangent edges"
 
 private fun Session.undoFix(): Fix? = Fix("Undo") { undo() }.takeIf { canUndo }
 

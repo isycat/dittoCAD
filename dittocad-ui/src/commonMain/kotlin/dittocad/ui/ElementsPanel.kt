@@ -122,6 +122,7 @@ import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Member
 import dittocad.model.evaluation.Names
+import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.levels
 import dittocad.model.evaluation.makerOf
@@ -241,7 +242,7 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     // Listed by value: a document made anew, as each step of a drag makes it, composes this list again only when what it
     // lists changed, and each row in view reads what it says for itself.
-    val listed = remember(session) { derivedStateOf(structuralEqualityPolicy()) { session.listRows(opened, folded) } }
+    val listed = remember(session) { derivedStateOf(structuralEqualityPolicy()) { session.listRows(opened, folded, folds.openedIn) } }
     val rows = listed.value
     val list = folds.list
     // The room for fold arrows at the list's own level, only where a row there folds (see RowLead).
@@ -289,6 +290,7 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                     // Each row folds by one way, whatever it is (toggleFold): the row only says what it holds.
                     when (val row = (listed as? ListRow.Proxied)?.shown ?: listed) {
                         is ListRow.Proxied -> Unit
+                        is ListRow.InPart -> OtherPartRow(session, row)
                         is ListRow.OfPart -> PartRow(session, row)
                         is ListRow.OfAssembly -> AssemblyRow(session, row)
                         is ListRow.OfDrawing -> DrawingRow(row.drawing) { openDrawing(row.drawing.id) }
@@ -531,6 +533,20 @@ private sealed interface ListRow {
         val shown: ListRow get() = generateSequence(row) { (it as? Proxied)?.row }.last()
     }
 
+    /**
+     * A row of part [part], not the one being edited, listed under its part's row as the part's own are while it is
+     * edited: shown as it is, and picked by opening the part. What it stands for is that part's, so here it stands for
+     * nothing.
+     */
+    data class InPart(val row: ListRow, val part: PartId) : ListRow {
+        override val key get() = "in:${part.value}:${row.key}"
+        override val stands: Selection? get() = null
+        override val depth get() = row.depth
+        override val fold get() = row.fold
+
+        override fun folding(open: Boolean) = copy(row = row.folding(open))
+    }
+
     data class OfElement(val element: Element, override val depth: Int, override val fold: Boolean?) : ListRow {
         override val key get() = "element:${element.id.value}"
         override val stands get() = Selection.Element(element.id)
@@ -594,19 +610,18 @@ private val ListRow.shownKey: String get() = ((this as? ListRow.Proxied)?.shown 
 /** Whether [this] is the sketch open, listing what it is drawn of under it. */
 private val ListRow.holdsLines: Boolean get() = (((this as? ListRow.Proxied)?.shown ?: this) as? ListRow.OfVolume)?.lines == true
 
-/** Folds [row] where it is open, opens it where folded: for a part not being edited, opening it for editing. */
+/**
+ * Folds [row] where it is open, opens it where folded, and does nothing else: what is edited and picked, the tool open
+ * and the camera stay as they were, whatever the row (report 656). A part not being edited, and each element in it,
+ * opens by [TreeFolds.openedIn]: its rows are listed read only until the part is opened for editing.
+ */
 private fun Session.toggleFold(row: ListRow) {
     val folds = view.folds
     val open = row.fold == true
-    when (row) {
-        is ListRow.OfElement -> folds.opened[row.element.id] = !open
-        is ListRow.OfPart -> if (row.editing) {
-            folds.folded[row.key] = open
-        } else {
-            // What is in a part is listed, picked and edited inside it alone: its ids are its own (report 571).
-            folds.folded.remove(row.key)
-            view.enterPart(row.id)
-        }
+    when {
+        row is ListRow.InPart && row.row is ListRow.OfElement -> folds.openedIn[row.key] = !open
+        row is ListRow.OfElement -> folds.opened[row.element.id] = !open
+        row is ListRow.OfPart && !row.editing -> folds.openedIn[row.key] = !open
         else -> folds.folded[row.key] = open
     }
 }
@@ -619,6 +634,9 @@ class TreeFolds {
     /** Every other row folded, by its key, which stands open until folded. */
     val folded = mutableStateMapOf<String, Boolean>()
 
+    /** Parts not being edited opened, and elements opened in them, by their rows' keys: they stand folded until opened. */
+    val openedIn = mutableStateMapOf<String, Boolean>()
+
     /** Where the list is scrolled to. */
     val list = LazyListState()
 }
@@ -627,15 +645,56 @@ class TreeFolds {
  * Every row the elements panel lists, top first: each part, under the one being edited the level of it open with every
  * element [opened] in it, a cutting plane's pieces after it, those [folded] left out, then the drawings.
  */
-private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String, Boolean>): List<ListRow> {
+private fun Session.listRows(
+    opened: Map<ElementId, Boolean>,
+    folded: Map<String, Boolean>,
+    openedIn: Map<String, Boolean>,
+): List<ListRow> {
     PanelWork.seen(LISTED)
     val listing = listing()
+    val edited = partLevel(part, evaluation, { opened[it] == true }, listed = ::listed, lines = ::listsLines)
+    // A part not being edited lists its rows as they are, in its own order, read only.
+    val other = { id: PartId, depth: Int ->
+        val source = document.sourceOf(id)
+        val evaluation = resultOf(source).evaluation
+        document.parts.firstOrNull { it.id == source }?.let { part ->
+            val opens = { element: ElementId -> openedIn["in:${id.value}:element:${element.value}"] == true }
+            val listed = { scope: ElementId? -> part.rowsAt(scope, part.appliedAt(scope, evaluation.order.map(OrderStep::Apply))) }
+            partLevel(part, evaluation, opens, listed, lines = { false })(null, depth).map { ListRow.InPart(it, id) }
+        }.orEmpty()
+    }
+    val parts = { member: ListedPart, depth: Int ->
+        if (member.id ==
+            listing.editing
+        ) {
+            edited(listing.scope, depth)
+        } else {
+            other(member.id, depth)
+        }
+    }
+    val rows = assemblyLevel(listing, Folds(folded, openedIn), null, 0, parts) +
+        listing.drawings.map(ListRow::OfDrawing)
+    return folding(rows, folded)
+}
+
+/**
+ * The rows of [part], as [evaluation] found it, a level from its scope at a depth: each element, open where [isOpen]
+ * says, with what it holds under it, and each volume with a cutting plane's pieces after it. [listed] gives a level's
+ * rows in order, and [lines] whether a sketch lists what it is drawn of under it.
+ */
+private fun partLevel(
+    part: Part,
+    evaluation: Evaluation,
+    isOpen: (ElementId) -> Boolean,
+    listed: (ElementId?) -> List<Selection>,
+    lines: (FeatureId) -> Boolean,
+): (ElementId?, Int) -> List<ListRow> {
     val pieces = evaluation.derived.entries.groupBy { it.value.by }
     // Which elements hold anything, so only those fold.
     val holding = part.features.mapNotNullTo(HashSet()) { it.element } + part.elements.mapNotNull { it.parent }
-    fun level(scope: ElementId?, depth: Int): List<ListRow> = scopeRows(scope).flatMap { row ->
+    fun level(scope: ElementId?, depth: Int): List<ListRow> = scopeRowsOf(part, evaluation, listed(scope), scope).flatMap { row ->
         when (row) {
-            is ScopeRow.Element -> (opened[row.element.id] == true).let { open ->
+            is ScopeRow.Element -> isOpen(row.element.id).let { open ->
                 // An instance lists all its source holds, however deep, as the source does.
                 val source = row.element.link?.source?.takeIf { it in part.elementsById && row.element.id !in part.within(it) }
                 val holds = (source ?: row.element.id) in holding
@@ -647,13 +706,11 @@ private fun Session.listRows(opened: Map<ElementId, Boolean>, folded: Map<String
             }
             // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
             is ScopeRow.Volume ->
-                listOf(ListRow.OfVolume(row.id, depth + row.inset, listsLines(row.id))) +
-                    piecesOf(pieces[row.id].orEmpty(), row.id, depth + row.inset + 1, row.pieceEdits)
+                listOf(ListRow.OfVolume(row.id, depth + row.inset, lines(row.id))) +
+                    piecesOf(PartAt(part, evaluation), pieces[row.id].orEmpty(), row.id, depth + row.inset + 1, row.pieceEdits)
         }
     }
-
-    val rows = assemblyLevel(listing, folded, null, 0) { depth -> level(listing.scope, depth) } + listing.drawings.map(ListRow::OfDrawing)
-    return folding(rows, folded)
+    return ::level
 }
 
 /** Whether [id] is the sketch open and holds something to list under it. */
@@ -664,19 +721,22 @@ private fun Session.listsLines(id: FeatureId): Boolean =
  * The rows of the pieces cutting plane [plane] left, [pieces], each a derived volume of its own; a side that came apart
  * into several holds them in a row of its own; the features of [edits] that act on one piece alone stand under it.
  */
-private fun Session.piecesOf(
+private fun piecesOf(
+    at: PartAt,
     pieces: List<Map.Entry<BodyId, Derivation>>,
     plane: FeatureId,
     depth: Int,
     edits: List<Feature>,
 ): List<ListRow> {
-    fun pieceRows(piece: BodyId, at: Int): List<ListRow> = listOf(ListRow.OfPiece(piece, bodyName(this, piece.value), at)) +
+    // A piece is a volume, never a tool's: named as the model names volumes.
+    val bodyName = { body: String -> Names.ofBody(at.part, BodyId(body), at.evaluation.derived) }
+    fun pieceRows(piece: BodyId, at: Int): List<ListRow> = listOf(ListRow.OfPiece(piece, bodyName(piece.value), at)) +
         edits.filter { pieceOf(it) == piece }.map { ListRow.OfVolume(it.id, at + 1) }
     return pieces.groupBy { (id, derivation) -> derivation.side?.let { derivation.from to it } ?: id }
         .flatMap { (side, members) ->
             val bodies = members.map { it.key }
             val (first, derivation) = members.first()
-            val name = derivation.side?.let { "${bodyName(this, derivation.from.value)} ${it.word}" } ?: bodyName(this, first.value)
+            val name = derivation.side?.let { "${bodyName(derivation.from.value)} ${it.word}" } ?: bodyName(first.value)
             when (bodies.size) {
                 1 -> pieceRows(bodies.single(), depth)
                 else -> listOf(ListRow.OfPieces(name, bodies, depth, "${plane.value}:$side")) + bodies.flatMap { pieceRows(it, depth + 1) }
@@ -690,20 +750,23 @@ private fun Session.piecesOf(
  */
 private fun assemblyLevel(
     listing: Listing,
-    folded: Map<String, Boolean>,
+    folds: Folds,
     at: AssemblyId?,
     depth: Int,
-    editedLevel: (Int) -> List<ListRow>,
+    // A part's rows, [depth] deep: the one edited's, or another's, read only.
+    partLevel: (ListedPart, Int) -> List<ListRow>,
 ): List<ListRow> = listing.members[at].orEmpty().flatMap { member ->
     when (member) {
         is ListedPart -> {
             val editing = member.id == listing.editing
-            val open = editing && folded["part:${member.id.value}"] != true
+            val key = "part:${member.id.value}"
+            // The part edited stands open until folded; every other folded until opened, its rows then read only.
+            val open = if (editing) folds.folded[key] != true else folds.openedIn[key] == true
             listOf(ListRow.OfPart(member.id, member.name, editing, depth, member.source, member.imported, open)) +
-                if (open) editedLevel(depth + 1) else emptyList()
+                if (open) partLevel(member, depth + 1) else emptyList()
         }
         is ListedAssembly -> {
-            val open = folded["assembly:${member.id.value}"] != true
+            val open = folds.folded["assembly:${member.id.value}"] != true
             listOf(
                 ListRow.OfAssembly(
                     member.id,
@@ -714,7 +777,7 @@ private fun assemblyLevel(
                     member.id == listing.assembly && listing.editing == null,
                 ),
             ) +
-                if (open) assemblyLevel(listing, folded, member.id, depth + 1, editedLevel) else emptyList()
+                if (open) assemblyLevel(listing, folds, member.id, depth + 1, partLevel) else emptyList()
         }
     }
 }
@@ -776,6 +839,12 @@ private fun Session.listing(): Listing {
     )
 }
 
+/** Rows folded, by key, which stand open until folded, and those of parts not edited opened, which stand folded until opened. */
+private class Folds(val folded: Map<String, Boolean>, val openedIn: Map<String, Boolean>)
+
+/** A part, as [evaluation] found it: what a level of rows is listed from, the part edited or another. */
+private class PartAt(val part: Part, val evaluation: Evaluation)
+
 /** A row a level of the elements panel lists, compared by value. */
 private sealed interface ScopeRow {
     data class Element(val element: dittocad.model.document.Element) : ScopeRow
@@ -787,11 +856,9 @@ private sealed interface ScopeRow {
     data class Volume(val id: FeatureId, val pieceEdits: List<Feature>, val inset: Int = 0) : ScopeRow
 }
 
-/** The rows the level of [scope] lists, in order. */
-private fun Session.scopeRows(scope: ElementId?): List<ScopeRow> {
-    val part = part
+/** The rows level [scope] of [part] lists, in order, [listed] being them in the order the list shows them. */
+private fun scopeRowsOf(part: Part, evaluation: Evaluation, listed: List<Selection>, scope: ElementId?): List<ScopeRow> {
     // In the order the list shows them, a row lying inside another, as a sketch in a sketch, right after it a step further in.
-    val listed = listed(scope)
     val listedIds = listed.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
     // Looked up by id, never by scanning: a part of thousands of volumes lists them on every edit, as each frame of a drag.
     val parentOf = { id: FeatureId -> (part.featureOrNull(id)?.definition as? SketchFeature)?.sketch?.parent?.takeIf(listedIds::contains) }
@@ -1044,6 +1111,52 @@ private fun PiecesRow(session: Session, row: ListRow.OfPieces) {
     }
 }
 
+/**
+ * A row of a part not being edited, as the same row looks while the part is edited: its lead and fold arrow, icon, name
+ * and kind, under the tag of its kind. A click opens the part for editing and picks what the row stands for there; until
+ * then it is read only, never carried, renamed or hidden from here.
+ */
+@Composable
+private fun OtherPartRow(session: Session, row: ListRow.InPart) {
+    val toggle = { session.toggleFold(row) }
+    val part = session.document.parts.firstOrNull { it.id == session.document.sourceOf(row.part) } ?: return
+    val colors = MaterialTheme.colorScheme
+    val shown = row.row
+    val feature = (shown as? ListRow.OfVolume)?.let { part.featureOrNull(it.id) }
+    val (tag, icon, tint) = when (shown) {
+        is ListRow.OfElement -> Triple(ELEMENT_ROW, Icons.Outlined.Category, colors.primary)
+        is ListRow.OfVolume -> Triple(VOLUME_ROW, feature?.let(::iconOf) ?: return, tintOf(feature))
+        is ListRow.OfPiece -> Triple(PIECE_ROW, Icons.Outlined.ViewInAr, Included)
+        is ListRow.OfPieces -> Triple(PIECE_ROW, Icons.Outlined.Category, Included)
+        else -> return
+    }
+    val name = when (shown) {
+        is ListRow.OfElement -> shown.element.name
+        is ListRow.OfPiece -> shown.name
+        is ListRow.OfPieces -> shown.name
+        else -> feature?.name.orEmpty()
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = ROW_HEIGHT)
+            .testTag(tag)
+            .clip(MaterialTheme.shapes.small)
+            .pointerTarget()
+            .clickable {
+                session.view.enterPart(row.part)
+                shown.stands?.let(session.view::select)
+            }
+            .padding(horizontal = ROW_PADDING),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowLead(row.depth, row.fold, toggle)
+        Icon(icon, feature?.let(::wordOf), Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
+        RowText(name, Modifier.weight(1f), dim = feature?.suppressed == true)
+        feature?.let { Caption(kindOf(it)) }
+        RowEnd {}
+    }
+}
+
 /** A derived volume, one piece of a split. */
 @Composable
 private fun PieceRow(session: Session, row: ListRow.OfPiece) {
@@ -1192,6 +1305,7 @@ private fun TreeRow(
     val scope = rememberCoroutineScope()
     var origin by remember { mutableStateOf(Offset.Zero) }
     val menu = LocalRowMenu.current
+    val gutter = LocalGutter.current
     Row(
         Modifier.fillMaxWidth()
             .heightIn(min = ROW_HEIGHT)
@@ -1204,8 +1318,9 @@ private fun TreeRow(
                 if (takes != null && !carried) carry?.stands(takes, it.boundsInWindow())
                 if (carries && !carried) carry?.row(stands, it.boundsInWindow())
             }
-            .pointerInput(stands) {
+            .pointerInput(stands, row.depth, gutter) {
                 val deadZone = CARRY_DEAD_ZONE.toPx()
+                val arrowEnd = (ROW_PADDING + leadOf(row.depth, gutter)).toPx()
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -1214,7 +1329,10 @@ private fun TreeRow(
                             PointerEventType.Exit -> if (session.view.pointing == stands) session.view.pointing = null
                             // The right button picks the row, keeping the rows picked with it, and opens the menu for
                             // them where the pointer is.
-                            PointerEventType.Press -> if (event.buttons.isSecondaryPressed) {
+                            // On the fold arrow, a press is the arrow's, no press on the row (report 656).
+                            PointerEventType.Press -> if (row.fold != null && event.changes.first().position.x < arrowEnd) {
+                                Unit
+                            } else if (event.buttons.isSecondaryPressed) {
                                 if (stands !in session.view.selection.rows) session.view.select(stands)
                                 event.changes.forEach { it.consume() }
                                 menu(origin + event.changes.first().position)
@@ -1298,7 +1416,7 @@ private fun TreeRow(
                     else -> session.view.select(stands)
                 }
             }
-            .padding(horizontal = 2.dp),
+            .padding(horizontal = ROW_PADDING),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowLead(row.depth, row.fold, toggle)
@@ -1369,6 +1487,10 @@ private val ROW_ICON = 18.dp
 
 // A level in the tree: what is inside an element stands this far right of it, its fold button in that room.
 private val STEP = 22.dp
+
+/** The room at either end of a row, before its lead. */
+private val ROW_PADDING = 2.dp
+
 private val FOLD_ICON = 16.dp
 private val PLACE_LINE = 2.dp
 

@@ -1519,12 +1519,10 @@ private fun BlendEditor(session: Session, feature: FeatureId, definition: BlendF
             session.update(feature) { it.copy(definition = definition.copy(size = size)) }
         }
     })
-    // Edges are blended as picked; a double click on an edge picks its chain (owner report 501). One made with tangent
-    // edges included, before, can still leave them out.
-    if (definition.chain) {
-        Choice("Tangent edges", listOf(true, false), definition.chain, { if (it) "Included" else "Left out" }) { chosen ->
-            session.update(feature) { it.copy(definition = definition.copy(chain = chosen)) }
-        }
+    // Edges are blended as picked, a double click on an edge picking its chain (report 501); the edges they run on into
+    // smoothly can be included here at any time, as a fillet that fails on one edge alone may need (report 637).
+    Choice("Tangent edges", listOf(true, false), definition.chain, { if (it) "Included" else "Left out" }) { chosen ->
+        session.update(feature) { it.copy(definition = definition.copy(chain = chosen)) }
     }
 }
 

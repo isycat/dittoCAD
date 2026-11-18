@@ -174,7 +174,18 @@ data class Ruled(val first: Curve, val second: Curve) : Surface {
         return turning.first * (1.0 - uv.y) + turning.second * uv.y to ends.second - ends.first
     }
 
-    override fun normal(uv: Vec2): Vec3 = derivatives(uv).let { (du, dv) -> (du cross dv).normalized() }
+    /**
+     * The derivatives crossed. Where the ruling has no length, as where a chamfer runs out to nothing at a point, the
+     * ruling's way is that of the rulings beside it, on the side they have a length: the surface there is their limit.
+     */
+    override fun normal(uv: Vec2): Vec3 = derivatives(uv).let { (du, dv) ->
+        if (dv.length > NO_RULING * (1.0 + du.length)) return (du cross dv).normalized()
+        // The rulings grow from nothing as fast as the curves part, which may be slowly: steps out double until one has a length.
+        val beside = generateSequence(ACCELERATION_STEP * (1.0 + abs(uv.x))) { it * 2 }.take(SEARCH_DOUBLINGS).map { step ->
+            listOf(uv.x - step, uv.x + step).map { u -> first.point(u).let { second.point(u) - it } }.maxBy { it.length }
+        }.firstOrNull { it.length > NO_RULING * (1.0 + du.length) } ?: dv
+        (du cross beside).normalized()
+    }
 
     /** Gauss–Newton from the segment through the first curve's nearest parameter. */
     override fun parameters(p: Vec3): Vec2 {
@@ -199,7 +210,9 @@ data class Ruled(val first: Curve, val second: Curve) : Surface {
 
     private fun along(u: Double, p: Vec3): Double {
         val (a, b) = segmentAt(u).let { it.first to it.second }
-        return ((p - a) dot (b - a)) / ((b - a) dot (b - a))
+        // A ruling of no length, where a chamfer runs out to nothing, is all one point: any way across it is that point.
+        val square = (b - a) dot (b - a)
+        return if (square == 0.0) 0.0 else ((p - a) dot (b - a)) / square
     }
 
     override fun signedDistance(p: Vec3): Double = parameters(p).let { (p - point(it)) dot normal(it) }
@@ -298,6 +311,10 @@ data class Ruled(val first: Curve, val second: Curve) : Surface {
     }
 
     private companion object {
+        /** How short a ruling, against the surface's rate along it, has no way of its own. */
+        const val NO_RULING = 1e-12
+        const val SEARCH_DOUBLINGS = 40
+
         const val NEAREST_STEPS = 8
         const val HALF = 0.5
         const val SCAN_REACH = 2.0

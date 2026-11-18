@@ -2,16 +2,51 @@ package dittocad.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 
 /**
  * The name the keymap gives [key]: a letter or digit as itself, a number pad's digit as `Num 1`, F1 to F12,
  * punctuation as its character, and the named keys; null for any other key, a modifier on its own among them.
  */
 fun keyName(key: Key): String? = NAMES[key]
+
+/** The name of [key] as a key held alone: a modifier by its name, `Ctrl`, `Shift` or `Alt`, any other as [keyName] names it. */
+fun heldName(key: Key): String? = when (key) {
+    Key.CtrlLeft, Key.CtrlRight -> CTRL
+    Key.ShiftLeft, Key.ShiftRight -> SHIFT
+    Key.AltLeft, Key.AltRight -> ALT
+    else -> keyName(key)
+}
+
+/** Whether [key] is a modifier, which a held command's keys may be alone. */
+fun isModifier(key: Key): Boolean = heldName(key).let { it == CTRL || it == SHIFT || it == ALT }
+
+/**
+ * Takes [event] where its key is held for a command held ([Keymap.HELD]): the command is on while the key is down, where
+ * its keys act, and off as it is let go, wherever. A modifier held so still modifies the keys pressed with it, so the
+ * event goes on; any other key is the held command's alone. Returns whether the event was taken.
+ */
+fun Workspace.holdKey(event: KeyEvent): Boolean {
+    val name = heldName(event.key) ?: return false
+    val view = front?.view ?: return false
+    val down = event.type == KeyEventType.KeyDown
+    val ownKeys = Keymap.HELD.filter { keymap.keysFor(it) == name }
+    if (ownKeys.isEmpty()) return false
+    // Down, it holds only where its keys act and nothing else was held with it; up, it lets go wherever.
+    val holds = down && (isModifier(event.key) || keysOf(event) == name) &&
+        ownKeys.any { command -> keymap.scopesOf(command).any { it.isOn(this) } && available(command) }
+    if (Commands.PEEK in ownKeys) view.peeking = holds
+    return !isModifier(event.key) && (holds || !down)
+}
+
+private const val CTRL = "Ctrl"
+private const val SHIFT = "Shift"
+private const val ALT = "Alt"
 
 /**
  * Runs the command [keys] are bound to where the scopes on now are, if one is and it is available; returns whether one

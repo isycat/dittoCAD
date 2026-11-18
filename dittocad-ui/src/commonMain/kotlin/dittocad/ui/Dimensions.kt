@@ -3,9 +3,15 @@ package dittocad.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -16,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
@@ -23,11 +30,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.key.Key
@@ -112,18 +121,38 @@ fun Dimensions(
     val clear = with(density) { Clear(avoid, CLEAR.toPx(), HANDLE_REACH.toPx(), sightOf(camera)) }
     val all = annotations + driven.map { it.annotation }
     val styles = annotations.map { style } + driven.map { if (it.measured) muted else style }
+    // A value that follows another, a parameter or a link, is marked so before its text (report 629's batch).
+    val names = LocalParameterNames.current
+    val linked = driven.map { it.drive != null || NAME.findAll(it.expression).any { name -> name.value in names } }
+    val mark = with(density) { (SIZE_MARK + LINK_SPACE).roundToPx() }
+    val sizes = all.mapIndexed { index, annotation ->
+        styles[index].size(annotation.text).let {
+            if (linked.getOrNull(index - annotations.size) ==
+                true
+            ) {
+                IntSize(it.width + mark, it.height)
+            } else {
+                it
+            }
+        }
+    }
     val places = apart(
         all.mapIndexed { index, annotation ->
-            val size = styles[index].size(annotation.text)
+            val size = sizes[index]
             LabelPlacing(placeOf(annotation, project, density, size, clear), size, fixed = labelOf(annotation) != null)
         },
         with(density) { APART.toPx() },
         covered,
     )
     Canvas(Modifier.fillMaxSize()) {
-        all.forEachIndexed { index, annotation ->
-            drawAnnotation(annotation, project, styles[index], Shown(places[index], labelled = index < annotations.size), clear)
+        // No line is ever drawn through text, a size's own or another's: every line stops at every text's box.
+        val boxes = Path().apply { places.forEachIndexed { index, place -> place?.let { textBox(it, sizes[index], GAP_PAD.toPx()) } } }
+        clipPath(boxes, ClipOp.Difference) {
+            all.forEachIndexed { index, annotation ->
+                drawAnnotation(annotation, project, styles[index], Shown(places[index], labelled = false), clear, sizes[index])
+            }
         }
+        annotations.forEachIndexed { index, annotation -> places[index]?.let { drawLabel(annotation.text, it, styles[index]) } }
     }
     driven.forEachIndexed { index, size ->
         val place = places[annotations.size + index] ?: return@forEachIndexed
@@ -134,16 +163,18 @@ fun Dimensions(
                     onSet(size, it)
                 }, close = { edit(null) }, remove = { items.remove(size) }, typing, escaped)
             } else if (passive) {
-                Text(
+                SizeText(
                     size.annotation.text,
-                    style = styles[annotations.size + index].text,
-                    modifier = Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").padding(horizontal = 2.dp),
+                    styles[annotations.size + index],
+                    linked[index],
+                    Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").padding(horizontal = 2.dp),
                 )
             } else {
-                Text(
+                SizeText(
                     size.annotation.text,
-                    style = styles[annotations.size + index].text,
-                    modifier = Modifier.then(size.move?.let { dragged(size.key, it) { centre } } ?: Modifier)
+                    styles[annotations.size + index],
+                    linked[index],
+                    Modifier.then(size.move?.let { dragged(size.key, it) { centre } } ?: Modifier)
                         .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
                         .then(
                             if (size.stands == null ||
@@ -163,6 +194,23 @@ fun Dimensions(
                 )
             }
         }
+    }
+}
+
+/** A driven size's [text] in [style], after a link mark where it is [linked]: it follows a parameter or a link. */
+@Composable
+private fun SizeText(text: String, style: Style, linked: Boolean, modifier: Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (linked) {
+            Icon(
+                Icons.Outlined.Link,
+                LINKED,
+                Modifier.size(SIZE_MARK).testTag(SIZE_LINK),
+                tint = style.text.color,
+            )
+            Spacer(Modifier.width(LINK_SPACE))
+        }
+        Text(text, style = style.text)
     }
 }
 
@@ -379,7 +427,15 @@ internal class Clear(val points: List<Pair<Offset, Offset>>, val distance: Float
 private class LabelPlace(val centre: Offset, val angle: Float, val gap: Boolean, val printed: Matrix? = null)
 
 /** Where a size's line is drawn: on its geometry, or set off beside it, with the ends of its extension lines. */
-internal class SpanLine(val from: Offset, val to: Offset, val start: Offset, val end: Offset, val side: Offset?)
+internal class SpanLine(
+    val from: Offset,
+    val to: Offset,
+    val start: Offset,
+    val end: Offset,
+    val side: Offset?,
+    /** Its extension lines, from near the geometry to past the line's ends, where it is set off: from's, then to's. */
+    val witness: List<Pair<Offset, Offset>>? = null,
+)
 
 /**
  * Where [span] is drawn, as [project] puts it on the screen and seen as [facing] says from where it is: on its
@@ -409,9 +465,37 @@ internal fun spanLine(span: Annotation.Span, project: (Vec3) -> Offset?, density
         val side = setOff(span, away, sight, square) { direction ->
             project(span.from + direction.normalized() * reach)?.minus(from)?.takeIf { it.getDistance() > 0f }
         }
-        val gap = side * GAP.toPx()
-        SpanLine(from, to, from + gap, to + gap, side)
+        witnessed(span, away, sight, project, side)
+            ?: (side * GAP.toPx()).let { gap -> SpanLine(from, to, from + gap, to + gap, side) }
     }
+
+/**
+ * [span] set off by [away] in the plane of the face it measures (report 629's batch): each extension line starts a small
+ * gap off the measured edge's end and runs parallel to the face, in the model, on past the size's line, which runs
+ * between them parallel to what it measures. Drawn so as the face is seen face-on, going over smoothly to [side], square
+ * to the line on the screen, as the face turns edge-on; null where the face's direction cannot be drawn.
+ */
+private fun Density.witnessed(span: Annotation.Span, away: Vec3, sight: Vec3, project: (Vec3) -> Offset?, side: Offset): SpanLine? {
+    val reach = span.from.distanceTo(span.to)
+    val ends = listOf(span.from, span.to, span.from + away.normalized() * reach).map(project)
+    val (from, to, ahead) = ends.filterNotNull().takeIf { it.size == ends.size } ?: return null
+    val seen = ahead - from
+    val perUnit = seen.getDistance() / reach.toFloat()
+    // The way the size is set off, in the model: the face's direction that shows on the side it is set off to.
+    val way = away.normalized() * (if (seen.x * side.x + seen.y * side.y < 0f) -1.0 else 1.0)
+    val weight = planeWeight((span.to - span.from) cross away, sight)
+
+    // [at] [pixels] off along the face as the face shows it, blended with [onScreen] off along the side as the face turns edge-on.
+    fun off(at: Vec3, onScreen: Offset, pixels: Float): Offset? = project(at + way * (pixels / perUnit).toDouble())?.let { model ->
+        onScreen + side * pixels +
+            (model - onScreen - side * pixels) * weight
+    }
+    // At each end: where the line runs, where the extension line starts, and where it ends past the line.
+    val reaches = listOf(GAP.toPx(), EXTENSION_START.toPx(), (GAP + EXTENSION_OVERSHOOT).toPx())
+    val points = listOf(span.from to from, span.to to to).flatMap { (at, onScreen) -> reaches.map { off(at, onScreen, it) } }
+    val (a, b) = points.filterNotNull().takeIf { it.size == points.size && perUnit > 0f }?.chunked(reaches.size) ?: return null
+    return SpanLine(from, to, a[0], b[0], side, listOf(a[1] to a[2], b[1] to b[2]))
+}
 
 /**
  * Which way on the screen [span] is set off from its line, square to which is [square], seen from [sight]: [away]
@@ -618,9 +702,15 @@ private fun upright(degrees: Float): Float = when {
 /** Where a size's text is placed, and whether it is drawn with its lines or laid out on its own, to be edited. */
 private class Shown(val place: LabelPlace?, val labelled: Boolean)
 
-private fun DrawScope.drawAnnotation(annotation: Annotation, project: (Vec3) -> Offset?, style: Style, shown: Shown, clear: Clear) {
+private fun DrawScope.drawAnnotation(
+    annotation: Annotation,
+    project: (Vec3) -> Offset?,
+    style: Style,
+    shown: Shown,
+    clear: Clear,
+    size: IntSize = style.size(annotation.text),
+) {
     val place = shown.place
-    val size = style.size(annotation.text)
     // The gap left in the line for the text, where the text is: its half width with a little room either side, or none.
     val gap = place?.takeIf { it.gap }?.let { Gap(it.centre, size.width / 2f + GAP_PAD.toPx()) }
     when (annotation) {
@@ -637,17 +727,41 @@ private fun DrawScope.drawAnnotation(annotation: Annotation, project: (Vec3) -> 
         is Annotation.Note -> Unit
         is Annotation.Angle -> angle(annotation, project, style)
     }
-    if (shown.labelled && place != null) {
-        val layout = style.measurer.measure(annotation.text, style.text)
-        val printed = place.printed
-        if (printed != null) {
-            withTransform({ transform(printed) }) { drawText(layout, topLeft = Offset(-layout.size.width / 2f, -layout.size.height / 2f)) }
-        } else {
-            rotate(place.angle, pivot = place.centre) {
-                drawText(layout, topLeft = place.centre - Offset(layout.size.width / 2f, layout.size.height / 2f))
-            }
+    if (shown.labelled && place != null) drawLabel(annotation.text, place, style)
+}
+
+/** A size's [text] where [place] puts it. */
+private fun DrawScope.drawLabel(text: String, place: LabelPlace, style: Style) {
+    val layout = style.measurer.measure(text, style.text)
+    val printed = place.printed
+    if (printed != null) {
+        withTransform({ transform(printed) }) { drawText(layout, topLeft = Offset(-layout.size.width / 2f, -layout.size.height / 2f)) }
+    } else {
+        rotate(place.angle, pivot = place.centre) {
+            drawText(layout, topLeft = place.centre - Offset(layout.size.width / 2f, layout.size.height / 2f))
         }
     }
+}
+
+/** Adds the box text [size] pixels takes where [place] puts it, [pad] round it, turned or printed as the text is. */
+private fun Path.textBox(place: LabelPlace, size: IntSize, pad: Float) {
+    val (halfWidth, halfHeight) = size.width / 2f + pad to size.height / 2f + pad
+    val corners =
+        listOf(
+            Offset(-halfWidth, -halfHeight),
+            Offset(halfWidth, -halfHeight),
+            Offset(halfWidth, halfHeight),
+            Offset(-halfWidth, halfHeight),
+        )
+    val printed = place.printed
+    val turn = place.angle * PI.toFloat() / HALF_TURN
+    val drawn = corners.map { corner ->
+        printed?.map(corner)
+            ?: (place.centre + Offset(corner.x * cos(turn) - corner.y * sin(turn), corner.x * sin(turn) + corner.y * cos(turn)))
+    }
+    moveTo(drawn[0].x, drawn[0].y)
+    drawn.drop(1).forEach { lineTo(it.x, it.y) }
+    close()
 }
 
 /** A gap left in a size's line for its text: centred where the text is, [half] wide either side. */
@@ -655,7 +769,7 @@ private class Gap(val at: Offset, val half: Float)
 
 /** A length: on its geometry with arrows at both ends, or set off beside it with extension lines back to it; open at [gap] for its text. */
 private fun DrawScope.span(line: SpanLine, gap: Gap?, style: Style) {
-    line.side?.let { side ->
+    line.witness?.forEach { (near, past) -> drawLine(style.line, near, past, THIN.toPx()) } ?: line.side?.let { side ->
         val overshoot = side * EXTENSION_OVERSHOOT.toPx()
         val start = side * EXTENSION_START.toPx()
         drawLine(style.line, line.from + start, line.start + overshoot, THIN.toPx())
@@ -779,6 +893,13 @@ private val APART = 2.dp
 private const val TRIES = 4
 private const val ON_LINE = 1f
 private val GAP_PAD = 4.dp
+
+// The link mark before a linked value, and the room after it.
+private val SIZE_MARK = 12.dp
+private val LINK_SPACE = 2.dp
+
+/** The tag of a linked value's mark on the model. */
+const val SIZE_LINK = "size-link"
 private val BESIDE = 4.dp
 
 // How far a note beside its point keeps from it, clear of a picked vertex's dot.

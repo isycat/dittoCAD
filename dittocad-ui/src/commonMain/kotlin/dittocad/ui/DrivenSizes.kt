@@ -69,6 +69,11 @@ class DrivenSize(
     val drive: Drive? = null,
     val key: String = label,
     val stands: SketchItem? = null,
+    /**
+     * Whether the number is written negated whole, as `-50 mm` or `-thickness`, its sign the way it goes: [expression]
+     * is then its magnitude, as the size reads and is typed, and the sign is kept when it is set (no "-50" on the model).
+     */
+    val negated: Boolean = false,
 )
 
 /** [sizes] each with a key of its own: where several share one, as two sizes one number drives, the second on numbered. */
@@ -80,7 +85,7 @@ internal fun keyedApart(sizes: List<DrivenSize>): List<DrivenSize> {
         if (count == 1) {
             size
         } else {
-            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, "$key $count", stands) }
+            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, "$key $count", stands, negated) }
         }
     }
 }
@@ -128,7 +133,7 @@ fun drivenSizes(
     val choosing = Choosing(view) { labelOf(it, parameters) }
     // What sizes stand on: the scene's bodies, and the prism the feature adds or takes away.
     val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
-    return when (val definition = feature.definition) {
+    val sizes = when (val definition = feature.definition) {
         is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope)
         is ImportedFeature -> listOfNotNull(definition.sphere?.let { ballRadius(definition, it, parameters, choosing, scope) })
         is FaceMoveFeature -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
@@ -145,7 +150,58 @@ fun drivenSizes(
         is ConstructionFeature, is SweepFeature, is FaceDeleteFeature,
         -> emptyList()
     }
+    return sizes.map { it.asMagnitude(parameters) }
 }
+
+/**
+ * [this] as the magnitude it measures where its number is negated whole: a length on the model is never negative, its
+ * way shown by where it is drawn. A coordinate keeps its sign.
+ */
+private fun DrivenSize.asMagnitude(parameters: Map<String, Quantity>): DrivenSize {
+    val magnitude = magnitudeOf(expression)
+    if (magnitude == expression.trim() || dimension != Dimension.LENGTH || label in HandleName.ORIGIN) return this
+    val text = labelOf(magnitude, parameters)
+    val drawn = when (annotation) {
+        is Annotation.Span -> annotation.copy(text = text)
+        is Annotation.Radius -> annotation.copy(text = text)
+        else -> return this
+    }
+    return DrivenSize(label, magnitude, drawn, measured, move, dimension, drive, key, stands, negated = true)
+}
+
+/** [expression] without the minus that negates it whole, `-50 mm` as `50 mm`, `-(a + b)` as `a + b`; else as it is. */
+internal fun magnitudeOf(expression: String): String {
+    val written = expression.trim()
+    if (!written.startsWith("-")) return written
+    val rest = written.drop(1).trim()
+    if (rest.startsWith("(") && rest.endsWith(")") && closesAtEnd(rest)) return rest.substring(1, rest.length - 1).trim()
+    // A single term alone: a number with its unit, or a name; anything more would change what the minus applies to.
+    return if (SINGLE_TERM.matches(rest)) rest else written
+}
+
+/** [typed], a magnitude, negated whole, as a size written negated is set. */
+internal fun negating(typed: String): String {
+    val written = typed.trim()
+    return when {
+        written.startsWith("-") -> magnitudeOf(written).takeIf { it != written } ?: "-($written)"
+        SINGLE_TERM.matches(written) -> "-$written"
+        else -> "-($written)"
+    }
+}
+
+// Whether the bracket opening [text] is the one that closes at its end.
+private fun closesAtEnd(text: String): Boolean {
+    var depth = 0
+    text.forEachIndexed { index, char ->
+        if (char == '(') depth++
+        if (char == ')') depth--
+        if (depth == 0 && index < text.length - 1) return false
+    }
+    return depth == 0
+}
+
+// A number with its unit, or a name: what a minus before it negates whole.
+private val SINGLE_TERM = Regex("""^(\d+(\.\d+)?\s*[\p{L}°µ]*|[\p{L}_][\p{L}\d_]*)$""")
 
 /**
  * The sizes of [feature], an extrusion, with [parameters]' values: a rectangle's or a circle's own and its distance, as

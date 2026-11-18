@@ -123,9 +123,11 @@ class VolumeSizesTest {
             val span = size.annotation as Annotation.Span
             assertEquals(abs(lengthOf(distance)), span.from.distanceTo(span.to), 1e-9, "as far as $distance moved it")
             assertTrue(abs((span.to - span.from).normalized() dot Vec3.Z) > 1 - 1e-9, "along the face's normal, $way")
-            assertEquals(distance, size.expression)
+            // A length reads and is typed as its magnitude; set, it keeps the way the face went.
+            assertEquals(distance.removePrefix("-"), size.expression)
             pressed.setDrivenSize(pulled, size, "2 mm")
-            assertEquals("2 mm", (pressed.part.feature(pulled).definition as FaceMoveFeature).distance, "set there")
+            val kept = if (way < 0) "-2 mm" else "2 mm"
+            assertEquals(kept, (pressed.part.feature(pulled).definition as FaceMoveFeature).distance, "set there, the same way")
         }
     }
 

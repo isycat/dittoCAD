@@ -681,15 +681,8 @@ internal class Resurfacing(
         val (start, end) = vertices.getValue(edge.startVertex) to vertices.getValue(edge.endVertex)
         // Corners that stand where they stood have not passed each other, though a file's curve may run back on itself there.
         if (edge.isClosed || (start === edge.startVertex && end === edge.endVertex)) return false
-        return ((end.position - start.position) dot way(edge)) <= tolerance.linear
+        return ((end.position - start.position) dot lie(edge, tolerance)) <= tolerance.linear
     }
-
-    /**
-     * The way [edge] runs, as a unit vector: its curve's at the middle of its span, which for an edge on a line or an
-     * arc is the way from its start to its end. An edge a flip has made ([EdgeFlips]) runs the way it runs once moved,
-     * though its corners, which stand where its faces meet unmoved, lie the other way round.
-     */
-    private fun way(edge: Edge): Vec3 = edge.curve.derivative((edge.start + edge.end) / 2).normalized()
 
     /**
      * The chamfer-like faces the move closes up, flat or on a cone: some of their edges' corners have passed each other,
@@ -945,7 +938,7 @@ internal class Resurfacing(
         val (curve, from, to) = span
         if (edge.isClosed || curve.period != null || to > from) return span
         val (start, end) = vertices.getValue(edge.startVertex).position to vertices.getValue(edge.endVertex).position
-        if (((end - start) dot way(edge)) <= 0.0) facesOf.getValue(edge).let { closedUp(it.first(), it.last(), start) }
+        if (((end - start) dot lie(edge, tolerance)) <= 0.0) facesOf.getValue(edge).let { closedUp(it.first(), it.last(), start) }
         if (edge in backwards) backwards -= edge else backwards += edge
         return Triple(curve, to, from)
     }
@@ -1030,7 +1023,7 @@ internal class Resurfacing(
             listOf(edge.midpoint),
         )
         val runs = way(edge)
-        if (!edge.isClosed && ((end - start) dot runs) <= 0.0) closedUp(a, b, start)
+        if (!edge.isClosed && ((end - start) dot lie(edge, tolerance)) <= 0.0) closedUp(a, b, start)
         // An open edge runs from its start to its end; a closed one round the way it ran before.
         val along = when {
             edge.isClosed -> runsAlong(found, edge, middle)
@@ -1415,3 +1408,20 @@ private fun meetingIn(
     val meeting = intersect(first, second, within.tolerance, within.region, within.going) as? SurfaceIntersection.Curves
     return meeting?.curves.orEmpty() to meeting?.touching.orEmpty().toSet()
 }
+
+/**
+ * The way [edge] runs, as a unit vector: its curve's at the middle of its span, which for an edge on a line or an
+ * arc is the way from its start to its end. An edge a flip has made ([EdgeFlips]) runs the way it runs once moved,
+ * though its corners, which stand where its faces meet unmoved, lie the other way round.
+ */
+private fun way(edge: Edge): Vec3 = edge.curve.derivative((edge.start + edge.end) / 2).normalized()
+
+/**
+ * The way [edge]'s corners lie from its start to its end, as a unit vector: what their moved places are held against
+ * to tell whether they have passed each other. For a line it is the way the line runs ([way]); for a curve it is the
+ * chord between the curve's own ends, since a curve that turns more than half round, as a thread's helix along a bore,
+ * runs back against its middle's tangent from end to end. A curve that closes nearly on itself has no such chord, and
+ * its middle's tangent is all there is.
+ */
+private fun lie(edge: Edge, tolerance: Tolerance): Vec3 = (edge.curve.point(edge.end) - edge.curve.point(edge.start))
+    .takeIf { edge.curve !is Line && it.length > tolerance.linear }?.normalized() ?: way(edge)

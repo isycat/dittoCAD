@@ -1,6 +1,8 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.blend.Ease
+import dittocad.kernel.blend.EasedStretch
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Profile
@@ -705,9 +707,10 @@ class BlendCorpusTest {
 
     /**
      * A box's upright filleted, then only the quarter circle it leaves on the top: the arc runs on smoothly into the two
-     * straight edges beside it. Alone its fillet stops square to it at both ends, where the edges it runs on into are
-     * left sharp: it takes its section turned the quarter turn. With its tangent chain the fillet follows them to the
-     * box's corners, as picking all three would (396b).
+     * straight edges beside it. Alone its fillet runs out along the edges it runs on into, which are left sharp: it
+     * takes its section turned the quarter turn and, at each end, what a fillet easing from its size to nothing over
+     * the stretch the kernel's rule gives it takes ([MatrixSweep.easedTaken]). With its tangent chain the fillet follows them to the box's
+     * corners, as picking all three would (396b).
      */
     @Test
     fun aFilletOnAnArcFollowsTheEdgesItRunsOnIntoSmoothly() {
@@ -721,7 +724,8 @@ class BlendCorpusTest {
         val before = 24000.0 - filletSection(r1, PI / 2) * 20.0
         val path = (40.0 - r1) + (30.0 - r1) + PI / 2 * (r1 - sectionCentroid(r2))
         val alone = checkedProperties(Blends.fillet(rounded, arc, r2, "t").orThrow())
-        assertNear(before - filletSection(r2, PI / 2) * PI / 2 * (r1 - sectionCentroid(r2)), alone.volume, what = "the arc alone")
+        val runOuts = 2 * MatrixSweep.easedTaken(EasedStretch.lengthFor(Ease(r2, 0.0, 25.0)), r2, 0.0, true)
+        assertNear(before - filletSection(r2, PI / 2) * PI / 2 * (r1 - sectionCentroid(r2)) - runOuts, alone.volume, what = "the arc alone")
         val picked = checkedProperties(Blends.fillet(rounded, arc, r2, "t", chain = true).orThrow())
         assertNear(before - filletSection(r2, PI / 2) * path, picked.volume, what = "the arc and the straight edges it runs on into")
         assertNear(checkedProperties(Blends.fillet(rounded, chain, r2, "t").orThrow()).volume, picked.volume)

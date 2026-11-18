@@ -6,7 +6,10 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.EasedSpine
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Pipe
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
@@ -153,39 +156,49 @@ class RimFilletTest {
     }
 
     /**
-     * A rim blended by more than its uprights' radius: no ball of that size rolls round a corner's arc, so the straight
-     * blends either side of each corner run on along their lines until they meet in a mitre, and cut the upright's
-     * rounding in a crease each (refused before: "the radius is too large for these edges: the blend runs past 8 edges
-     * beside it"). It is the blend the prism with sharp uprights takes, cut to the rounded column: for a chamfer that
-     * solid, made by the other route, has the same volume on a block, a hexagon and a triangle. A fillet's other
-     * route is itself refused (its cylinders touch the uprights' at a point), so a block's fillets are held by the
-     * sweep's closed form ([MatrixSubsetTest]); here they make no face for a corner's arc. On prisms whose corners are
-     * not square a fillet so large is still refused at some sizes, by the corner that is too tight.
+     * A rim blended by more than its uprights' radius: no ball of that size rolls round a corner's arc, so the blends
+     * either side of each corner ease down to the uprights' radius as they come to it and close over the arc in the
+     * ball of that radius ([dittocad.kernel.blend.EasedCorner]), two eased stretches a corner, with no crease (refused
+     * once: "the radius is too large for these edges: the blend runs past 8 edges beside it"; then mitred, creasing the
+     * uprights' rounding). Each takes more than the blend just as wide as the uprights' radius. A block's volumes are
+     * held by the sweep's closed form ([MatrixSubsetTest]), the stretches' smoothness by [EasedCornerTest].
      */
     @Test
-    fun aRimBlendedByMoreThanItsUprightsRadiusMitresPastItsCorners() {
+    fun aRimBlendedByMoreThanItsUprightsRadiusEasesDownToItAtItsCorners() {
         val shapes = mapOf(
             "block" to listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(40.0, 30.0), Vec2(0.0, 30.0)),
             "hexagon" to (0 until 6).map { Vec2(20.0 * cos(it * PI / 3), 20.0 * sin(it * PI / 3)) },
             "triangle" to listOf(Vec2(0.0, 0.0), Vec2(40.0, 0.0), Vec2(0.0, 30.0)),
         )
-        val rim = { body: Body -> body.faceNamed(FaceName("p.top"))!!.edges }
         shapes.forEach { (what, points) ->
             val sharp = Solids.extrude(Profile.polygon(points), Frame.WORLD, 20.0, "p").orThrow()
             val uprights = sharp.edges.filter { it.curve is Line && it.startVertex.position.z != it.endVertex.position.z }
             listOf(0.5 to 0.75, 1.0 to 1.5, 1.0 to 3.0, 2.0 to 2.1).forEach { (radius, size) ->
                 val column = Blends.fillet(sharp, uprights, radius, "u").orThrow()
-                val chamfered = Blends.chamfer(column, rim(column), size, "c").orThrow()
-                val cut = Booleans.intersect(column, Blends.chamfer(sharp, rim(sharp), size, "c").orThrow()).orThrow()
-                val case = "$what uprights $radius, chamfer $size"
-                assertNear(checkedProperties(cut).volume, checkedProperties(chamfered).volume, what = case)
-                if (what == "block") {
-                    val filleted = Blends.fillet(column, rim(column), size, "r").orThrow()
-                    checkedProperties(filleted)
-                    assertEquals(0, filleted.faces.count { it.surface is Sphere || it.surface is Torus }, "no face for a corner's arc")
+                listOf(true, false).forEach { round ->
+                    assertEases(column, "$what uprights $radius", 2 * points.size, size to radius, round)
                 }
             }
         }
+    }
+
+    /** [column]'s rim blended by the first of [sizes], a fillet where [round], eases at each of its [corners], taking more than the second. */
+    private fun assertEases(column: Body, what: String, corners: Int, sizes: Pair<Double, Double>, round: Boolean) {
+        val rim = column.faceNamed(FaceName("p.top"))!!.edges
+        val blend = { s: Double -> (if (round) Blends.fillet(column, rim, s, "r") else Blends.chamfer(column, rim, s, "r")).orThrow() }
+        val case = "$what, ${if (round) "fillet" else "chamfer"} ${sizes.first}"
+        val made = blend(sizes.first)
+        assertEquals(
+            corners,
+            made.faces.count {
+                (it.surface as? Pipe)?.spine is EasedSpine || it.surface is Ruled
+            },
+            "$case: eased stretches",
+        )
+        assertTrue(
+            checkedProperties(made).volume < checkedProperties(blend(sizes.second)).volume,
+            "$case takes more than one of ${sizes.second}",
+        )
     }
 
     /**

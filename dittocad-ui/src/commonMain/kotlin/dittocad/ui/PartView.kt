@@ -196,6 +196,7 @@ class PartView(internal val session: Session) {
             session.joined().placements,
             frame,
             session.gesturing,
+            peeksUnder,
             // The overlap of the clash picked, the one drawn (owner report 573): the same list while its pair's answer
             // stands, so a search going on draws nothing anew (Wabeco: a drawing a step while its pairs were asked).
             session.pickedClash()?.takeUnless { inPart }?.let { session.clashing?.overlapOf(it) },
@@ -215,7 +216,14 @@ class PartView(internal val session: Session) {
         private set
 
     private fun drawingOf(toolShown: FeatureId?): Drawing {
-        val (tools, ownBodies) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown).bodies.partition {
+        val (tools, ownBodies) = session.sceneFor(
+            editing.takeIf {
+                inPart
+            },
+            operation.takeIf { inPart },
+            toolShown,
+            under = peeksUnder,
+        ).bodies.partition {
             toolOf(it.id) != null
         }
         // Outside a part's editing context its volumes take the part's own colour (owner report 511), and stand where
@@ -305,6 +313,18 @@ class PartView(internal val session: Session) {
 
     /** What the pointer is on in a panel, lit in the viewport as a face under the pointer is. */
     var pointing: Selection? by mutableStateOf(null)
+
+    /**
+     * Whether the volumes the tool open acts on are drawn as they were before it, while its key is held: what it took
+     * away, as a blend's edges, shows to be picked or taken out again (report 648). Off with no tool open.
+     */
+    var peeking: Boolean by mutableStateOf(false)
+
+    /**
+     * Whether the drawing shows the volumes under the tool open now: [peeking], in a part, with a tool open, and no drag
+     * under way, where Ctrl snaps to larger steps.
+     */
+    val peeksUnder: Boolean get() = peeking && inPart && operation != null && !session.gesturing
 
     /** What is being renamed in place, in its row in the elements panel; null where nothing is. */
     var renaming: Selection? by mutableStateOf(null)
@@ -712,6 +732,7 @@ class PartView(internal val session: Session) {
         // An instance holds nothing of its own: going into it goes into its source, where an edit of it is made.
         editing = element?.let { session.part.sourceOf(it) }
         this.operation = operation
+        peeking = false
         selection = opened()
         pointing = null
     }

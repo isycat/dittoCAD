@@ -207,6 +207,25 @@ internal fun onFaceOf(face: FaceKey): (Vec3) -> Boolean = { point ->
     abs(face.face.surface.signedDistance(point)) <= ON_FACE && Located.on(face.face, point) != Containment.OUTSIDE
 }
 
+/**
+ * The number of [driven] that [size], a size of something picked (a face, an edge, two vertices), measures, drawn where
+ * [size] is with that number's words, to be edited there; null where no number drives it. The one matcher every pick
+ * goes through: a span by its length and direction, a radius by its length (owner report 485).
+ */
+internal fun drivenAt(size: Annotation, driven: List<DrivenSize>): DrivenSize? {
+    val number = when (size) {
+        is Annotation.Span -> driven.firstOrNull { sameSize(it.annotation, size) }
+        is Annotation.Radius -> driven.firstOrNull { sameRadius(it.annotation, size) }
+        else -> null
+    } ?: return null
+    val at = when (size) {
+        is Annotation.Span -> size.copy(text = number.annotation.text)
+        is Annotation.Radius -> size.copy(text = number.annotation.text)
+        else -> return null
+    }
+    return DrivenSize(number.label, number.expression, at, dimension = number.dimension, drive = number.drive, negated = number.negated)
+}
+
 /** Whether size [a] measures what span [b] does: as long, the same way. */
 internal fun sameSize(a: Annotation, b: Annotation.Span): Boolean {
     val span = a as? Annotation.Span ?: return false
@@ -243,7 +262,7 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
     update(feature) {
         val target = HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
             ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })
-        it.copy(definition = it.definition.withNumber(target, expression))
+        it.copy(definition = it.definition.withNumber(target, if (size.negated) negating(expression) else expression))
     }
 }
 

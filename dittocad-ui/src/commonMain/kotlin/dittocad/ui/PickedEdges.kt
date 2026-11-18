@@ -24,7 +24,8 @@ import kotlin.math.ceil
 fun PickedEdges(session: Session, pickables: Pickables, aimOf: () -> Aim, hovered: Pick?) {
     SideEffect { PanelWork.seen("PickedEdges") }
     val picked = session.view.selection
-    val edges = picked.picks.edges
+    // Looking under a tool, the edges it acts on are lit as picked, where it took them away (report 648).
+    val edges = picked.picks.edges + session.underToolEdges(pickables).filter { it !in picked.picks.edges }
     val vertices = picked.picks.vertices
     // Each with whether it is picked, rather than only under the pointer.
     val shownEdges = edges.map { it to true } + listOfNotNull((hovered as? Pick.OnEdge)?.key?.takeIf { it !in edges }?.let { it to false })

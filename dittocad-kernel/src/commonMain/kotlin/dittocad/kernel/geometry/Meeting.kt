@@ -67,8 +67,17 @@ internal class Meeting(val first: Surface, val second: Surface) {
     fun crossingSine(p: Vec3): Double = (first.gradient(p) cross second.gradient(p)).length
 
     /** The unit tangent of the curve at [p], in the sense of [along]. */
-    fun tangentAt(p: Vec3, along: Vec3): Vec3 =
-        (first.gradient(p) cross second.gradient(p)).normalized().let { if ((it dot along) < 0.0) -it else it }
+    fun tangentAt(p: Vec3, along: Vec3): Vec3 {
+        val across = first.gradient(p) cross second.gradient(p)
+        if (across.length == 0.0) {
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "curves through points where two surfaces touch rather than cross are not built yet",
+                listOf(p),
+            )
+        }
+        return across.normalized().let { if ((it dot along) < 0.0) -it else it }
+    }
 
     /** The unit tangents at [points], each in the sense the points run, judged by its neighbours. */
     fun tangents(points: List<Vec3>, closed: Boolean): List<Vec3> = points.indices.map { index ->

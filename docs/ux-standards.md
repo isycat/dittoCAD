@@ -226,6 +226,11 @@ the pointer.
   read while held, never latched; a tool does not stay armed after its key is released; a text field does not keep
   the keyboard after Enter, Escape, or a click anywhere else ([§6](#6-editable-text-in-place)). Every place that takes
   input is held to this by a test (ToolKeysTest for tools' keys).
+- **Held commands.** A command that acts only while its key is down is listed in `Keymap.HELD` and goes through one
+  path (`Workspace.holdKey`): on while its key is held where its keys act, off as it is let go, wherever. Its key may be
+  a modifier alone (the key recorder takes one pressed and let go alone); a modifier held so still modifies other keys.
+  "Look under the tool" (Ctrl in a tool) is one: the volumes drawn as they were before the open tool, what it acts on
+  lit, so what it took away can be picked out again (report 648). `PeekUnderToolTest`.
 
 ## 3. Hold menus
 

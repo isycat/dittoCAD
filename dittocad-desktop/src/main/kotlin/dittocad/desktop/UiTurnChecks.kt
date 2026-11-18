@@ -149,15 +149,17 @@ internal fun UiRun.rotateFromRow(session: Session) {
 
 /**
  * A new document, as File > New makes one, with a box made in it, looked at from the iso view and framed, nothing
- * picked: the test model both checks work on (no file of one is needed).
+ * picked: the test model the checks work on (no file of one is needed); in an element named [element] where one is.
  */
-internal fun UiRun.boxDocument(): Pair<Session, BodyId> {
+internal fun UiRun.boxDocument(element: String? = null): Pair<Session, BodyId> {
     val session = step("a new document with a box") {
         workspace.newDocument()
         val session = workspace.front ?: fail("$name: a new document opened no part")
-        val (part, _) = session.part.adding(
+        val (start, holder) = element?.let { session.part.addingElement(it) } ?: (session.part to null)
+        val (part, _) = start.adding(
             BOX,
             ExtrudeFeature(ProfileDefinition.Rectangle("${BOX_X.toInt()} mm", "${BOX_Y.toInt()} mm"), "${BOX_Z.toInt()} mm"),
+            element = holder,
         )
         session.change(part)
         session
@@ -230,15 +232,6 @@ internal fun topOf(session: Session, box: BodyId, upright: Boolean = true): Face
     .filter { it.body == box.value && it.face.surface is Plane }
     .filter { !upright || ((it.face.surface as Plane).frame.z.normalized().z) > 1 - ALONG }
     .maxByOrNull { face -> face.face.edges.sumOf { it.startVertex.position.z + it.endVertex.position.z } }
-
-/** The texts shown under the node tagged [tag], to be read within a [UiRun.step]: on the tree's list, its rows' names. */
-private fun UiRun.textsUnder(tag: String): List<String> =
-    nodesTagged(tag).flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
-
-/** Where the first node under the node tagged [tag] that shows [text] is, to be read within a [UiRun.step]; null where none does. */
-private fun UiRun.boundsOfText(tag: String, text: String) = nodesTagged(tag)
-    .firstOrNull { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { shown -> shown.text == text } }
-    ?.boundsInRoot
 
 /** [text] typed on the window's keyboard, each character pressed, typed and let go, with frames between. */
 private fun UiRun.type(text: String) = text.forEach { char -> key(KeyEvent.getExtendedKeyCodeForChar(char.code), char, "typing $char") }

@@ -66,8 +66,8 @@ fun wholeOf(session: Session, pick: Pick): Selection? {
     return session.part.childOf(view.editing, feature)?.let(Selection::Element) ?: Selection.Feature(feature)
 }
 
-// The maker of [faces] made last, as the model is made.
-private fun lastMaker(session: Session, faces: Set<FaceName>): FeatureId? {
+/** The maker of [faces] made last, as the model is made. */
+internal fun lastMaker(session: Session, faces: Set<FaceName>): FeatureId? {
     val order = session.evaluation.order
     return faces.map { makerOf(it) }.distinct().maxByOrNull { order.indexOf(it) }
 }
@@ -75,11 +75,33 @@ private fun lastMaker(session: Session, faces: Set<FaceName>): FeatureId? {
 /**
  * A double click on [pick] climbs one level (owner report 292): it selects what the pick belongs to, whole, and opens it
  * only where that whole was selected already, before the double click's first click or by it. On nothing, it goes back
- * up one edit context.
+ * up one edit context. In a part, a face opens the feature that made it at once, wherever it was made (report 647).
  */
 fun climb(session: Session, pick: Pick?, before: Selection) {
     val whole = pick?.let { wholeOf(session, it) } ?: return backUp(session)
+    if (pick is Pick.OnFace && session.view.inPart) makerOpening(session, makerOf(pick.key))?.let { return it() }
     if (whole == before || whole == session.view.selection) opening(session, whole)?.invoke() else session.view.select(whole)
+}
+
+/**
+ * How the feature that made a face, [maker], opens from a double click on the face: in the edit context of the element
+ * it was made in, opened with it where that is not the one open; null where it has no context of its own to open, or is
+ * open already.
+ */
+private fun makerOpening(session: Session, maker: FeatureId): (() -> Unit)? {
+    val view = session.view
+    val made = session.part.featureOrNull(maker) ?: return null
+    if (maker == view.operation || maker == view.sketch.feature) return null
+    return when {
+        made.element == view.editing -> opening(session, Selection.Feature(maker))
+        made.definition is SketchFeature || !session.hasContext(maker) -> null
+        else -> (
+            {
+                view.enter(made.element, maker)
+                session.openFeatureEditor(maker)
+            }
+            )
+    }
 }
 
 /** Back up one edit context: out of an operation's, out of the element edited in place, out of the part, or out of the assembly. */

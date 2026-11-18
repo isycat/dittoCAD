@@ -107,6 +107,43 @@ class SizeSidesTest {
     }
 
     @Test
+    fun extensionLinesStartAGapOffTheEdgeAndRunAlongTheFaceOnPastTheLine() {
+        // Seen from in front, to the right and above, and from the default view: every flat face's sizes.
+        val views = listOf(sample.view.camera) + listOf(Vec3(1.0, -1.0, 1.0), Vec3(-1.0, -2.0, 0.5)).map {
+            sample.view.camera.turnedTo(it.normalized())
+        }
+        views.forEach { camera ->
+            val project = projectorOf(camera)
+            flatFaces.forEach { face ->
+                drawn(face, camera).forEach { size -> checkWitness("${face.face.name.value} ${size.span.text}", size, camera, project) }
+            }
+        }
+    }
+
+    // Each end's extension line: along the face where it is seen face-on, a small gap off the edge, on past the line.
+    private fun checkWitness(name: String, size: Drawn, camera: Camera, project: (Vec3) -> Offset?) {
+        val witness = assertNotNull(size.line.witness, "$name: extension lines from the face")
+        val away = assertNotNull(size.span.away)
+        listOf(size.span.from to size.line.from, size.span.to to size.line.to).zip(witness).forEach { (end, line) ->
+            val (at, onScreen) = end
+            val (near, past) = line
+            val along = project(at + away.normalized())!! - onScreen
+            val run = past - near
+            val cross = abs(along.x * run.y - along.y * run.x) / (along.getDistance() * run.getDistance())
+            if (planeSeen(size.span, camera) > FACE_ON) assertTrue(cross < 0.02f, "$name: parallel to the face, $cross")
+            val gap = (near - onScreen).getDistance()
+            assertTrue(gap in 2f..8f, "$name: a small gap off the edge, $gap px")
+            assertTrue(run.getDistance() > (size.line.start - size.line.from).getDistance() - gap, "$name: on past the line")
+        }
+    }
+
+    // How face-on the plane a size is set off in is seen, 0 edge-on to 1 face-on.
+    private fun planeSeen(span: Annotation.Span, camera: Camera): Float {
+        val normal = ((span.to - span.from) cross span.away!!).normalized()
+        return abs(normal dot sightOf(camera)((span.from + span.to) * 0.5)).toFloat()
+    }
+
+    @Test
     fun onlyASizeTooShortOnTheScreenToTellItsEndsApartIsLeftOut() {
         // From the right, the front's width runs straight along the view, and is not drawn.
         val camera = sample.view.camera.turnedTo(Vec3.X)
@@ -215,5 +252,6 @@ class SizeSidesTest {
         const val MIN_PX = 4f
         const val ARROWS_PX = 20f
         const val PIXEL = 1f
+        const val FACE_ON = 0.9f
     }
 }

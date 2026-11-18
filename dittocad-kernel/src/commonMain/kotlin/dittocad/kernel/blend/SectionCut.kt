@@ -926,10 +926,10 @@ internal class SectionCut private constructor(
             }.groupBy { it.first.edge }
             val around = body.faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.endVertex to face } } }
                 .groupBy({ it.first }, { it.second })
-            // An arc tighter than the blend is wide has no blend of its own: the straight blends either side of it run
-            // on along their lines until they meet, and cut the arc's rounding in a crease each.
-            val (tight, cut) = edges.distinct().partition { tighter(it, users[it].orEmpty(), section, tolerance) }
-            if (tight.any { arc -> !runsOnIntoLines(arc, cut) }) return null
+            // An arc tighter than the blend is wide has no section of its size: the blend eases down to the arc's radius
+            // as it comes to it, which the sweep makes ([EasedCorner]).
+            if (edges.any { tighter(it, users[it].orEmpty(), section, tolerance) }) return null
+            val cut = edges.distinct()
             val wedges = cut.map { edge -> wedgeOf(edge, users[edge].orEmpty(), section, tolerance) }
             val made = wedges.filterNotNull()
             val convex = made.filterNot { it.concave }
@@ -958,16 +958,6 @@ internal class SectionCut private constructor(
          * rim inside an elbow, the contact lies further out than the arc, and no blend is too wide for it.
          */
         fun turnsRoundBody(first: Face, second: Face): Boolean = listOf(first, second).any { it.surface is Cylinder && it.forward }
-
-        /** Whether [arc] runs on smoothly, at each end, into a straight one of [edges]. */
-        private fun runsOnIntoLines(arc: Edge, edges: List<Edge>): Boolean = listOf(arc.startVertex to arc.start, arc.endVertex to arc.end)
-            .all { (end, at) ->
-                val tangent = arc.curve.derivative(at).normalized()
-                edges.any { edge ->
-                    val line = edge.curve as? Line
-                    line != null && (edge.startVertex === end || edge.endVertex === end) && (tangent cross line.direction).length <= JOINED
-                }
-            }
 
         /**
          * Whether fillets that share vertices do so as the cut makes them: two at a vertex meet where their cylinders

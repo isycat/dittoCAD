@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.ConicalSpiral
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.EasedSpine
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
@@ -592,7 +593,7 @@ private fun Curve.polylineSteps(from: Double, to: Double): Int = polylineSteps(t
 
 private fun Curve.polylineSteps(span: Double, from: Double, to: Double): Int = when (this) {
     is Line -> 1
-    is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot, is SectionAcross, is ConicalSpiral -> max(
+    is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot, is SectionAcross, is ConicalSpiral, is EasedSpine -> max(
         MIN_ARC_STEPS,
         ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt(),
     )

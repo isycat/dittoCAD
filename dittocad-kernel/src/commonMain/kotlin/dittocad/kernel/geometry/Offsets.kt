@@ -19,7 +19,12 @@ internal fun Surface.offset(distance: Double): Surface = when (this) {
     is Sphere -> Sphere(frame, positive(radius + distance))
     is Torus -> Torus(frame, major, positive(minor + distance), seam)
     is Cone -> Cone(frame, radius + distance * sqrt(1.0 + slope * slope), slope)
-    is Pipe -> copy(radius = positive(radius + distance))
+    is Pipe -> copy(
+        radius = positive(radius + distance),
+        law = law?.let {
+            it.copy(from = positive(it.from + distance), to = positive(it.to + distance))
+        },
+    )
     is Ruled -> notCrossable()
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> OffsetSurface(this, distance)
@@ -68,7 +73,7 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
     }
     is Torus -> torusHessian(this, p)
     is Cone -> around(frame, p).let { (radial, distance) -> circling(frame.z, radial, 1.0 / (distance * sqrt(1.0 + slope * slope))) }
-    is Pipe -> pipeHessian(this, p)
+    is Pipe -> if (varies) canalHessian(this, p) else pipeHessian(this, p)
     is Ruled -> distanceHessian(p)
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> pastSides(p, spanU to spanV, periodU != null, ::distanceGradient) ?: distanceHessian(p)
@@ -103,11 +108,34 @@ private fun torusHessian(torus: Torus, p: Vec3): Matrix3 {
 }
 
 /**
+ * The distance from a canal, its balls' radius varying, is the distance from the nearest ball's centre less its radius
+ * where the ball touches it, and its gradient that ball's normal there, away from its centre: the Hessian is taken as
+ * that gradient's rate, by central differences [CANAL_STEP] of the canal's least radius apart each way.
+ */
+private fun canalHessian(pipe: Pipe, p: Vec3): Matrix3 {
+    val step = CANAL_STEP * (pipe.law?.smallest ?: pipe.radius).coerceAtLeast(CANAL_STEP)
+    val gradient = { at: Vec3 ->
+        val uv = pipe.parameters(at)
+        val normal = pipe.normal(uv)
+        if ((normal dot (pipe.point(uv) - pipe.spine.point(uv.x))) < 0.0) -normal else normal
+    }
+    val rate = { axis: Vec3 -> (gradient(p + axis * step) - gradient(p - axis * step)) / (2 * step) }
+    val (x, y, z) = Triple(rate(Vec3.X), rate(Vec3.Y), rate(Vec3.Z))
+    // Symmetric, as a Hessian is: the differences' mean with their transpose.
+    return Matrix3(
+        Vec3(x.x, (x.y + y.x) / 2, (x.z + z.x) / 2),
+        Vec3((x.y + y.x) / 2, y.y, (y.z + z.y) / 2),
+        Vec3((x.z + z.x) / 2, (y.z + z.y) / 2, z.z),
+    )
+}
+
+private const val CANAL_STEP = 1e-5
+
+/**
  * The distance from a pipe is the distance from its spine less the radius; its gradient points from the nearest spine
  * point, which slides along the spine as [p] moves, by the spine's speed less its curvature's pull.
  */
 private fun pipeHessian(pipe: Pipe, p: Vec3): Matrix3 {
-    if (pipe.rate != 0.0) fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling on a fillet of varying radius is not built yet", listOf(p))
     val t = pipe.spine.parameter(p)
     val centre = pipe.spine.point(t)
     val tangent = pipe.spine.derivative(t).normalized()
@@ -144,6 +172,7 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is MitreSeam -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along two blends' seam is not built yet")
     is NormalFoot -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's edge is not built yet")
     is ConicalSpiral -> bending(derivative(t), secondDerivative(t))
+    is EasedSpine -> bending(derivative(t), secondDerivative(t))
     is SectionAcross -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's end is not built yet")
     is TouchingBranch -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a curve through a touching point is not built yet")
     is IntersectionCurve -> bendingBetween(first, second, point(t), derivative(t).normalized())

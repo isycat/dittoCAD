@@ -137,19 +137,11 @@ private fun acrossBend(at: BSplineSurface.Curved, normal: Vec3): Double {
 /** Points along v where a joint is compared, less one. */
 private const val SAMPLES = 8
 
-/**
- * The angle, in radians, two pieces' normals may differ by on the row they share and still be one wall: a file fits its
- * pieces to one another to about a hundred thousandth of a radian (the DC motor's twisted shaft, in bands, 1.1e-5).
- */
-private const val SMOOTH = 1e-4
+/** The angle, in radians, two pieces' normals may differ by on the row they share and still be one wall. */
+private const val SMOOTH = 1e-5
 
-/**
- * The share two pieces' bends across may differ by and still be one wall. A file fits its pieces to carry on with one
- * normal, not with one bend: the DC motor's twisted shaft, written in 4 mm bands, has bands whose bends across differ
- * by up to 6% where they bend little and 3% where they bend most. A round beside a flat bends apart by the whole of its
- * bend, and pieces are only compared at all where one's last row of points is the next one's first.
- */
-private const val BEND_MATCH = 1e-1
+/** The share two pieces' bends across may differ by and still be one wall. */
+private const val BEND_MATCH = 1e-3
 
 /** A bend under one over this many times a surface's size is no bend: the flat it is. */
 private const val BEND_REACH = 1e6

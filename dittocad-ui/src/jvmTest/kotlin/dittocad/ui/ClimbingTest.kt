@@ -11,8 +11,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A double click on a face or a vertex climbs one level at a time (owner report 292; on an edge it selects the edge's
- * chain, EdgeChainTest), Edit opens what has an edit context (293), what is
+ * A double click on a face opens the feature that made it (report 647), on a vertex climbs one level at a time (owner
+ * report 292; on an edge it selects the edge's chain, EdgeChainTest), Edit opens what has an edit context (293), what is
  * opened is selected (327), and Delete on a picked face takes away what made it, or only the cutting of that volume
  * (309).
  */
@@ -23,17 +23,27 @@ class ClimbingTest {
         scene.faces.first { makerOf(it.face.name) == part.features.first { f -> f.name == feature }.id }
 
     @Test
-    fun aDoubleClickOnAFaceSelectsItsElementWholeAndASecondOpensIt() {
+    fun aDoubleClickOnAFaceOpensTheFeatureThatMadeItWhereverItWasMade() {
+        // Every feature that made a face, of each model, the boss's disc inside an element among them (report 647).
+        listOf(BracketModel.document() to BracketModel.TITLE, SampleModel.document() to SampleModel.TITLE).forEach { (document, title) ->
+            val makers = Session(document, title).let { session -> session.scene.faces.groupBy { makerOf(it.face.name) } }
+            makers.forEach { (maker, faces) ->
+                val session = Session(document, title)
+                val face = Pick.OnFace(faces.first())
+                session.view.select(face)
+                climb(session, face, before = Selection.Empty)
+                val made = session.part.feature(maker)
+                if (session.hasContext(maker)) {
+                    assertEquals(maker, session.view.operation, "${made.name} opened")
+                    assertEquals(made.element, session.view.editing, "${made.name} opened where it was made")
+                } else {
+                    assertEquals(wholeOf(session, face), session.view.selection, "${made.name}, with no context, selected whole")
+                }
+            }
+        }
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
-        val disc = Pick.OnFace(bracket.faceOf("disc"))
-        bracket.view.select(disc)
-        climb(bracket, disc, before = Selection.Empty)
-        assertEquals(Selection.Element(boss), bracket.view.selection, "the first selects the boss whole")
-        assertNull(bracket.view.editing, "and opens nothing")
-        bracket.view.select(disc)
-        climb(bracket, disc, before = Selection.Element(boss))
-        assertEquals(boss, bracket.view.editing, "the boss selected whole, the next opens it")
-        assertEquals(Selection.Element(boss), bracket.view.selection, "selected as it is opened")
+        climb(bracket, Pick.OnFace(bracket.faceOf("disc")), before = Selection.Empty)
+        assertEquals(boss, bracket.view.editing, "the disc, in the boss, opens in it at once")
     }
 
     @Test

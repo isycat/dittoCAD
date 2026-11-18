@@ -57,6 +57,9 @@ internal class Joint(
  */
 internal class Past(val at: Vertex, val gone: Set<Edge>, val ends: Map<Edge, Vertex>, val links: Map<Face, List<Edge>>)
 
+/** The share of an edge a stretch easing at one end may take where another eases at its other. */
+private const val SHARED = 0.45
+
 /** The corner of a blend at a vertex where three planar faces meet, built in closed form from the sweeps' contact lines and surfaces. */
 internal class Corners(
     private val sweeps: Map<Edge, Sweep>,
@@ -72,7 +75,53 @@ internal class Corners(
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
         val faces = turns.map(Turn::face)
-        return curvedJoint(vertex, turns, edges, faces) ?: straightJoint(vertex, turns, edges, faces)
+        val made = outcomeOf { curvedJoint(vertex, turns, edges, faces) ?: straightJoint(vertex, turns, edges, faces) }
+        return when (made) {
+            is Outcome.Done -> made.value
+            is Outcome.Failed -> faded(vertex, turns, edges, faces) ?: throw FailureException(made.failure)
+        }
+    }
+
+    /**
+     * Where one blend of a sweep or a rim ends at a corner of three faces, its edge running on smoothly into an edge not
+     * blended between its flat face and a side running on smoothly from its other face, and no face there cuts it off
+     * as it runs on: it runs out along that edge ([FadedEnd]). Null at any other corner, or where the edge on has no
+     * room for the blend to run out along it.
+     */
+    internal fun faded(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? {
+        val edge = edges.filter { it in sweeps || it in arcs || it in alone }.singleOrNull()
+            ?.takeIf { faces.size == CORNER_FACES && edges.size == CORNER_FACES }
+        val sweep = edge?.let(sweeps::get)
+        val arc = edge?.let(arcs::get)?.takeUnless { it.swallows || it.closesToApex }
+        val section = sweep?.section ?: arc?.section
+        val onward = if (edge != null && section != null) onwardFrom(vertex, turns, edges, edge, section) else null
+        val sides = sweep?.let { listOf(it.forward, it.backward) } ?: listOfNotNull(arc?.plane, arc?.wall)
+        return onward?.let { (way, plane) ->
+            val ease = Ease(checkNotNull(section).size, 0.0, roomAlong(way.edge, vertex))
+            FadedEnd(vertex, checkNotNull(edge), ease, plane to sides.single { it !== plane }, way, cornerName(faces))
+                .takeIf { it.fits }?.joint()
+        }
+    }
+
+    /**
+     * The edge [edge], blended to [section], runs on smoothly into at [vertex], with the flat one of its blend's faces that
+     * edge shares and its other face running on smoothly from the blend's other; null where there is none.
+     */
+    private fun onwardFrom(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, edge: Edge, section: Section): Pair<Onward, Face>? {
+        val sides = sweeps[edge]?.let { listOf(it.forward, it.backward) } ?: listOfNotNull(arcs[edge]?.plane, arcs[edge]?.wall)
+        val tangent = { e: Edge -> e.curve.derivative(e.parameterOf(vertex.position)).normalized() }
+        val onward = edges.singleOrNull { it !== edge && (tangent(it) cross tangent(edge)).length <= SMOOTH }
+        val uses = turns.flatMap { turn -> listOf(turn.arriving, turn.leaving).filter { it.edge === onward }.map { turn.face to it } }
+        val plane = sides.singleOrNull { face -> face.surface is Plane && uses.any { it.first === face } }
+        val side = uses.map { it.first }.singleOrNull { it !== plane }
+        val smooth = plane != null && side != null &&
+            (side.normalAt(vertex.position) - sides.single { it !== plane }.normalAt(vertex.position)).length <= SMOOTH
+        return if (smooth && onward != null) {
+            val g = edges.single { it !== edge && it !== onward }
+            Onward.of(onward, checkNotNull(side) to g, uses, section, tolerance)?.let { it to checkNotNull(plane) }
+        } else {
+            null
+        }
     }
 
     /** A corner where a blend on a curved edge or face, or a straight one beside curved faces, ends; null at any other. */
@@ -149,7 +198,7 @@ internal class Corners(
      * One straight blend reaching a corner of three faces whose third face is curved, or meets its two along curves, as
      * where an earlier fillet cut the edge short: its contacts end where they cross those curves, and the third face's
      * surface cuts it between them; where that face turns away from the blend, it stops square to its edge
-     * ([stoppedEnd]). Null at any other corner.
+     * ([stoppedEnd]), or runs out along the edge it runs on into smoothly ([faded]). Null at any other corner.
      */
     private fun curvedEnd(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? {
         val sweep = edges.mapNotNull(sweeps::get).singleOrNull() ?: return null
@@ -165,7 +214,8 @@ internal class Corners(
             outcomeOf { listOf(x to onX, y to onY).map { (face, edge) -> Vertex(reachOn(sweep.contact(face), edge, z, vertex, sweep)) } }
         val (endX, endY) = when (reached) {
             is Outcome.Done -> reached.value
-            is Outcome.Failed -> return stoppedEnd(vertex, sweep.ending, z, onX, onY) ?: throw FailureException(reached.failure)
+            is Outcome.Failed -> return faded(vertex, turns, edges, faces) ?: stoppedEnd(vertex, sweep.ending, z, onX, onY)
+                ?: throw FailureException(reached.failure)
         }
         val ends = listOf(endX.position, endY.position)
         val section = sectionNear(sweep.surface, z.surface, vertex.position, sweep.section.size, tolerance, ends)
@@ -383,7 +433,7 @@ internal class Corners(
     private fun junction(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint {
         val names = faces.map(Face::name)
         val blended = edges.filter { it in sweeps || it in arcs }
-        val arc = arcs.getValue(blended.first { it in arcs })
+        val arc = junctionArc(blended)
         val partner = blended.singleOrNull { it !== arc.edge } ?: return cutEnd(vertex, arc.ending, turns, faces)
         val partnerFaces = turns.filter { it.arriving.edge === partner || it.leaving.edge === partner }.map(Turn::face)
         val side = partnerFaces.singleOrNull { it !== arc.plane }
@@ -398,6 +448,12 @@ internal class Corners(
         } ?: meetingAlone(vertex, turns, edges, faces, blended) ?: notBuilt(ARCS_MEETING, vertex, names)
     }
 
+    /** The blended arc a junction turns on: one wider than its radius where there is one, as it decides the corner. */
+    private fun junctionArc(blended: List<Edge>): Rim = blended.mapNotNull(arcs::get).let { found ->
+        found.firstOrNull(Rim::swallows)
+            ?: found.first()
+    }
+
     /** Whether [partner] runs on from [arc] without a turn, its other face [side] meeting the arc's wall without a crease. */
     private fun runsSmoothly(vertex: Vertex, arc: Rim, partner: Edge, side: Face): Boolean {
         val tangent = { edge: Edge -> edge.curve.derivative(edge.parameterOf(vertex.position)).normalized() }
@@ -408,6 +464,7 @@ internal class Corners(
 
     /** A blended arc meeting another blend smoothly beside a wall tangent to its face: both sweep one section through the vertex. */
     private fun smoothJunction(vertex: Vertex, arc: Rim, partner: Edge, side: Face, edges: List<Edge>): Joint {
+        if (arc.swallows) return eased(vertex, arc, partner, side, edges)
         val g = edges.single { it !== arc.edge && it !== partner }
         val angle = (arc.edge.curve as Circle).parameter(vertex.position)
         val onPlane = arc.apex ?: arcs[partner]?.apex ?: Vertex(arc.planeCircle.point(angle))
@@ -423,6 +480,42 @@ internal class Corners(
             ),
             blendEnds = mapOf(arc.edge to listOf(section), partner to listOf(section)),
         )
+    }
+
+    /**
+     * A blended arc wider than its radius meeting the blend that runs on into it: that blend eases down to the arc's
+     * radius as it comes to it ([EasedCorner]). A partner that cannot ease, being itself as tight, is refused as meeting
+     * an apex.
+     */
+    private fun eased(vertex: Vertex, arc: Rim, partner: Edge, side: Face, edges: List<Edge>): Joint {
+        val g = edges.single { it !== arc.edge && it !== partner }
+        val faces = listOf(arc.plane, arc.wall, side)
+        val rim = arcs[partner]?.takeUnless { it.closesToApex || it.section != arc.section }
+        val sweep = sweeps[partner]
+        // The partner eases over at most part of its length where it eases down to an arc at its other end too, else all of
+        // it: a stretch at each end leaves some of its own size between them.
+        val far = if (partner.startVertex === vertex) partner.endVertex else partner.startVertex
+        val easesThere = turnsAt(far).flatMap { listOf(it.arriving.edge, it.leaving.edge) }.any {
+            it !== partner &&
+                arcs[it]?.swallows == true
+        }
+        val room = EasedStretch.lengthOf(partner) * if (easesThere) SHARED else 1.0
+        val corner = (rim ?: sweep)?.let { EasedCorner(vertex, arc, Onward(partner, side, g, sweep, rim), room, cornerName(faces)) }
+        return corner?.takeIf { it.fits }?.joint() ?: notBuilt(APEX_MEETING, vertex, faces.map(Face::name))
+    }
+
+    /**
+     * How much of [edge] a stretch easing from [vertex] may take: part of it where a blend may ease at its other end
+     * too, down to an arc there or out to nothing, so that a stretch at each end leaves some of the edge between them;
+     * else all of it.
+     */
+    private fun roomAlong(edge: Edge, vertex: Vertex): Double {
+        val far = if (edge.startVertex === vertex) edge.endVertex else edge.startVertex
+        val others = turnsAt(far).flatMap { listOf(it.arriving.edge, it.leaving.edge) }.filter { it !== edge }
+        // A blended edge eases there down to an arc it swallows; one not blended, out from a blend that ends there.
+        val blended = { e: Edge -> e in sweeps || e in arcs || e in alone }
+        val easesThere = others.any { arcs[it]?.swallows == true } || (!blended(edge) && others.any(blended))
+        return EasedStretch.lengthOf(edge) * if (easesThere) SHARED else 1.0
     }
 
     /**
@@ -594,7 +687,7 @@ internal class Corners(
                 it.varies
             }?.let { Rolled(edge, sweep.forward to sweep.backward, it.radius, sweep.surface) }
             arc != null -> (arc.surface as? Torus)?.let { Rolled(edge, arc.plane to arc.wall, arc.size, it) }
-            ending != null -> ending.surface.takeIf { it is Cylinder || it is Torus || (it is Pipe && it.rate == 0.0) }
+            ending != null -> ending.surface.takeIf { it is Cylinder || it is Torus || (it is Pipe && !it.varies) }
                 ?.let { Rolled(edge, ending.first to ending.second, ending.size, it) }
             else -> null
         } ?: return null

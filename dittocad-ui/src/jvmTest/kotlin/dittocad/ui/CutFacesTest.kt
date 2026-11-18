@@ -71,6 +71,8 @@ class CutFacesTest {
                 it.face.name.value != "F1.side1"
         }
         sample.view.select(piece)
+        // Its reach is worked out once the pointer is on its handle (report 552).
+        sample.view.overHandle = assertNotNull(handlesShown(sample)).second.single().name
         val (key, handles) = assertNotNull(handlesShown(sample))
         val press = handles.single()
         assertEquals(-8.0, assertNotNull(press.reach).start, 1e-9, "in to tangency with the hole itself")

@@ -123,7 +123,6 @@ object Blends {
         }
         val again = { on: Body, chosen: List<Edge> -> blended(on, chosen, section, name, tolerance) }
         return InTurn(body, edges, tolerance, again).result()
-            ?: Swallowed(body, edges, tightArcs(body, edges, section, tolerance), tolerance, again).result()
             ?: throw FailureException(
                 if (made is Outcome.Failed && refused.kind == FailureKind.INVALID_INPUT) {
                     made.failure.let { it.copy(fix = it.fix ?: refused.fix) }
@@ -136,10 +135,10 @@ object Blends {
     /**
      * Why a blend of [edges] that could not be made is refused, where one of them turns round a corner tighter than the
      * blend is wide: an arc of a smaller radius than the blend's size that turns round the body, as a flat face's rim
-     * round an upright edge rounded by less. No blend of that size runs round the arc: the straight blends either side
-     * of it run on past it and meet, cutting the corner's own rounding in a crease each ([SectionCut]), and where the
-     * arc does not run on into straight blended edges, or was chosen alone, the message names the tightest such edge
-     * and its radius, the size to stay within. An arc the body turns round, as inside an elbow, is never too tight: the
+     * round an upright edge rounded by less. No blend of that size runs round the arc: the blends either side of it ease
+     * down to its radius as they come to it ([EasedCorner]), and where they cannot, as where the arc does not run on
+     * smoothly into blended edges, or was chosen alone, the message names the tightest such edge and its radius, the
+     * size to stay within. An arc the body turns round, as inside an elbow, is never too tight: the
      * blend's path there is wider than the arc. Null where no edge is so tight.
      */
     private fun tightCorner(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance): Failure? {
@@ -451,7 +450,7 @@ private class BlendBuild(
                 reEndings.toList()
         val crowded = spans.filter { (_, now) -> now.length <= tolerance.linear }
         val rimLimits = rims.values.associateWith { it.limit(chosen.toSet()) }
-        val crowdedRims = rimLimits.filterValues { it - section.size <= tolerance.linear }.keys
+        val crowdedRims = rimLimits.filter { (rim, limit) -> limit - rim.size <= tolerance.linear }.keys
         if (crowded.isEmpty() && crowdedRims.isEmpty()) return
         val largest = spans.map { (was, now) -> (was.end - was.start) to now.length }
             .filter { (was, now) -> was > now }
@@ -471,17 +470,21 @@ private class BlendBuild(
     /** [face] with each blended edge replaced by its contact line, each edge ended where the joints put it, and the links between. */
     private fun rebuilt(face: Face): Face {
         if (!touched(face)) return face
-        val loops = face.loops.map { loop -> loop.coedges.filterNot { it.edge in gone || touchesAtApex(it.edge, face) } }
-            .filter { it.isNotEmpty() }
+        // An edge whose blend touches the face at an apex only leaves no edge on it, but the links at its end still follow
+        // on from the apex, as where a blend eases down to it ([EasedCorner]).
+        val loops = face.loops.map { loop -> loop.coedges.filterNot { it.edge in gone } }
+            .filter { kept -> kept.any { !touchesAtApex(it.edge, face) } }
             .map { kept ->
+                val start = kept.indexOfFirst { !touchesAtApex(it.edge, face) }
                 Loop(
-                    kept.flatMap { use ->
+                    (kept.drop(start) + kept.take(start)).fold(emptyList()) { made, use ->
+                        val links = (joints[use.endVertex]?.links?.get(face) ?: past[use.endVertex]?.links?.get(face)).orEmpty()
+                        if (touchesAtApex(use.edge, face)) return@fold made + walk(made.last().endVertex, links)
                         val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
                         val replaced =
                             balls[use.edge]?.takeIf { use.edge.isClosed }?.closedContactUse(face) ?: bands[use.edge]?.contactUse(face)
                                 ?: Coedge(blended ?: reEnded[use.edge] ?: use.edge, use.forward == runsAlongEdge(blended, use.edge, face))
-                        val links = joints[use.endVertex]?.links?.get(face) ?: past[use.endVertex]?.links?.get(face)
-                        listOf(replaced) + walk(replaced.endVertex, links.orEmpty())
+                        made + replaced + walk(replaced.endVertex, links)
                     },
                 )
             }

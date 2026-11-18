@@ -71,6 +71,28 @@ class HoverCostTest {
         assertTrue(many < few * MANY / FEW / 2, "a pick's work grew from $few to $many with the model, ${MANY / FEW} times the size")
     }
 
+    /**
+     * A pick near a finely drawn round edge measures only the pieces of it near the pointer: each pick near the rim of a
+     * bore measured every piece of it.
+     */
+    @Test
+    fun aPickNearARoundEdgeMeasuresOnlyThePiecesNearThePointer() {
+        val scene = Scene(listOf(plate(0)))
+        val pickables = Pickables(scene).also { runBlocking { it.warm() } }
+        val camera = Camera.framing(scene.bodies.single().body.bounds)
+        val aim = Aim(scene, Picking(scene).also { it.warm { true } }, camera, WIDTH to HEIGHT, SNAP)
+        val rim = pickables.edges.maxOf { it.points.size }
+        val most = (0 until WIDTH step FINE).flatMap { x -> (0 until HEIGHT step FINE).map { y -> Offset(x.toFloat(), y.toFloat()) } }
+            .filter { pickables.edgesNear(it, aim, { true }, EDGE).isNotEmpty() }
+            .maxOf { pixel ->
+                val before = pickables.work.count
+                pickables.edgesNear(pixel, aim, { true }, EDGE)
+                pickables.work.count - before
+            }
+        println("A pick near an edge: at most $most steps, a rim of $rim points")
+        assertTrue(most * PIECES < rim, "a pick near an edge took $most steps, a rim of $rim points")
+    }
+
     @Test
     fun theSelectionAndThePartUnderThePointerAreEachWorkedOutOnce() {
         val (part, _) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm"))
@@ -104,5 +126,10 @@ class HoverCostTest {
         // A pick looks at under one in this many of the model's points.
         const val SHARE = 200
         const val HOVERS = 20
+        const val FINE = 20
+
+        // A pick near a round edge, its tree search included, takes fewer steps than this share of the edge's points:
+        // 1746 steps for a rim of 771 points when every piece of an edge near the pointer was measured, 357 since.
+        const val PIECES = 2
     }
 }

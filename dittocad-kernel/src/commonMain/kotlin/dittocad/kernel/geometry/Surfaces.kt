@@ -98,7 +98,9 @@ internal fun Surface.curvatureBound(p: Vec3, reach: Double): Double = when (this
         val nearest = hypot(offset dot frame.x, offset dot frame.y) - reach
         if (nearest > 0.0) 1.0 / (nearest * sqrt(1.0 + slope * slope)) else Double.POSITIVE_INFINITY
     }
-    is Pipe -> if (rate != 0.0) {
+    is Pipe -> if (law != null) {
+        easedCurvature(p, reach)
+    } else if (rate != 0.0) {
         // A canal surface's second curvature is not bounded yet, so nothing is proven to cross it.
         Double.POSITIVE_INFINITY
     } else {

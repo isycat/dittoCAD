@@ -13,6 +13,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ImportedFeature
+import dittocad.model.document.Parameter
 import dittocad.model.document.Part
 import dittocad.model.evaluation.dissolving
 import dittocad.model.exchange.StepDocuments
@@ -75,6 +76,54 @@ class GroupCostTest {
         }
         assertEquals(movedApart, moved, "the group costs what its volumes cost, moved one by one")
         assertEquals(dissolved.scene.bodies.map { it.body.bounds }, group.scene.bodies.map { it.body.bounds })
+    }
+
+    // A file of two solids, each used once: read as one part, its solids one group.
+    private val pair = StepDocuments.read(
+        StepExport.write("pair", listOf(StepSolid("base", base), StepSolid("block", block)), "2026-11-18T00:00:00"),
+        "pair.step",
+    ).document
+
+    @Test
+    fun movingAGroupAgainAndAgainMeshesNothingAgain() {
+        val group = Session(pair, "pair")
+        check(group.part.elements.isNotEmpty()) { "a group: ${group.part.features.map { it.name }}" }
+        repeat(3) { step ->
+            val moved = costOf(group) { part ->
+                part.copy(elements = part.elements.map { it.copy(location = listOf("${5 * (step + 1)} mm", "0 mm", "0 mm")) })
+            }
+            assertEquals(0, moved.second, "move ${step + 1}: each volume's mesh moves with it, kept from the one before (report 551)")
+            // An edit between moves that makes the part again but leaves every volume as it was, as a parameter added,
+            // keeps what the next move needs.
+            group.changeDocument(group.document.copy(parameters = group.document.parameters + Parameter("p${step + 1}", "1 mm")))
+        }
+    }
+
+    // A group moved in the window with a face of it picked, its sizes and handle shown, frame after frame: the probe of
+    // report 551 found the viewport's check of what to show asked of a finding not yet made, and failed, and every move
+    // after the window's first look meshed the group's volumes again.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aGroupMovedInTheWindowWithAFacePickedFailsNothingAndMeshesNothing() = uiTest {
+        // Evaluated on the window's thread as it is asked, as a test does it, so each evaluation is the next's previous.
+        val session = Session(pair, "pair", null, EvaluateNow)
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        session.view.select(session.scene.faces.first())
+        repeat(3) { mainClock.advanceTimeByFrame() }
+        val meshed = session.bodiesMeshed
+        repeat(3) { step ->
+            session.change(
+                session.part.copy(
+                    elements = session.part.elements.map {
+                        it.copy(location = listOf("${5 * (step + 1)} mm", "0 mm", "0 mm"))
+                    },
+                ),
+            )
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+        }
+        assertEquals(meshed, session.bodiesMeshed, "each volume's mesh moved with the group, none meshed again (report 551)")
     }
 
     @Test

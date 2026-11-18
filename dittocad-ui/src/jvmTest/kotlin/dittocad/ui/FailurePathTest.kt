@@ -37,7 +37,15 @@ class FailurePathTest {
         assertEquals(Units.written(session.evaluation.problems.single().said), failure.why, "why, as the model said it, nothing added")
         assertTrue(failure.at.isNotEmpty() || failure.faces.isNotEmpty(), "where on the model")
         assertEquals(
-            listOf("Edit ${chamfer.name}", LARGEST, "Change its distance", "Suppress ${chamfer.name}", "Delete ${chamfer.name}", "Undo"),
+            listOf(
+                "Edit ${chamfer.name}",
+                LARGEST,
+                INCLUDE_TANGENT,
+                "Change its distance",
+                "Suppress ${chamfer.name}",
+                "Delete ${chamfer.name}",
+                "Undo",
+            ),
             failure.fixes.map { it.label },
         )
         failure.fixes.single { it.label == "Change its distance" }.apply()

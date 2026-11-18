@@ -270,8 +270,8 @@ private fun SizesAndHandles(
     val labelPixels = with(density) { GIZMO_LENGTH.toPx() * GIZMO_LABEL_AT }
     // What follows the view, found once for each view and edit, where whatever it depends on changes: with nothing to
     // show, a turn of the view composes nothing; with something, it is composed from what was found, never found twice.
-    val found by remember(session, aimNow, labelPixels) {
-        derivedStateOf(nothingAlike) {
+    val found = remember(session, aimNow, labelPixels) {
+        derivedStateOf<Following?>(nothingAlike) {
             val aim = aimNow()
             val over = overOf(session, aim)
             val sized = withRelationSizes(session, sizesShown(session, session.evaluation.parameters.inScope, aim, over, labelPixels))
@@ -281,8 +281,8 @@ private fun SizesAndHandles(
                 annotationsOf(session, sized.first, over).isNotEmpty()
             Following(follows, aim, over, sized, handles)
         }
-    }
-    if (!found.follows) return
+    }.value
+    if (found == null || !found.follows) return
     SideEffect { PanelWork.seen("SizesAndHandles") }
     val (width, height) = size
     val (_, aim, over, sized) = found
@@ -385,9 +385,11 @@ private data class Following(
     val handles: Pair<FeatureId?, List<Handle>>?,
 )
 
-// Two findings of nothing to follow are alike, however the view turned: one with something is never like another.
-private val nothingAlike = object : SnapshotMutationPolicy<Following> {
-    override fun equivalent(a: Following, b: Following) = !a.follows && !b.follows
+// Two findings of nothing to follow are alike, however the view turned: one with something is never like another. The
+// runtime asks it of a finding not made yet too, as null, while it checks whether a recomposition is needed (a group
+// moved with a face picked: NullPointerException in the probe of report 551), which is alike to nothing.
+private val nothingAlike = object : SnapshotMutationPolicy<Following?> {
+    override fun equivalent(a: Following?, b: Following?) = a != null && b != null && !a.follows && !b.follows
 }
 
 /**
@@ -519,7 +521,12 @@ private fun sizesShown(
             if (face == null) session.codeSizes(made.id, { ownSizes(session, it, over) }, aim::visible) else emptyList()
         }
     }.orEmpty()
+    val picked = session.view.selection
     val shown = when {
+        // Picked edges or vertices show what they measure, a number of their feature that drives it standing for it
+        // there, named and edited as on a face (one matcher, drivenAt).
+        picked is Selection.Edges || picked is Selection.Vertices ->
+            keyedApart(lineSizes(session, picked).mapNotNull { drivenAt(it, drivenOf(null)) })
         face == null -> drivenHere + waitingOrigin(session, aim, labelPixels) + listOfNotNull(session.pickedSpanSize())
         // A blend's size drawn on the picked face it made: a fillet's radius, a chamfer's distance from its edge.
         feature?.definition is BlendFeature -> drivenHere
@@ -587,9 +594,18 @@ private fun sizedFeature(session: Session): Feature? {
     val id = when (val selection = session.view.selection) {
         is Selection.Feature -> selection.id
         is Selection.Faces -> selection.faces.singleOrNull()?.let { makerOf(it) }
+        // Edges and vertices the feature that made them, as a double click climbs to it.
+        is Selection.Edges, is Selection.Vertices -> lastMaker(session, linePicksFaces(selection))
         else -> null
     }
     return session.part.featureOrNull(id)
+}
+
+/** The faces picked edges or vertices lie on, all of them. */
+private fun linePicksFaces(selection: Selection): Set<FaceName> = when (selection) {
+    is Selection.Edges -> selection.edges.flatMapTo(HashSet()) { it.faces }
+    is Selection.Vertices -> selection.vertices.flatMapTo(HashSet()) { it.faces }
+    else -> emptySet()
 }
 
 /** What the viewport's gestures do besides moving the view: light, ask for the menu, open, take the keyboard, and draw in a sketch. */
@@ -1441,18 +1457,7 @@ private fun drawingSizes(session: Session): List<Annotation> {
  */
 private fun faceDriven(session: Session, face: FaceKey, driven: List<DrivenSize>, over: (Vec3) -> Over): List<DrivenSize> {
     val own = ownSizes(session, face, over)
-    val matched = own.mapNotNull { size ->
-        when (size) {
-            is Annotation.Span -> driven.firstOrNull { sameSize(it.annotation, size) }?.let {
-                DrivenSize(it.label, it.expression, size.copy(text = it.annotation.text))
-            }
-            // A round face's radius is the number that makes it, typed where it shows (owner report 485).
-            is Annotation.Radius -> driven.firstOrNull { sameRadius(it.annotation, size) }?.let {
-                DrivenSize(it.label, it.expression, size.copy(text = it.annotation.text))
-            }
-            else -> null
-        } ?: session.codeDriven(face, size)
-    }
+    val matched = own.mapNotNull { size -> drivenAt(size, driven) ?: session.codeDriven(face, size) }
     // What no number drives is set by moving the face it ends on, as a face move (report 371).
     val moved = own.filterIsInstance<Annotation.Span>().filter { span -> matched.none { sameSize(it.annotation, span) } }
         .mapIndexedNotNull { index, span -> session.faceSpanSize(face, span, index) }
@@ -1512,18 +1517,13 @@ internal fun annotationsOf(
     over: (Vec3) -> Over = { Over.AIR },
 ): List<Annotation> = when (val picked = session.view.selection) {
     // A length or a distance typed where it is drawn is drawn once, as the size to type.
-    is Selection.Edges -> edgeSizes(
-        picked.edges,
-        { key -> session.view.shown.facesOf(key.body).filter { it.face.name in key.faces } },
-        session.view.camera.facing,
-        Units.onModel,
-    ).filterNot { size -> driven.any { it.annotation == size } }.let { shown ->
+    is Selection.Edges -> lineSizes(session, picked).filterNot { size -> drawnDriven(size, driven, blended = false) }.let { shown ->
         // Two edges show the least distance between them within their ends too, where what is shown is not it.
         picked.edges.takeIf { it.size == 2 }?.let { (a, b) ->
             withLeast(session.view.shown, Pick.OnEdge(a), Pick.OnEdge(b), shown, Units.onModel)
         } ?: shown
     }
-    is Selection.Vertices -> vertexSizes(picked.vertices, Units.onModel).filterNot { size -> driven.any { it.annotation == size } }
+    is Selection.Vertices -> lineSizes(session, picked).filterNot { size -> drawnDriven(size, driven, blended = false) }
     // Any two picks, construction geometry among them, show the least distance between them (owner's ask).
     is Selection.Mixed -> (picked.each() + picked.datums.map(Pick::OnDatum)).takeIf { it.size == 2 }?.let { (a, b) ->
         withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel, session.evaluation.datums)
@@ -1536,6 +1536,18 @@ internal fun annotationsOf(
     Selection.Empty -> emptyList()
     // Volumes picked say how much space they take up together.
     else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.view.netVolumeNotes
+}
+
+/** What picked edges or vertices measure, as they are drawn: lengths, radii, angles, distances, where a vertex stands. */
+private fun lineSizes(session: Session, picked: Selection): List<Annotation> = when (picked) {
+    is Selection.Edges -> edgeSizes(
+        picked.edges,
+        { key -> session.view.shown.facesOf(key.body).filter { it.face.name in key.faces } },
+        session.view.camera.facing,
+        Units.onModel,
+    )
+    is Selection.Vertices -> vertexSizes(picked.vertices, Units.onModel)
+    else -> emptyList()
 }
 
 /** What picked [faces] show besides the [driven] sizes, placed by what [over] says they would be drawn over. */

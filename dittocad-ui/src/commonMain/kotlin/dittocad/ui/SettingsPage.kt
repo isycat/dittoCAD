@@ -367,7 +367,15 @@ private fun KeyRow(
             }
         }
         Box(Modifier.width(KEYS_COLUMN)) {
-            if (recording) Recorder(onPressed, onCancel) else KeysChip(keys ?: "None", muted = keys == null, onClick = onRecord)
+            if (recording) {
+                Recorder(
+                    onPressed,
+                    onCancel,
+                    command.id in Keymap.HELD,
+                )
+            } else {
+                KeysChip(keys ?: "None", muted = keys == null, onClick = onRecord)
+            }
         }
         Row(Modifier.width(ACTIONS_COLUMN), horizontalArrangement = Arrangement.End) {
             if (!keymap.isDefault(command.id)) {
@@ -494,10 +502,12 @@ private fun KeysChip(text: String, muted: Boolean, onClick: () -> Unit) {
 
 /**
  * Listens for keys: the first key pressed with its modifiers is taken, a modifier on its own is waited past, Escape
- * stops listening, and so does a click elsewhere.
+ * stops listening, and so does a click elsewhere. For a command [held], a modifier pressed and let go alone is taken.
  */
 @Composable
-private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit) {
+private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit, held: Boolean = false) {
+    // The modifier pressed with nothing else yet, to be taken as it is let go.
+    var alone by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
     // While it listens, every key is its own: the window runs none of them (report 585).
     val recording = LocalRecordingKeys.current
@@ -519,11 +529,14 @@ private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit) {
             }
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
+                    alone = heldName(event.key)?.takeIf { held && isModifier(event.key) }
                     when (val keys = keysOf(event)) {
                         null -> Unit
                         ESCAPE -> onCancel()
                         else -> onPressed(keys)
                     }
+                } else if (event.type == KeyEventType.KeyUp && alone != null && alone == heldName(event.key)) {
+                    alone?.let(onPressed)
                 }
                 true
             }

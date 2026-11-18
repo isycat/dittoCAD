@@ -53,7 +53,7 @@ fun LinkMark(linked: Boolean) {
     }
 }
 
-private const val LINKED = "Linked"
+internal const val LINKED = "Linked"
 private val MARK = 16.dp
 private val MARK_ROOM = 24.dp
 

@@ -492,8 +492,6 @@ private const val OVERLAP_FLOOR = 1e-3
 
 /** Whether two faces lie on one surface over both their extents. */
 internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
-    // Faces on the one surface lie on each other's, however far a file's edges stray off it.
-    if (a.surface === b.surface) return true
     val at = a.edges.first().startVertex.position
     if (!a.surface.coincidesWith(b.surface, tolerance, at)) return false
     val aPoints = a.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }
