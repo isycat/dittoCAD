@@ -161,7 +161,7 @@ object Interference {
                     }
                 }
             }
-            // What is in both is an overlap however thin: no tolerance hides any.
+            // What is in both is an overlap however thin: no tolerance hides any (owner).
             // A screw's thread in its tapped hole, the band between the screw at its nominal size and the hole at the
             // thread's minor size, is no clash (owner report 572).
             val pieces = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> mass.volume > 0.0 }

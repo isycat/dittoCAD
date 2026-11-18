@@ -10,7 +10,7 @@ import kotlin.math.PI
  * The handle the open move tool shows, with the volume's maker where it scales one: three arrows along what it moves'
  * own axes from its origin, as every move handle has, rings about those axes through it, or the scale arrow. With a
  * line picked to rotate about, one ring about that line. Every ring rotates from where what moves stands as the drag
- * starts, so rotations compose into the one rotation. None
+ * starts, so rotations compose into the one rotation (owner, 2026-11-18). None
  * while the tool is closed or moves nothing.
  */
 internal fun Session.toolHandles(): Pair<FeatureId?, List<Handle>>? {
@@ -28,7 +28,7 @@ internal fun Session.toolHandles(): Pair<FeatureId?, List<Handle>>? {
 private fun Session.ringsOf(open: MoveTool): List<Handle> {
     val first = open.movers.first()
     val place = placeOf(first)
-    val at = place.point(originOf(first))
+    val at = open.pivot ?: place.point(originOf(first))
     open.about?.let { line ->
         val centre = line.origin + line.direction * ((at - line.origin) dot line.direction)
         return listOf(ringOf(HandleName.TURN_ABOUT_LINE, Line(centre, line.direction), Target.Spin(open.movers, line), ALONG_ITS_NORMAL))

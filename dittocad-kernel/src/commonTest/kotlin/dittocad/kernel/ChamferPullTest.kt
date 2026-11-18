@@ -22,7 +22,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
- * A chamfer's face pulled along its normal. The part is the
+ * A chamfer's face pulled along its normal (report 381). The part is the
  * owner's column in small: a round post of 17.5 mm with its top rim chamfered 4 mm, a keyway 12 mm wide cut from near
  * the middle out through the rim and down the whole wall, a pocket cut into the chamfer and a pocket in the wall under
  * its rim, both 15 mm from the axis as a rack's teeth are. The chamfer's cone is then one face of two loops: a C that

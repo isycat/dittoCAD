@@ -22,6 +22,8 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A code feature that cuts, adds to or intersects with the bodies its script declares, as an extrusion does with its volume. */
@@ -161,7 +163,7 @@ class CodeOperationsTest {
         assertNear(plateVolume, volume(evaluation, plate), "the plate untouched")
     }
 
-    /** Owner report 605. */
+    /** A script's last expression is its result, an implicit return, with no named value to check. */
     @Test
     fun aScriptsLastExpressionIsItsVolumeAsALambdasIs() {
         listOf(
@@ -183,6 +185,26 @@ class CodeOperationsTest {
         val evaluation = Evaluator(scripts = scripts).evaluate(document)
         val problem = assertIs<FeatureOutcome.Failed>(evaluation.outcomes[FeatureId("F2")]).problem
         assertTrue("makes no volume" in problem.message, problem.message)
+        assertEquals(
+            "val r by param(5.mm)",
+            problem.source?.let {
+                "val r by param(5.mm)\n".substring(it.start, it.end)
+            },
+            "at its last line",
+        )
+        assertNull(problem.edit, "no fix is offered where none is known to make a volume")
+    }
+
+    /** Report 605: a script ending with a value it named is offered the fix. */
+    @Test
+    fun aScriptEndingWithANamedVolumeIsOfferedToEndWithItsName() {
+        val source = "val pin = cylinder(5.mm, 30.mm).move(10.mm, 10.mm, -5.mm)\n"
+        val document = document(Operation.Cut()).updating(FeatureId("F2")) { it.copy(definition = CodeFeature(source, Operation.Cut())) }
+        val problem = assertIs<FeatureOutcome.Failed>(Evaluator(scripts = scripts).evaluate(document).outcomes[FeatureId("F2")]).problem
+        val edit = assertNotNull(problem.edit, "the fix is offered")
+        assertEquals("End it with pin", edit.says)
+        val fixed = document.updating(FeatureId("F2")) { it.copy(definition = CodeFeature(edit.applied(source), Operation.Cut())) }
+        assertIs<FeatureOutcome.Done>(Evaluator(scripts = scripts).evaluate(fixed).outcomes[FeatureId("F2")], "the fix makes the cut")
     }
 
     @Test

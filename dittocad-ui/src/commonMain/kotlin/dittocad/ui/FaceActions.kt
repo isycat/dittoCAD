@@ -8,12 +8,16 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.FaceRotation
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.rotatingFace
+import dittocad.model.document.rotationHolderOf
 import dittocad.model.evaluation.followedOriginalOf
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.middleOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
 
@@ -39,7 +43,7 @@ internal fun Session.pressOrPull(faces: List<FaceKey>) {
  * The flat face picked to turn and the line it turns about, where the picks name both: two flat faces that meet along a
  * straight edge, the second turned about it; a flat face and a straight edge; or a flat face and a round face's axis.
  */
-internal fun Session.turnPicked(): Pair<FaceKey, TurnAxis>? {
+internal fun Session.turnPicked(): Pair<FaceKey, RotationAxis>? {
     val picks = view.selection.picks
     if (picks.vertices.isNotEmpty() || picks.faces.any { toolOf(it.body) != null }) return null
     val (faces, edges) = picks.faces to picks.edges
@@ -47,16 +51,16 @@ internal fun Session.turnPicked(): Pair<FaceKey, TurnAxis>? {
         faces.size == 2 && edges.isEmpty() -> faces.let { (first, second) -> turnOfFaces(first, second) }
         faces.size == 1 && edges.size == 1 && flat(faces.single()) && edges.single().edge.curve is Line ->
             edges.single().faces.map { FaceReference(it.value) }.sortedBy { it.value }.takeIf { it.size == 2 }
-                ?.let { (first, second) -> faces.single() to TurnAxis.Edge(EdgeReference(first, second)) }
+                ?.let { (first, second) -> faces.single() to RotationAxis.Edge(EdgeReference(first, second)) }
         else -> null
     }
 }
 
 /** Of two picked faces, the flat one to turn and what it turns about: the edge they share, or the other's axis. */
-private fun turnOfFaces(first: FaceKey, second: FaceKey): Pair<FaceKey, TurnAxis>? = when {
-    hingeOf(first, second) != null -> second to TurnAxis.Edge(EdgeReference(referenceOf(second), referenceOf(first)))
-    flat(second) && round(first) -> second to TurnAxis.OfFace(referenceOf(first))
-    flat(first) && round(second) -> first to TurnAxis.OfFace(referenceOf(second))
+private fun turnOfFaces(first: FaceKey, second: FaceKey): Pair<FaceKey, RotationAxis>? = when {
+    hingeOf(first, second) != null -> second to RotationAxis.Edge(EdgeReference(referenceOf(second), referenceOf(first)))
+    flat(second) && round(first) -> second to RotationAxis.OfFace(referenceOf(first))
+    flat(first) && round(second) -> first to RotationAxis.OfFace(referenceOf(second))
     else -> null
 }
 
@@ -64,8 +68,16 @@ private fun flat(face: FaceKey) = face.face.surface is Plane
 
 private fun round(face: FaceKey) = face.face.surface is Cylinder || face.face.surface is Cone
 
-/** Turns [face] about [axis], as a new turn with its angle open to type. */
-internal fun Session.turnFace(face: FaceKey, axis: TurnAxis) = add(TURN_BASE, FaceTurnFeature(referenceOf(face), axis, TURN_ANGLE))
+/**
+ * Rotates [face] about [axis], picked for it, a rotation of the face where its rotations are held, its angle open to
+ * type there.
+ */
+internal fun Session.turnFace(face: FaceKey, axis: RotationAxis) {
+    val rotation = FaceRotation(referenceOf(face), axis, TURN_ANGLE)
+    val next = part.rotatingFace(rotation, part.levelFor(FaceMoveFeature(rotation.face, "0 mm"), view.editing, evaluation))
+    change(next)
+    next.rotationHolderOf(rotation.face, axis)?.let { view.select(Selection.Feature(it.id)) }
+}
 
 private fun referenceOf(face: FaceKey) = FaceReference(face.face.name.value)
 
@@ -74,15 +86,35 @@ private const val PRESS_DISTANCE = "5 mm"
 private const val TURN_ANGLE = "10 deg"
 
 /**
- * The rings that tilt flat [face], picked alone, once Rotate is asked for it: about its own two axes in its plane, through its middle, each turning it by a turn of the face, never a move
- * of its volume. None for a face that is not flat.
+ * The rings that tilt flat [face], picked alone, once Rotate is asked for it (owner, 2026-11-18): about its own two
+ * axes in its plane, through its middle, each turning it by a turn of the face, never a move of its volume. None for a
+ * face that is not flat.
  */
 internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
     val plane = face.face.surface as? Plane ?: return emptyList()
-    val corners = face.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct()
-    if (corners.isEmpty()) return emptyList()
-    val middle = corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } * (1.0 / corners.size)
+    if (face.face.edges.isEmpty()) return emptyList()
+    val middle = middleOf(face.face)
     val reference = referenceOf(face)
+    // About the axis picked for it, one ring, round the point of the axis nearest the face's middle.
+    view.faceAxis?.let { axis ->
+        val line = axisLine(axis) ?: return emptyList()
+        val centre = line.origin + line.direction * ((middle - line.origin) dot line.direction)
+        val spin = Target.FaceSpin(reference, Line(line.origin, line.direction), plane.frame.origin, plane.frame.z, face.body, axis = axis)
+        return listOf(
+            Handle(
+                HandleName.TURN_ABOUT_LINE,
+                centre,
+                line.direction,
+                0.0,
+                Moves.Numbers(listOf(Term(spin, 0.0, RADIANS_PER_DEGREE, writing = ::startingAngle))),
+                free = true,
+                // A ring about a line picked, none of the model's axes, as the move tool's about a line is.
+                gizmoAxis = ALONG_ITS_NORMAL,
+                says = { startingAngle(it * RADIANS_PER_DEGREE) },
+                ring = true,
+            ),
+        )
+    }
     return listOf(plane.frame.x, plane.frame.y).mapIndexed { axis, direction ->
         val about = Line(middle, direction.normalized())
         Handle(
@@ -93,7 +125,7 @@ internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
             Moves.Numbers(
                 listOf(
                     Term(
-                        Target.FaceSpin(reference, about, plane.frame.origin, plane.frame.z, face.body),
+                        Target.FaceSpin(reference, about, plane.frame.origin, plane.frame.z, face.body, axis),
                         0.0,
                         RADIANS_PER_DEGREE,
                         writing = ::startingAngle,

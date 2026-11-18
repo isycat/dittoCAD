@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 /**
  * One item of a list the inspector shows, each deleted on its own (a volume's face edits): its [title] heads it, with
  * an icon alone to delete it at the end of that row, then its own rows close together; items stand a clear gap apart,
- * and from what the section shows after them. Every such list goes through this one.
+ * and from what the section shows after them (report 584). Every such list goes through this one.
  */
 @Composable
 fun InspectorItem(title: String, onDelete: () -> Unit, content: @Composable ColumnScope.() -> Unit) {

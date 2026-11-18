@@ -799,8 +799,8 @@ private fun footOf(handle: Handle, camera: Camera, width: Int, height: Int, pixe
     return corners.takeIf { list -> list.all { it != null } }?.map { it!! }
 }
 
-// A ring of the move tool is this share of an arrow's length across, well inside the arrows, drawn through so many points; its angle snaps
-// to these steps of a degree, the large while Ctrl is held, the fine while Shift is.
+// A ring of the move tool is this share of an arrow's length across, well inside the arrows (report 610), drawn through
+// so many points; its angle snaps to these steps of a degree, the large while Ctrl is held, the fine while Shift is.
 private const val RING_SHARE = 0.6f
 private const val RING_POINTS = 72
 private const val ANGLE_STEP = 5.0

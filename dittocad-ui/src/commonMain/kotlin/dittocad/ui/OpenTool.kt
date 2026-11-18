@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.Feature
+import dittocad.model.evaluation.FeatureOutcome
 
 /**
  * A tool open in the part, waiting for the user (docs/ux-standards.md §8): the move tool, or a handle, an extrusion's
@@ -33,6 +34,7 @@ sealed interface OpenTool {
             tool.pointing -> PICK_TO
             tool.waitingFor == Waiting.ORIGIN -> PICK_ORIGIN
             tool.waitingFor == Waiting.AXIS -> PICK_AXIS_LINE
+            tool.waitingFor == Waiting.PIVOT -> PICK_PIVOT_POINT
             else -> MOVE_TOOL_SAYS
         }
         override val applies: Boolean get() = true
@@ -125,7 +127,7 @@ fun Session.applyTool() {
 
 /**
  * Cancels the tool open, as Escape, a right click or Cancel does: all it did is taken back and it closes, nothing waiting
- * for a pick, the part back to plain picking.
+ * for a pick, the part back to plain picking (owner, 2026-11-16).
  */
 fun Session.cancelTool() {
     when (openTool()) {
@@ -148,7 +150,7 @@ fun Session.cancelTool() {
  * Ends the tool open because the user went somewhere else: another edit context, a part or the document whole, another
  * tab, another tool. What it has to apply is applied, as clicking away from a move keeps it; a tool with nothing to apply
  * yet, one waiting for a pick, is cancelled. Every tool ends this one way, so none is ever left open, half done, behind
- * the user's back.
+ * the user's back (report 590).
  */
 fun Session.leaveTool() {
     if (view.leavingTool) return
@@ -166,6 +168,9 @@ fun Session.leaveTool() {
 /** Keeps the feature open in its own context as it is now and leaves its context, the feature picked. */
 private fun Session.applyOperation() {
     val feature = view.operation ?: return
+    // What cannot be made is not applied: the tool stays open, its values there to change and its picks to make, the
+    // reason said (report 637).
+    (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let { return view.announce(Units.written(it.problem.said)) }
     view.enter(view.editing)
     view.select(Selection.Feature(feature))
 }
@@ -173,11 +178,14 @@ private fun Session.applyOperation() {
 /** Takes back all done in the feature open in its own context, its making too where it opened as made, and leaves it. */
 internal fun Session.cancelOperation() {
     val from = operationFrom ?: return
+    // What it was made from is picked again, as if it had never been made.
+    val picked = making?.takeIf { view.operation in it.features }?.from
     view.opening = null
     if (historyLength > from) undo(historyLength - from, forget = true)
     made = null
     making = null
     view.enter(view.editing)
+    picked?.let(view::select)
 }
 
 /** The keys a command is bound to, as the keymap writes them, for buttons to name; null for a command without. */

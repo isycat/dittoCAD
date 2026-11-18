@@ -25,8 +25,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A fillet taken off alone, what it runs on into left as it is: the faces it rounded meet in the sharp edge again, and
- * where a fillet beside it stays, that one ends flat.
+ * A fillet taken off alone, what it runs on into left as it is (report 425): the faces it rounded meet in the sharp
+ * edge again, and where a fillet beside it stays, that one ends flat.
  */
 class CappingTest {
     private val names = { body: Body -> body.faces.mapTo(HashSet()) { it.name } }

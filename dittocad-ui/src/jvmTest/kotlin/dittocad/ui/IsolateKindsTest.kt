@@ -18,8 +18,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Isolated view on anything that makes or changes geometry shows it, never an empty view nor nothing done: a cut, a fillet, a face move and a pattern of cuts show the volume they changed,
- * and an element of cuts that cut nothing in its reach shows its cut's tool, see-through.
+ * Isolated view on anything that makes or changes geometry shows it, never an empty view nor nothing done (owner): a
+ * cut, a fillet, a face move and a pattern of cuts show the volume they changed, and an element of cuts that cut
+ * nothing in its reach shows its cut's tool, see-through.
  */
 class IsolateKindsTest {
     private val plate = ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "8 mm")

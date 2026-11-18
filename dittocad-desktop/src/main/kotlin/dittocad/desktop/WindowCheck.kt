@@ -300,8 +300,8 @@ private class WindowRun(
     /**
      * Changes the window's size [RESIZES] times from this thread, in bursts with no pause, while the GPU's own thread
      * presents a frame for each size it hears of: the window's surface is out of date again and again between being
-     * configured and being drawn on, which ended the process. The process is still here after it, the window answers, the model is presented at the size
-     * the window had first, and the GPU has refused nothing.
+     * configured and being drawn on, which ended the process (owner, 2026-11-16). The process is still here after it,
+     * the window answers, the model is presented at the size the window had first, and the GPU has refused nothing.
      */
     private fun resize(session: Session, at: Pair<Int, Int>) {
         val frame = window() ?: stop("the window is gone")

@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/** owner, 2026-11-16: mirror, by the app's Unlink. */
+/** A mirror is a linked instance and unlinks as any instance does (owner, 2026-11-16), by the app's Unlink. */
 class MirrorUnlinkUiTest {
     @Test
     fun unlinkOnAMirrorMakesItACopyOfItsOwnInOneUndoStep() {

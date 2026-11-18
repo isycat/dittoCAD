@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 649. Every single key bound to a command for the
+ * Report 649. Every single key bound to a command for the
  * selection, pressed with each kind of thing picked, either runs its command or says at the heads-up place why it
  * cannot and what to pick: never nothing. M moves whatever is picked through the one Move.
  */

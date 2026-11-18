@@ -21,7 +21,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 451 on a cut makes copies for each element.
+ * Report 451: clone for each on a cut makes one instance for each element it acts on, changing no geometry, all edited
+ * as one.
  */
 class CloneForEachTest {
     private fun block(x: String) =

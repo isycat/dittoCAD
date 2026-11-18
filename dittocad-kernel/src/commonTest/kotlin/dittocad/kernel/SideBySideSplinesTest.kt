@@ -3,12 +3,14 @@ package dittocad.kernel
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
@@ -43,6 +45,7 @@ private const val SAMPLES = 200
 /** The most cells each search looks at, about a quarter above what it takes. */
 private const val FLANK_CELLS = 66_000L
 private const val ROUND_CELLS = 6_900L
+private const val PLANE_CELLS = 7_700L
 
 private fun helix(radius: Double, lift: Double): BSplineCurve = (PER_TURN * TURNS).let { pieces ->
     BSplineCurve(
@@ -137,5 +140,24 @@ class SideBySideSplinesTest {
             assertTrue(round.beyond(curve.point(curve.knots.last() / 2)) > ABOVE / 2, "the curve lies past the round's side")
         }
         assertTrue(cells <= ROUND_CELLS, "the search looked at $cells cells")
+    }
+
+    /** The same past the round with a plane that answers by its formula, met over the round's own parameters and past its side. */
+    @Test
+    fun aPlanePastASharpRoundsSideIsMetInPatchesAsWideAsTheWallIsFlat() {
+        val round = round()
+        val plane = Plane(Frame.fromZ(Vec3(0.0, ROUND, ROUND + ABOVE), Vec3(0.0, -SLOPE, 1.0).normalized()))
+        val region = Aabb(Vec3(0.0, -ROUND, 0.0), Vec3(RUN, ROUND * 3, ROUND + ABOVE * 2))
+        val before = TracingWork.cells
+        val met = assertIs<SurfaceIntersection.Curves>(intersect(plane, round, Tolerance.DEFAULT, region))
+        val cells = TracingWork.cells - before
+        val curves = met.curves.map { assertIs<IntersectionCurve>(it) }
+        assertTrue(curves.isNotEmpty(), "the plane crosses the wall past the round")
+        curves.forEach { curve ->
+            (0..SAMPLES).map { curve.point(curve.knots.last() * it / SAMPLES) }.forEach {
+                assertTrue(abs(plane.signedDistance(it)) + abs(round.signedDistance(it)) < ON_BOTH, "$it lies on both")
+            }
+        }
+        assertTrue(cells <= PLANE_CELLS, "the search looked at $cells patches")
     }
 }

@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 374, by the app's own commands: a block shelled,
+ * Report 374, a chamfer added after a shell goes after it, by the app's own commands: a block shelled,
  * an upright edge filleted, the fillet's row dragged above the shell's (report 367's steps, which leave every row with
  * its place as its priority), then a bottom edge chamfered. The chamfer applies after the shell.
  */

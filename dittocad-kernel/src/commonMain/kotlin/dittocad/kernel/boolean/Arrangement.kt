@@ -68,6 +68,17 @@ internal class Arrangement(
     private val twins: Map<Face, Face> = met.filter { (face, other) -> twinned(face, other) }.associate { (face, other) -> other to face }
     private val twinOfTarget: Map<Face, Face> = twins.entries.associate { (tool, target) -> target to tool }
 
+    /** How far each of a file's loose edges strays off its faces ([Body.looseness]). */
+    private val strays = target.looseness + tool.looseness
+
+    /**
+     * The vertices where a file's loose edge crosses a face, with how far along the edge its stray may move the
+     * crossing: the stray over the sine of the angle the edge crosses at. A gear's tooth edge running along the other's
+     * flank a fifth of a micron off its own faces crosses it at a third of a degree, tens of microns from where the
+     * curves through it pass.
+     */
+    private val crossedLoosely = HashMap<Vertex, Double>()
+
     private val splits = (splitsAtVertices(target, tool) + splitsAtVertices(tool, target))
         .plus(crossings(target, tool, twins.keys) + crossings(tool, target, twinOfTarget.keys))
         .groupBy({ it.edge }, { it.vertex to it.at })
@@ -82,7 +93,7 @@ internal class Arrangement(
      * off its wall is passed 66 microns off where a floor crosses the seam.
      */
     private val loose: Map<Vertex, Double> = HashMap<Vertex, Double>().also { loose ->
-        (target.looseness + tool.looseness).forEach { (edge, by) ->
+        strays.forEach { (edge, by) ->
             // As far as the edge lies off, as a tangent meeting carries it, and no nearer than LOOSEST_FIT.
             val within = maxOf(LOOSEST_FIT, by * TANGENT_REACH)
             pieces.getValue(edge).flatMap { listOf(it.startVertex, it.endVertex) }.forEach { loose[it] = maxOf(loose[it] ?: 0.0, within) }
@@ -191,6 +202,11 @@ internal class Arrangement(
             val where = face.locate(point, tolerance)
             if (where == Containment.OUTSIDE) return@flatMap emptyList()
             val vertex = vertices.at(point)
+            strays[edge]?.let { stray ->
+                val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
+                val along = if (sine > 0.0) minOf(stray / sine, edge.bounds.size.length) else edge.bounds.size.length
+                crossedLoosely[vertex] = maxOf(crossedLoosely[vertex] ?: 0.0, along)
+            }
             val met = if (where == Containment.BOUNDARY) face.edges.filter { it.distanceTo(point) <= tolerance.linear } else emptyList()
             (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
         }
@@ -358,7 +374,9 @@ internal class Arrangement(
      * through one beyond them is outside a face all along, so leaving it out changes nothing.
      */
     private fun stopsOn(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Pair<Double, Vertex>>? {
-        val stops = stopCandidates(curve, face, other, crossings).flatMap { stopsAt(curve, it) }.sortedBy { it.first }
+        val stops = oncePerPlace(curve, stopCandidates(curve, face, other, crossings).flatMap { stopsAt(curve, it) }.sortedBy { it.t })
+            .onEach { if (it.off > tolerance.linear) stoppedOff[it.vertex] = maxOf(stoppedOff[it.vertex] ?: 0.0, it.off) }
+            .map { it.t to it.vertex }
         val period = curve.period
         return when {
             period == null -> stops
@@ -371,9 +389,7 @@ internal class Arrangement(
     private fun stopCandidates(curve: Curve, face: Face, other: Face, crossings: List<Vec3>): List<Vertex> {
         val shared = face.extent.intersection(other.extent)
         // A file's loose vertex lies as far outside the faces' boxes as off their surfaces.
-        val near = (vertexSet(face) + vertexSet(other)).filter {
-            shared.contains(it.position, maxOf(tolerance.linear, loose[it] ?: 0.0))
-        }
+        val near = (vertexSet(face) + vertexSet(other)).filter { shared.contains(it.position, reachOf(it)) }
         // A curve through a point a surface closes to, as two lines of a cone through its apex, leaves a face holding it
         // there with no edge to say so: it stops there too.
         val closing = (face.surface.closings() + other.surface.closings()).map { it.point }
@@ -381,20 +397,40 @@ internal class Arrangement(
         return (near + (crossings + closing).map(vertices::at)).distinct()
     }
 
+    /** Where a curve stops: at its parameter [t], at [vertex], which lies [off] the curve. */
+    private class Stop(val t: Double, val vertex: Vertex, val off: Double)
+
+    /**
+     * [stops] in the curve's order, one for each place on it: two whose points on the curve lie no further apart than
+     * either vertex lies off it are one place, which the vertex nearer the curve stops it at. A file's loose vertex is
+     * reached as far off as its edge strays, and one a few microns along an edge from where the curve crosses it is
+     * reached at the crossing too; a piece of the curve between the two would end that far from where it runs.
+     */
+    private fun oncePerPlace(curve: Curve, stops: List<Stop>): List<Stop> = stops.fold(emptyList()) { kept, stop ->
+        val last = kept.lastOrNull()
+        when {
+            last == null || last.vertex == stop.vertex -> kept + stop
+            curve.point(last.t).distanceTo(curve.point(stop.t)) > maxOf(last.off, stop.off) -> kept + stop
+            stop.off < last.off -> kept.dropLast(1) + stop
+            else -> kept
+        }
+    }
+
+    /** How far off a curve may pass [vertex] and stop there: the tolerance, or further at a file's loose vertex. */
+    private fun reachOf(vertex: Vertex): Double = maxOf(tolerance.linear, loose[vertex] ?: 0.0, crossedLoosely[vertex] ?: 0.0)
+
     /** Where [curve] passes [vertex]: both ends of a branch that leaves a touching point and comes back to it, else the nearest point. */
-    private fun stopsAt(curve: Curve, vertex: Vertex): List<Pair<Double, Vertex>> {
+    private fun stopsAt(curve: Curve, vertex: Vertex): List<Stop> {
         val ends = (curve as? TouchingBranch)?.let { listOf(0.0, it.span) }.orEmpty()
             .filter { curve.point(it).distanceTo(vertex.position) <= tolerance.linear }
-        if (ends.isNotEmpty()) return ends.map { it to vertex }
+        if (ends.isNotEmpty()) return ends.map { Stop(it, vertex, 0.0) }
         // A piece's curve that runs on past its surface's crease, beside the point the surface closes to, comes by a vertex
         // out there that is none of its own.
-        val held = maxOf(tolerance.linear, loose[vertex] ?: 0.0)
+        val held = reachOf(vertex)
         if ((curve as? IntersectionCurve)?.runsOnPast(vertex.position, held) == true) return emptyList()
         val t = curve.parameter(vertex.position)
         val off = curve.point(t).distanceTo(vertex.position)
-        val stops = off <= held
-        if (stops && off > tolerance.linear) stoppedOff[vertex] = maxOf(stoppedOff[vertex] ?: 0.0, off)
-        return listOfNotNull((t to vertex).takeIf { stops })
+        return listOfNotNull(Stop(t, vertex, off).takeIf { off <= held })
     }
 
     /** A closed section curve that meets neither face's boundary lies wholly inside both faces or outside one. */
@@ -456,6 +492,8 @@ private const val OVERLAP_FLOOR = 1e-3
 
 /** Whether two faces lie on one surface over both their extents. */
 internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
+    // Faces on the one surface lie on each other's, however far a file's edges stray off it.
+    if (a.surface === b.surface) return true
     val at = a.edges.first().startVertex.position
     if (!a.surface.coincidesWith(b.surface, tolerance, at)) return false
     val aPoints = a.edges.flatMap { listOf(it.startVertex.position, it.midpoint) }

@@ -27,8 +27,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A solid read from a STEP file is a solid like any other: its faces push and pull, its edges blend, a cut cuts it and an
- * extrusion of its face adds to it, each as on a solid dittoCAD made.
+ * A solid read from a STEP file is a solid like any other (owner, 2026-11-12): its faces push and pull, its edges
+ * blend, a cut cuts it and an extrusion of its face adds to it, each as on a solid dittoCAD made.
  */
 class ImportedEditingTest {
     private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()

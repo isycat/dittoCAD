@@ -14,11 +14,13 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.EdgeChain
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.Part
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.SnapLink
 import dittocad.model.document.UNSCALED
 import dittocad.model.document.UNTURNED
 import dittocad.model.document.standsIn
@@ -35,7 +37,16 @@ object Upgrades {
         return if (from < CHAINS) Loops(turned, evaluation).upgraded() else turned
     }
 
-    // Before 121 a turn's line in numbers was read in the part's coordinates; before 119 a loop picked was kept as edges.
+    /**
+     * [part], written by format version [from], with each face held in another's plane or at a distance from it a link,
+     * as now, and the links that hold them.
+     */
+    fun linkingHolds(part: Part, evaluation: Evaluation, from: Int): Pair<Part, List<SnapLink>> =
+        if (from < HOLDS_LINKED) HoldsLinked(part, evaluation).linked() else part to emptyList()
+
+    // Before 124 a face held to another was an element; before 121 a turn's line in numbers was read in the part's
+    // coordinates; before 119 a loop picked was kept as edges.
+    private const val HOLDS_LINKED = 124
     private const val LINES_IN_ELEMENTS = 121
     private const val CHAINS = 119
 }
@@ -52,18 +63,18 @@ private class Lines(private val part: Part, private val evaluation: Evaluation) 
     fun upgraded(): Part = part.copy(
         features = part.features.map { feature ->
             if (feature.suppressed) return@map feature
-            val folded = feature.faceTurns.takeIf { turns -> turns.any { it.about is TurnAxis.Fixed } }
-            val apart = (feature.definition as? FaceTurnFeature)?.takeIf { it.about is TurnAxis.Fixed }
+            val folded = feature.faceRotations.takeIf { turns -> turns.any { it.about is RotationAxis.Fixed } }
+            val apart = (feature.definition as? FaceMoveFeature)?.takeIf { move -> move.rotations.any { it.about is RotationAxis.Fixed } }
             when {
-                folded != null -> feature.copy(faceTurns = folded(feature, folded))
-                apart != null -> feature.copy(definition = folded(feature, listOf(apart)).single())
+                folded != null -> feature.copy(faceRotations = folded(feature, folded))
+                apart != null -> feature.copy(definition = apart.copy(rotations = folded(feature, apart.rotations)))
                 else -> feature
             }
         },
     )
 
     /** [turns], made in order by [feature], each about the line it was turned about, read as lines are now. */
-    private fun folded(feature: Feature, turns: List<FaceTurnFeature>): List<FaceTurnFeature> {
+    private fun folded(feature: Feature, turns: List<FaceRotation>): List<FaceRotation> {
         val place = evaluation.frames[part.standsIn(feature)] ?: Transform.IDENTITY
         if (place == Transform.IDENTITY) return turns
         val motion = motionOf(feature, place) ?: return turns
@@ -71,7 +82,7 @@ private class Lines(private val part: Part, private val evaluation: Evaluation) 
         val planes = turns.map { it.face }.distinct().associateWith { face -> planeOf(feature, face)?.carried(motion.inverse()) }
             .toMutableMap()
         return turns.asReversed().map { turn ->
-            val about = turn.about as? TurnAxis.Fixed ?: return@map turn
+            val about = turn.about as? RotationAxis.Fixed ?: return@map turn
             val after = planes[turn.face] ?: return@map turn
             val angle = evaluateExpression(turn.angle, values).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }?.value
                 ?: return@map turn
@@ -82,7 +93,7 @@ private class Lines(private val part: Part, private val evaluation: Evaluation) 
             when {
                 before.holds(read) -> turn
                 before.holds(stored) -> stored.carried(place.inverse()).let { written ->
-                    turn.copy(about = TurnAxis.Fixed(written.origin.list(), written.direction.list()))
+                    turn.copy(about = RotationAxis.Fixed(written.origin.list(), written.direction.list()))
                 }
                 else -> turn
             }

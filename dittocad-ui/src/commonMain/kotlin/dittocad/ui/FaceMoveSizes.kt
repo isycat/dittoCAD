@@ -1,0 +1,79 @@
+package dittocad.ui
+
+import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.Cylinder
+import dittocad.model.document.FaceMoveFeature
+import dittocad.model.evaluation.Problem
+import dittocad.viewport.Annotation
+import dittocad.viewport.FaceKey
+import kotlin.math.sign
+
+/**
+ * The size typed to move a picked face that nothing sizes yet, as its press-pull handle moves it (owner report 629): a
+ * round face's radius, drawn as its own size is and typed there, which the handle's tap opens too; any other face's
+ * distance to move, opened by the tap.
+ */
+internal fun faceMoveSize(session: Session): Pair<DrivenSize, (String) -> Unit>? {
+    val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull() ?: return null
+    val (feature, handles) = handlesShown(session) ?: return null
+    // A face moved already is moved on by the distance of its press-pull, whose own size that handle's tap opens.
+    val moved = feature?.let { session.definitionOf(it) } is FaceMoveFeature
+    val handle = handles.singleOrNull { it.name == HandleName.FACE_MOVE || (moved && it.name == HandleName.DISTANCE) } ?: return null
+    val set = { length: Double ->
+        val reach = handle.reach
+        val changes = handle.drag(length)?.takeIf { reach == null || length in reach }
+        if (changes == null) {
+            session.refuse(Problem("The face cannot move ${startingSize(length - handle.length)} from where it is", at = listOf(handle.at)))
+        } else {
+            session.dragTo(feature, changes)
+        }
+    }
+    val parameters = session.evaluation.parameters.inScope
+    return radiusMove(face, handle, parameters, set) ?: distanceMove(handle, session.view.editingSize, parameters, set)
+}
+
+/** The distance a new press-pull of a flat face moves it, opened by a tap on its handle, [editing] it. */
+private fun distanceMove(
+    handle: Handle,
+    editing: String?,
+    parameters: Map<String, Quantity>,
+    set: (Double) -> Unit,
+): Pair<DrivenSize, (String) -> Unit>? {
+    if (handle.name != HandleName.FACE_MOVE || editing != HandleName.FACE_MOVE) return null
+    val size = DrivenSize(
+        HandleName.FACE_MOVE,
+        startingSize(0.0),
+        Annotation.Note(handle.at, Units.onModel.length(0.0), fixed = true),
+        measured = true,
+        key = HandleName.FACE_MOVE,
+    )
+    return size to { expression -> lengthOf(expression, parameters)?.let { set(handle.length + it) } }
+}
+
+/** A round face's radius, which typed moves the face out from its axis or in toward it by as much as the radius changes. */
+private fun radiusMove(
+    face: FaceKey,
+    handle: Handle,
+    parameters: Map<String, Quantity>,
+    set: (Double) -> Unit,
+): Pair<DrivenSize, (String) -> Unit>? {
+    val cylinder = face.face.surface as? Cylinder ?: return null
+    val axis = cylinder.frame
+    val offset = handle.at - axis.origin
+    val centre = axis.origin + axis.z * (offset dot axis.z)
+    // The face's outside is away from its axis on a post, toward it in a hole: a bigger radius moves one out, the other in.
+    val outward = sign((handle.at - centre) dot handle.direction).takeIf { it != 0.0 } ?: return null
+    val size = DrivenSize(
+        SizeField.RADIUS.label,
+        startingSize(cylinder.radius),
+        Annotation.Radius(centre, handle.at, "R ${Units.onModel.length(cylinder.radius)}"),
+        measured = true,
+        key = if (handle.name == HandleName.FACE_MOVE) HandleName.FACE_MOVE else FACE_RADIUS,
+    )
+    return size to { expression ->
+        lengthOf(expression, parameters)?.let { radius -> set(handle.length + (radius - cylinder.radius) * outward) }
+    }
+}
+
+// The key of a moved round face's radius, apart from the distance of the press-pull that moved it.
+internal const val FACE_RADIUS = "face radius"

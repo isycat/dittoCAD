@@ -10,8 +10,9 @@ internal fun Session.clonable(): Boolean {
 }
 
 /**
- * Clones the one feature selected for each element it acts in: it goes into the first, acting there alone, and a linked copy of it
- * into each other, acting there alone, an edit of any made on all. One undo step; all of them are selected.
+ * Clones the one feature selected for each element it acts in (report 451): it goes into the first, acting there alone,
+ * and a linked copy of it into each other, acting there alone, an edit of any made on all. One undo step; all of them
+ * are selected.
  */
 fun Session.cloneForEach() {
     val feature = (view.selection as? Selection.Feature)?.let { part.featureOrNull(it.id) } ?: return

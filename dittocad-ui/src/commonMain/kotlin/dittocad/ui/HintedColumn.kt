@@ -65,10 +65,11 @@ private const val HALFWAY_SHOWN = 0.15f
 
 /**
  * A column that scrolls, sized by its content up to the room it has, with an arrow wherever there is more to see, as
- * compose-lib's faded edges have them (cardSTUDIO's lists); the middle button scrolls it too. Towards an end with more past it the content
- * itself fades away, to nothing at the very edge, so it runs out of view whatever is behind it: a panel the model shows
- * through has no colour of its own to fade into, and one painted over it stood out as a band. [after] is the room kept after the last of the content, inside what
- * scrolls, so the column itself reaches the edge of what holds it.
+ * compose-lib's faded edges have them (cardSTUDIO's lists); the middle button scrolls it too. Towards an end with more
+ * past it the content itself fades away, to nothing at the very edge, so it runs out of view whatever is behind it: a
+ * panel the model shows through has no colour of its own to fade into, and one painted over it stood out as a band (the
+ * owner, 2026-11-16). [after] is the room kept after the last of the content, inside what scrolls, so the column itself
+ * reaches the edge of what holds it.
  */
 @Composable
 fun HintedColumn(

@@ -23,7 +23,7 @@ import dittocad.model.evaluation.whyNotUnlinkableMirror
 
 /**
  * Unlink for what [choices] are the links of: with one, it cuts it at once; with several, it opens the list of them,
- * as its key does, each cut on its own, or all at once by [all].
+ * as its key does, each cut on its own, or all at once by [all] (owner, 2026-11-16).
  */
 @Composable
 fun UnlinkButton(session: Session, choices: List<LinkChoice>, tip: String, all: () -> Unit) = Box {
@@ -58,7 +58,7 @@ const val ALL_LINKS = "All links"
 
 /**
  * One link Unlink can cut on its own: what it says it is, and the cut. An element may hold several, as its instance link
- * and its features' links.
+ * and its features' links (owner, 2026-11-16).
  */
 class LinkChoice(val label: String, val cut: () -> Unit)
 
@@ -101,7 +101,7 @@ private fun Session.linkedName(feature: FeatureId): String = part.featureOrNull(
 
 /**
  * Unlink as its button and its key run it on what is selected: the one link cut at once; with several, the list of
- * them opened to pick which to cut.
+ * them opened to pick which to cut (owner, 2026-11-16).
  */
 fun Session.unlinkSelected() {
     val choices = when (val selection = view.selection) {

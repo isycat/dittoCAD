@@ -18,8 +18,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Report 452: separate by element creates linked
- * chamfers/fillets/whatevers per element. The link shares their radius, and editing one edits the radius of them all".
+ * Report 452: Separate by element, on the right click menu, makes a linked fillet or chamfer per element, sharing
+ * one radius.
  * A fillet across blocks of two elements becomes one in each, the geometry unchanged, and a radius typed into either
  * changes both.
  */

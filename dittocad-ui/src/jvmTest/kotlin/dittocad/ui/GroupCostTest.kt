@@ -22,7 +22,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A group costs what its volumes dissolved cost, and nothing changed costs nothing. Counted, not timed: files read, bodies meshed and features computed.
+ * A group costs what its volumes dissolved cost, and nothing changed costs nothing (the Wabeco file). Counted, not
+ * timed: files read, bodies meshed and features computed.
  */
 class GroupCostTest {
     private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()

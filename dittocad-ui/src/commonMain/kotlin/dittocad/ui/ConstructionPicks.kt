@@ -12,7 +12,6 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
@@ -21,6 +20,7 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.rotationsHeld
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.FaceKey
@@ -147,9 +147,7 @@ internal object ConstructionPicks {
 fun Session.facePicked(feature: FeatureId, face: FaceKey) {
     if (replacedWith(feature, face)) return
     part.featureOrNull(feature)?.definition.let {
-        if (it is PatternFeature || it is RevolveFeature ||
-            it is FaceTurnFeature
-        ) {
+        if (it is PatternFeature || it is RevolveFeature || part.featureOrNull(feature)?.rotationsHeld?.isNotEmpty() == true) {
             return roundFacePicked(feature, face)
         }
     }

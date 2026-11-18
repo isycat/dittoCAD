@@ -21,7 +21,7 @@ import kotlin.math.abs
 
 /**
  * How [part] can still move, as a mark beside its name: an open lock where it moves, a closed one where it stays; its
- * tooltip says how. On a part or an instance alone, never the document's or an assembly's.
+ * tooltip says how. On a part or an instance alone, never the document's or an assembly's (report 622).
  */
 @Composable
 internal fun FreedomMark(session: Session, part: PartId) {

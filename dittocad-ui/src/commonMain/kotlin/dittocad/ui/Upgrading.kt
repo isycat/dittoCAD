@@ -8,8 +8,13 @@ import dittocad.model.evaluation.Upgrades
  * as the file made it ([Upgrades]); null where it was read as written now, or this is done.
  */
 internal fun Session.upgradedOnOpen(): Document? = document.upgradeFrom?.let { from ->
-    document.copy(
-        upgradeFrom = null,
-        parts = document.parts.map { part -> if (part.link != null) part else Upgrades.of(part, resultOf(part.id).evaluation, from) },
-    )
+    val upgraded = document.parts.map { part ->
+        if (part.link != null) {
+            part to emptyList()
+        } else {
+            val evaluation = resultOf(part.id).evaluation
+            Upgrades.linkingHolds(Upgrades.of(part, evaluation, from), evaluation, from)
+        }
+    }
+    document.copy(upgradeFrom = null, parts = upgraded.map { it.first }, snapLinks = document.snapLinks + upgraded.flatMap { it.second })
 }

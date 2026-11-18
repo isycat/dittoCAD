@@ -16,7 +16,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 574. A part picked whole offers Material, which opens in its
+ * Report 574. A part picked whole offers Material, which opens in its
  * inspector; what is chosen is every volume's, drawn so in the document looked at whole, one step to undo, and an
  * instance of the part is made in it too.
  */

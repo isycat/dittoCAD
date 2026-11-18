@@ -82,6 +82,35 @@ class ScriptEditorTest {
         assertEquals(value.text.length, value.selection.start)
     }
 
+    /** Owner report 605: a script that cuts with no volume says so at its line, and Alt+Enter makes the fix offered. */
+    @Test
+    fun aProblemIsMarkedAtItsLineAndAltEnterMakesItsFix() = uiTest {
+        val source = "val pin = cylinder(5.mm, 30.mm).move(10.mm, 10.mm, -5.mm)\n"
+        val (plate, _) = dittocad.model.document.Part().adding(
+            "plate",
+            dittocad.model.document.ExtrudeFeature(dittocad.model.document.ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm"),
+        )
+        val (part, id) = plate.adding("hole", CodeFeature(source, dittocad.model.document.Operation.Cut()))
+        val session = Session(part, "code")
+        session.view.select(Selection.Feature(id))
+        setContent { DittoTheme { InspectorContent(session) } }
+        waitForIdle()
+        onNodeWithTag(CODE_PROBLEM).assertExists()
+        onNodeWithTag(CODE_FIX).assertExists()
+        val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SCRIPT_EDITOR)))
+        field.requestFocus()
+        field.performKeyInput { withKeyDown(Key.AltLeft) { pressKey(Key.Enter) } }
+        waitForIdle()
+        field.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        waitForIdle()
+        assertEquals(
+            source.trimEnd() + "\npin\n",
+            (session.part.feature(id).definition as CodeFeature).source,
+            "ended with its name and run",
+        )
+        onNodeWithTag(CODE_PROBLEM).assertDoesNotExist()
+    }
+
     @Test
     fun codeTypedAndNotRunIsKeptWhileTheSelectionMovesAway() = uiTest {
         val source = "val size by param(40.mm)\nvolume(\"b\", box(size, size, size))\n"

@@ -13,8 +13,8 @@ import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §11: every tool opens with nothing picked, from the palette, its button or its key, says what it
- * waits for and takes the clicks on the model as its picks, running as soon as they are enough; a shell is offered on a volume or an
- * element whole (645: "no shell tool option while selecting a composite element").
+ * waits for and takes the clicks on the model as its picks, running as soon as they are enough (report 641); a shell is
+ * offered on a volume or an element whole (645: "no shell tool option while selecting a composite element").
  */
 class WaitingToolsTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)

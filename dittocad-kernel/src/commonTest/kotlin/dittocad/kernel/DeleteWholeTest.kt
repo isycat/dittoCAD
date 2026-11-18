@@ -22,7 +22,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * A face that cannot be deleted alone, and what it goes with: the hole, pocket or boss it is
+ * A face that cannot be deleted alone, and what it goes with (report 425): the hole, pocket or boss it is
  * part of, found from the one face. A delete gives a whole solid or is refused; it never gives a solid that is not one,
  * as deleting the wall of a boss on a file's solid did.
  */

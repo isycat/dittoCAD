@@ -145,7 +145,10 @@ model. Three rules apply this in a Boolean or a face edit:
 - **Tolerant vertices only where needed.** `Body.looseness` records how far each edge of a solid strays, with no cap.
   In the imprint (`Arrangement`), a new curve may stop at a vertex of such an edge if it passes within the larger of
   `LOOSEST_FIT` and four times that stray (`TANGENT_REACH`). The factor is needed where a wall meets its round at a
-  tangent: there a small stray across the edge becomes a much larger one along it. Every vertex accepted this way is
+  tangent: there a small stray across the edge becomes a much larger one along it. Where a loose edge crosses a face of the
+  other solid, the crossing may be met as far off as the stray over the sine of the angle it crosses at (two gears'
+  teeth in line contact cross at a third of a degree). Two vertices a curve would stop at that lie at one place on it,
+  nearer each other along it than either lies off it, are one stop: the nearer vertex. Every vertex accepted this way is
   recorded with its distance (`loosened`). Only the ends of loose edges get this extra reach. All other vertices are
   held to the working resolution.
 - **Inherited defects are not new failures.** After an operation, the check runs on the result. A finding the result

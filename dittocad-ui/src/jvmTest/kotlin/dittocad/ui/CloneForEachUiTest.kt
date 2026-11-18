@@ -53,7 +53,7 @@ class CloneForEachUiTest {
         assertEquals(Selection.Rows(cuts.map { Selection.Feature(it.id) }), session.view.selection, "all of them selected")
 
         session.view.select(Selection.Feature(cuts.last().id))
-        // Owner, 2026-11-18
+        // Make independent is on the right click menu
         assertTrue(menuGroups(workspace).flatten().any { it.id == Commands.MAKE_INDEPENDENT }, "on the right button's menu")
         assertTrue(workspace.runCommand(Commands.MAKE_INDEPENDENT))
         assertNull(session.part.feature(cuts.last().id).link, "a cut of its own")

@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 /**
- * Owner report 458.
+ * Report 458.
  * Every row of a level is listed by what it builds on and what builds on it, a sketch as any other, and goes beside any
  * row it is dropped beside, as a sibling, unless that would put it before what it builds on or after what builds on it.
  */

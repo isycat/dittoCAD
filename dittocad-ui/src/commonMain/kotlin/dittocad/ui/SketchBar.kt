@@ -106,9 +106,9 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         }
     }
     Divider()
-    // Made from the sketch or its picked regions: offered only where what is picked is regions, or nothing.
-    // All four ways a sketch makes a volume stand here, so none is hidden in a menu (report 502: "we are missing revolve
-    // and sweep features?"); Sweep is dimmed, saying why in its tooltip, until another sketch gives it a path.
+    // Made from the sketch or its picked regions: offered only where what is picked is regions, or nothing. All four
+    // ways a sketch makes a volume stand here, so none is hidden in a menu (report 502); Sweep is dimmed, saying why in
+    // its tooltip, until another sketch gives it a path.
     if (mode.picked.all { it is SketchItem.Region }) {
         SWEEP_BUTTONS.forEach { (sweep, id, icon) ->
             val command = workspace.commands.firstOrNull { it.id == id }

@@ -2,7 +2,7 @@ package dittocad.ui
 
 import dittocad.code.kotlin.KotlinScripts
 import dittocad.model.document.Document
-import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluator
@@ -21,14 +21,14 @@ internal class SizeSearch(
     private val part: PartId,
     val feature: FeatureId,
     private val step: Double,
-    val with: (FeatureDefinition, Double) -> FeatureDefinition,
+    val with: (Feature, Double) -> Feature,
 ) {
     private val evaluator = Evaluator(scripts = KotlinScripts(), tasks = SideBySide)
 
     /** Whether the feature holds with its size at [value]. */
     private fun holds(value: Double): Boolean {
         val tried = document.updatingPart(part) { edited ->
-            edited.updating(feature) { current -> current.copy(definition = with(current.definition, value)) }
+            edited.updating(feature) { current -> with(current, value) }
         }
         val evaluation = evaluator.evaluate(tried, part)
         return evaluation.outcomes[feature] !is FeatureOutcome.Failed && evaluation.problems.none { it.feature == feature }
@@ -68,7 +68,7 @@ internal fun Session.searchSize(search: SizeSearch, holding: Double?, failing: D
         if (found.isNaN()) {
             view.announce(noneHolds)
         } else {
-            update(search.feature) { it.copy(definition = search.with(it.definition, found)) }
+            update(search.feature) { search.with(it, found) }
         }
     }
 }

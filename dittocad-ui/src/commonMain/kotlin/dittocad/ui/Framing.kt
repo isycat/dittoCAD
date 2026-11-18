@@ -11,16 +11,22 @@ fun PartView.frameAll() {
 }
 
 /**
- * Frames what is picked, or everything shown where nothing is (report 497: "f shortcut should work on selection, only
- * everything when no selection").
+ * Frames what is picked, or everything shown where nothing is (report 497).
  */
 fun PartView.frame() {
     if (selection == Selection.Empty || pickedBounds(session, selection) == null) frameAll() else frameSelection()
 }
 
-/** This camera, projecting and coming face-on as [settings] does, as the user's view settings set it. */
-internal fun Camera.keepingSettingsOf(settings: Camera) =
-    copy(projection = settings.projection, orthoWhenFaceOn = settings.orthoWhenFaceOn, faceOnWithin = settings.faceOnWithin)
+/**
+ * This camera, projecting and coming face-on as [settings] does, as the user's view settings set it, in the frame the
+ * model is drawn in that [settings] is.
+ */
+internal fun Camera.keepingSettingsOf(settings: Camera) = copy(
+    projection = settings.projection,
+    orthoWhenFaceOn = settings.orthoWhenFaceOn,
+    faceOnWithin = settings.faceOnWithin,
+    turn = settings.turn,
+)
 
 /** Frames the selection's faces, edges or vertices, keeping the direction the view looks from; a point, at the same distance. */
 fun PartView.frameSelection() {
@@ -28,7 +34,7 @@ fun PartView.frameSelection() {
     camera = if (bounds.size.length == 0.0) {
         camera.copy(target = bounds.center)
     } else {
-        Camera.framing(bounds, camera.yaw, camera.pitch, camera.projection)
+        Camera.framing(bounds, camera.yaw, camera.pitch, camera.projection).copy(turn = camera.turn)
     }
 }
 

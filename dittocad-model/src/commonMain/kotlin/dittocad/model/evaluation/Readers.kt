@@ -69,3 +69,17 @@ private fun Feature.liesOn(): Set<FeatureId> = (definition as? SketchFeature)?.s
 
 /** Whether [this] feature is solved or placed before any feature applies, as a sketch is, and so takes no place in the order. */
 val Feature.solvedFirst: Boolean get() = !takesAPlace
+
+/**
+ * Every feature of this part, not among [gone], that builds on one of [gone], itself or through others ([buildsOn]): what
+ * would be left with nothing to build on were [gone] deleted, in the part's order (owner report 652).
+ */
+fun Part.builtOn(gone: Set<FeatureId>): List<FeatureId> {
+    val rest = features.filterNot { it.id in gone }.associate { it.id to it.buildsOn() }
+    val found = generateSequence(emptySet<FeatureId>()) { found ->
+        val reach = gone + found
+        val more = rest.filter { (id, on) -> id !in found && on.any(reach::contains) }.keys
+        if (more.isEmpty()) null else found + more
+    }.last()
+    return features.map { it.id }.filter { it in found }
+}

@@ -21,9 +21,10 @@ fun Part.whyNotUnlinkableMirror(mirror: FeatureId): String? {
 }
 
 /**
- * The part with mirror [mirror] unlinked: it becomes a copy of the feature it reflected, made as a volume of its own, reflected in its plane, so it
- * stands as its image stood and follows its own edits from then on, not the source's. It keeps its id; what named the
- * image's faces names the copy's. Null where [whyNotUnlinkableMirror] says why not.
+ * The part with mirror [mirror] unlinked (owner, 2026-11-16: a mirror is linked, and unlinks as an instance does): it
+ * becomes a copy of the feature it reflected, made as a volume of its own, reflected in its plane, so it stands as its
+ * image stood and follows its own edits from then on, not the source's. It keeps its id; what named the image's faces
+ * names the copy's. Null where [whyNotUnlinkableMirror] says why not.
  */
 fun Part.unlinkingMirror(mirror: FeatureId): Part? {
     if (whyNotUnlinkableMirror(mirror) != null) return null

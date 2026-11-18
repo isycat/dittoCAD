@@ -8,11 +8,12 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.alone
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
@@ -44,15 +45,14 @@ class FaceHoldsTest {
         session.view.select(Selection.Faces(listOf(session.flat(-Vec3.Z), session.flat(Vec3.Z))))
         assertFalse(workspace.runsOnPicks(Commands.MAKE_PARALLEL), "parallel already")
         assertTrue(workspace.runCommand(Commands.HOLD_DISTANCE))
-        val held = session.part.features.last()
-        assertEquals("20 mm", assertIs<FaceConstraintFeature>(held.definition).distance, "held where it is")
-        assertEquals(Opening(held.id, SizeField.DISTANCE), session.view.opening, "open to type")
-        val drawn = assertNotNull(heldSize(held.definition as FaceConstraintFeature, session.view.shown), "drawn between the faces")
-        assertIs<Annotation.Span>(drawn.annotation)
-        // Typed into the distance drawn between the two faces picked, it is the constraint's to set.
+        // A hold is a link (Model: links): the top's extension follows the bottom, standing off it as far as it is now.
+        val link = session.document.snapLinks.single()
+        assertEquals("20 mm", link.offset, "held where it is")
+        assertTrue(session.part.features.none { it.definition is FaceConstraintFeature }, "no element for a dependency")
+        // Typed into the distance drawn between the two faces picked, it is the link's to set.
         session.view.select(Selection.Faces(listOf(session.flat(-Vec3.Z), session.flat(Vec3.Z))))
         relationSizes(session).single { it.first.label == RelationKind.BETWEEN_PLANES.label }.second("30 mm")
-        assertEquals("30 mm", (session.part.features.last().definition as FaceConstraintFeature).distance)
+        assertEquals("30 mm", session.document.snapLinks.single().offset)
         assertEquals(40.0 * 30.0 * 30.0, session.volume(), 1e-6)
         session.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "50 mm")) }
         assertEquals(40.0 * 30.0 * 30.0, session.volume(), 1e-6, "the block made taller, its top still held 30 up")
@@ -61,8 +61,8 @@ class FaceHoldsTest {
 
     @Test
     fun aTurnedTopMadeParallelToTheBottomIsLevelAgain() {
-        val about = TurnAxis.Edge(EdgeReference(FaceReference("F1.top"), FaceReference("F1.side0")))
-        val session = Session(block.adding("tilt", FaceTurnFeature(FaceReference("F1.top"), about, "10 deg")).first, "tilted")
+        val about = RotationAxis.Edge(EdgeReference(FaceReference("F1.top"), FaceReference("F1.side0")))
+        val session = Session(block.adding("tilt", FaceRotation(FaceReference("F1.top"), about, "10 deg").alone()).first, "tilted")
         val top = session.view.shown.faces.single { it.face.name.value == "F1.top" }
         session.view.select(Selection.Faces(listOf(session.flat(-Vec3.Z), top)))
         assertFalse(Workspace(session).runsOnPicks(Commands.HOLD_DISTANCE), "no one distance between faces that lean")

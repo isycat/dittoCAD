@@ -164,7 +164,8 @@ private fun edgeSize(face: Face, edge: Edge, view: Vec3, tolerance: Tolerance, n
 
 /**
  * A round thing's radius from [centre], square to [axis] and drawn square to the view where it can be: a circle, a
- * cylinder and a sphere are sized by their radius, as an arc is and as their features are made, never by a diameter.
+ * cylinder and a sphere are sized by their radius, as an arc is and as their features are made, never by a diameter
+ * (report 485).
  */
 private fun across(centre: Vec3, axis: Vec3, radius: Double, view: Vec3, notation: Notation): Annotation {
     val sideways = (axis cross view).takeIf { it.length > SIDEWAYS_MIN } ?: axis.anyPerpendicular()

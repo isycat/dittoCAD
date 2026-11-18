@@ -8,8 +8,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * owner, 2026-11-16, linked, "with
- * unlink option as per normal". Copy as instance and Unlink act on a part and on an assembly as on an element.
+ * The same instancing as an element's, linked, with Unlink. Copy as instance and Unlink act on a part and on an
+ * assembly as on an element.
  */
 class AssemblyInstancesTest {
     private fun workspace() = Workspace(Session(BracketModel.document(), BracketModel.TITLE))

@@ -18,7 +18,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Smoke-model, 2026-11-18: block moved point to point onto a corner of "through hole", : the link made it build on the hole, which then could no longer cut it. A move never offers a link
+ * Smoke-model, 2026-11-18: block moved point to point onto a corner of "through hole", then the code block could no
+ * longer be cut: the link made it build on the hole, which then could no longer cut it. A move never offers a link
  * to a place made by what cuts the volume it moves; to any other place it still does.
  */
 class MoveLinkCutTest {
@@ -71,7 +72,7 @@ class MoveLinkCutTest {
         assertNotNull(session.linkOffer, "the plate's own corner is offered")
     }
 
-    /** Making a link confirms the move. */
+    /** Create link applies the move, as Yes and Always do. */
     @Test
     fun makingTheLinkConfirmsTheMove() {
         listOf(LinkAnswer.YES, LinkAnswer.ALWAYS).forEach { answer ->
@@ -85,7 +86,7 @@ class MoveLinkCutTest {
     }
 
     /**
-     * Smoke-model, 2026-11-18: "i move the top and there is an error". Block's top dragged level with a face made after
+     * Smoke-model, 2026-11-18: moving the top failed. Block's top dragged level with a face made after
      * the hole, a raise of the plate's top, which waits for the hole: a link there would put block after the hole, which
      * would then no longer cut it. No link is offered, and the hole still cuts block with nothing wrong.
      */

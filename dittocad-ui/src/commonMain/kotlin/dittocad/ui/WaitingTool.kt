@@ -1,9 +1,10 @@
 package dittocad.ui
 
 /**
- * A tool chosen before what it works on is picked: it opens, says what it waits for, and takes each click on the model as a pick, added
- * or taken out, in any order; as soon as the picks are enough it runs, opening its own operation as it would have from a
- * selection. Escape or Cancel closes it and picks again what was picked [before] (docs/ux-standards.md §11).
+ * A tool chosen before what it works on is picked (report 641): it opens, says what it waits for, and takes each click
+ * on the model as a pick, added or taken out, in any order; as soon as the picks are enough it runs, opening its own
+ * operation as it would have from a selection. Escape or Cancel closes it and picks again what was picked [before]
+ * (docs/ux-standards.md §11).
  */
 class WaitingTool(
     val command: Command,
@@ -26,7 +27,7 @@ internal object WaitingTools {
         Commands.CUT to "Pick the volumes to cut",
         Commands.CUT_WITH_FACE to "Pick a flat face to cut with",
         Commands.PRESS_PULL to "Pick the faces to move",
-        Commands.TURN_FACE to "Pick a flat face, and an edge or a line to turn it about",
+        Commands.TURN_FACE to "Pick a flat face, and an edge or a line to rotate it about",
         Commands.MAKE_PARALLEL to "Pick two flat faces",
         Commands.HOLD_DISTANCE to "Pick two parallel faces",
         Commands.MAKE_COINCIDENT to "Pick two parallel faces",

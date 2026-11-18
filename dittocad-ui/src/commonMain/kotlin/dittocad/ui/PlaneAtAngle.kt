@@ -11,7 +11,7 @@ import dittocad.viewport.EdgeKey
 import kotlin.math.abs
 
 /**
- * Plane at angle about line: a plane through the straight edge or construction line
+ * Plane at angle about line (report 614): a plane through the straight edge or construction line
  * picked, turned about it from a plane through it that the user can see. About an edge, the angle is measured from a
  * flat face the edge bounds, positive out of the volume, so 0° lies on the face and 90° stands square to it; about a
  * construction line, from the model's plane that holds it nearest square to it.
@@ -25,9 +25,9 @@ internal object PlaneAtAngle {
     }
 
     /**
-     * The line through the one point picked square to the one straight line picked with it: off the line, towards the point, from the
-     * point at 0; on it, at 0 along the face the edge bounds or the model's plane that holds the line, its angle about the
-     * line open to type, or dragged by a ring, either way.
+     * The line through the one point picked square to the one straight line picked with it (owner, 2026-11-18): off the
+     * line, towards the point, from the point at 0; on it, at 0 along the face the edge bounds or the model's plane
+     * that holds the line, its angle about the line open to type, or dragged by a ring, either way.
      */
     fun lineNormal(session: Session): Datum? {
         val inputs = session.constructionInputs().takeIf { it.only(points = 1, lines = 1) } ?: return null

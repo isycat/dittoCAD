@@ -287,6 +287,12 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
     /** How far each edge strays from the surface ([straysOf]). */
     internal val strays: Map<Edge, Double> by cached { straysOf(this) }
 
+    /**
+     * How far past its edges' box the face may reach: as far as a file's edge strays off the surface beyond the model
+     * resolution, the face's own boundary on its surface lying that far from the edge.
+     */
+    internal val reach: Double by cached { strays.values.filter { it > Tolerance.DEFAULT.linear }.maxOrNull() ?: 0.0 }
+
     private val measuring = cached { measureOf(this) }
 
     /** What the face adds to its solid's volume, area and moments ([measureOf]), integrated once whichever solids hold it. */
@@ -407,6 +413,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     val properties: MassProperties by cached { MassProperties.of(this) }
 
     val bounds: Aabb by cached { faces.map(Face::bounds).reduce(Aabb::union) }
+
+    /** A box holding every face whole ([extent]): [bounds], grown where a file's face reaches past its edges. */
+    internal val extent: Aabb by cached { faces.map { it.extent }.reduce(Aabb::union) }
 
     /** The boxes holding each whole face, in a tree, to find the faces near a point or a ray without testing them all. */
     internal val faceTree: BoxTree by cached { BoxTree(faces.map { it.extent }) }

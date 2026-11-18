@@ -12,8 +12,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 636: Combine children. A tray and a boss standing
- * in it, grouped: one solid, its faces and edges where the boss meets the floor there to pick.
+ * Report 636: Combine children is on by default, and the edges of the combined solid can be picked. A tray and a boss
+ * standing in it, grouped: one solid, its faces and edges where the boss meets the floor there to pick.
  */
 class CombinedElementTest {
     private fun part(): Part {
@@ -48,8 +48,8 @@ class CombinedElementTest {
     }
 
     /**
-     * Her words. Inside the element, the tray and the boss are pieces of their own to pick;
-     * out of it, in the part, the one solid again.
+     * Distinct pieces are seen only in the composite element's own edit context. Inside the element, the tray and the
+     * boss are pieces of their own to pick; out of it, in the part, the one solid again.
      */
     @Test
     fun piecesAreShownApartOnlyInsideTheElement() {

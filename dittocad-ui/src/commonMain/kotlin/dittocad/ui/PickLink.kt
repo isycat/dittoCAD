@@ -15,7 +15,7 @@ import androidx.compose.ui.text.style.TextDecoration
 /**
  * A link to something on the model or in the document: [words] in the link colour, underlined; pointing at it lights
  * [target] as its row in the elements panel does, a click picks it. Every name the inspector lists of what is picked, or
- * of what something lies on, is one.
+ * of what something lies on, is one (report 620).
  */
 @Composable
 fun PickLink(session: Session, target: Selection, words: String, tag: String = PICK_LINK) = Text(

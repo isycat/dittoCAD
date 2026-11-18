@@ -11,7 +11,7 @@ import androidx.compose.ui.platform.testTag
 
 /**
  * The mark beside a control whose value comes from somewhere else: an instance's from its source, a part's from the
- * assembly it is in. A small [icon], its
+ * assembly it is in (report 621). A small [icon], its
  * [tooltip] saying where the value is set; a link like any other: pointing at it lights [source], a click selects it.
  * Never a sentence under the control (docs/ux-standards.md, "Inherited values").
  */

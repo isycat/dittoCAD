@@ -9,7 +9,8 @@ import dittocad.model.document.PatternFeature
 /**
  * The face of the original that [face] repeats, where it is a face of a pattern's, a mirror's or an instance's copy,
  * through copies of copies; else [face] itself. A copy's faces are its maker's id, a pattern's the copy's place after
- * it, then the face it copies, so an edit made on any copy is made on the original and every copy follows it.
+ * it, then the face it copies, so an edit made on any copy is made on the original and every copy follows it (owner,
+ * 2026-11-16).
  */
 fun Part.originalOf(face: FaceName): FaceName = generateSequence(face) { copied(it)?.first }.last()
 

@@ -7,10 +7,11 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.holding
+import dittocad.model.document.rotationsHeld
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
 import kotlin.math.acos
@@ -50,10 +51,10 @@ class FaceActionsTest {
         val (front, top) = flat(Vec3.Y * -1.0) to flat(Vec3.Z)
         session.view.select(Selection.Faces(listOf(front, top)))
         assertTrue(workspace.runCommand(Commands.TURN_FACE))
-        val turn = assertIs<FaceTurnFeature>(session.part.features.last().definition)
+        val turn = session.part.features.flatMap { it.rotationsHeld }.single()
         assertEquals(top.face.name.value, turn.face.value, "the top")
         assertEquals(
-            TurnAxis.Edge(EdgeReference(turn.face, FaceReference(front.face.name.value))),
+            RotationAxis.Edge(EdgeReference(turn.face, FaceReference(front.face.name.value))),
             turn.about,
             "about its edge with the front",
         )
@@ -69,11 +70,13 @@ class FaceActionsTest {
             .first { it.faces == setOf(front.face.name, bottom.face.name) }
         session.view.select(Selection.Mixed(listOf(top), listOf(low), emptyList()))
         assertTrue(workspace.runCommand(Commands.TURN_FACE))
-        val turn = assertIs<FaceTurnFeature>(session.part.features.last().definition)
-        assertIs<TurnAxis.Edge>(turn.about)
+        // The rotation is an attribute of what made the face, never an element of its own.
+        val holder = session.part.features.single { it.rotationsHeld.isNotEmpty() }
+        val turn = holder.rotationsHeld.single()
+        assertIs<RotationAxis.Edge>(turn.about)
         assertEquals(emptyList(), session.evaluation.problems, "the top turned about a line below it")
-        session.update(session.part.features.last().id) {
-            it.copy(definition = turn.copy(about = TurnAxis.Principal(Axis.X, listOf("0 mm", "10 mm", "10 mm"))))
+        session.update(holder.id) {
+            it.holding(listOf(turn.copy(about = RotationAxis.Principal(Axis.X, listOf("0 mm", "10 mm", "10 mm")))))
         }
         assertEquals(emptyList(), session.evaluation.problems, "and about a line along X through a point")
     }

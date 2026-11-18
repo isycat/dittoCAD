@@ -8,7 +8,7 @@ import kotlin.test.Test
 
 /**
  * A picked round face shows its radius, never a diameter, and where a number drives it, as the sample's hole's radius
- * parameter does, that size is clicked and typed like any other.
+ * parameter does, that size is clicked and typed like any other (report 485).
  */
 @OptIn(ExperimentalTestApi::class)
 class RoundSizesTest {

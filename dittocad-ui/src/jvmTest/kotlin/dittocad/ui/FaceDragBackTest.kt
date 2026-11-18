@@ -14,7 +14,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 576, Wabeco's. A round
+ * Report 576, Wabeco's "Plateau rond": a face dragged up drags back down. A round
  * table read from a file, four slots cut down into its top: its top pulled up, then pushed back down past where it
  * started, as far as the slots let it.
  */

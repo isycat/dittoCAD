@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -90,6 +91,7 @@ import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.components.SlimDialog
 import com.isycat.compose.ui.TitleBarWindow
 import dittocad.model.document.ElementId
+import dittocad.model.evaluation.assembly
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.time.Duration
@@ -203,7 +205,7 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
 
 /**
  * A click on anything but a text field leaves the keyboard with the window, whatever was clicked or where the press was
- * let go: no button, row or card keeps it to take the
+ * let go (report 585): no button, row or card keeps it to take the
  * next keys, so a click cancelled by moving off a card leaves nothing to press. Tab still moves the keyboard between them.
  */
 private suspend fun PointerInputScope.keyboardStaysHome(workspace: Workspace, home: FocusRequester) = awaitPointerEventScope {
@@ -232,7 +234,8 @@ private suspend fun PointerInputScope.keyboardStaysHome(workspace: Workspace, ho
 internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
     if (workspace.recordingKeys) return false
     if (!(event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)) return false
-    // While a field or anything else has the keyboard, its keys are its own: only the chords no field uses go past it.
+    // While a field or anything else has the keyboard, its keys are its own: only the chords no field uses go past it
+    // (report 640).
     val ran = (!workspace.keysOwned || passesFields(event)) && handleKey(workspace, event)
     return ran || (!workspace.keysOwned && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
 }
@@ -478,7 +481,7 @@ private fun EditingPath(session: Session, keys: String?, modifier: Modifier) {
     // A sketch open is the innermost edit context, the last step of the path, as an element or an operation is.
     val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
     val inside = editing != null || operation != null || sketch != null
-    val pathShown = session.view.inPart && (inside || session.document.parts.size > 1)
+    val pathShown = session.view.assembly != null || (session.view.inPart && (inside || session.document.parts.size > 1))
     if (!pathShown && !session.view.isolated) return
     FloatingSurface(modifier.testTag(EDITING_PATH)) {
         Row(Modifier.padding(start = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -505,6 +508,29 @@ private fun Isolation(session: Session) {
 
 @Composable
 private fun Path(session: Session, keys: String?) {
+    val view = session.view
+    // The assemblies open, the outermost first, each a step in: the one looked at whole, or the ones holding the part.
+    val assemblies = view.assembly?.let { open ->
+        generateSequence(open) { session.document.assembly(it).parent }.toList().reversed()
+    }.orEmpty()
+    assemblies.forEachIndexed { at, id ->
+        if (at > 0) PathArrow()
+        Crumb(Icons.Outlined.Widgets, "Assembly", session.document.assembly(id).name, current = !view.inPart && id == view.assembly) {
+            view.enterAssembly(id)
+        }
+    }
+    if (view.inPart) {
+        if (assemblies.isNotEmpty()) PathArrow()
+        PartPath(session, keys)
+    } else {
+        val parent = view.assembly?.let { session.document.assembly(it).parent }
+        val up = parent?.let { session.document.assembly(it).name } ?: session.title
+        PanelButton(Icons.Outlined.Close, "Back to $up" + keys?.let { " ($it)" }.orEmpty()) { view.leaveAssembly() }
+    }
+}
+
+@Composable
+private fun PartPath(session: Session, keys: String?) {
     val editing = session.view.editing
     val operation = session.view.operation?.let { id -> session.part.featureOrNull(id) }
     val sketch = session.view.sketch.feature?.let { id -> session.part.featureOrNull(id) }
@@ -537,7 +563,7 @@ private fun Path(session: Session, keys: String?) {
     val up = when {
         sketch != null -> operation?.name ?: editing?.let { part.element(it).name } ?: part.name
         operation != null -> editing?.let { part.element(it).name } ?: part.name
-        editing == null -> session.title
+        editing == null -> session.view.assembly?.let { session.document.assembly(it).name } ?: session.title
         parent == null -> part.name
         else -> part.element(parent).name
     }
@@ -747,8 +773,8 @@ internal fun LetteredMenu(workspace: Workspace, groups: List<List<Command>>, clo
 }
 
 /**
- * What the right button's menu holds, by what it was opened on: on an item, only what acts on that item; on the void, the view's commands and
- * what can be made in the context. Nothing appears where it does not apply.
+ * What the right button's menu holds, by what it was opened on (report 260): on an item, only what acts on that item;
+ * on the void, the view's commands and what can be made in the context. Nothing appears where it does not apply.
  */
 internal fun menuGroups(workspace: Workspace): List<List<Command>> {
     val view = workspace.front?.view
@@ -844,7 +870,8 @@ private fun Confirmation(title: String, question: String, detail: String, answer
 const val CONFIRMATION = "confirmation"
 
 /**
- * The commands that can run where the window is now, and only those: the selection's actions first, then those run from it last, each with its menu, icon and keys.
+ * The commands that can run where the window is now, and only those (owner, 2026-11-18): the selection's actions first,
+ * then those run from it last, each with its menu, icon and keys.
  */
 @Composable
 private fun Palette(workspace: Workspace) {

@@ -15,8 +15,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * docs/ux-standards.md §2 and §3: the hold time is a setting every hold reads; a right click on a tool with a hold menu opens it (612); every way's tooltip names the keys that reach it, its
- * own or its tool's and then its letter (627: "not showing hotkey").
+ * docs/ux-standards.md §2 and §3: the hold time is a setting every hold reads (report 626); a right click on a tool
+ * with a hold menu opens it (612); every way's tooltip names the keys that reach it, its own or its tool's and then its
+ * letter (627: "not showing hotkey").
  */
 @OptIn(ExperimentalTestApi::class)
 class HoldInputsTest {

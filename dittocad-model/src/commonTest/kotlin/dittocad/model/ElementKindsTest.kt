@@ -27,13 +27,13 @@ class ElementKindsTest {
         assertTrue(
             unlisted.isEmpty(),
             "element kinds $unlisted are not in docs/ux-standards.md §0 Element kinds: is each a thing a person would " +
-                "point at, or an operation that should change parameters of existing elements instead?",
+                "point at, or an operation that should change parameters of existing elements instead? $APPROVAL",
         )
     }
 
     @Test
     fun yesterdaysKindsAreAllStillThere() {
-        assertEquals(emptySet(), BASELINE - kinds, "kinds of 2026-11-15 gone without the doc saying so")
+        assertEquals(emptySet(), BASELINE - kinds - REMOVED.keys, "kinds of 2026-11-15 gone without the doc saying so. $APPROVAL")
     }
 
     /**
@@ -47,7 +47,7 @@ class ElementKindsTest {
         val written = DocumentFormat.encode(document)
         assertTrue(written.contains("\"construction\""), "a linked midpoint is written as construction: $written")
         assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
-        assertEquals(17, kinds.size, "the element kinds stay the 17 the owner confirmed")
+        assertEquals(16, kinds.size, "the element kinds stay the 16 the owner confirmed. $APPROVAL")
     }
 
     /** A line or plane through places on the model (format 97) is construction too, a line or a plane as any is. */
@@ -58,7 +58,7 @@ class ElementKindsTest {
         val written = DocumentFormat.encode(document)
         assertTrue(written.contains("\"construction\""), "written as construction: $written")
         assertEquals(document.parts.single().features, DocumentFormat.decode(written).parts.single().features, "and read back")
-        assertEquals(17, kinds.size, "the element kinds stay the 17 the owner confirmed")
+        assertEquals(16, kinds.size, "the element kinds stay the 16 the owner confirmed. $APPROVAL")
     }
 
     private companion object {
@@ -68,8 +68,16 @@ class ElementKindsTest {
             "pattern", "plane-cut", "press-pull", "revolve", "shell", "sketch", "sweep", "turn-face",
         )
 
+        // Kinds taken out, each an operation or an attribute dressed up as an element, with where it went.
+        val REMOVED = mapOf(
+            "turn-face" to "format 123: a face's rotation is an attribute of what made the face, or of its extension or cut",
+        )
+
         // Each kind, with why a person would call it a thing (docs/ux-standards.md §0).
-        val STUFF: Map<String, String> = BASELINE.associateWith { "in the set of 2026-11-15" }
+        val STUFF: Map<String, String> = (BASELINE - REMOVED.keys).associateWith { "in the set of 2026-11-15" }
+
+        const val APPROVAL = "Adding, removing or renaming a kind of element needs the owner's explicit approval first " +
+            "(docs/ux-standards.md, Object model): an element is a thing; a move, a rotation or a dependency is an attribute or a link."
 
         // Kinds added since 2026-11-15 and not yet taken out; none now. (Move went in format 82, the sphere kind in 84,
         // a sphere being a solid, and the instance kind in 85, an instance being an element linked to its source.)

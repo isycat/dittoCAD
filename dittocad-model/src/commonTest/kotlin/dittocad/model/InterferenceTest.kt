@@ -49,7 +49,8 @@ class InterferenceTest {
     }
 
     /**
-     * Every overlap counts, however thin, where the document's overlap warning threshold is nothing, as it is until set: a cube a micron into another, a pin a few
+     * Every overlap counts, however thin, where the document's overlap warning threshold is nothing, as it is until set
+     * (owner, 2026-11-18): a cube a micron into another, a pin a few
      * microns larger than its bore. Set to a length, overlaps no thicker than it are not warned of, but counted.
      */
     @Test

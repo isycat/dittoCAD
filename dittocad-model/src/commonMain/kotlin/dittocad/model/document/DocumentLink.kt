@@ -3,9 +3,10 @@ package dittocad.model.document
 import kotlinx.serialization.Serializable
 
 /**
- * What makes a part an import of part [part] of the document in [file], named [name] there. The part holds what the source was made of when it was last refreshed, so the
- * document opens without the other file; only its parameters' values are its own, kept in [values] by name over the
- * source's ("parameters must be supported through imports").
+ * What makes a part an import of part [part] of the document in [file], named [name] there (report 516). The part holds
+ * what the source was made of when it was last refreshed, so the document opens without the other file; only its
+ * parameters' values are its own, kept in [values] by name over the source's ("parameters must be supported through
+ * imports").
  */
 @Serializable
 data class DocumentLink(val file: String, val part: PartId, val name: String, val values: Map<String, String> = emptyMap())

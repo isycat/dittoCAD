@@ -33,7 +33,7 @@ import kotlin.test.assertTrue
 
 /**
  * Where a column that scrolls ends: at the very edge of what holds it, its content fading away to whatever is behind,
- * with nothing painted over it and no strip left under the arrow.
+ * with nothing painted over it and no strip left under the arrow (owner, 2026-11-16).
  */
 @OptIn(ExperimentalTestApi::class)
 class ScrollEndTest {

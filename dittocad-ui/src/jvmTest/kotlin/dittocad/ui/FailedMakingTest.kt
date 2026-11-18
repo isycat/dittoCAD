@@ -10,6 +10,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * What fails as it is made is not kept (owner report 308): no element is left in the list, nothing to undo or redo,
@@ -26,16 +27,20 @@ class FailedMakingTest {
     }
 
     @Test
-    fun aChamferThatFailsAsItIsMadeIsNotKept() {
+    fun aBlendThatFailsAsItIsMadeStaysOpenAndCancelTakesItBack() {
+        // Owner report 637 (in place of 308): kept open to put right, more edges to pick or a smaller size to type.
         val session = small()
         val picked = session.view.selection
         BlendShape.entries.forEach { shape ->
             session.blend(Blended((picked as Selection.Edges).edges), shape)
-            assertEquals(listOf("b"), session.part.features.map { it.name }, "$shape: nothing left in the list")
-            assertEquals(emptyList(), session.evaluation.problems, "$shape")
+            val made = session.part.features.last()
+            assertTrue(made.definition is BlendFeature, "$shape: kept")
+            assertEquals(made.id, session.view.operation, "$shape: its tool open")
+            assertNotNull(session.failures().singleOrNull { it.feature == made.id }, "$shape: why, said")
+            session.cancelTool()
+            assertEquals(listOf("b"), session.part.features.map { it.name }, "$shape: cancelled, nothing left in the list")
             assertFalse(session.canUndo || session.canRedo, "$shape: nothing to undo or redo")
             assertEquals(picked, session.view.selection, "$shape: the edge still picked")
-            assertNotNull(session.view.refused, "$shape: why, in the heads-up")
         }
     }
 

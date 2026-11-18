@@ -16,8 +16,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A face's own length that ends on a round: a box 276 long with its edges rounded 2 mm has a top 272 long; setting that to 282 pulls the end
- * face past the round 10 mm, as pulling the end face 10 mm does: the box's own length goes to 286.
+ * A face's own length that ends on a round (report 513, pulling a face does what editing its dimension does): a box 276
+ * long with its edges rounded 2 mm has a top 272 long; setting that to 282 pulls the end face past the round 10 mm, as
+ * pulling the end face 10 mm does: the box's own length goes to 286.
  */
 class SpanPastRoundTest {
     private fun box(): Pair<Session, FeatureId> {

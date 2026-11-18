@@ -277,7 +277,8 @@ private fun SizesAndHandles(
             val sized = withRelationSizes(session, sizesShown(session, session.evaluation.parameters.inScope, aim, over, labelPixels))
             val handles = handlesShown(session)
             val follows = session.view.reaching != null || handles != null || drawingSizes(session).isNotEmpty() ||
-                dragSize(session).isNotEmpty() || sized.first.isNotEmpty() || annotationsOf(session, sized.first, over).isNotEmpty()
+                dragSize(session, sized.first).isNotEmpty() || sized.first.isNotEmpty() ||
+                annotationsOf(session, sized.first, over).isNotEmpty()
             Following(follows, aim, over, sized, handles)
         }
     }
@@ -314,7 +315,7 @@ private fun SizesAndHandles(
     val handleSpots = shownHandles?.second.orEmpty().filter { it.gizmoAxis == null }.mapNotNull { onScreen(it, camera, width, height) }
         .map { it.at to it.along }
     Dimensions(
-        annotationsOf(session, driven, over) + drawingSizes(session) + dragSize(session),
+        annotationsOf(session, driven, over) + drawingSizes(session) + dragSize(session, driven),
         camera,
         width,
         height,
@@ -467,6 +468,16 @@ private class Picture(
             facesThrough(at).map(Pick::OnFace) + hiddenVertices.map(Pick::OnVertex) + hiddenEdges.map(Pick::OnEdge)
     }
 
+    /**
+     * The places a press held still at [at] offers to snap to, where it is on a round face (owner report 630): the
+     * face's rims' centres and points, then the face, as [roundPlaces] lists them; none elsewhere.
+     */
+    fun placesAt(session: Session, at: Offset): List<SnapPlace> {
+        val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+        val (face, depth) = aim.picking.hitAt(ray)?.takeIf { reach(it.first) } ?: return emptyList()
+        return session.roundPlaces(face, ray.origin + ray.direction * depth, rimsOf(face, pickables.edges.map { it.key }))
+    }
+
     /** Every face under [at] that may be picked, nearest first, those behind others too. */
     fun facesThrough(at: Offset): List<FaceKey> {
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
@@ -592,9 +603,30 @@ private class ViewportActions(
     val flying: () -> Boolean,
 )
 
-/** A press held still at a place: the list of everything under it, to pick one through the others. */
+/**
+ * A press held still at a place: the list of everything under it, to pick one through the others, a round face picked
+ * listing its rims after it; where something waits for a place, on a round face, the places on it to snap to instead.
+ */
 private fun Session.listThrough(picture: Picture, at: Offset) {
-    view.through = picture.everythingAt(at).takeIf { it.isNotEmpty() }?.let { Through(at, it, wholesOf(it)) }
+    if (waitsForPlace) {
+        picture.placesAt(this, at).takeIf { it.isNotEmpty() }?.let { places ->
+            view.through = Through(at, emptyList(), places = places)
+            return
+        }
+    }
+    val found = picture.everythingAt(at)
+    val picks = rimsPicked(found, picture.pickables.edges.map { it.key })?.let { (face, rims) ->
+        found.flatMap { pick -> if (pick == Pick.OnFace(face)) listOf(pick) + rims.map(Pick::OnEdge) else listOf(pick) }
+    } ?: found
+    view.through = picks.takeIf { it.isNotEmpty() }?.let { Through(at, it, wholesOf(it)) }
+}
+
+/** A press held still in the open sketch at [at]: a round there, picked or wanted by a constraint, listed with its centre. */
+private fun Session.listInSketch(sketch: SketchPointer, at: Offset): Boolean {
+    val feature = view.sketch.feature ?: return false
+    val items = roundSketchItems(feature, sketch.itemAt(at)).takeIf { it.isNotEmpty() } ?: return false
+    view.through = Through(at, emptyList(), items = items)
+    return true
 }
 
 /**
@@ -690,13 +722,15 @@ private class ViewportGestures(private val session: Session, private val picture
      * by a timeout here: one racing an event makes Compose throw.
      */
     private suspend fun AwaitPointerEventScope.next(): PointerEvent? {
-        val waiting = held == PointerButton.Primary && !dragging && !draggingPoint && !heldStill && actions.sketch() == null
+        val sketch = actions.sketch()
+        // In a sketch only a round's list is offered, and a drag a press there began holds it no less still.
+        val waiting = held == PointerButton.Primary && !dragging && !heldStill && (sketch != null || !draggingPoint)
         val left = (pressedAt + viewConfiguration.longPressTimeoutMillis - lastAt).coerceAtLeast(1L).takeIf { waiting }
         val wait = left ?: return awaitPointerEvent()
         withTimeoutOrNull(wait) { awaitPointerEvent() }?.let { return it }
         lastAt += wait
         heldStill = true
-        session.listThrough(picture(), start)
+        if (sketch == null) session.listThrough(picture(), start) else session.listInSketch(sketch, start)
         return null
     }
 
@@ -772,7 +806,13 @@ private class ViewportGestures(private val session: Session, private val picture
             it.toward = picture().reachAt(it.handle, at, it.planes)
         }
         session.view.tool?.takeIf { it.waiting }?.let { it.aimed = picture().aim.placeAt(at) }
-        if (!hoverWaiting(at)) actions.sketch()?.hover(at) ?: actions.hover(picture().pickAt(at))
+        if (hoverWaiting(at)) return
+        actions.sketch()?.hover(at) ?: run {
+            // Inside a region of a selected sketch, the region is lit, not the model behind it (report 633).
+            val region = picture().aim.let { selectedRegionUnder(session, it.camera, it.size, at) }
+            if (session.view.regionHovered != region) session.view.regionHovered = region
+            actions.hover(if (region == null) picture().pickAt(at) else null)
+        }
     }
 
     /**
@@ -843,9 +883,12 @@ private class ViewportGestures(private val session: Session, private val picture
         draggingPart = null
         // A press held still and let go where it went down is a click as any other, to every tool (owner report 394);
         // the list of what was under it stays open, to pick something else there.
+        // A list that chooses what the press is (owner report 630) waits for its choice: letting go clicks nothing.
+        val choosing = heldStill && session.view.through?.chooses == true
         heldStill = false
-        if (!dragging) {
-            // Only a click takes the keyboard from the field typed in: turning, moving or zooming the view never does.
+        if (!dragging && !choosing) {
+            // Only a click takes the keyboard from the field typed in: turning, moving or zooming the view never does
+            // (report 644).
             actions.press()
             val double = doubles(at, time, configuration)
             click(button, at, adding, double)
@@ -1001,6 +1044,10 @@ private class ViewportGestures(private val session: Session, private val picture
                 if (primary) session.turnAbout(picture().pickAt(at))
                 tool.waitingFor = null
             }
+            tool.waitingFor == Waiting.PIVOT -> {
+                if (primary) picture().aim.placeAt(at)?.let { session.pivotTo(it.first) }
+                tool.waitingFor = null
+            }
             tool.pointing -> session.pointPicked(picture().aim.placeAt(at).takeIf { primary }, bodyUnder(at))
         }
     }
@@ -1065,6 +1112,8 @@ private class ViewportGestures(private val session: Session, private val picture
             sketch != null && double && session.view.sketch.tool == SketchTool.SELECT && session.view.sketch.arming == null ->
                 sketch.pickConnected(at)
             sketch != null -> sketch.click(at, adding)
+            // Inside a region of a selected sketch, that region is picked as a profile, Ctrl or Shift adding it (report 633).
+            !double && clickedRegion(at, adding) -> Unit
             // On an edge, its chain of linked edges; anything else climbs to what it belongs to.
             double && pick is Pick.OnEdge -> selectChain(pick.key, adding)
             double -> actions.opens(pick, selectedBefore)
@@ -1074,6 +1123,14 @@ private class ViewportGestures(private val session: Session, private val picture
                 session.view.select(pick, adding)
             }
         }
+    }
+
+    /** Picks the region of a selected sketch at [at], with [adding] added or taken out; false where there is none. */
+    private fun clickedRegion(at: Offset, adding: Boolean): Boolean {
+        val region = picture().aim.let { selectedRegionUnder(session, it.camera, it.size, at) } ?: return false
+        selectedBefore = session.view.selection
+        session.pickRegion(region, adding)
+        return true
     }
 
     /**
@@ -1204,7 +1261,15 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
     session.part.features.firstOrNull { it.id == feature }?.let {
         val scope = session.evaluation.offsetOf(it.element)
         val values = session.evaluation.parameters.inScope
-        handlesOf(it, values, session.evaluation.sketches, session.view.camera.right, session.sweptBy(feature), scope) { sketch ->
+        handlesOf(
+            it,
+            values,
+            session.evaluation.sketches,
+            session.view.camera.right,
+            session.sweptBy(feature),
+            scope,
+            session.view.camera.facing,
+        ) { sketch ->
             sketchOf(session, sketch)
         } + ballHandlesOf(it, values, clearOfAxes(session.view.camera), scope) +
             madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
@@ -1215,7 +1280,7 @@ private fun locationHandles(session: Session, feature: FeatureId): List<Handle> 
     session.locationHandlesOf(session.moversOf(Selection.Feature(feature)))
 
 /**
- * The move handle a feature picked shows: a volume's location,
+ * The move handle a feature picked shows: a volume's location (owner, 2026-11-18),
  * else, for what makes none, as a plane or a cut, the arrows at the origin it is drawn from.
  */
 private fun placeHandles(session: Session, feature: FeatureId): List<Handle> =
@@ -1333,8 +1398,10 @@ private fun faceMoveOf(
     // Before the move its face is where it started; as shown, the move has taken it its distance already.
     val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
     val distance = if (before != null) 0.0 else written
-    // Unknown while it is worked out aside (report 378): the handle drags freely until then.
-    val reach = session.view.faceReach.of(before ?: shown, face.face.name, distance, session.view.dragging != null)
+    // Unknown while it is worked out aside (report 378): the handle drags freely until then. It is worked out only once
+    // the pointer is on a handle, never for a pick alone (report 552).
+    val held = session.view.dragging != null
+    val reach = session.view.faceReach.of(before ?: shown, face.face.name, distance, held, wanted = held || session.view.overHandle != null)
         ?: Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY
     return faceMoveHandleOf(face, mesh, moving, values, reach, on, moves)
 }
@@ -1353,25 +1420,6 @@ private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
 /** Of the handles that set one size from either side, the one whose arrow points most towards the viewer. */
 private fun towardsViewer(handles: List<Handle>, facing: Vec3): List<Handle> =
     handles.groupBy(::sizeLabelOf).values.map { pair -> pair.maxBy { it.direction dot facing } }
-
-/**
- * The size a held handle sets, drawn as every dimension is, from where it is measured to the face as it moves; none
- * where the feature itself is selected, whose own size already shows it.
- */
-private fun dragSize(session: Session): List<Annotation> {
-    val held = session.view.dragging ?: return emptyList()
-    // The move handle's square moves two coordinates, its origin point three: each shows.
-    return held.all.flatMap { dragSize(session, it) }
-}
-
-private fun dragSize(session: Session, drag: LiveDrag): List<Annotation> {
-    // An origin is none of a feature's sizes: its coordinate shows while it moves, wherever the selection is.
-    if (session.view.selection is Selection.Feature && drag.handle.gizmoAxis == null) return emptyList()
-    val text = sizeText(drag.handle, drag.length)
-    if (drag.handle.axis != null) return listOf(Annotation.Radius(drag.base, drag.end, text))
-    val across = (session.view.camera.facing cross drag.handle.direction).takeIf { it.length > 0.0 }?.normalized()
-    return listOf(Annotation.Span(drag.base, drag.end, across, text))
-}
 
 /** The sizes of what the open sketch's tool would draw next, live as the pointer moves, in the sketch's plane. */
 private fun drawingSizes(session: Session): List<Annotation> {
@@ -1497,13 +1545,7 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
         1 -> {
             val face = faces.single()
             val blended = session.part.featureOrNull(makerOf(face))?.definition is BlendFeature
-            ownSizes(session, face, over).filterNot { size ->
-                driven.any {
-                    it.annotation == size ||
-                        (size is Annotation.Span && sameSize(it.annotation, size)) ||
-                        (blended && standsFor(it.annotation, size))
-                }
-            }
+            ownSizes(session, face, over).filterNot { size -> drawnDriven(size, driven, blended) }
         }
         0 -> emptyList()
         // What relates the two, most telling first, then as many of their main sizes as leave the whole readable.

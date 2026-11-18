@@ -113,7 +113,7 @@ class FaceInspectorTest {
         val fillet = session.part.features.last()
         session.view.select(Selection.Feature(fillet.id))
         setContent { DittoTheme { InspectorContent(session) } }
-        // Worded, never a bare bin.
+        // Worded, never a bare bin (owner, 2026-11-16).
         assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isNotEmpty(), "a worded Delete button")
         onNodeWithTag(DELETE_TITLE).performClick()
         waitForIdle()

@@ -7,7 +7,7 @@ import androidx.compose.material.icons.outlined.ArrowUpward
 /**
  * What moves the row picked in the elements panel a place up its level or down, as carrying it there does: where a row
  * stands is where it applies, wherever what it builds on leaves a choice. Run by its keys and from the palette, never
- * offered beside the selection.
+ * offered beside the selection (owner, 2026-11-18).
  */
 object RowCommands {
     const val MOVE_UP = "element.up"

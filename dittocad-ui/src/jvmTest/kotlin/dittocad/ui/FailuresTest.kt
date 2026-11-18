@@ -34,8 +34,9 @@ class FailuresTest {
         markers.assertCountEquals(1)
         markers[0].performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(Selection.Feature(FeatureId("F4")), sample.view.selection)
-        // Picked, its card opens by its marker, as in the inspector: what failed, why, and its fixes to click.
-        onAllNodesWithTag(FAILURE_CARD).assertCountEquals(2)
+        // Picked, it is said once, in the inspector: what failed, why, and its fixes to click; no card over the model
+        // says it again (owner report 587).
+        onAllNodesWithTag(FAILURE_CARD).assertCountEquals(1)
         onAllNodesWithTag("Suppress round over")[0].performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(emptyList(), sample.evaluation.problems, "suppressed by its fix")
     }
@@ -55,6 +56,28 @@ class FailuresTest {
         }
         assertEquals(before, sample.failuresWorkedOut, "the failures worked out again over $PICKS picks")
         onAllNodesWithTag(FAILURE_MARKER).assertCountEquals(1)
+    }
+
+    @Test
+    fun aHintThatSaysWhatTheReasonSaysIsNotSaidTwice() {
+        assertTrue(sameWords("The fillet is too large: make it smaller", "Make it smaller"))
+        assertTrue(!sameWords("The fillet is too large", "Pick a smaller radius"))
+    }
+
+    @Test
+    fun aCardStaysBesideItsMarkerInsideTheView() {
+        val within = 1000 to 600
+        assertEquals(
+            androidx.compose.ui.unit.IntOffset(522, 278),
+            besideMarker(dittocad.kernel.math.Vec2(500.0, 300.0), 340 to 200, within, 22),
+        )
+        // Near the right edge, it goes left of the marker, never over it.
+        assertEquals(
+            androidx.compose.ui.unit.IntOffset(588, 278),
+            besideMarker(dittocad.kernel.math.Vec2(950.0, 300.0), 340 to 200, within, 22),
+        )
+        // Near the bottom, it stays wholly in the view.
+        assertEquals(400, besideMarker(dittocad.kernel.math.Vec2(500.0, 590.0), 340 to 200, within, 22).y)
     }
 }
 

@@ -31,7 +31,8 @@ private const val EXACT = 1e-6
 
 /**
  * Pressing, pulling and extruding from a flat face whose edges are curves other than lines and circular arcs: a
- * B-spline side, an elliptical hole, the floor of a shell inside such an outline. The face's region is swept as it is, its edges carried as B-splines in its plane.
+ * B-spline side, an elliptical hole, the floor of a shell inside such an outline (report 634). The face's region is
+ * swept as it is, its edges carried as B-splines in its plane.
  */
 class SplineBoundedPressPullTest {
     // A plate 40 wide, its far side a cubic bulging out, with an elliptical hole 12 by 6 across.

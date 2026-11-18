@@ -156,7 +156,7 @@ internal class ScriptRun(
     /**
      * What the run leaves, [last] the value of the script's last statement: a script that declares no volume and ends
      * with one, as `volume(cylinder(5.mm, 10.mm))` or `box(10.mm, 10.mm, 10.mm)`, makes that volume, its value as a
-     * lambda's is its last expression.
+     * lambda's is its last expression (report 605).
      */
     fun result(last: RuntimeValue? = null) = Script(
         Declarations(withRolesByName(parameters), bodies.toList() + implicit(last), inputs.toList(), sketches.toList()),

@@ -122,11 +122,13 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
 
 /**
  * A box holding the whole face: its bounds, or for a pipe's face those grown by its widest ball, and for a set-back
- * corner's its patch's own box.
+ * corner's its patch's own box. A file's face whose edges stray off its surface reaches that much past them
+ * ([Face.reach]): a cylinder's fitted edges 1.6 µm inside its bulge leave the bulge outside their box.
  */
 internal val Face.extent: Aabb
     get() = when (val shape = surface) {
-        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface, is OffsetSurface -> bounds
+        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface, is OffsetSurface ->
+            reach.takeIf { it > 0.0 }?.let(bounds::grown) ?: bounds
         is Pipe -> {
             val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
                 .maxOf { shape.radiusAt(shape.spine.parameter(it)) }

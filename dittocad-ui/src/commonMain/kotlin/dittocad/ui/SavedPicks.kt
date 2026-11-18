@@ -15,6 +15,7 @@ fun Selection.savedPicks(): List<SavedPick> = when (this) {
     is Selection.Body -> listOf(SavedPick.Volume(id))
     is Selection.Bodies -> ids.map(SavedPick::Volume)
     is Selection.Feature -> listOf(SavedPick.Feature(id))
+    is Selection.Regions -> listOf(SavedPick.Feature(sketch))
     is Selection.Element -> listOf(SavedPick.Element(id))
     is Selection.Part -> listOf(SavedPick.Whole(id))
     is Selection.Assembly -> listOf(SavedPick.WholeAssembly(id))

@@ -7,10 +7,14 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureId
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.rotatingFace
+import dittocad.model.document.rotationHolderOf
+import dittocad.model.document.rotationsOf
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.levelFor
 import dittocad.viewport.Annotation
@@ -55,28 +59,12 @@ internal fun Session.setTurn(still: FaceKey, turned: FaceKey, drawn: Annotation.
     val turn = (wanted - drawn.turn) * opens
     val values = evaluation.parameters.inScope
     val face = FaceReference(turned.face.name.value)
-    val about = TurnAxis.Edge(EdgeReference(face, FaceReference(still.face.name.value)))
-    val existing = part.features.firstOrNull { feature ->
-        (feature.definition as? FaceTurnFeature)?.let { it.face == face && it.about == about } == true && !feature.suppressed
-    }
-    if (existing == null) {
-        val definition = FaceTurnFeature(face, about, Units.written.angle(turn))
-        val (next, _) = part.adding(
-            freeName(
-                TURN_BASE,
-                part.features.map {
-                    it.name
-                },
-            ),
-            definition,
-            element = part.levelFor(definition, view.editing, evaluation),
-        )
-        change(next)
-    } else {
-        val definition = existing.definition as FaceTurnFeature
-        val before = quantityOf(definition.angle, values, Dimension.ANGLE)?.value ?: return false
-        update(existing.id) { it.copy(definition = definition.copy(angle = Units.written.angle(before + turn))) }
-    }
+    val about = RotationAxis.Edge(EdgeReference(face, FaceReference(still.face.name.value)))
+    // The face's rotation about the edge, an attribute of what it belongs to, set by as much more as it is turned.
+    val last = part.rotationHolderOf(face, about)?.rotationsOf(face)?.lastOrNull()?.takeIf { it.about == about }
+    val before = last?.let { quantityOf(it.angle, values, Dimension.ANGLE)?.value ?: return false } ?: 0.0
+    val rotation = FaceRotation(face, about, Units.written.angle(before + turn))
+    change(part.rotatingFace(rotation, part.levelFor(FaceMoveFeature(face, "0 mm"), view.editing, evaluation)))
     return true
 }
 
@@ -99,6 +87,9 @@ internal fun relationSizes(session: Session): List<Pair<DrivenSize, (String) -> 
     val held = faces.takeIf {
         relation.kind == RelationKind.BETWEEN_PLANES && it.size == 2
     }?.let { (one, other) -> session.distanceHeld(one, other) }
+    val linked = faces.takeIf { relation.kind == RelationKind.BETWEEN_PLANES && it.size == 2 }
+        ?.let { (one, other) -> session.distanceLinked(one, other) }
+    if (linked != null) return@mapNotNull size to { expression: String -> session.settingOffset(linked, expression) }
     if (held != null) {
         return@mapNotNull size to { expression: String ->
             session.update(held.id) { it.copy(definition = (it.definition as FaceConstraintFeature).copy(distance = expression)) }
@@ -129,7 +120,7 @@ private fun angleSize(session: Session, kind: RelationKind, drawn: Annotation.An
     return size to { expression: String ->
         quantityOf(expression, session.evaluation.parameters.inScope, Dimension.ANGLE)?.let {
             if (!session.setTurn(still, turned, drawn, it.value)) {
-                session.refuse(Problem("${kind.label} cannot be $expression: the turn of the face there has no angle to add to"))
+                session.refuse(Problem("${kind.label} cannot be $expression: the rotation of the face there has no angle to add to"))
             }
         }
         Unit
@@ -196,7 +187,7 @@ internal fun withRelationSizes(
     session: Session,
     shown: Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>,
 ): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
-    val related = relationSizes(session)
+    val related = relationSizes(session) + listOfNotNull(faceMoveSize(session))
     // Nothing related, as almost always: what was shown, as it was, with no new list or setter for each frame it turns.
     if (related.isEmpty()) return shown
     val (sizes, set) = shown
@@ -219,4 +210,3 @@ private const val ON_PLANE = 1e-6
 private const val NOTHING_MOVES = "nothing that sizes the face moves it along this distance"
 
 // What a face turned by typing the angle it makes, or by its action, is named after.
-internal const val TURN_BASE = "Turn"

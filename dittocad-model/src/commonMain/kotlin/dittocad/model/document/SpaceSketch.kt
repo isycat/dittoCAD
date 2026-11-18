@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * A sketch drawn in space, not on a plane: points anywhere, lines between them, and constraints among them and against
- * the model's faces, edges and axes.
+ * the model's faces, edges and axes (owner's brief).
  * It is a sketch, of the sketch kind: one whose [SketchDefinition.space] is set, its plane unused.
  */
 @Serializable

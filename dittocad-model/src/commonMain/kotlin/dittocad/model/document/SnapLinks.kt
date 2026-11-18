@@ -4,11 +4,12 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * A link made by snapping (owner report 289): [handle] keeps reaching [to], moved the way it was snapped there, as what
- * it reaches moves or changes.
+ * A link made by snapping (report 289): [handle] keeps reaching [to], moved the way it was snapped there, as what it
+ * reaches moves or changes; standing [offset] off it along the handle, a length, where one is given, as a face held at a
+ * distance from another (format 124). Every dependency of one attribute on another is a link like this.
  */
 @Serializable
-data class SnapLink(val handle: SnappedHandle, val to: Anchor)
+data class SnapLink(val handle: SnappedHandle, val to: Anchor, val offset: String = "")
 
 /**
  * The handle a snap moved, found again by what owns it in part [part] and its [names]: one name for an arrow or a face's
@@ -55,6 +56,14 @@ sealed interface Anchor {
     @SerialName("edge")
     data class OnEdge(override val part: PartId, override val faces: List<FaceLink>, val along: Double, val near: List<Double>) : Anchor
 
+    /**
+     * The centre of the circle or arc edge two faces [faces] share; of several, the one whose centre is nearest [near],
+     * where it was snapped to: it follows the round as it moves or its size changes (report 630).
+     */
+    @Serializable
+    @SerialName("centre")
+    data class Centre(override val part: PartId, override val faces: List<FaceLink>, val near: List<Double>) : Anchor
+
     /** The point of [face] at [at], its surface's two parameters there. */
     @Serializable
     @SerialName("face")
@@ -74,6 +83,7 @@ sealed interface Anchor {
 fun Anchor.relinked(from: FaceLink, to: FaceLink): Anchor = when (this) {
     is Anchor.Corner -> copy(faces = faces.map { it.relinked(from, to) })
     is Anchor.OnEdge -> copy(faces = faces.map { it.relinked(from, to) })
+    is Anchor.Centre -> copy(faces = faces.map { it.relinked(from, to) })
     is Anchor.OnFace -> copy(face = face.relinked(from, to))
     is Anchor.OnPlane -> this
 }

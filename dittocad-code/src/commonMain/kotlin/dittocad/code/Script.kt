@@ -139,8 +139,9 @@ sealed interface ControlType {
 }
 
 /**
- * How a script offers one of its literals as a control. The window offers a [PARAMETER]'s control always, a [VALUE]'s when the user asks for them, and never
- * a [LITERAL]'s, which stays a control only so a drag on the model can rewrite it in place.
+ * How a script offers one of its literals as a control (owner, 2026-11-09). The window offers a [PARAMETER]'s control
+ * always, a [VALUE]'s when the user asks for them, and never a [LITERAL]'s, which stays a control only so a drag on the
+ * model can rewrite it in place.
  */
 enum class ControlOrigin {
     /** The value a parameter is declared with: `val size by param(40.mm)`. */

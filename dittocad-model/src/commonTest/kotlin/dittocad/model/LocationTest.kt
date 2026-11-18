@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /**
  * Where a volume stands: one location and one rotation, each a value of the feature that makes it, never an element of
- * its own. It is turned,
+ * its own (owner, 2026-11-18). It is turned,
  * X then Y then Z, and grown about its own origin, which then stands at its location.
  */
 class LocationTest {

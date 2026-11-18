@@ -146,7 +146,7 @@ class Session(
 
     /**
      * The part opened, which the view is seen from: an instance where one is opened, edited in place where it stands,
-     * every edit made on its source.
+     * every edit made on its source (owner, 2026-11-18).
      */
     var seenAs: PartId by mutableStateOf(opened.parts.first().id)
         private set
@@ -583,6 +583,10 @@ class Session(
         val problem = stopping
             ?: just.features.firstNotNullOfOrNull { (evaluation.outcomes[it] as? FeatureOutcome.Failed)?.problem }
             ?: return false
+        // Made in its own edit context, picks still to come, it stays, failing, its tool open: a fillet's first edge alone
+        // may fail where its chain would not (report 637).
+        // Its failure is said where it is; cancelled, it goes with all done in its context, as any tool's work does.
+        if (stopping == null && view.inContext?.feature in just.features) return false
         making = null
         made = null
         val before = past.lastOrNull() ?: return false

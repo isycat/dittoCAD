@@ -1,6 +1,7 @@
 package dittocad.viewport
 
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -32,7 +33,9 @@ enum class Projection {
 
 /**
  * A camera orbiting [target] at [distance], turned by [yaw] about Z and tilted by [pitch] above the XY plane; Z is up,
- * as in the model. [fieldOfView] is vertical, in radians; a parallel view shows what a perspective one would at the
+ * as in the model, unless the model is drawn in a frame of its own: then [turn] takes the world's directions into it,
+ * and the camera turns about the world's vertical as it lies there (owner report 655: the view stays where it is in the
+ * world as a part tilted in an assembly opens). [fieldOfView] is vertical, in radians; a parallel view shows what a perspective one would at the
  * target, so a change of [projection] keeps the target's size on the screen.
  */
 data class Camera(
@@ -48,12 +51,14 @@ data class Camera(
     val orthoWhenFaceOn: Boolean = false,
     /** How far off looking straight along an axis, in radians, orbiting locks the view to it, where [orthoWhenFaceOn]. */
     val faceOnWithin: Double = 0.0,
+    /** The turn taking the world's directions into the frame the model is drawn in: none where it is drawn in the world's. */
+    val turn: Transform = Transform.IDENTITY,
 ) {
     // The directions below are worked out once, as the camera is made, not at each asking: a frame asks them hundreds of
     // times, each a new vector (motor encoder, a face picked: about 15 KB a frame, BenchFrameProbe 2026-11-17).
 
     /** The direction from the target to the eye. */
-    val facing: Vec3 = Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch))
+    val facing: Vec3 = turned(turn, Vec3(cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), sin(pitch)))
 
     /** Whether the view is parallel now: always where orthographic, and with ortho faces while it looks along an axis. */
     val orthographic: Boolean get() = when (projection) {
@@ -73,7 +78,7 @@ data class Camera(
     // From the yaw alone, so a view straight down or straight up keeps its bearings.
 
     /** The screen's right and up, as directions in the model. */
-    val right: Vec3 = Vec3(-sin(yaw), cos(yaw), 0.0)
+    val right: Vec3 = turned(turn, Vec3(-sin(yaw), cos(yaw), 0.0))
     val up: Vec3 = right cross forward
 
     /**
@@ -145,15 +150,19 @@ data class Camera(
      * bottom of the screen is the one nearest it before; or, given [right], turn it so that way is to the right.
      */
     fun turnedTo(direction: Vec3, right: Vec3? = null): Camera {
-        val unit = direction.normalized()
+        // Given in the frame the model is drawn in; the camera turns about the world's vertical.
+        val back = turn.takeIf { it != Transform.IDENTITY }?.inverse()
+        val shown = direction.normalized()
+        val unit = back?.direction(shown) ?: shown
+        val across = right?.let { back?.direction(it) ?: it }
         val vertical = abs(unit.x) < POLE && abs(unit.y) < POLE
         // A face's direction runs along one axis alone; an edge's or a corner's does not.
-        val face = listOf(unit.x, unit.y, unit.z).count { abs(it) > POLE } == 1
+        val face = listOf(shown.x, shown.y, shown.z).count { abs(it) > POLE } == 1
         return copy(
             // Straight up or down, the view turns about the vertical to put [right] to the right where it is given.
             yaw = when {
                 !vertical -> atan2(unit.y, unit.x)
-                right != null && abs(right.x) + abs(right.y) > POLE -> atan2(-right.x, right.y)
+                across != null && abs(across.x) + abs(across.y) > POLE -> atan2(-across.x, across.y)
                 else -> quarterNearest(yaw)
             },
             pitch = asin(unit.z.coerceIn(-1.0, 1.0)),
@@ -228,4 +237,17 @@ private fun nearestAxis(direction: Vec3): Vec3 {
         x >= y -> Vec3(sign(direction.x), 0.0, 0.0)
         else -> Vec3(0.0, sign(direction.y), 0.0)
     }
+}
+
+/** [direction], one of the world's, in the frame [turn] takes the world's directions into. */
+private fun turned(turn: Transform, direction: Vec3): Vec3 = if (turn == Transform.IDENTITY) direction else turn.direction(direction)
+
+/**
+ * The same view, every point on the same pixel, of the model drawn in another frame: [shift] takes the frame it is
+ * drawn in now into that one, as opening a part placed and tilted in an assembly does. Nothing on the screen moves.
+ */
+fun Camera.reframed(shift: Transform): Camera = if (shift == Transform.IDENTITY) {
+    this
+} else {
+    copy(target = shift.point(target), turn = shift.copy(translation = Vec3.ZERO) after turn)
 }

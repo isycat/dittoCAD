@@ -6,7 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Owner report 643. Several features picked are suppressed, and applied again, together:
+ * Report 643. Several features picked are suppressed, and applied again, together:
  * one step each, offered wherever one feature's are (the right button's menu, the palette and the action bar are all
  * made from the commands).
  */

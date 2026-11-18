@@ -38,7 +38,9 @@ class PickedEditsTest {
         val session = block()
         assertTrue(session.dragPickedFace(2.0))
         val before = session.part.features.map { it.id }
-        assertNull(session.chamferPickedEdge("500 mm"), "no chamfer made: ${session.part.features.map { it.definition::class.simpleName }}")
+        // Kept open to put right (report 637); cancelled, it goes, and nothing else with it.
+        session.chamferPickedEdge("500 mm")
+        session.cancelTool()
         assertEquals(before, session.part.features.map { it.id }, "nothing else taken for it")
     }
 

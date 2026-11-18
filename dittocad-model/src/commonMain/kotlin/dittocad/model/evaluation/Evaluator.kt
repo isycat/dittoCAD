@@ -69,7 +69,6 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -1051,7 +1050,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val definition = (feature.definition as? SketchFeature)?.let { "sketch " + fronts.sketchTexts.of(feature.id, it.sketch) }
             ?: feature.definition
         val parts = listOf(
-            feature.id, definition, feature.apart, read, sketched, feature.faceTurns,
+            feature.id, definition, feature.apart, read, sketched, feature.faceRotations,
             run.datumKeyOf(
                 feature,
             ),
@@ -1104,7 +1103,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private val turning get() = Turning(run.part, run.datums, place, this)
 
         // What it names its faces and edges after: a linked copy, as one Clone for each interaction makes, by the
-        // feature it copies, so what follows finds them as it found them before the copy was made.
+        // feature it copies, so what follows finds them as it found them before the copy was made (owner, 2026-11-18).
         private val named = (feature.link?.source ?: feature.id).value
 
         /** The bodies a link finds its face among: this scope's, then those around it. */
@@ -1133,7 +1132,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is ExtrudeFeature -> extrude(definition)
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             is FaceMoveFeature -> modified(
-                run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) },
+                run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) }
+                    .let { moved -> turning.rotated(definition.rotations, moved, tolerance) },
             )
             is FaceConstraintFeature -> modified(
                 Constraining(run.part, tolerance) { throw FeatureFailure(it) }.held(
@@ -1143,7 +1143,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 ),
             )
             is FaceDeleteFeature -> modified(run.part.deletedFaces(definition, bodies, tolerance) { throw FeatureFailure(it) })
-            is FaceTurnFeature -> modified(turning.turned(definition, angle(definition.angle, "angle"), bodies, tolerance))
             is BlendFeature -> blend(definition)
             is ShellFeature -> shelled(definition, bodies, named, parameters)
             is DraftFeature -> drafted(definition, bodies, parameters, place)
@@ -1179,19 +1178,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             val applied = when (val operation = definition.operation) {
                 Operation.NewBody -> Computed(made, emptyList(), FeatureOutcome.Done(created = made.keys.toList()))
-                else -> operate(operation, volumeOf(made.values, operation))
+                // The volumes it makes added into the one it acts with.
+                else -> made.values.reduceOrNull { sum, next ->
+                    kernel(Booleans.union(sum, next, tolerance))
+                }?.let { operate(operation, it) }
+                    ?: noVolume(operation, definition.source) { language.makesVolume(it, parameters, faces) }
             }
             return applied.with(declared, script, handlesOf(feature.id, script, made))
         }
-
-        /** The bodies a script declares added into the one volume its [operation] acts with. */
-        private fun volumeOf(bodies: Collection<Body>, operation: Operation): Body =
-            bodies.reduceOrNull { sum, next -> kernel(Booleans.union(sum, next, tolerance)) } ?: throw FeatureFailure(
-                Problem(
-                    "the script makes no volume, so there is nothing to ${verbOf(operation)} with",
-                    remedy = "end it with the volume, as cylinder(5.mm, 10.mm), or declare one: val pin by volume(...)",
-                ),
-            )
 
         private fun value(expression: Expression, span: Span, values: (String) -> Quantity?): Quantity =
             when (val evaluated = expression.evaluate(values)) {
@@ -2922,7 +2916,36 @@ private fun coordinatesOf(faces: Map<String, FaceValue>): Map<String, Quantity> 
     )
 }.toMap()
 
+/**
+ * Fails as a script whose [operation] acts with a volume and makes none does, at the last line of its [source] (report 605); where it
+ * ends with a value it named, `val pin = cylinder(...)`, and ending it with that name [makesVolume], that is offered as
+ * the fix.
+ */
+private fun noVolume(operation: Operation, source: String, makesVolume: (String) -> Boolean): Nothing {
+    val written = source.trimEnd()
+    val line = written.substring(written.lastIndexOf('\n') + 1)
+    val edit = LAST_VAL.find(line)?.groupValues?.get(1)?.let {
+        SourceEdit(Span(written.length, written.length), "\n$it", "End it with $it")
+    }
+        ?.takeIf { makesVolume(it.applied(source)) }
+    throw FeatureFailure(
+        Problem(
+            "the script makes no volume, so there is nothing to ${verbOf(operation)} with",
+            source = Span(written.length - line.trimStart().length, written.length),
+            remedy = "end it with the volume, as cylinder(5.mm, 10.mm), or declare one: val pin by volume(...)",
+        ).copy(edit = edit),
+    )
+}
+
+/** Whether [source] run makes a volume: a fix is offered only where it is known to fix. */
+private fun Frontend.makesVolume(source: String, parameters: Map<String, Quantity>, faces: Map<String, FaceValue>): Boolean =
+    (run(source, parameters, faces) as? Checked.Accepted)?.value?.declarations?.bodies?.isNotEmpty() == true
+
+/** A line declaring a value, `val pin = …`, and its name. */
+private val LAST_VAL = Regex("""^\s*val\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]*)?=""")
+
 /** Why a feature made nothing, as its [problem]: thrown out of its computation, which says it of the feature. */
+
 internal class FeatureFailure(val problem: Problem, cause: Throwable? = null) : RuntimeException(problem.message, cause)
 
 /** Points round [profile] drawn in [frame]: its loops' points, and the corners of the square round each arc's circle. */

@@ -17,9 +17,9 @@ import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.linkTo
 
 /**
- * The construction ways that take a face or an edge for what it is beyond a plane or a line: a plane on a flat face or offset from a plane,
- * its offset typed at once; a plane tangent to a cylinder at a point; a line normal to a plane at a point; a point part
- * way along an edge, its portion typed at once.
+ * The construction ways that take a face or an edge for what it is beyond a plane or a line (report 615): a plane on a
+ * flat face or offset from a plane, its offset typed at once; a plane tangent to a cylinder at a point; a line normal
+ * to a plane at a point; a point part way along an edge, its portion typed at once.
  */
 internal object SurfaceWays {
     /** What a plane on a face starts offset by, and one offset from a construction plane, which would lie on it at none. */

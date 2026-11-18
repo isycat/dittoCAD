@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.code.units.Dimension
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -19,6 +20,7 @@ import dittocad.model.document.linkingSnap
 import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.ScopeOrder
+import dittocad.model.evaluation.centreAt
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.faceMoving
@@ -72,6 +74,21 @@ private fun Session.linking(link: SnapLink) {
     amended = next
 }
 
+/**
+ * Links the length of [owner]'s handle [name] to the face of the model at [point], standing [offset] off it, as part of
+ * the last edit: a face held to another is a link, as any snap makes. False where the place cannot be named so it lasts,
+ * or a link would chase what it moves.
+ */
+internal fun Session.linkingAt(owner: FeatureId, name: String, point: Vec3, offset: String): Boolean {
+    val handle = SnappedHandle(active, HandleOwner.Feature(owner), listOf(name))
+    val anchor =
+        anchorOf(SnapTarget(point, Snapped.FACE), { part, body -> wouldCycle(handle, part, setOf(body.creator)) }) { part, anchor ->
+            wouldCycle(handle, part, anchor.reads() - owned(handle))
+        } ?: return false
+    amended = document.linkingSnap(SnapLink(handle, anchor, offset))
+    return true
+}
+
 /** Makes [links] again, as an edit: what they hold follows their places once more. */
 fun Session.keepLinks(links: List<SnapLink>) {
     view.letGo = emptyList()
@@ -89,7 +106,7 @@ fun Session.answerLink(answer: LinkAnswer) {
     }
     if (answer == LinkAnswer.ALWAYS || answer == LinkAnswer.YES) {
         linking(link)
-        // Making the link ends the move it was offered by, as confirming it.
+        // Making the link ends the move it was offered by, as confirming it (owner, 2026-11-18).
         if (view.tool != null) applyMove()
     }
 }
@@ -116,7 +133,7 @@ internal fun Session.linksFollowed(): Document? {
 internal fun Session.releasing(next: Document): Document {
     val kept = next.snapLinks.filter { link -> link !in document.snapLinks || holds(link, next) }
     if (kept.size == next.snapLinks.size) return next
-    // A link let go is said in the heads-up, with a way to keep it.
+    // A link let go is said in the heads-up, with a way to keep it (owner, 2026-11-18).
     view.letGo = (view.letGo + next.snapLinks.filter { it !in kept }).distinct()
     return next.copy(snapLinks = kept)
 }
@@ -141,9 +158,13 @@ private fun Session.following(document: Document, link: SnapLink): Document? {
         val (x, y, z) = link.handle.from.takeIf { it.size == AXES } ?: return@let place
         moverOf(link.handle)?.let { place - placeOf(it, document).direction(Vec3(x, y, z)) } ?: place
     }
+    // A link at a distance stands off its place by that, along the handle.
+    val off = link.offset.takeIf { it.isNotBlank() }?.let { offset ->
+        quantityOf(offset, resultOf(link.handle.part).evaluation.parameters.inScope, Dimension.LENGTH)?.value ?: return null
+    } ?: 0.0
     val changes = point?.takeIf { handles.size == link.handle.names.size }?.let { place ->
         handles.map { handle ->
-            handle.lengthReaching(place).takeIf {
+            (handle.lengthReaching(place) + off).takeIf {
                 handle.free || it > 0.0
             }?.let { handle.drag(it) { length -> Units.shown.length(length) } }
         }
@@ -212,7 +233,7 @@ private fun Session.wouldCycle(handle: SnappedHandle, part: PartId, reads: Set<F
 /**
  * Whether any of [reads], or anything the part's order puts before one of them, acts on a volume made by what [handle]
  * moves, as a cut through it does: the link would put what moves after it, out of its reach (smoke-model, 2026-11-18:
- * "i move the top and there is an error", block's top held to a face made after the hole that cut it).
+ * block's top held to a face made after the hole that cut it failed).
  */
 private fun Session.actsOnWhatMoves(handle: SnappedHandle, reads: Set<FeatureId>): Boolean {
     val own = owned(handle)
@@ -271,17 +292,27 @@ private fun Session.anchorOf(target: SnapTarget, bodyRefused: (PartId, BodyId) -
 
 private fun anchorIn(part: PartId, bodies: Map<BodyId, Body>, target: SnapTarget): Anchor? = when (target.on) {
     Snapped.VERTEX -> bodies.keys.firstNotNullOfOrNull { cornerAt(part, it, target.point, bodies) }
-    // An edge's middle is the point half along it; a centre lasts as the point of the face it lies on, where one has it.
+    // An edge's middle is the point half along it.
     Snapped.EDGE, Snapped.MIDPOINT -> bodies.keys.firstNotNullOfOrNull { edgePointAt(part, it, target.point, NEAR, bodies) }
-    Snapped.FACE, Snapped.CENTRE -> bodies.flatMap { (id, body) -> body.faces.map { id to it } }
-        .filter { (_, face) ->
-            abs(face.surface.signedDistance(target.point)) <= NEAR &&
-                face.locate(target.point, Tolerance.DEFAULT) != Containment.OUTSIDE
-        }
-        .minByOrNull { (_, face) -> abs(face.surface.signedDistance(target.point)) }
-        ?.let { (id, face) -> facePointAt(part, id, face, target.point, bodies) }
+    // A round edge's centre lasts as that, following the round (owner report 630); a flat face's middle as its point.
+    Snapped.CENTRE -> bodies.keys.firstNotNullOfOrNull { centreAt(part, it, target.point, bodies) } ?: pointOnFace(part, bodies, target)
+    Snapped.FACE -> pointOnFace(part, bodies, target)
     Snapped.PLANE -> target.plane?.let { planePointAt(part, SketchPlane.valueOf(it.name), target.point) }
 }
+
+/** The point of a face of [bodies] [target] is on, the face it lies nearest of those holding it. */
+private fun pointOnFace(part: PartId, bodies: Map<BodyId, Body>, target: SnapTarget): Anchor.OnFace? = bodies.flatMap { (id, body) ->
+    body.faces.map {
+        id to
+            it
+    }
+}
+    .filter { (_, face) ->
+        abs(face.surface.signedDistance(target.point)) <= NEAR &&
+            face.locate(target.point, Tolerance.DEFAULT) != Containment.OUTSIDE
+    }
+    .minByOrNull { (_, face) -> abs(face.surface.signedDistance(target.point)) }
+    ?.let { (id, face) -> facePointAt(part, id, face, target.point, bodies) }
 
 /** [link]'s place, in the part's own words. */
 fun Session.describe(link: SnapLink): String {
@@ -295,6 +326,9 @@ fun Session.describe(link: SnapLink): String {
         is Anchor.OnEdge -> sidesOf(to.faces).takeIf { it.size == 2 }
             ?.let { "the edge between the ${spoken(it)} faces of ${bodyOf(to.faces.first().body)}" }
             ?: "an edge of ${bodyOf(to.faces.first().body)}"
+        is Anchor.Centre -> sidesOf(to.faces).takeIf { it.size == 2 }
+            ?.let { "the centre of the round between the ${spoken(it)} faces of ${bodyOf(to.faces.first().body)}" }
+            ?: "the centre of a round edge of ${bodyOf(to.faces.first().body)}"
         is Anchor.OnFace -> describe(to.face)
         is Anchor.OnPlane -> "the ${to.plane.name} plane"
     }

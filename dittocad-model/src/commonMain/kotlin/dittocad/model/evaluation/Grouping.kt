@@ -26,7 +26,7 @@ fun Part.grouping(members: Members, name: String): Pair<Part, ElementId> {
         top.features.fold(lifted) { part, id -> part.liftingFeatureTo(id, common) }
     }
     val moving = carried.withSketchesIn(top.features)
-    // Combine children is on, as for any new element: what
+    // Combine children is on, as for any new element (report 636): what
     // is grouped is one solid wherever it meets, its shape as it was.
     val (made, group) = carried.addingElement(name, common)
     val lowest = (
@@ -79,7 +79,7 @@ fun Part.topOf(members: Members): Members {
 
 /**
  * The part without the features [gone] and the elements [holders] with all they hold. A face moved, drafted, deleted
- * or held is a feature with a row of its own, deleted
+ * or held is a feature with a row of its own (report 659: nothing is hidden in the hierarchy), deleted
  * only when it is picked, as any feature is.
  */
 fun Part.removing(gone: Set<FeatureId>, holders: Set<ElementId> = emptySet()): Part {

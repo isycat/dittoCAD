@@ -102,7 +102,6 @@ import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -201,11 +200,10 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is MirrorFeature -> "mirror"
     is ShellFeature -> "shell"
     is DraftFeature -> "draft"
-    is FaceTurnFeature -> "turn"
     is FaceDeleteFeature -> "deleted faces"
     is FaceConstraintFeature -> definition.holds.word
     // A solid read from a file is a solid, as it is: where it came from is its history, not its kind (owner, 2026-11-12).
-    // One made as a sphere is a solid too, still called a sphere.
+    // One made as a sphere is a solid too, still called a sphere (owner, 2026-11-16).
     is ImportedFeature -> if (definition.sphere != null) "sphere" else "solid"
     // A cut with a plane is a cut, as any is.
     is PlaneCutFeature -> "cut"
@@ -432,17 +430,22 @@ private fun AssemblyRow(session: Session, row: ListRow.OfAssembly) {
     val (shown, hidden) = remember(session, row.id) {
         derivedStateOf(structuralEqualityPolicy()) { session.view.shownBy(stands).let { it to session.view.isHidden(it) } }
     }.value
+    val colors = MaterialTheme.colorScheme
+    // Opened as a part is, by a double click or its Edit button (owner report 580).
+    val opens = { session.view.enterAssembly(row.id) }
     TreeRow(
         session,
         row,
         ASSEMBLY_ROW,
         Icons.Outlined.Widgets,
-        MaterialTheme.colorScheme.onSurfaceVariant,
+        if (row.editing) colors.primary else colors.onSurfaceVariant,
         toggle,
+        opens = opens,
         takes = Into(null, members = AssemblyLevel(row.id)),
     ) {
         RowName(session, stands, row.name, Modifier.weight(1f), dim = hidden) { session.renameAssembly(row.id, it) }
         row.source?.let { source -> LinkMark(instanceCaption(source)) }
+        if (!row.editing) PanelButton(Icons.Outlined.Edit, "Edit", onClick = opens)
         RowEnd { Visibility(session, shown, hidden) }
     }
 }
@@ -489,9 +492,18 @@ private sealed interface ListRow {
         override val stands get() = Selection.Part(id)
     }
 
-    /** An assembly's row, [depth] assemblies in, its parts and assemblies shown or folded as [fold] says. */
-    data class OfAssembly(val id: AssemblyId, val name: String, override val depth: Int, override val fold: Boolean, val source: String?) :
-        ListRow {
+    /**
+     * An assembly's row, [depth] assemblies in, its parts and assemblies shown or folded as [fold] says; [editing] where
+     * its edit context is open.
+     */
+    data class OfAssembly(
+        val id: AssemblyId,
+        val name: String,
+        override val depth: Int,
+        override val fold: Boolean,
+        val source: String?,
+        val editing: Boolean = false,
+    ) : ListRow {
         override val key get() = "assembly:${id.value}"
         override val stands get() = Selection.Assembly(id)
     }
@@ -692,7 +704,16 @@ private fun assemblyLevel(
         }
         is ListedAssembly -> {
             val open = folded["assembly:${member.id.value}"] != true
-            listOf(ListRow.OfAssembly(member.id, member.name, depth, open, member.source)) +
+            listOf(
+                ListRow.OfAssembly(
+                    member.id,
+                    member.name,
+                    depth,
+                    open,
+                    member.source,
+                    member.id == listing.assembly && listing.editing == null,
+                ),
+            ) +
                 if (open) assemblyLevel(listing, folded, member.id, depth + 1, editedLevel) else emptyList()
         }
     }
@@ -723,6 +744,8 @@ private data class Listing(
     // What each level lists, in its order, parts and assemblies together.
     val members: Map<AssemblyId?, List<ListedMember>>,
     val editing: PartId?,
+    // The assembly whose edit context is open, or holds the part being edited.
+    val assembly: AssemblyId?,
     val scope: ElementId?,
     val drawings: List<Drawing>,
 )
@@ -747,6 +770,7 @@ private fun Session.listing(): Listing {
     return Listing(
         members,
         active.takeIf { view.inPart },
+        view.assembly,
         view.editing,
         document.drawings,
     )
@@ -927,7 +951,7 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
             }
             (why ?: state.retargeted)?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
-        // A linked copy, as Clone for each interaction makes, is marked as any instance is.
+        // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
         state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
         Caption(kindOf(feature))
         RowEnd {
@@ -969,8 +993,11 @@ private data class RowState(
 )
 
 private fun Session.rowState(feature: Feature): RowState {
-    val problem = rowProblem(feature)
+    // A feature whose target is gone is paused, not failed: it waits for one to be picked in its place (report 589).
+    val paused = pausedWhy(feature)
+    val problem = rowProblem(feature)?.takeIf { paused == null }
     val why = when {
+        paused != null -> paused
         problem != null -> problem
         feature.suppressed -> "suppressed"
         evaluation.outcomes[feature.id] == null -> "not applied"
@@ -1139,7 +1166,9 @@ private fun TreeRow(
     val colors = MaterialTheme.colorScheme
     // Read so that the selection found anew, as each step of a drag makes it, composes the row again only where whether it
     // is selected, or holds what is picked, changed.
-    val selected = remember(session, stands) { derivedStateOf(structuralEqualityPolicy()) { stands in session.view.selection.rows } }.value
+    val selected = remember(session, stands) {
+        derivedStateOf(structuralEqualityPolicy()) { session.view.selection.showsRow(stands) }
+    }.value
     val carry = LocalRowCarry.current
     val carried = carry?.carried == stands
     val target = takes != null && (carry?.over as? Drop.Inside)?.into == takes

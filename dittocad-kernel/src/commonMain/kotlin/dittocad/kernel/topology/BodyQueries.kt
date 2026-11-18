@@ -140,7 +140,7 @@ private class Beside(val face: Int, val other: Int, val against: Boolean)
 
 /** Whether [p] lies inside this solid, on its boundary or outside it. */
 fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
-    if (isEmpty || !bounds.contains(p, tolerance.linear)) return Containment.OUTSIDE
+    if (isEmpty || !extent.contains(p, tolerance.linear)) return Containment.OUTSIDE
     if (touches(p, tolerance)) return Containment.BOUNDARY
     val crossings = RAY_DIRECTIONS.firstNotNullOfOrNull { rayCrossings(p, it, tolerance) }
         ?: fail(FailureKind.UNCLASSIFIABLE_REGION, "every test ray from the point grazes an edge or a surface", at = listOf(p))
@@ -149,7 +149,7 @@ fun Body.locate(p: Vec3, tolerance: Tolerance): Containment {
 
 /** Whether [p] lies on this solid's boundary, within tolerance. */
 internal fun Body.touches(p: Vec3, tolerance: Tolerance): Boolean = faceTree.holding(p, tolerance.linear).map(faces::get).any { face ->
-    face.bounds.contains(p, tolerance.linear) &&
+    face.extent.contains(p, tolerance.linear) &&
         abs(face.surface.signedDistance(p)) <= tolerance.linear &&
         face.locate(p, tolerance) != Containment.OUTSIDE
 }
@@ -261,7 +261,7 @@ private fun spanWithin(box: Aabb, origin: Vec3, direction: Vec3, reach: Double, 
 private fun Face.rayHits(ray: Line, contact: CurveContact, tolerance: Tolerance): Int? {
     if (contact.liesOnSurface) return null
     val hits = contact.parameters.map(ray::point)
-        .filter { bounds.contains(it, tolerance.linear) }
+        .filter { extent.contains(it, tolerance.linear) }
         .map { it to locate(it, tolerance) }
         .filter { it.second != Containment.OUTSIDE }
     val grazing = hits.any { (hit, _) -> abs(surface.normal(surface.parameters(hit)) dot ray.direction) <= GRAZING }

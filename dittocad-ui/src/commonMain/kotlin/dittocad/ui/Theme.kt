@@ -50,7 +50,7 @@ val Included = Color(0xFF9FD9A8)
 
 /**
  * The colour of a warning: something worth knowing where nothing failed, as two parts that overlap, a drop refused, two
- * commands on one key. Yellow, readable on the dark panels; red is for what failed alone.
+ * commands on one key. Yellow, readable on the dark panels; red is for what failed alone (report 618).
  */
 val WarningColour = Color(0xFFF2C14E)
 

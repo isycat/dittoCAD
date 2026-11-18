@@ -74,7 +74,7 @@ fun Session.copyPiece(): Copied? = when (val picked = view.selection) {
 }
 
 /**
- * A part, an assembly or an element copied: pasted in the
+ * A part, an assembly or an element copied (owner, 2026-11-18): pasted in the
  * document it was copied from, as a linked instance of it beside it, as Copy as instance places one; pasted anywhere
  * else, where it cannot be linked, as [copy], a copy of its own. Duplicate stays a copy of its own everywhere.
  */

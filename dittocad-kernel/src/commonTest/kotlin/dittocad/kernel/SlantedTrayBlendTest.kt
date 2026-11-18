@@ -26,7 +26,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A tray whose floor slopes under upright walls with rounded corners, and curves up into the back wall. The edge round the floor runs on
+ * A tray whose floor slopes under upright walls with rounded corners, and curves up into the back wall (owner,
+ * 2026-11-16: an ordinary fillet and chamfer that failed). The edge round the floor runs on
  * smoothly from each straight edge into the slanted arc of a corner, an ellipse, where the blends of the two met on no
  * section across the vertex: the fillet said two surfaces that touch at a point meet nowhere else near it, the chamfer
  * that chamfers across chamfers on curved edges are not built.

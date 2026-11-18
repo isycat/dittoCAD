@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 /**
  * A volume's material is chosen in a popup beside the inspector, over the colour its file gave it, which comes back when
  * the choice is taken back: its base colour, how metallic and rough, its glow and its opacity, each drawn on the model
- * as it is set, and each drag one edit.
+ * as it is set, and each drag one edit (report 304; the owner, 2026-11-16).
  */
 @OptIn(ExperimentalTestApi::class)
 class MaterialFieldTest {

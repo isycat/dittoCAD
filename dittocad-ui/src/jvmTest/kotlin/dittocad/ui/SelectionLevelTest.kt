@@ -12,7 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * Owner report 625. Adding to parts picked whole adds parts: what is picked keeps its level.
+ * Report 625. Adding to parts picked whole adds parts: what is picked keeps its level.
  */
 class SelectionLevelTest {
     private val ids = listOf(PartId("P1"), PartId("P2"), PartId("P3"))

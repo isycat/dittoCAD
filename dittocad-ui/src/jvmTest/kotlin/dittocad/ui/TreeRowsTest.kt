@@ -42,8 +42,9 @@ import kotlin.test.assertTrue
 
 /**
  * Every row of the elements panel goes through one path, whatever it stands for (reports 577, 578): its lead and fold
- * arrow, its icon, picking, carrying, renaming, hiding and its menu. owner, 2026-11-18. So rows of one level stand alike, each level one step in; every part and assembly folds; no icon ever
- * stands where a fold arrow goes; and every kind of row can be picked, carried and its menu opened the same way.
+ * arrow, its icon, picking, carrying, renaming, hiding and its menu. Same look, same kind: so rows of one
+ * level stand alike, each level one step in; every part and assembly folds; no icon ever stands where a fold arrow
+ * goes; and every kind of row can be picked, carried and its menu opened the same way.
  */
 @OptIn(ExperimentalTestApi::class)
 class TreeRowsTest {

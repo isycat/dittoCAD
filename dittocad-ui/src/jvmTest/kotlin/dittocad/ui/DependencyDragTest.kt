@@ -22,7 +22,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 315, for dragging rows in the elements panel: a row can
+ * Report 315, every edit respects the dependency graph, for dragging rows in the elements panel: a row can
  * go anywhere the order then keeps it, and nowhere what it builds on, or what builds on it, would keep it from standing.
  * There the place's line is drawn in the colour of a problem with why under it, and letting go changes nothing.
  */

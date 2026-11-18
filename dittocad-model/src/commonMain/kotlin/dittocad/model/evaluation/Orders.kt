@@ -6,7 +6,7 @@ import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -84,8 +84,7 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
         origin = emptyList(),
     )
     is BlendFeature -> copy(size = "")
-    is FaceMoveFeature -> copy(distance = "")
-    is FaceTurnFeature -> copy(angle = "")
+    is FaceMoveFeature -> copy(distance = "", rotations = rotations.map { it.copy(angle = "") })
     is ShellFeature -> copy(thickness = "")
     is DraftFeature -> copy(angle = "", origin = emptyList())
     else -> this

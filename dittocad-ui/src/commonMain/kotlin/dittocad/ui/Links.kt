@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import dittocad.code.units.Dimension
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
@@ -99,6 +100,13 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
             modifier = Modifier.weight(1f).padding(start = 6.dp),
         )
         TextButton(onClick = { session.unlinkSnap(link) }) { Text("Unlink") }
+    }
+    // A link at a distance, as a face held off another, keeps that distance, typed here.
+    if (link.offset.isNotBlank()) {
+        val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
+        NumberField("Distance", link.offset.trim().removePrefix("-").trim().removeSurrounding("(", ")"), check, {
+            session.settingOffset(link, it)
+        })
     }
 }
 

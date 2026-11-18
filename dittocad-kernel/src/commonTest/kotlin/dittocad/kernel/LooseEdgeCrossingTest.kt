@@ -1,0 +1,106 @@
+package dittocad.kernel
+
+import dittocad.kernel.boolean.Arrangement
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.over
+import dittocad.kernel.topology.transformed
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+private const val LONG = 10.0
+private const val DEEP = 6.0
+private const val HIGH = 4.0
+private const val TOOL = 3.0
+
+/** How far the block's top front edge strays off its two faces, a fifth of a micron. */
+private const val STRAY = 2e-4
+
+/** The tool's low face rises along the edge by this slope, as the edge crosses it, and across the top by the other. */
+private const val ALONG = 0.0057
+private const val ACROSS = 0.002
+
+/** How nearly the cut of the loose block takes what the cut of the true one does. */
+private const val SAME_VOLUME = 1e-5
+
+/** How far the second tool's face is turned off square to the edge, so the curve on the top crosses it a little askew. */
+private const val ASKEW = 10.0 * PI / 180
+
+/** A file's edge straying as a gear's flanks do, and where along x it splits it, a little past where the second tool crosses it. */
+private const val WIDE_STRAY = 2.5e-3
+private const val SPLIT = LONG / 2 + 4e-3
+
+/**
+ * [block] with its edge along x at the top of its front moved [stray] out of both faces, as a file's fitted edge lies;
+ * where [split] is given, in two at that x.
+ */
+private fun loosened(block: Body, split: Double? = null, stray: Double = STRAY): Body {
+    val brow = block.edges.single { edge -> edge.midpoint.let { abs(it.y) < 1e-9 && abs(it.z - HIGH) < 1e-9 } }
+    val off = Vec3(0.0, -stray, stray)
+    val line = brow.curve as Line
+    val moved = Line(line.origin + off, line.direction)
+    val pieces = split?.let { x ->
+        val at = (x - line.origin.x) / line.direction.x
+        val middle = Vertex(moved.point(at))
+        listOf(Edge(moved, brow.start, at, brow.startVertex, middle), Edge(moved, at, brow.end, middle, brow.endVertex))
+    } ?: listOf(Edge(moved, brow.start, brow.end, brow.startVertex, brow.endVertex))
+    val retraced = { loop: Loop -> Loop(loop.coedges.flatMap { replaced(it, brow, pieces) }) }
+    return Body(block.faces.map { Face(it.surface, it.forward, it.loops.map(retraced), it.name, it.origins) })
+}
+
+/** [use], or where it is of [brow], uses of [pieces] in the order it runs along them. */
+private fun replaced(use: Coedge, brow: Edge, pieces: List<Edge>): List<Coedge> = when {
+    use.edge !== brow -> listOf(use)
+    use.forward -> pieces.map { Coedge(it, true) }
+    else -> pieces.reversed().map { Coedge(it, false) }
+}
+
+/**
+ * A tool's face all but level with a block's top crosses the block's loose top front edge at a third of a degree, as a
+ * gear's tooth edge lies along the other gear's flank. The face crosses the top in a line from where it crosses the
+ * edge's true corner, and the loose edge a fifth of a micron off its faces [STRAY] over the sine of that angle along it,
+ * tens of microns away: the line was not stopped at the edge's crossing, which a curve was let pass only four times the
+ * edge's stray off, and the cut was refused.
+ */
+class LooseEdgeCrossingTest {
+    @Test
+    fun aFaceGrazingALooseEdgeCutsWhereItCrossesIt() {
+        val block = box(LONG, DEEP, HIGH)
+        val corner = Vec3(LONG / 2, 0.0, HIGH)
+        val normal = Vec3(ALONG, ACROSS, 1.0).normalized()
+        val tool = box(LONG + 2 * TOOL, TOOL, TOOL, corner - Vec3(LONG / 2 + TOOL, TOOL / 2, 0.0))
+            .transformed(Transform.rotation((Vec3.Z cross normal).normalized(), acos(normal.z), corner))
+        val truly = MassProperties.of(Booleans.subtract(block, tool).orThrow()).volume
+        val loosely = MassProperties.of(Booleans.subtract(loosened(block), tool).orThrow()).volume
+        assertTrue(abs(truly - loosely) <= SAME_VOLUME * truly, "the loose block keeps $loosely of it, the true one $truly")
+    }
+
+    /**
+     * A tool's face crossing a file's loose edge all but square, beside where the file splits it: the curve passes the
+     * crossing and the split's vertex both within the edge's reach, at one place on it, and a piece of it between the
+     * two, shorter than the split lies off it, would end microns from where it runs. A gear's flank cut so was left a
+     * sliver its region tracing took for a hole lying in no region. The curve stops at the crossing alone.
+     */
+    @Test
+    fun aCurveCrossingALooseEdgeBesideItsSplitStopsOnlyWhereItCrosses() {
+        val block = loosened(box(LONG, DEEP, HIGH), SPLIT, WIDE_STRAY)
+        val corner = Vec3(LONG / 2, 0.0, HIGH)
+        val tool = box(TOOL, TOOL, TOOL, Vec3(LONG / 2, -TOOL / 2, HIGH - TOOL / 2)).transformed(Transform.rotation(Vec3.Z, ASKEW, corner))
+        val split = block.vertices.single { abs(it.position.x - SPLIT) < 1e-9 }
+        val stopped = Arrangement(block, tool, Tolerance.DEFAULT.over(block, tool)).loosened
+        assertTrue(split !in stopped, "a curve stopped ${stopped[split]} off the split beside its crossing")
+    }
+}

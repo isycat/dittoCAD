@@ -84,7 +84,8 @@ class EdgeChainTest {
     }
 
     /**
-     * Wabeco's round table, "23 - Plateau rond" (2026-11-18):, "it turns 90 degrees off plane instead of continuing the cirlce". A disc whose rim a file writes as
+     * Wabeco's round table, "23 - Plateau rond" (2026-11-18): a double click on its rim turned off the
+     * plane instead of following the circle. A disc whose rim a file writes as
      * arcs, its wall in as many faces with an edge down the wall between each two: the wall is read as one face and
      * each rim as one whole circle, and a double click on the top rim selects the whole rim, from whatever
      * side it is seen and whichever of its faces was selected before, and never an edge down the wall.

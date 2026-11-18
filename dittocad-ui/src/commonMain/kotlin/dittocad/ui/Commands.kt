@@ -468,7 +468,7 @@ object Commands {
             inBar = false,
             available = { it.hasPart { session -> session.view.sketch.feature == null && session.linkedSelection() } },
         ) { it.session.unlinkSelected() },
-        // Any instance, a clone, an element, a part or an assembly, made a thing of its own.
+        // Any instance, a clone, an element, a part or an assembly, made a thing of its own (owner, 2026-11-18).
         Command(
             MAKE_INDEPENDENT,
             MAKE_INDEPENDENT_TITLE,
@@ -585,7 +585,7 @@ object Commands {
         ) { it.session.cutWith(checkNotNull(it.session.flatFacePicked())) },
         Command(
             TURN_FACE,
-            "Turn face",
+            "Rotate face",
             CREATE,
             Icons.Outlined.Rotate90DegreesCcw,
             forSelection = true,
@@ -725,7 +725,7 @@ object Commands {
 
     /**
      * The hamburger menu's groups, in order, a divider between each: the app's and the document's commands alone; tools
-     * that model are on the toolbar, in their hold menus, beside the selection and in the palette.
+     * that model are on the toolbar, in their hold menus, beside the selection and in the palette (report 657).
      */
     val MENU: List<List<String>> = listOf(
         listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, CLOSE_TAB),
@@ -797,7 +797,8 @@ private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(i
 
 /**
  * Whether a blend is offered beside what is picked: on edges and faces, not on whole volumes, where rounding every edge
- * is reached from the palette and its key. A shell is offered on a volume or an element whole, which it hollows (owner report 645).
+ * is reached from the palette and its key (owner, 2026-11-18). A shell is offered on a volume or an element whole,
+ * which it hollows (owner report 645).
  */
 private fun onEdgesOrFaces(workspace: Workspace): Boolean = workspace.front?.pickedBodies()?.isEmpty() == true
 
@@ -868,6 +869,7 @@ private fun back(session: Session) {
         view.operation != null -> session.cancelOperation()
         editing != null -> view.enter(session.part.element(editing).parent)
         view.inPart -> view.enterPart(null)
+        view.assembly != null -> view.leaveAssembly()
     }
 }
 

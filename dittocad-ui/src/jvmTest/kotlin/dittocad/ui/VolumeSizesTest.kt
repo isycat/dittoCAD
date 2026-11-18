@@ -25,11 +25,11 @@ import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.TurnAxis
 import dittocad.viewport.Annotation
 import kotlin.math.PI
 import kotlin.math.abs
@@ -139,7 +139,7 @@ class VolumeSizesTest {
         )
         val (part, pattern) = lined.adding(
             "repeat",
-            PatternFeature(swept, Placement.Along(spacing = "40 mm", along = TurnAxis.Construction(line)), "2"),
+            PatternFeature(swept, Placement.Along(spacing = "40 mm", along = RotationAxis.Construction(line)), "2"),
         )
         val two = Session(part, "two")
         assertEquals(emptyList(), two.evaluation.problems)

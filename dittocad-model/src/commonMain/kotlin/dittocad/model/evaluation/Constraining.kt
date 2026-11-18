@@ -251,11 +251,6 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
 private fun Body.named(reference: FaceReference): Face? =
     FaceName(reference.value).let { name -> faces.firstOrNull { face -> face.name == name || name in face.origins } }
 
-private fun middleOf(face: Face): Vec3 {
-    val corners = face.edges.map { it.startVertex.position }
-    return corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } / corners.size.coerceAtLeast(1).toDouble()
-}
-
 /** [v] without its part along [axis]: how far across the axis it goes. */
 private fun across(v: Vec3, axis: Vec3): Vec3 = v - axis * (v dot axis)
 

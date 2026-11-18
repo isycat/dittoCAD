@@ -29,7 +29,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 611. A face
+ * Report 611. A face
  * picked, Chamfer, Enter: chamfered and done, whether its size was typed or not, wherever the keyboard is.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -72,7 +72,7 @@ class ConfirmToolTest {
     }
 
     /**
-     * Owner report 644.
+     * Report 644. Turning, moving and zooming the view leaves the field typed in with the keyboard.
      */
     @Test
     fun turningMovingAndZoomingTheViewLeaveTheFieldTypedInWithTheKeyboard() = uiTest {

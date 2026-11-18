@@ -6,8 +6,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ViewConfiguration
 
 /**
- * How long a key or a press is held to be a hold, as the user chose, kept in [preferences]: one setting for every hold, a tool's key, a tool's button and a press on the model, all of which
- * read the long-press time it sets (docs/ux-standards.md §2).
+ * How long a key or a press is held to be a hold, as the user chose, kept in [preferences] (report 626): one setting
+ * for every hold, a tool's key, a tool's button and a press on the model, all of which read the long-press time it sets
+ * (docs/ux-standards.md §2).
  */
 class HoldTime(private val preferences: Preferences) {
     /** The hold time chosen; shorter than the platform's at first. */

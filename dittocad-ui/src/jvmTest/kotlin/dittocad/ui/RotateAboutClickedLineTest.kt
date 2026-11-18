@@ -21,7 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * Owner report 609. R, an edge clicked, and it is
+ * Report 609. R, an edge clicked, and it is
  * what the volume rotates about, its angle open to type; the number typed turns it that much, one edit.
  */
 @OptIn(ExperimentalTestApi::class)

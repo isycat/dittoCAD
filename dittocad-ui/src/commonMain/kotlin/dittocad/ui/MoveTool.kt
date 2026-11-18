@@ -10,7 +10,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.axisOfFace
 import dittocad.model.evaluation.lineOfEdge
@@ -19,7 +19,8 @@ import dittocad.model.evaluation.lineOfEdge
 enum class ToolHandle(val title: String) { MOVE("Move"), ROTATE("Rotate"), SCALE("Scale") }
 
 /**
- * The move tool, open on [movers]: it sets where each stands, its location and rotation, never its origin, shown as it is edited, made one edit when it is applied (Enter, Apply, or
+ * The move tool, open on [movers]: it sets where each stands, its location and rotation, never its origin (owner,
+ * 2026-11-18), shown as it is edited, made one edit when it is applied (Enter, Apply, or
  * what it moves picked away) and taken back whole when it is cancelled (Escape). Nothing is added to the part. [handle]
  * is the handle it shows: arrows along what moves' own axes, rings about them, or the scale arrow; each rotation, by a
  * ring or about a line picked ([about]), composes into the one rotation. While [pointing], the next two places clicked
@@ -34,6 +35,12 @@ class MoveTool(movers: List<Mover>, handle: ToolHandle, val picked: Selection = 
 
     /** The line picked to rotate about, an edge, a round face's axis or a construction line; null for what moves' own axes. */
     var about: Line? by mutableStateOf(null)
+
+    /**
+     * The pivot picked, the point its rings rotate about while it is open; null for what moves' origin. Part of the tool,
+     * never kept: what moves keeps its origin, and a rotation about the pivot sets its location and rotation.
+     */
+    var pivot: Vec3? by mutableStateOf(null)
 
     /** What it waits for a click on the model to pick, if anything: an origin, an axis, or a point and where it goes. */
     var waitingFor: Waiting? by mutableStateOf(null)
@@ -62,6 +69,9 @@ enum class Waiting {
 
     /** A point, then where it goes. */
     POINTS,
+
+    /** The pivot its rings rotate about. */
+    PIVOT,
 }
 
 /** The volumes [selection] stands for that a move can carry: its own volumes, none of a tool's, all of this part's. */
@@ -98,7 +108,7 @@ fun Session.openMove(handle: ToolHandle) {
  * second, as point to point would.
  */
 private fun Session.openOnPicked(handle: ToolHandle) {
-    // A flat face picked alone is tilted by rings of its own, a turn of the face.
+    // A flat face picked alone is tilted by rings of its own, a turn of the face (owner, 2026-11-18).
     if (handle == ToolHandle.ROTATE && faceToTurn() != null) {
         view.faceRings = true
         return

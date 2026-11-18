@@ -8,7 +8,8 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * The inspector's rows stand evenly down the panel, a row of choices taking the same room as a row with a field.
+ * The inspector's rows stand evenly down the panel, a row of choices taking the same room as a row with a field (report
+ * 472).
  */
 @OptIn(ExperimentalTestApi::class)
 class InspectorSpacingTest {

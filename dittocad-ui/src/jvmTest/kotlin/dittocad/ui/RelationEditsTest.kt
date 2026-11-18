@@ -3,7 +3,8 @@ package dittocad.ui
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
+import dittocad.model.document.rotationsHeld
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,8 +65,8 @@ class RelationEditsTest {
         typed(RelationKind.ANGLE.label, "80 deg")
         sample.view.select(faces())
         assertEquals("80 deg", relationSizes(sample).single { it.first.label == RelationKind.ANGLE.label }.first.expression)
-        val turns = sample.part.features.mapNotNull { it.definition as? FaceTurnFeature }
-        assertEquals(1, turns.size, "one turn of the top, edited again: $turns")
+        val turns = sample.part.features.flatMap { it.rotationsHeld }
+        assertEquals(1, turns.size, "one rotation of the top, edited again: $turns")
     }
 
     private val top by lazy { flat(Vec3.Z) }

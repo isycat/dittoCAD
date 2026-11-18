@@ -56,7 +56,7 @@ class HoldToolsTest {
 
     @Test
     fun withNothingPickedATapOpensTheMenuAndMakesNothing() {
-        // Owner report 606.
+        // Report 606: with nothing selected, L opens the line hold menu.
         HoldTools.ALL.forEach { tool ->
             sample.view.select(Selection.Empty)
             val before = sample.part.features.size
@@ -104,7 +104,7 @@ class HoldToolsTest {
         val marks = onAllNodesWithTag(HOLD_MARK, useUnmergedTree = true)
         val mark = marks.fetchSemanticsNodes().map { it.boundsInRoot }.single { button.overlaps(it) }
         with(density) {
-            // Seen at a glance, yet a mark, not a button.
+            // Seen at a glance (owner, 2026-11-17), yet a mark, not a button.
             assertTrue(mark.width >= 7.dp.toPx() && mark.width <= 8.dp.toPx() + 0.5f, "small, not ${mark.width}px")
             assertTrue(button.right - mark.right <= 2.dp.toPx() && button.bottom - mark.bottom <= 2.dp.toPx(), "at the edge")
         }

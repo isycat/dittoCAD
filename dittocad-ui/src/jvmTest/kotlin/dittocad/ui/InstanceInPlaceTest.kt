@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner, 2026-11-18. An instance opened is edited where it stands, every edit
+ * An instance opened is edited where it stands, every edit
  * made on its source.
  */
 class InstanceInPlaceTest {

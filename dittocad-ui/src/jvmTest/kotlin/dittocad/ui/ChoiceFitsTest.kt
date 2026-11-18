@@ -16,7 +16,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Owner report 646. A row of choices keeps every option's name whole
+ * Report 646: an option's name was clipped. A row of choices keeps every option's name whole
  * on one line, in a narrow inspector too: names that will not fit side by side go onto the next line, never clipped.
  */
 @OptIn(ExperimentalTestApi::class)

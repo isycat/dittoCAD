@@ -10,7 +10,7 @@ import dittocad.model.document.Material
 import dittocad.model.document.PartId
 
 /**
- * A part's material: the material of every volume it makes, set
+ * A part's material (report 574): the material of every volume it makes, set
  * on the features that make them, so a volume set apart afterwards keeps its own. No new kind of thing: a part's material
  * is its volumes'. An instance's is its source's, which it is made as.
  */
@@ -82,7 +82,7 @@ internal fun partMaterialCommand(category: String) = Command(
     category,
     Icons.Outlined.Palette,
     forSelection = true,
-    // The inspector holds it, so the bar does not.
+    // The inspector holds it, so the bar does not (owner, 2026-11-18).
     inBar = false,
     available = { workspace ->
         workspace.front?.let { session ->

@@ -116,7 +116,7 @@ class MoveToolTest {
     }
 
     /**
-     * Owner, 2026-11-18 Each ring rotates about what moves' own axis from where
+     * Several rotations compose. Each ring rotates about what moves' own axis from where
      * it stands, and every rotation composes into its one rotation, three angles.
      */
     @Test
@@ -181,7 +181,7 @@ class MoveToolTest {
     }
 
     /**
-     * Owner, 2026-11-18. R on a flat face picked
+     * R on a face rotates the face. R on a flat face picked
      * alone shows two rings in its plane, through its middle, that tilt it by a turn of the face, never a move of its
      * volume.
      */
@@ -201,11 +201,11 @@ class MoveToolTest {
         sample.endGesture()
         // Folded into the plate that made the face, no element of its own (report 616).
         assertEquals(count, sample.part.features.size, "no Turn element")
-        assertEquals(1, sample.part.feature(plate.creator).faceTurns.size, "one turn of the face, in the plate")
+        assertEquals(1, sample.part.feature(plate.creator).faceRotations.size, "one turn of the face, in the plate")
         assertEquals(emptyList(), sample.evaluation.problems)
     }
 
-    /** Owner, 2026-11-18. */
+    /** Set origin edits the thing's own origin. */
     @Test
     fun setOriginIsOnTheRightButtonsMenuAndWaitsForWhereItGoes() {
         sample.view.select(Selection.Body(plate))
@@ -220,8 +220,8 @@ class MoveToolTest {
     }
 
     /**
-     * Owner, 2026-11-18. A move, then point to point, then a rotation: its origin as it was, its handle on it, and one
-     * location and one rotation that stand it where all three put it.
+     * Point to point after a move keeps one origin. A move, then point to point, then a rotation: its origin as it was,
+     * its handle on it, and one location and one rotation that stand it where all three put it.
      */
     @Test
     fun moveThenPointToPointThenRotateKeepsItsOriginAndTheHandleOnIt() {

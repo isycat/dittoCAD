@@ -15,6 +15,9 @@ import kotlin.concurrent.Volatile
  * Only the faces asked for since what is [picked] last changed are worked out: a new pick drops the work for the faces
  * of the one before, even under way, so a run of picks never queues one face's trials behind another's (a flat face of
  * a door stop file took 23 s alone).
+ * Nothing is worked out for a face only picked: its trials start when the pointer comes onto a handle, or a drag
+ * begins, which is when its reach is wanted (report 552: each pick of a large file's face set seconds of trial moves
+ * going, their garbage stalling the window).
  * Read as Compose state, so a handle takes its reach the moment it is known.
  */
 class FaceReach(
@@ -39,11 +42,12 @@ class FaceReach(
      * The distances [face] of [body] can be moved to, its press-pull at [distance] now: as [Shells.moveRange] finds from
      * where it is. A body's reach is its own, whatever else changes, so a drag of another volume, which makes the
      * others anew but leaves this one as it was, keeps it. While [held], as it was at the press. Null while it is still
-     * being worked out.
+     * being worked out, and while not [wanted]: nothing is started for a face until it is.
      */
-    fun of(body: Body, face: FaceName, distance: Double, held: Boolean): ClosedFloatingPointRange<Double>? {
+    fun of(body: Body, face: FaceName, distance: Double, held: Boolean, wanted: Boolean = true): ClosedFloatingPointRange<Double>? {
         if (held) pressed?.takeIf { it.first == face }?.let { return it.second }
-        return reachOf(body, face, distance).also { if (!held) pressed = face to it }
+        val reach = if (wanted || held) reachOf(body, face, distance) else reaches[body to face]
+        return reach.also { if (!held) pressed = face to it }
     }
 
     // The reach last given while no handle was held: the one a drag keeps.

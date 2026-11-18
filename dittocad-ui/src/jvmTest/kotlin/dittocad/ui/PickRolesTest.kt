@@ -5,8 +5,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Anchor
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FaceConstraintFeature
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.viewport.FaceKey
@@ -47,8 +48,10 @@ class PickRolesTest {
         val roles = assertNotNull(session.pickRoles())
         assertEquals(0.0 to 20.0, roles.moves.z to roles.stays.z, "swapped: the bottom moves, the top stays")
         assertTrue(workspace.runCommand(Commands.HOLD_DISTANCE))
-        val held = assertIs<FaceConstraintFeature>(session.part.features.last().definition)
-        assertEquals(bottom.face.name.value to top.face.name.value, held.moved.value to held.held.value, "the bottom held to the top")
+        // The bottom's extension or cut is linked to the top (Model: links).
+        val moved = assertIs<FaceMoveFeature>(session.part.features.last().definition)
+        val held = assertIs<Anchor.OnFace>(session.document.snapLinks.single().to)
+        assertEquals(bottom.face.name.value to top.face.name.value, moved.face.value to held.face.made, "the bottom held to the top")
     }
 
     @Test

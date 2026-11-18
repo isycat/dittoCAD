@@ -1385,9 +1385,15 @@ data class BSplineSurface(
         val start = Vec2(basisU.samples[i], basisV.samples[j])
         val duu = bend(basisU.samples, i, spreadPointOrNull(i - 1, j), value.point, spreadPointOrNull(i + 1, j))
         val dvv = bend(basisV.samples, j, spreadPointOrNull(i, j - 1), value.point, spreadPointOrNull(i, j + 1))
-        val heads = Model(value.point, du0, dv0, duu, dvv).steps(p, basisU.reach, basisV.reach)
-        val within = abs(heads.x) <= MODEL_REACH * basisU.reach && abs(heads.y) <= MODEL_REACH * basisV.reach
-        return Dip(start, least, (start + heads).takeIf { within })
+        // A step that heads past an open side stops on it, as the search does: no other of the spread lies out there.
+        val heads = (start + Model(value.point, du0, dv0, duu, dvv).steps(p, basisU.reach, basisV.reach)).let { to ->
+            Vec2(
+                if (periodU == null) to.x.coerceIn(spanU) else to.x,
+                if (periodV == null) to.y.coerceIn(spanV) else to.y,
+            )
+        }
+        val within = abs(heads.x - start.x) <= MODEL_REACH * basisU.reach && abs(heads.y - start.y) <= MODEL_REACH * basisV.reach
+        return Dip(start, least, heads.takeIf { within })
     }
 
     /** The point of the spread [k]-th along u and [l]-th along v; none past its ends. */

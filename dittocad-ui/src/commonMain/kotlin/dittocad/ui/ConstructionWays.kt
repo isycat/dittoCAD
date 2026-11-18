@@ -102,7 +102,8 @@ internal class ConstructionInputs(val points: List<Vec3>, val lines: List<LineAt
 
 /**
  * What [Session.view]'s selection gives construction to place from: faces, edges, vertices and construction geometry,
- * picked on the model or as rows of the elements panel, one or several; a vertex and a construction point are the same to it however they were picked.
+ * picked on the model or as rows of the elements panel, one or several (report 613); a vertex and a construction point
+ * are the same to it however they were picked.
  */
 internal fun Session.constructionInputs(): ConstructionInputs {
     val rows = view.selection.rows

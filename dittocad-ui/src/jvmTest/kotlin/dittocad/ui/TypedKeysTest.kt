@@ -21,7 +21,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Owner report 640. While
+ * Report 640. While
  * a text field has the keyboard, every key that types, every key that edits text and AltGr (Ctrl+Alt on Windows) are
  * the field's; only Ctrl+Space, Ctrl+Tab, Ctrl+Shift+Tab and Escape still reach the window.
  */
@@ -127,7 +127,7 @@ class TypedKeysTest {
         assertEquals(Selection.Element(element.id), session.view.selection, "and the selection is as it was")
     }
 
-    /** Owner report 658. */
+    /** Report 658. Escape closes the palette. */
     @Test
     fun escapeClosesThePaletteEmptyTypedInOrWithAResultLit() = uiTest {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))

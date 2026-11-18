@@ -82,7 +82,8 @@ import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -106,6 +107,7 @@ import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDirection
@@ -114,7 +116,8 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.holding
+import dittocad.model.document.rotationsHeld
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
@@ -152,6 +155,7 @@ fun inspectorTitle(session: Session, selection: Selection): String = when (selec
     is Selection.Body -> bodyName(session, selection.id.value)
     is Selection.Bodies -> namesOf(session, selection)
     is Selection.Rows -> rowsInWords(selection)
+    is Selection.Regions -> regionsInWords(session, selection)
     is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> describe(session, selection) ?: PART
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.name ?: PART
 }
@@ -176,7 +180,8 @@ fun InspectorContent(session: Session) {
     }?.let { InspectorOpening(it.field.label) { session.view.opening = null } }
     // The model answers a pick in the frame it is made; what is said about it here follows in the next. The same picks
     // found again in an edit's result, as at each step of a drag, are said at once, beside that result: a frame later
-    // they were the last result's faces read against this one's numbers, and a face's sizes dropped out.
+    // they were the last result's faces read against this one's numbers, and a face's sizes dropped out (owner,
+    // 2026-11-18: no size drops out for a frame).
     val later = aFrameLaterState { session.view.selection }
     val selection by remember(session, later) {
         derivedStateOf {
@@ -258,6 +263,10 @@ private fun Inspected(session: Session, selection: Selection) {
             is Selection.Vertices -> VerticesInspector(session, selection)
             is Selection.Mixed -> MixedInspector(selection)
             is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { ElementInspector(session, it) }
+            // Regions of a sketch picked on the model: what they measure, and what can be made of them (report 633).
+            is Selection.Regions -> session.evaluation.sketches[selection.sketch]?.let { solved ->
+                RegionsSection(session, selection.sketch, solved, selection.regions)
+            }
             // Each row picked, by name, as the elements panel shows it: a link to it alone (owner report 620).
             is Selection.Rows -> {
                 selection.rows.forEach { row ->
@@ -289,7 +298,7 @@ private fun Inspected(session: Session, selection: Selection) {
 private fun PartInspector(session: Session, part: PartId) {
     val shown = session.document.parts.firstOrNull { it.id == part } ?: return
     // An instance is made as its source is made, its origin and parameters the source's: marked by the link beside its
-    // name, whose tooltip names the source and whose click selects it.
+    // name, whose tooltip names the source and whose click selects it (report 621).
     val source = shown.link?.source?.let { linked -> session.document.parts.firstOrNull { it.id == linked } }
     // How it can move is a mark beside its name, never a row of the document's (owner report 622).
     NameField(shown.name, {
@@ -458,7 +467,7 @@ private fun JointsSection(session: Session) {
                 joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
             }
         }
-        joined.problems[index]?.let { FailureCard(Failure("${joint.name} does not hold", it.message, hint = it.remedy)) }
+        joined.problems[index]?.let { FailureCard(Failure("${joint.name} does not hold", it.message, hint = it.remedy), inline = true) }
         if (index in joined.redundant) Caption(REDUNDANT)
         if (joint.holds.stops || joint.holds.limits) session.view.stopped?.let { Caption(it) }
         val scope = rememberCoroutineScope()
@@ -479,7 +488,7 @@ private fun JointsSection(session: Session) {
 private fun Problems(session: Session, result: Session.PartResult, fixing: Boolean) {
     if (result.evaluation.problems.isEmpty()) return
     Heading("Problems")
-    result.evaluation.problems.forEach { FailureCard(session.failureOf(it, result.part, fixing), Modifier.padding(vertical = 4.dp)) }
+    result.evaluation.problems.forEach { FailureCard(session.failureOf(it, result.part, fixing), inline = true) }
 }
 
 /** An element: what it is and where, what can be done to it, what it is composed of, and the way into it. */
@@ -544,7 +553,7 @@ private fun ContentRow(name: String, kind: String, onClick: () -> Unit) {
 
 /**
  * [feature]'s definition to edit. Selected itself, also its name and what places it and its pieces; reached through
- * [face], one it made, only what bears on that face.
+ * [face], one it made, only what bears on that face (owner, 2026-11-16).
  */
 @Composable
 private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? = null, controls: @Composable () -> Unit = {}) {
@@ -560,7 +569,9 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         }
     }
     FeatureButtons(session, id, feature.suppressed)
-    watched(session, id) { session.evaluation.outcomes[id] as? FeatureOutcome.Failed }?.let { FailureCard(session.failureOf(it.problem)) }
+    watched(session, id) {
+        session.evaluation.outcomes[id] as? FeatureOutcome.Failed
+    }?.let { FailureCard(session.failureOf(it.problem), inline = true) }
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
         is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition, face)
@@ -575,7 +586,6 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         is PlaneCutFeature -> PlaneCutEditor(session, feature.id, definition)
         is ShellFeature -> ShellEditor(session, feature.id, definition)
         is DraftFeature -> DraftEditor(session, feature.id, definition)
-        is FaceTurnFeature -> FaceTurnEditor(session, feature.id, definition)
         is FaceConstraintFeature -> FaceConstraintEditor(session, feature.id, definition)
         is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
         is ImportedFeature -> if (definition.fromFile) {
@@ -585,6 +595,8 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         }
         is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
     }
+    // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
+    FaceRotations(session, feature, face?.let { FaceReference(it.face.name.value) })
     if (face == null) StandingFields(session, Selection.Feature(feature.id))
     // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
     if (face == null && feature.definition !is SketchFeature && feature.definition !is ConstructionFeature) {
@@ -840,7 +852,7 @@ private fun ExtrudeEditor(session: Session, feature: FeatureId, definition: Extr
     if (face == null && placed) {
         Choice("Plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
         // One that makes a volume stands by its Location, as everything does; one that makes none, as a cut, by where
-        // its profile is drawn, which is its location.
+        // its profile is drawn, which is its location (owner, 2026-11-18).
         if (!makesVolume(session, feature)) {
             XyzField(LOCATION_ROW, definition.origin, length) { index, written ->
                 set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
@@ -1097,7 +1109,7 @@ private fun ImportedEditor(session: Session, feature: FeatureId, definition: Imp
     if (outcome !is FeatureOutcome.Failed) {
         watched(session, feature) {
             session.evaluation.problems.filter { it.feature == feature }
-        }.forEach { FailureCard(session.failureOf(it)) }
+        }.forEach { FailureCard(session.failureOf(it), inline = true) }
     }
 }
 
@@ -1119,32 +1131,43 @@ private fun DraftEditor(session: Session, feature: FeatureId, definition: DraftF
 }
 
 /**
- * A turned face: the face, the line it turns about, the edge or axis it was made about, X, Y or Z through a point, or
- * a construction line of the part, and how far it turns.
+ * The rotations of faces [holder] holds, attributes of what it makes or of the extension or cut it is: for each, the
+ * face, the axis it rotates about, an edge or round face's axis it was picked about, X, Y or Z through a point, or a
+ * construction line of the part, and how far.
  */
 @Composable
-private fun FaceTurnEditor(session: Session, feature: FeatureId, definition: FaceTurnFeature) {
-    val set = { changed: FaceTurnFeature -> session.update(feature) { it.copy(definition = changed) } }
+private fun FaceRotations(session: Session, holder: Feature, only: FaceReference?) {
+    holder.rotationsHeld.forEachIndexed { index, rotation ->
+        if (only != null && rotation.face != only) return@forEachIndexed
+        val set = { changed: FaceRotation ->
+            session.update(holder.id) { it.holding(it.rotationsHeld.mapIndexed { at, old -> if (at == index) changed else old }) }
+        }
+        FaceRotationEditor(session, holder.id, rotation, set)
+    }
+}
+
+@Composable
+private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: FaceRotation, set: (FaceRotation) -> Unit) {
     val scope = session.evaluation.parameters.inScope
-    Caption(Names.ofFace(session.part, definition.face.value))
+    Caption("Rotation of ${Names.ofFace(session.part, rotation.face.value)}")
     val principal = Axis.entries.map { axis ->
-        (definition.about as? TurnAxis.Principal)?.takeIf { it.axis == axis } ?: TurnAxis.Principal(axis)
+        (rotation.about as? RotationAxis.Principal)?.takeIf { it.axis == axis } ?: RotationAxis.Principal(axis)
     }
     val lines = session.part.features.filter { (it.definition as? ConstructionFeature)?.datum is Datum.Line }
-        .map { TurnAxis.Construction(it.id) }
-    val axes = (listOf(definition.about) + principal + lines).distinct()
-    Choice("About", axes, definition.about, { turnAxisName(session, it) }) { set(definition.copy(about = it)) }
+        .map { RotationAxis.Construction(it.id) }
+    val axes = (listOf(rotation.about) + principal + lines).distinct()
+    Choice("About", axes, rotation.about, { turnAxisName(session, it) }) { set(rotation.copy(about = it)) }
     // Any axis input takes a round face's axis (docs/ux-standards.md §1, report 521).
-    val picking = session.view.pickingFace == feature
-    TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
+    val picking = session.view.pickingFace == holder
+    TextButton(onClick = { session.view.pickingFace = if (picking) null else holder }) {
         Text(if (picking) "Picking a round face" else "Pick a round face")
     }
-    (definition.about as? TurnAxis.Principal)?.let { through ->
+    (rotation.about as? RotationAxis.Principal)?.let { through ->
         XyzField("Through", through.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
-            set(definition.copy(about = through.copy(origin = through.origin.mapIndexed { at, old -> if (at == index) written else old })))
+            set(rotation.copy(about = through.copy(origin = through.origin.mapIndexed { at, old -> if (at == index) written else old })))
         }
     }
-    NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { set(definition.copy(angle = it)) })
+    NumberField("Angle", rotation.angle, expressionCheck(scope, Dimension.ANGLE), { set(rotation.copy(angle = it)) })
 }
 
 /** A face held to another: the face it moves, the face it holds it to, how, and at what size where it holds one. */
@@ -1162,12 +1185,13 @@ private fun FaceConstraintEditor(session: Session, feature: FeatureId, definitio
 }
 
 /** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
-internal fun turnAxisName(session: Session, axis: TurnAxis): String = when (axis) {
-    is TurnAxis.Edge -> "Edge"
-    is TurnAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value)}"
-    is TurnAxis.Principal -> axis.axis.name
-    is TurnAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
-    is TurnAxis.Fixed -> "Fixed line"
+internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (axis) {
+    is RotationAxis.Edge -> "Edge"
+    is RotationAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value)}"
+    is RotationAxis.Principal -> axis.axis.name
+    is RotationAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
+    is RotationAxis.Fixed -> "Fixed line"
+    is RotationAxis.OwnAxis -> "Own axis ${if (axis.which == 0) "U" else "V"} of ${Names.ofFace(session.part, axis.face.value)}"
 }
 
 /** Faces deleted from a solid, the gap healed: the faces it took out. */
@@ -1248,7 +1272,7 @@ private fun AroundChoice(session: Session, feature: FeatureId, placement: Placem
     val picking = session.view.pickingFace == feature
     val chosen = when (val about = placement.about) {
         null -> placement.axis.name
-        is TurnAxis.Construction -> about.feature.value
+        is RotationAxis.Construction -> about.feature.value
         else -> ROUND_AXIS
     }
     val options = Axis.entries.map { it.name } + lines + listOfNotNull(ROUND_AXIS.takeIf { chosen == ROUND_AXIS })
@@ -1257,7 +1281,7 @@ private fun AroundChoice(session: Session, feature: FeatureId, placement: Placem
         val axis = Axis.entries.firstOrNull { it.name == option }
         when {
             axis != null -> set(placement.copy(axis = axis, about = null))
-            option in lines -> set(placement.copy(about = TurnAxis.Construction(FeatureId(option))))
+            option in lines -> set(placement.copy(about = RotationAxis.Construction(FeatureId(option))))
         }
     }
     TextButton(onClick = { session.view.pickingFace = if (picking) null else feature }) {
@@ -1621,6 +1645,7 @@ private fun CodeEditor(session: Session, feature: FeatureId, definition: CodeFea
         run,
         Modifier.fillMaxWidth().height(CODE_HEIGHT),
         toParameter = { session.goToParameter(it) },
+        problem = session.evaluation.problems.firstOrNull { it.feature == feature && it.source != null }?.let { codeProblemOf(it, source) },
     )
     Button(onClick = run, enabled = text.text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
 }
@@ -1725,7 +1750,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     val maker = watched(session, selection) { featureOf(selection)?.let { id -> session.part.featureOrNull(id) } } ?: return
     val face = selection.faces.singleOrNull() ?: return
     // A face is not its element: the element's own actions, kind and profile are the element's, picked by the link
-    // in the title (report 531: "none of these should be showing for children"). Only the element's numbers that
+    // in the title (report 531). Only the element's numbers that
     // move this face stand here, under the element's name: an extrusion's far end its extent and distance (on no other
     // face: "extend and distance are relevant for the \"opposite\" face of an extrude"), any face the sizes of it its
     // element's numbers drive.

@@ -8,7 +8,7 @@ import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.patternHolding
 
 /**
- * A thing a move moves: a volume, by the feature that
+ * A thing a move moves (owner, 2026-11-18): a volume, by the feature that
  * makes it, an element, or a part among the document's parts. Each stands by one location and one rotation, and a move,
  * a drag, a snap, a point to point or a rotate ring sets only those; never its origin, which Set origin alone sets.
  */

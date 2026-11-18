@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 
 /**
  * A chamfer's face moved along its normal by cutting the chamfer again, larger or smaller, through whatever crosses
- * it. Every moved body is held against the part made with
+ * it (report 381). Every moved body is held against the part made with
  * that chamfer in the first place, by features alone: a route that never touches the move.
  */
 class ChamferMoveTest {

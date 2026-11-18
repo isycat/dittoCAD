@@ -76,7 +76,7 @@ fun keysOf(workspace: Workspace, command: String): String = keysReaching(workspa
 
 /**
  * The keys that run [command]: its own, or for a way of a hold menu without keys of its own, its tool's keys and then
- * its letter in the menu, "P, F"; null where no keys reach it.
+ * its letter in the menu, "P, F" (report 627); null where no keys reach it.
  */
 fun keysReaching(workspace: Workspace, command: String): String? = workspace.keymap.keysFor(command)
     ?: HoldTools.menuOf(command)?.let { (tool, way) -> workspace.keymap.keysFor(tool.tool)?.let { "$it, ${way.letter}" } }

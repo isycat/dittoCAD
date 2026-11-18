@@ -7,7 +7,7 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.FeatureId
 
 /**
- * A way of a construction tool open as an operation: what is
+ * A way of a construction tool open as an operation (report 607): what is
  * picked is its inputs, each click on the model added to them or taken out, in any order, and once they place
  * something it shows as [made], recomputed as the picks change; Enter or Apply makes it one edit, Escape or Cancel takes
  * it back and puts back what was picked [before] (docs/ux-standards.md §11).

@@ -7,7 +7,6 @@ import dittocad.model.evaluation.Members
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.grouping
-import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.topOf
 import dittocad.model.evaluation.ungrouping
 import dittocad.model.evaluation.unreached
@@ -64,12 +63,11 @@ fun Session.ungroup() {
 
 /**
  * Deletes [members] and what the elements among them are composed of, as one change; editing in place inside one goes
- * back to what held it.
+ * back to what held it. Where other features build on them, it asks first.
  */
 fun Session.deleteMembers(members: Members) {
     val top = part.topOf(members)
-    view.editing?.let { open -> top.elements.firstOrNull { open in part.within(it) } }?.let { view.enter(part.element(it).parent) }
-    change(part.removing(top.features, top.elements))
+    deleteAsking(top.features, top.elements)
 }
 
 /**

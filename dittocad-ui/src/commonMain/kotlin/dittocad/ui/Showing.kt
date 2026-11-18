@@ -66,6 +66,7 @@ fun PartView.holds(picked: Selection): Set<BodyId> = when (picked) {
     is Selection.Body -> setOf(picked.id)
     is Selection.Bodies -> picked.ids.toSet()
     is Selection.Feature -> actedOnBy(picked.id)
+    is Selection.Regions -> actedOnBy(picked.sketch)
     is Selection.Element -> session.part.within(picked.id).let { inside ->
         session.part.features.filter { it.element in inside }.flatMapTo(HashSet()) { actedOnBy(it.id) }
     }
@@ -77,7 +78,7 @@ fun PartView.holds(picked: Selection): Set<BodyId> = when (picked) {
 /**
  * The bodies drawn that [feature] made or changed: those with faces it made, and those it changed though it named none of
  * their faces, as a cut whose walls are named for the volume it cut, a fillet, a face move or a pattern acting on a
- * volume. Isolating a cut shows the volumes it cut, never an empty view.
+ * volume. Isolating a cut shows the volumes it cut, never an empty view (owner).
  */
 private fun PartView.actedOnBy(feature: FeatureId): Set<BodyId> {
     val made = bodiesByMaker[feature].orEmpty()

@@ -12,12 +12,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * A file from before things stood by one location and one rotation, read as one that does: an element's origin, which carried what it held, is its location, and the
- * angles an instance was turned by its rotation; a volume's placement, carried, turned about a line and grown about a
- * pivot, is its location, its rotation and its scale about its own origin, its mirror plane kept. A turn about X, Y or
- * Z through a point keeps its expressions; one about a line fixed in numbers is written in numbers; one about a line on
- * the model, an edge, a round face's axis or a construction line, is left [Folded.turns] to find where that line lay.
- * A part's origin, which carried every instance of it, is left in [Folded.partOrigins] to fold into its place.
+ * A file from before things stood by one location and one rotation (owner, 2026-11-18), read as one that does: an
+ * element's origin, which carried what it held, is its location, and the angles an instance was turned by its rotation;
+ * a volume's placement, carried, turned about a line and grown about a pivot, is its location, its rotation and its
+ * scale about its own origin, its mirror plane kept. A turn about X, Y or Z through a point keeps its expressions; one
+ * about a line fixed in numbers is written in numbers; one about a line on the model, an edge, a round face's axis or a
+ * construction line, is left [Folded.turns] to find where that line lay. A part's origin, which carried every instance
+ * of it, is left in [Folded.partOrigins] to fold into its place.
  */
 internal object LocationsFolded {
     /** A turn about a line on the model, by the part's place among the parts, the feature, the line and the angle. */

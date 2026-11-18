@@ -8,10 +8,18 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.Anchor
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.SnapLink
+import dittocad.model.evaluation.Names
+import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.faceMoving
+import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
@@ -54,6 +62,7 @@ internal fun alongAxes(one: FaceKey, other: FaceKey): Boolean {
  * a distance starts at the one between them now, a radius or diameter at the face's own, open to type.
  */
 internal fun Session.hold(held: FaceKey, moved: FaceKey, holds: FaceConstraintKind) {
+    if (holds == FaceConstraintKind.DISTANCE || holds == FaceConstraintKind.COINCIDENT) return linkHold(held, moved, holds)
     val size = when (holds) {
         FaceConstraintKind.DISTANCE -> (moved.face.surface as Plane).let { plane ->
             startingSize(abs((held.face.surface as Plane).signedDistance(plane.frame.origin)))

@@ -183,7 +183,13 @@ object SketchCommands {
 
     /** The sketch to sweep: the one open, or the one selected. */
     private fun Workspace.sketchToSweep(): Pair<Session, FeatureId>? = openSketch() ?: front?.let { session ->
-        (session.view.selection as? Selection.Feature)?.id?.takeIf { sketchOf(session, it) != null }?.let { session to it }
+        // A sketch selected, or regions of it picked on the model (report 633).
+        val selected = when (val selection = session.view.selection) {
+            is Selection.Feature -> selection.id
+            is Selection.Regions -> selection.sketch
+            else -> null
+        }
+        selected?.takeIf { sketchOf(session, it) != null }?.let { session to it }
     }
 
     /** Where the selection would put a new sketch: on the flat face picked, or on the construction plane selected. */

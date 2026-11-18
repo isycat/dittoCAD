@@ -10,8 +10,9 @@ import androidx.compose.runtime.withFrameNanos
 
 /**
  * What the pointer asks for, done at most once a frame of the pointer's own time, the latest asked for winning: so a
- * mouse that reports a thousand times a second costs no more than one that reports sixty. Work offered within a frame of the last done waits for the next frame,
- * where [FlushEachFrame] does it, so where the pointer comes to rest is where the work ends up.
+ * mouse that reports a thousand times a second costs no more than one that reports sixty (owner, 2026-11-12). Work
+ * offered within a frame of the last done waits for the next frame, where [FlushEachFrame] does it, so where the
+ * pointer comes to rest is where the work ends up.
  */
 class PerFrame(private val frameMillis: Long = FRAME_MILLIS) {
     private var lastDone = Long.MIN_VALUE / 2

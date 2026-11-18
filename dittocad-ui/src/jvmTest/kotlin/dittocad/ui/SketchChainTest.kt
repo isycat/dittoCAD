@@ -155,7 +155,9 @@ class SketchChainTest {
             session.newSketchAt(checkNotNull(place))
             assertOn(opened(), plane, frame)
             close()
+            // The sketches on it build on it: asked, they go with it (report 652).
             session.delete(plane)
+            session.question()?.answers?.single { it.default }?.give?.invoke()
         }
     }
 

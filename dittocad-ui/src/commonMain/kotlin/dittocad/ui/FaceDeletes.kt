@@ -29,7 +29,7 @@ private const val DELETED_FACES = "deleted faces"
  * one undo step.
  *
  * A face of a file's solid that cannot go alone goes with what it is part of, the hole, the pocket or the boss, where
- * that can go whole, and the heads-up says so.
+ * that can go whole, and the heads-up says so (report 425).
  */
 fun Session.deleteMakersOf(faces: List<FaceKey>) = deleteMakersOf(faces, emptyList())
 

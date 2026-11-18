@@ -5,7 +5,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Owner report 590. Every tool open, left by any way out of it (another edit context, the document whole, another tab,
+ * Report 590. Every tool open, left by any way out of it (another edit context, the document whole, another tab,
  * redo), ends first through one path ([Session.leaveTool]): what it shows is applied, else it is cancelled, and it is
  * never left open, nor the document half changed.
  */

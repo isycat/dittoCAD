@@ -193,7 +193,7 @@ object HoldTools {
 
     /**
      * A line's ways, by [ids]: along an edge, through a point or two, where two planes meet, on a round axis. Each runs
-     * both ways; one that runs one way, a ray, is a line whose Runs is set so in its inspector.
+     * both ways; one that runs one way, a ray, is a line whose Runs is set so in its inspector (report 608).
      */
     private fun lines(ids: LineIds): List<Way> = listOf(
         Way(ids.alongEdge, "Line along &edge", LINE_BASE, "Pick a straight edge") { session ->
@@ -239,7 +239,8 @@ private fun Workspace.places(way: Way): Boolean = way.usable?.invoke(this) ?: (
 
 /**
  * A tap on [tool] (docs/ux-standards.md §3): with something picked, the one way that can use it runs at once and says
- * so at the heads-up place; otherwise, nothing picked included, its hold menu opens, the ways the picks fill first lit.
+ * so at the heads-up place; otherwise, nothing picked included, its hold menu opens, the ways the picks fill first lit
+ * (report 606).
  */
 fun Workspace.tapTool(tool: HoldTool) {
     val session = front ?: return

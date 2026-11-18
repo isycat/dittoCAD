@@ -1,0 +1,92 @@
+package dittocad.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
+import dittocad.code.Span
+import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.SourceEdit
+import kotlin.math.roundToInt
+
+/**
+ * A problem found running [source], shown where it is in the code (owner report 605): [span] underlined, what [says]
+ * and how to fix it in a tooltip on a mark at the end of its line, and the [edit] that fixes it, where one is known, a
+ * click or Alt+Enter away.
+ */
+class CodeProblem(val source: String, val span: Span, val says: String, val edit: SourceEdit?)
+
+/** [problem] of the code [source] as the editor shows it; null where it says nothing of where in the code it is. */
+fun codeProblemOf(problem: Problem, source: String): CodeProblem? = problem.source?.let { span ->
+    CodeProblem(source, span, listOfNotNull(problem.message, problem.remedy?.let { "To fix it, $it" }).joinToString(". "), problem.edit)
+}
+
+/** Marks the mark of a problem in the code. */
+const val CODE_PROBLEM = "code-problem"
+
+/** Marks the fix offered at a problem in the code. */
+const val CODE_FIX = "code-fix"
+
+/** Underlines [span] of the text [layout] lays out, in [colour], a line under each row it covers. */
+internal fun DrawScope.drawProblemLine(layout: TextLayoutResult, span: Span, colour: Color) {
+    val length = layout.layoutInput.text.length
+    val start = span.start.coerceIn(0, length)
+    val end = span.end.coerceIn(start, length)
+    val thickness = UNDERLINE.toPx()
+    for (row in layout.getLineForOffset(start)..layout.getLineForOffset(end)) {
+        val from = maxOf(start, layout.getLineStart(row))
+        val to = minOf(end, layout.getLineEnd(row, visibleEnd = true))
+        if (to <= from) continue
+        val y = layout.getLineBottom(row) - thickness
+        drawLine(colour, Offset(layout.getHorizontalPosition(from, true), y), Offset(layout.getHorizontalPosition(to, true), y), thickness)
+    }
+}
+
+/** The mark at the end of [problem]'s last line in the code [layout] lays out, with the fix, which [fix] makes. */
+@Composable
+internal fun ProblemMark(problem: CodeProblem, layout: TextLayoutResult, fix: (SourceEdit) -> Unit) {
+    val length = layout.layoutInput.text.length
+    val row = layout.getLineForOffset(problem.span.end.coerceIn(0, length))
+    val at = IntOffset(layout.getLineRight(row).roundToInt(), layout.getLineTop(row).roundToInt())
+    Row(Modifier.offset { at }.padding(start = MARK_GAP), verticalAlignment = Alignment.CenterVertically) {
+        HoverTooltip(tooltip = { Tip(problem.says) }) {
+            Icon(
+                Icons.Outlined.ErrorOutline,
+                problem.says,
+                Modifier.size(MARK).testTag(CODE_PROBLEM),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+        problem.edit?.let { edit ->
+            HoverTooltip(tooltip = { Tip("${edit.says} (Alt+Enter)") }) {
+                Icon(
+                    Icons.Outlined.Lightbulb,
+                    edit.says,
+                    Modifier.padding(start = MARK_GAP).size(MARK).testTag(CODE_FIX).clickable { fix(edit) },
+                    tint = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+        }
+    }
+}
+
+private val UNDERLINE = 1.5.dp
+private val MARK = 14.dp
+private val MARK_GAP = 4.dp

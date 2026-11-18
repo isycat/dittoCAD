@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Pieces pasted into another part name each other's copies wherever a name holds an id: a
+ * Pieces pasted into another part name each other's copies wherever a name holds an id (report 651): a
  * face a fillet made, named for the faces it lies between, as `F2[F1.side0|F1.side1]`, names the copies of both, so
  * the copy builds as the original does.
  */

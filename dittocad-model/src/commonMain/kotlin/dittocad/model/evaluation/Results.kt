@@ -82,7 +82,8 @@ enum class ParameterScope { PART, DOCUMENT }
  * sizes as sizes, for the window to write in the user's units. A problem with a parameter says in [parameterScope]
  * whether the part's own parameter of that name or the document's is meant. [instead] names the faces the edit can be
  * made on instead, where that was found: for a face that cannot be deleted alone, it and what it is part of. [fault] is
- * what a fault of dittoCAD's own said where one stopped it, for a bug report, never shown as the reason.
+ * what a fault of dittoCAD's own said where one stopped it, for a bug report, never shown as the reason. [edit] is a
+ * change to the program's source that fixes it, where one is known to.
  */
 data class Problem(
     val said: Message,
@@ -95,6 +96,7 @@ data class Problem(
     val parameterScope: ParameterScope? = null,
     val instead: List<FaceName> = emptyList(),
     val fault: String? = null,
+    val edit: SourceEdit? = null,
 ) {
     constructor(
         message: String,
@@ -120,6 +122,12 @@ data class Problem(
             remedy = "report it with Report a bug, so it can be fixed; until then, change it or suppress it",
         ).copy(fault = thrown.message ?: thrown::class.simpleName)
     }
+}
+
+/** A change to a program's source that fixes a problem found in it: [span] replaced by [text], offered as [says]. */
+data class SourceEdit(val span: Span, val text: String, val says: String) {
+    /** [source] with the change made. */
+    fun applied(source: String): String = source.replaceRange(span.start, span.end, text)
 }
 
 /** What evaluating one feature did. */

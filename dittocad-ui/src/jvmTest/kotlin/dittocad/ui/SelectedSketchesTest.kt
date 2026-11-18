@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 
 /**
  * A selected sketch is drawn on the model on its plane, whatever made from it and however it is shown, and only while it
- * is selected.
+ * is selected (owner, 2026-11-16).
  */
 class SelectedSketchesTest {
     private val part = Session(Part(), "plate")

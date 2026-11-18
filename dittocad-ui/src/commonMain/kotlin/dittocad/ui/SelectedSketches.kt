@@ -24,6 +24,7 @@ fun selectedSketches(session: Session): List<FeatureId> {
     if (session.view.sketch.feature != null) return emptyList()
     val selected = when (val selection = session.view.selection) {
         is Selection.Feature -> listOf(selection.id)
+        is Selection.Regions -> listOf(selection.sketch)
         is Selection.Rows -> selection.rows.filterIsInstance<Selection.Feature>().map { it.id }
         else -> emptyList()
     }.filter { session.part.featureOrNull(it)?.definition is SketchFeature }
@@ -45,11 +46,15 @@ fun selectedSketchCurves(session: Session): List<DrawnCurve> = selectedSketches(
     sketch.curves.map { curve -> DrawnCurve(curvePoints(curve, solved).map { lifted(solved.frame, it) }, curve.construction) }
 }
 
-/** The profiles of the [selectedSketches], each the loops round it, outside and holes, lifted onto its sketch's plane (report 494). */
-fun selectedSketchProfiles(session: Session): List<List<List<Vec3>>> = selectedSketches(session).flatMap { feature ->
+/** A profile of a selected sketch: the region it is, and the loops round it, outside and holes, in the model's space. */
+class DrawnProfile(val region: Input.Region, val loops: List<List<Vec3>>)
+
+/** The profiles of the [selectedSketches], each the loops round it lifted onto its sketch's plane (report 494). */
+fun selectedSketchProfiles(session: Session): List<DrawnProfile> = selectedSketches(session).flatMap { feature ->
     val solved = session.evaluation.sketches[feature] ?: return@flatMap emptyList()
     regionsOf(solved).map { region ->
-        (listOf(region.profile.outer) + region.profile.holes).map { loop -> loopPoints(loop).map { lifted(solved.frame, it) } }
+        val loops = (listOf(region.profile.outer) + region.profile.holes).map { loop -> loopPoints(loop).map { lifted(solved.frame, it) } }
+        DrawnProfile(Input.Region(feature, region.name), loops)
     }
 }
 
@@ -63,18 +68,26 @@ fun SelectedSketchesOverlay(session: Session, camera: () -> Camera, width: Int, 
     val curves = selectedSketchCurves(session)
     if (curves.isEmpty()) return
     val profiles = selectedSketchProfiles(session)
+    val picked = (session.view.selection as? Selection.Regions)?.let { regions ->
+        regions.regions.map { Input.Region(regions.sketch, it) }
+    }.orEmpty()
+    val hovered = session.view.regionHovered
     Canvas(Modifier.fillMaxSize()) {
         val dashed = PathEffect.dashPathEffect(floatArrayOf(DASH.toPx(), DASH.toPx()))
         val seen = camera()
-        // Its profiles filled faintly, so what it encloses shows as well as its curves.
-        profiles.forEach { loops ->
+        // Its profiles filled faintly, so what it encloses shows as well as its curves; those picked filled as picked
+        // faces are, the one under the pointer outlined bold (report 633).
+        profiles.forEach { profile ->
             val fill = Path().apply { fillType = PathFillType.EvenOdd }
-            loops.map { loop -> loop.mapNotNull { seen.project(it, width, height)?.pixel } }.filter { it.size > 2 }.forEach { loop ->
+            profile.loops.map { loop ->
+                loop.mapNotNull { seen.project(it, width, height)?.pixel }
+            }.filter { it.size > 2 }.forEach { loop ->
                 fill.moveTo(loop.first().x.toFloat(), loop.first().y.toFloat())
                 loop.drop(1).forEach { fill.lineTo(it.x.toFloat(), it.y.toFloat()) }
                 fill.close()
             }
-            drawPath(fill, Picked.copy(alpha = PROFILE_ALPHA))
+            drawPath(fill, Picked.copy(alpha = if (profile.region in picked) PICKED_ALPHA else PROFILE_ALPHA))
+            if (profile.region == hovered) drawPath(fill, Picked, style = Stroke(LIT.toPx()))
         }
         curves.forEach { curve ->
             val screen = onScreen(curve, seen, width, height)
@@ -91,3 +104,5 @@ fun SelectedSketchesOverlay(session: Session, camera: () -> Camera, width: Int, 
 private val STROKE = 2.5.dp
 private val DASH = 5.dp
 private const val PROFILE_ALPHA = 0.18f
+private const val PICKED_ALPHA = 0.5f
+private val LIT = 4.dp

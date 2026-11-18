@@ -57,9 +57,10 @@ object DocumentFormat {
         return resolved.copy(
             version = Document.VERSION,
             decimals = resolved.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS),
-            // Loops picked before chains were kept, and turns about lines in numbers written before they were read in
-            // their element's coordinates, are made as they were once the document is evaluated.
-            upgradeFrom = written.takeIf { it < FIXED_LINES_IN_ELEMENTS },
+            // Loops picked before chains were kept, turns about lines in numbers written before they were read in their
+            // element's coordinates, and faces held to faces before holds were links, are made as they were once the
+            // document is evaluated.
+            upgradeFrom = written.takeIf { it < HOLDS_LINKED },
         )
     }
 
@@ -77,8 +78,8 @@ object DocumentFormat {
         // Circles and arcs shared a centre point for good where one was drawn on another's centre, until files of
         // version 85 written before that ended: each now has its own, held concentric by a constraint.
         val centred = typed.copy(parts = typed.parts.map { it.withCentresApart() })
-        // A face turned by its rings was a Turn element before version TURNS_FOLDED; it is turned in what made it now.
-        return if (written < TURNS_FOLDED) centred.copy(parts = centred.parts.map(TurnsFolded::of)) else centred
+        // A face's rotation was an element of its own before version ROTATIONS; it is an attribute of what made it now.
+        return if (written < ROTATIONS) centred.copy(parts = centred.parts.map(RotationsFolded::of)) else centred
     }
 
     /** [tree], written by format version [written], with what older files wrote as JSON read as files write it now. */
@@ -91,8 +92,10 @@ object DocumentFormat {
         val turned = if (written < TURN_AXES) turnsAboutEdges(planed) as JsonObject else planed
         // A feature kept a colour for its volumes and its faces before version MATERIALS; each is a material of that base.
         val coloured = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
+        // A face's rotation was a kind of its own before version ROTATIONS: each is an extension or cut of the face now.
+        val rotated = if (written < ROTATIONS) rotationsAsAttributes(coloured) as JsonObject else coloured
         // Move elements and spheres were kinds of their own before; each is folded into what it is now.
-        return folded(coloured, written)
+        return folded(rotated, written)
     }
 
     /** [this] with the source of every code feature of every part made by [rewrite]. */
@@ -158,6 +161,41 @@ object DocumentFormat {
         return if (written < SPHERE_SOLIDS) SpheresFolded.of(placed) as JsonObject else placed
     }
 
+    /**
+     * [element] with each face rotation an attribute: `faceTurns` read as `faceRotations`, and each rotation of a face
+     * that was a kind of its own an extension or cut of the face, moved by nothing and rotated as it was.
+     */
+    private fun rotationsAsAttributes(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> if (element[KIND_KEY] == JsonPrimitive(TURN_FACE)) {
+            val rotation = JsonObject(element - KIND_KEY)
+            JsonObject(
+                listOfNotNull(
+                    KIND_KEY to JsonPrimitive(PRESS_PULL),
+                    FACE to checkNotNull(element[FACE]),
+                    DISTANCE to JsonPrimitive(UNMOVED),
+                    element[BODY]?.let { BODY to it },
+                    ROTATIONS_KEY to JsonArray(listOf(rotation)),
+                ).toMap(),
+            )
+        } else {
+            JsonObject(
+                element.entries.associate { (key, value) ->
+                    (
+                        if (key ==
+                            FACE_TURNS
+                        ) {
+                            FACE_ROTATIONS
+                        } else {
+                            key
+                        }
+                        ) to rotationsAsAttributes(value)
+                },
+            )
+        }
+        is JsonArray -> JsonArray(element.map(::rotationsAsAttributes))
+        else -> element
+    }
+
     /** [definition] with every text it holds, the names of the faces and volumes it reads among them, made by [rewrite]. */
     fun rewritingNames(definition: FeatureDefinition, rewrite: (String) -> String): FeatureDefinition = json.decodeFromJsonElement(
         FeatureDefinition.serializer(),
@@ -213,8 +251,8 @@ object DocumentFormat {
 
     /** The version whose things stand by one location and one rotation, each with an origin of its own. */
     private const val LOCATIONS = 113
-    private const val TURNS_FOLDED = 117
-    private const val FIXED_LINES_IN_ELEMENTS = 121
+    private const val ROTATIONS = 123
+    private const val HOLDS_LINKED = 124
 
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"
@@ -224,6 +262,12 @@ object DocumentFormat {
     private const val BASE = "base"
     private const val KIND_KEY = "kind"
     private const val TURN_FACE = "turn-face"
+    private const val PRESS_PULL = "press-pull"
+    private const val DISTANCE = "distance"
+    private const val BODY = "body"
+    private const val ROTATIONS_KEY = "rotations"
+    private const val FACE_TURNS = "faceTurns"
+    private const val FACE_ROTATIONS = "faceRotations"
     private const val ABOUT = "about"
     private const val FACE = "face"
     private const val EDGE = "edge"

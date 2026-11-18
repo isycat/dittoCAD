@@ -16,7 +16,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.copiesOf
@@ -167,7 +167,7 @@ class PatternCopyUnlinkTest {
         val (part, cube) = cube()
         val slant = kotlin.math.sqrt(0.5)
         val (lined, line) = part.adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))))
-        val along = Placement.Along(spacing = "22 mm", along = TurnAxis.Construction(line))
+        val along = Placement.Along(spacing = "22 mm", along = RotationAxis.Construction(line))
         val (patterned, pattern) = lined.adding("row", PatternFeature(cube, along, "3", across = Across(Axis.Z, "15 mm", "2")))
         assertNull(patterned.whyNotUnlinkableCopy(pattern, 2))
         everyCopyStaysWhereItStood(patterned, pattern)
@@ -188,7 +188,7 @@ class PatternCopyUnlinkTest {
         )
         val slant = kotlin.math.sqrt(0.5)
         val (lined, line) = holed.adding("line", ConstructionFeature(Datum.FixedLine(listOf(0.0, 0.0, 0.0), listOf(slant, slant, 0.0))))
-        val along = Placement.Along(spacing = "20 mm", along = TurnAxis.Construction(line))
+        val along = Placement.Along(spacing = "20 mm", along = RotationAxis.Construction(line))
         val (part, pattern) = lined.adding("holes", PatternFeature(hole, along, "3", Operation.Cut()))
         val before = evaluate(part)
         val plateOf = { evaluation: Evaluation -> evaluation.bodies.getValue(BodyId("F1")) }

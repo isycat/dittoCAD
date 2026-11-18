@@ -26,10 +26,11 @@ fun Part.clonesFor(feature: Feature, evaluation: Evaluation): List<Pair<ElementI
 }
 
 /**
- * The part with [feature] cloned for each volume it acts on: the feature itself
- * acting on the first alone, where it stands, and a linked copy of it, straight after it, acting on each other alone,
- * at that one's level; every one standing where the feature stood, naming what it makes as the feature did. Null where
- * there is nothing to clone ([clonesFor]). With the ids of all of them, the feature's first.
+ * The part with [feature] cloned for each volume it acts on (report 451; geometry never changes, and the copies are
+ * instances edited as one): the feature itself acting on the first alone, where it stands, and a linked copy of it,
+ * straight after it, acting on each other alone, at that one's level; every one standing where the feature stood,
+ * naming what it makes as the feature did. Null where there is nothing to clone ([clonesFor]). With the ids of all of
+ * them, the feature's first.
  */
 fun Part.cloningForEach(id: FeatureId, evaluation: Evaluation, nameOf: (Part) -> String): Pair<Part, List<FeatureId>>? {
     val feature = featureOrNull(id) ?: return null

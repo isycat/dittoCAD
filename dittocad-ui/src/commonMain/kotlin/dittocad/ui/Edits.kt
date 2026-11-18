@@ -19,7 +19,6 @@ import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -32,13 +31,13 @@ import dittocad.model.document.Placement
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.RevolveFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
-import dittocad.model.document.TurnAxis
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Locating
@@ -186,7 +185,6 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is PatternFeature -> withSize(field, expression)
     is ShellFeature -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
-    is FaceTurnFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceConstraintFeature -> if (field == sizeOf(holds)) copy(distance = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     is ConstructionFeature -> copy(datum = datum.withLeading(field, expression))
@@ -290,9 +288,9 @@ private const val DRAFT_ANGLE = "3 deg"
 
 /**
  * Removes [feature] from the part with the edits made in place to its volumes (report 652); its bodies go with it, and
- * the selection lets go of what is gone.
+ * the selection lets go of what is gone. Where other features build on it, it asks first what to do with them.
  */
-fun Session.delete(feature: FeatureId) = change(part.deleting(feature))
+fun Session.delete(feature: FeatureId) = deleteAsking(setOf(feature))
 
 /** This part without [feature] and the edits made in place to what it makes: what deleting it does, however it is asked for. */
 fun Part.deleting(feature: FeatureId): Part = removing(setOf(feature))
@@ -355,7 +353,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
         )
         is MirrorFeature -> copy(plane = plane.withOrigin(axis))
         is PlaneCutFeature -> copy(plane = plane.withOrigin(axis))
-        is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
+        is FaceMoveFeature, is FaceConstraintFeature, is BlendFeature, is RevolveFeature, is ShellFeature,
         is SweepFeature, is FaceDeleteFeature,
         -> this
     }

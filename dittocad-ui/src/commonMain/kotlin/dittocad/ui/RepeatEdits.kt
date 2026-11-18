@@ -12,7 +12,7 @@ import dittocad.model.document.Operation
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.stepDirection
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -59,7 +59,7 @@ private fun Session.madeWith(definition: FeatureDefinition, given: Pick?, base: 
  * Along the line [along] names, as it lies now, the copies of [repeated] half as far again apart as it is wide that
  * way; null where the line is not there.
  */
-internal fun Session.alongLine(repeated: Repeated, along: TurnAxis): Placement.Along? {
+internal fun Session.alongLine(repeated: Repeated, along: RotationAxis): Placement.Along? {
     val bounds = volumesOf(repeated).map { it.bounds }.reduceOrNull(Aabb::union) ?: return null
     val direction = stepDirection(along, evaluation.bodies, evaluation.datums) ?: return null
     return Placement.Along(spacing = "${spacingAlong(bounds, direction)} mm", along = along)

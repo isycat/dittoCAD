@@ -6,18 +6,19 @@ import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.alone
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 635. Grouping any
+ * Report 635. Grouping any
  * run of the rows the elements panel lists, as Group does, changes no geometry and makes nothing fail; a face edited in
  * place, shown in its volume's row, goes with it.
  */
@@ -35,14 +36,18 @@ class GroupChangesNothingTest {
     }
 
     /**
-     * The owner's case: inside an element, a plate with its
+     * The owner's case (references kept when grouping): inside an element, a plate with its
      * top cut down and then turned in place, two fillets of it suppressed after, a shell, and a block.
      */
     private fun herCase(): Part {
         val (start, element) = Part().addingElement("element 1")
         val (plate, p) = start.adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "20 mm"), "10 mm"), element = element)
         val (cut, _) = plate.adding("cut", FaceMoveFeature(FaceReference("$p.top"), "-2 mm"), element = element)
-        val (turned, _) = cut.adding("turn", FaceTurnFeature(FaceReference("$p.top"), TurnAxis.Principal(), "5 deg"), element = element)
+        val (turned, _) = cut.adding(
+            "turn",
+            FaceRotation(FaceReference("$p.top"), RotationAxis.Principal(), "5 deg").alone(),
+            element = element,
+        )
         val (once, f1) = turned.adding(
             "Fillet",
             BlendFeature(emptyList(), "1 mm", faces = listOf(FaceReference("$p.side0"))),

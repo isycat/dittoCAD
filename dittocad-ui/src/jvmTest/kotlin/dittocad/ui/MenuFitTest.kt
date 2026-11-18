@@ -10,7 +10,7 @@ import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §14: the palette lists only what can run where the window is, and the right-click menu only what
- * fits what was clicked. The bar's offers are SelectionOffersTest's.
+ * fits what was clicked (owner, 2026-11-18). The bar's offers are SelectionOffersTest's.
  */
 class MenuFitTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)

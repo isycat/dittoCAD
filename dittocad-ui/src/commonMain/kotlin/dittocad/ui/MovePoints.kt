@@ -9,7 +9,7 @@ internal fun Session.toolArrows(): List<Handle> = view.tool?.movers?.let { locat
 
 /**
  * Moves what the open move tool moves so that [from] lands on [to], a snap action: its location set, its rotation and
- * origin as they are.
+ * origin as they are (owner, 2026-11-18).
  * A link to [to] is offered, as after any snap, only where [from] is on what moves ([fromMoved]): it holds [from],
  * kept as where it stands from the origin in the mover's own axes, on [to].
  */

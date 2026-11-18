@@ -176,8 +176,8 @@ sealed interface Target {
     data object Grow : Target
 
     /**
-     * How far flat [face] of [body] is tilted about [about], through its middle, since the drag began: a turn of the face.
-     * It lay through [at], facing [normal], as the drag began.
+     * How far flat [face] of [body] is rotated about [about], [axis] picked for it, or else its own axis [which] through
+     * its middle, since the drag began. It lay through [at], facing [normal], as the drag began.
      */
     data class FaceSpin(
         val face: dittocad.model.document.FaceReference,
@@ -185,6 +185,8 @@ sealed interface Target {
         val at: dittocad.kernel.math.Vec3,
         val normal: dittocad.kernel.math.Vec3,
         val body: String,
+        val which: Int = 0,
+        val axis: dittocad.model.document.RotationAxis? = null,
     ) : Target
 
     /**
@@ -206,8 +208,8 @@ data class Change(val number: Target, val expression: String)
 /**
  * The handles of [feature]'s faces, where it is an extrusion whose numbers all evaluate: the end it sweeps to, which
  * its distance moves, and the start, which its origin and distance move together; a rectangle's sides, its far sides by
- * its width and height, its near ones by its origin with them; a circle's side by its radius, at half the sweep's
- * height on the edge of the circle as seen, pointing out towards the screen's [right]. A sketched extrusion's end moves
+ * its width and height, its near ones by its origin with them; a circle's side by its radius, where its radius size
+ * ends on the end the viewer [facing] sees, on the edge of the circle as seen, pointing out towards the screen's [right]. A sketched extrusion's end moves
  * by its distance; its start moves its sketch, [drawn] gives it, along its normal, its distance with it; each of its
  * walls moves what places it in the sketch ([wallHandles]). An extrusion of a face, linked or unlinked, stands on the
  * outline it swept, [swept] for a linked one as the last evaluation found it; its end moves by its distance, its start
@@ -220,6 +222,7 @@ fun handlesOf(
     right: Vec3,
     swept: ProfileDefinition.Frozen? = null,
     scope: Vec3 = Vec3.ZERO,
+    facing: Vec3 = Vec3.ZERO,
     drawn: (FeatureId) -> SketchDefinition? = { null },
 ): List<Handle> {
     val extrude = feature.definition as? ExtrudeFeature ?: return emptyList()
@@ -244,7 +247,9 @@ fun handlesOf(
     val walls = sketched?.let { (sketch, profile) ->
         sketches[profile.sketch]?.let { wallHandles(sketch, it, profile.regions, sweep * HALF, seen) }
     }.orEmpty()
-    return Profile(frame, sweep * HALF, seen, numbers).handles(extrude.profile) + walls + end + start
+    // A circle's radius drags from where its size ends, on the end its size is drawn on (report 582).
+    val capSeen = if ((out dot facing) > 0) sweep else Vec3.ZERO
+    return Profile(frame, sweep * HALF, capSeen, seen, numbers).handles(extrude.profile) + walls + end + start
 }
 
 /**
@@ -337,8 +342,11 @@ internal fun termOf(number: Target, expression: String, parameters: Map<String, 
 internal fun lengthOf(expression: String, parameters: Map<String, Quantity>): Double? =
     evaluateExpression(expression, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
 
-/** A profile drawn in [frame], the handles of its sides placed [halfway] along the sweep, a circle's on its [seen] side. */
-private class Profile(val frame: Frame, val halfway: Vec3, val seen: Vec3, val numbers: Numbers) {
+/**
+ * A profile drawn in [frame], the handles of its sides placed [halfway] along the sweep, a circle's on its [seen] side
+ * at the end [capSeen] along the sweep, where its radius is drawn.
+ */
+private class Profile(val frame: Frame, val halfway: Vec3, val capSeen: Vec3, val seen: Vec3, val numbers: Numbers) {
     fun handles(profile: ProfileDefinition): List<Handle> = when (profile) {
         is ProfileDefinition.Rectangle -> rectangle(numbers.length(profile.width), numbers.length(profile.height))
         is ProfileDefinition.Circle -> numbers.length(profile.radius)?.let { radius ->
@@ -346,7 +354,7 @@ private class Profile(val frame: Frame, val halfway: Vec3, val seen: Vec3, val n
             listOf(
                 numbers.handle(
                     HandleName.RADIUS,
-                    frame.origin + seen * radius + halfway,
+                    frame.origin + seen * radius + capSeen,
                     seen,
                     radius,
                     terms,

@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 
 /**
- * Owner report 511.
+ * Report 511: a part uses its default colour, except where a colour is set, outside its own editing context.
  */
 class PartColourTest {
     private val red = Rgb(255, 0, 0)

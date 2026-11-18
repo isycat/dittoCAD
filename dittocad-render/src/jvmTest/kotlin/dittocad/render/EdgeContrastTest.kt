@@ -20,7 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /**
- * Owner report 617. An edge contrasts with the faces it lies on, whatever their
+ * Report 617. An edge contrasts with the faces it lies on, whatever their
  * colour: on a black box, a mid-grey one and a white one, the pixel on the middle of a top edge and the top face's pixel
  * beside it differ by a WCAG contrast ratio of at least [LEAST], as drawn: a line one pixel wide with soft sides covers
  * its middle pixel short of whole, which mid-grey shows most; the rule's colours themselves contrast 3:1 or more with

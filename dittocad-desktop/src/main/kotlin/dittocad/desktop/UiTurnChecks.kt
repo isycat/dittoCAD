@@ -10,7 +10,6 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.ELEMENTS_LIST
 import dittocad.ui.Selection
@@ -29,16 +28,16 @@ import kotlin.math.abs
 private const val BOX_X = 60.0
 private const val BOX_Y = 40.0
 private const val BOX_Z = 20.0
-private const val BOX = "Box"
+internal const val BOX = "Box"
 
 /** The angle typed for the rotation, in degrees, as the user types it. */
 private const val ROTATE_BY = "90"
 
 /** How near, in millimetres, a size of the box turned must be to the one it should be. */
-private const val NEAR = 1e-6
+internal const val NEAR = 1e-6
 
 /** How near to one a direction's share along an axis must be for it to lie along it. */
-private const val ALONG = 1e-9
+internal const val ALONG = 1e-9
 
 /** The face turns, in degrees, by the first ring and then the second. */
 private const val FIRST_TURN = 8.0
@@ -48,13 +47,13 @@ private const val SECOND_TURN = 6.0
 private const val TURN_ROW = "Turn"
 
 /** How long a rotation or a face turn may take to show what it made. */
-private const val TURN_SECONDS = 30L
+internal const val TURN_SECONDS = 30L
 
 /** A frame's time, waited between frames while the GPU draws. */
 private const val FRAME_MILLIS = 16L
 
 /** Places along an edge, as shares of it, a click to pick it is tried at: clear of its corners and the rings between. */
-private val ALONG_EDGE = listOf(0.5, 0.3, 0.7, 0.2, 0.8)
+internal val ALONG_EDGE = listOf(0.5, 0.3, 0.7, 0.2, 0.8)
 
 /**
  * `rotate-volume`: a new document, a box made in it and looked at from the side as the view's iso button shows it; the
@@ -65,16 +64,7 @@ private val ALONG_EDGE = listOf(0.5, 0.3, 0.7, 0.2, 0.8)
 internal fun UiRun.rotateVolume(): String {
     val (session, box) = boxDocument()
     val made = step("the box as made") { boundsOf(session, box) }
-    val row = step("finding the box's row in the tree") { boundsOfText(ELEMENTS_LIST, BOX) }
-        ?: fail("$name: the tree shows no row $BOX: ${step("reading the tree") { textsUnder(ELEMENTS_LIST) }}")
-    clickAt(row.center, "the box's row in the tree")
-    if (!step("the box picked") { session.view.selection.let { it is Selection.Feature || it is Selection.Body } }) {
-        fail("$name: a click on the box's row picked ${session.view.selection}")
-    }
-    key(KeyEvent.VK_R, 'r', "R, Rotate")
-    if (step("Rotate open") { session.view.tool?.handle } != ToolHandle.ROTATE) {
-        fail("$name: R on the box picked opened ${session.view.tool?.handle ?: "no tool"}")
-    }
+    rotateFromRow(session)
     val (edge, axis) = clickAnEdge(session, box)
     if (!settles("the size editor open on the angle", TURN_SECONDS) { session.view.editingSize != null }) {
         fail("$name: an edge clicked with Rotate open showed no angle to type")
@@ -131,11 +121,10 @@ internal fun UiRun.turnFaceTwice(): String {
         it.startsWith(TURN_ROW)
     }.takeIf { it.isNotEmpty() }?.let { fail("$name: a face turned twice shows rows $it in the tree") }
     val turns = step("the part's features") {
-        session.part.features.filter { it.definition is FaceTurnFeature }.map { it.name } to
-            session.part.feature(box.creator).faceTurns.size
+        session.part.features.map { it.name }.filter { it != BOX } to session.part.feature(box.creator).faceRotations.size
     }
-    if (turns.first.isNotEmpty()) fail("$name: a face turned twice made Turn elements ${turns.first}")
-    if (turns.second != 1) fail("$name: a face turned twice holds ${turns.second} turns in the box, not one")
+    if (turns.first.isNotEmpty()) fail("$name: a face rotated twice made elements ${turns.first}")
+    if (turns.second == 0) fail("$name: a face rotated twice holds no rotations in the box")
     val tilted = step("the box's top") { topOf(session, box, upright = false) }
     val normal = (tilted?.face?.surface as? Plane)?.frame?.z?.normalized()
     if (normal == null || abs(normal.z) >= 1 - ALONG) fail("$name: the box's top is not tilted after two turns: $normal")
@@ -144,11 +133,25 @@ internal fun UiRun.turnFaceTwice(): String {
         "in the tree ($rows), volume ${"%.1f".format(before)} to ${"%.1f".format(after)} mm³"
 }
 
+/** The box's row clicked in the tree and R pressed: Rotate open on the box, as the window's pointer and keyboard give them. */
+internal fun UiRun.rotateFromRow(session: Session) {
+    val row = step("finding the box's row in the tree") { boundsOfText(ELEMENTS_LIST, BOX) }
+        ?: fail("$name: the tree shows no row $BOX: ${step("reading the tree") { textsUnder(ELEMENTS_LIST) }}")
+    clickAt(row.center, "the box's row in the tree")
+    if (!step("the box picked") { session.view.selection.let { it is Selection.Feature || it is Selection.Body } }) {
+        fail("$name: a click on the box's row picked ${session.view.selection}")
+    }
+    key(KeyEvent.VK_R, 'r', "R, Rotate")
+    if (step("Rotate open") { session.view.tool?.handle } != ToolHandle.ROTATE) {
+        fail("$name: R on the box picked opened ${session.view.tool?.handle ?: "no tool"}")
+    }
+}
+
 /**
  * A new document, as File > New makes one, with a box made in it, looked at from the iso view and framed, nothing
  * picked: the test model both checks work on (no file of one is needed).
  */
-private fun UiRun.boxDocument(): Pair<Session, BodyId> {
+internal fun UiRun.boxDocument(): Pair<Session, BodyId> {
     val session = step("a new document with a box") {
         workspace.newDocument()
         val session = workspace.front ?: fail("$name: a new document opened no part")
@@ -210,7 +213,7 @@ private fun UiRun.clickAnEdge(session: Session, box: BodyId): Pair<Vec3, Int> {
 }
 
 /** The middle of [face] on the window, where the view shows it, nothing in front; null where it does not. */
-private fun UiRun.faceMiddle(session: Session, face: FaceKey): Offset? {
+internal fun UiRun.faceMiddle(session: Session, face: FaceKey): Offset? {
     val bounds = modelViewBounds()
     return step("finding the face's middle on the window") {
         val corners = face.face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct()
@@ -223,7 +226,7 @@ private fun UiRun.faceMiddle(session: Session, face: FaceKey): Offset? {
 }
 
 /** The box's top as the view draws it: its flat face highest up, facing up where [upright], however tilted otherwise. */
-private fun topOf(session: Session, box: BodyId, upright: Boolean = true): FaceKey? = session.view.drawing.scene.faces
+internal fun topOf(session: Session, box: BodyId, upright: Boolean = true): FaceKey? = session.view.drawing.scene.faces
     .filter { it.body == box.value && it.face.surface is Plane }
     .filter { !upright || ((it.face.surface as Plane).frame.z.normalized().z) > 1 - ALONG }
     .maxByOrNull { face -> face.face.edges.sumOf { it.startVertex.position.z + it.endVertex.position.z } }
@@ -242,11 +245,11 @@ private fun UiRun.type(text: String) = text.forEach { char -> key(KeyEvent.getEx
 
 private fun UiRun.boundsOf(session: Session, box: BodyId): Aabb = bodyOf(session, box).bounds
 
-private fun sizes(box: Aabb) = listOf(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z)
+internal fun sizes(box: Aabb) = listOf(box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z)
 
-private fun List<Double>.sizes() = joinToString(" x ") { "%.1f".format(it) }
+internal fun List<Double>.sizes() = joinToString(" x ") { "%.1f".format(it) }
 
-private operator fun Vec3.get(axis: Int) = when (axis) {
+internal operator fun Vec3.get(axis: Int) = when (axis) {
     0 -> x
     1 -> y
     else -> z

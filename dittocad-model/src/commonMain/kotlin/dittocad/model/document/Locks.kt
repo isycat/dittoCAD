@@ -1,8 +1,9 @@
 package dittocad.model.document
 
 /**
- * The locked element [next] changes from this part, where it changes one: an element locked in both whose features or elements, however deep, or whose own place, are not as they
- * were. Locking and unlocking change nothing it guards, and nor does a rename. Null where every locked element is as it was.
+ * The locked element [next] changes from this part, where it changes one (report 487): an element locked in both whose
+ * features or elements, however deep, or whose own place, are not as they were. Locking and unlocking change nothing it
+ * guards, and nor does a rename. Null where every locked element is as it was.
  */
 fun Part.lockedChanged(next: Part): Element? = elements.filter { it.locked }.firstOrNull { element ->
     val after = next.elementsById[element.id]

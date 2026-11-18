@@ -39,18 +39,26 @@ internal fun splineWalls(faces: List<Face>, tolerance: Tolerance): SplineWalls {
     val laid = HashMap<Face, Face>()
     val walls = HashSet<Surface>()
     rings(links).forEach { ring ->
-        wallOf(ring, tolerance)?.let { pieces ->
-            laid += ring.zip(pieces)
+        (if (ring.closes) wallOf(ring.faces, tolerance) else stretchOf(ring.faces, tolerance))?.let { pieces ->
+            laid += ring.faces.zip(pieces)
             walls += pieces.first().surface
         }
     }
     return SplineWalls(faces.map { laid[it] ?: it }, walls)
 }
 
-/** Each set of linked faces that runs round in a ring, in its order round: every face linked to two others, or two linked to each other alone. */
-private fun rings(links: Map<Face, Set<Face>>): List<List<Face>> {
+/** Linked faces in their order along, and whether the last is linked back to the first: a ring round, or a stretch with two ends. */
+private class Run(val faces: List<Face>, val closes: Boolean)
+
+/**
+ * Each set of linked faces that runs in one line, in its order along: a ring round, every face linked to two others or
+ * two linked to each other alone, or a stretch from an end linked to one to the other end. A set that branches, as
+ * pieces joined both ways across do, is neither.
+ */
+private fun rings(links: Map<Face, Set<Face>>): List<Run> {
     val seen = HashSet<Face>()
-    return links.keys.mapNotNull { start ->
+    val ends = links.keys.filter { links.getValue(it).size == 1 }
+    return (ends + links.keys).mapNotNull { start ->
         if (start in seen) return@mapNotNull null
         val order = mutableListOf(start)
         seen += start
@@ -61,8 +69,21 @@ private fun rings(links: Map<Face, Set<Face>>): List<List<Face>> {
             seen += next
             current = next
         }
-        val round = if (order.size == 2) order.all { links.getValue(it).size == 1 } else order.all { links.getValue(it).size == 2 }
-        order.takeIf { round && links.getValue(order.last()).contains(start) }
+        // Two pieces that share an edge at both ends go round; two that share one are a stretch.
+        val round = if (order.size ==
+            2
+        ) {
+            order[0].edges.count { e -> order[1].edges.any { it === e } } >= 2
+        } else {
+            order.all { links.getValue(it).size == 2 }
+        }
+        val line = !round && order.size > 1 && links.getValue(order.first()).size == 1 && links.getValue(order.last()).size == 1 &&
+            order.drop(1).dropLast(1).all { links.getValue(it).size == 2 }
+        when {
+            round && links.getValue(order.last()).contains(start) -> Run(order, closes = true)
+            line -> Run(order, closes = false)
+            else -> null
+        }
     }
 }
 
@@ -82,6 +103,21 @@ private fun wallOf(ring: List<Face>, tolerance: Tolerance): List<Face>? {
     val forward = ring.indices.map { ring[it].forward != turned[it] }
     return closed?.takeIf { forward.distinct().size == 1 }
         ?.let { wall -> ring.mapIndexed { i, face -> Face(wall, forward[i], face.loops, face.name, face.origins) } }
+}
+
+/**
+ * The faces of [stretch], in order along, each laid on the one surface they make together and facing as it did, as a
+ * twisted side a file wrote in bands, each band a face; null where the pieces do not join into one surface, would face
+ * apart on it, or lie over each other, so they stay as they are.
+ */
+private fun stretchOf(stretch: List<Face>, tolerance: Tolerance): List<Face>? {
+    if (piecesOverlap(stretch, tolerance)) return null
+    val start = joining(stretch[0].surface as BSplineSurface, stretch[1].surface as BSplineSurface, tolerance)
+        ?.let { it.surface to listOf(it.firstTurned, it.nextTurned) }
+    val (surface, turned) = stretch.drop(2).fold(start) { joined, face -> joined?.let { laidOn(it, face, tolerance) } } ?: return null
+    val forward = stretch.indices.map { stretch[it].forward != turned[it] }
+    return surface.takeIf { forward.distinct().size == 1 }
+        ?.let { wall -> stretch.mapIndexed { i, face -> Face(wall, forward[i], face.loops, face.name, face.origins) } }
 }
 
 /**

@@ -10,7 +10,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.MirrorFeature
@@ -21,10 +21,10 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
-import dittocad.model.document.TurnAxis
 
 /**
  * The part with [element] dissolved (owner report 248): what it held, its features and the elements in it, put in its
@@ -63,10 +63,14 @@ internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = wh
     // A sweep stands where its sketches do.
     is SweepFeature -> this
     is ImportedFeature -> copy(origin = plus(origin, by))
-    // A turn about a line through a point moves with that point; about the model's geometry, it follows that.
-    is FaceTurnFeature -> (about as? TurnAxis.Principal)?.let { copy(about = it.copy(origin = plus(it.origin, by))) } ?: this
     // An instance stands where its element does, wherever the instance is listed.
-    is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature -> this
+    // A rotation about a line through a point moves with that point; about the model's geometry, it follows that.
+    is FaceMoveFeature -> copy(
+        rotations = rotations.map { rotation ->
+            (rotation.about as? RotationAxis.Principal)?.let { rotation.copy(about = it.copy(origin = plus(it.origin, by))) } ?: rotation
+        },
+    )
+    is FaceConstraintFeature, is FaceDeleteFeature, is BlendFeature, is RevolveFeature -> this
 }
 
 private fun Datum.movedBy(by: List<String>): Datum = when (this) {

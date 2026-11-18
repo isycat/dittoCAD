@@ -24,7 +24,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** A mirror unlinked. */
+/** A mirror is a linked instance, and unlinks as any instance does (owner, 2026-11-16). */
 class MirrorUnlinkTest {
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { assertEquals(emptyList(), it.problems) }
 

@@ -44,9 +44,9 @@ private const val ROOT = 1.5
 private const val TALL = 12.0
 
 /**
- * A flat face with rounds beside it that run on into faces leaning away from the move moves in one move, each round made anew
- * between the face where it now lies and the face it stays on: the body is the one made with the face there in the
- * first place, and one body is built for it, no fillet taken off and put back.
+ * A flat face with rounds beside it that run on into faces leaning away from the move (report 379) moves in one move,
+ * each round made anew between the face where it now lies and the face it stays on: the body is the one made with the
+ * face there in the first place, and one body is built for it, no fillet taken off and put back.
  */
 class RoundAnewTest {
     private val top = FaceName("box.top")

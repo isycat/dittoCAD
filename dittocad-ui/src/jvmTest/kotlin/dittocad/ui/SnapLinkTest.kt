@@ -290,7 +290,7 @@ class SnapLinkTest {
         assertEquals(22.0, plateDepth(), 1e-9, "and stays as typed")
     }
 
-    /** Owner, 2026-11-18: a link an edit lets go is said, with a way to keep it. */
+    /** A link an edit breaks: a link an edit lets go is said, with a way to keep it. */
     @Test
     fun aLinkLetGoIsSaidAndCanBeKept() {
         val post = post("10 mm")

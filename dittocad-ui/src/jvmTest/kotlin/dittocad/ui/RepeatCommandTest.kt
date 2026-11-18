@@ -20,11 +20,11 @@ import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
-import dittocad.model.document.TurnAxis
 import dittocad.viewport.FaceKey
 import kotlin.math.PI
 import kotlin.math.abs
@@ -247,7 +247,7 @@ class RepeatCommandTest {
         val pattern = lined.part.features.last()
         val placement = (pattern.definition as PatternFeature).placement
         assertEquals(
-            Placement.Along(spacing = "22 mm", along = TurnAxis.Construction(FeatureId("F2"))),
+            Placement.Along(spacing = "22 mm", along = RotationAxis.Construction(FeatureId("F2"))),
             placement,
             "half as far again as it is wide that way",
         )
@@ -307,7 +307,7 @@ class RepeatCommandTest {
         assertTrue(workspace.runCommand(Commands.PATTERN))
         val pattern = session.part.features.last().id
         val placement = (session.part.feature(pattern).definition as PatternFeature).placement as Placement.Along
-        assertIs<TurnAxis.Edge>(placement.along, "along the edge")
+        assertIs<RotationAxis.Edge>(placement.along, "along the edge")
         assertNull(session.view.pickingFace, "nothing waits for a click")
         assertEquals(SizeField.COUNT, session.view.opening?.field, "its count open to type")
         assertNear(30.0, abs(bounds("${pattern.value}/3").min.z), "the third 30 mm up or down the upright edge")
@@ -326,7 +326,7 @@ class RepeatCommandTest {
         val faces = body.faces.filter { upright in it.edges }.map { it.name }.toSet()
         session.edgePicked(pattern, dittocad.viewport.EdgeKey("F1", upright, faces))
         val placement = (session.part.feature(pattern).definition as PatternFeature).placement as Placement.Along
-        assertIs<TurnAxis.Edge>(placement.along, "along the edge")
+        assertIs<RotationAxis.Edge>(placement.along, "along the edge")
         assertEquals("15 mm", placement.spacing)
         assertEquals(emptyList(), session.evaluation.problems)
         assertNear(30.0, abs(bounds("${pattern.value}/3").min.z), "the third 30 mm up or down the upright edge")

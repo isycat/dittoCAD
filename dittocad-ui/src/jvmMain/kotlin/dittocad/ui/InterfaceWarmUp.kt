@@ -23,7 +23,7 @@ private const val FRAME_NANOS = 16_000_000L
  * inspector's classes and the rest composing and laying out its text for the first time (2026-11-18). The work runs on a
  * thread of its own at the least priority, and so does everything its scene is told of the model's state: changes the
  * window's thread applies are passed on to the scene there, never worked through by the window's thread on the scene's
- * layout. [done] is called on it once the
+ * layout (report 631). [done] is called on it once the
  * warm-up has run.
  */
 fun warmInterface(done: () -> Unit = {}) {

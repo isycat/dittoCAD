@@ -822,7 +822,8 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
             bindUniformFloat1(STRIPE_GAP).set(layer.gap)
             bindUniformFloat1(STRIPE_WIDTH).set(layer.width)
         }
-        // The same faces of the same scene, as each frame of a turning view has: nothing to look up or mark again.
+        // The same faces of the same scene, as each frame of a turning view has: nothing to look up or mark again
+        // (report 628: highlights are cheap).
         if (scene === shownScene && layer.faces === shownFaces) return
         shownScene = scene
         shownFaces = layer.faces

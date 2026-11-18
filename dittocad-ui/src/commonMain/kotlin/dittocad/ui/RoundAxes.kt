@@ -13,7 +13,6 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.MirrorFeature
@@ -23,7 +22,9 @@ import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.PlaneReference
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.holding
+import dittocad.model.document.rotationsHeld
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.linkTo
 import dittocad.viewport.EdgeKey
@@ -56,9 +57,14 @@ internal fun Session.roundFacePicked(feature: FeatureId, face: FaceKey) {
     if (!isRound(face.face)) return patternAlong(feature, face)
     val changed = when (val definition = part.featureOrNull(feature)?.definition) {
         is PatternFeature -> definition.around(face)
-        is RevolveFeature -> definition.copy(axis = RevolveAxis.About(TurnAxis.OfFace(FaceReference(face.face.name.value))))
-        is FaceTurnFeature -> definition.copy(about = TurnAxis.OfFace(FaceReference(face.face.name.value)))
-        else -> return
+        is RevolveFeature -> definition.copy(axis = RevolveAxis.About(RotationAxis.OfFace(FaceReference(face.face.name.value))))
+        else -> part.featureOrNull(feature)?.takeIf { it.rotationsHeld.isNotEmpty() }?.let { holder ->
+            val rotations = holder.rotationsHeld
+            val about = RotationAxis.OfFace(FaceReference(face.face.name.value))
+            update(feature) { it.holding(rotations.dropLast(1) + rotations.last().copy(about = about)) }
+            view.announce(AXIS_FROM_ROUND)
+            return
+        } ?: return
     }
     update(feature) { it.copy(definition = changed) }
     view.announce(AXIS_FROM_ROUND)
@@ -68,10 +74,10 @@ internal fun Session.roundFacePicked(feature: FeatureId, face: FaceKey) {
  * The axis of the round face [edge], a circle or an arc, bounds that shares its axis, as a turn about it, linked to that
  * face; null for a straight edge or one bounding no such face.
  */
-internal fun Session.roundAxisOf(edge: EdgeKey): TurnAxis? {
+internal fun Session.roundAxisOf(edge: EdgeKey): RotationAxis? {
     val circle = edge.edge.curve as? Circle ?: return null
     val round = roundFacesBy(edge).firstOrNull { onAxisOf(it.face, circle) && toolOf(it.body) == null } ?: return null
-    return TurnAxis.OfFace(FaceReference(round.face.name.value))
+    return RotationAxis.OfFace(FaceReference(round.face.name.value))
 }
 
 /**
@@ -101,7 +107,7 @@ private fun Session.alongFace(pattern: PatternFeature, face: FaceKey): PatternFe
 // [this] pattern repeating round the axis of round [face], following it.
 private fun PatternFeature.around(face: FaceKey): PatternFeature = copy(
     placement = (placement as? Placement.Around ?: Placement.Around()).copy(
-        about = TurnAxis.OfFace(FaceReference(face.face.name.value)),
+        about = RotationAxis.OfFace(FaceReference(face.face.name.value)),
     ),
 )
 
@@ -147,7 +153,7 @@ private fun Session.datumGives(definition: FeatureDefinition, datum: FeatureId):
     return when (definition) {
         is MirrorFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
         is PlaneCutFeature -> definition.copy(plane = PlaneReference.Construction(datum)).takeIf { geometry is DatumGeometry.Plane }
-        is PatternFeature -> takeIf { geometry is DatumGeometry.Line }?.patternedAlong(definition, TurnAxis.Construction(datum))
+        is PatternFeature -> takeIf { geometry is DatumGeometry.Line }?.patternedAlong(definition, RotationAxis.Construction(datum))
         else -> null
     }
 }
@@ -163,11 +169,11 @@ internal fun Session.edgePicked(feature: FeatureId, edge: EdgeKey) {
 private fun Session.edgeGives(pattern: PatternFeature, edge: EdgeKey): PatternFeature? {
     if (edge.edge.curve !is Line || toolOf(edge.body) != null || edge.faces.size != 2) return null
     val (first, second) = edge.faces.map { FaceReference(it.value) }.sortedBy { it.value }
-    return patternedAlong(pattern, TurnAxis.Edge(EdgeReference(first, second)))
+    return patternedAlong(pattern, RotationAxis.Edge(EdgeReference(first, second)))
 }
 
 // [pattern] repeating along the line [along] names, its copies spaced to stand apart that way.
-private fun Session.patternedAlong(pattern: PatternFeature, along: TurnAxis): PatternFeature? =
+private fun Session.patternedAlong(pattern: PatternFeature, along: RotationAxis): PatternFeature? =
     alongLine(Repeated(pattern.source, pattern.body), along)?.let { pattern.copy(placement = it) }
 
 // How near a face's normal must lie to an axis for the face to be square to it.

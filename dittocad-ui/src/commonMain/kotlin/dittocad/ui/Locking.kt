@@ -11,7 +11,7 @@ import dittocad.model.document.locking
 private fun Session.lockable(): ElementId? = (view.selection as? Selection.Element)?.id?.takeIf { it in part.elementsById }
 
 /**
- * Locks the element selected, or unlocks it where it is locked:
+ * Locks the element selected, or unlocks it where it is locked (report 487):
  * locked, nothing it holds, however deep, nor where it stands, can be changed until it is unlocked. One undo step.
  */
 fun Session.toggleLock() {

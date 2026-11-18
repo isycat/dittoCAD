@@ -35,6 +35,18 @@ class SelectingFaceFreezesNothingTest {
     }
 
     @Test
+    fun aFaceOnlyPickedSetsNoTrialsGoingUntilItsReachIsWanted() {
+        val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b", Frame.WORLD).orThrow()
+        val top = box.faces.maxBy { it.bounds.center.z }.name
+        repeat(3) { assertNull(reach.of(box, top, 0.0, held = false, wanted = false)) }
+        assertEquals(0, aside.size, "a pick alone works nothing out (report 552)")
+        assertNull(reach.of(box, top, 0.0, held = false, wanted = true))
+        assertEquals(1, aside.size, "the pointer on its handle asks for it")
+        aside.removeFirst()()
+        assertNotNull(reach.of(box, top, 0.0, held = false, wanted = false), "known, it is read whether wanted or not")
+    }
+
+    @Test
     fun aBodysReachIsKeptWhateverElseChanges() {
         val box = Solids.box(Vec3(40.0, 30.0, 20.0), "b", Frame.WORLD).orThrow()
         val top = box.faces.maxBy { it.bounds.center.z }.name

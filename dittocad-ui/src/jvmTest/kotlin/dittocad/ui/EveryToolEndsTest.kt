@@ -5,7 +5,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 658. Every command in the registry that opens a tool, from a part with nothing picked or a face picked,
+ * Report 658. Every command in the registry that opens a tool, from a part with nothing picked or a face picked,
  * ends with Escape, the document as it was, and with Enter, applied and closed: no hand-written list to miss one.
  */
 class EveryToolEndsTest {

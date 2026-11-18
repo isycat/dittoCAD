@@ -72,14 +72,15 @@ value class ElementId(val value: String) : Comparable<ElementId> {
 
 /**
  * A part of the part: the features and elements whose element or [parent] it is. Its features act on its own bodies
- * only, those it and its elements make; the features around it act on those bodies as on any other. The part itself
- * is the element with no id, so [parent] null means the part. [priority] orders it among the features and elements
- * beside it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands where
- * its [location] and [rotation] put it in what holds it ([Locating]): moving it moves all of it as it is. Where [joined],
- * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them; otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element with a
- * [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed again.
- * Where [locked] (owner report 487), nothing in it, however deep, nor where it stands, can be changed until it is
- * unlocked ([Part.lockedChanged]).
+ * only, those it and its elements make; the features around it act on those bodies as on any other. The part itself is
+ * the element with no id, so [parent] null means the part. [priority] orders it among the features and elements beside
+ * it, as a feature's does: lower first, where dependencies leave a choice. Everything made in it stands where its
+ * [location] and [rotation] put it in what holds it ([Locating]): moving it moves all of it as it is. Where [joined],
+ * its Combine children, the volumes it makes are one solid wherever they meet, as an add makes them (owner,
+ * 2026-11-16); otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element
+ * with a [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed
+ * again. Where [locked] (owner report 487), nothing in it, however deep, nor where it stands, can be changed until it
+ * is unlocked ([Part.lockedChanged]).
  */
 @Serializable
 data class Element(
@@ -99,16 +100,16 @@ data class Element(
 }
 
 /**
- * What makes an element an instance of element [source]: it
- * stands for everything the source holds, its elements and features, however deep, each volume the same as the source
- * makes it, standing where the instance's own location and rotation put it. It follows every edit of the source, and
- * an edit made on it is made on the source, but for where it stands, which is its own. Unlinked, it holds a copy of its own.
+ * What makes an element an instance of element [source] (owner, 2026-11-16): it stands for everything the source holds,
+ * its elements and features, however deep, each volume the same as the source makes it, standing where the instance's
+ * own location and rotation put it. It follows every edit of the source, and an edit made on it is made on the source,
+ * but for where it stands, which is its own (owner, 2026-11-18). Unlinked, it holds a copy of its own.
  */
 @Serializable
 data class ElementLink(val source: ElementId)
 
 /**
- * Where a thing stands in what holds it: its
+ * Where a thing stands in what holds it (owner, 2026-11-18): its
  * [location], X, Y and Z, is where its own [origin] stands; its [rotation], A, B and C, turns it about X, then Y, then Z
  * through that origin. Move, drag, snap, point to point and the rotate rings set location and rotation only; the origin
  * changes only by Set origin, which never moves what it holds.
@@ -444,7 +445,7 @@ sealed interface Datum {
      * [angle] about it from the plane through it along the unit [from], square to [direction]: at 0 it holds [from], and
      * a positive angle turns it towards [direction] crossed with [from]. [reference] names the plane [from] lies in. As a
      * [line], the line through [point] square to [direction], along [from] at 0 and turned so about it: a line normal to
-     * a line at a point.
+     * a line at a point (owner, 2026-11-18).
      */
     @Serializable
     @SerialName("at-angle")
@@ -717,7 +718,7 @@ sealed interface Placement {
      */
     @Serializable
     @SerialName("along")
-    data class Along(val axis: Axis = Axis.X, val spacing: String = "10 mm", val along: TurnAxis? = null) : Placement
+    data class Along(val axis: Axis = Axis.X, val spacing: String = "10 mm", val along: RotationAxis? = null) : Placement
 
     /**
      * Round the line along [axis] through [origin], or round the line [about] names where it names one (a round face's
@@ -730,7 +731,7 @@ sealed interface Placement {
         val axis: Axis = Axis.Z,
         val origin: List<String> = listOf("0 mm", "0 mm", "0 mm"),
         val angle: String = "360 deg",
-        val about: TurnAxis? = null,
+        val about: RotationAxis? = null,
     ) : Placement
 
     /**
@@ -778,7 +779,7 @@ sealed interface RevolveAxis {
      */
     @Serializable
     @SerialName("about")
-    data class About(val about: TurnAxis) : RevolveAxis
+    data class About(val about: RotationAxis) : RevolveAxis
 }
 
 /** One of a sketch's own axes, in its plane. */
@@ -837,12 +838,10 @@ data class Feature(
     val mirroredIn: PlaneReference? = null,
     val link: FeatureLink? = null,
     /**
-     * The turns of faces it makes, folded into it: each a face of what
-     * it makes turned about a fixed line in the coordinates it makes them in, as it makes them, one for each face
-     * however often that face is turned ("a stack of turns is 100% expressible as a 6 axis transform to a face").
-     * Format 115.
+     * The rotations of faces it makes, attributes of what it makes, each about the axis picked for it, applied as it
+     * makes them. Format 123; `faceTurns` before.
      */
-    val faceTurns: List<FaceTurnFeature> = emptyList(),
+    val faceRotations: List<FaceRotation> = emptyList(),
 ) : Located {
     override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Feature =
         copy(location = location, rotation = rotation, origin = origin)
@@ -855,7 +854,7 @@ data class Feature(
         get() = (
             (location + rotation + origin).flatMap(::namesIn) + namesIn(scale) +
                 (mirroredIn as? PlaneReference.Principal)?.origin.orEmpty().flatMap(::namesIn) +
-                faceTurns.flatMap { namesIn(it.angle) }
+                faceRotations.flatMap { it.namesRead() }
             ).toSet()
 }
 
@@ -872,9 +871,10 @@ fun isNothing(written: String): Boolean = written.trim().let {
 }
 
 /**
- * What makes a feature a linked copy of feature [source]: it is made as the source is, in every value but the volumes it acts on, which are its own, and stands where
- * the source stands, wherever it is listed. An edit of either is made on both. Not a kind: a copy is a feature of its
- * source's kind. Unlinked, it keeps the values it had.
+ * What makes a feature a linked copy of feature [source] (report 451, edited as one): it is made as the source is, in
+ * every value but the volumes it acts on, which are its own, and stands where the source stands, wherever it is listed.
+ * An edit of either is made on both. Not a kind: a copy is a feature of its source's kind. Unlinked, it keeps the
+ * values it had.
  */
 @Serializable
 data class FeatureLink(val source: FeatureId)
@@ -1002,7 +1002,7 @@ data class Document(
     val decimals: Int = DECIMALS,
     /**
      * How thick, on average, two parts' overlap must be to be warned of, a length as typed and read exactly: "0 mm",
-     * where every overlap is warned of.
+     * where every overlap is warned of (owner, 2026-11-18).
      */
     val overlapThreshold: String = NO_THRESHOLD,
     /** The joints holding parts to each other. */
@@ -1158,8 +1158,10 @@ data class Document(
         // assembly's overlaps ignored. Version 119 a chain of linked edges a fillet or chamfer picked whole, found again on
         // the volume the features before it leave. Version 120 a point part way along an edge or between two points,
         // and a line normal to a line at a point. Version 121 a turn of a face about a line in numbers read in its
-        // element's own coordinates, as it is written, so it goes where its element goes.
-        const val VERSION = 121
+        // element's own coordinates, as it is written, so it goes where its element goes. Version 122 a link to the
+        // centre of a round edge, which follows the round. Version 123 a face's rotation an attribute, never an element.
+        // Version 124 a link standing off its place by a distance; a face held to another a link.
+        const val VERSION = 124
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

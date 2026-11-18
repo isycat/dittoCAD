@@ -16,8 +16,9 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
- * The handle that drags a ball's radius, as it is made and whenever it is picked after: on its surface out from its centre along [way], where
- * its radius and centre evaluate with [parameters]; none for any other feature. [scope] is where its element stands.
+ * The handle that drags a ball's radius, as it is made and whenever it is picked after (owner, 2026-11-16): on its
+ * surface out from its centre along [way], where its radius and centre evaluate with [parameters]; none for any other
+ * feature. [scope] is where its element stands.
  */
 internal fun ballHandlesOf(feature: Feature, parameters: Map<String, Quantity>, way: Vec3, scope: Vec3): List<Handle> {
     val definition = feature.definition as? ImportedFeature ?: return emptyList()

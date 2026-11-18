@@ -12,8 +12,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * What a link made by snapping holds moves in the same shown result as what it is linked to: with the engine's results coming one at a time, as they do on the engine's thread,
- * no result shown has the linked top anywhere but on the plate's.
+ * What a link made by snapping holds moves in the same shown result as what it is linked to (owner, 2026-11-18): with
+ * the engine's results coming one at a time, as they do on the engine's thread, no result shown has the linked top
+ * anywhere but on the plate's.
  */
 class LinkedDragTest {
     /** The engine's runs, waiting until [next] lets the oldest run. */

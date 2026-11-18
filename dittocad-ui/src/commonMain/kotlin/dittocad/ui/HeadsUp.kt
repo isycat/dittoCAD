@@ -69,6 +69,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         view.waiting != null -> Readout(checkNotNull(view.waiting).needs, null, modifier)
         view.tool?.waitingFor == Waiting.ORIGIN -> Readout(PICK_ORIGIN, null, modifier)
         view.tool?.waitingFor == Waiting.AXIS -> Readout(PICK_AXIS_LINE, null, modifier)
+        view.tool?.waitingFor == Waiting.PIVOT -> Readout(PICK_PIVOT_POINT, null, modifier)
         view.tool?.pointing == true -> Readout(if (view.tool?.from == null) PICK_FROM else PICK_TO, null, modifier)
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
             // The origin's three arrows together say where all three coordinates would go.
@@ -97,6 +98,7 @@ const val PICK_TO = "Pick where it goes"
 
 /** What Set origin waits for: where the origin goes, nothing moved. */
 const val PICK_ORIGIN = "Click where its origin goes: nothing moves"
+const val PICK_PIVOT_POINT = "Click the point to rotate about"
 
 // What an extrusion waiting for a face to run up to shows, and a mirror waiting for one to reflect in.
 private const val UP_TO_FACE = "Up to a flat face"
@@ -104,7 +106,7 @@ private const val PICK_PATH = "Along the curves picked"
 private const val MIRROR_IN_FACE = "Click a flat face or a plane to mirror in"
 private const val CUT_WITH_FACE = "Cut with a flat face"
 private const val ROUND_TO_REPEAT_ROUND = "Click a round face to repeat round, or an edge, a line or a flat face to repeat along"
-private const val ROUND_TO_TURN_ABOUT = "A round face to turn about"
+private const val ROUND_TO_TURN_ABOUT = "A round face to rotate about"
 
 /** A change written with its sign and unit, as +12 mm or −3 mm; no change as 0 mm. */
 fun signed(change: Double): String {

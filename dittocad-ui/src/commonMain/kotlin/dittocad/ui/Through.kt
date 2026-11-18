@@ -29,8 +29,20 @@ import kotlin.math.sqrt
  * What a press held still on the model reaches: everything under it that may be picked, listed at [at] on the screen,
  * then the [wholes] the nearest of them is in, and the one the list points at.
  */
-class Through(val at: Offset, val picks: List<Pick>, val wholes: List<Selection> = emptyList()) {
+class Through(
+    val at: Offset,
+    val picks: List<Pick>,
+    val wholes: List<Selection> = emptyList(),
+    val places: List<SnapPlace> = emptyList(),
+    val items: List<SketchItem> = emptyList(),
+) {
     var pointed: Pick? by mutableStateOf(null)
+
+    /**
+     * Whether it lists what to choose the press as, a place to snap to or a sketch's round or its centre (owner report
+     * 630), so letting go of the press picks nothing of itself.
+     */
+    val chooses: Boolean get() = places.isNotEmpty() || items.isNotEmpty()
 }
 
 /**
@@ -101,6 +113,17 @@ fun ThroughList(session: Session, through: Through) {
                     },
                 )
             }
+            through.places.forEachIndexed { index, place ->
+                MenuRow(
+                    place.name,
+                    onClick = {
+                        session.snapTo(place)
+                        close()
+                    },
+                    modifier = Modifier.testTag("$THROUGH:$index").lighting(session, place.shows),
+                )
+            }
+            SketchItemRows(session, through, ::close)
             val wholeNames = through.wholes.map { describe(session, it).orEmpty() }
             through.wholes.forEachIndexed { index, whole ->
                 MenuRow(
@@ -109,18 +132,57 @@ fun ThroughList(session: Session, through: Through) {
                         session.view.select(whole)
                         close()
                     },
-                    modifier = Modifier.testTag("$THROUGH:${through.picks.size + index}").pointerInput(whole) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                when (event.type) {
-                                    PointerEventType.Enter -> session.view.pointing = whole
-                                    PointerEventType.Exit -> if (session.view.pointing == whole) session.view.pointing = null
-                                }
-                            }
-                        }
-                    },
+                    modifier = Modifier.testTag("$THROUGH:${through.picks.size + index}").lighting(session, whole),
                 )
+            }
+        }
+    }
+}
+
+/** The rows of the round of an open sketch and its centre, under a held press: one chosen is picked, Shift adding it. */
+@Composable
+private fun SketchItemRows(session: Session, through: Through, close: () -> Unit) {
+    val feature = session.view.sketch.feature ?: return
+    val sketch = sketchOf(session, feature) ?: return
+    val names = SketchNames(sketch, session.evaluation.sketches[feature])
+    through.items.forEachIndexed { index, item ->
+        val name = when (item) {
+            is SketchItem.Curve -> names.curve(item.id)
+            is SketchItem.Point -> sketch.curves.firstOrNull { it.centre == item.id }
+                ?.let { "Centre of ${names.curve(it.id).replaceFirstChar(Char::lowercase)}" } ?: names.point(item.id)
+            else -> return@forEachIndexed
+        }
+        var adding by remember { mutableStateOf(false) }
+        MenuRow(
+            name,
+            onClick = {
+                session.chooseInSketch(feature, item, adding)
+                close()
+            },
+            modifier = Modifier.testTag("$THROUGH:$index").pointerInput(item) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        when (event.type) {
+                            PointerEventType.Enter -> session.view.sketch.hovered = item
+                            PointerEventType.Exit -> if (session.view.sketch.hovered == item) session.view.sketch.hovered = null
+                            PointerEventType.Press -> adding = event.keyboardModifiers.addsToSelection
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** Lights [shows] on the model while the pointer is over the row. */
+private fun Modifier.lighting(session: Session, shows: Selection): Modifier = pointerInput(shows) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            when (event.type) {
+                PointerEventType.Enter -> session.view.pointing = shows
+                PointerEventType.Exit -> if (session.view.pointing == shows) session.view.pointing = null
             }
         }
     }

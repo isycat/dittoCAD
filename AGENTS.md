@@ -1,5 +1,32 @@
 # Working on dittoCAD
 
+## Model rules
+
+These come before everything else here. A change that breaks one is wrong, however it is tested. Each rule has a name;
+a commit that adds, removes or renames a stored kind or element kind names the rule it complies with on a line of its
+own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without it.
+
+- **Model: things.** Elements are things a person has: volumes, sketches, construction planes, lines and points,
+  composite elements, and the extensions and cuts (material added or taken away), face deletes and edge deletes that
+  change a volume. Every element has its own row in the hierarchy. Nothing is hidden in another row.
+- **Model: operations.** Operations are things a person does: move, rotate, scale, align, hold. They change attributes
+  of elements. They are never elements, never rows, and never stored.
+- **Model: attributes.** Things have attributes: location, rotation, scale, material. A rotation always has an axis the
+  person picked (an edge, a round face's axis, a construction line, or X, Y or Z through a chosen point), never an
+  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face change
+  that has to fork the solid is an extension and/or cut, a visible element.
+- **Model: links.** A dependency between attributes is a link, made the one way snapping makes it, and stored on the
+  attribute it drives: a face held to another face, a snap and a linked size are all links. There is no second system
+  and no element for a dependency.
+- **Model: hierarchy.** The hierarchy of elements is not a timeline or a history. Its order follows dependencies and
+  priority, never the order things were done.
+- **Model: non-destructive.** Everything stays editable. A file from an older format opens and builds as it did, each
+  retired kind migrated into what it is now.
+- **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
+  `ObjectModelTest`). Adding, removing or renaming one needs the owner's explicit approval first.
+- **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
+  put in git.
+
 These rules apply to every change, by people and agents alike. The manifesto
 ([docs/dittoCAD-MANIFESTO.md](docs/dittoCAD-MANIFESTO.md)) defines what dittoCAD is; the plan
 ([docs/implementation-plan.md](docs/implementation-plan.md)) records what is proven, what is an experiment and what is

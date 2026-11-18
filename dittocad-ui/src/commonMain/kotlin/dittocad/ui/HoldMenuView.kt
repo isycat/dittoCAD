@@ -53,7 +53,8 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
     Box(Modifier.pointerInput(tool, enabled) { if (enabled) holdOpens { menus.open(tool, workspace) } }) {
         // Lit while its menu is open, and while its key is held past the long-press time, so the hold is seen to be taken.
         ToolButton(icon, description, lit || open || workspace.heldKeys.holding(tool.tool), enabled) { workspace.runCommand(tool.tool) }
-        // The mark is seen at a glance and is easy to hit: a click on its corner opens the menu at once.
+        // The mark is seen at a glance and is easy to hit: a click on its corner opens the menu at once (owner,
+        // 2026-11-17).
         Box(
             Modifier.align(Alignment.BottomEnd).size(HOLD_MARK_REACH).testTag(HOLD_MARK_AREA)
                 .pointerInput(tool, enabled) { if (enabled) detectTapGestures { menus.open(tool, workspace) } },
@@ -68,7 +69,8 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
 }
 
 /**
- * Waits for each press here: a right click calls [opens] at once; a press still down at the long-press time calls it and keeps its release from clicking.
+ * Waits for each press here: a right click calls [opens] at once (report 612); a press still down at the long-press
+ * time calls it and keeps its release from clicking.
  */
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.holdOpens(opens: () -> Unit) = awaitEachGesture {
     val press = awaitPointerEvent(PointerEventPass.Initial).takeIf { it.type == PointerEventType.Press } ?: return@awaitEachGesture

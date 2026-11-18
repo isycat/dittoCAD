@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 
 /**
  * A blend, shell or draft picked on the model as it stands applies after the blends, shells and drafts already made
- * there, added as the app adds a feature,
+ * there (report 374), added as the app adds a feature,
  * by [Part.adding] with no priority, also where the rows had been dragged into an order before, which gives each its
  * place as its priority. Each order is told from the other by its volume: a 40 × 30 × 20 block, its walls 2 mm.
  */

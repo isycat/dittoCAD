@@ -50,7 +50,8 @@ private class Made(val bodiesOf: (PartId) -> Collection<Body>, val originOf: (Pa
 private val NO_ORIGINS: (PartId, ElementId?) -> Vec3 = { _, _ -> Vec3.ZERO }
 
 /**
- * Places a document's parts so its joints hold. No part is fixed by being first: every part moves; placing the joints alone, the parts held move as little as they need, the first of them kept as it stands.
+ * Places a document's parts so its joints hold. No part is fixed by being first: every part moves (report 654); placing
+ * the joints alone, the parts held move as little as they need, the first of them kept as it stands.
  */
 object Joining {
     /**

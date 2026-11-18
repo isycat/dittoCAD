@@ -68,7 +68,8 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
 
     /**
      * [shown], one of the part's volumes, as it is drawn outside the part's editing context: in the part's own colour
-     * ([partColour]), but where the user or its file gave it a material of its own, and with its faces' own colours kept.
+     * ([partColour]), but where the user or its file gave it a material of its own, and with its faces' own colours kept
+     * (report 511).
      */
     fun outsideContext(shown: SceneBody): SceneBody = if (materialOf(BodyId(shown.id)) != null || shown.color == partColour) {
         shown

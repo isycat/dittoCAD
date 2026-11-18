@@ -75,7 +75,7 @@ private fun neverCollectOnASchedule() {
 
 /**
  * Gives every window the app makes the app's background as it is made, before Windows creates it: a window given it
- * only once shown painted its first frame white under the interface. A
+ * only once shown painted its first frame white under the interface (owner, 2026-11-18). A
  * window made by a check is given it as it is made too ([checkWindow]).
  */
 private fun darkWindows(background: java.awt.Color) = Toolkit.getDefaultToolkit().addAWTEventListener(

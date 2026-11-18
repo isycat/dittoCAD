@@ -10,7 +10,7 @@ import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureId
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import kotlin.math.abs
 
 /**
@@ -44,19 +44,20 @@ private fun running(origin: Vec3, direction: Vec3, runs: Direction): DatumGeomet
  * The line [about] names among [bodies]: an edge run from its first vertex to its last, a round face's axis, or a
  * construction line among [datums]; null where it is not there, and for X, Y or Z through a point, placed by numbers.
  */
-internal fun lineNamed(about: TurnAxis, bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Line? = when (about) {
-    is TurnAxis.Edge -> lineOfEdge(about.edge, bodies)
-    is TurnAxis.OfFace -> axisOfFace(about.face, bodies)
-    is TurnAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
-    is TurnAxis.Principal -> null
-    is TurnAxis.Fixed -> Line(
+internal fun lineNamed(about: RotationAxis, bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Line? = when (about) {
+    is RotationAxis.Edge -> lineOfEdge(about.edge, bodies)
+    is RotationAxis.OfFace -> axisOfFace(about.face, bodies)
+    is RotationAxis.OwnAxis -> ownAxisOf(about, bodies)
+    is RotationAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
+    is RotationAxis.Principal -> null
+    is RotationAxis.Fixed -> Line(
         Vec3(about.origin[0], about.origin[1], about.origin[2]),
         Vec3(about.direction[0], about.direction[1], about.direction[2]),
     )
 }
 
 /** The unit direction of the line [along] names among [bodies] and [datums], as a pattern along it steps; null where it is not there. */
-fun stepDirection(along: TurnAxis, bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Vec3? =
+fun stepDirection(along: RotationAxis, bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry>): Vec3? =
     lineNamed(along, bodies, datums)?.direction?.takeIf { it.length > 0.0 }?.normalized()
 
 /** Why a pattern repeats round no line: the face, edge or construction line it names is not there. */

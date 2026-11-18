@@ -88,7 +88,7 @@ class PlacedMoveHandleTest {
     }
 
     /**
-     * Owner, 2026-11-18. A part with two instances: one moved, the other stays where it stood.
+     * An instance moves on its own. A part with two instances: one moved, the other stays where it stood.
      */
     @Test
     fun anInstanceOfAPartMovesOnItsOwn() {

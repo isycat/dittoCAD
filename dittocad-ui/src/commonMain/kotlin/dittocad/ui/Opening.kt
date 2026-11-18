@@ -1,9 +1,11 @@
 package dittocad.ui
 
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
+import dittocad.model.evaluation.assembly
 import dittocad.model.evaluation.makerOf
 
 /**
@@ -15,16 +17,29 @@ fun opening(session: Session, selection: Selection): (() -> Unit)? {
     val open = view.sketch.feature ?: view.operation
     return when (selection) {
         is Selection.Part -> selection.id.takeIf { !view.inPart || it != session.seenAs }?.let { ({ view.enterPart(it) }) }
+        is Selection.Assembly -> selection.id.takeIf { view.inPart || it != view.assembly }?.let { ({ view.enterAssembly(it) }) }
         is Selection.Element -> selection.id.takeIf { it != view.editing || open != null }?.let { ({ view.enter(it) }) }
         is Selection.Feature -> when {
             selection.id == open -> null
             session.part.featureOrNull(selection.id)?.definition is SketchFeature ->
                 ({ session.openSketch(selection.id) })
-            session.hasContext(selection.id) -> ({ view.enter(view.editing, selection.id) })
+            session.hasContext(selection.id) -> ({ session.openFeatureEditor(selection.id) })
             else -> null
         }
         else -> null
     }
+}
+
+/**
+ * Opens [feature] for editing, the one way every way in does (a double click, Enter, Edit on a menu, a failure's fix):
+ * a sketch opens to draw in; anything else in its own edit context as a tool, picks and values there to change, failed
+ * or not, with [focus], or the value it is made around, open and selected to type over.
+ */
+fun Session.openFeatureEditor(feature: FeatureId, focus: SizeField? = null) {
+    val definition = part.featureOrNull(feature)?.definition ?: return
+    if (definition is SketchFeature) return openSketch(feature)
+    if (view.operation != feature) view.enter(view.editing, feature)
+    (focus ?: leadingSize(definition))?.let { view.opening = Opening(feature, it) }
 }
 
 /**
@@ -67,15 +82,33 @@ fun climb(session: Session, pick: Pick?, before: Selection) {
     if (whole == before || whole == session.view.selection) opening(session, whole)?.invoke() else session.view.select(whole)
 }
 
-/** Back up one edit context: out of an operation's, out of the element edited in place, or out of the part. */
+/** Back up one edit context: out of an operation's, out of the element edited in place, out of the part, or out of the assembly. */
 private fun backUp(session: Session) {
     val view = session.view
     when {
-        !view.inPart -> Unit
+        !view.inPart -> view.leaveAssembly()
         view.operation != null -> view.enter(view.editing)
         else -> view.editing?.let { view.enter(session.part.element(it).parent) } ?: view.enterPart(null)
     }
 }
 
-/** What the edit context open stands for as a selection: an operation's own context, else the element edited. */
-fun PartView.opened(): Selection = operation?.let(Selection::Feature) ?: editing?.let(Selection::Element) ?: Selection.Empty
+/**
+ * What the edit context open stands for as a selection: an operation's own context, else the element edited; looked at
+ * whole, the assembly open.
+ */
+fun PartView.opened(): Selection = when {
+    !inPart -> assembly?.let(Selection::Assembly) ?: Selection.Empty
+    else -> operation?.let(Selection::Feature) ?: editing?.let(Selection::Element) ?: Selection.Empty
+}
+
+/**
+ * Opens [assembly]'s edit context, looked at whole, or with null goes to the document's own level; what is opened is
+ * what is selected.
+ */
+fun PartView.enterAssembly(assembly: AssemblyId?) = steps.taking {
+    this.assembly = assembly
+    enterPart(null)
+}
+
+/** Goes out of the assembly open to the one holding it, or to the document's own level. */
+fun PartView.leaveAssembly() = assembly?.let { enterAssembly(session.document.assembly(it).parent) }

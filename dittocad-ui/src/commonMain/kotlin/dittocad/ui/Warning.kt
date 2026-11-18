@@ -49,7 +49,7 @@ internal class Warning(val words: String, val pick: (() -> Unit)? = null) {
 /**
  * The document's warnings, largest overlap first: where parts clash (but those whose overlaps are ignored), and the pairs
  * of parts not compared, still or because the kernel could not. Warnings are never written on the model; they wait
- * behind the warning sign at the view's foot.
+ * behind the warning sign at the view's foot (report 573).
  */
 internal fun Session.warnings(): List<Warning> =
     clashes().sortedByDescending { it.volume }.map { clash -> Warning(clashInWords(clash)) { showClash(clash) } } +

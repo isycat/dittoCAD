@@ -305,7 +305,10 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         return Sheet(
             point = point,
             normal = { st -> surface.normal(at(st.x)) },
-            bend = bendFrom(surface) { st -> at(st.x) },
+            bend = bendFrom(surface) { st -> at(st.x) }?.let { own ->
+                // A patch further out than it reaches is of the side carried straight on alone, which bends as the side does.
+                { centre, st, reach -> carriedPast(surface, at(st.x)).takeIf { st.y > reach }?.invoke(reach) ?: own(centre, st, reach) }
+            },
             carried = { from, radius ->
                 carried(formed, point, from, radius) { seed, st ->
                     (surface as? BSplineSurface)?.parametersNear(seed, at(st.x), st.y + smallest)
@@ -368,6 +371,11 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
                 own.bends.bound(centre, reach) { own.curvature(own.parametersNear(it, near(at), reach * FAR + margin)) }
             }
         }
+
+    /** How the B-spline [surface] carried straight on past its side at [uv] bends within a reach given of that point of the side. */
+    private fun carriedPast(surface: Surface, uv: Vec2): ((Double) -> Double?)? = (surface as? BSplineSurface)?.let { own ->
+        { reach -> own.sideBends.carriedNear(uv, own.point(uv), reach) }
+    }
 
     /** The stretches between [breaks], each in as many as its [degree], and two at least. */
     private fun stretches(breaks: List<Double>, degree: Int): List<Pair<Double, Double>> = maxOf(degree, 2).let { each ->

@@ -29,7 +29,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A solid read from a file is a solid like any other: the elements panel calls it a solid, never an import, and its faces drag as any face does.
+ * A solid read from a file is a solid like any other (owner, 2026-11-12): the elements panel calls it a solid, never an
+ * import, and its faces drag as any face does.
  */
 class ImportedSolidTest {
     private val block = Solids.box(Vec3(10.0, 4.0, 2.0), "block", Frame.WORLD).orThrow()
@@ -60,7 +61,7 @@ class ImportedSolidTest {
 
     /**
      * A face of a solid read from a file pulled out, where no size of the solid moves it, is an extension: a row of its
-     * own in the elements, never hidden in the solid's.
+     * own in the elements, never hidden in the solid's (report 659: nothing is hidden in the hierarchy).
      */
     @OptIn(ExperimentalTestApi::class)
     @Test
@@ -122,7 +123,8 @@ class ImportedSolidTest {
     }
 
     /**
-     * Delete on a face whose gap cannot be healed changes nothing: no edit stands in the elements, why is said, the face is still picked, and there is nothing to undo.
+     * Delete on a face whose gap cannot be healed changes nothing (owner, 2026-11-16): no edit stands in the elements,
+     * why is said, the face is still picked, and there is nothing to undo.
      */
     @Test
     fun aDeleteThatCannotBeHealedIsNotKeptAndSaysWhy() {
@@ -141,8 +143,8 @@ class ImportedSolidTest {
     }
 
     /**
-     * Delete on one wall of a pocket, which cannot go alone, takes the pocket it is part of: one edit of the solid deleting its five faces, said in the
-     * heads-up, and undone in one step.
+     * Delete on one wall of a pocket, which cannot go alone, takes the pocket it is part of (report 425): one edit of
+     * the solid deleting its five faces, said in the heads-up, and undone in one step.
      */
     @Test
     fun aFaceThatCannotGoAloneGoesWithThePocketItIsPartOf() {

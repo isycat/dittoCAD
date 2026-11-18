@@ -17,7 +17,7 @@ internal fun Session.separable(): Pair<Feature, List<Pair<ElementId?, FeatureDef
 }
 
 /**
- * Separates the one feature selected by element: one of its kind in each element
+ * Separates the one feature selected by element (report 452): one of its kind in each element
  * its edges or faces lie in, each placed there, all reading one new parameter holding the size they are made around.
  * One undo step; the new features are selected.
  */

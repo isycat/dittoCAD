@@ -22,7 +22,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Every tool open shows its panel, with nothing selected as with something, its Apply and Cancel named with their keys; picking while the move tool is
+ * Every tool open shows its panel, with nothing selected as with something, its Apply and Cancel named with their keys
+ * (owner, 2026-11-16); picking while the move tool is
  * open changes what it moves, and picking nothing leaves it open and shown (docs/ux-standards.md §8).
  */
 @OptIn(ExperimentalTestApi::class)
@@ -105,7 +106,7 @@ class ToolPanelTest {
 
     /**
      * Cancel, Escape and a right click each take back all a tool did and close it, back to plain picking: nothing left
-     * open, nothing changed, no step to undo or redo.
+     * open, nothing changed, no step to undo or redo (owner, 2026-11-16).
      */
     @Test
     fun cancelTakesBackAllEveryToolDidAndLeavesIt() = kinds.forEach { kind ->
@@ -141,7 +142,7 @@ class ToolPanelTest {
         assertEquals(listOf<Mover>(Mover.Volume(block.creator)), tool.movers, "it moves what is picked now")
     }
 
-    /** Owner, 2026-11-18. */
+    /** Picking nothing while moving applies the move. */
     @Test
     fun pickingNothingWhileMovingAppliesTheMove() {
         open(OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)))

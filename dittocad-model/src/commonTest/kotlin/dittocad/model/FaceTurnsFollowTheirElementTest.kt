@@ -4,17 +4,17 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.Evaluator
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 653. A face
+ * Report 653. A face
  * turned about a line, inside an element, goes where the element goes: the volume moved is the volume as it was, moved.
  */
 class FaceTurnsFollowTheirElementTest {
@@ -22,8 +22,8 @@ class FaceTurnsFollowTheirElementTest {
         val (start, element) = Part().addingElement("element 1")
         val (made, block) = start.adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm"), element = element)
         // The top tilted 10 degrees about the line along X through (0, 10, 10), as dragging its ring writes it.
-        val tilt = FaceTurnFeature(FaceReference("$block.top"), TurnAxis.Fixed(listOf(0.0, 10.0, 10.0), listOf(1.0, 0.0, 0.0)), "10 deg")
-        return made.updating(block) { it.copy(faceTurns = listOf(tilt)) }
+        val tilt = FaceRotation(FaceReference("$block.top"), RotationAxis.Fixed(listOf(0.0, 10.0, 10.0), listOf(1.0, 0.0, 0.0)), "10 deg")
+        return made.updating(block) { it.copy(faceRotations = listOf(tilt)) }
             .let { moved -> moved.copy(elements = moved.elements.map { it.copy(location = at) }) }
     }
 

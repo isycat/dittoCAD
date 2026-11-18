@@ -219,7 +219,7 @@ object Names {
     private val NAMED_PRIMITIVE = Regex("""(box|cylinder|revolve|pattern|mirror|cut)\d+""")
 
     // A file's face named after its solid and its place there, counted from 0, as a STEP file's import names it.
-    private val FILE_FACE = Regex("""(.+)\.face(\d+)(\.half)?""")
+    private val FILE_FACE = Regex("""(.+)[. ]face(\d+)(\.half)?""")
 
     // The kernel's words and the user's: a blend is a fillet or a chamfer, as the feature that failed is, or either.
     private fun blendWord(blend: BlendShape?, one: (String) -> String): String =

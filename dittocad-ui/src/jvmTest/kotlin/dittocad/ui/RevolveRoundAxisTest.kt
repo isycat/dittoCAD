@@ -9,11 +9,11 @@ import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
-import dittocad.model.document.TurnAxis
 import dittocad.model.evaluation.FeatureOutcome
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,7 +60,7 @@ class RevolveRoundAxisTest {
     fun theShaftsAxisIsPickedAndTheRingTurnsAboutIt() {
         val revolve = revolve()
         pickShaft(revolve)
-        assertIs<TurnAxis.OfFace>(assertIs<RevolveAxis.About>((session.part.feature(revolve).definition as RevolveFeature).axis).about)
+        assertIs<RotationAxis.OfFace>(assertIs<RevolveAxis.About>((session.part.feature(revolve).definition as RevolveFeature).axis).about)
         assertEquals(AXIS_FROM_ROUND, view.announced?.name)
         assertEquals(emptyList(), session.evaluation.problems)
         val axes = axesAt(revolve)

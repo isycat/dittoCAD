@@ -11,11 +11,11 @@ import dittocad.model.document.EdgeChain
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Upgrades
@@ -26,7 +26,7 @@ import kotlin.test.assertTrue
 
 /**
  * A file from before is made as it made it once it is read and evaluated: a loop of edges a fillet picked before chains
- * were kept is that chain (report 642, "She should not have to redo her fillets"), and a turn about a line in numbers
+ * were kept is that chain (report 642), and a turn about a line in numbers
  * written in the part's coordinates is written in its element's (report 653), each geometry left as it was made.
  */
 class UpgradesTest {
@@ -95,8 +95,8 @@ class UpgradesTest {
     private fun turned(at: List<String>, through: List<Double>): Part {
         val (start, element) = Part().addingElement("element 1")
         val (made, id) = start.adding("block", block, element = element)
-        val tilt = FaceTurnFeature(FaceReference("$id.top"), TurnAxis.Fixed(through, listOf(1.0, 0.0, 0.0)), "10 deg")
-        return made.updating(id) { it.copy(faceTurns = listOf(tilt)) }.let { part ->
+        val tilt = FaceRotation(FaceReference("$id.top"), RotationAxis.Fixed(through, listOf(1.0, 0.0, 0.0)), "10 deg")
+        return made.updating(id) { it.copy(faceRotations = listOf(tilt)) }.let { part ->
             part.copy(elements = part.elements.map { it.copy(location = at) })
         }
     }
@@ -107,7 +107,7 @@ class UpgradesTest {
         // Turned with its element 5 mm up, the line was written where it lay in the part: on the top, 25 mm up.
         val saved = turned(up, listOf(0.0, 10.0, 25.0))
         val upgraded = upgraded(saved, 120)
-        val about = upgraded.features.single().faceTurns.single().about as TurnAxis.Fixed
+        val about = upgraded.features.single().faceRotations.single().about as RotationAxis.Fixed
         assertEquals(listOf(0.0, 10.0, 20.0), about.origin.map { kotlin.math.round(it * 1e6) / 1e6 }, "in the element's")
         assertMadeAlike(only(Evaluator().evaluate(turned(up, listOf(0.0, 10.0, 20.0)))), only(Evaluator().evaluate(upgraded)))
         // One turned with its element at the origin and moved after reads as now: it is kept.

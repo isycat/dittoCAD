@@ -7,8 +7,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * A picked face's area is had with each result of a drag that makes it anew, never measured a frame after it shows: with the engine's results coming one at a time, and nothing measured aside ever coming, the
- * plate's top as each result shows it has its area.
+ * A picked face's area is had with each result of a drag that makes it anew, never measured a frame after it shows
+ * (owner, 2026-11-18, the plate's top dragged): with the engine's results coming one at a time, and nothing measured
+ * aside ever coming, the plate's top as each result shows it has its area.
  */
 class FaceDragAreaTest {
     private val waiting = ArrayDeque<() -> Unit>()

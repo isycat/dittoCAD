@@ -6,8 +6,9 @@ import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
+import dittocad.model.document.holding
+import dittocad.model.document.rotationsHeld
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.bodyBeforeFaceMove
 import kotlin.math.PI
@@ -45,18 +46,18 @@ private fun Session.moveAsFarAsItGoes(feature: Feature, on: BodyId, face: FaceNa
 }
 
 /**
- * Where face turn [feature] failed: the fix that turns it as far as it goes that way instead, from where it holds
- * unturned towards the angle asked ([SizeSearch]). Null for any other failure.
+ * Where [feature], holding rotations of faces, failed: the fix that rotates its last face as far as it goes that way
+ * instead, from where it holds unrotated towards the angle asked ([SizeSearch]). Null for any other failure.
  */
 internal fun Session.farthestTurnFix(feature: Feature): Fix? {
-    val definition = feature.definition as? FaceTurnFeature ?: return null
+    val last = feature.rotationsHeld.lastOrNull() ?: return null
     if (evaluation.outcomes[feature.id] !is FeatureOutcome.Failed) return null
-    val asked = sizeAsked(definition.angle, Dimension.ANGLE) ?: return null
+    val asked = sizeAsked(last.angle, Dimension.ANGLE) ?: return null
     return Fix(FARTHEST_TURN) {
-        val search = SizeSearch(document, active, feature.id, ANGLE_STEP) { turn, degrees ->
-            (turn as FaceTurnFeature).copy(angle = startingAngle(degrees / DEGREES))
+        val search = SizeSearch(document, active, feature.id, ANGLE_STEP) { holder, degrees ->
+            holder.holding(holder.rotationsHeld.dropLast(1) + last.copy(angle = startingAngle(degrees / DEGREES)))
         }
-        searchSize(search, 0.0, asked * DEGREES, "No turn of it holds, so its angle is not why it fails")
+        searchSize(search, 0.0, asked * DEGREES, "No rotation of it holds, so its angle is not why it fails")
     }
 }
 
@@ -70,7 +71,7 @@ internal fun Session.largestBlendFix(feature: Feature): Fix? {
     val asked = sizeAsked(definition.size, Dimension.LENGTH)?.takeIf { it > 0.0 } ?: return null
     return Fix(LARGEST) {
         val search = SizeSearch(document, active, feature.id, LENGTH_STEP) { blend, size ->
-            (blend as BlendFeature).copy(size = startingSize(size))
+            blend.copy(definition = (blend.definition as BlendFeature).copy(size = startingSize(size)))
         }
         searchSize(search, null, asked, "No smaller size of it holds, so its size is not why it fails")
     }
@@ -81,7 +82,7 @@ private fun Session.sizeAsked(expression: String, dimension: Dimension): Double?
 
 /** What the fixes that move or turn a face as far as it goes, and make a fillet or chamfer as large as fits, are called. */
 const val FARTHEST = "Move it as far as it goes"
-const val FARTHEST_TURN = "Turn it as far as it goes"
+const val FARTHEST_TURN = "Rotate it as far as it goes"
 const val LARGEST = "Make it as large as fits"
 
 // The finest steps the searches write a size to: a hundredth of a degree, a micrometre; degrees in a radian.

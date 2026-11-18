@@ -7,6 +7,43 @@ but nothing a user reads does. When a word here changes, every use changes with 
 Each entry: the word, what it means, and the words never used for it. Words marked **rare** are for the few places
 the distinction matters, never the everyday word.
 
+
+## Model rules
+
+These come before everything else here. A change that breaks one is wrong, however it is tested. Each rule has a name;
+a commit that adds, removes or renames a stored kind or element kind names the rule it complies with on a line of its
+own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without it.
+
+- **Model: things.** Elements are things a person has: volumes, sketches, construction planes, lines and points,
+  composite elements, and the extensions and cuts (material added or taken away), face deletes and edge deletes that
+  change a volume. Every element has its own row in the hierarchy. Nothing is hidden in another row.
+- **Model: operations.** Operations are things a person does: move, rotate, scale, align, hold. They change attributes
+  of elements. They are never elements, never rows, and never stored.
+- **Model: attributes.** Things have attributes: location, rotation, scale, material. A rotation always has an axis the
+  person picked (an edge, a round face's axis, a construction line, or X, Y or Z through a chosen point), never an
+  implied global one. A face's location and rotation are attributes of the element the face belongs to. A face change
+  that has to fork the solid is an extension and/or cut, a visible element.
+- **Model: links.** A dependency between attributes is a link, made the one way snapping makes it, and stored on the
+  attribute it drives: a face held to another face, a snap and a linked size are all links. There is no second system
+  and no element for a dependency.
+- **Model: hierarchy.** The hierarchy of elements is not a timeline or a history. Its order follows dependencies and
+  priority, never the order things were done.
+- **Model: non-destructive.** Everything stays editable. A file from an older format opens and builds as it did, each
+  retired kind migrated into what it is now.
+- **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
+  `ObjectModelTest`). Adding, removing or renaming one needs the owner's explicit approval first.
+- **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
+  put in git.
+
+## Forbidden concepts
+
+These are not things in dittoCAD and no word for them is used anywhere a person reads, nor as a kind in the code:
+
+- **move**, **turn**, **hold** as elements or rows: moving, rotating and holding are operations that set attributes
+  (location, rotation) or make links. Never a Move, Turn or Hold row, kind or file entry.
+- **timeline**, **history**, **feature order** for the hierarchy: the hierarchy of elements holds what a person has,
+  ordered by dependencies and priority. Never "timeline", "history", "rollback".
+
 ## Things in a document
 
 - **document**: one file, holding one or more parts. Never "project", "workspace".
@@ -53,7 +90,7 @@ the distinction matters, never the everyday word.
   yellow. Never "datum", "reference geometry" in anything a user reads.
 - **line** (construction): a straight construction line; each way from its point it runs without end, or not at all
   (its Runs: both ways, along, against). **ray** is only the word for a line without end one way: never a tool, an
-  element kind, a command or a menu.
+  element kind, a command or a menu (report 608).
 - **plane**: a flat, unbounded construction surface; a principal plane is XY, XZ or YZ. A **cutting plane** is a plane
   whose cutting is switched on, drawn red; it divides every volume it crosses.
 - **face**, **edge**, **vertex**: the surfaces, curves and corners of a volume. Never "surface" for a face, "point" for a
@@ -80,7 +117,7 @@ the distinction matters, never the everyday word.
   "disable", "deactivate", "resume".
 - **left empty**: what a cut or intersect leaves of a volume it takes all the space of. The volume, its element and
   everything that depends on it are kept and come back as soon as the tool moves; nothing is ever "used up",
-  "consumed", "destroyed" or "gone" (report 544: "there's also no such thing as \"used up\).
+  "consumed", "destroyed" or "gone" (report 544: nothing is destructive).
 - **intersect**: keeps only the space a tool volume shares with the volumes it meets. Never "common".
 - **extrude**, **extrusion**: a profile carried straight along a distance. An extrusion that cuts, adds or intersects is
   still an extrusion, iconed by what it does to other volumes.
@@ -96,24 +133,32 @@ the distinction matters, never the everyday word.
   **mirror**: a copy reflected in a plane.
 - **instance**: an element, a part or an assembly linked to another of its kind, its source, and placed: it stands for everything the source holds, its
   elements and features however deep, every volume the same as the source's but for where it stands, and an edit made on
-  it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. An assembly's instance holds an instance of each part
+  it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked
+  (owner, 2026-11-16). An assembly's instance holds an instance of each part
   and assembly its source holds. **Copy as instance** makes one of what is selected; **Make independent** (owner, 2026-11-18)
   makes any instance, a clone of a feature too, a thing of its own, holding a copy of what it held where it stood;
   **Unlink** is for links a thing follows, never for being an instance. Never
-  "reference", "linked copy". **Clone for each interaction** (report 451, the owner's words) makes a linked copy of a
+  "reference", "linked copy". **Clone for each interaction** (report 451) makes a linked copy of a
   feature for each other volume it acts on (an add, cut or intersection, a fillet or a chamfer): a feature linked to
   its source, of its source's kind.
 - **location**: where a thing stands, three lengths, X, Y and Z, from where what holds it stands: an assembly, a part,
   an element, a volume. Every thing has exactly one.
   Its origin stands there. Never "position", "offset", "move by", "placement".
 - **rotation**: how a thing is turned, three angles, A, B and C, about X, then Y, then Z, through its origin. Every
-  thing has exactly one, apart from its location ("rotation is not location"). Rotating again, by a ring or about a
-  line picked, composes into the same three angles. Never "angles", "orientation", "turn axis".
+  thing has exactly one, apart from its location. Rotating again, by a ring or about a line picked, composes into the
+  same three angles. Never "angles", "orientation", "turn axis".
+- **face rotation**: how a flat face is rotated, an angle about an axis picked for it (an edge, a round face's axis, a
+  construction line, X, Y or Z through a chosen point, or one of the face's own two axes its rings stand on). An
+  attribute of the element the face belongs to, edited in that element's inspector; never a row of its own. Never
+  "turn", "tilt".
 - **origin**: a thing's own point, in its own coordinates, that it rotates and scales about and that stands at its
   location; where its move handle stands. Only **Set origin** (right button, or in the move tool) changes it, and it
   moves nothing. A thing never moved and never given one has its origin at its middle. Never "pivot", "centre".
+- **pivot**: the point the move tool's rings rotate about while it is open, picked on the model with Pick pivot. Part of
+  the tool, never kept: what moves keeps its origin, and the rotation about the pivot sets its location and rotation.
   No row, field, arrow or tip that sets where a thing stands says "origin": a rectangle's or circle's extrusion and a
-  code volume show Location only; one that makes no volume, as a cut or a sketch, calls where it is drawn its Location.
+  code volume show Location only; one that makes no volume, as a cut or a sketch, calls where it is drawn its Location
+  (owner, 2026-11-18).
 - **move**: changing where something stands, its location and rotation, by the move handle, a value typed, point to
   point or a ring. Never "transform", "translate". A move is an operation: it is never an element, adds no row and
   never changes an origin (owner, 2026-11-16, 2026-11-18).

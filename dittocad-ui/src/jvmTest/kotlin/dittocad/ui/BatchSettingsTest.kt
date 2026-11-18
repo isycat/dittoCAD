@@ -16,7 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 623. Several parts picked show the settings they share, mixed where they differ, and a change sets every one
+ * Report 623. Several parts picked show the settings they share, mixed where they differ, and a change sets every one
  * of them in one step.
  */
 @OptIn(ExperimentalTestApi::class)

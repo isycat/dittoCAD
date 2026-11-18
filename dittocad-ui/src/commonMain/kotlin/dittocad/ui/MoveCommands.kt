@@ -69,7 +69,7 @@ object MoveCommands {
         }) {
             it.front?.openMove(ToolHandle.SCALE)
         },
-        // Its own origin, which it rotates and scales about, set on the model, nothing moved.
+        // Its own origin, which it rotates and scales about, set on the model, nothing moved (owner, 2026-11-18).
         Command(SET_ORIGIN, SET_ORIGIN_TITLE, EDIT, Icons.Outlined.MyLocation, forSelection = true, available = {
             it.front?.canSetOrigin() == true
         }) {

@@ -95,7 +95,7 @@ class JoinTest {
 
     @Test
     fun theFirstPartIsDraggedAsAnyOtherAndIsDrawnWhereItGoes() {
-        // Owner report 654.
+        // Report 654: every part can be moved, the first too.
         val plate = round("P1")
         val before = (plate.face.surface as Cylinder).frame.origin
         session.view.select(Selection.Part(PartId("P1")))

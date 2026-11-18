@@ -7,7 +7,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.Feature
 import dittocad.model.document.LocationsFolded
 import dittocad.model.document.Part
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.UNSCALED
 import dittocad.model.document.UNTURNED
 import kotlinx.serialization.json.Json
@@ -35,7 +35,7 @@ internal object LocationsResolved {
         return turns.fold(part) { at, turn ->
             val feature = at.featureOrNull(turn.feature) ?: return@fold at
             val frame = made.frameOf(feature.element)
-            val about = decoder.decodeFromJsonElement(TurnAxis.serializer(), turn.about)
+            val about = decoder.decodeFromJsonElement(RotationAxis.serializer(), turn.about)
             val line = lineOf(about, made)?.let { Line(frame.inverse().point(it.origin), frame.inverse().direction(it.direction)) }
             val angle = evaluateExpression(turn.angle, values).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }?.value
             val by = Locating.vectorOf(turn.by, Dimension.LENGTH, values)
@@ -54,11 +54,12 @@ internal object LocationsResolved {
     private fun unmoved(feature: Feature) =
         feature.copy(location = feature.origin, rotation = UNTURNED, scale = UNSCALED, mirroredIn = null)
 
-    private fun lineOf(about: TurnAxis, made: Evaluation): Line? = when (about) {
-        is TurnAxis.Edge -> lineOfEdge(about.edge, made.bodies)
-        is TurnAxis.OfFace -> axisOfFace(about.face, made.bodies)
-        is TurnAxis.Construction -> (made.datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
-        is TurnAxis.Principal, is TurnAxis.Fixed -> null
+    private fun lineOf(about: RotationAxis, made: Evaluation): Line? = when (about) {
+        is RotationAxis.Edge -> lineOfEdge(about.edge, made.bodies)
+        is RotationAxis.OfFace -> axisOfFace(about.face, made.bodies)
+        is RotationAxis.OwnAxis -> ownAxisOf(about, made.bodies)
+        is RotationAxis.Construction -> (made.datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) }
+        is RotationAxis.Principal, is RotationAxis.Fixed -> null
     }
 
     /**

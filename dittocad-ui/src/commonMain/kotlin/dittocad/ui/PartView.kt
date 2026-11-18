@@ -13,6 +13,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FaceLink
@@ -24,11 +25,15 @@ import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SnapLink
+import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.assembliesHolding
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.partsWithin
 import dittocad.model.evaluation.sourceOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -37,6 +42,7 @@ import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
+import dittocad.viewport.reframed
 
 /**
  * How [session]'s document is looked at and what in it is picked: whether a part is being edited, and the element of it
@@ -63,6 +69,18 @@ class PartView(internal val session: Session) {
      */
     internal var frame: Transform? by mutableStateOf(null)
         private set
+
+    /**
+     * The assembly whose edit context is open (owner report 580): looked at whole, only its parts are picked, the rest
+     * faded, and what is added goes into it; it stays open under a part opened from it, for leaving the part to come back
+     * to it. Null at the document's own level.
+     */
+    var assembly: AssemblyId?
+        get() = assemblyOpen?.takeIf { id -> session.document.assemblies.any { it.id == id } }
+        internal set(next) {
+            assemblyOpen = next
+        }
+    private var assemblyOpen: AssemblyId? by mutableStateOf(null)
 
     /** The element being edited in place, or null for the part itself. */
     var editing: ElementId?
@@ -259,8 +277,12 @@ class PartView(internal val session: Session) {
      * the session or the view per face.
      */
     fun reacher(): (FaceKey) -> Boolean {
-        // Where parts clash is drawn to be seen, not picked.
-        if (!inPart) return { face -> !clashing(face.body) }
+        // Where parts clash is drawn to be seen, not picked; in an assembly, only its own parts are.
+        if (!inPart) {
+            val within = assembly?.let { id -> session.document.partsWithin(id).mapTo(HashSet()) { it.id } }
+            val drawing = drawing
+            return { face -> !clashing(face.body) && (within == null || drawing.partOf(face.body) in within) }
+        }
         val (drawing, part, editing) = Triple(drawing, session.part, editing)
         // A context reaches every body its feature could take where it is, for a click to add it or take it away
         // (report 285): an operation's targets, a blend's edges, faces and volumes, a repeat's source.
@@ -349,6 +371,9 @@ class PartView(internal val session: Session) {
 
     /** How many edits there were to undo before the feature made last: where Cancel takes the history back to. */
     internal var madeFrom: Int? = null
+
+    /** The region of a selected sketch under the pointer, lit as what a click picks (report 633). */
+    var regionHovered: Input.Region? by mutableStateOf(null)
 
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
@@ -460,6 +485,12 @@ class PartView(internal val session: Session) {
 
     /** Whether the face picked alone shows the rings that tilt it, Rotate asked for it; until the next pick. */
     var faceRings: Boolean by mutableStateOf(false)
+
+    /** The axis picked for the face's rings to rotate it about, while they show; null for the face's own two axes. */
+    var faceAxis: RotationAxis? by mutableStateOf(null)
+
+    /** A delete that waits to be told what to do with what builds on what it deletes (report 652), until answered or moot. */
+    var deleteOffer: DeleteOffer? by mutableStateOf(null)
 
     /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
     var jointOffer: Joint? by mutableStateOf(null)
@@ -620,6 +651,7 @@ class PartView(internal val session: Session) {
         refused = null
         letGo = emptyList()
         faceRings = false
+        faceAxis = null
         jointOffer = null
         val now = selection.picks
         selection = when {
@@ -662,6 +694,7 @@ class PartView(internal val session: Session) {
         refused = null
         letGo = emptyList()
         faceRings = false
+        faceAxis = null
         jointOffer = null
         selection = picked
         session.retargetTool()
@@ -686,7 +719,15 @@ class PartView(internal val session: Session) {
     /** Opens [part] for editing, or with null goes to the document as a whole; nothing stays picked, and no sketch open. */
     fun enterPart(part: PartId?) = steps.taking {
         session.leaveTool()
-        part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let { session.active = it }
+        part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let {
+            // The model is drawn from the frame of the part opened: the view goes with it, every point staying on its
+            // pixel, however the part is placed and tilted (report 655).
+            val shift = session.seenFromActive(it).inverse()
+            session.active = it
+            camera = camera.reframed(shift)
+        }
+        // A part opened from outside the assembly open leaves it; one in it keeps it, to come back to.
+        if (part != null && assembly?.let { it in session.document.assembliesHolding(part) } != true) assemblyOpen = null
         inPart = part != null
         frame = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
         sketch.open(null)
@@ -777,6 +818,7 @@ class PartView(internal val session: Session) {
             }
         }
         is Selection.Feature -> if (session.part.features.any { it.id == picked.id }) picked else Selection.Empty
+        is Selection.Regions -> session.regionsStillThere(picked)
         is Selection.Element -> if (session.part.elements.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Assembly -> if (session.document.assemblies.any { it.id == picked.id }) picked else Selection.Empty
@@ -874,7 +916,9 @@ fun toolOf(body: String): FeatureId? = body.takeIf { it.startsWith(Session.TOOL)
  * Whether [feature] opens in an edit context of its own: any feature that made or changed a volume in the last
  * evaluation, an extrusion as a cut; not a sketch, a construction or a feature that failed.
  */
-fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[feature].orEmpty().isNotEmpty()
+fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[feature].orEmpty().isNotEmpty() ||
+    // One that failed made nothing, and opens all the same, to be put right (report 637).
+    evaluation.outcomes[feature] is FeatureOutcome.Failed
 
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"
@@ -903,7 +947,7 @@ internal fun PartView.framedOnce() {
 
 /**
  * What every part of the document takes up, each placed as it is seen from the active one: what the view draws, so an
- * assembly opened is framed whole, not by one of its parts (Wabeco, 2026-11-16: "the model runs off the bottom").
+ * assembly opened is framed whole, not by one of its parts (Wabeco, 2026-11-16).
  */
 internal fun Session.everyPartsBounds(): Aabb? = document.parts.mapNotNull { part ->
     val bounds = resultOf(part.id).scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union) ?: return@mapNotNull null

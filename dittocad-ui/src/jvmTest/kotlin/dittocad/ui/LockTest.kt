@@ -12,7 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Owner report 487. A locked element keeps
+ * Report 487. A locked element keeps
  * all it holds, however deep, and where it stands until it is unlocked; an edit that would change it is refused and
  * says why; locking is one undo step, and its row shows the lock, which unlocks it.
  */

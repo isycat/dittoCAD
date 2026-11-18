@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
 
 /**
  * Linked instances (owner, 2026-11-16): an instance is an element as its source is, linked to it, never a kind of its
- * own (); it stands for all the source holds, every volume the same as the
+ * own; it stands for all the source holds, every volume the same as the
  * source's but for where it stands, follows every edit of it, and is unlinked into a copy of its own.
  */
 class InstanceTest {

@@ -3,21 +3,24 @@ package dittocad.ui
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.alone
+import dittocad.model.document.rotationsHeld
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Owner report 616turn,
- * "a stack of turns is 100% expressible as a 6 axis transform to a face", "it should not show up on our hierarchy".
- * However often a face is turned by its rings, it holds one turn, folded into the feature that made it, no element of
- * its own, and the face lies as the turns one after another lay it.
+ * Report 616: a face's rotation is an attribute of the element that made it, never an element of its own. However often
+ * a face is rotated by its rings, its rotations are held by the feature that made it, each about the face's own axis it
+ * was rotated about, and the face lies as the rotations one after another lay it.
  */
 class FaceTurnsFoldedTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val plate = FeatureId("F1")
+    private val face = FaceReference("F1.top")
 
     private fun top() = sample.scene.faces.first { it.body == "F1" && it.face.name.value == "F1.top" }
 
@@ -42,8 +45,11 @@ class FaceTurnsFoldedTest {
         val thrice = turn(0, -3.0)
         assertEquals(emptyList(), sample.evaluation.problems)
         assertEquals(features, sample.part.features.map { it.id }, "no Turn element")
-        assertTrue(sample.part.features.none { it.definition is FaceTurnFeature })
-        assertEquals(1, sample.part.feature(plate).faceTurns.size, "one turn, in the plate")
+        assertEquals(
+            listOf(RotationAxis.OwnAxis(face, 0), RotationAxis.OwnAxis(face, 1), RotationAxis.OwnAxis(face, 0)),
+            sample.part.feature(plate).faceRotations.map { it.about },
+            "each about the face's own axis it was rotated about, in the plate",
+        )
         val expected = thrice.direction(twice.direction(once.direction(up))).normalized()
         assertTrue((normal() - expected).length < 1e-6, "the face lies as the three turns lay it: ${normal()}, $expected")
     }
@@ -52,7 +58,7 @@ class FaceTurnsFoldedTest {
     fun aFaceTurnedBackHoldsNoTurn() {
         turn(0, 8.0)
         turn(0, -8.0)
-        assertTrue(sample.part.feature(plate).faceTurns.isEmpty())
+        assertTrue(sample.part.feature(plate).faceRotations.isEmpty())
         assertTrue((normal() - Vec3(0.0, 0.0, 1.0)).length < 1e-9)
     }
 
@@ -69,19 +75,19 @@ class FaceTurnsFoldedTest {
         assertEquals(emptyList(), sample.evaluation.problems)
         val expected = twice.direction(once.direction(before)).normalized()
         assertTrue((normal() - expected).length < 1e-6, "${normal()}, $expected")
-        assertEquals(1, sample.part.feature(plate).faceTurns.size)
+        assertEquals(2, sample.part.feature(plate).faceRotations.size)
     }
 
     /** Turns made as elements before are taken into the one folded turn as the face is turned again. */
     @Test
     fun turnsMadeAsElementsBeforeAreFoldedIntoOne() {
         val first = turn(0, 5.0)
-        val folded = sample.part.feature(plate).faceTurns.single()
+        val folded = sample.part.feature(plate).faceRotations.single()
         sample.change(
-            sample.part.updating(plate) { it.copy(faceTurns = emptyList()) }.adding("Turn", folded).first,
+            sample.part.updating(plate) { it.copy(faceRotations = emptyList()) }.adding("extension", folded.alone()).first,
         )
         val second = turn(1, 4.0)
-        assertTrue(sample.part.features.none { it.definition is FaceTurnFeature }, "the Turn element is gone")
+        assertEquals(2, sample.part.features.last().rotationsHeld.size, "rotated again on the extension that rotates it last")
         val expected = second.direction(first.direction(Vec3(0.0, 0.0, 1.0))).normalized()
         assertTrue((normal() - expected).length < 1e-6, "${normal()}, $expected")
     }

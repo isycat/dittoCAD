@@ -7,6 +7,7 @@ import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.faceLinks
 import dittocad.model.evaluation.faces
@@ -102,4 +103,16 @@ internal fun Session.replaceFace(feature: FeatureId, gone: FaceReference, picked
     view.pickingFace = null
     if (toolOf(picked.body) != null) return
     update(feature) { it.copy(definition = it.definition.repointing(gone, FaceReference(picked.face.name.value))) }
+}
+
+/**
+ * What the row of [feature] says where it failed only because what it acts on is gone: paused, waiting for a face to be
+ * picked in place of the one gone (report 589); null where it did not fail, or failed for any other reason.
+ */
+internal fun Session.pausedWhy(feature: Feature): String? {
+    if (evaluation.outcomes[feature.id] !is FeatureOutcome.Failed) return null
+    val gone = goneFacesOf(feature).map { it.value } + goneLinksOf(feature).map { it.made }
+    val first = gone.firstOrNull() ?: return null
+    val more = if (gone.size > 1) " and ${gone.size - 1} more" else ""
+    return "paused: ${Names.ofFace(part, first)}$more is gone"
 }

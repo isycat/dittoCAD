@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §3: the construction methods, each plane way with its line counterpart and the
- * reverse; a number each is made around open to type at once.
+ * reverse (report 615); a number each is made around open to type at once.
  */
 class ConstructionMethodsTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)

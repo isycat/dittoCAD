@@ -2,8 +2,10 @@ package dittocad.ui
 
 import dittocad.kernel.geometry.Cylinder
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.FaceRotation
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.alone
+import dittocad.model.document.rotationsHeld
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -14,12 +16,12 @@ class FaceTurnRoundAxisTest {
 
     @Test
     fun aFaceTurnTakesTheAxisOfARoundFacePicked() {
-        val turn = sample.add("turn", FaceTurnFeature(FaceReference("F1.side0"), TurnAxis.Principal(), "0 deg"))
+        val turn = sample.add("turn", FaceRotation(FaceReference("F1.side0"), RotationAxis.Principal(), "0 deg").alone())
         val round = sample.view.shown.faces.first { it.face.surface is Cylinder }
         sample.view.pickingFace = turn
         sample.facePicked(turn, round)
-        val about = assertIs<FaceTurnFeature>(sample.part.feature(turn).definition).about
-        assertEquals(TurnAxis.OfFace(FaceReference(round.face.name.value)), about)
+        val about = sample.part.feature(turn).rotationsHeld.single().about
+        assertEquals(RotationAxis.OfFace(FaceReference(round.face.name.value)), about)
         assertEquals(AXIS_FROM_ROUND, sample.view.announced?.name, "and says so")
     }
 }

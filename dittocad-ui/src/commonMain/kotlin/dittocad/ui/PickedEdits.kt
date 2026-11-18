@@ -1,10 +1,12 @@
 package dittocad.ui
 
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import kotlin.math.abs
 
 /**
  * Drags the press-pull handle the one face picked shows [by] millimetres further, as the pointer dragging it does;
@@ -45,3 +47,20 @@ fun Session.chamferPickedEdge(size: String): FeatureId? {
     val made = add("Chamfer", BlendFeature(listOf(edge), size, BlendShape.CHAMFER))
     return made.takeIf { part.featureOrNull(it)?.definition is BlendFeature }
 }
+
+/**
+ * Turns what the open move tool moves [degrees] by its ring about [axis], about the pivot picked where there is one, in
+ * one drag of the ring as the pointer gives it; false where no such ring shows.
+ */
+fun Session.turnMoveRing(axis: Vec3, degrees: Double): Boolean {
+    val (feature, handles) = handlesShown(this) ?: return false
+    val ring = handles.filter { it.ring }.firstOrNull { abs(it.direction.normalized() dot axis.normalized()) > 1 - ALIGNED } ?: return false
+    val changes = ring.drag(degrees) ?: return false
+    beginGesture()
+    dragTo(feature, changes)
+    endGesture()
+    return true
+}
+
+/** How near to one the share of a ring's axis along the axis asked for must be for it to be that ring. */
+private const val ALIGNED = 1e-9

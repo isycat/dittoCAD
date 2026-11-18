@@ -35,7 +35,7 @@ interface McpHost {
 }
 
 /**
- * dittoCAD as an MCP server: every command of the window a tool, run as a click on it runs, with
+ * dittoCAD as an MCP server (owner, 2026-11-16): every command of the window a tool, run as a click on it runs, with
  * tools to read the document, pick what commands act on, and write the document whole, each change one undo step.
  * Off unless turned on in Settings, and kept so.
  */

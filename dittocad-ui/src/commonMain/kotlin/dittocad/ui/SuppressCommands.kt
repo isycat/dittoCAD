@@ -7,7 +7,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 
 /**
- * Suppress and Unsuppress, on one element picked or on several, listed
+ * Suppress and Unsuppress, on one element picked or on several (report 643), listed
  * under [category]: Suppress where any of them acts on the model, Unsuppress where all of them are suppressed, and both
  * where some are and some are not. One step for all of them, named for how many: "Suppress 4 elements". Never "Apply",
  * which confirms an open tool (docs/terminology.md).

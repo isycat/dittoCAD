@@ -14,7 +14,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Owner report 532. In an open sketch, two points picked offer a line between them and three a circle through
+ * Report 532. In an open sketch, two points picked offer a line between them and three a circle through
  * them, drawn through those points so it moves with them, and nothing else picked with them does.
  */
 @OptIn(ExperimentalTestApi::class)

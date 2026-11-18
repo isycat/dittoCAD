@@ -6,8 +6,9 @@ import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
 
 /**
- * What the points picked in an open sketch draw, as two vertices picked on the model offer a line: two points a line between them, three a
- * circle through them. Each is drawn through the points themselves, so it moves with them.
+ * What the points picked in an open sketch draw, as two vertices picked on the model offer a line (report 532): two
+ * points a line between them, three a circle through them. Each is drawn through the points themselves, so it moves
+ * with them.
  */
 enum class PointDrawing(val title: String, val count: Int, val tool: SketchTool) {
     LINE("Line from 2 points", 2, SketchTool.LINE),

@@ -20,8 +20,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * owner's report of 2026-11-16, as a user works. A sketch on a face uses the face's outline; a circle and a rectangle drawn inside it are each a
- * region under the pointer, picked by a click and extruded alone, and the sketch swept whole still leaves them as holes.
+ * A report of 2026-11-16, as a user works: profiles made with Use this face's profile can be picked. A sketch on a
+ * face uses the face's outline; a circle and a rectangle drawn inside it are each a region under the pointer, picked by
+ * a click and extruded alone, and the sketch swept whole still leaves them as holes.
  */
 class OutlineRegionsTest {
     private val plate = FeatureId("F1")

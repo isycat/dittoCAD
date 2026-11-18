@@ -25,7 +25,6 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
@@ -88,6 +87,12 @@ sealed interface Selection {
      * stands for it, in the order they were picked; never fewer than two.
      */
     data class Rows(val rows: List<Selection>) : Selection
+
+    /**
+     * Regions of sketch [sketch] picked on the model, out of the sketch, as the profiles a sweep takes (owner report
+     * 633); never none, and the sketch stays drawn while they are picked.
+     */
+    data class Regions(val sketch: FeatureId, val regions: List<String>) : Selection
 }
 
 /**
@@ -101,7 +106,7 @@ fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> =
 private fun highlightedFacesOf(session: Session, selection: Selection): List<FaceKey> {
     val faces = session.view.shown.faces
     return when (selection) {
-        Selection.Empty, is Selection.Edges, is Selection.Vertices -> emptyList()
+        Selection.Empty, is Selection.Edges, is Selection.Vertices, is Selection.Regions -> emptyList()
         is Selection.Faces -> selection.faces
         is Selection.Mixed -> selection.faces
         is Selection.Body -> faces.filter { it.body == selection.id.value }
@@ -178,6 +183,7 @@ fun featureOf(selection: Selection): FeatureId? = when (selection) {
     is Selection.Body -> selection.id.creator
     is Selection.Bodies -> selection.ids.map { it.creator }.distinct().singleOrNull()
     is Selection.Feature -> selection.id
+    is Selection.Regions -> selection.sketch
 }
 
 /** [selection] in words, for the status line: "Top face of plate", "3 faces", "Volume block", "Element through hole". */
@@ -200,6 +206,13 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
     is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name
     is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.let { "Assembly ${it.name}" }
     is Selection.Rows -> rowsInWords(selection)
+    is Selection.Regions -> regionsInWords(session, selection)
+}
+
+/** Regions picked in words: "Region of sketch 1", "2 regions of sketch 1". */
+fun regionsInWords(session: Session, selection: Selection.Regions): String {
+    val sketch = session.part.featureOrNull(selection.sketch)?.name.orEmpty()
+    return if (selection.regions.size == 1) "Region of $sketch" else "${selection.regions.size} regions of $sketch"
 }
 
 /** [face] in words: "Top face of plate", "Cylindrical face of boss", "Face of plate". */
@@ -250,7 +263,6 @@ fun bodyName(session: Session, body: String): String = toolOf(body)?.let { Names
 internal fun FeatureDefinition.changesInPlace(): Set<String> = when (this) {
     is DraftFeature -> faces.map { it.value }.toSet()
     is FaceMoveFeature -> faces.map { it.value }.toSet()
-    is FaceTurnFeature -> setOf(face.value)
     is FaceConstraintFeature -> setOf(moved.value)
     is FaceDeleteFeature -> faces.map { it.value }.toSet()
     is ExtrudeFeature, is CodeFeature, is PatternFeature, is MirrorFeature,

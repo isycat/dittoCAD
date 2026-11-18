@@ -45,7 +45,7 @@ fun underlinedMark(marked: String): AnnotatedString = buildAnnotatedString {
 }
 
 /** A question asked at the heads-up place, [tag] marking it, with [answers] in a row beneath, each by its own letter. */
-class Question(val text: String, val tag: String, val answers: List<Answer>) {
+class Question(val text: String, val tag: String, val answers: List<Answer>, val detail: (@Composable () -> Unit)? = null) {
     init {
         val letters = answers.mapNotNull { it.letter }
         require(letters.size == letters.toSet().size) { "two answers to \"$text\" share a letter: $letters" }
@@ -72,6 +72,7 @@ fun Session.question(told: (Notice) -> Unit = {}): Question? {
     val joint = view.jointOffer
     return when {
         busy -> null
+        view.deleteOffer?.takeIf { it.from === part } != null -> deleteQuestion(checkNotNull(view.deleteOffer))
         linkOffer != null -> Question(
             CREATE_LINK,
             LINK_QUESTION,
@@ -106,6 +107,7 @@ fun HeadsUpQuestion(question: Question, modifier: Modifier) {
     FloatingSurface(modifier.testTag(question.tag)) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(question.text, style = MaterialTheme.typography.headlineMedium, color = colors.primary)
+            question.detail?.invoke()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 question.answers.forEach { answer ->
                     val tagged = Modifier.testTag(answer.label).pointerTarget()

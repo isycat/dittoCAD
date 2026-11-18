@@ -125,6 +125,9 @@ data class Aabb(val min: Vec3, val max: Vec3) {
 
     fun union(other: Aabb): Aabb = including(other.min).including(other.max)
 
+    /** The box grown by [margin] on every side. */
+    fun grown(margin: Double): Aabb = Vec3(margin, margin, margin).let { Aabb(min - it, max + it) }
+
     /** Whether the segment from [origin] along the unit [direction] for [length] passes within [margin] of the box. */
     fun meetsSegment(origin: Vec3, direction: Vec3, length: Double, margin: Double): Boolean {
         val slabs = listOf(

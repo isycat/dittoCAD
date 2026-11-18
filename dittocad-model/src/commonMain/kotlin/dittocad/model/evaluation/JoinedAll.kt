@@ -14,8 +14,9 @@ internal class JoinedAll(val kept: Map<BodyId, Body>, val absorbed: List<BodyId>
 
 /**
  * [bodies], in the order of their ids, joined wherever they meet: one volume of every set of volumes that overlap or
- * share a face, however they chain, and each volume that meets none as it is. Two volumes meet where adding
- * them leaves fewer shells than the two had; [linear] widens their bounds so volumes that only touch are tried.
+ * share a face, however they chain, and each volume that meets none as it is (owner, 2026-11-15). Two volumes meet
+ * where adding them leaves fewer shells than the two had; [linear] widens their bounds so volumes that only touch are
+ * tried.
  */
 internal fun joiningAll(bodies: Map<BodyId, Body>, linear: Double, union: (Body, Body) -> Outcome<Body>): JoinedAll {
     // The groups so far, each under its first id; confined to this run.

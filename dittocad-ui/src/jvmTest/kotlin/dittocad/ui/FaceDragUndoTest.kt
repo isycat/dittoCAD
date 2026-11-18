@@ -67,7 +67,7 @@ class FaceDragUndoTest {
         waitForIdle()
     }
 
-    /** Owner report 576. */
+    /** Report 576. A face dragged up can be dragged back down. */
     @Test
     fun aFaceDraggedUpDragsBackDown() = uiTest {
         setContent { App(Workspace(session)) }
@@ -133,7 +133,7 @@ class FaceDragUndoTest {
         assertEquals(pulled, shownTop(), 1e-6, "redone")
     }
 
-    /**: a drag on the waiting handle drags it. */
+    /** A face dragged up drags back down: a drag on the waiting handle drags it. */
     @Test
     fun theWaitingHandleStillDrags() = uiTest {
         setContent { App(Workspace(session)) }

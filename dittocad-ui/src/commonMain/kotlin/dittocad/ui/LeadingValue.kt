@@ -13,7 +13,6 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
-import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
@@ -45,7 +44,6 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is RevolveFeature -> SizeField.ANGLE
     is ShellFeature -> SizeField.THICKNESS
     is DraftFeature -> SizeField.ANGLE
-    is FaceTurnFeature -> SizeField.ANGLE
     is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
@@ -77,7 +75,7 @@ internal fun Session.made(id: FeatureId) {
 
 /**
  * Opens what was just made ([PartView.lastMade]) as a tool, in its own edit context, where nothing else is open: Enter applies
- * it, Escape takes it back with all done after it, however it was started.
+ * it, Escape takes it back with all done after it, however it was started (report 658).
  */
 internal fun Session.openMadeAsTool() {
     val id = view.lastMade?.takeIf { part.featureOrNull(it) != null } ?: return
@@ -127,7 +125,6 @@ internal fun leadingValue(definition: FeatureDefinition): String? = when (defini
     is RevolveFeature -> definition.angle
     is ShellFeature -> definition.thickness
     is DraftFeature -> definition.angle
-    is FaceTurnFeature -> definition.angle
     is FaceConstraintFeature -> definition.distance
     is BlendFeature -> definition.size
     is ImportedFeature -> definition.sphere?.radius
@@ -143,7 +140,6 @@ internal fun withLeadingValue(definition: FeatureDefinition, value: String): Fea
     is RevolveFeature -> definition.copy(angle = value)
     is ShellFeature -> definition.copy(thickness = value)
     is DraftFeature -> definition.copy(angle = value)
-    is FaceTurnFeature -> definition.copy(angle = value)
     is FaceConstraintFeature -> definition.copy(distance = value)
     is BlendFeature -> definition.copy(size = value)
     is ImportedFeature -> if (definition.sphere != null) definition.copy(shape = SolidShape.Sphere(value)) else definition

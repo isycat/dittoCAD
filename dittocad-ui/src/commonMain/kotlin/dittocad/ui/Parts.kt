@@ -5,8 +5,9 @@ import dittocad.model.evaluation.removingPartKeepingInstances
 
 /** Adds an empty part to the document and opens it for editing, with what an empty part offers to start with. */
 fun Session.addPart() {
-    // Made in the assembly picked, as a new thing goes where what is picked is.
-    val (next, id) = document.addingPart(Session.firstPartName(document), (view.selection as? Selection.Assembly)?.id)
+    // Made in the assembly picked, as a new thing goes where what is picked is, else in the assembly open.
+    val into = (view.selection as? Selection.Assembly)?.id ?: view.assembly
+    val (next, id) = document.addingPart(Session.firstPartName(document), into)
     changeDocument(next)
     view.enterPart(id)
 }

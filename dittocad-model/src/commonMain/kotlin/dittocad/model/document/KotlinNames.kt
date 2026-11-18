@@ -1,9 +1,9 @@
 package dittocad.model.document
 
 /**
- * [name], as a user wrote it, as the name of a Kotlin value a script declares: its words in lowerCamelCase, "through hole" as
- * `throughHole` and "STEP part" as `stepPart`; one starting with a digit or a hard keyword made a volume's name, `volume2Holes`
- * and `classVolume`; one with no letter or digit, `volume`.
+ * [name], as a user wrote it, as the name of a Kotlin value a script declares (report 604): its words in
+ * lowerCamelCase, "through hole" as `throughHole` and "STEP part" as `stepPart`; one starting with a digit or a hard
+ * keyword made a volume's name, `volume2Holes` and `classVolume`; one with no letter or digit, `volume`.
  */
 fun kotlinValueName(name: String): String {
     val words = name.map { if (it.isLetterOrDigit()) it else ' ' }.joinToString("").split(' ').filter(String::isNotEmpty)

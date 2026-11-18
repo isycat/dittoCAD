@@ -19,12 +19,12 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneReference
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import kotlin.math.abs
 
 /**
@@ -44,13 +44,17 @@ internal class Turning(
 
     /** [made] with the turns of faces folded into [feature] applied, one after another, as it is made (owner report 616). */
     fun folded(feature: Feature, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
-        feature.faceTurns.fold(made) { so, turn -> so + turned(turn, measures.angle(turn.angle, "angle"), so, tolerance) }
+        rotated(feature.faceRotations, made, tolerance)
+
+    /** [made] with each of [rotations] applied, one after another. */
+    fun rotated(rotations: List<FaceRotation>, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
+        rotations.fold(made) { so, turn -> so + turned(turn, measures.angle(turn.angle, "angle"), so, tolerance) }
 
     /**
      * The bodies among [bodies] with the face [definition] names turned by [angle] radians about its line, on each body
      * that has the face: its plane turns, the faces round it stretching or shrinking to meet it.
      */
-    fun turned(definition: FaceTurnFeature, angle: Double, bodies: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> {
+    fun turned(definition: FaceRotation, angle: Double, bodies: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> {
         val name = FaceName(definition.face.value)
         val turning = bodies.filterKeys { definition.body == null || it == definition.body }.mapNotNull { (id, body) ->
             body.named(name)?.let { face -> id to (face to lineOf(definition, body, face)) }
@@ -130,15 +134,15 @@ internal class Turning(
         }
     }
 
-    private fun principalLine(about: TurnAxis.Principal): Line = about.origin.zip(AXES) { expression, axis ->
+    private fun principalLine(about: RotationAxis.Principal): Line = about.origin.zip(AXES) { expression, axis ->
         length(expression, "origin $axis")
     }
         .let { (x, y, z) -> Line(place.point(Vec3(x, y, z)), place.direction(unitAlong(about.axis))) }
 
     /** The line [definition] turns [face] of [body] about, run the way it names. */
-    private fun lineOf(definition: FaceTurnFeature, body: Body, face: Face): Line = when (val about = definition.about) {
-        is TurnAxis.Edge -> edgeLine(about, body, face)
-        is TurnAxis.OfFace -> body.named(FaceName(about.face.value))?.surface.let { round ->
+    private fun lineOf(definition: FaceRotation, body: Body, face: Face): Line = when (val about = definition.about) {
+        is RotationAxis.Edge -> edgeLine(about, body, face)
+        is RotationAxis.OfFace -> body.named(FaceName(about.face.value))?.surface.let { round ->
             when (round) {
                 is Cylinder -> Line(round.frame.origin, round.frame.z)
                 is Cone -> Line(round.frame.origin, round.frame.z)
@@ -151,23 +155,37 @@ internal class Turning(
                 )
             }
         }
-        is TurnAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) } ?: refuse(
+        is RotationAxis.Construction -> (datums[about.feature] as? DatumGeometry.Line)?.let { Line(it.origin, it.direction) } ?: refuse(
             Problem(
                 "the construction line ${face.name.value} turns about is not there",
                 faces = listOf(face.name),
                 remedy = "turn it about a construction line the part has",
             ),
         )
-        is TurnAxis.Principal -> principalLine(about)
+        is RotationAxis.Principal -> principalLine(about)
+        is RotationAxis.OwnAxis -> ownAxisLine(about, body, face)
         // Written in the scope's own coordinates, so it goes where the element it is made in goes (owner report 653).
-        is TurnAxis.Fixed -> Line(
+        is RotationAxis.Fixed -> Line(
             place.point(Vec3(about.origin[0], about.origin[1], about.origin[2])),
             place.direction(Vec3(about.direction[0], about.direction[1], about.direction[2])),
         )
     }
 
+    /** The axis of the flat face [about] names, in its plane, through the middle of its corners. */
+    private fun ownAxisLine(about: RotationAxis.OwnAxis, body: Body, face: Face): Line {
+        val own = body.named(FaceName(about.face.value))
+        val plane = own?.surface as? Plane ?: refuse(
+            Problem(
+                "${faceName(about.face)} is not flat, so it has no axes of its own",
+                faces = listOf(face.name),
+                remedy = "rotate it about an edge",
+            ),
+        )
+        return Line(middleOf(own), (if (about.which == 0) plane.frame.x else plane.frame.y).normalized())
+    }
+
     /** The straight edge [about] names; one of [face]'s own run the way its loop runs it, so a positive turn goes out. */
-    private fun edgeLine(about: TurnAxis.Edge, body: Body, face: Face): Line {
+    private fun edgeLine(about: RotationAxis.Edge, body: Body, face: Face): Line {
         val (first, second) = body.named(FaceName(about.edge.first.value)) to body.named(FaceName(about.edge.second.value))
         val edge = first?.edges?.firstOrNull { edge -> edge.curve is Line && second?.edges?.contains(edge) == true } ?: refuse(
             Problem(
@@ -209,4 +227,17 @@ internal fun axisOf(face: Face?): Line? = when (val round = face?.surface) {
     is Cylinder -> Line(round.frame.origin, round.frame.z)
     is Cone -> Line(round.frame.origin, round.frame.z)
     else -> null
+}
+
+/** The middle of [face]'s corners, as its rings stand. */
+fun middleOf(face: Face): Vec3 {
+    val corners = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.distinct()
+    return corners.fold(Vec3.ZERO) { sum, corner -> sum + corner } * (1.0 / corners.size.coerceAtLeast(1))
+}
+
+/** The axis of its own [about] names, among [bodies]: in the flat face's plane, through the middle of its corners. */
+fun ownAxisOf(about: RotationAxis.OwnAxis, bodies: Map<BodyId, Body>): Line? = bodies.values.firstNotNullOfOrNull { body ->
+    body.named(FaceName(about.face.value))?.let { face ->
+        (face.surface as? Plane)?.frame?.let { frame -> Line(middleOf(face), (if (about.which == 0) frame.x else frame.y).normalized()) }
+    }
 }

@@ -751,8 +751,7 @@ class SketchPointer(
             if (!session.constrainArmed(feature)) mode.stopTool()
             return
         }
-        mode.pick(item, adding = true)
-        if (!kind.wantsMore(Picks(mode.picked, sketch))) session.constrainArmed(feature)
+        session.chooseInSketch(feature, item, adding = true)
     }
 
     /**

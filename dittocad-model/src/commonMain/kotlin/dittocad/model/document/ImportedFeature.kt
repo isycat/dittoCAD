@@ -15,8 +15,9 @@ import kotlinx.serialization.Serializable
  * script's volumes are. Such a solid is the feature's own volume, named as the feature is; a feature without [placing]
  * holds a whole file, each solid named as it names it.
  *
- * Made as a [shape]: no file, its sizes the shape's own, about [origin], made, cut, added or intersected as
- * [operation] says. A shape is a way of making a solid, never a kind of element; the interface still names it by its shape.
+ * Made as a [shape]: no file, its sizes the shape's own, about [origin], made, cut, added or intersected as [operation]
+ * says. A shape is a way of making a solid, never a kind of element (owner, 2026-11-16); the interface still names it
+ * by its shape.
  */
 @Serializable
 @SerialName("imported")

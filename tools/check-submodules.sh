@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run before every push to dev: fails where a submodule HEAD points at is not on its remote, or where it moves a
-# submodule back from what origin/dev points at (a stale submodule staged with `git add -A`).
+# submodule back from what origin/dev points at (a stale submodule staged with `git add -A`), or where the kinds of
+# element change without a commit naming the model rule (tools/check-model-rules.sh).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 git fetch -q origin dev
@@ -23,4 +24,6 @@ while read -r _ _ sha path; do
     fi
   fi
 done < <(git ls-tree -r HEAD | awk '$2 == "commit"')
+# A change of the kinds of element names the model rule it complies with.
+tools/check-model-rules.sh || status=1
 exit $status

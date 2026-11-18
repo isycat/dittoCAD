@@ -9,7 +9,7 @@ val Command.keywords: List<String> get() = WORDS[id].orEmpty()
 
 private val WORDS: Map<String, List<String>> = mapOf(
     // Volumes and their faces.
-    "feature.turn-face" to listOf("Rotate face", "Tilt face", "Angle face"),
+    "feature.turn-face" to listOf("Turn face", "Tilt face", "Angle face"),
     "feature.cut" to listOf("Boolean subtract", "Subtract", "Remove material", "Pocket"),
     "feature.cut-with-face" to listOf("Split body", "Split part", "Trim with face"),
     "feature.shell" to listOf("Hollow", "Thin wall"),

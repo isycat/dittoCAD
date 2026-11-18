@@ -11,7 +11,7 @@ enum class HandleShow { ALWAYS, NEAR, OFF }
 enum class OrbitAbout { SELECTION, CENTRE, CURSOR }
 
 /**
- * The point the view turns about. Never a point the user did not point at or look at:
+ * The point the view turns about. Never a point the user did not point at or look at (reports 390 to 392):
  *
  * - the view's centre ([OrbitAbout.CENTRE]) is the camera's own target, the point it looks at and turns about already,
  *   whatever the model or the pointer;

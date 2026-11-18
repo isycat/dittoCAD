@@ -16,7 +16,7 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -30,11 +30,11 @@ import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
-import dittocad.model.document.TurnAxis
 
 /** How a feature changes the model, which decides its place where dependencies leave a choice. */
 private enum class Effect { CREATES, ADDS, INTERSECTS, REMOVES, DRAFTS, BLENDS, SHELLS, COPIES, SPLITS }
@@ -54,7 +54,7 @@ private val Feature.effect: Effect
         when (definition.operation) {
             Operation.NewBody -> Effect.CREATES
             null -> when (definition) {
-                is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature -> Effect.ADDS
+                is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature -> Effect.ADDS
                 is BlendFeature -> Effect.BLENDS
                 is ConstructionFeature -> if (cutting == null) Effect.CREATES else Effect.SPLITS
                 is DraftFeature -> Effect.DRAFTS
@@ -119,7 +119,11 @@ internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listO
 // How an edit of a volume's own faces reads the features that made and split them, or the volumes it edits.
 private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> = when (val definition = definition) {
     // An edit of one piece of a split comes after the plane that made it.
-    is FaceMoveFeature -> listOf(Builds.MOVES to definition.faces.flatMap(::featuresIn).toSet() + listOfNotNull(definition.body?.creator))
+    is FaceMoveFeature -> listOf(
+        Builds.MOVES to definition.faces.flatMap(::featuresIn).toSet() + listOfNotNull(definition.body?.creator),
+        Builds.TURNS_ABOUT to definition.rotations.flatMap { it.about.faces.flatMap(::featuresIn) } +
+            definition.rotations.mapNotNull { (it.about as? RotationAxis.Construction)?.feature },
+    )
     // A chain needs only the face it keeps to: it is found again from whichever of its edges are there, so a round
     // whose edges it took in when picked may go after it again (report 642).
     is BlendFeature -> listOf(
@@ -131,20 +135,15 @@ private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> 
     is DraftFeature -> listOf(Builds.TILTS to definition.faces.flatMap(::featuresIn))
     is FaceConstraintFeature ->
         listOf(Builds.MOVES to featuresIn(definition.held) + featuresIn(definition.moved) + listOfNotNull(definition.body?.creator))
-    is FaceTurnFeature -> listOf(
-        Builds.MOVES to featuresIn(definition.face) + listOfNotNull(definition.body?.creator),
-        Builds.TURNS_ABOUT to definition.about.faces.flatMap(::featuresIn) +
-            listOfNotNull((definition.about as? TurnAxis.Construction)?.feature),
-    )
     is RevolveFeature -> listOfNotNull(
         (definition.axis as? RevolveAxis.About)?.about?.let { about ->
-            Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? TurnAxis.Construction)?.feature)
+            Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? RotationAxis.Construction)?.feature)
         },
     )
     is PatternFeature -> listOfNotNull(
         // The line it repeats round, or along: a face's or a construction line's, made first.
         ((definition.placement as? Placement.Around)?.about ?: (definition.placement as? Placement.Along)?.along)?.let { about ->
-            Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? TurnAxis.Construction)?.feature)
+            Builds.TURNS_ABOUT to about.faces.flatMap(::featuresIn) + listOfNotNull((about as? RotationAxis.Construction)?.feature)
         },
     )
     else -> emptyList()
@@ -410,7 +409,7 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
     }.map { it.first.id }
     return { feature ->
         when (val definition = feature.definition) {
-            is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature -> emptyList()
+            is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature -> emptyList()
             is DraftFeature -> definition.faces.flatMap { of(moves, it.value) }
             is BlendFeature ->
                 definition.edgesNamed.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +
@@ -535,7 +534,7 @@ private class Volumes(val known: Boolean, private val whole: Map<FeatureId, Feat
 
     /** The volumes [feature] is held to; null for one that may change any volume it meets. */
     fun of(feature: Feature): Set<FeatureId>? = when (val definition = feature.definition) {
-        is BlendFeature, is ShellFeature, is DraftFeature, is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature,
+        is BlendFeature, is ShellFeature, is DraftFeature, is FaceMoveFeature, is FaceConstraintFeature,
         is FaceDeleteFeature,
         -> among(
             (definition.facesRead + definition.facesMoved).flatMap(::featuresIn) + definition.bodiesRead.map { it.creator },

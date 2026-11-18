@@ -16,7 +16,7 @@ fun keyName(key: Key): String? = NAMES[key]
 /**
  * Runs the command [keys] are bound to where the scopes on now are, if one is and it is available; returns whether one
  * ran. A key for the selection that cannot act on what is picked says so at the heads-up place, and what to pick, never
- * nothing.
+ * nothing (report 649).
  */
 fun Workspace.runKeys(keys: String): Boolean {
     val scopes = keyScopes()

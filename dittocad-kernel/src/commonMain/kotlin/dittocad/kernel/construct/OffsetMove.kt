@@ -3,17 +3,20 @@ package dittocad.kernel.construct
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -52,6 +55,22 @@ internal class OffsetMove(
 
     private fun shut(face: Face): Boolean = radiusOf(face)?.let { it <= tolerance.linear } ?: false
 
+    /** Whether [surface] has an offset of its kind whatever its size: a plane, a cone, a B-spline or a B-spline's offset. */
+    private fun offsetsAlong(surface: Surface): Boolean = when (surface) {
+        is Plane, is Cone, is BSplineSurface, is OffsetSurface -> true
+        else -> false
+    }
+
+    /** A face written as a B-spline, or its offset, folds over itself where the move takes it in past the radius it bends at. */
+    private fun folds(face: Face): Boolean {
+        val along = distances(face) * if (face.forward) 1.0 else -1.0
+        return when (val surface = face.surface) {
+            is BSplineSurface -> surface.foldsOffset(along)
+            is OffsetSurface -> surface.base.foldsOffset(surface.distance + along)
+            else -> false
+        }
+    }
+
     /**
      * [face]'s surface moved by its distance along its outward normal, which is its natural normal or that turned round.
      * A face moved by nothing keeps its surface, of whatever kind.
@@ -59,17 +78,17 @@ internal class OffsetMove(
     override fun surfaceOf(face: Face): Surface {
         val surface = face.surface
         if (distances(face) == 0.0) return surface
-        if (surface !is Plane && surface !is Cone && radiusOf(face) == null) {
+        if (!offsetsAlong(surface) && radiusOf(face) == null) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "offsetting a ${surface::class.simpleName} face (a chamfer across a curved edge, a set-back corner) is not built yet",
                 faces = listOf(face.name),
             )
         }
-        if (shut(face)) {
+        if (shut(face) || folds(face)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
-                "a move of one face that closes a curved face up, as one of radius no larger than the distance, is not built yet",
+                "a move of one face that closes a curved face up or folds it over itself, as one moved in by its radius or more, is not built yet",
                 faces = listOf(face.name),
             )
         }

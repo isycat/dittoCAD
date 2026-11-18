@@ -11,10 +11,10 @@ import dittocad.model.evaluation.whyNotUnlinkable
 import dittocad.model.evaluation.whyNotUnlinkableAssembly
 
 /**
- * Adds an empty assembly, a thing of the document that holds parts and other assemblies, inside the assembly picked or at the document's own level, selected with its name open to type.
+ * Adds an empty assembly, a thing of the document that holds parts and other assemblies, inside the assembly picked, else the one open, or at the document's own level, selected with its name open to type.
  */
 fun Session.addAssembly() {
-    val into = (view.selection as? Selection.Assembly)?.id
+    val into = (view.selection as? Selection.Assembly)?.id ?: view.assembly
     val (next, id) = document.addingAssembly(freeName(ASSEMBLY, document.assemblies.map { it.name }), into)
     changeDocument(next)
     view.enterPart(null)

@@ -18,8 +18,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Blends as large as the faces beside their edges, and larger. A blend keeps its surface and ends on the face it grows past: its section is the corner's, cut off at the
- * height [h] of the one face and the depth of the other, so every volume here is a closed form.
+ * Blends as large as the faces beside their edges, and larger (owner, 2026-11-16). A blend keeps its surface and ends
+ * on the face it grows past: its section is the corner's, cut off at the height [h] of the one face and the depth of
+ * the other, so every volume here is a closed form.
  */
 class BlendPastEdgeTest {
     private fun edgeAt(body: Body, at: Vec3): List<Edge> = listOf(body.edges.minBy { it.midpoint.distanceTo(at) })

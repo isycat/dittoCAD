@@ -15,7 +15,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * owner's, by the app's
+ * A fillet added to one face or edge goes beside what it acts on, never to the end of the list, by the app's
  * own commands with nothing open for editing: an element holds a plate and a block, and a fillet, chamfer or shell
  * picked on the block goes into the element after the block, the element left closed; with a cut outside the element
  * through the block, it goes after the cut, at the part's level.

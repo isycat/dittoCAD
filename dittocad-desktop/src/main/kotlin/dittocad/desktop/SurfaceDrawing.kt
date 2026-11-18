@@ -100,7 +100,7 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
     /**
      * The view on [window]'s surface, presenting its last frame again whenever the window is shown, changes size, or
      * gains or loses the focus: Windows paints the window's own background over the model's place then, as when a
-     * dialog opens over it or closes, and the viewport stayed dark until the next change.
+     * dialog opens over it or closes, and the viewport stayed dark until the next change (owner, 2026-11-17).
      */
     private fun viewOn(window: Window): SurfaceView = SurfaceView(window).also { made ->
         view = made

@@ -56,6 +56,8 @@ private const val SKETCH_BAR = "sketch-bar"
 private const val PATTERN_PARTS_EDIT = "pattern-parts"
 private const val ROTATE_VOLUME = "rotate-volume"
 private const val TURN_FACE_TWICE = "turn-face-twice"
+private const val ROTATE_FACE_ABOUT_EDGE = "rotate-face-about-edge"
+private const val ROTATE_ABOUT_PIVOT = "rotate-about-pivot"
 
 /**
  * The edits `--ui-check <png> --ui-edit <edit> ... <file>` makes on each file, in the window off-screen, each through the
@@ -75,6 +77,10 @@ private const val TURN_FACE_TWICE = "turn-face-twice"
  *   the box turned a quarter about the edge ([rotateVolume]).
  * - `turn-face-twice`: a box made in a new document, its top clicked, R and a ring turned, twice: no Turn row in the
  *   tree, one turn folded into the box ([turnFaceTwice]).
+ * - `rotate-face-about-edge`: a box made in a new document, its top clicked, R, an edge of the top clicked and the ring
+ *   turned: one rotation about that edge in the box, no element added ([rotateFaceAboutEdge]).
+ * - `rotate-about-pivot`: a box made in a new document, its row clicked, R, Pick pivot, a top corner clicked, a quarter
+ *   about Z and Enter: the corner kept, the box across, nothing added ([rotateAboutPivot]).
  *
  * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
  * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
@@ -92,9 +98,11 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == PATTERN_PARTS_EDIT -> patternParts(session)
             edit == ROTATE_VOLUME -> rotateVolume()
             edit == TURN_FACE_TWICE -> turnFaceTwice()
+            edit == ROTATE_FACE_ABOUT_EDGE -> rotateFaceAboutEdge()
+            edit == ROTATE_ABOUT_PIVOT -> rotateAboutPivot()
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
-                    "$ROTATE_VOLUME or $TURN_FACE_TWICE",
+                    "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE or $ROTATE_ABOUT_PIVOT",
             )
         }.also { println("UI edit: $name $it") }
     }

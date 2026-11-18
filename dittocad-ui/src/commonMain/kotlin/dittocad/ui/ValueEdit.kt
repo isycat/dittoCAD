@@ -47,8 +47,7 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     private var live = false
 
     /**
-     * Takes what is typed live, once typing pauses, where it checks and differs (report 489: "when entering values for
-     * things we need a debounced update, but cancelling with escape should still completely reset the value").
+     * Takes what is typed live, once typing pauses, where it checks and differs (report 489).
      */
     fun preview() {
         val now = (check(value.text) as? FieldCheck.Valid)?.takeIf { focused } ?: return

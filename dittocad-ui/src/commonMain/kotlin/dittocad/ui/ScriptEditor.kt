@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -99,6 +100,7 @@ import dittocad.code.Suggestion
 import dittocad.code.Suggestions
 import dittocad.code.TokenKind
 import dittocad.code.units.Quantity
+import dittocad.model.evaluation.SourceEdit
 import kotlinx.coroutines.launch
 
 /** Marks the script editor; its suggestions are this, a colon and their label. */
@@ -135,6 +137,7 @@ fun ScriptEditor(
     run: () -> Unit,
     modifier: Modifier = Modifier,
     toParameter: (String) -> Unit = {},
+    problem: CodeProblem? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val palette = theme?.palette
@@ -379,12 +382,25 @@ fun ScriptEditor(
         return true
     }
 
+    // The problem where it was found: only while the code is as it was run.
+    fun problemNow(): CodeProblem? = problem?.takeIf { it.source == state.text.toString() }
+
+    // The problem's fix made, as an edit to undo like any other.
+    fun fix(edit: SourceEdit) {
+        val fixed = edit.applied(now().text)
+        edit(TextFieldValue(fixed, TextRange(edit.span.start + edit.text.length)))
+        close()
+    }
+
     fun keyed(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val ctrl = event.isCtrlPressed || event.isMetaPressed
         val shift = event.isShiftPressed
         val list = offered
+        val fixing = problemNow()?.edit
         return when {
+            // Alt+Enter makes the fix offered at the problem, as JetBrains IDEs do.
+            event.isAltPressed && event.key == Key.Enter && fixing != null -> fix(fixing).let { true }
             ctrl && event.key == Key.Enter -> run().let { true }
             ctrl && event.key == Key.B -> goToDeclaration(now().text, now().selection.start).let { true }
             shift && event.key == Key.F6 -> startRenaming().let { true }
@@ -458,51 +474,60 @@ fun ScriptEditor(
             val caretColor = palette?.caret ?: colors.primary
             val selectionColor = palette?.selection ?: colors.primary.copy(alpha = SELECTION_ALPHA)
             CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(caretColor, selectionColor)) {
-                BasicTextField(
-                    state = state,
-                    inputTransformation = input,
-                    outputTransformation = highlighting,
-                    textStyle = textStyle,
-                    cursorBrush = SolidColor(palette?.caret ?: colors.primary),
-                    onTextLayout = { result -> layout = result() },
-                    modifier = Modifier.weight(1f).heightIn(min = tall).padding(end = CODE_INSET)
-                        .onPlaced { fieldLeft = it.positionInParent().x.toInt() }
-                        .drawBehind {
-                            // The caret's line, as the theme marks it.
-                            val shown = layout ?: return@drawBehind
-                            val line = shown.getLineForOffset(state.selection.start.coerceIn(0, shown.layoutInput.text.length))
-                            val top = shown.getLineTop(line)
-                            val row = Size(size.width, shown.getLineBottom(line) - top)
-                            drawRect(palette?.caretRow ?: Color.Transparent, Offset(0f, top), row)
-                            // The carets besides the field's own, each with its selection.
-                            val length = shown.layoutInput.text.length
-                            others.forEach { other ->
-                                if (!other.collapsed) {
-                                    drawPath(shown.getPathForRange(other.min, other.max.coerceAtMost(length)), selectionColor)
-                                }
-                                val at = shown.getCursorRect(other.end.coerceIn(0, length))
-                                drawRect(caretColor, Offset(at.left, at.top), Size(CARET_WIDTH.toPx(), at.height))
+                Box(Modifier.weight(1f).onPlaced { fieldLeft = it.positionInParent().x.toInt() }) {
+                    BasicTextField(
+                        state = state,
+                        inputTransformation = input,
+                        outputTransformation = highlighting,
+                        textStyle = textStyle,
+                        cursorBrush = SolidColor(palette?.caret ?: colors.primary),
+                        onTextLayout = { result -> layout = result() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = tall).padding(end = CODE_INSET)
+                            .drawBehind {
+                                // Where the problem is, underlined in the error colour.
+                                val shown = layout ?: return@drawBehind
+                                problemNow()?.let { drawProblemLine(shown, it.span, colors.error) }
                             }
-                        }
-                        .onPreviewKeyEvent(::keyed)
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (event.type == PointerEventType.Press) {
-                                        pressedWithCtrl = event.keyboardModifiers.isCtrlPressed
-                                        // A click with Alt held adds a caret where it lands; any other click leaves only that one.
-                                        others = if (event.keyboardModifiers.isAltPressed) others + state.selection else emptyList()
+                            .drawBehind {
+                                // The caret's line, as the theme marks it.
+                                val shown = layout ?: return@drawBehind
+                                val line = shown.getLineForOffset(state.selection.start.coerceIn(0, shown.layoutInput.text.length))
+                                val top = shown.getLineTop(line)
+                                val row = Size(size.width, shown.getLineBottom(line) - top)
+                                drawRect(palette?.caretRow ?: Color.Transparent, Offset(0f, top), row)
+                                // The carets besides the field's own, each with its selection.
+                                val length = shown.layoutInput.text.length
+                                others.forEach { other ->
+                                    if (!other.collapsed) {
+                                        drawPath(shown.getPathForRange(other.min, other.max.coerceAtMost(length)), selectionColor)
+                                    }
+                                    val at = shown.getCursorRect(other.end.coerceIn(0, length))
+                                    drawRect(caretColor, Offset(at.left, at.top), Size(CARET_WIDTH.toPx(), at.height))
+                                }
+                            }
+                            .onPreviewKeyEvent(::keyed)
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.type == PointerEventType.Press) {
+                                            pressedWithCtrl = event.keyboardModifiers.isCtrlPressed
+                                            // A click with Alt held adds a caret where it lands; any other click leaves only that one.
+                                            others = if (event.keyboardModifiers.isAltPressed) others + state.selection else emptyList()
+                                        }
                                     }
                                 }
                             }
-                        }
-                        .typingField()
-                        .onFocusChanged {
-                            focused = it.isFocused
-                            if (!it.isFocused) close()
-                        },
-                )
+                            .typingField()
+                            .onFocusChanged {
+                                focused = it.isFocused
+                                if (!it.isFocused) close()
+                            },
+                    )
+                    val marked = problemNow()
+                    val laid = layout
+                    if (marked != null && laid != null) ProblemMark(marked, laid, ::fix)
+                }
             }
         }
         val request = renaming

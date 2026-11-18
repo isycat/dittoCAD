@@ -44,6 +44,7 @@ class HandlesTest {
         sample.evaluation.parameters.inScope,
         sample.evaluation.sketches,
         sample.view.camera.right,
+        facing = sample.view.camera.facing,
     )
 
     private fun distanceOf(feature: FeatureId) = (sample.part.feature(feature).definition as ExtrudeFeature).distance
@@ -321,7 +322,32 @@ class HandlesTest {
     fun aRadiusHandlePointsAcrossTheScreenNeverAtTheEye() {
         val radius = handles(hole).single { it.name == HandleName.RADIUS }
         assertEquals(0.0, radius.direction dot sample.view.camera.facing, 1e-9)
-        assertEquals(10.0, radius.at.z, 1e-9, "at half the cut's height")
+    }
+
+    /** Report 582. A radius handle stands at the end of its radius dimension. */
+    @Test
+    fun aRadiusHandleStandsWhereItsRadiusSizeEnds() {
+        sample.view.select(Selection.Feature(hole))
+        val radius = handles(hole).single { it.name == HandleName.RADIUS }
+        val drawn = drivenSizes(sample.part.feature(hole), sample.evaluation.parameters.inScope, sample.view.camera)
+        val size = drawn.single { it.label == SizeField.RADIUS.label }.annotation as dittocad.viewport.Annotation.Radius
+        assertTrue((radius.at - size.to).length < 1e-9, "the arrow at ${radius.at}, the radius ends at ${size.to}")
+    }
+
+    /** Report 583. A radius dragged is shown once. */
+    @Test
+    fun aRadiusDraggedOnAPickedRoundFaceIsShownOnce() {
+        val side = sample.scene.faces.first { makerOf(it.face.name) == hole && it.face.surface is dittocad.kernel.geometry.Cylinder }
+        sample.view.select(Selection.Faces(listOf(side)))
+        val radius = handles(hole).single { it.name == HandleName.RADIUS }
+        sample.view.dragging = LiveDrag(radius, radius.length + 1.0, Snap.ZOOM)
+        val shown = drivenSizes(sample.part.feature(hole), sample.evaluation.parameters.inScope, sample.view.camera)
+            .filter { it.label == SizeField.RADIUS.label }
+        assertEquals(emptyList(), dragSize(sample, shown), "the radius shown follows the drag; no second one is drawn")
+        assertEquals(1, dragSize(sample, emptyList()).size, "with none shown, the drag draws its own")
+        val own = mainSizes(side, { Over.AIR }, sample.view.camera.up, Units.onModel).orEmpty()
+            .filterIsInstance<dittocad.viewport.Annotation.Radius>()
+        assertTrue(own.isNotEmpty() && own.all { drawnDriven(it, shown, blended = false) }, "the face's own radius is not drawn beside it")
     }
 
     @Test

@@ -14,17 +14,20 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchFeature
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.alone
 import dittocad.model.document.relinked
+import dittocad.model.document.rotationsHeld
 import dittocad.model.evaluation.cornerAt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -94,11 +97,11 @@ class FailureFixesTest {
 
     @Test
     fun aFaceTurnedTooFarTurnsAsFarAsItGoesInAClick() {
-        val hinge = TurnAxis.Edge(EdgeReference(FaceReference("F1.top"), FaceReference("F1.side0")))
-        val session = Session(block.adding("tilt", FaceTurnFeature(FaceReference("F1.top"), hinge, "-80 deg")).first, "block")
+        val hinge = RotationAxis.Edge(EdgeReference(FaceReference("F1.top"), FaceReference("F1.side0")))
+        val session = Session(block.adding("tilt", FaceRotation(FaceReference("F1.top"), hinge, "-80 deg").alone()).first, "block")
         session.fixing(FARTHEST_TURN).apply()
         assertEquals(emptyList(), session.evaluation.problems, "turned as far as it goes, it holds")
-        val angle = (session.part.features.last().definition as FaceTurnFeature).angle
+        val angle = session.part.features.last().rotationsHeld.single().angle
         assertTrue(angle != "-80 deg" && angle != "0 deg", "turned some of the way: $angle")
     }
 
@@ -113,6 +116,15 @@ class FailureFixesTest {
         assertEquals("F1.top", (session.part.feature(raise).definition as FaceMoveFeature).face.value)
         assertEquals(emptyList(), session.evaluation.problems, "the block's top raised instead")
         assertEquals(null, session.view.pickingFace)
+    }
+
+    @Test
+    fun aFeatureWhoseFaceIsGoneIsPausedNotFailed() {
+        val session = Session(block.adding("raise", FaceMoveFeature(FaceReference("F9.top"), "5 mm")).first, "block")
+        val raise = session.part.features.last()
+        val why = assertNotNull(session.pausedWhy(raise), "its row says it is paused")
+        assertTrue(why.startsWith("paused: ") && why.endsWith(" is gone"), why)
+        assertNull(session.pausedWhy(session.part.features.first()), "a feature that holds is not paused")
     }
 
     @Test

@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -138,16 +139,20 @@ private fun Session.fixesOf(problem: Problem): List<Fix> {
     val makers = feature.definition.facesRead.map { makerOf(FaceName(it.value)) }.distinct()
         .mapNotNull { part.featureOrNull(it) }.filter { it.suppressed }
     val restore = makers.map { maker -> Fix("Apply ${maker.name} again") { update(maker.id) { it.copy(suppressed = false) } } }
+    // Every one opens in full, its picks and values there to change (report 637), its value open to type over where
+    // that is what to change.
+    val edit = Fix("Edit ${feature.name}") { openFeatureEditor(feature.id) }
     val value = leadingSize(feature.definition)?.let { field ->
-        Fix("Change its ${field.label.lowercase()}") {
-            view.select(Selection.Feature(feature.id))
-            view.opening = Opening(feature.id, field)
-        }
+        Fix("Change its ${field.label.lowercase()}") { openFeatureEditor(feature.id, field) }
     }
-    val edit = Fix("Edit ${feature.name}") { view.select(Selection.Feature(feature.id)) }.takeIf { value == null }
     val suppress = Fix("Suppress ${feature.name}") { update(feature.id) { it.copy(suppressed = true) } }
+    val delete = Fix("Delete ${feature.name}") { delete(feature.id) }
     val farthest = farthestMoveFix(feature) ?: farthestTurnFix(feature) ?: largestBlendFix(feature)
-    return restore + replaceFaceFixes(feature) + listOfNotNull(parameter, farthest, value, edit, suppress, undoFix())
+    // Each once, however many of what it reads are gone (report 588).
+    return (
+        listOf(edit) + restore + replaceFaceFixes(feature) +
+            listOfNotNull(parameter, farthest, value, suppress, delete, undoFix())
+        ).distinctBy { it.label }
 }
 
 private fun Session.undoFix(): Fix? = Fix("Undo") { undo() }.takeIf { canUndo }
@@ -233,8 +238,10 @@ const val FAILURE_CARD = "failure-card"
 
 /**
  * Every failure on the model: its faces lit in the error colour (by the viewport), a marker where it is, at its points
- * or among its faces, and the card of each that asks to be answered, or whose feature is picked, beside its marker; one
- * with nowhere on the model has its card at the top of the viewport. A marker's click picks its feature.
+ * or among its faces, and the card of each that asks to be answered beside its marker, kept inside the view and clear of
+ * the marker; one with nowhere on the model has its card at the top of the viewport. Any other failure is said once,
+ * where its feature is, on its row and in the inspector, never by a card over the model too (owner report 587). A
+ * marker's click picks its feature.
  */
 @Composable
 fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: Int) {
@@ -246,11 +253,7 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
     // Laid out as composed: a drag that changes the failures between composing and laying out must never place what was not composed.
     val anchored = failures
     if (anchored.isEmpty()) return
-    val picked = (session.view.selection as? Selection.Feature)?.id
-    val carded = anchored.map { (failure, anchor) ->
-        anchor == null || failure.pressing ||
-            (failure.feature != null && failure.feature == picked)
-    }
+    val carded = anchored.map { (failure, _) -> failure.pressing }
     Layout(
         content = {
             anchored.forEachIndexed { index, (failure, anchor) ->
@@ -276,7 +279,9 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
                 if (carded[index]) {
                     val card = placeables[next++]
                     if (at != null) {
-                        card.place(IntOffset((at.x + MARKER.roundToPx()).roundToInt(), at.y.roundToInt()))
+                        card.place(
+                            besideMarker(at, card.width to card.height, constraints.maxWidth to constraints.maxHeight, MARKER.roundToPx()),
+                        )
                     } else {
                         card.place((constraints.maxWidth - card.width) / 2, top)
                         top += card.height + CARD_GAP.roundToPx()
@@ -285,6 +290,18 @@ fun FailureOverlay(session: Session, camera: () -> Camera, width: Int, height: I
             }
         }
     }
+}
+
+/**
+ * Where a card [size] goes beside its marker at [at], in a view [within] in size: right of the marker, else left of it
+ * where the right has no room, never over it, and wholly in the view.
+ */
+internal fun besideMarker(at: Vec2, size: Pair<Int, Int>, within: Pair<Int, Int>, marker: Int): IntOffset {
+    val (width, height) = size
+    val right = (at.x + marker).roundToInt()
+    val x = if (right + width <= within.first) right else (at.x - marker - width).roundToInt()
+    val y = (at.y - marker).roundToInt()
+    return IntOffset(x.coerceIn(0, maxOf(0, within.first - width)), y.coerceIn(0, maxOf(0, within.second - height)))
 }
 
 /** Where on the model [failure] is: its first point, else the middle of the first of its faces the scene draws. */
@@ -304,27 +321,51 @@ private fun Marker(session: Session, failure: Failure) = Surface(
     }
 }
 
-/** [failure] said: what failed, why where known, what may help, and its fixes as buttons. */
+/**
+ * [failure] said: what failed, why where known, what may help where it says more than why, and its fixes as buttons.
+ * Over the model it floats, as a card; in a panel, [inline], it is part of the panel, one surface for each failure
+ * (owner report 587).
+ */
 @Composable
-fun FailureCard(failure: Failure, modifier: Modifier = Modifier) {
+fun FailureCard(failure: Failure, modifier: Modifier = Modifier, inline: Boolean = false) {
+    if (inline) {
+        FailureWords(failure, modifier.fillMaxWidth().testTag(FAILURE_CARD).padding(vertical = 4.dp))
+    } else {
+        FloatingSurface(modifier.width(CARD_WIDTH).testTag(FAILURE_CARD)) {
+            FailureWords(failure, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+        }
+    }
+}
+
+@Composable
+private fun FailureWords(failure: Failure, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    FloatingSurface(modifier.width(CARD_WIDTH).testTag(FAILURE_CARD)) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Text(failure.what, style = MaterialTheme.typography.titleSmall, color = colors.error)
-            failure.why?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
-            failure.hint?.let { Caption("Try: $it", Modifier.padding(top = 4.dp)) }
-            // A fault of dittoCAD's own is reported in a click, the window and the document as they are with it.
-            val report = LocalReportFault.current?.takeIf { failure.fault }?.let { Fix(REPORT_IT, it) }
-            val fixes = listOfNotNull(report) + failure.fixes
-            if (fixes.isNotEmpty()) {
-                FlowRow(Modifier.padding(top = 4.dp)) {
-                    fixes.forEach { fix ->
-                        TextButton(onClick = fix.apply, modifier = Modifier.testTag(fix.label)) { Text(fix.label) }
-                    }
+    Column(modifier) {
+        Text(failure.what, style = MaterialTheme.typography.titleSmall, color = colors.error)
+        failure.why?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
+        // What may help, where it is not what the reason says already (report 588).
+        failure.hint?.takeUnless { hint -> failure.why?.let { sameWords(it, hint) } == true }?.let {
+            Caption("Try: $it", Modifier.padding(top = 4.dp))
+        }
+        // A fault of dittoCAD's own is reported in a click, the window and the document as they are with it.
+        val report = LocalReportFault.current?.takeIf { failure.fault }?.let { Fix(REPORT_IT, it) }
+        val fixes = listOfNotNull(report) + failure.fixes
+        if (fixes.isNotEmpty()) {
+            FlowRow(Modifier.padding(top = 4.dp)) {
+                fixes.forEach { fix ->
+                    TextButton(onClick = fix.apply, modifier = Modifier.testTag(fix.label).pointerTarget()) { Text(fix.label) }
                 }
             }
         }
     }
+}
+
+/** Whether [hint] says no more than [why]: the same words, or words [why] holds, as written or cased otherwise. */
+internal fun sameWords(why: String, hint: String): Boolean {
+    fun words(text: String) = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    val said = words(why)
+    val tried = words(hint)
+    return tried.isEmpty() || said.windowed(tried.size).any { it == tried }
 }
 
 /** What the button that reports a fault of dittoCAD's own is called. */

@@ -12,11 +12,12 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceReference
-import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
+import dittocad.model.document.alone
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -54,8 +55,8 @@ class FaceConstraintTest {
 
     @Test
     fun aTurnedTopHeldParallelToTheBottomIsFlatAgain() {
-        val about = TurnAxis.Edge(EdgeReference(top, FaceReference("F1.side0")))
-        val turned = block.adding("tilt", FaceTurnFeature(top, about, "10 deg")).first
+        val about = RotationAxis.Edge(EdgeReference(top, FaceReference("F1.side0")))
+        val turned = block.adding("tilt", FaceRotation(top, about, "10 deg").alone()).first
         val held = turned.adding("level", FaceConstraintFeature(bottom, top, FaceConstraintKind.PARALLEL)).first
         val normal = plane(evaluate(held), "F1.top").frame.z
         assertEquals(1.0, abs(normal dot Vec3.Z), 1e-9, "level again: $normal")

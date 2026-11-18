@@ -14,7 +14,8 @@ import kotlin.test.assertTrue
 
 /**
  * Owner, 2026-11-18, the smoke model: block grouped into an element, Clone for each interaction on the through hole,
- * and the fillets on the hole's edges failed,. Cloning changes no geometry and breaks nothing that came after.
+ * and the fillets on the hole's edges failed, which this action must never cause. Cloning changes no geometry and
+ * breaks nothing that came after.
  */
 class CloneChangesNothingTest {
     private val session = Session(SampleModel.document(), SampleModel.TITLE)
@@ -74,14 +75,14 @@ class CloneChangesNothingTest {
         clonesWithoutChange(hole)
     }
 
-    /** Owner, 2026-11-18. */
+    /** A hole through two volumes at one level is cloned too. */
     @Test
     fun aHoleThroughTwoVolumesAtOneLevelIsClonedToo() {
         filleting(wall("F1"))
         clonesWithoutChange(hole)
     }
 
-    /** Owner, 2026-11-18. */
+    /** Clone for each works on a fillet as on a cut. */
     @Test
     fun aFilletOnTwoVolumesIsClonedOnePerVolume() {
         filleting(wall("F1"), wall("F2/block"))
@@ -92,7 +93,7 @@ class CloneChangesNothingTest {
         assertTrue((source.definition as BlendFeature).on != (copy.definition as BlendFeature).on, "one volume each")
     }
 
-    /** Owner, 2026-11-18. */
+    /** Clones are linked instances and are shown as such. */
     @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
     @Test
     fun aCloneIsMarkedAsAnInstanceOfItsSource() = uiTest {

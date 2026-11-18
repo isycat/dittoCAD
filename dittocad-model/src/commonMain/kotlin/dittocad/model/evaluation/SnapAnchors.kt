@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -23,6 +24,7 @@ import kotlin.math.abs
 fun Anchor.reads(): Set<FeatureId> = when (this) {
     is Anchor.Corner -> faces
     is Anchor.OnEdge -> faces
+    is Anchor.Centre -> faces
     is Anchor.OnFace -> listOf(face)
     is Anchor.OnPlane -> emptyList()
 }.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet()
@@ -52,8 +54,25 @@ fun Anchor.point(bodies: Map<BodyId, Body>): Vec3? = when (this) {
     is Anchor.OnEdge -> edgesOf(faces, bodies).minByOrNull {
         it.distanceTo(near.vec())
     }?.let { it.curve.point(it.start + (it.end - it.start) * along) }
+    is Anchor.Centre -> edgesOf(faces, bodies).mapNotNull { (it.curve as? Circle)?.frame?.origin }.minByOrNull { (it - near.vec()).length }
     is Anchor.OnFace -> face.faces(bodies).firstOrNull()?.surface?.point(Vec2(at[0], at[1]))
     is Anchor.OnPlane -> at.vec()
+}
+
+/**
+ * The centre [point] of a circle or arc edge of [body], among [bodies] of part [part], named by the two faces the edge
+ * parts; null where no round edge of two faces has its centre there.
+ */
+fun centreAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>): Anchor.Centre? {
+    val found = bodies[body] ?: return null
+    return found.edges.filter { edge -> (edge.curve as? Circle)?.let { (it.frame.origin - point).length <= ON } == true }
+        .firstNotNullOfOrNull { edge ->
+            found.faces.filter { edge in it.edges }.map { linkTo(body, it.name) }.distinct().takeIf {
+                it.size ==
+                    PARTED
+            }
+        }
+        ?.let { Anchor.Centre(part, it, point.list()) }
 }
 
 /**

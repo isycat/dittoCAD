@@ -6,6 +6,16 @@ import dittocad.model.document.FeatureId
 /** [selection] as the rows of the elements panel it picks: itself, or each of several. */
 val Selection.rows: List<Selection> get() = if (this is Selection.Rows) rows else listOf(this)
 
+/**
+ * Whether the elements panel shows [row] selected for this selection: one of its [rows], or a sketch whose regions are
+ * picked; asked by every row as the selection changes, with nothing made to ask it.
+ */
+fun Selection.showsRow(row: Selection): Boolean = when (this) {
+    is Selection.Rows -> row in rows
+    is Selection.Regions -> row is Selection.Feature && row.id == sketch
+    else -> row == this
+}
+
 /** [rows] as one selection: nothing, the one row, or several together. */
 fun rowsOf(rows: List<Selection>): Selection = when (rows.size) {
     0 -> Selection.Empty
@@ -49,7 +59,7 @@ fun rowsInWords(selection: Selection.Rows): String {
     val picks = onModel.map { it.picks }
     return listOf(
         selection.rows.count { it is Selection.Element } to ("element" to "elements"),
-        // Parts are parts, and assemblies assemblies, never volumes.
+        // Parts are parts, and assemblies assemblies, never volumes (report 620).
         selection.rows.count { it is Selection.Part } to ("part" to "parts"),
         selection.rows.count { it is Selection.Assembly } to ("assembly" to "assemblies"),
         selection.rows.count { it !is Selection.Element && it !is Selection.Part && it !is Selection.Assembly && it !in onModel } to

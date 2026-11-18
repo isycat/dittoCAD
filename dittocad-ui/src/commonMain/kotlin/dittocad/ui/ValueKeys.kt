@@ -12,7 +12,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 
 /**
- * Confirms the tool open, where one is, as its Apply does: what Enter in a value field does once it has taken the value.
+ * Confirms the tool open, where one is, as its Apply does: what Enter in a value field does once it has taken the value
+ * (report 611).
  */
 val LocalConfirmTool = staticCompositionLocalOf<(() -> Unit)?> { null }
 

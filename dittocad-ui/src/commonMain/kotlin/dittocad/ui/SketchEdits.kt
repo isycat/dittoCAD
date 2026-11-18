@@ -84,9 +84,9 @@ enum class Sweep(val title: String, val noun: String) {
 fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     // A sweep runs along another sketch's curves: with none, there is nothing to sweep along.
     val path = if (sweep == Sweep.SWEEP) pathFor(sketch) ?: return else null
-    // The regions picked in the sketch open are what it sweeps; none picked, all of them.
+    // The regions picked in the sketch open, or on the model out of it (report 633), are what it sweeps; none picked, all.
     val open = view.sketch.picked.takeIf { view.sketch.feature == sketch }.orEmpty()
-    val picked = open.filterIsInstance<SketchItem.Region>().map { it.name }
+    val picked = open.filterIsInstance<SketchItem.Region>().map { it.name }.ifEmpty { regionsPicked(sketch) }
     // A revolve turns about the straight line picked in the sketch open, or else the sketch's own y axis.
     val lines = sketchOf(this, sketch)?.curves.orEmpty().filterIsInstance<SketchCurve.Line>().map { it.id }.toSet()
     val axisLine = open.filterIsInstance<SketchItem.Curve>().firstOrNull { it.id in lines }?.id

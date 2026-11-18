@@ -8,7 +8,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
-import dittocad.model.document.TurnAxis
+import dittocad.model.document.RotationAxis
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
@@ -41,7 +41,7 @@ class PatternRoundAxisTest {
         view.pickingFace = pattern
         sample.facePicked(pattern, hole)
         val placement = assertIs<Placement.Around>((sample.part.feature(pattern).definition as PatternFeature).placement)
-        assertIs<TurnAxis.OfFace>(placement.about)
+        assertIs<RotationAxis.OfFace>(placement.about)
         assertEquals(AXIS_FROM_ROUND, view.announced?.name)
         // The block, 70 to 110 along X, turned half round the hole's axis at x 70 lies 30 to 70.
         val copied = corners(copy(pattern))
