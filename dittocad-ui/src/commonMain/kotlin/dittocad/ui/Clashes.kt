@@ -66,6 +66,16 @@ internal fun Session.searchClashes() {
     clashing = search.found()
 }
 
+/**
+ * Drops the search for clashes under way, if any, and gives what the next starts from: what it had answered, so the
+ * pairs of parts that did not change are not asked again; else the clashes last found.
+ */
+internal fun Session.dropClashSearch(): Clashing? = clashSearch.let { search ->
+    clashSearch = null
+    search?.drop()
+    search?.soFar() ?: clashing
+}
+
 /** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
 internal fun clashing(body: String): Boolean = body.startsWith(CLASH)
 
@@ -80,7 +90,7 @@ internal fun Session.showClash(clash: Clash) {
 
 /** [clash] in words: its two parts and how much space they share. */
 internal fun Session.clashInWords(clash: Clash): String =
-    "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap by ${Units.written.length(clash.volume)}³"
+    "${document.part(clash.a).name} and ${document.part(clash.b).name} overlap by ${Units.shown.volume(clash.volume)}"
 
 /** The clashes of [part] in words, each with the other part and how much space they share. */
 internal fun Session.clashesOf(part: PartId?): List<String> =
@@ -164,6 +174,11 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
             before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
         }.toMap(LinkedHashMap())
         private val light = ArrayDeque(candidates.pairs.filterNot { it in answers })
+
+        // The answers so far, published whole after each: a search dropped for a later one hands them on ([soFar]) from
+        // the thread that drops it, while a step behind the engine may still be finishing.
+        @Volatile
+        private var published: Map<Pair<PartId, PartId>, Kept> = LinkedHashMap(answers)
         private val heavy = ArrayDeque<Pair<PartId, PartId>>()
 
         @Volatile
@@ -200,7 +215,10 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
             when {
                 !wanted -> Unit
                 answer is ClashAnswer.Dropped -> heavy += pair
-                else -> answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
+                else -> {
+                    answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
+                    published = LinkedHashMap(answers)
+                }
             }
         }
 
@@ -212,7 +230,16 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
             }
 
         /** What is found so far, the pairs still to be asked said to be so; [before] itself where nothing it found has changed. */
-        fun found(): Clashing {
+        fun found(): Clashing = foundOf(answers)
+
+        /**
+         * [found], asked from any thread, as the last answer left it: what a later search starts from, so a pair this one
+         * answered before it was dropped is not asked again. An edit made while the search ran once dropped every pair
+         * answered since the clashes were last shown, and steady edits kept the search from ever finishing.
+         */
+        fun soFar(): Clashing = foundOf(published)
+
+        private fun foundOf(answers: Map<Pair<PartId, PartId>, Kept>): Clashing {
             val pairs = candidates.pairs.filter { it in answers }.associateWith { answers.getValue(it) }
             before?.takeIf { pairs.size == candidates.pairs.size && it.holds(pairs) }?.let { return it }
             val uncompared = candidates.pairs.mapNotNull { pair ->
@@ -234,4 +261,6 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
 }
 
 internal const val CLASH = "clash:"
-private val CLASH_COLOUR = Rgb(220, 80, 80)
+
+// An overlap is a warning, drawn in the warning colour, never a failure's red (owner report 618).
+internal val CLASH_COLOUR = WarningColour.toRgb()

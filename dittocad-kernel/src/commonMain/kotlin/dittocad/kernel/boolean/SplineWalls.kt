@@ -146,15 +146,14 @@ private const val WEIGHT_CLOSE = 1e-9
 
 /**
  * This solid with each B-spline face beside [face] run on past its borders ([runOnPastBorders]), straight the way it
- * leaves them, as far as [RUN_ON] times the solid's size: a file ends a B-spline wall where its face ends, and [face]
- * moved out past there found no wall to meet, or met a wrong one. The faces stay where they are; a solid with no such face is this very
+ * leaves them, as far as [reach]: a file ends a B-spline wall where its face ends, and [face] moved out past there
+ * found no wall to meet, or met a wrong one. The faces stay where they are; a solid with no such face is this very
  * solid. A file's own surfaces are run on only when a face beside them moves, so a solid read and written again is
  * written as it was read.
  */
-fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance): Body {
+fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double = runOnReach(Double.POSITIVE_INFINITY)): Body {
     val moved = faces.firstOrNull { it.name == face } ?: return this
     val edges = moved.edges.toSet()
-    val reach = bounds.size.length * RUN_ON
     val run = faces.map { other ->
         val surface = other.surface as? BSplineSurface
         val on = surface?.takeIf { other !== moved && other.edges.any { it in edges } }?.runOnPastBorders(reach, tolerance)
@@ -163,5 +162,24 @@ fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance): Body {
     return if (run.indices.all { run[it] === faces[it] }) this else Body(run)
 }
 
-/** How many times a solid's size a B-spline wall runs on past where its file ends it. */
+/**
+ * How far a B-spline wall runs on for a face beside it moved [distance]: [RUN_PAST] times the move, so a wall the face
+ * meets at a slant still reaches it, halved down from [RUN_ON] times the solid's size, the most, to no less than that
+ * over [RUN_LEAST]. A wall run on much further than a move reaches is a far larger surface to search, every trial move
+ * of a range slowed by it; held to halvings, one wall serves every move of about one length.
+ */
+fun Body.runOnReach(distance: Double): Double {
+    val most = bounds.size.length * RUN_ON
+    var reach = most
+    while (reach / 2 >= abs(distance) * RUN_PAST && reach / 2 >= most / RUN_LEAST) reach /= 2
+    return reach
+}
+
+/** How many times a solid's size a B-spline wall runs on past where its file ends it, at most. */
 private const val RUN_ON = 4.0
+
+/** How many times a move's length a B-spline wall runs on past where its file ends it, at least: a wall met at 75 degrees still reaches. */
+private const val RUN_PAST = 4.0
+
+/** How many times shorter than the most a B-spline wall may run on. */
+private const val RUN_LEAST = 256.0

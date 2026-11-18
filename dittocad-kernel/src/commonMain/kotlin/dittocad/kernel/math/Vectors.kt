@@ -19,7 +19,12 @@ data class Vec2(val x: Double, val y: Double) {
 
     val length: Double get() = sqrt(this dot this)
 
-    fun distanceTo(other: Vec2): Double = (this - other).length
+    /** How far [other] is: the length of this less it, worked out with no vector made. */
+    fun distanceTo(other: Vec2): Double {
+        val dx = x - other.x
+        val dy = y - other.y
+        return sqrt(dx * dx + dy * dy)
+    }
 
     val isFinite: Boolean get() = x.isFinite() && y.isFinite()
 }
@@ -46,7 +51,13 @@ data class Vec3(val x: Double, val y: Double, val z: Double) {
 
     val length: Double get() = sqrt(this dot this)
 
-    fun distanceTo(other: Vec3): Double = (this - other).length
+    /** How far [other] is: the length of this less it, worked out with no vector made (most searches ask it most). */
+    fun distanceTo(other: Vec3): Double {
+        val dx = x - other.x
+        val dy = y - other.y
+        val dz = z - other.z
+        return sqrt(dx * dx + dy * dy + dz * dz)
+    }
 
     val isFinite: Boolean get() = x.isFinite() && y.isFinite() && z.isFinite()
 

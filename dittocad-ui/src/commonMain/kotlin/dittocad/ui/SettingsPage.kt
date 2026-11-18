@@ -134,6 +134,14 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
     SwitchRow("Line tool repeats", workspace.modelling.lineRepeats, LINE_REPEATS_SWITCH) {
         workspace.modelling.lineRepeats(it, workspace.documents)
     }
+    SettingRow("Hold time") {
+        Dropdown(
+            HoldTimes.entries.map { DropdownOption(it, it.label) },
+            workspace.holdTime.chosen,
+            workspace.holdTime::choose,
+            Modifier.width(LINKING_WIDTH).testTag(HOLD_TIME),
+        )
+    }
     SettingRow("Link when snapping") {
         Dropdown(
             SnapLinking.entries.map { DropdownOption(it, it.label) },
@@ -318,6 +326,9 @@ const val CODE_THEME = "code-theme"
 const val IMPORT_CODE_THEME = "import-code-theme"
 
 private val THEME_WIDTH = 300.dp
+
+/** Marks the choice of how long a hold is. */
+const val HOLD_TIME = "hold-time"
 
 /** Marks the choice of whether a snap links. */
 const val SNAP_LINKING = "snap-linking"
@@ -535,7 +546,7 @@ private fun ConflictRow(workspace: Workspace, conflict: Conflict, onUse: () -> U
         Text(
             "${conflict.keys} runs $holder.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
+            color = WarningColour,
             modifier = Modifier.weight(1f),
         )
         TextButton(onClick = onUse) { Text("Use for $command") }

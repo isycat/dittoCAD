@@ -61,14 +61,7 @@ private fun FaceLinks(session: Session, body: String, names: Set<FaceName>) {
 }
 
 @Composable
-private fun FaceLink(session: Session, face: FaceKey) = Text(
-    faceWords(face),
-    style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
-    color = MaterialTheme.colorScheme.primary,
-    modifier = Modifier.testTag(FACE_LINK).pointerHoverIcon(PointerIcon.Hand).pointerTarget().clickable {
-        session.view.select(Selection.Faces(listOf(face)))
-    },
-)
+private fun FaceLink(session: Session, face: FaceKey) = PickLink(session, Selection.Faces(listOf(face)), faceWords(face), FACE_LINK)
 
 /** Marks each link to a face an edge or a vertex lies on. */
 const val FACE_LINK = "face-link"

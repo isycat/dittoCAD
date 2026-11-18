@@ -71,7 +71,7 @@ fun Session.inputAt(feature: FeatureId, under: Under): Input? {
 fun Session.has(feature: FeatureId, input: Input): Boolean {
     val definition = definitionOf(feature)
     return when (input) {
-        is Input.Edge -> (definition as? BlendFeature)?.edges.orEmpty().contains(input.edge)
+        is Input.Edge -> (definition as? BlendFeature)?.edgesNamed.orEmpty().contains(input.edge)
         is Input.Face -> definition?.let(::facesOf).orEmpty().contains(input.face)
         is Input.Volume -> (definition as? BlendFeature)?.bodies.orEmpty().contains(input.body)
         is Input.Source -> definition?.let(::sourceOf) == input
@@ -137,12 +137,18 @@ internal fun Session.definitionOf(feature: FeatureId) = part.featureOrNull(featu
 
 private fun toggled(blend: BlendFeature, input: Input, on: Boolean): BlendFeature {
     val next = when (input) {
-        is Input.Edge -> blend.copy(edges = if (on) blend.edges - input.edge else blend.edges + input.edge)
+        // An edge taken out of a chain leaves the chain no longer whole: its other edges are kept, each alone.
+        is Input.Edge -> if (on) {
+            val (broken, kept) = blend.chains.partition { input.edge in it.edges }
+            blend.copy(edges = (blend.edges + broken.flatMap { it.edges }).distinct() - input.edge, chains = kept)
+        } else {
+            blend.copy(edges = blend.edges + input.edge)
+        }
         is Input.Face -> blend.copy(faces = if (on) blend.faces - input.face else blend.faces + input.face)
         is Input.Volume -> blend.copy(bodies = if (on) blend.bodies - input.body else blend.bodies + input.body)
         else -> blend
     }
-    return next.takeIf { it.edges.isNotEmpty() || it.faces.isNotEmpty() || it.bodies.isNotEmpty() } ?: blend
+    return next.takeUnless { it.isEmpty } ?: blend
 }
 
 // Kept out whatever the geometry where taken away, kept in whatever it is where added.
@@ -169,7 +175,7 @@ private fun Session.blendInputAt(feature: FeatureId, blend: BlendFeature, pick: 
     // An edge along a round the blend made stands for what the round blends, as the round does: the blend never names
     // its own faces.
     is Pick.OnEdge -> pick.key.faces.firstOrNull { makerOf(it) == feature }?.let { roundInput(feature, blend, BodyId(pick.key.body), it) }
-        ?: edgeReferenceOf(pick.key)?.let { edge -> blend.edges.firstOrNull { it == edge } ?: edge }?.let(Input::Edge)
+        ?: edgeReferenceOf(pick.key)?.let { edge -> blend.edgesNamed.firstOrNull { it == edge } ?: edge }?.let(Input::Edge)
     is Pick.OnFace -> {
         val face = pick.key.face
         when {
@@ -186,7 +192,7 @@ private fun Session.roundInput(feature: FeatureId, blend: BlendFeature, body: Bo
     val faces = evaluation.bodies[body]?.faces.orEmpty()
     val (a, b) = between.map { side -> faces.firstOrNull { it.name.value == side }?.origins ?: setOf(FaceName(side)) }
     fun on(reference: FaceReference, origins: Set<FaceName>) = FaceName(reference.value) in origins
-    return blend.edges.firstOrNull { (on(it.first, a) && on(it.second, b)) || (on(it.first, b) && on(it.second, a)) }?.let(Input::Edge)
+    return blend.edgesNamed.firstOrNull { (on(it.first, a) && on(it.second, b)) || (on(it.first, b) && on(it.second, a)) }?.let(Input::Edge)
         ?: blend.faces.firstOrNull { on(it, a) || on(it, b) }?.let(Input::Face)
         ?: between.sorted().let { (first, second) -> Input.Edge(EdgeReference(FaceReference(first), FaceReference(second))) }
 }

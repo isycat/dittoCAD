@@ -151,6 +151,11 @@ object HoldTools {
     /** The tool [command] is, where it has a hold menu. */
     fun of(command: String): HoldTool? = ALL.firstOrNull { it.tool == command }
 
+    /** The hold menu, construction's or a sketch's, that has way [command] as a row, and that way. */
+    fun menuOf(command: String): Pair<HoldTool, Way>? = (ALL + SketchWays.ALL).firstNotNullOfOrNull { tool ->
+        tool.ways.firstOrNull { it.id == command }?.let { tool to it }
+    }
+
     /**
      * Each way's command: offered for the selection where it places something, adding it and selecting it; run where it
      * places nothing yet, it opens as an operation that waits for the rest of its picks (owner report 607).

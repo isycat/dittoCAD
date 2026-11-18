@@ -4,6 +4,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Members
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.editsBroughtInto
 import dittocad.model.evaluation.grouping
 import dittocad.model.evaluation.topOf
 import dittocad.model.evaluation.ungrouping
@@ -84,6 +85,19 @@ internal fun Session.withinReach(moved: Part, into: ElementId): Part? {
         val bringing = left.filter { (reader, read) -> next.feature(reader).element in inside && next.feature(read).element == around }
             .map { it.second }.toSet()
         bringing.takeIf { it.size == left.map { pair -> pair.second }.toSet().size }
-            ?.let { next.copy(features = next.features.map { if (it.id in bringing) it.copy(element = into) else it }) }
+            // What is brought comes with the edits made in place to it, as a member does (report 635).
+            ?.let {
+                next.copy(
+                    features = next.features.map {
+                        if (it.id in
+                            bringing
+                        ) {
+                            it.copy(element = into)
+                        } else {
+                            it
+                        }
+                    },
+                ).editsBroughtInto(into)
+            }
     }.last().takeIf { unreachedIn(it) == null }
 }

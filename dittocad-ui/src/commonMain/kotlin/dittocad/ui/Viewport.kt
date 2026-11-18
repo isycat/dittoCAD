@@ -1483,7 +1483,7 @@ internal fun annotationsOf(
     is Selection.Rows -> session.partClearanceShown()
     Selection.Empty -> emptyList()
     // Volumes picked say how much space they take up together.
-    else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.netVolumeShown()
+    else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.view.netVolumeNotes
 }
 
 /** What picked [faces] show besides the [driven] sizes, placed by what [over] says they would be drawn over. */

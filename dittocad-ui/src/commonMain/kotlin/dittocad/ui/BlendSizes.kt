@@ -67,7 +67,7 @@ private fun placesOf(feature: Feature, blend: BlendFeature, scene: Scene, label:
     return when (blend.shape) {
         BlendShape.FILLET -> made.flatMap { filletPlaces(it, "R $label") }
         BlendShape.CHAMFER -> {
-            val sides = blend.edges.flatMap { listOf(it.first.value, it.second.value) }.toSet()
+            val sides = (blend.edgesNamed.flatMap { listOf(it.first.value, it.second.value) } + blend.chains.map { it.along.value }).toSet()
             made.flatMap { chamferPlaces(it, sides, length, label) }
         }
     }

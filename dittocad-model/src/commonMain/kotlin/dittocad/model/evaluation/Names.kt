@@ -6,6 +6,7 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FaceLink
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
@@ -57,6 +58,7 @@ object Names {
         val rest = baseOf(face).value.removePrefix(maker.value)
         val feature = part.featureOrNull(maker)
         if (feature?.definition is ImportedFeature && rest.startsWith(BODY)) return ofFileFace(feature.name, rest.drop(1))
+        ofBlendFace(part, feature, rest)?.let { return it }
         // A script's volume name may hold dots of its own, `lid.v2`: it runs up to the first of its primitives' names.
         val words = rest.split('.')
         val declared = if (rest.startsWith(BODY)) {
@@ -76,6 +78,50 @@ object Names {
         }
         val owner = (declared ?: of(part, maker))?.let { "\"$it\"" }
         return listOfNotNull(role.ifEmpty { null }, owner).joinToString(" of ").ifEmpty { FACE }
+    }
+
+    /**
+     * A face a fillet or a chamfer made, [rest] of its name after the blend's id holding the two faces whose edge it
+     * blends, `[F1.top|F1.side0]`, as a user calls it: `round of "Fillet 2" between top of "block" and side 1 of
+     * "block"`, a corner it rounded `corner of ...`; null for any other face (report 651: the raw names were shown).
+     */
+    private fun ofBlendFace(part: Part, feature: Feature?, rest: String): String? {
+        if (!rest.startsWith('[')) return null
+        val close = closingOf(rest) ?: return null
+        val sides = topLevel(rest.substring(1, close), '|').takeIf { it.size == 2 } ?: return null
+        val word = when ((feature?.definition as? BlendFeature)?.shape) {
+            BlendShape.CHAMFER -> "bevel"
+            else -> "round"
+        }
+        val after = rest.substring(close + 1).split('.').filter { it.isNotEmpty() }.joinToString(" ")
+        val what = listOf(after, word).filter { it.isNotEmpty() }.joinToString(" of the ")
+        val owner = feature?.let { " of \"${it.name}\"" }.orEmpty()
+        return "$what$owner between ${ofFace(part, sides[0])} and ${ofFace(part, sides[1])}"
+    }
+
+    // Where the bracket [text] opens with closes, those within it passed over; null where it never does.
+    private fun closingOf(text: String): Int? {
+        var depth = 0
+        text.forEachIndexed { index, char ->
+            if (char == '[') depth++
+            if (char == ']' && --depth == 0) return index
+        }
+        return null
+    }
+
+    // [text] split at each [separator] outside brackets.
+    private fun topLevel(text: String, separator: Char): List<String> {
+        val parts = mutableListOf<String>()
+        var depth = 0
+        var start = 0
+        text.forEachIndexed { index, char ->
+            when {
+                char == '[' -> depth++
+                char == ']' -> depth--
+                char == separator && depth == 0 -> parts += text.substring(start, index).also { start = index + 1 }
+            }
+        }
+        return parts + text.substring(start)
     }
 
     /**
@@ -160,7 +206,11 @@ object Names {
 
     // A face as the model names it: its feature's id, its place there, and the cuts that split it, `F1.top~[F3.side0]#0`.
     private const val SPLITS = """(?:~\[[^\]]*](?:#\d+)?|#\d+)*"""
-    private val FACE_NAME = Regex("""\b[A-Z]\d+(?:/[\w-]+)?(?:\.[\w-]+)+$SPLITS""")
+
+    // A face a blend made names the two it lies between in brackets, `F3[F1.top|F2[F1.side0|F1.side1]]`: one level of
+    // brackets within them is read whole.
+    private const val BETWEEN = """\[(?:[^\[\]\s"]|\[[^\[\]\s"]*])*](?:\.[\w-]+)*"""
+    private val FACE_NAME = Regex("""\b[A-Z]\d+(?:$BETWEEN|(?:/[\w-]+)?(?:\.[\w-]+)+)$SPLITS""")
 
     // A script's primitive as its faces' names stem from it, `box0`, and what builds on one, `pattern1`.
     private val PRIMITIVE = Regex("""(box|cylinder|revolve|pattern|mirror|cut)\d+|\d+""")

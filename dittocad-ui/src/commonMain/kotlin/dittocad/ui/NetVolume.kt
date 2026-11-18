@@ -33,6 +33,7 @@ data class NetVolume(val cubicMillimetres: Double, val atMost: Boolean, val arou
  * cuts, what the cuts' volumes take away, negative; null for a selection of anything else, and while it is first measured.
  */
 internal fun Session.netVolume(selection: Selection = view.selection): NetVolume? {
+    NetVolumeWork.times++
     val rows = selection.rows.filter(::standsForVolumes)
     if (rows.isEmpty()) return null
     val (cuts, rest) = rows.partition { row -> row is Selection.Feature && cutVolume(row) != null }
@@ -43,6 +44,11 @@ internal fun Session.netVolume(selection: Selection = view.selection): NetVolume
         cutting.isNotEmpty() -> volumes.of(rows, cutting)?.let { it.copy(cubicMillimetres = -it.cubicMillimetres) }
         else -> null
     }
+}
+
+/** How many times a net volume was worked out, over the run: what a turning frame adds none to. */
+internal object NetVolumeWork {
+    var times = 0
 }
 
 /** Whether [row] stands for volumes: a volume, several, a feature or an element. */

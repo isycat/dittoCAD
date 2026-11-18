@@ -120,10 +120,12 @@ internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listO
 private fun Feature.faceEditBuilds(): List<Pair<Builds, Collection<FeatureId>>> = when (val definition = definition) {
     // An edit of one piece of a split comes after the plane that made it.
     is FaceMoveFeature -> listOf(Builds.MOVES to definition.faces.flatMap(::featuresIn).toSet() + listOfNotNull(definition.body?.creator))
+    // A chain needs only the face it keeps to: it is found again from whichever of its edges are there, so a round
+    // whose edges it took in when picked may go after it again (report 642).
     is BlendFeature -> listOf(
         (if (definition.shape == BlendShape.CHAMFER) Builds.CHAMFERS else Builds.FILLETS) to
             definition.edges.flatMap { featuresIn(it.first) + featuresIn(it.second) } + definition.faces.flatMap(::featuresIn) +
-            definition.bodies.map { it.creator },
+            definition.chains.flatMap { featuresIn(it.along) } + definition.bodies.map { it.creator },
     )
     is ShellFeature -> listOf(Builds.HOLLOWS to definition.open.flatMap(::featuresIn) + definition.bodies.map { it.creator })
     is DraftFeature -> listOf(Builds.TILTS to definition.faces.flatMap(::featuresIn))
@@ -411,7 +413,8 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
             is FaceMoveFeature, is FaceTurnFeature, is FaceConstraintFeature, is FaceDeleteFeature -> emptyList()
             is DraftFeature -> definition.faces.flatMap { of(moves, it.value) }
             is BlendFeature ->
-                definition.edges.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +
+                definition.edgesNamed.flatMap { ofFace(it.first.value) + ofFace(it.second.value) } +
+                    definition.chains.flatMap { ofFace(it.along.value) } +
                     definition.faces.flatMap { ofFace(it.value) } + definition.bodies.flatMap { ofBody(placing, it) }
             // Its walls lie within every outside face of the volumes it hollows, those it opens through or names.
             is ShellFeature ->

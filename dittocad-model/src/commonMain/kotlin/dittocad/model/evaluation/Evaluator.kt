@@ -45,6 +45,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
@@ -58,6 +59,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Document
 import dittocad.model.document.DraftFeature
+import dittocad.model.document.EdgeChain
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
@@ -2810,16 +2812,33 @@ private fun Map<BodyId, Body>.blending(definition: BlendFeature): Map<BodyId, Li
         .mapValues { (id, body) -> blendedEdges(definition, id, body) }
 
 /**
- * The edges of [body], [id], that [definition] blends: those it names, every edge round each face it names, any piece of
- * it, and every edge of the body where it names the volume.
+ * The edges of [body], [id], that [definition] blends: those it names, each of its chains as the body has it, every edge
+ * round each face it names, any piece of it, and every edge of the body where it names the volume.
  */
 private fun blendedEdges(definition: BlendFeature, id: BodyId, body: Body): List<Edge> {
     if (definition.on.isNotEmpty() && id !in definition.on) return emptyList()
     if (id in definition.bodies) return body.edges
     val named = definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }
+    val chained = definition.chains.flatMap { chainOn(body, it) }
     val faces = definition.faces.map { FaceName(it.value) }
     val round = body.faces.filter { face -> faces.any { it in face.origins } }.flatMap { it.edges }
-    return (named + round).distinct()
+    return (named + chained + round).distinct()
+}
+
+/**
+ * Chain [chain] as [body] has it (report 642): found from the first of its edges the body still has, as a double click
+ * on that edge with its face [EdgeChain.along] selected finds it, then from any of the others that chain left out, as
+ * where an edit broke the chain in two; so a blend of a chain blends what picking the chain on this body would.
+ */
+private fun chainOn(body: Body, chain: EdgeChain): List<Edge> {
+    val along = FaceName(chain.along.value)
+    val found = LinkedHashSet<Edge>()
+    for (piece in chain.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }) {
+        if (piece in found) continue
+        val reference = body.faces.firstOrNull { face -> along in face.origins && piece in face.edges }
+        found += reference?.let { EdgeChains.chainOf(body.faces, piece, it) } ?: listOf(piece)
+    }
+    return found.toList()
 }
 
 // By scope, the steps a priority put past one they act with: worked out only where the order put any past another.

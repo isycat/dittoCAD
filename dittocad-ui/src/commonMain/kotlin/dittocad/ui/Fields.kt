@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
@@ -430,10 +432,9 @@ fun <T> Choice(
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
-        Row(
-            Modifier.weight(1f).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small),
-            horizontalArrangement = Arrangement.spacedBy(0.dp),
-        ) {
+        // Each option keeps its whole name on one line: options share the row, and wrap onto the next when their names
+        // will not fit side by side, never clipped (owner report 646).
+        SharedRows(Modifier.weight(1f).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)) {
             options.forEach { option ->
                 val drawn = icon?.invoke(option)
                 val pill = @Composable { modifier: Modifier ->
@@ -446,7 +447,14 @@ fun <T> Choice(
                         Box(contentAlignment = Alignment.Center) {
                             val tint = if (option == chosen) colors.onSecondaryContainer else colors.onSurfaceVariant
                             if (drawn == null) {
-                                Text(name(option), style = MaterialTheme.typography.labelMedium, color = tint)
+                                Text(
+                                    name(option),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = tint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = CHOICE_PADDING),
+                                )
                             } else {
                                 Icon(drawn, name(option), Modifier.size(CHOICE_ICON), tint = tint)
                             }
@@ -455,11 +463,52 @@ fun <T> Choice(
                 }
                 // An option drawn as its icon says its name anywhere on it under the pointer, as a panel button does.
                 if (drawn == null) {
-                    pill(Modifier.weight(1f))
+                    pill(Modifier)
                 } else {
-                    HoverTooltip(tooltip = { Tip(name(option)) }, modifier = Modifier.weight(1f)) { pill(Modifier.fillMaxWidth()) }
+                    HoverTooltip(tooltip = { Tip(name(option)) }) { pill(Modifier.fillMaxWidth()) }
                 }
             }
+        }
+    }
+}
+
+/**
+ * [content] laid out in rows as wide as given: each piece at least as wide as it needs, as many to a row as fit, and
+ * each row's room left over shared out between its pieces.
+ */
+@Composable
+private fun SharedRows(modifier: Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { pieces, given ->
+    val room = if (given.hasBoundedWidth) given.maxWidth else Int.MAX_VALUE
+    val needs = pieces.map { minOf(it.maxIntrinsicWidth(given.maxHeight), room) }
+    val rows = mutableListOf(mutableListOf<Int>())
+    var used = 0
+    needs.forEachIndexed { at, need ->
+        if (rows.last().isNotEmpty() && used + need > room) {
+            rows += mutableListOf<Int>()
+            used = 0
+        }
+        rows.last() += at
+        used += need
+    }
+    val width = if (given.hasBoundedWidth) room else rows.maxOf { row -> row.sumOf { needs[it] } }
+    val placed = rows.map { row ->
+        // As one width each where the widest fits that many times, as a row of like choices reads best.
+        val even = row.size * row.maxOf { needs[it] } <= width
+        val spare = width - if (even) 0 else row.sumOf { needs[it] }
+        row.mapIndexed { place, at ->
+            val share = spare / row.size + if (place < spare % row.size) 1 else 0
+            pieces[at].measure(Constraints.fixedWidth((if (even) 0 else needs[at]) + share))
+        }
+    }
+    layout(width, placed.sumOf { row -> row.maxOfOrNull { it.height } ?: 0 }) {
+        var y = 0
+        placed.forEach { row ->
+            var x = 0
+            row.forEach { piece ->
+                piece.place(x, y)
+                x += piece.width
+            }
+            y += row.maxOfOrNull { it.height } ?: 0
         }
     }
 }
@@ -470,3 +519,4 @@ val LABEL_WIDTH = 84.dp
 // As tall as a field, so a row of choices and a row with a field take the same room down a panel (owner report 472).
 internal val CHOICE_HEIGHT = FIELD_HEIGHT
 private val CHOICE_ICON = 18.dp
+private val CHOICE_PADDING = 8.dp

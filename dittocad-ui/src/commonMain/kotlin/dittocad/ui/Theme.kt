@@ -48,6 +48,15 @@ val DittoColorScheme = darkColorScheme(
 /** What the geometry decides in a body's favour, as a cut target found from overlap. */
 val Included = Color(0xFF9FD9A8)
 
+/**
+ * The colour of a warning: something worth knowing where nothing failed, as two parts that overlap, a drop refused, two
+ * commands on one key. Yellow, readable on the dark panels; red is for what failed alone.
+ */
+val WarningColour = Color(0xFFF2C14E)
+
+/** What a warning's words stand on, where they need a ground of their own. */
+val WarningContainer = Color(0xFF4A3B12)
+
 /** The colour of construction geometry's icons: planes, lines, rays and points. */
 val Constructing = Color(0xFFDAAA3F)
 

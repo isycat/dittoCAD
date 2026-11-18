@@ -130,7 +130,7 @@ private fun AppMenu(expanded: Boolean, workspace: Workspace, close: () -> Unit) 
 /** A command's menu row: its icon and title, and the keys that do the same at the end; a click runs it. */
 @Composable
 fun CommandMenuItem(workspace: Workspace, command: Command, letterAt: Int? = null, close: () -> Unit) {
-    val shortcut = workspace.keymap.keysFor(command.id)
+    val shortcut = keysReaching(workspace, command.id)
     val look = command.lookIn(workspace)
     MenuRow(
         look.title,

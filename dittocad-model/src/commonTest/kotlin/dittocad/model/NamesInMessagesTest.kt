@@ -179,4 +179,23 @@ class NamesInMessagesTest {
         val said = Names.inProblem(part, Problem(Message.of("no edge to blend in the body"), FeatureId("F2"))).message
         assertEquals("no edge to fillet in the volume", said)
     }
+
+    @Test
+    fun aFaceABlendMadeIsNamedByTheBlendAndTheFacesItLiesBetween() {
+        val part = Part().adding(
+            "block",
+            block,
+        ).first.adding("corner", BlendFeature(emptyList(), "2 mm", faces = listOf(FaceReference("F1.top")))).first
+            .adding("edge", BlendFeature(emptyList(), "1 mm", BlendShape.CHAMFER, faces = listOf(FaceReference("F1.top")))).first
+        assertEquals(
+            "round of \"corner\" between side 1 of \"block\" and side 2 of \"block\"",
+            Names.ofFace(part, "F2[F1.side0|F1.side1]"),
+        )
+        assertEquals(
+            "bevel of \"edge\" between top of \"block\" and round of \"corner\" between side 1 of \"block\" and side 2 of \"block\"",
+            Names.ofFace(part, "F3[F1.top|F2[F1.side0|F1.side1]]"),
+        )
+        val said = Names.inMessage(part, Message.of("in place of F3[F1.top|F2[F1.side0|F1.side1]] there"))
+        assertTrue(said.texts.none { "[" in it || "F1" in it }, "$said")
+    }
 }

@@ -11,7 +11,9 @@ import kotlinx.serialization.Serializable
  * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287). With [chain],
  * every edge one of them runs on into smoothly is blended with it, round a rounded outline to its corners (report 396);
  * blends saved before format 69 have none. Held [on] some volumes, as each copy Clone for each interaction makes is,
- * only their edges are blended (format 114).
+ * only their edges are blended (format 114). Each of [chains] is a chain of linked edges picked whole, as a double click
+ * picks a loop: blended as the chain is on the volume the features before the blend leave, so a feature put before it,
+ * as a corner round, adds the edges it makes to the chain, as picking the chain then would have (report 642, format 119).
  */
 @Serializable
 @SerialName("blend")
@@ -23,7 +25,14 @@ data class BlendFeature(
     val bodies: List<BodyId> = emptyList(),
     val chain: Boolean = false,
     val on: List<BodyId> = emptyList(),
+    val chains: List<EdgeChain> = emptyList(),
 ) : FeatureDefinition {
+
+    /** Every edge it names: those picked alone and those of its chains as they were picked. */
+    val edgesNamed: List<EdgeReference> get() = edges + chains.flatMap { it.edges }
+
+    /** Whether it acts on nothing: no edge, chain, face or volume. */
+    val isEmpty: Boolean get() = edges.isEmpty() && chains.isEmpty() && faces.isEmpty() && bodies.isEmpty()
 
     override fun actingOnly(bodies: List<BodyId>): BlendFeature = copy(on = bodies)
 
@@ -31,19 +40,39 @@ data class BlendFeature(
 
     override fun namesRead(scripts: Frontend?): Set<String> = namesIn(size)
 
+    // A chain without the face it keeps to is no chain: its edges are kept, each alone.
     override fun without(reference: FeatureReference): BlendFeature? = when (reference) {
-        is FeatureReference.Edge -> copy(edges = edges - reference.edge)
-        is FeatureReference.Face -> copy(faces = faces - reference.face)
+        is FeatureReference.Edge -> copy(
+            edges = edges - reference.edge,
+            chains = chains.map { it.copy(edges = it.edges - reference.edge) }.filter { it.edges.isNotEmpty() },
+        )
+        is FeatureReference.Face -> {
+            val (kept, broken) = chains.partition { it.along != reference.face }
+            copy(faces = faces - reference.face, edges = (edges + broken.flatMap { it.edges }).distinct(), chains = kept)
+        }
         is FeatureReference.Body -> copy(bodies = bodies - reference.body)
-    }.takeIf { it.edges.isNotEmpty() || it.faces.isNotEmpty() || it.bodies.isNotEmpty() }
+    }.takeUnless { it.isEmpty }
 
-    override val facesRead: List<FaceReference> get() = edges.flatMap { listOf(it.first, it.second) } + faces
+    override val facesRead: List<FaceReference>
+        get() = edgesNamed.flatMap { listOf(it.first, it.second) } + chains.map { it.along } + faces
 
     override val bodiesRead: List<BodyId> get() = bodies
 
-    override fun repointing(from: FaceReference, to: FaceReference) =
-        copy(edges = edges.map { it.repointed(from, to) }, faces = faces.map { it.repointed(from, to) })
+    override fun repointing(from: FaceReference, to: FaceReference) = copy(
+        edges = edges.map { it.repointed(from, to) },
+        faces = faces.map { it.repointed(from, to) },
+        chains = chains.map { chain -> EdgeChain(chain.edges.map { it.repointed(from, to) }, chain.along.repointed(from, to)) },
+    )
 
     override val references: List<FeatureReference>
-        get() = edges.map(FeatureReference::Edge) + faces.map(FeatureReference::Face) + bodies.map(FeatureReference::Body)
+        get() = edgesNamed.distinct().map(FeatureReference::Edge) + faces.map(FeatureReference::Face) + bodies.map(FeatureReference::Body)
 }
+
+/**
+ * A chain of linked edges picked whole ([dittocad.kernel.topology.EdgeChains.chainOf]): its [edges] as they were
+ * picked, the one it was found from first, and the face [along] whose plane it keeps to through its corners. It is found again from
+ * those of its edges the volume still has, the first of them first, so it takes in edges made since and leaves out
+ * those gone.
+ */
+@Serializable
+data class EdgeChain(val edges: List<EdgeReference>, val along: FaceReference)

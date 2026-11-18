@@ -54,7 +54,9 @@ class GroupCommandsTest {
         assertEquals(group.id, bracket.part.element(boss).parent)
         assertEquals(boss, bracket.part.feature(disc).element, "what the boss holds stays in it")
         assertEquals(Selection.Element(group.id), bracket.view.selection)
-        assertEquals(before, bounds(bracket), "everything stands where it stood")
+        // Combine children on (report 636): the plate and the boss on it are one solid, standing where they stood.
+        val whole = before.values.reduce { all, next -> all.union(next) }
+        assertEquals(whole, bounds(bracket).values.single(), "everything stands where it stood")
         assertEquals("Group into ${group.name}", bracket.undoSteps.first())
         bracket.undo()
         assertEquals(listOf(boss), bracket.part.elements.map { it.id }, "one undo takes it back")

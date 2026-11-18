@@ -65,6 +65,23 @@ class FrameGarbageTest {
         assertTrue(each < budget, "a frame of the view turning, a face picked $picked, allocates $each bytes, over $budget")
     }
 
+    /** A volume picked, its net volume is written on the model where it was, never worked out again as the view turns (628). */
+    @Test
+    fun turningTheViewWithAVolumePickedWorksOutItsVolumeOnce() = uiTest {
+        val session = blocks()
+        session.view.select(Selection.Body(session.evaluation.bodies.keys.first()))
+        setContent { App(Workspace(session)) }
+        settle()
+        val camera = session.view.camera
+        val before = NetVolumeWork.times
+        repeat(FRAMES) { step ->
+            session.view.camera = camera.orbited(ORBIT * step, 0.0)
+            mainClock.advanceTimeByFrame()
+            waitForIdle()
+        }
+        assertEquals(before, NetVolumeWork.times, "the picked volume's net volume was worked out again as the view turned")
+    }
+
     @Test
     fun hoveringTheModelAllocatesLittleAFrame() = uiTest {
         val session = blocks()

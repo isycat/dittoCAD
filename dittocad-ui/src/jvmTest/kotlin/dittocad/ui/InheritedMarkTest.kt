@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,9 +23,10 @@ class InheritedMarkTest {
         session.view.select(Selection.Part(instance))
         setContent { App(Workspace(session)) }
         waitForIdle()
-        assertEquals(1, onAllNodesWithTag(INHERITED_MARK).fetchSemanticsNodes().size, "the mark beside Ignore overlaps")
+        // Beside its name, the link to its source; beside Ignore overlaps, the mark of where that is set.
+        assertEquals(2, onAllNodesWithTag(INHERITED_MARK).fetchSemanticsNodes().size, "a mark beside Ignore overlaps too")
         assertEquals(0, onAllNodesWithText("which it is an instance of", substring = true).fetchSemanticsNodes().size, "no sentence")
-        onNodeWithTag(INHERITED_MARK).performClick()
+        onAllNodesWithTag(INHERITED_MARK)[1].performClick()
         waitForIdle()
         assertEquals(Selection.Part(source), session.view.selection, "a click picks the source")
     }

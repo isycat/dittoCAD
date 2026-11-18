@@ -305,9 +305,9 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                 }
             }
             // Where a carried row would go between others; where what it builds on, or what builds on it, keeps it from
-            // going, the line in the colour of a problem, and why under it.
+            // going, the line in the warning colour, and why under it: a drop refused is no failure (owner report 618).
             val held = carry.held
-            val accent = if (held == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            val accent = if (held == null) MaterialTheme.colorScheme.primary else WarningColour
             carry.line?.let { (start, length) ->
                 Canvas(Modifier.matchParentSize().testTag(ROW_PLACE)) {
                     val at = start - origin
@@ -327,7 +327,7 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                             text.place(at.x.roundToInt(), if (under + text.height > tall && over >= 0) over else under)
                         }
                     }
-                        .background(MaterialTheme.colorScheme.errorContainer, MaterialTheme.shapes.small)
+                        .background(WarningContainer, MaterialTheme.shapes.small)
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                         .testTag(ROW_HELD),
                     color = MaterialTheme.colorScheme.onErrorContainer,

@@ -109,6 +109,14 @@ const val STATUS_LINE = "status-line"
  */
 @Composable
 fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = null, quit: () -> Unit = {}) {
+    // Every hold, a key's, a button's or a press on the model's, reads the long-press time chosen (owner report 626).
+    val platform = LocalViewConfiguration.current
+    val heldFor = remember(platform, workspace.holdTime.chosen) { HeldFor(platform, workspace.holdTime.chosen.millis) }
+    CompositionLocalProvider(LocalViewConfiguration provides heldFor) { WindowContent(workspace, window, icon, quit) }
+}
+
+@Composable
+private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: Painter?, quit: () -> Unit) {
     val typing = remember(workspace) { { focused: Boolean -> workspace.typing = focused } }
     val typingPlace = remember { TypingPlace() }
     // Where the keyboard rests when no field has it, so keys reach the keymap from the start and after any field.
@@ -822,7 +830,7 @@ private fun Palette(workspace: Workspace) {
             command.listed(look.title),
             detail = command.category,
             icon = look.icon,
-            shortcut = workspace.keymap.keysFor(command.id),
+            shortcut = keysReaching(workspace, command.id),
             keywords = command.keywords,
         ) {
             workspace.recentCommands.ran(command.id)

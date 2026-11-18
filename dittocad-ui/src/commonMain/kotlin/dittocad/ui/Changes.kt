@@ -55,7 +55,26 @@ private fun partsChange(before: Document, after: Document): String? {
         removed.size == 1 && added.isEmpty() -> "Remove part ${removed.single().name}"
         added.isNotEmpty() || removed.isNotEmpty() -> "Change the parts"
         changed.size == 1 -> changed.single().let { (old, new) -> partChange(old, new) ?: "Change ${new.name}" }
-        changed.size > 1 -> "Change ${changed.size} parts"
+        changed.size > 1 -> sameChange(changed) ?: "Change ${changed.size} parts"
+        else -> null
+    }
+}
+
+/**
+ * What one edit did to each of several parts alike, as a setting set on several picked at once: "Ignore overlaps on 17
+ * parts", "Set material of 3 parts", "Set width on 4 parts"; null where they changed in different ways.
+ */
+private fun sameChange(changed: List<Pair<Part, Part>>): String? {
+    val count = changed.size
+    return when {
+        changed.all { (old, new) -> old.copy(ignoreOverlaps = new.ignoreOverlaps) == new } ->
+            changed.map {
+                it.second.ignoreOverlaps
+            }.distinct().singleOrNull()?.let { "${if (it) "Ignore" else "Count"} overlaps on $count parts" }
+        changed.all { (old, new) -> old.copy(features = new.features) == new && materialsOnly(old, new) } -> "Set material of $count parts"
+        changed.all { (old, new) -> old.copy(parameters = new.parameters) == new } ->
+            changed.flatMap { (old, new) -> new.parameters.filter { it !in old.parameters }.map { it.name } }.distinct().singleOrNull()
+                ?.let { "Set $it on $count parts" }
         else -> null
     }
 }
@@ -159,10 +178,16 @@ private fun featuresChange(before: Part, after: Part): String? {
                 else -> featureChange(old, new)
             }
         }
-        changed.size > 1 -> "Change ${changed.size} volumes"
+        changed.size > 1 -> suppressedAll(changed) ?: "Change ${changed.size} volumes"
         else -> null
     }
 }
+
+/** Several features suppressed together, or applied together, and nothing else: "Suppress 4 features"; null else. */
+private fun suppressedAll(changed: List<Pair<Feature, Feature>>): String? =
+    changed.takeIf { all -> all.all { (old, new) -> old.copy(suppressed = new.suppressed) == new } }
+        ?.map { it.second.suppressed }?.distinct()?.singleOrNull()
+        ?.let { "${if (it) "Suppress" else "Apply"} ${changed.size} features" }
 
 /** A face move's edit, named for what it makes of its face: "Extend top of plate", "Cut top of plate"; null for any other. */
 private fun faceMoveChange(part: Part, feature: Feature): String? = (feature.definition as? FaceMoveFeature)?.let {

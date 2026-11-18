@@ -71,8 +71,15 @@ fun ToolButton(icon: ImageVector, description: String, lit: Boolean, enabled: Bo
 private val TOOL_BUTTON = 36.dp
 private val TOOL_ICON = 22.dp
 
-/** A command's keys as a tooltip adds them, " (Ctrl+K)", or nothing for a command without keys. */
-fun keysOf(workspace: Workspace, command: String): String = workspace.keymap.keysFor(command)?.let { " ($it)" }.orEmpty()
+/** A command's keys as a tooltip adds them, " (Ctrl+K)" or " (P, F)", or nothing for a command no keys reach. */
+fun keysOf(workspace: Workspace, command: String): String = keysReaching(workspace, command)?.let { " ($it)" }.orEmpty()
+
+/**
+ * The keys that run [command]: its own, or for a way of a hold menu without keys of its own, its tool's keys and then
+ * its letter in the menu, "P, F"; null where no keys reach it.
+ */
+fun keysReaching(workspace: Workspace, command: String): String? = workspace.keymap.keysFor(command)
+    ?: HoldTools.menuOf(command)?.let { (tool, way) -> workspace.keymap.keysFor(tool.tool)?.let { "$it, ${way.letter}" } }
 
 // What the bar offers, in its order.
 private val CREATES =

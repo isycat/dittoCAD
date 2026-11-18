@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.TWO_PI
@@ -171,11 +172,23 @@ internal class Simplifier(
         if (edges.size != 2) return false
         val (a, b) = edges.toList()
         if (endsAt(a.curve, vertex)) return false
+        val faces = uses.getValue(a).map { it.first }.toSet()
         return !a.isClosed &&
             !b.isClosed &&
-            a.curve.coincidesWith(b.curve, tolerance) &&
-            uses.getValue(a).map { it.first }.toSet() == uses.getValue(b).map { it.first }.toSet() &&
+            faces == uses.getValue(b).map { it.first }.toSet() &&
+            (a.curve.coincidesWith(b.curve, tolerance) || onePlanesLine(a, b, faces)) &&
             closesRound(a, b, vertex)
+    }
+
+    /**
+     * Whether [a] and [b], lines between the same two flat [faces] that cross, lie on the one line those planes meet in:
+     * two planes meet along no other, so a vertex between such edges with no third face is no corner, however loosely a
+     * file drew each edge's line (a wall's foot 0.3 microns off the wall, report 632, split in two where nothing meets it).
+     */
+    private fun onePlanesLine(a: Edge, b: Edge, faces: Set<Face>): Boolean {
+        if (a.curve !is Line || b.curve !is Line || faces.size != 2) return false
+        val planes = faces.map { it.surface as? Plane ?: return false }
+        return (planes[0].frame.z cross planes[1].frame.z).length > tolerance.angular
     }
 
     /**

@@ -167,8 +167,8 @@ the pointer.
 - The construction tools have keys of their own: P plane, L line, O point (with whole volumes picked, M, R
   and S open the move tool with its arrows, its rings or its scale handle; with two points picked, M moves point to
   point; in a sketch, L and R are the sketch's line and rectangle).
-- **Tap** (pressed and released before the long-press time, the platform's `longPressTimeoutMillis`, never a
-  constant): runs the command. A tool started by a tap is used once and ends: one circle, one plane, one point.
+- **Tap** (pressed and released before the hold time, Settings, General, "Hold time", 300 ms at first; every hold, a
+  key's, a button's or a press on the model's, reads that one setting, never a constant; owner report 626): runs the command. A tool started by a tap is used once and ends: one circle, one plane, one point.
   - The line tool is the exception the user chooses: Settings, "Line tool repeats" (on by default). While it is on, a
     tapped line tool keeps drawing joined lines until Escape, Enter, or another tool.
 - **Hold** (still down at the long-press time): the tool's button lights at once, so the hold is seen to be
@@ -190,10 +190,11 @@ A tool that can be done more than one way (a plane: on a face, through three poi
 tone of borders (the theme's outline variant), never the icon's colour or an accent, set apart from the glyph so it
 does not read as part of the icon. It indicates that a menu is there; it does not set the button apart from the others. HoldToolsTest checks its
 size, place and tone. The hold menu opens by holding the tool's key or its button ([§2](#2-keys-tap-hold-and-release)),
-or at once by a click on the button's corner round the mark.
+at once by a right click on the button (owner report 612), or by a click on the button's corner round the mark.
 
 - **Each way is a command of its own**, with its name ("Plane from 3 points"), its icon, and its own rebindable key;
-  the palette (Ctrl+Space) lists each one.
+  the palette (Ctrl+Space) lists each one. Its tooltip, its palette row and its menu row name the keys that reach it:
+  its own, or its tool's key and then its letter in the menu, "P, F" (owner report 627; HoldInputsTest).
 - **Every way can be chosen, whatever is picked.** The menu's rows never move, vanish or grey out (the layout never
   shifts); the first row the picks place is lit. A way chosen whose picks place it is placed at once. A way chosen
   whose picks are not all there opens as an operation ([§11](#11-tools-open-set-up-show-confirm)), what is picked
@@ -521,6 +522,10 @@ Already built, each held by its test:
   within 30° of the reference plane, that of a face next to the edge selected before, else of the edge's face the view
   sees more squarely; a box's face comes as one chain, its upright edges left out: EdgeChainTest (owner, 2026-11-16). A
   fillet or chamfer blends its edges as picked, never their tangent chain on its own: BlendCommandTest (report 501);
+  edges picked that make a whole chain are kept as that chain, found again on what the features before the blend
+  leave, so moving a feature above or below the blend, editing it or putting one in makes what picking the chain then
+  would: a corner round dragged above a fillet of a loop adds its edge to the loop (report 642, ChainReorderTest,
+  BlendChainPickTest);
 - the right button's menu is the item's under the pointer, and on empty space the view's: ContextMenuTest;
 - a long press on the model opens the hold menu of everything pickable under the pointer, nearest first:
   WindowContentTest (report 286);
@@ -557,7 +562,8 @@ Already built, each held by its test:
 - A row of the elements panel shows an eye only where it holds something of its own to hide; a hold between faces
   leads to the faces it holds, and an edit of faces another feature made leads to the volumes it edits (report 473):
   RowEndsTest. The inspector's rows step evenly, a row of choices as tall as a row with a field (report 472):
-  InspectorSpacingTest.
+  InspectorSpacingTest. A row of choices never clips or wraps an option's name: names that will not fit side by side
+  go onto the next line, each whole (report 646): ChoiceFitsTest.
 - The view menu (the eye at the status line's end) holds only how the view looks now: the projection, ortho when
   face-on, the grid and Reset view. A preference kept between runs (which sizes a face shows, what the view orbits
   about, when handles show, edge smoothing, selection through objects) is in Settings, View, and not in the menu
@@ -581,6 +587,25 @@ Already built, each held by its test:
   assembly) has `InheritedMark` beside it: a small icon whose tooltip says where it is set ("Set on Felni_1:1"), a link
   like any other, lighting the source while pointed at and selecting it on a click. No caption under the control says
   so: InheritedMarkTest.
+
+- **Warnings are yellow, failures red**. Something worth knowing
+  where nothing failed (an overlap, a drop refused, two commands on one key) is in the theme's `WarningColour`, with
+  `WarningContainer` behind its words where they need a ground; `colorScheme.error` is for what failed alone (a
+  feature that failed, a value that cannot be taken, constraints that cannot all hold): WarningSurfaceTest.
+- **Names of things are links**. Wherever the inspector names something
+  picked or something another thing lies on, it is a `PickLink`: underlined, pointing at it lights the thing, a click
+  picks it. Parts picked are counted as parts, assemblies as assemblies, never as volumes: WarningSurfaceTest.
+- **A part's state is a mark on it, the document's settings under the document** (owner report 622). How a part moves
+  is a lock beside its name with its tooltip; nothing of a part's stands under the "Document parameters" heading, which
+  comes last: WarningSurfaceTest.
+
+- **Settings of several**. With several parts or assemblies picked,
+  the inspector lists each as a link, then the settings every one of them has, each once: Ignore overlaps, and for
+  parts the material and the parameters of one name and one dimension in all of them. Where their values differ the
+  control says Mixed (a switch's dash, a grey swatch, an empty field). A change sets it on every one in one undo step
+  named for how many it changed ("Ignore overlaps on 17 parts"); an instance stands for its source, once. Parameters
+  only some of them have are left out, as a value set on all could not reach them. Built from the per-item settings,
+  never by hand for each kind of selection: BatchSettingsTest.
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -738,9 +763,9 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume and flat face | Frame selection, Hide, Isolated view, Cut, Pattern, Mirror |
 | volume and cylindrical face | Frame selection, Hide, Isolated view, Pattern |
 | volume and straight edge | Frame selection, Hide, Isolated view, Pattern |
-| volume and construction plane | Delete, Frame selection, Group into a new element, Hide, Isolated view, Cut, Mirror |
-| volume and construction line | Delete, Frame selection, Group into a new element, Hide, Isolated view, Pattern |
-| 2 volumes | Delete, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
+| volume and construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Cut, Mirror |
+| volume and construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Pattern |
+| 2 volumes | Delete, Suppress, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
 | flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Turn face, Point at centroid, Point where line meets plane |
 | sketch | Delete, Suppress, Frame selection, Edit, Group into a new element, Extrude, Cut, Revolve |
 | element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Cut, Scale, Set origin |

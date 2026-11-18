@@ -8,6 +8,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.unlessDropped
+import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -115,7 +116,7 @@ object Shells {
         distance: Double,
         tolerance: Tolerance = Tolerance.DEFAULT,
         going: () -> Boolean,
-    ): Outcome<Body>? = unlessDropped { outcomeOf { FaceMoves.moved(body, face, distance, tolerance, going = going) } }
+    ): Outcome<Body>? = unlessDropped { wanting(going) { outcomeOf { FaceMoves.moved(body, face, distance, tolerance, going = going) } } }
 
     /**
      * How far [face] of [body] moves along its outward normal, in and out, as [moveFace] moves it: the stretch round
@@ -135,7 +136,7 @@ object Shells {
         face: FaceName,
         tolerance: Tolerance = Tolerance.DEFAULT,
         going: () -> Boolean,
-    ): ClosedFloatingPointRange<Double>? = unlessDropped { MoveRange(body, face, tolerance, going).found() }
+    ): ClosedFloatingPointRange<Double>? = unlessDropped { wanting(going) { MoveRange(body, face, tolerance, going).found() } }
 
     /**
      * How far [face] of [body] goes each way before the faces round it can no longer be made to meet, found from
@@ -147,7 +148,7 @@ object Shells {
         face: FaceName,
         tolerance: Tolerance = Tolerance.DEFAULT,
         going: () -> Boolean = { true },
-    ): ClosedFloatingPointRange<Double>? = unlessDropped { MoveRange(body, face, tolerance, going).horizons() }
+    ): ClosedFloatingPointRange<Double>? = unlessDropped { wanting(going) { MoveRange(body, face, tolerance, going).horizons() } }
 
     /** What the walls of a shell's opening through a flat face are named after, beside the face. */
     private const val OPENING = "opening"

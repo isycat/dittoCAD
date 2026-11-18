@@ -143,6 +143,9 @@ class Workspace(
     val viewing = Viewing(preferences)
     val motionSettings = MotionSettings(preferences)
     val modelling = Modelling(preferences)
+
+    /** How long a key or a press is held to be a hold, as chosen in the settings. */
+    val holdTime = HoldTime(preferences)
     val codeThemes = CodeThemeChoice(preferences)
 
     /** The offer to open dittoCAD's files on a double click, made as the window opens. */

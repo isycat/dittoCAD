@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.coincident
+import dittocad.kernel.boolean.runOnReach
 import dittocad.kernel.boolean.withWallsRunOnBeside
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
@@ -32,7 +33,8 @@ internal object FaceMoves {
      */
     fun moved(body: Body, face: FaceName, distance: Double, tolerance: Tolerance, ready: Ready = Ready(), going: () -> Boolean): Body =
         refusingFaults(face) {
-            val laid = body.withWallsRunOnBeside(face, tolerance)
+            val reach = body.runOnReach(distance)
+            val laid = ready.laid(body, reach) { body.withWallsRunOnBeside(face, tolerance, reach) }
             // A round that fills the whole way between two walls moves with them ([slotRound]).
             if (slotRound(laid, face, tolerance.over(laid))) {
                 movedAlone(laid, face, distance, tolerance, going, chain = true)
@@ -49,6 +51,8 @@ internal object FaceMoves {
         private var bare: Lazy<Outcome<Rounds.Sharp>>? = null
         private var plugged: Lazy<Bores.Filled?>? = null
         private var rounds: Lazy<Boolean>? = null
+        private var runFrom: Body? = null
+        private val run = HashMap<Double, Body>()
 
         /** What is kept for moves of the face on the body with its fillets off, and on the one with its holes filled. */
         val under: Ready by lazy { Ready() }
@@ -59,6 +63,15 @@ internal object FaceMoves {
         fun filled(make: () -> Bores.Filled?): Bores.Filled? = (plugged ?: lazyOf(make()).also { plugged = it }).value
 
         fun beside(make: () -> Boolean): Boolean = (rounds ?: lazyOf(make()).also { rounds = it }).value
+
+        /**
+         * [body] with the walls beside the face run on [reach], made once for every trial move that runs them on so far:
+         * made anew, each wall would be a new surface whose bends and searches were worked out again at every move.
+         */
+        fun laid(body: Body, reach: Double, make: () -> Body): Body {
+            if (runFrom !== body) run.clear().also { runFrom = body }
+            return run.getOrPut(reach, make)
+        }
     }
 
     /** What [work] gives, a fault of the kernel's own in it said as a move of [face] refused. */

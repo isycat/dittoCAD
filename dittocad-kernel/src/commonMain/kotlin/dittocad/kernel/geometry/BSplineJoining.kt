@@ -3,6 +3,7 @@ package dittocad.kernel.geometry
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.sqrt
 
 /*
@@ -162,8 +163,9 @@ private const val WEIGHT_MATCH = 1e-9
  * a border that closes round on itself, or where the lines close to a point.
  */
 fun BSplineSurface.runOnPastBorders(reach: Double, tolerance: Tolerance): BSplineSurface {
+    runOnKnown?.takeIf { it.first == reach to tolerance }?.let { return it.second }
     val run = onPast(reach, tolerance).transposed().onPast(reach, tolerance).transposed()
-    return if (run == this) this else run
+    return (if (run == this) this else run).also { runOnKnown = (reach to tolerance) to it }
 }
 
 /** This surface run on past both ends of u, each line along u straight on the way it leaves. */
@@ -172,7 +174,12 @@ private fun BSplineSurface.onPast(reach: Double, tolerance: Tolerance): BSplineS
     val clamped = clamped()
     val after = clamped.followedBy(clamped.runOn(reach), tolerance) ?: return this
     val reversed = after.reversedU()
-    return reversed.followedBy(reversed.runOn(reach), tolerance)?.reversedU() ?: this
+    val before = reversed.runOn(reach)
+    val run = reversed.followedBy(before, tolerance)?.reversedU() ?: return this
+    // The piece laid on before the first row would put every parameter of the file's own surface off by its span: a
+    // point on it keeps the parameters it had, as curves traced on the file's surface carry them.
+    val shift = before.knotsU.last() - before.knotsU.first()
+    return run.copy(knotsU = run.knotsU.map { it - shift })
 }
 
 /** Whether each line of the net along u ends apart from where it starts, none closing to a point. */
@@ -194,13 +201,21 @@ private fun BSplineSurface.runOn(reach: Double): BSplineSurface {
         if (legs[j].length > 0.0) legs[j] / longest else (last[j] - net.first()[j]).normalized()
     }
     val span = (knotsU.last() - knotsU.first()) * reach / maxOf(net.first().indices.maxOf { net.first()[it].distanceTo(last[it]) }, reach)
-    val rows = (0..degreeU).map { k -> last.indices.map { j -> last[j] + ways[j] * (reach * k / degreeU) } }
+    // Laid in pieces each about as long as the surface's last, so the spread of points its bends and searches are read
+    // at lies no sparser on it than on the surface: one long piece would have each point of the spread stand for the
+    // surface far about it, and every search near it would go as finely as the sharpest bend that far round.
+    val pieces = ceil(reach / (longest * degreeU)).toInt().coerceIn(1, RUN_PIECES)
+    val rows = (0..degreeU * pieces).map { k -> last.indices.map { j -> last[j] + ways[j] * (reach * k / (degreeU * pieces)) } }
+    val joints = (1 until pieces).flatMap { piece -> List(degreeU) { span * piece / pieces } }
     return BSplineSurface(
         degreeU,
         degreeV,
-        List(degreeU + 1) { 0.0 } + List(degreeU + 1) { span },
+        List(degreeU + 1) { 0.0 } + joints + List(degreeU + 1) { span },
         knotsV,
         rows,
-        weights?.let { w -> List(degreeU + 1) { w.last() } },
+        weights?.let { w -> List(rows.size) { w.last() } },
     )
 }
+
+/** How many pieces at most a wall runs on in. */
+private const val RUN_PIECES = 64

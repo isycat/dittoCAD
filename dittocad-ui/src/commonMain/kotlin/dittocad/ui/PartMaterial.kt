@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.runtime.Composable
 import dittocad.exchange.step.Colour
+import dittocad.model.document.Document
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Material
 import dittocad.model.document.PartId
@@ -34,14 +35,25 @@ internal fun Session.partMaterialsMixed(part: PartId): Boolean {
 }
 
 /** Sets [material] on every volume of [part], or takes theirs away where it is null, as one step: "Set material of Wheel". */
-internal fun Session.setPartMaterial(part: PartId, material: Material?) {
+internal fun Session.setPartMaterial(part: PartId, material: Material?) = changeDocument(withPartMaterial(document, part, material))
+
+/** [document] with [material] on every volume of [part], its source's where it is an instance. */
+internal fun Session.withPartMaterial(document: Document, part: PartId, material: Material?): Document {
     val owner = materialOwner(part)
     val makers = volumeMakers(owner)
-    changeDocument(
-        document.updatingPart(owner) { of ->
-            of.copy(features = of.features.map { if (it.id in makers) it.copy(material = material) else it })
-        },
-    )
+    return document.updatingPart(owner) { of ->
+        of.copy(
+            features = of.features.map {
+                if (it.id in
+                    makers
+                ) {
+                    it.copy(material = material)
+                } else {
+                    it
+                }
+            },
+        )
+    }
 }
 
 /** The part inspector's material row: the material its volumes share, or the part's own colour, and where it comes from. */

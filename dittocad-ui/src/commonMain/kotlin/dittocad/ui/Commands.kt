@@ -67,6 +67,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintKind
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
@@ -145,6 +146,7 @@ object Commands {
     const val ROW_DOWN = "selection.row-down"
     const val PASTE = "edit.paste"
     const val SUPPRESS_FEATURE = "feature.suppress"
+    const val APPLY_FEATURES = "feature.apply"
     const val PALETTE = "view.command-palette"
     const val FRAME_ALL = "view.frame-all"
     const val FRAME_SELECTION = "view.frame-selection"
@@ -327,18 +329,6 @@ object Commands {
                 else -> session.deleteMakersOf(session.view.selection.picks.faces)
             }
         },
-        Command(
-            SUPPRESS_FEATURE,
-            SUPPRESS,
-            EDIT,
-            Icons.Outlined.Block,
-            forSelection = true,
-            available = { it.onPart { session -> session.selectedFeature() != null } },
-            looks = { workspace ->
-                workspace.front?.let { session -> session.selectedFeature()?.let(session.part::featureOrNull) }
-                    ?.let { if (it.suppressed) Look(APPLY, Icons.Outlined.CheckCircle) else Look(SUPPRESS, Icons.Outlined.Block) }
-            },
-        ) { it.session.update(checkNotNull(it.session.selectedFeature())) { feature -> feature.copy(suppressed = !feature.suppressed) } },
         Command(
             FRAME_ALL,
             "Frame all",
@@ -702,7 +692,8 @@ object Commands {
                 workspace.session.mirror(repeated, plane)
             }
         },
-    ) + copyAsInstanceCommand(CREATE) + partMaterialCommand(CREATE) + patternPartsCommand(CREATE) + mirrorPartsCommand(CREATE) +
+    ) + copyAsInstanceCommand(CREATE) + suppressCommands(EDIT) + partMaterialCommand(CREATE) + patternPartsCommand(CREATE) +
+        mirrorPartsCommand(CREATE) +
         Primitive.entries.map { primitive ->
             Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
                 it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))

@@ -400,6 +400,12 @@ class PartView(internal val session: Session) {
     /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
     internal val faceReach = FaceReach({ selection }) { work, done -> session.evaluations.runAside(work, done) }
 
+    /**
+     * The net volume of what is picked, as written on the model: worked out where the selection or what it measures
+     * changed, never again for each frame the view turns (owner report 628).
+     */
+    internal val netVolumeNotes: List<Annotation> by derivedStateOf { session.netVolumeShown() }
+
     /** The areas and centroids of the faces picked, each measured aside. */
     internal val faceMeasures = FaceMeasures { work, done -> session.evaluations.runAside(work, done) }
 

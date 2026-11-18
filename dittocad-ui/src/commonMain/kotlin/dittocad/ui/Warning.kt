@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
 
 /**
  * Something the user may want to know of where nothing failed, in [words]: two parts that overlap, a pair of parts not
@@ -72,11 +73,11 @@ internal fun WarningsSign(session: Session) {
             Modifier.pointerTarget().clickable { open = true }.padding(end = 8.dp).testTag(WARNINGS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Outlined.WarningAmber, WARNINGS_TITLE, Modifier.size(WARNING_ICON), tint = colors.tertiary)
+            Icon(Icons.Outlined.WarningAmber, WARNINGS_TITLE, Modifier.size(WARNING_ICON), tint = WarningColour)
             Text(
                 "${warnings.size}",
                 style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
-                color = colors.tertiary,
+                color = WarningColour,
                 modifier = Modifier.padding(start = 3.dp),
             )
         }
@@ -105,7 +106,13 @@ internal fun WarningsSign(session: Session) {
  * the list is too narrow for it, never wrapped (a part's name from a file can run to a hundred letters).
  */
 @Composable
-private fun WarningRow(warning: Warning, onClick: () -> Unit) = DropdownMenuItem(
+private fun WarningRow(warning: Warning, onClick: () -> Unit) = HoverTooltip(tooltip = { Tip(warning.words) }) {
+    WarningItem(warning, onClick)
+}
+
+// A warning's row, as tall as its two lines: a menu item grows with what it holds (owner report 619: rows chopped up).
+@Composable
+private fun WarningItem(warning: Warning, onClick: () -> Unit) = DropdownMenuItem(
     text = {
         Column {
             Text(warning.about, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -122,7 +129,7 @@ private fun WarningRow(warning: Warning, onClick: () -> Unit) = DropdownMenuItem
     },
     onClick = onClick,
     enabled = warning.pick != null,
-    modifier = Modifier.width(WARNINGS_WIDTH).pointerTarget(),
+    modifier = Modifier.width(WARNINGS_WIDTH).pointerTarget().testTag(WARNING_ROW),
 )
 
 /** How many overlaps are not warned of, said at the foot of the warnings. */
@@ -136,6 +143,7 @@ internal fun thinnerInWords(count: Int, threshold: String): String =
 /** Marks the warning sign, and the list of warnings it opens. */
 const val WARNINGS = "warnings"
 const val WARNINGS_MENU = "warnings-menu"
+const val WARNING_ROW = "warning-row"
 
 /** What the warning sign is called. */
 const val WARNINGS_TITLE = "Warnings"

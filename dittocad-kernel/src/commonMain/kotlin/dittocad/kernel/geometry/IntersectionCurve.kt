@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Transform
@@ -215,6 +216,7 @@ internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, b
         // By the rates the change was read from: read again, a rate of next to nothing may fall the other side of it.
         bend <= ROOT_BEND -> if (changes) listOf(monotoneRoot(rate, from.first, to.first, from.second, to.second)) else emptyList()
         else -> {
+            stillWanted()
             val middle = (from.first + to.first) / 2
             val atMiddle = middle to rate(middle)
             if (listOf(from, atMiddle, to).all { abs(it.second) <= FLAT_RATE }) {

@@ -49,7 +49,11 @@ fun rowsInWords(selection: Selection.Rows): String {
     val picks = onModel.map { it.picks }
     return listOf(
         selection.rows.count { it is Selection.Element } to ("element" to "elements"),
-        selection.rows.count { it !is Selection.Element && it !in onModel } to ("volume" to "volumes"),
+        // Parts are parts, and assemblies assemblies, never volumes.
+        selection.rows.count { it is Selection.Part } to ("part" to "parts"),
+        selection.rows.count { it is Selection.Assembly } to ("assembly" to "assemblies"),
+        selection.rows.count { it !is Selection.Element && it !is Selection.Part && it !is Selection.Assembly && it !in onModel } to
+            ("volume" to "volumes"),
         picks.sumOf { it.faces.size } to ("face" to "faces"),
         picks.sumOf { it.edges.size } to ("edge" to "edges"),
         picks.sumOf { it.vertices.size } to ("vertex" to "vertices"),

@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
@@ -677,6 +678,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         val curvatures = arrayListOf<Double>()
         var ahead = heading
         repeat(MAX_STEPS) {
+            stillWanted()
             val (next, curvature) = step(points.last(), ahead) ?: return points to curvatures
             points += next
             curvatures += curvature
@@ -729,6 +731,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         val tangents = arrayListOf(direction)
         var heading = direction
         repeat(MAX_STEPS) {
+            stillWanted()
             val here = points.last()
             val ended = closing(here, heading, seed, points.size)?.let { Walk(points, tangents, curvatures + it, true) }
                 ?: arrival(here, heading)?.let { Walk(points + it.point, tangents, curvatures + it.bend, false, it.heading) }

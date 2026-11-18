@@ -16,6 +16,8 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -71,8 +73,33 @@ class FollowedThroughTest {
         assertEquals(body.faces.size, moved.faces.size, "the same faces")
     }
 
+    /**
+     * A move dropped while the curve is followed stops there, within a step: the walk along it asks whether the move is
+     * still wanted at every step, as the move itself asks only between its stages. A range dropped on the DC motor file
+     * ran on for a minute and more in one trace.
+     */
+    @Test
+    fun aMoveDroppedWhileItsCurveIsFollowedStopsThere() {
+        val body = block()
+        val round = body.faces.single { it.surface is BSplineSurface }
+        val axis = round.edges.first { it.curve is Line }.let { (it.endVertex.position - it.startVertex.position).normalized() }
+        val end = body.faces.first { face ->
+            face.surface !is BSplineSurface &&
+                abs(face.normalAt(face.edges.first().midpoint) dot axis) > 0.99
+        }
+        var asks = 0
+        assertNotNull(Shells.moveFaceWhile(body, end.name, -MOVE) { asks++ >= 0 })
+        assertTrue(asks >= WALK_ASKS, "asked $asks times")
+        var dropped = 0
+        assertNull(Shells.moveFaceWhile(body, end.name, -MOVE) { dropped++ < asks / 2 })
+        assertEquals(asks / 2 + 1, dropped, "asked no more once dropped")
+    }
+
     private companion object {
         const val RADIUS = 5.0
+
+        // Asked at every step of the walk along the curve, not only between the move's stages.
+        const val WALK_ASKS = 20
         const val MOVE = 3.0
 
         // The search of the region about the edge looked at 392.

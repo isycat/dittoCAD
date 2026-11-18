@@ -17,9 +17,13 @@ internal fun Session.ignoresOverlaps(part: PartId): Boolean = document.parts.fir
 } == true
 
 /** The outermost assembly [part] is in, at any depth, whose overlaps are ignored; null where none is. */
-internal fun Session.ignoringAssemblyOf(part: PartId): AssemblyId? {
+internal fun Session.ignoringAssemblyOf(part: PartId): AssemblyId? =
+    document.parts.firstOrNull { it.id == part }?.assembly?.let { ignoringAssemblyAbove(it) }
+
+/** The outermost of [assembly] and the assemblies it is in whose overlaps are ignored; null where none is. */
+internal fun Session.ignoringAssemblyAbove(assembly: AssemblyId): AssemblyId? {
     val byId = document.assemblies.associateBy { it.id }
-    val chain = generateSequence(document.parts.firstOrNull { it.id == part }?.assembly) { byId[it]?.parent }.take(byId.size + 1)
+    val chain = generateSequence(assembly) { byId[it]?.parent }.take(byId.size + 1)
     return chain.lastOrNull { byId[it]?.ignoreOverlaps == true }
 }
 

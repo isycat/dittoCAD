@@ -23,7 +23,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** Parts placed into each other's space: said in the inspector and drawn in red where they overlap, out of the pointer's reach. */
+/** Parts placed into each other's space: warned of, and drawn in the warning colour where they overlap, out of the pointer's reach. */
 class ClashTest {
     private val p2 = PartId("P2")
 
@@ -70,7 +70,7 @@ class ClashTest {
         assertEquals(emptyList(), crowded.clashBodies(), "no overlap drawn while no warning is picked")
         val first = crowded.clashes().single { setOf(it.a, it.b) == setOf(PartId("P1"), p2) }
         val warning = crowded.warnings().single { it.words == crowded.clashInWords(first) }
-        assertEquals(crowded.clashInWords(first), "Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3")
+        assertEquals(crowded.clashInWords(first), "Part 1 and Other overlap by ${Units.shown.volume(500.0)}")
         val before = crowded.view.camera
         assertNotNull(warning.pick).invoke()
         assertEquals(first, crowded.pickedClash())
@@ -86,7 +86,7 @@ class ClashTest {
 
     @Test
     fun cubesPlacedHalfIntoEachOtherClashAndTheOverlapIsDrawnOnlyPickedAndNeverPicked() {
-        assertEquals(listOf("Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3"), session.clashesOf(p2))
+        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), session.clashesOf(p2))
         assertTrue(session.view.shown.faces.none { clashing(it.body) }, "not drawn while not picked")
         session.showClash(session.clashes().single())
         val overlap = session.view.shown.faces.filter { clashing(it.body) }
@@ -155,7 +155,7 @@ class ClashTest {
         crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to Transform.translation(Vec3(0.0, 60.0, 0.0)))))
         assertNull(crowded.clashSearch, "moved clear, no pair is left to ask")
         assertEquals(settled + 2, Booleans.runs)
-        assertEquals(listOf("Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3"), crowded.clashesOf(null))
+        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), crowded.clashesOf(null))
     }
 
     /**
@@ -194,6 +194,26 @@ class ClashTest {
         assertEquals(1, search.found().clashes.size, "what was found before it was dropped")
     }
 
+    /**
+     * An edit made while the search runs drops it, but not what it found: the next search starts from the pairs it had
+     * answered, of parts unchanged and standing where they stood. Before, it started from the clashes last shown, so
+     * every pair answered since was asked again, and edits made faster than the search finished kept it from finishing.
+     */
+    @Test
+    fun anEditWhileTheSearchRunsKeepsThePairsItAnswered() {
+        val behind = Behind()
+        val crowded = Session(three, "edited midway", evaluations = behind).also { it.view.enterPart(null) }
+        val start = Booleans.runs
+        behind.waiting.removeFirst()()
+        assertEquals(start + 1, Booleans.runs, "one pair answered: the first two parts, which the edit leaves be")
+        assertNull(crowded.clashing, "nothing shown yet")
+        val third = crowded.document.parts.last().id
+        crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to Transform.translation(Vec3(0.0, 6.0, 0.0)))))
+        while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()
+        assertEquals(start + 3, Booleans.runs, "the moved part's two pairs, and not the pair answered before the edit")
+        assertEquals(3, crowded.clashes().size)
+    }
+
     /** The clashes a drag keeps while it goes on are found again once it ends: parts dragged apart clash no longer. */
     @Test
     fun clashesAreFoundAgainOnceADragEnds() {
@@ -207,7 +227,7 @@ class ClashTest {
         drag(20.0)
         assertEquals(emptyList(), session.clashes(), "dragged clear")
         drag(5.0)
-        assertEquals(listOf("Part 1 and Other overlap by ${Units.written.length(500.0)}\u00b3"), session.clashesOf(p2), "dragged back")
+        assertEquals(listOf("Part 1 and Other overlap by ${Units.shown.volume(500.0)}"), session.clashesOf(p2), "dragged back")
     }
 
     private companion object {

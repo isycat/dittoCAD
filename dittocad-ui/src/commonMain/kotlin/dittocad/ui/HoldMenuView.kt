@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
@@ -23,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -36,8 +37,8 @@ const val HOLD_MARK = "hold-mark"
 const val HOLD_MARK_AREA = "hold-mark-area"
 
 /**
- * A tool's button with a hold menu (docs/ux-standards.md §3): a click taps it ([tapTool]); a press held past the
- * long-press time opens its menu of ways, every way the selection cannot use shown disabled in its place. The hold mark,
+ * A tool's button with a hold menu (docs/ux-standards.md §3): a click taps it ([tapTool]); a right click, or a press
+ * held past the long-press time, opens its menu of ways, the first the picks place lit. The hold mark,
  * a small dim triangle on its lower right edge in the border's tone, apart from its icon, says it has one: it indicates,
  * and does not set the button apart (owner, 2026-11-16); a click on that corner opens the menu at once.
  */
@@ -66,11 +67,18 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
     }
 }
 
-/** Waits for each press here and, where it is still down at the long-press time, calls [opens] and keeps its release from clicking. */
+/**
+ * Waits for each press here: a right click calls [opens] at once; a press still down at the long-press time calls it and keeps its release from clicking.
+ */
 private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.holdOpens(opens: () -> Unit) = awaitEachGesture {
-    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-    val letGo = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
+    val press = awaitPointerEvent(PointerEventPass.Initial).takeIf { it.type == PointerEventType.Press } ?: return@awaitEachGesture
+    val letGo = if (press.buttons.isSecondaryPressed) {
+        null
+    } else {
+        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
+    }
     if (letGo == null) {
+        press.changes.forEach { it.consume() }
         opens()
         waitForUpOrCancellation(PointerEventPass.Initial)?.consume()
     }

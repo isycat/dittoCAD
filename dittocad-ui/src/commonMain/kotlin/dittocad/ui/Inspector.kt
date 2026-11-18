@@ -258,9 +258,25 @@ private fun Inspected(session: Session, selection: Selection) {
             is Selection.Vertices -> VerticesInspector(session, selection)
             is Selection.Mixed -> MixedInspector(selection)
             is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { ElementInspector(session, it) }
-            // Each row picked, by name, as the elements panel shows it.
+            // Each row picked, by name, as the elements panel shows it: a link to it alone (owner report 620).
             is Selection.Rows -> {
-                selection.rows.forEach { row -> Heading(inspectorTitle(session, row)) }
+                selection.rows.forEach { row ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PickLink(session, row, inspectorTitle(session, row))
+                        // An instance is marked, its settings its source's (owner report 623).
+                        (row as? Selection.Part)?.let { part -> session.document.parts.firstOrNull { it.id == part.id }?.link?.source }
+                            ?.let { source ->
+                                InheritedMark(
+                                    session,
+                                    Selection.Part(source),
+                                    Icons.Outlined.Link,
+                                    instanceCaption(session.document.part(source).name),
+                                )
+                            }
+                    }
+                }
+                // What every one of them holds, set on all of them at once (owner report 623).
+                SharedSettings(session, selection.rows)
                 session.partClearanceText()?.let { ReadOnlyRow("Clearance", it) }
                 session.pickedClash()?.let { ReadOnlyRow("Overlap", "${Units.written.length(it.volume)}³") }
             }
@@ -275,7 +291,13 @@ private fun PartInspector(session: Session, part: PartId) {
     // An instance is made as its source is made, its origin and parameters the source's: marked by the link beside its
     // name, whose tooltip names the source and whose click selects it.
     val source = shown.link?.source?.let { linked -> session.document.parts.firstOrNull { it.id == linked } }
-    NameField(shown.name, source?.let { instanceMark(session, Selection.Part(it.id), it.name) }) { session.renamePart(part, it) }
+    // How it can move is a mark beside its name, never a row of the document's (owner report 622).
+    NameField(shown.name, {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            source?.let { instanceMark(session, Selection.Part(it.id), it.name)() }
+            FreedomMark(session, part)
+        }
+    }) { session.renamePart(part, it) }
     // Imported from another document, which alone changes it: its title opens that document (report 516).
     shown.from?.let { from ->
         val openFile = LocalOpenFile.current
@@ -294,23 +316,29 @@ private fun PartInspector(session: Session, part: PartId) {
     if (shown.from == null) PartMaterialRow(session, part)
     // Where its overlaps are meant, as a press fit's or a spring's, they are warned of no more (owner report 573); an
     // instance follows its source, so its switch is its source's.
+    // An assembly it is in with the switch on holds it on: shown so, marked where it is set, not to be switched here
+    // (owner report 624).
     val owner = source ?: shown
+    val held = session.ignoringAssemblyOf(owner.id)
     SwitchField(
         IGNORE_OVERLAPS,
-        owner.ignoreOverlaps,
+        owner.ignoreOverlaps || held != null,
         { session.ignoreOverlaps(owner.id, it) },
         tag = IGNORE_OVERLAPS,
-        mark = source?.let { { InheritedMark(session, Selection.Part(it.id)) } },
+        mark =
+        held?.let { { InheritedMark(session, Selection.Assembly(it)) } }
+            ?: source?.let { { InheritedMark(session, Selection.Part(it.id)) } },
+        enabled = held == null,
     )
     // A part made reflected says so: its sketches are drawn as its features make it, before the reflection.
     if (shown.reflected) Caption(REFLECTED_CAPTION)
     session.patternOf(part)?.let { PartPatternSection(session, it) }
     ParametersSection(session, ParameterScope.OfPart(part))
-    ParametersSection(session, ParameterScope.OfDocument)
-    DecimalsRow(session)
-    ReadOnlyRow("Moves", session.freedomOf(part))
     // A problem names a feature of its own part, which is selected only where that part is being edited.
     Problems(session, session.resultOf(part), fixing = session.view.inPart && part == session.active)
+    // The document's own, last, under its heading: nothing of the part's stands after it (owner report 622).
+    ParametersSection(session, ParameterScope.OfDocument)
+    DecimalsRow(session)
 }
 
 /** An assembly: its name, what it holds, and what it is an instance of where it is one. */
@@ -326,6 +354,16 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
     ) { session.renameAssembly(assembly, it) }
     if (source != null) MakeIndependentAction(session)
     session.document.whyNotUnlinkableAssembly(assembly)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
+    // Every part in it, at any depth, ignores its overlaps while this is on; one it is in holds it on (report 624).
+    val held = shown.parent?.let { session.ignoringAssemblyAbove(it) }
+    SwitchField(
+        IGNORE_OVERLAPS,
+        shown.ignoreOverlaps || held != null,
+        { session.ignoreOverlaps(assembly, it) },
+        tag = IGNORE_OVERLAPS,
+        mark = held?.let { { InheritedMark(session, Selection.Assembly(it)) } },
+        enabled = held == null,
+    )
     val parts = session.document.partsWithin(assembly).size
     ReadOnlyRow("Holds", if (parts == 1) "1 part" else "$parts parts")
     session.patternOfAssembly(assembly)?.let { PartPatternSection(session, it) }
@@ -587,7 +625,7 @@ private fun FeatureReadings(session: Session, feature: Feature) {
         is MirrorFeature -> ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
         is BlendFeature -> {
             // What it blends, each kind always shown, so a pick of one kind moves none of them.
-            ReadOnlyRow("Edges", "${definition.edges.size}")
+            ReadOnlyRow("Edges", "${definition.edgesNamed.size}")
             ReadOnlyRow("Faces", "${definition.faces.size}")
             ReadOnlyRow("Volumes", "${definition.bodies.size}")
         }
@@ -1119,7 +1157,7 @@ internal fun turnAxisName(session: Session, axis: TurnAxis): String = when (axis
     is TurnAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value)}"
     is TurnAxis.Principal -> axis.axis.name
     is TurnAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
-    is TurnAxis.Fixed -> "Where the path turned it"
+    is TurnAxis.Fixed -> "Fixed line"
 }
 
 /**

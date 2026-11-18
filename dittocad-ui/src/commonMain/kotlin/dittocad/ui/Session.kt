@@ -816,8 +816,7 @@ class Session(
      * engine ([Evaluations.hasBesides]), the search waits for [searchClashes]: an opening never waits for it.
      */
     private fun findClashes(made: Document) {
-        clashSearch?.drop()
-        clashSearch = null
+        val before = dropClashSearch()
         if (made.parts.size < 2) {
             clashing = null
             return
@@ -828,7 +827,7 @@ class Session(
         val meshOf = { id: PartId, body: Body -> parts[id]?.meshes?.byBody?.get(body)?.first }
         val search = Clashing.Search(made, { id: PartId ->
             parts[id]?.evaluation ?: unevaluated.evaluation
-        }, placing, clashing, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE)
+        }, placing, before, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE)
         if (search.done) {
             clashing = search.found()
             return

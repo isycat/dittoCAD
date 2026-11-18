@@ -1145,8 +1145,9 @@ data class Document(
         // interaction splits it into a linked copy for each volume. Version 115 a face turn folded into what made the face.
         // Version 116 a construction plane at an angle about a line. Version 117 the Turns of faces made before folded
         // into what made each face as the file is read. Version 118 the document's overlap warning threshold, and an
-        // assembly's overlaps ignored.
-        const val VERSION = 118
+        // assembly's overlaps ignored. Version 119 a chain of linked edges a fillet or chamfer picked whole, found again on
+        // the volume the features before it leave.
+        const val VERSION = 119
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

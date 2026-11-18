@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Matrix3
@@ -260,14 +261,50 @@ private fun nearer(gap: Double, other: Double): Boolean = gap < other * (1.0 - S
  * the most any of them does, in the share of the square of that reach. Off a curve [axis] is its unit tangent, and off a
  * surface ([plane]) its unit normal.
  */
-private fun leastBeside(p: Vec3, at: Vec3, neighbours: List<Vec3>, axis: Vec3, plane: Boolean): Double {
-    val reach = neighbours.maxOf { it.distanceTo(at) }
-    val offOf = { v: Vec3 -> if (plane) abs(v dot axis) else (v - axis * (v dot axis)).length }
-    val alongOf = { v: Vec3 -> if (plane) (v - axis * (v dot axis)).length else abs(v dot axis) }
-    val sag = neighbours.maxOf { offOf(it - at) }
-    val (along, off) = (p - at).let { alongOf(it) to offOf(it) }
-    // Along and off both shrink the further out a point beside lies: the least is at the furthest, a whole reach out.
-    return hypot(maxOf(along - reach, 0.0), maxOf(off - sag, 0.0))
+private fun leastBeside(p: Vec3, at: Vec3, neighbours: List<Vec3>, axis: Vec3, plane: Boolean): Double =
+    NearBeside(at, axis, plane).also { near -> for (k in neighbours.indices) near.take(neighbours[k]) }.least(p)
+
+/**
+ * [leastBeside] of the neighbours [take]n, about [at] and its unit [axis] (none: a point's distance less the furthest
+ * of them), worked out in numbers alone: asked of thousands of points a second by a search for the nearest point,
+ * which made a list and a vector for each step of it: most of the clash search's garbage.
+ */
+private class NearBeside(private val at: Vec3, private val axis: Vec3?, private val plane: Boolean) {
+    private var any = false
+    private var reach = Double.NEGATIVE_INFINITY
+    private var sag = Double.NEGATIVE_INFINITY
+
+    fun take(n: Vec3) {
+        any = true
+        reach = maxOf(reach, n.distanceTo(at))
+        if (axis != null) sag = maxOf(sag, off(n.x - at.x, n.y - at.y, n.z - at.z, axis))
+    }
+
+    fun least(p: Vec3): Double {
+        if (!any) throw NoSuchElementException("no point of the spread beside")
+        if (axis == null) return at.distanceTo(p) - reach
+        val x = p.x - at.x
+        val y = p.y - at.y
+        val z = p.z - at.z
+        val along = if (plane) offLine(x, y, z, axis) else offPlane(x, y, z, axis)
+        // Along and off both shrink the further out a point beside lies: the least is at the furthest, a whole reach out.
+        return hypot(maxOf(along - reach, 0.0), maxOf(off(x, y, z, axis) - sag, 0.0))
+    }
+
+    // How far (x, y, z) lies off the tangent plane, or off the tangent line.
+    private fun off(x: Double, y: Double, z: Double, axis: Vec3) = if (plane) offPlane(x, y, z, axis) else offLine(x, y, z, axis)
+}
+
+/** How far (x, y, z) lies off the plane square to the unit [axis]: along that axis. */
+private fun offPlane(x: Double, y: Double, z: Double, axis: Vec3) = abs(x * axis.x + y * axis.y + z * axis.z)
+
+/** How far (x, y, z) lies off the line along the unit [axis]. */
+private fun offLine(x: Double, y: Double, z: Double, axis: Vec3): Double {
+    val along = x * axis.x + y * axis.y + z * axis.z
+    val ox = x - axis.x * along
+    val oy = y - axis.y * along
+    val oz = z - axis.z * along
+    return sqrt(ox * ox + oy * oy + oz * oz)
 }
 
 /** A point whose nearest was found: the parameters of that, and a distance within which no point of the surface lies of it. */
@@ -317,20 +354,12 @@ private class Beside(private val rows: Int, private val columns: Int, private va
         return (furthest * sqrt(2.0)).also { reaches[at] = it }
     }
 
-    /** The points of the spread either side of the [i]-th along u and the [j]-th along v, within [piece]'s rows and columns. */
-    fun around(i: Int, j: Int, piece: Pair<IntRange, IntRange>): List<Vec3> =
-        ArrayList<Vec3>(SIDES).also { found -> eachAround(i, j, piece.first, piece.second) { found += it } }
-
-    private inline fun eachAround(i: Int, j: Int, rows: IntRange, columns: IntRange, take: (Vec3) -> Unit) {
+    /** Each point of the spread either side of the [i]-th along u and the [j]-th along v, within [rows] and [columns]. */
+    inline fun eachAround(i: Int, j: Int, rows: IntRange, columns: IntRange, take: (Vec3) -> Unit) {
         if (i - 1 in rows) take(pointAt.at(i - 1, j))
         if (i + 1 in rows) take(pointAt.at(i + 1, j))
         if (j - 1 in columns) take(pointAt.at(i, j - 1))
         if (j + 1 in columns) take(pointAt.at(i, j + 1))
-    }
-
-    private companion object {
-        // A point of the spread has a neighbour either way along u and along v.
-        const val SIDES = 4
     }
 }
 
@@ -338,14 +367,23 @@ private class Beside(private val rows: Int, private val columns: Int, private va
  * The second derivative at the point [at], each point with its parameter, read from its neighbours either side,
  * [before] and [after]: zero where it lacks one.
  */
-private fun bend(before: Pair<Double, Vec3?>, at: Pair<Double, Vec3>, after: Pair<Double, Vec3?>): Vec3 {
-    val (low, high) = (at.first - before.first) to (after.first - at.first)
-    val (lower, higher) = before.second to after.second
-    return if (lower == null || higher == null) {
-        Vec3.ZERO
-    } else {
-        (higher * low - at.second * (low + high) + lower * high) * (2.0 / (low * high * (low + high)))
-    }
+private fun bend(before: Pair<Double, Vec3?>, at: Pair<Double, Vec3>, after: Pair<Double, Vec3?>): Vec3 =
+    bend(at.first - before.first, after.first - at.first, before.second, at.second, after.second)
+
+/** [bend] at the [k]-th of [samples], at [at], from [lower] and [higher] at those either side, with no pair made. */
+private fun bend(samples: List<Double>, k: Int, lower: Vec3?, at: Vec3, higher: Vec3?): Vec3 =
+    bend(samples[k] - samples.getOrElse(k - 1) { 0.0 }, samples.getOrElse(k + 1) { 0.0 } - samples[k], lower, at, higher)
+
+/** [bend] at [at], [low] in parameter past [lower] and [high] short of [higher]. */
+private fun bend(low: Double, high: Double, lower: Vec3?, at: Vec3, higher: Vec3?): Vec3 {
+    if (lower == null || higher == null) return Vec3.ZERO
+    val both = low + high
+    val scale = 2.0 / (low * high * both)
+    return Vec3(
+        (higher.x * low - at.x * both + lower.x * high) * scale,
+        (higher.y * low - at.y * both + lower.y * high) * scale,
+        (higher.z * low - at.z * both + lower.z * high) * scale,
+    )
 }
 
 /**
@@ -972,6 +1010,12 @@ data class BSplineSurface(
         abs(mean) + sqrt(maxOf(0.0, mean * mean - turn.determinant))
     }
 
+    /**
+     * What [runOnPastBorders] last made of this surface, and for how far and to what tolerance: each step of a drag of a
+     * face beside it asks again, and a surface made anew has every bend and search worked out again.
+     */
+    internal var runOnKnown: Pair<Pair<Double, Tolerance>, BSplineSurface>? = null
+
     /** How sharply each open side of the surface bends along itself ([SideBends.read]). */
     internal val sideBends: SideBends by lazy { SideBends.read(this, basisU.samples, basisV.samples, closedU) }
 
@@ -1235,6 +1279,7 @@ data class BSplineSurface(
      * its turns, and the spread's nearest may stand on the wrong one.
      */
     private fun nearest(p: Vec3): FoundNearest {
+        stillWanted()
         searches++
         val seed = nearestSeed(p)
         val first = searchedFrom(p, seed.uv)
@@ -1299,7 +1344,7 @@ data class BSplineSurface(
             when {
                 basisV.degree == 1 -> rows.mapTo(found) { i -> lineDip(i, columns, p, true, coverOf(a, b)) }
                 basisU.degree == 1 -> columns.mapTo(found) { j -> lineDip(j, rows, p, false, coverOf(a, b)) }
-                else -> for (i in rows) for (j in columns) dipAt(i, j, rows to columns, p, gap)?.let(found::add)
+                else -> (rows to columns).let { piece -> for (i in rows) for (j in columns) dipAt(i, j, piece, p, gap)?.let(found::add) }
             }
         }
     }.filter { it.least < gap }.distinctBy { it.start }
@@ -1319,26 +1364,29 @@ data class BSplineSurface(
     private fun dipAt(i: Int, j: Int, piece: Pair<IntRange, IntRange>, p: Vec3, gap: Double): Dip? {
         val value = spreadAt(i, j)
         if (value.point.distanceTo(p) - beside.reach(i, j) >= gap) return null
-        val neighbours = beside.around(i, j, piece)
-        val normal = (value.du cross value.dv).takeIf { it.length > 0.0 }?.normalized()
-        val least = normal?.let { leastBeside(p, value.point, neighbours, it, true) }
-            ?: (value.point.distanceTo(p) - neighbours.maxOf { it.distanceTo(value.point) })
+        val du0 = value.du
+        val dv0 = value.dv
+        // Its unit normal, as (du × dv).normalized() makes it, in numbers alone.
+        val cx = du0.y * dv0.z - du0.z * dv0.y
+        val cy = du0.z * dv0.x - du0.x * dv0.z
+        val cz = du0.x * dv0.y - du0.y * dv0.x
+        val size = sqrt(cx * cx + cy * cy + cz * cz)
+        val near = NearBeside(value.point, Vec3(cx / size, cy / size, cz / size).takeIf { size > 0.0 }, true)
+        beside.eachAround(i, j, piece.first, piece.second, near::take)
+        val least = near.least(p)
         if (least >= gap) return null
         modelled++
         val start = Vec2(basisU.samples[i], basisV.samples[j])
-        val at = { k: Int, l: Int -> if (k in basisU.samples.indices && l in basisV.samples.indices) spreadAt(k, l).point else null }
-        val (us, vs) = basisU.samples to basisV.samples
-        val duu = bend(us.getOrElse(i - 1) { 0.0 } to at(i - 1, j), us[i] to value.point, us.getOrElse(i + 1) { 0.0 } to at(i + 1, j))
-        val dvv = bend(vs.getOrElse(j - 1) { 0.0 } to at(i, j - 1), vs[j] to value.point, vs.getOrElse(j + 1) { 0.0 } to at(i, j + 1))
-        val heads = (1..MODEL_STEPS).fold(Vec2(0.0, 0.0)) { x, _ ->
-            val (du, dv) = (value.du + duu * x.x) to (value.dv + dvv * x.y)
-            val miss = p - (value.point + value.du * x.x + value.dv * x.y + duu * (x.x * x.x / 2.0) + dvv * (x.y * x.y / 2.0))
-            val step = descent(miss, du, dv, Matrix2(-(miss dot duu), 0.0, 0.0, -(miss dot dvv))).free()
-            x + Vec2(step.x.coerceIn(-basisU.reach, basisU.reach), step.y.coerceIn(-basisV.reach, basisV.reach))
-        }
+        val duu = bend(basisU.samples, i, spreadPointOrNull(i - 1, j), value.point, spreadPointOrNull(i + 1, j))
+        val dvv = bend(basisV.samples, j, spreadPointOrNull(i, j - 1), value.point, spreadPointOrNull(i, j + 1))
+        val heads = Model(value.point, du0, dv0, duu, dvv).steps(p, basisU.reach, basisV.reach)
         val within = abs(heads.x) <= MODEL_REACH * basisU.reach && abs(heads.y) <= MODEL_REACH * basisV.reach
         return Dip(start, least, (start + heads).takeIf { within })
     }
+
+    /** The point of the spread [k]-th along u and [l]-th along v; none past its ends. */
+    private fun spreadPointOrNull(k: Int, l: Int): Vec3? =
+        if (k in basisU.samples.indices && l in basisV.samples.indices) spreadAt(k, l).point else null
 
     /**
      * The search to start from the nearest to [p] of the [at]-th line of the spread across the [ends] of a piece straight
@@ -1858,12 +1906,68 @@ private fun Vec3.along(k: Int): Double = when (k) {
     else -> z
 }
 
+/** The model of a surface about [point]: its slopes [du] and [dv] there, and its bends [duu] and [dvv] read from the spread. */
+private class Model(val point: Vec3, val du: Vec3, val dv: Vec3, val duu: Vec3, val dvv: Vec3) {
+    /**
+     * Where Newton's steps towards [p] on the model head in [MODEL_STEPS] steps, each no longer than [reachU] along u
+     * and [reachV] along v: the least squares of each step on the flat model, with its bend added where the sum still
+     * has a least value, worked out in numbers alone. A search for a nearest point models hundreds of thousands of these
+     * a second, and making a matrix, a step and a point for each was most of the clash search's garbage.
+     */
+    fun steps(p: Vec3, reachU: Double, reachV: Double): Vec2 {
+        var xu = 0.0
+        var xv = 0.0
+        repeat(MODEL_STEPS) {
+            // The slopes where the model stands: du + duu xu, dv + dvv xv.
+            val ux = du.x + duu.x * xu
+            val uy = du.y + duu.y * xu
+            val uz = du.z + duu.z * xu
+            val vx = dv.x + dvv.x * xv
+            val vy = dv.y + dvv.y * xv
+            val vz = dv.z + dvv.z * xv
+            // What the model's point misses p by: p - (point + du xu + dv xv + duu xu² / 2 + dvv xv² / 2).
+            val hu = xu * xu / 2.0
+            val hv = xv * xv / 2.0
+            val mx = p.x - ((((point.x + du.x * xu) + dv.x * xv) + duu.x * hu) + dvv.x * hv)
+            val my = p.y - ((((point.y + du.y * xu) + dv.y * xv) + duu.y * hu) + dvv.y * hv)
+            val mz = p.z - ((((point.z + du.z * xu) + dv.z * xv) + duu.z * hu) + dvv.z * hv)
+            // The flat least squares, with the bend added where the sum still has a least value.
+            val fa = ux * ux + uy * uy + uz * uz
+            val fb = ux * vx + uy * vy + uz * vz
+            val fd = vx * vx + vy * vy + vz * vz
+            val ta = fa + -(mx * duu.x + my * duu.y + mz * duu.z)
+            val tb = fb + 0.0
+            val td = fd + -(mx * dvv.x + my * dvv.y + mz * dvv.z)
+            val bent = ta > 0.0 && ta * td - tb * tb > 0.0
+            val a = if (bent) ta else fa
+            val b = if (bent) tb else fb
+            val d = if (bent) td else fd
+            val r = mx * ux + my * uy + mz * uz
+            val s = mx * vx + my * vy + mz * vz
+            val determinant = a * d - b * b
+            val su = when {
+                determinant > 0.0 -> (d * r - b * s) / determinant
+                a > 0.0 -> (r - b * 0.0) / a
+                else -> 0.0
+            }
+            val sv = when {
+                determinant > 0.0 -> (a * s - b * r) / determinant
+                d > 0.0 -> (s - b * 0.0) / d
+                else -> 0.0
+            }
+            xu += su.coerceIn(-reachU, reachU)
+            xv += sv.coerceIn(-reachV, reachV)
+        }
+        return Vec2(xu, xv)
+    }
+}
+
 /** Whether [t] lies in a basis's domain or within a sample's gap of it. */
 private fun Basis.reaches(t: Double): Boolean = t >= from - reach && t <= to + reach
 
 /**
  * A search for a surface's nearest point as it stands: the parameters [u] and [v] it has reached, and once [take]n there,
- * how far they lay from the point ([gap]) and the least squares of the step on ([descent], number by number).
+ * how far they lay from the point ([gap]) and the least squares of the step on, number by number.
  */
 private class Stepping(var u: Double, var v: Double) {
     var gap = 0.0
@@ -1986,33 +2090,6 @@ private class Stepping(var u: Double, var v: Double) {
 
 /** Where a step of [step] from [at] ends, no longer than [reach]. */
 private fun aimed(at: Double, step: Double, reach: Double): Double = at + step.coerceIn(-reach, reach)
-
-/**
- * The least squares of a step towards the point [miss] away, on a surface of slopes [du] and [dv]: those of the
- * flat surface, with what its [bend] adds where the sum still has a least value.
- */
-private fun descent(miss: Vec3, du: Vec3, dv: Vec3, bend: Matrix2?): Descent {
-    val flat = Matrix2(du dot du, du dot dv, du dot dv, dv dot dv)
-    return Descent(bend?.let { flat + it }?.takeIf { it.a > 0.0 && it.determinant > 0.0 } ?: flat, miss dot du, miss dot dv)
-}
-
-/** A step's least squares: the [slopes] it is taken down, and how far the point lies along u ([r]) and along v ([s]). */
-private class Descent(val slopes: Matrix2, val r: Double, val s: Double) {
-    /** The step in both parameters at once. */
-    fun free(): Vec2 = slopes.determinant.let { determinant ->
-        when {
-            determinant > 0.0 -> Vec2((slopes.d * r - slopes.b * s) / determinant, (slopes.a * s - slopes.b * r) / determinant)
-            // Along a side closed to a point one derivative vanishes: the other still leads.
-            else -> Vec2(alongU(0.0), alongV(0.0))
-        }
-    }
-
-    /** The best step along u beside a step of [dv] along v. */
-    fun alongU(dv: Double): Double = if (slopes.a > 0.0) (r - slopes.b * dv) / slopes.a else 0.0
-
-    /** The best step along v beside a step of [du] along u. */
-    fun alongV(du: Double): Double = if (slopes.d > 0.0) (s - slopes.b * du) / slopes.d else 0.0
-}
 
 /**
  * Whether [uv], where a search for the nearest of the surface to [p] came to rest, is the nearest of all its sheet about

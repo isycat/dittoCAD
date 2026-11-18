@@ -1,5 +1,17 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
 import dittocad.constraints.Motion
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -8,15 +20,41 @@ import dittocad.viewport.Annotation
 import kotlin.math.abs
 
 /**
+ * How [part] can still move, as a mark beside its name: an open lock where it moves, a closed one where it stays; its
+ * tooltip says how. On a part or an instance alone, never the document's or an assembly's.
+ */
+@Composable
+internal fun FreedomMark(session: Session, part: PartId) {
+    val said = session.freedomOf(part)
+    val stays = said.startsWith(STAYS) || said == HELD_FAST
+    HoverTooltip(tooltip = { Tip(if (said == FREELY) MOVES_FREELY else said) }) {
+        Icon(
+            if (stays) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+            said,
+            Modifier.padding(horizontal = 6.dp).size(16.dp).testTag(FREEDOM_MARK),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Marks how a part can move, beside its name. */
+const val FREEDOM_MARK = "freedom-mark"
+
+private const val STAYS = "Stays where it is"
+private const val HELD_FAST = "Held fast by its joints"
+private const val FREELY = "Freely: no joint holds it"
+private const val MOVES_FREELY = "Moves freely: no joint holds it"
+
+/**
  * How [part] can still move with the document's joints, in words: held fast, free of every joint, or the ways it
  * slides and turns.
  */
 internal fun Session.freedomOf(part: PartId): String {
-    if (part == document.parts.first().id) return "Stays where it is: the first part"
+    if (part == document.parts.first().id) return "$STAYS: the first part"
     val joined = document.joints.any { !it.holds.stops && (it.a.part == part || it.b.part == part) }
-    if (!joined) return "Freely: no joint holds it"
+    if (!joined) return FREELY
     val motions = joined().motions[part].orEmpty()
-    if (motions.isEmpty()) return "Held fast by its joints"
+    if (motions.isEmpty()) return HELD_FAST
     val slides = motions.filterIsInstance<Motion.Translation>().map { "slides along ${wayOf(it.direction)}" }
     val turns = motions.filterIsInstance<Motion.Rotation>().map { "turns about ${wayOf(it.direction)}" }
     return (slides + turns).joinToString(", ").replaceFirstChar(Char::uppercase)
