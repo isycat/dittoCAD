@@ -105,6 +105,18 @@ class Workspace(
     /** Whether a text field has the keyboard, so keys bound without Ctrl or Alt are left to it. */
     var typing: Boolean by mutableStateOf(false)
 
+    /**
+     * Whether something in the window other than the window itself has the keyboard: a text field that marks itself or
+     * not (the palette's search, a dialog's), a menu. Its keys are its own first (owner report 640).
+     */
+    var keysAway: Boolean by mutableStateOf(false)
+
+    /** The commands run, by any key, button or menu, the last [RUN_KEPT]: what a test of the keys reads. */
+    val commandsRun: MutableList<String> = ArrayDeque()
+
+    /** Whether keys go to what has the keyboard before the keymap: a text field, or anything else away from the window. */
+    val keysOwned: Boolean get() = typing || keysAway
+
     /** Whether keys are being recorded for a binding in Settings, Keys: then every key, Ctrl+Space too, is the recorder's. */
     var recordingKeys: Boolean by mutableStateOf(false)
 
@@ -191,7 +203,13 @@ class Workspace(
     /** Runs command [id] if it is available; returns whether it ran. */
     fun runCommand(id: String): Boolean {
         val command = commands.firstOrNull { it.id == id }?.takeIf { it.available(this) } ?: return false
+        commandsRun += id
+        if (commandsRun.size > RUN_KEPT) commandsRun.removeAt(0)
+        val session = front
+        session?.view?.lastMade = null
         command.run(this)
+        // What a command made opens as a tool, whichever way the command was started (owner report 658).
+        session?.openMadeAsTool()
         return true
     }
 
@@ -274,3 +292,6 @@ fun Workspace.openDrawing(session: Session, id: DrawingId) {
 
 /** Shows [session]'s document in its part's tab. */
 fun Workspace.open(session: Session) = open(Tab.Part(session))
+
+/** How many of the commands run [Workspace.commandsRun] keeps. */
+private const val RUN_KEPT = 64

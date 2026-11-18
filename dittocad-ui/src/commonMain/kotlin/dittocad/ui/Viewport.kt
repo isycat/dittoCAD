@@ -715,7 +715,6 @@ private class ViewportGestures(private val session: Session, private val picture
     }
 
     private fun pressed(button: PointerButton, at: Offset) {
-        actions.press()
         held = button
         start = at
         last = at
@@ -846,6 +845,8 @@ private class ViewportGestures(private val session: Session, private val picture
         // the list of what was under it stays open, to pick something else there.
         heldStill = false
         if (!dragging) {
+            // Only a click takes the keyboard from the field typed in: turning, moving or zooming the view never does.
+            actions.press()
             val double = doubles(at, time, configuration)
             click(button, at, adding, double)
             lastClickAt = if (double) null else time
@@ -1207,7 +1208,7 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
             sketchOf(session, sketch)
         } + ballHandlesOf(it, values, clearOfAxes(session.view.camera), scope) +
             madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
-    }.orEmpty() + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
+    }.orEmpty() + session.offsetHandlesOf(feature) + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
 
 /** The arrows that set the location of the volumes [feature] makes; none where it makes none. */
 private fun locationHandles(session: Session, feature: FeatureId): List<Handle> =

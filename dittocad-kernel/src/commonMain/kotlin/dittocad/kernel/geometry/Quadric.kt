@@ -89,8 +89,11 @@ internal fun turningBranches(
     val (first, other) = meeting.first to meeting.second
     val (discriminant, touchAngles, crossings) = Triple(turned.positive, turned.touches, turned.crossings)
     val touched = { from: Double, to: Double -> touchAngles.any { wrapped(it, from, TWO_PI) < from + (to - from) } }
+    // Without crossings every line crosses twice only where even the lowest D does: any one angle may be where a line
+    // touches, D zero there but for rounding.
+    val lowest = discriminant.minima().minOfOrNull(discriminant::invoke) ?: discriminant(0.0)
     val plain = when {
-        crossings.isEmpty() && (discriminant(0.0) <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
+        crossings.isEmpty() && (lowest <= 0.0 || touchAngles.isNotEmpty()) -> emptyList()
         crossings.isEmpty() -> listOf(1.0, -1.0).map { sign ->
             IntersectionCurve(first, other, meeting.trace(0.0..TWO_PI, true) { theta -> at(theta, sign) })
         }

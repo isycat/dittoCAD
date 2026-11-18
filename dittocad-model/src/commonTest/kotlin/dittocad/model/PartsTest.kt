@@ -118,7 +118,7 @@ class PartsTest {
     fun aFileFromBeforePartsIsOnePartWithItsParametersAsThePartsOwn() {
         val saved = Part().withParameter("thickness", "3 mm").adding("base", plate("30 mm")).first
         val read = DocumentFormat.decode(legacyFile(saved, 10))
-        assertEquals(Document.of(saved), read)
+        assertEquals(Document.of(saved), read.copy(upgradeFrom = null))
         assertEquals(first, read.parts.single().id)
         assertEquals(emptyList(), read.parameters, "the parameters are the part's own")
         assertEquals(PartId("P2"), read.addingPart("lid").second)

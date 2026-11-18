@@ -79,8 +79,8 @@ class GroupChangesNothingTest {
         val start = Session(Document.of(part()), "plate")
         assertEquals(emptyList(), start.evaluation.problems)
         val before = shape(start)
-        // The rows listed: the cut is shown in the plate's row, as an edit of it.
-        val rows = start.part.features.filter { editedBy(it) == null }.map { it.id }
+        // Every feature is a row of its own, the cut too (owner report 659).
+        val rows = start.part.features.map { it.id }
         for (from in rows.indices) {
             for (to in from + 1..rows.size) {
                 val run = rows.subList(from, to)

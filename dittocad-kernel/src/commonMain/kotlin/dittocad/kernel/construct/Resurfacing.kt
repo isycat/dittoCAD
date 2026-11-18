@@ -197,7 +197,7 @@ internal class Resurfacing(
      * The branches followed alone so far, by the two surfaces they lie on: two edges of one face on one closed curve,
      * as a round's two edges on a wall about it, take the one branch, followed once.
      */
-    private val followed = HashMap<Pair<Surface, Surface>, MutableList<Curve>>()
+    private val followed = Followed()
 
     /** Corners on the curves two of their faces touch along ([TouchingCorners]). */
     private val touching = TouchingCorners(move, tolerance, surfaces, ::stays, facesOf, edgesAt)
@@ -1020,7 +1020,7 @@ internal class Resurfacing(
         val reaches = { curve: Curve, byEnds: Set<Curve> ->
             if (edge.isClosed) miss(curve, byEnds) <= tolerance.linear * ENDS else passes(curve, edge, start, end)
         }
-        val searching = Searching(region, tolerance, going, followed.getOrPut(first to second) { mutableListOf() })
+        val searching = Searching(region, tolerance, going, followed.on(first, second, listOf(a, b).all(::stays)))
         val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }
         val reached = curves.filter { reaches(it, byEnds) }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
@@ -1346,6 +1346,24 @@ private fun runsAlong(curve: Curve, edge: Edge, at: Vec3): Boolean =
 
 /** How far round its two corners, against the way between them, a branch from where two rounds touched is traced: as a fillet's own seam is. */
 private const val SEAM_MARGIN = 0.5
+
+/**
+ * The branches followed where two surfaces meet. Two faces that both stay through a move meet where they met at each
+ * trial move of a range, on the same surfaces: theirs are kept with a B-spline of the two ([BSplineSurface.metKept]),
+ * the last [KEPT_MEETINGS], for every move. The rest are kept for this move alone.
+ */
+private class Followed {
+    private val moved = HashMap<Pair<Surface, Surface>, MutableList<Curve>>()
+
+    fun on(first: Surface, second: Surface, staying: Boolean): MutableList<Curve> {
+        val kept = (first as? BSplineSurface ?: second as? BSplineSurface)?.takeIf { staying }?.metKept
+        return kept?.getOrPut(setOf(first, second)) { mutableListOf() }?.apply { while (size >= KEPT_MEETINGS) removeAt(0) }
+            ?: moved.getOrPut(first to second) { mutableListOf() }
+    }
+}
+
+/** How many branches are kept where two surfaces whose faces stay meet ([Followed]). */
+private const val KEPT_MEETINGS = 4
 
 /** A region a meeting is searched for in, to a tolerance, while the search is [going]. */
 private class Searching(

@@ -57,11 +57,14 @@ internal fun PartView.constructClicked(pick: Pick?) {
 /** Makes what the open operation shows one edit, selected, its value open to type where it has one, and closes it. */
 fun Session.applyConstruct() {
     val tool = view.construct ?: return
-    val made = tool.made ?: return
+    // Waiting for its picks, there is nothing to make yet: Enter says what it waits for, never nothing (report 658).
+    val made = tool.made ?: return view.announce(tool.way.needs.ifEmpty { tool.way.title })
     val datum = (part.featureOrNull(made)?.definition as? ConstructionFeature)?.datum
     toolEdit.apply()
     view.construct = null
     made(made)
+    // Applied, it is done: it is not opened again as a tool.
+    view.lastMade = null
     view.announce(datum?.let { tool.way.says(tool.way.title, it) } ?: tool.way.title)
 }
 

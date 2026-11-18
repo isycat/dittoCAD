@@ -1,6 +1,5 @@
 package dittocad.model.evaluation
 
-import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
@@ -17,7 +16,7 @@ import dittocad.model.document.SketchFeature
  * names what it named before, by id. A sketch drawn in a member sketch goes with it.
  */
 fun Part.grouping(members: Members, name: String): Pair<Part, ElementId> {
-    val top = withEditsOf(topOf(members))
+    val top = topOf(members)
     require(!top.isEmpty) { "nothing to group" }
     val holders = top.elements.map { element(it).parent } + top.features.map { feature(it).element }
     // Each holder and what holds it, out to the part, which is null.
@@ -79,55 +78,15 @@ fun Part.topOf(members: Members): Members {
 }
 
 /**
- * [top] with the edits made in place to what it holds: a face moved, turned, drafted or deleted on a volume a member
- * made, which the elements panel shows as part of that volume's row, so they go where it goes. Left behind, an edit would stand outside the new element while
- * what the element holds after it builds on it: a cycle where there was none.
- */
-private fun Part.withEditsOf(top: Members): Members {
-    val edits = editsOf(heldBy(top))
-    return if (edits.isEmpty()) top else topOf(Members(top.elements, top.features + edits))
-}
-
-/**
- * The part with every edit made in place to a volume [element] holds, a face moved, turned, drafted or deleted, carried
- * into it where it stands outside, as [withEditsOf] carries them as a group is made (owner report 635).
- */
-fun Part.editsBroughtInto(element: ElementId): Part {
-    val inside = within(element)
-    val edits = editsOf(features.filter { it.element in inside }.map { it.id }.toSet())
-    return if (edits.isEmpty()) this else copy(features = features.map { if (it.id in edits) it.copy(element = element) else it })
-}
-
-/**
- * The part without the features [gone] and the elements [holders] with all they hold, and without every edit made in
- * place to what goes: a face moved, turned, drafted or deleted on a volume that goes, which the elements panel lists in
- * that volume's row, goes with it rather than standing alone with nothing to edit (owner report 652: Delete on an
- * imported solid left its cut behind, failing).
+ * The part without the features [gone] and the elements [holders] with all they hold. A face moved, drafted, deleted
+ * or held is a feature with a row of its own, deleted
+ * only when it is picked, as any feature is.
  */
 fun Part.removing(gone: Set<FeatureId>, holders: Set<ElementId> = emptySet()): Part {
     val inside = holders.flatMap(::within).toSet()
     val held = gone + features.filter { it.element in inside }.map { it.id }
-    val going = held + editsOf(held)
-    return copy(elements = elements.filterNot { it.id in inside }, features = features.filterNot { it.id in going })
+    return copy(elements = elements.filterNot { it.id in inside }, features = features.filterNot { it.id in held })
 }
-
-/**
- * Every edit made in place to what [held] makes, outside it: a feature that moves, turns, drafts or deletes faces each
- * made by one of them, as the elements panel lists it in that volume's row, or by an edit before it, as a turn of a face
- * a cut moved; taken until no more are found.
- */
-fun Part.editsOf(held: Set<FeatureId>): Set<FeatureId> = generateSequence(emptySet<FeatureId>()) { found ->
-    val reach = held + found
-    val more = features.filter { edit ->
-        edit.id !in reach && edit.definition.facesMoved.isNotEmpty() &&
-            edit.definition.facesMoved.all { face -> makerOf(FaceName(face.value)) in reach }
-    }.map { it.id }
-    if (more.isEmpty()) null else found + more
-}.last()
-
-/** Every feature [top] holds: its features and all its elements hold, however deep. */
-private fun Part.heldBy(top: Members): Set<FeatureId> =
-    top.features + top.elements.flatMap { element -> features.filter { it.element in within(element) }.map { it.id } }
 
 /** Element [id] carried out of what holds it, one element at a time, until [into] holds it, where it stood. */
 private fun Part.liftingElementTo(id: ElementId, into: ElementId?): Part = generateSequence(this) { part ->

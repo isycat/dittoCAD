@@ -336,11 +336,7 @@ private fun Session.neighbour(up: Boolean): Pair<Selection, Selection>? {
     val item = view.selection.rows.singleOrNull()?.takeIf { it is Selection.Feature || it is Selection.Element } ?: return null
     val level = part.levelOf(item) ?: return null
     val rows = listings.of(part, evaluation, level) {
-        listed(level.element).filter { part.levelOf(it) == level }.let { all ->
-            // An edit of a volume's own faces is listed with that volume, in no row of its own to stand beside.
-            val ids = all.mapNotNullTo(HashSet()) { (it as? Selection.Feature)?.id }
-            all.filterNot { row -> row is Selection.Feature && part.featureOrNull(row.id)?.let { editedBy(it) in ids } == true }
-        }
+        listed(level.element).filter { part.levelOf(it) == level }
     }
     val beside = rows.getOrNull(rows.indexOf(item).takeIf { it >= 0 }?.let { if (up) it - 1 else it + 1 } ?: return null) ?: return null
     return item to beside

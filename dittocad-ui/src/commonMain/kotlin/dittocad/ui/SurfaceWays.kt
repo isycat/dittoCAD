@@ -1,0 +1,113 @@
+package dittocad.ui
+
+import dittocad.code.units.Dimension
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.document.Direction
+import dittocad.model.document.FeatureId
+import dittocad.model.document.FixedPlane
+import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.edgePointAt
+import dittocad.model.evaluation.linkTo
+
+/**
+ * The construction ways that take a face or an edge for what it is beyond a plane or a line: a plane on a flat face or offset from a plane,
+ * its offset typed at once; a plane tangent to a cylinder at a point; a line normal to a plane at a point; a point part
+ * way along an edge, its portion typed at once.
+ */
+internal object SurfaceWays {
+    /** What a plane on a face starts offset by, and one offset from a construction plane, which would lie on it at none. */
+    const val ON_FACE = "0 mm"
+    const val FROM_PLANE = "10 mm"
+
+    /** The share of an edge a point along it starts at. */
+    const val PORTION = "0.5"
+
+    /** The plane of the one flat face picked, linked to it, its offset out from the face open to type. */
+    fun planeOnFace(session: Session): Datum? {
+        val face = session.pickedFace()?.takeIf { it.face.surface is Plane } ?: return null
+        return Datum.OnFace(linkTo(BodyId(face.body), face.face.name), listOf("0 mm", "0 mm", ON_FACE))
+    }
+
+    /** A plane parallel to the one construction plane picked, offset from it along its normal. */
+    fun planeOffset(session: Session): Datum? {
+        if (session.view.selection.picks.faces.isNotEmpty()) return null
+        val frame = session.constructionInputs().takeIf { it.only(planes = 1) }?.planes?.single() ?: return null
+        return Datum.Fixed(fixedOf(frame), listOf("0 mm", "0 mm", FROM_PLANE))
+    }
+
+    /** The plane touching the one cylinder picked along the line of it nearest the one point picked with it. */
+    fun planeTangent(session: Session): Datum? {
+        val faces = session.view.selection.rows.flatMap { it.picks.faces }
+        val cylinder = faces.singleOrNull()?.face?.surface as? Cylinder
+        // The cylinder is the one pick construction takes for no plane, line or point.
+        val point = session.constructionInputs().takeIf { it.others == 1 && it.lines.isEmpty() && it.planes.isEmpty() }
+            ?.points?.singleOrNull()?.takeIf { cylinder != null } ?: return null
+        val axis = checkNotNull(cylinder).frame.z.normalized()
+        val foot = cylinder.frame.origin + axis * ((point - cylinder.frame.origin) dot axis)
+        val out = (point - foot).takeIf { it.length > NEAR }?.normalized() ?: return null
+        return Datum.Fixed(FixedPlane(numbers(foot + out * cylinder.radius), numbers(axis), numbers(out)))
+    }
+
+    /** The line through the one point picked, square to the one plane or flat face picked with it. */
+    fun lineNormal(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, planes = 1) }?.let {
+        lineAt(it.points.single(), it.planes.single().z, Direction.BOTH)
+    }
+
+    /** The point part way along the one edge picked, straight or curved, linked to it, its portion open to type. */
+    fun pointAlong(session: Session): Datum? {
+        val key = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull() ?: return null
+        val anchor = edgePointAt(session.active, BodyId(key.body), key.edge.midpoint, NEAR, session.evaluation.bodies)
+            ?: return null
+        return Datum.Between(listOf(anchor), along = PORTION)
+    }
+
+    /** The line through the one point picked, parallel to the one straight line picked with it. */
+    fun lineParallel(session: Session): Datum? = session.constructionInputs().takeIf { it.only(points = 1, lines = 1) }?.let {
+        lineAt(it.points.single(), it.lines.single().direction, Direction.BOTH)
+    }
+
+    /** The line midway between the two parallel lines picked, parallel to them. */
+    fun lineMidway(session: Session): Datum? {
+        val (a, b) = session.constructionInputs().takeIf { it.only(lines = 2) }?.lines ?: return null
+        val along = a.direction.normalized()
+        if ((along cross b.direction.normalized()).length > NEAR) return null
+        val across = b.origin - a.origin
+        val apart = across - along * (across dot along)
+        if (apart.length <= NEAR) return null
+        return lineAt(a.origin + apart / 2.0, along, Direction.BOTH)
+    }
+
+    /** The plane a circle or arc edge lies in, through its centre. */
+    fun planeOfCircle(session: Session): Datum? {
+        val circle = (session.view.selection as? Selection.Edges)?.edges?.singleOrNull()?.edge?.curve as? Circle ?: return null
+        return Datum.Fixed(fixedOf(circle.frame), listOf("0 mm", "0 mm", ON_FACE))
+    }
+
+    private fun fixedOf(frame: Frame) = FixedPlane(numbers(frame.origin), numbers(frame.x), numbers(frame.z))
+
+    private fun numbers(v: Vec3) = listOf(v.x, v.y, v.z)
+
+    // How near, in millimetres, a point is to a cylinder's axis or an edge to count as on it.
+    private const val NEAR = 1e-6
+}
+
+/**
+ * The arrow that sets how far [feature], a plane on a face or fixed where a plane lay, stands out from it: from the
+ * plane it is offset from, along its normal, as long as the offset; none for any other feature.
+ */
+internal fun Session.offsetHandlesOf(feature: FeatureId): List<Handle> {
+    val datum = (part.featureOrNull(feature)?.definition as? ConstructionFeature)?.datum ?: return emptyList()
+    val (field, offset) = datum.leading()?.takeIf { it.first == SizeField.DISTANCE } ?: return emptyList()
+    val frame = (evaluation.datums[feature] as? DatumGeometry.Plane)?.frame ?: return emptyList()
+    val term = numberTermOf(Target.Size(field), offset, evaluation.parameters.inScope, 1.0, Dimension.LENGTH) ?: return emptyList()
+    val normal = frame.z.normalized()
+    val from = frame.origin - normal * term.value
+    return listOf(Handle(HandleName.DISTANCE, from, normal, term.value, Moves.Numbers(listOf(term)), free = true))
+}

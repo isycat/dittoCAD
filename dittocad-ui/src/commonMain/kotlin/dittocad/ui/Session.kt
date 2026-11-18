@@ -364,6 +364,13 @@ class Session(
     internal var failuresWorkedOut = 0
         private set
 
+    /**
+     * For each part, what its features acted on before edits elsewhere changed it: a cut a moved block now meets, or meets
+     * no more, though nobody edited the cut. Its row says so.
+     */
+    internal var targetsBefore: Map<PartId, TargetsBefore> by mutableStateOf(emptyMap())
+        private set
+
     init {
         val asked = ++revision
         evaluating = true
@@ -388,6 +395,8 @@ class Session(
             }
             view.findGroups()
             view.framedOnce()
+            // A file from an older version is made as it was, as part of opening it: nothing to undo, nothing to save.
+            upgradedOnOpen()?.let { upgraded -> show(upgraded.also { saved = it }) }
         }
     }
 
@@ -798,13 +807,6 @@ class Session(
         set(next) {
             if (next != document) show(next)
         }
-
-    /**
-     * For each part, what its features acted on before edits elsewhere changed it: a cut a moved block now meets, or meets
-     * no more, though nobody edited the cut. Its row says so.
-     */
-    internal var targetsBefore: Map<PartId, TargetsBefore> by mutableStateOf(emptyMap())
-        private set
 
     /** The orders a dragged row is weighed by, those that repeat from one place to the next kept. */
     internal val placings = Placings()

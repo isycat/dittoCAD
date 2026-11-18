@@ -31,7 +31,8 @@ import dittocad.viewport.Scene
 
 /** The icon of construction geometry [datum], wherever it stands for it: a plane sheets, a line, a ray an arrow, a point. */
 fun iconOf(datum: Datum): ImageVector = when (datum) {
-    is Datum.Plane, is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed, is Datum.AtAngle -> PlaneIcon
+    is Datum.AtAngle -> if (datum.line) Icons.Outlined.HorizontalRule else PlaneIcon
+    is Datum.Plane, is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> PlaneIcon
     is Datum.Line -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
     is Datum.OnAxis -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East
     is Datum.FixedLine -> if (datum.runs == Direction.BOTH) Icons.Outlined.HorizontalRule else Icons.Outlined.East

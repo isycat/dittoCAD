@@ -522,8 +522,7 @@ private fun ElementInspector(session: Session, element: Element) {
     Heading("Made of")
     val holder = source?.id ?: element.id
     val elements = part.elements.filter { it.parent == holder }
-    val made = part.features.mapTo(HashSet()) { it.id }
-    val features = part.features.filter { it.element == holder && editedBy(it) !in made }
+    val features = part.features.filter { it.element == holder }
     elements.forEach { inner ->
         ContentRow(inner.name, "element") { session.view.select(Selection.Element(inner.id)) }
     }
@@ -586,7 +585,6 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         }
         is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
     }
-    FaceEdits(session, feature.id)
     if (face == null) StandingFields(session, Selection.Feature(feature.id))
     // What a feature leaves in pieces that do not touch goes on as one volume, or as one per piece.
     if (face == null && feature.definition !is SketchFeature && feature.definition !is ConstructionFeature) {
@@ -951,9 +949,9 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
             Heading("Construction point")
             val ends = datum.ends.map { Names.onLink(session.part, it.faces.first()) }
             Caption(
-                if (ends.size ==
-                    1
-                ) {
+                if (ends.size == 1 && datum.along != null) {
+                    "Part way along the edge of ${ends.single()}, following it"
+                } else if (ends.size == 1) {
                     "At the middle of the edge of ${ends.single()}, following it"
                 } else {
                     "Midway between corners of ${ends.joinToString(" and ")}, following them"
@@ -990,20 +988,20 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
         }
         is Datum.OnFace -> {
             Heading("Construction plane")
-            Caption("On the face ${Names.onLink(session.part, datum.link)}, moved across it and out from it by its point")
+            Caption("On the face ${Names.onLink(session.part, datum.link)}, out from it by its distance, following it")
         }
         is Datum.Fixed -> {
             Heading("Construction plane")
-            Caption("Fixed where the face it was linked to lay, moved by its point")
+            Caption("Fixed where a face or plane lay, out from it by its distance")
         }
         is Datum.AtAngle -> {
-            Heading("Construction plane")
-            Caption("At an angle about a line fixed where it lay, from ${datum.reference}")
-            NumberField(
-                SizeField.ANGLE.label,
-                datum.angle,
-                expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE),
-                onCommit = { set(datum.copy(angle = it)) },
+            Heading(if (datum.line) "Construction line" else "Construction plane")
+            Caption(
+                if (datum.line) {
+                    "Square to a line fixed where it lay, at an angle about it from ${datum.reference}"
+                } else {
+                    "At an angle about a line fixed where it lay, from ${datum.reference}"
+                },
             )
         }
         is Datum.ThroughPoints -> {
@@ -1017,9 +1015,23 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
             }
         }
     }
-    // A plane through three points is placed by its points, above; a line on an axis by the axis; the others by a point
-    // they pass through.
-    val placedByPoint = datum is Datum.Plane || datum is Datum.Line || datum is Datum.Point || datum is Datum.OnFace || datum is Datum.Fixed
+    // The number it is made around: an angle about a line, an offset out from a face or a plane, a portion along an edge.
+    datum.leading()?.let { (field, value) ->
+        val dimension = when (field) {
+            SizeField.ANGLE -> Dimension.ANGLE
+            SizeField.PORTION -> Dimension.NONE
+            else -> Dimension.LENGTH
+        }
+        NumberField(
+            field.label,
+            value,
+            expressionCheck(session.evaluation.parameters.inScope, dimension),
+            onCommit = { set(datum.withLeading(field, it)) },
+        )
+    }
+    // A plane through three points is placed by its points, above; a line on an axis by the axis; a plane on a face or
+    // fixed where one lay by its offset; the others by a point they pass through.
+    val placedByPoint = datum is Datum.Plane || datum is Datum.Line || datum is Datum.Point
     if (placedByPoint) {
         XyzField("Through", datum.origin, length) { index, written ->
             val origin = datum.origin.mapIndexed { at, old -> if (at == index) written else old }
@@ -1028,10 +1040,8 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                     is Datum.Plane -> datum.copy(origin = origin)
                     is Datum.Line -> datum.copy(origin = origin)
                     is Datum.Point -> datum.copy(origin = origin)
-                    is Datum.OnFace -> datum.copy(origin = origin)
-                    is Datum.Fixed -> datum.copy(origin = origin)
-                    is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Centroid,
-                    is Datum.Through, is Datum.AtAngle,
+                    is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between,
+                    is Datum.Centroid, is Datum.Through, is Datum.AtAngle,
                     -> datum
                 },
             )
@@ -1158,34 +1168,6 @@ internal fun turnAxisName(session: Session, axis: TurnAxis): String = when (axis
     is TurnAxis.Principal -> axis.axis.name
     is TurnAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
     is TurnAxis.Fixed -> "Fixed line"
-}
-
-/**
- * The edits made in place to the volume [maker] made, each with what defines it: its faces moved, turned or drafted,
- * the volume changed where it is and listed as itself (report 384).
- */
-@Composable
-private fun FaceEdits(session: Session, maker: FeatureId) {
-    val edits = session.part.faceEditsOf(maker)
-    if (edits.isEmpty()) return
-    Heading("Face edits")
-    edits.forEach { edit ->
-        val title = when (val definition = edit.definition) {
-            is FaceMoveFeature -> definition.faces.joinToString(", ") { Names.ofFace(session.part, it.value) }
-            is FaceDeleteFeature -> "Deleted ${definition.faces.joinToString { Names.ofFace(session.part, it.value) }}"
-            else -> edit.name
-        }
-        InspectorItem(title, { session.delete(edit.id) }) {
-            (session.evaluation.outcomes[edit.id] as? FeatureOutcome.Failed)?.let { FailureCard(session.failureOf(it.problem)) }
-            when (val definition = edit.definition) {
-                is FaceMoveFeature -> FaceMoveEditor(session, edit.id, definition, named = false)
-                is FaceTurnFeature -> FaceTurnEditor(session, edit.id, definition)
-                is DraftFeature -> DraftEditor(session, edit.id, definition)
-                is FaceConstraintFeature -> FaceConstraintEditor(session, edit.id, definition)
-                else -> Unit
-            }
-        }
-    }
 }
 
 /** Faces deleted from a solid, the gap healed: the faces it took out. */

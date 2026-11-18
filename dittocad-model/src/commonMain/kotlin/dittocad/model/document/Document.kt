@@ -7,6 +7,7 @@ import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlin.jvm.JvmInline
 
 /** A feature's identity: assigned once, never reused, kept through every edit and every save. */
@@ -357,7 +358,7 @@ sealed interface Datum {
     /** Whether this is a plane of any kind, not a line or a point. */
     val isPlane: Boolean get() =
         this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between && this !is Centroid &&
-            !(this is Through && !planar)
+            !(this is Through && !planar) && !(this is AtAngle && line)
 
     /** Whether it stays where it was placed, in the part's own numbers, wherever the element it is in stands. */
     val fixed: Boolean get() = this is Fixed || this is FixedLine || this is AtAngle
@@ -441,7 +442,9 @@ sealed interface Datum {
     /**
      * The plane through a line fixed where it lay, through [point] along the unit [direction] in millimetres, turned by
      * [angle] about it from the plane through it along the unit [from], square to [direction]: at 0 it holds [from], and
-     * a positive angle turns it towards [direction] crossed with [from]. [reference] names the plane [from] lies in.
+     * a positive angle turns it towards [direction] crossed with [from]. [reference] names the plane [from] lies in. As a
+     * [line], the line through [point] square to [direction], along [from] at 0 and turned so about it: a line normal to
+     * a line at a point.
      */
     @Serializable
     @SerialName("at-angle")
@@ -451,18 +454,20 @@ sealed interface Datum {
         val from: List<Double>,
         val angle: String,
         val reference: String = "",
+        val line: Boolean = false,
     ) : Datum {
         override val origin: List<String> get() = point.map { "$it mm" }
     }
 
     /**
      * The point midway between [ends], places on the model named by the faces they lie on (owner report 532): two
-     * corners, or the middle of an edge. It follows them as edits move them, placed among the features after those that
-     * made and changed their faces, as [OnFace] is, and waits while one is not there.
+     * corners, or the middle of an edge; or, [along] given, that portion of the way from the first end to the second, a
+     * point part way along a straight edge (owner report 615). It follows them as edits move them, placed among the
+     * features after those that made and changed their faces, as [OnFace] is, and waits while one is not there.
      */
     @Serializable
     @SerialName("between")
-    data class Between(val ends: List<Anchor>) : Datum {
+    data class Between(val ends: List<Anchor>, val along: String? = null) : Datum {
         override val origin: List<String> get() = listOf("0 mm", "0 mm", "0 mm")
         override val lyingOn: FaceLink? get() = linksRead.firstOrNull()
         override val linksRead: List<FaceLink> get() = ends.flatMap { it.faces }.distinct()
@@ -1014,6 +1019,11 @@ data class Document(
     val nextAssembly: Int = 1,
     /** Parts repeated as linked instances of them, each copy placed from its source. */
     val patterns: List<PartPattern> = emptyList(),
+    /**
+     * The format version the file read was written by, where what it holds is made as it was only once it is evaluated
+     * ([dittocad.model.evaluation.Upgrades]); null once that is done, and for a document made here. Never written.
+     */
+    @Transient val upgradeFrom: Int? = null,
 ) {
     /** The parts by id, found once a document however many are looked up: an assembly of hundreds asks per part; the first of an id. */
     val partsById: Map<PartId, Part> by lazy { parts.asReversed().associateBy { it.id } }
@@ -1146,8 +1156,10 @@ data class Document(
         // Version 116 a construction plane at an angle about a line. Version 117 the Turns of faces made before folded
         // into what made each face as the file is read. Version 118 the document's overlap warning threshold, and an
         // assembly's overlaps ignored. Version 119 a chain of linked edges a fillet or chamfer picked whole, found again on
-        // the volume the features before it leave.
-        const val VERSION = 119
+        // the volume the features before it leave. Version 120 a point part way along an edge or between two points,
+        // and a line normal to a line at a point. Version 121 a turn of a face about a line in numbers read in its
+        // element's own coordinates, as it is written, so it goes where its element goes.
+        const val VERSION = 121
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

@@ -18,11 +18,11 @@ class ToggleLooksTest {
     private fun look(id: String) = workspace.commands.first { it.id == id }.lookIn(workspace)
 
     @Test
-    fun suppressReadsSuppressThenApplyWithItsOwnIcon() {
+    fun suppressReadsSuppressThenUnsuppressWithItsOwnIcon() {
         session.view.select(Selection.Feature(FeatureId("F1")))
         assertEquals(Look(SUPPRESS, Icons.Outlined.Block), look(Commands.SUPPRESS_FEATURE))
         assertTrue(workspace.runCommand(Commands.SUPPRESS_FEATURE))
-        assertEquals(Look(APPLY, Icons.Outlined.CheckCircle), look(Commands.SUPPRESS_FEATURE))
+        assertEquals(Look(UNSUPPRESS, Icons.Outlined.CheckCircle), look(Commands.SUPPRESS_FEATURE))
         assertTrue(workspace.runCommand(Commands.SUPPRESS_FEATURE))
         assertEquals(Look(SUPPRESS, Icons.Outlined.Block), look(Commands.SUPPRESS_FEATURE))
     }

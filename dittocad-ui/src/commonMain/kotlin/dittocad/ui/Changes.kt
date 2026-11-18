@@ -183,11 +183,11 @@ private fun featuresChange(before: Part, after: Part): String? {
     }
 }
 
-/** Several features suppressed together, or applied together, and nothing else: "Suppress 4 features"; null else. */
+/** Several features suppressed together, or unsuppressed together, and nothing else: "Suppress 4 elements"; null else. */
 private fun suppressedAll(changed: List<Pair<Feature, Feature>>): String? =
     changed.takeIf { all -> all.all { (old, new) -> old.copy(suppressed = new.suppressed) == new } }
         ?.map { it.second.suppressed }?.distinct()?.singleOrNull()
-        ?.let { "${if (it) "Suppress" else "Apply"} ${changed.size} features" }
+        ?.let { "${if (it) SUPPRESS else UNSUPPRESS} ${changed.size} elements" }
 
 /** A face move's edit, named for what it makes of its face: "Extend top of plate", "Cut top of plate"; null for any other. */
 private fun faceMoveChange(part: Part, feature: Feature): String? = (feature.definition as? FaceMoveFeature)?.let {

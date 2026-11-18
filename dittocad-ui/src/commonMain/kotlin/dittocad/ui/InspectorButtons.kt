@@ -106,10 +106,10 @@ private fun ActionChip(
 @Composable
 fun EditAction(tip: String, onClick: () -> Unit) = InspectorAction(EDIT_TITLE, Icons.Outlined.Edit, tip = tip, onClick = onClick)
 
-/** Suppresses a feature, or applies a suppressed one again: named and drawn as the command is. */
+/** Suppresses a feature, or unsuppresses a suppressed one: named and drawn as the command is. */
 @Composable
 fun SuppressAction(suppressed: Boolean, onClick: () -> Unit) = if (suppressed) {
-    InspectorAction(APPLY, Icons.Outlined.CheckCircle, onClick = onClick)
+    InspectorAction(UNSUPPRESS, Icons.Outlined.CheckCircle, onClick = onClick)
 } else {
     InspectorAction(SUPPRESS, Icons.Outlined.Block, onClick = onClick)
 }

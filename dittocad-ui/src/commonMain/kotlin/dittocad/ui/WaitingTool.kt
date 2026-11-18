@@ -65,6 +65,7 @@ internal object WaitingTools {
             inBar = command.inBar,
             offeredFor = { command.available(it) && command.offeredFor(it) },
             onPicks = command.available,
+            needs = command.needs,
         ) { workspace ->
             if (command.available(workspace)) {
                 command.run(workspace)

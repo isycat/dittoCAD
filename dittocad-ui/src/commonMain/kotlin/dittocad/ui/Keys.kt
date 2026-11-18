@@ -13,8 +13,31 @@ import androidx.compose.ui.input.key.key
  */
 fun keyName(key: Key): String? = NAMES[key]
 
-/** Runs the command [keys] are bound to where the scopes on now are, if one is and it is available; returns whether one ran. */
-fun Workspace.runKeys(keys: String): Boolean = keymap.commandFor(keys, keyScopes())?.let(::runCommand) ?: false
+/**
+ * Runs the command [keys] are bound to where the scopes on now are, if one is and it is available; returns whether one
+ * ran. A key for the selection that cannot act on what is picked says so at the heads-up place, and what to pick, never
+ * nothing.
+ */
+fun Workspace.runKeys(keys: String): Boolean {
+    val scopes = keyScopes()
+    if (keymap.commandFor(keys, scopes)?.let(::runCommand) == true) return true
+    // The command the keys would run with something it acts on picked.
+    val meant = keymap.commandFor(keys, scopes + KeyScope.entries.filter { it.ofPicks })
+        ?.let { id -> commands.firstOrNull { it.id == id } }?.takeIf { it.forSelection }
+    val session = front?.takeIf { it.view.sketch.feature == null }
+    if (meant == null || session == null) return false
+    // Where it can open and wait for its picks it does (report 641); else it says why it cannot.
+    if (!runCommand(meant.id)) session.view.announce(cannotRun(meant, describe(session, session.view.selection)))
+    return true
+}
+
+/** Why [command] cannot run on [picked], what is picked in words, or on nothing: and what it takes, where it says. */
+fun cannotRun(command: Command, picked: String?): String {
+    val on =
+        picked?.let { "${command.title} does not apply to ${it.replaceFirstChar(Char::lowercase)}" }
+            ?: "Nothing is picked for ${command.title}"
+    return command.needs?.let { "$on: pick $it" } ?: on
+}
 
 /** A key press as the keymap writes it: modifiers, then the key's name, as `Ctrl+Space`; null for a key with no name. */
 fun keysOf(event: KeyEvent): String? = keyName(event.key)?.let { name ->

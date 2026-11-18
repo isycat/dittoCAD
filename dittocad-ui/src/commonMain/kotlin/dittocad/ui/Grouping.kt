@@ -1,10 +1,11 @@
 package dittocad.ui
 
 import dittocad.model.document.ElementId
+import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.evaluation.Members
 import dittocad.model.evaluation.Problem
-import dittocad.model.evaluation.editsBroughtInto
+import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.grouping
 import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.topOf
@@ -68,36 +69,36 @@ fun Session.ungroup() {
 fun Session.deleteMembers(members: Members) {
     val top = part.topOf(members)
     view.editing?.let { open -> top.elements.firstOrNull { open in part.within(it) } }?.let { view.enter(part.element(it).parent) }
-    // What goes takes the edits made in place to its volumes with it (report 652).
     change(part.removing(top.features, top.elements))
 }
 
 /**
  * [moved], the part with rows gone into its element [into], with what they build on at the level around it brought in
- * with them, and what that builds on in turn: an element is made from what it holds alone. Null where something they
- * build on cannot go in, being inside another element, or builds on what it would leave.
+ * with them, and what that builds on in turn: an element is made from what it holds alone. So is a feature around it
+ * listed before what it holds that builds on nothing but what it holds, as a cut of a volume it holds, which would
+ * otherwise have to come both after the element and before what it holds. Null where something they build on cannot go
+ * in, being inside another element, or builds on what it would leave.
  */
 internal fun Session.withinReach(moved: Part, into: ElementId): Part? {
     val around = moved.element(into).parent
     val inside = moved.within(into)
     return generateSequence(moved) { next ->
-        val left = (next.unreached() - part.unreached()).takeIf { it.isNotEmpty() } ?: return@generateSequence null
-        val bringing = left.filter { (reader, read) -> next.feature(reader).element in inside && next.feature(read).element == around }
-            .map { it.second }.toSet()
-        bringing.takeIf { it.size == left.map { pair -> pair.second }.toSet().size }
-            // What is brought comes with the edits made in place to it, as a member does (report 635).
-            ?.let {
-                next.copy(
-                    features = next.features.map {
-                        if (it.id in
-                            bringing
-                        ) {
-                            it.copy(element = into)
-                        } else {
-                            it
-                        }
-                    },
-                ).editsBroughtInto(into)
-            }
+        val left = (next.unreached() - part.unreached()).takeIf { it.isNotEmpty() }
+        val bringing = left?.let { pairs ->
+            pairs.filter { (reader, read) -> next.feature(reader).element in inside && next.feature(read).element == around }
+                .map { it.second }.toSet().takeIf { it.size == pairs.map { pair -> pair.second }.toSet().size }
+        } ?: actingOnlyWithin(next, around, inside).takeIf { left == null && it.isNotEmpty() } ?: return@generateSequence null
+        next.copy(features = next.features.map { if (it.id in bringing) it.copy(element = into) else it })
     }.last().takeIf { unreachedIn(it) == null }
+}
+
+/** The features of [part] at the level [around] that build only on what [inside] holds and are listed before some of it. */
+private fun actingOnlyWithin(part: Part, around: ElementId?, inside: Set<ElementId>): Set<FeatureId> {
+    val held = part.features.filter { it.element in inside }
+    val heldIds = held.mapTo(HashSet()) { it.id }
+    val last = part.features.indexOfLast { it.element in inside }
+    return part.features.withIndex().filter { (at, feature) ->
+        at < last && feature.element == around && !feature.suppressed &&
+            feature.buildsOn().let { builds -> builds.isNotEmpty() && builds.all { it in heldIds } }
+    }.mapTo(HashSet()) { it.value.id }
 }

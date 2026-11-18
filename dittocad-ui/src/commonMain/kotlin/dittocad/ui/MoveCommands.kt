@@ -8,6 +8,7 @@ import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.UnfoldMore
 import dittocad.model.document.BodyId
 import dittocad.viewport.VertexKey
 
@@ -29,7 +30,7 @@ object MoveCommands {
     /** What Move is called with two points picked: the first's volume moved to put it on the second. */
     const val POINT_TO_POINT = "Move point to point"
 
-    private fun Workspace.canMove() = front?.canMove() == true
+    private fun Workspace.canMove() = front?.movesPicked() == true
 
     private fun Workspace.inTool() = front?.toolOpen == true
 
@@ -44,10 +45,19 @@ object MoveCommands {
             forSelection = true,
             available = { it.canMove() },
             looks = { workspace ->
-                workspace.front?.takeIf(Session::movesPointToPoint)?.let { Look(POINT_TO_POINT, Icons.Outlined.OpenWith) }
+                workspace.front?.let { session ->
+                    when {
+                        session.movesPointToPoint() -> Look(POINT_TO_POINT, Icons.Outlined.OpenWith)
+                        session.movesFaces() -> Look(MOVE_FACE, Icons.Outlined.UnfoldMore)
+                        else -> null
+                    }
+                }
             },
-        ) {
-            it.front?.openMove(ToolHandle.MOVE)
+            needs = "a volume, a face or two points",
+        ) { workspace ->
+            // One Move for whatever is picked (owner report 649): faces move along their normals, volumes in the move tool.
+            val session = checkNotNull(workspace.front)
+            if (session.movesFaces()) session.pressOrPull(checkNotNull(session.facesToMove())) else session.openMove(ToolHandle.MOVE)
         },
         Command(ROTATE, ToolHandle.ROTATE.title, EDIT, Icons.Outlined.Rotate90DegreesCcw, forSelection = true, available = {
             it.front?.canRotate() == true
@@ -111,9 +121,18 @@ internal fun Session.volumesPicked(): Boolean = view.selection.picks.each().isEm
     // Each row picked moves, so none is left behind: construction geometry beside a volume is not carried.
     view.selection.rows.all { movableBodies(it).isNotEmpty() }
 
+/** Whether Move moves what is picked: the move tool's volumes or points ([canMove]), or faces along their normals. */
+internal fun Session.movesPicked(): Boolean = canMove() || movesFaces()
+
+/** Whether Move moves the faces picked, along their normals, as Move face: out of a sketch and any tool. */
+internal fun Session.movesFaces(): Boolean = !canMove() && view.sketch.feature == null && facesToMove() != null
+
+/** What Move is called with faces picked. */
+const val MOVE_FACE = "Move face"
+
 /**
  * Whether the move tool can open on what is picked, or is open: on whole volumes (a volume, an element, a part, rows),
- * never on a face, an edge or a vertex of one, which have their own actions; on two points, point to point.
+ * never on a face, an edge or a vertex of one, which Move moves as Move face; on two points, point to point.
  */
 internal fun Session.canMove(): Boolean = view.tool != null ||
     (!inTool && view.sketch.feature == null && (volumesPicked() || twoPointsPicked() != null))

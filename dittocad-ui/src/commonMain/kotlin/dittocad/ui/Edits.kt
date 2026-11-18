@@ -189,10 +189,7 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is FaceTurnFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceConstraintFeature -> if (field == sizeOf(holds)) copy(distance = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
-    is ConstructionFeature -> (datum as? Datum.AtAngle)?.takeIf {
-        field == SizeField.ANGLE
-    }?.let { copy(datum = it.copy(angle = expression)) }
-        ?: this
+    is ConstructionFeature -> copy(datum = datum.withLeading(field, expression))
     else -> this
 }
 

@@ -12,11 +12,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * binding of the same keys everywhere. Two bindings of the same keys conflict only where their scopes meet. A mode joins
  * as an entry: its name, its icon, and when it is on; the entries go from the most particular to everywhere, last.
  */
-enum class KeyScope(val title: String, val icon: ImageVector, val isOn: (Workspace) -> Boolean) {
+enum class KeyScope(val title: String, val icon: ImageVector, val isOn: (Workspace) -> Boolean, val ofPicks: Boolean = false) {
     MOVE_TOOL("In a tool", Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
     SKETCH("In a sketch", Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
-    MOVABLE_PICKED("With something to move picked", Icons.Outlined.ControlCamera, { it.front?.canMove() == true }),
-    ROTATABLE_PICKED("With something to rotate or scale picked", Icons.Outlined.ControlCamera, { it.front?.canRotate() == true }),
+    MOVABLE_PICKED("With something to move picked", Icons.Outlined.ControlCamera, { it.front?.movesPicked() == true }, ofPicks = true),
+    ROTATABLE_PICKED("With something to rotate or scale picked", Icons.Outlined.ControlCamera, {
+        it.front?.canRotate() == true
+    }, ofPicks = true),
     ALL("Everywhere", Icons.Outlined.Public, { true }),
     ;
 

@@ -710,7 +710,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is Datum.Point -> DatumGeometry.Point(origin)
                 is Datum.Fixed -> DatumGeometry.Plane(datum.plane.frame().let { it.copy(origin = it.toWorld(origin)) })
                 is Datum.FixedLine -> fixedLine(datum)
-                is Datum.AtAngle -> DatumGeometry.Plane(atAngle(datum, measured(datum.angle, "angle", Dimension.ANGLE, parameters)))
+                is Datum.AtAngle -> atAngleGeometry(datum, parameters)
                 is Datum.OnFace, is Datum.OnAxis, is Datum.Between, is Datum.Centroid, is Datum.Through ->
                     error("what lies on a face is placed among the features")
             }
@@ -2063,7 +2063,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      */
     private fun placedOnLink(datum: Datum, linkable: Map<BodyId, Body>, parameters: Map<String, Quantity>): DatumGeometry? {
         if (datum is Datum.OnAxis) return lineOnAxis(datum, linkable) ?: throw FeatureFailure(noAxis(datum))
-        if (datum is Datum.Between) return pointBetween(datum, linkable)
+        if (datum is Datum.Between) return pointBetween(datum, linkable, alongOf(datum, parameters))
         if (datum is Datum.Centroid) return pointAtCentroid(datum, linkable)
         if (datum is Datum.Through) return throughPlaces(datum, linkable, tolerance.linear)
         val onFace = datum as? Datum.OnFace ?: return null
@@ -3034,7 +3034,20 @@ private class Sweeps(private val tolerance: Tolerance) {
     }
 }
 
-/** The plane [datum] makes: through its line, turned by [angle] from the plane its [Datum.AtAngle.from] lies in. */
+/** The plane or, as a line, the line [datum] makes, at its angle. */
+private fun atAngleGeometry(datum: Datum.AtAngle, parameters: Map<String, Quantity>): DatumGeometry =
+    atAngle(datum, measured(datum.angle, "angle", Dimension.ANGLE, parameters)).let {
+        if (datum.line) DatumGeometry.Line(it.origin, it.y) else DatumGeometry.Plane(it)
+    }
+
+/** The share of the way along [datum] stands, where it is typed; null where it stands midway. */
+private fun alongOf(datum: Datum.Between, parameters: Map<String, Quantity>): Double? =
+    datum.along?.let { measured(it, "along", Dimension.NONE, parameters) }
+
+/**
+ * The plane [datum] makes: through its line, turned by [angle] from the plane its [Datum.AtAngle.from] lies in; its y
+ * axis the way a line at that angle, square to the line, runs.
+ */
 private fun atAngle(datum: Datum.AtAngle, angle: Double): Frame {
     val (point, along, from) = listOf(datum.point, datum.direction, datum.from).map { (x, y, z) -> Vec3(x, y, z) }
     val x = along.normalized()

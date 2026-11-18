@@ -56,15 +56,21 @@ object HoldTools {
     const val PLANE_PARALLEL_THROUGH_POINT = "create.plane-parallel-through-point"
     const val PLANE_MIDWAY = "create.plane-midway"
     const val PLANE_AT_ANGLE = "create.plane-at-angle"
+    const val PLANE_OFFSET = "create.plane-offset"
+    const val PLANE_TANGENT = "create.plane-tangent"
+    const val LINE_NORMAL = "create.line-normal"
+    const val LINE_NORMAL_TO_LINE = "create.line-normal-to-line"
+    const val LINE_PARALLEL = "create.line-parallel"
+    const val LINE_MIDWAY = "create.line-midway"
+    const val PLANE_OF_CIRCLE = "create.plane-of-circle"
+    const val POINT_ALONG = "create.point-along"
     const val POINT_WHERE_LINE_MEETS_PLANE = "create.point-where-line-meets-plane"
     const val POINT_WHERE_PLANES_MEET = "create.point-where-planes-meet"
 
     val PLANE = HoldTool(
         Commands.ADD_PLANE,
         listOf(
-            Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE, "Pick a flat face") {
-                it.pickedFace()?.let(ConstructionPicks::planeOn)
-            },
+            Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE, "Pick a flat face", SurfaceWays::planeOnFace),
             Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE, "Pick 3 points") { session ->
                 session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)?.let { fixed ->
                     LinkedConstruction.throughCorners(session, PLANE_PLACES) ?: fixed
@@ -105,6 +111,9 @@ object HoldTools {
                 it.says =
                     PlaneAtAngle::says
             },
+            Way(PLANE_OFFSET, "Plane &offset from plane", PLANE_BASE, "Pick a construction plane", SurfaceWays::planeOffset),
+            Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent),
+            Way(PLANE_OF_CIRCLE, "Plane of &circle", PLANE_BASE, "Pick a circle or an arc edge", SurfaceWays::planeOfCircle),
         ),
     )
 
@@ -119,6 +128,12 @@ object HoldTools {
                 Commands.LINE_FROM_CIRCLE,
                 LINE_FROM_POINTS,
             ),
+        ) + listOf(
+            Way(LINE_NORMAL, "Line &normal to plane at point", LINE_BASE, "Pick a plane or flat face and a point", SurfaceWays::lineNormal),
+            Way(LINE_NORMAL_TO_LINE, "Line normal to l&ine at point", LINE_BASE, "Pick a line and a point", PlaneAtAngle::lineNormal)
+                .also { it.says = PlaneAtAngle::says },
+            Way(LINE_PARALLEL, "Line parallel through poin&t", LINE_BASE, "Pick a line and a point", SurfaceWays::lineParallel),
+            Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway),
         ),
     )
 
@@ -143,6 +158,7 @@ object HoldTools {
             Way(POINT_WHERE_PLANES_MEET, "Point where &3 planes meet", POINT_BASE, "Pick 3 planes or flat faces") {
                 ConstructionWays.pointWhere3PlanesMeet(it)?.let(ConstructionPicks::pointAt)
             },
+            Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong),
         ),
     )
 

@@ -18,7 +18,7 @@ data class ConstructionFeature(val datum: Datum, val cutting: Cutting? = null) :
         if (cutting != null) copy(cutting = cutting.copy(targets = scope)) else this
 
     override fun namesRead(scripts: Frontend?): Set<String> =
-        (datum.origin + listOfNotNull((datum as? Datum.AtAngle)?.angle)).flatMap(::namesIn).toSet()
+        (datum.origin + listOfNotNull((datum as? Datum.AtAngle)?.angle, (datum as? Datum.Between)?.along)).flatMap(::namesIn).toSet()
 
     // A point between places on the model reads every face they lie on, beyond the one it is placed after.
     override val faceLinksRead: List<FaceLink> get() = datum.linksRead.drop(1)

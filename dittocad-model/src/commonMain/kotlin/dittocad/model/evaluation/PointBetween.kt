@@ -3,15 +3,20 @@ package dittocad.model.evaluation
 import dittocad.kernel.check.areaMoments
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 
 /**
  * Where [datum] stands among [linkable]: midway between the places it lies between, found again where edits took them
- * (owner report 532); a failure where one is not there now.
+ * (owner report 532), or [along] that portion of the way from the first to the second; a failure where one is not there now.
  */
-internal fun pointBetween(datum: Datum.Between, linkable: Map<BodyId, Body>): DatumGeometry.Point {
-    val points = datum.ends.map { end ->
+internal fun pointBetween(datum: Datum.Between, linkable: Map<BodyId, Body>, along: Double? = null): DatumGeometry.Point {
+    // Part way along one edge, the share of its length typed; part way between two places, the share of the way.
+    val ends = datum.ends.singleOrNull().let { end ->
+        if (along != null && end is Anchor.OnEdge) listOf(end.copy(along = along)) else datum.ends
+    }
+    val points = ends.map { end ->
         end.point(linkable) ?: throw FeatureFailure(
             Problem(
                 "a place it lies between, on ${end.faces.joinToString(" and ") { it.made }}, is not there now",
@@ -19,6 +24,7 @@ internal fun pointBetween(datum: Datum.Between, linkable: Map<BodyId, Body>): Da
             ),
         )
     }
+    if (along != null && points.size == 2) return DatumGeometry.Point(points[0] + (points[1] - points[0]) * along)
     return DatumGeometry.Point(points.fold(Vec3.ZERO, Vec3::plus) / points.size.toDouble())
 }
 

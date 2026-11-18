@@ -1,13 +1,21 @@
 package dittocad.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.MouseButton
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
@@ -61,5 +69,42 @@ class ConfirmToolTest {
         waitForIdle()
         assertEquals("1.5 mm", (session.part.features.last().definition as BlendFeature).size)
         assertNull(session.openTool(), "taken and confirmed, out of its context")
+    }
+
+    /**
+     * Owner report 644.
+     */
+    @Test
+    fun turningMovingAndZoomingTheViewLeaveTheFieldTypedInWithTheKeyboard() = uiTest {
+        chamferTheTop()
+        setContent { App(workspace) }
+        waitForIdle()
+        val size = hasTestTag("$NUMBER_FIELD:Distance") and !hasAnyAncestor(hasTestTag(SIZE_EDITOR))
+        onNode(size).performClick()
+        onNode(size).performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.A) } }
+        onNode(size).performTextInput("1")
+        waitForIdle()
+        val selected = session.view.selection
+        val model = onNodeWithContentDescription("model view")
+        model.performMouseInput {
+            // Turned with the primary button, moved with the middle one, zoomed with the wheel.
+            moveTo(center)
+            press()
+            moveBy(Offset(80f, 30f))
+            release()
+            press(MouseButton.Tertiary)
+            moveBy(Offset(-40f, 20f))
+            release(MouseButton.Tertiary)
+            scroll(2f)
+        }
+        waitForIdle()
+        onNode(size and isFocused()).assertExists("the field typed in keeps the keyboard")
+        assertEquals(selected, session.view.selection, "the picks are as they were")
+        assertTrue(session.openTool() is OpenTool.Operation, "the chamfer is still open")
+        onNode(size).performTextInput(".5")
+        onNode(size).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals("1.5 mm", (session.part.features.last().definition as BlendFeature).size, "what was typed either side is taken")
+        assertNull(session.openTool(), "and confirmed")
     }
 }

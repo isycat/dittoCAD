@@ -17,33 +17,33 @@ class BatchSuppressTest {
     }
 
     @Test
-    fun severalFeaturesAreSuppressedAndAppliedInOneStepEach() {
+    fun severalElementsAreSuppressedAndUnsuppressedInOneStepEach() {
         val (workspace, session) = workspace()
         val picked = session.part.features.take(2).map { it.id }
         session.view.select(Selection.Rows(picked.map(Selection::Feature)))
         assertTrue(workspace.available(Commands.SUPPRESS_FEATURE))
         assertTrue(workspace.runCommand(Commands.SUPPRESS_FEATURE))
         assertTrue(picked.all { session.part.feature(it).suppressed })
-        assertEquals("Suppress 2 features", session.undoSteps.first())
+        assertEquals("Suppress 2 elements", session.undoSteps.first())
         session.view.select(Selection.Rows(picked.map(Selection::Feature)))
-        assertTrue(workspace.runCommand(Commands.SUPPRESS_FEATURE), "now Apply")
+        assertTrue(workspace.runCommand(Commands.SUPPRESS_FEATURE), "now Unsuppress")
         assertTrue(picked.none { session.part.feature(it).suppressed })
-        assertEquals("Apply 2 features", session.undoSteps.first())
+        assertEquals("Unsuppress 2 elements", session.undoSteps.first())
         session.undo()
         assertTrue(picked.all { session.part.feature(it).suppressed }, "one undo, both suppressed again")
     }
 
     @Test
-    fun withSomeSuppressedBothSuppressAndApplyAreOffered() {
+    fun withSomeSuppressedBothSuppressAndUnsuppressAreOffered() {
         val (workspace, session) = workspace()
         val picked = session.part.features.take(2).map { it.id }
         session.setSuppressed(listOf(picked.first()), true)
         session.view.select(Selection.Rows(picked.map(Selection::Feature)))
         assertTrue(workspace.available(Commands.SUPPRESS_FEATURE))
-        assertTrue(workspace.available(Commands.APPLY_FEATURES))
-        assertTrue(workspace.runCommand(Commands.APPLY_FEATURES))
+        assertTrue(workspace.available(Commands.UNSUPPRESS_FEATURES))
+        assertTrue(workspace.runCommand(Commands.UNSUPPRESS_FEATURES))
         assertTrue(picked.none { session.part.feature(it).suppressed })
         session.view.select(Selection.Rows(picked.map(Selection::Feature)))
-        assertFalse(workspace.available(Commands.APPLY_FEATURES), "all applied: Suppress alone")
+        assertFalse(workspace.available(Commands.UNSUPPRESS_FEATURES), "none suppressed: Suppress alone")
     }
 }

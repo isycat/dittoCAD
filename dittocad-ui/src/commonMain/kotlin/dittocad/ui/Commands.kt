@@ -48,7 +48,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
-import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Visibility
@@ -97,6 +96,8 @@ class Command(
     val offeredFor: (Workspace) -> Boolean = { true },
     /** Whether what is picked now is enough for it to act on at once; a tool that waits for its picks is available without. */
     val onPicks: (Workspace) -> Boolean = available,
+    /** What it acts on, said where its key is pressed with nothing of it picked: "a volume, a face or two points". */
+    val needs: String? = null,
     val run: (Workspace) -> Unit,
 )
 
@@ -109,7 +110,10 @@ fun Command.onBar(workspace: Workspace): Boolean = inBar && inMenu(workspace)
 /** What suppressing a feature is called: it stays defined, and the model is made as if it were not there. */
 const val SUPPRESS = "Suppress"
 
-/** What undoing a suppression is called: the feature acts on the model again. What makes an open tool's work one edit. */
+/** What undoing a suppression is called: the element acts on the model again. Never "Apply", which is an open tool's. */
+const val UNSUPPRESS = "Unsuppress"
+
+/** What makes an open tool's work one edit. */
 const val APPLY = "Apply"
 
 /** What takes back all an open tool did. */
@@ -151,7 +155,7 @@ object Commands {
     const val ROW_DOWN = "selection.row-down"
     const val PASTE = "edit.paste"
     const val SUPPRESS_FEATURE = "feature.suppress"
-    const val APPLY_FEATURES = "feature.apply"
+    const val UNSUPPRESS_FEATURES = "feature.unsuppress"
     const val PALETTE = "view.command-palette"
     const val FRAME_ALL = "view.frame-all"
     const val FRAME_SELECTION = "view.frame-selection"
@@ -180,7 +184,9 @@ object Commands {
     const val PLAIN_PLANE = "feature.plain-plane"
     const val KEEP_TOGETHER = "pieces.keep-together"
     const val CUT_WITH_FACE = "feature.cut-with-face"
-    const val PRESS_PULL = "feature.press-pull"
+
+    /** Move face: Move itself, with faces picked, one command and one key for whatever is picked (owner report 649). */
+    const val PRESS_PULL = MoveCommands.MOVE
     const val TURN_FACE = "feature.turn-face"
     const val MAKE_PARALLEL = "constraint.parallel"
     const val HOLD_DISTANCE = "constraint.distance"
@@ -270,7 +276,7 @@ object Commands {
         // One copy and paste for the whole app, each kind pasted in the edit context it was copied in; text being
         // typed copies and pastes as text.
         // Everything in the edit context open, as Ctrl+A picks everything in any program (report 341).
-        Command(SELECT_ALL, "Select all", EDIT, Icons.Outlined.SelectAll, available = { !it.typing && it.hasPart() }) {
+        Command(SELECT_ALL, "Select all", EDIT, Icons.Outlined.SelectAll, available = { !it.keysOwned && it.hasPart() }) {
             it.session.selectAll()
         },
         // The arrow keys step through the elements panel's rows as they are drawn (report 343).
@@ -288,12 +294,12 @@ object Commands {
             Icons.Outlined.FileCopy,
             forSelection = true,
             inBar = false,
-            available = { !it.typing && it.copyPicked()?.pastesIn(it) == true },
+            available = { !it.keysOwned && it.copyPicked()?.pastesIn(it) == true },
         ) { it.copyPicked()?.pasteIn(it) },
-        Command(COPY, "Copy", EDIT, Icons.Outlined.ContentCopy, available = { !it.typing && it.copyForPaste() != null }) {
+        Command(COPY, "Copy", EDIT, Icons.Outlined.ContentCopy, available = { !it.keysOwned && it.copyForPaste() != null }) {
             it.copied = it.copyForPaste()
         },
-        Command(PASTE, "Paste", EDIT, Icons.Outlined.ContentPaste, available = { !it.typing && it.copied?.pastesIn(it) == true }) {
+        Command(PASTE, "Paste", EDIT, Icons.Outlined.ContentPaste, available = { !it.keysOwned && it.copied?.pastesIn(it) == true }) {
             checkNotNull(it.copied).pasteIn(it)
         },
         Command(
@@ -577,15 +583,6 @@ object Commands {
             forSelection = true,
             available = { it.onPart { session -> session.flatFacePicked() != null } },
         ) { it.session.cutWith(checkNotNull(it.session.flatFacePicked())) },
-        // A picked face moved along its normal, and a flat face turned about an edge or an axis picked with it.
-        Command(
-            PRESS_PULL,
-            "Move face",
-            CREATE,
-            Icons.Outlined.UnfoldMore,
-            forSelection = true,
-            available = { it.onPart { session -> session.view.sketch.feature == null && session.facesToMove() != null } },
-        ) { it.session.pressOrPull(checkNotNull(it.session.facesToMove())) },
         Command(
             TURN_FACE,
             "Turn face",
@@ -726,15 +723,16 @@ object Commands {
     /** Every command, each tool that works on picks able to open and wait for them (owner report 641). */
     val STANDARD: List<Command> = UNWRAPPED.map(WaitingTools::waiting)
 
-    /** The menu's groups, in order, a divider between each. */
+    /**
+     * The hamburger menu's groups, in order, a divider between each: the app's and the document's commands alone; tools
+     * that model are on the toolbar, in their hold menus, beside the selection and in the palette.
+     */
     val MENU: List<List<String>> = listOf(
         listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, CLOSE_TAB),
         listOf(SketchCommands.IMPORT_DXF),
-        listOf(UNDO, REDO, DELETE),
-        listOf(ADD_PART, DrawingCommands.NEW_DRAWING, NEW_ELEMENT, EDIT_ELEMENT, SketchCommands.NEW_SKETCH, SketchCommands.EXTRUDE, BACK),
-        listOf(ADD_BOX, ADD_CYLINDER, ADD_SPHERE, ADD_PLANE, ADD_LINE, ADD_POINT),
-        listOf(FRAME_ALL, SHOW_ALL, PALETTE),
-        listOf(SETTINGS, ReportCommands.REPORT_BUG),
+        listOf(UNDO, REDO),
+        listOf(ADD_PART, DrawingCommands.NEW_DRAWING),
+        listOf(PALETTE, SETTINGS, ReportCommands.REPORT_BUG),
     )
 }
 

@@ -49,7 +49,7 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
-    is ConstructionFeature -> SizeField.ANGLE.takeIf { definition.datum is Datum.AtAngle }
+    is ConstructionFeature -> definition.datum.leading()?.first
     is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature, is SketchFeature, is FaceDeleteFeature -> null
 }
 
@@ -62,17 +62,30 @@ internal fun Session.made(id: FeatureId) {
     view.select(Selection.Feature(id))
     // A tool that acts on what is picked on the model goes on taking picks as it is made: each edge, face or volume
     // clicked is added to it or taken from it, in its own edit context, until it is left (owner, 2026-11-16).
-    // Cancelled there, the making is taken back with all done after it.
-    if (facesOf(part.feature(id).definition) != null) {
-        view.enter(view.editing, id)
-        operationFrom = (historyLength - 1).coerceAtLeast(0)
-    }
+    // Cancelled there, the making is taken back with all done after it. Anything else a command makes opens so as the
+    // command ends ([openMadeAsTool]).
+    view.madeFrom = (historyLength - 1).coerceAtLeast(0)
+    view.lastMade = id
+    if (facesOf(part.feature(id).definition) != null) openMadeAsTool()
     making = JustMade(listOf(id), from, document)
     // Evaluated already, it may have failed as made.
     if (!evaluating && refusedMaking()) return
     val field = leadingSize(part.feature(id).definition) ?: return
     view.opening = Opening(id, field)
     made = document
+}
+
+/**
+ * Opens what was just made ([PartView.lastMade]) as a tool, in its own edit context, where nothing else is open: Enter applies
+ * it, Escape takes it back with all done after it, however it was started.
+ */
+internal fun Session.openMadeAsTool() {
+    val id = view.lastMade?.takeIf { part.featureOrNull(it) != null } ?: return
+    view.lastMade = null
+    // Anything open already, a tool, a wait for a pick or a sketch, stays as it is.
+    if ((openTool() != null && view.operation != id) || view.sketch.feature != null) return
+    if (view.operation != id) view.enter(view.editing, id)
+    operationFrom = view.madeFrom
 }
 
 /**
@@ -118,7 +131,7 @@ internal fun leadingValue(definition: FeatureDefinition): String? = when (defini
     is FaceConstraintFeature -> definition.distance
     is BlendFeature -> definition.size
     is ImportedFeature -> definition.sphere?.radius
-    is ConstructionFeature -> (definition.datum as? Datum.AtAngle)?.angle
+    is ConstructionFeature -> definition.datum.leading()?.second
     else -> null
 }.takeIf { leadingSize(definition) != null }
 
@@ -134,7 +147,9 @@ internal fun withLeadingValue(definition: FeatureDefinition, value: String): Fea
     is FaceConstraintFeature -> definition.copy(distance = value)
     is BlendFeature -> definition.copy(size = value)
     is ImportedFeature -> if (definition.sphere != null) definition.copy(shape = SolidShape.Sphere(value)) else definition
-    is ConstructionFeature -> definition.withNumber(Target.Size(SizeField.ANGLE), value)
+    is ConstructionFeature -> definition.datum.leading()?.first?.let { field ->
+        definition.copy(datum = definition.datum.withLeading(field, value))
+    } ?: definition
     else -> definition
 }
 
@@ -143,3 +158,25 @@ internal val LocalOpening = compositionLocalOf<InspectorOpening?> { null }
 
 /** The inspector's field [label] to open for typing, and [close] once it has been. */
 internal class InspectorOpening(val label: String, val close: () -> Unit)
+
+/**
+ * The number construction geometry is made around, open to type as it is made (owner reports 614, 615): a plane's angle
+ * about a line, its offset out from a face or a plane, a point's portion of the way along an edge.
+ */
+internal fun Datum.leading(): Pair<SizeField, String>? = when (this) {
+    is Datum.AtAngle -> SizeField.ANGLE to angle
+    is Datum.OnFace -> SizeField.DISTANCE to origin[2]
+    is Datum.Fixed -> SizeField.DISTANCE to origin[2]
+    is Datum.Between -> along?.let { SizeField.PORTION to it }
+    else -> null
+}
+
+/** This construction geometry with the number it is made around, where that is [field], written [value]. */
+internal fun Datum.withLeading(field: SizeField, value: String): Datum = when {
+    leading()?.first != field -> this
+    this is Datum.AtAngle -> copy(angle = value)
+    this is Datum.OnFace -> copy(origin = origin.take(2) + value)
+    this is Datum.Fixed -> copy(origin = origin.take(2) + value)
+    this is Datum.Between -> copy(along = value)
+    else -> this
+}

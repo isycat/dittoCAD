@@ -1,21 +1,29 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TracingWork
+import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -136,6 +144,71 @@ class FollowedThroughTest {
         assertEquals(asks / 2 + 1, dropped, "asked no more once dropped")
     }
 
+    /**
+     * A block's side written as a flat B-spline, notched along its top edge by a leaning rod, its top raised by a little
+     * and then by a little less, as a range's trial moves raise it: the notch and the side both stay, and meet where
+     * they met, the notch's corners on the top sliding along that curve. The second move follows none of it again; it
+     * follows only where the raised top meets the side. Each is the block made at that height.
+     */
+    @Test
+    fun whereTwoFacesThatStayMeetIsFollowedOnceForEveryMove() {
+        val block = { height: Double -> filed(Booleans.subtract(splineSided(box(BLOCK, BLOCK, height)), rod()).orThrow()) }
+        val body = block(BLOCK)
+        val counts = listOf(RAISE, RAISE * 0.8).map { by ->
+            val before = TracingWork.followed
+            val moved = Shells.moveFace(body, FaceName("box.top"), by).orThrow()
+            assertNear(checkedProperties(block(BLOCK + by)).volume, checkedProperties(moved).volume, 1e-7, "raised $by:")
+            TracingWork.followed - before
+        }
+        assertTrue(counts[0] > counts[1], "where the notch meets the side followed at the first move only: $counts")
+    }
+
+    /** [body] with its side facing +x written as a flat B-spline, a little larger than the side. */
+    private fun splineSided(body: Body): Body {
+        val corners = listOf(-1.0, BLOCK * 2)
+        val wall =
+            BSplineSurface(
+                1,
+                1,
+                listOf(-1.0, -1.0, 2 * BLOCK, 2 * BLOCK),
+                listOf(-1.0, -1.0, 2 * BLOCK, 2 * BLOCK),
+                corners.map { y ->
+                    corners.map { z -> Vec3(BLOCK, y, z) }
+                },
+            )
+        return Body(
+            body.faces.map { face ->
+                val middle = face.edges.first().midpoint
+                if (abs(face.normalAt(middle).x - 1.0) > 1e-9) return@map face
+                Face(wall, (wall.normal(wall.parameters(middle)) dot face.normalAt(middle)) > 0.0, face.loops, face.name)
+            },
+        )
+    }
+
+    /** [body] with each edge no line or conic written as a file writes one, a B-spline ending at its corners. */
+    private fun filed(body: Body): Body {
+        val written = body.edges.filter { it.curve !is Line && it.curve !is Circle && it.curve !is Ellipse }.associateWith { edge ->
+            Edge(
+                edge.curve.asSpline(edge.start, edge.end, Tolerance.DEFAULT.linear),
+                edge.start,
+                edge.end,
+                edge.startVertex,
+                edge.endVertex,
+            )
+        }
+        assertTrue(written.isNotEmpty(), "the notch meets the side on a curve")
+        val relooped = { loop: Loop -> Loop(loop.coedges.map { Coedge(written[it.edge] ?: it.edge, it.forward) }) }
+        return Body(body.faces.map { Face(it.surface, it.forward, it.loops.map(relooped), it.name) })
+    }
+
+    /** A rod leaning across the block's top edge on the B-spline side, notching it there. */
+    private fun rod(): Body {
+        val along = Vec3(-LEAN, 1.0, 1.0).normalized()
+        val across = (along cross Vec3.X).normalized()
+        val middle = Vec3(BLOCK, BLOCK / 2, BLOCK)
+        return cylinder(ROD, BLOCK, Frame(middle - along * (BLOCK / 2), across, along cross across), "rod")
+    }
+
     private companion object {
         const val RADIUS = 5.0
         const val PIN = 5.0
@@ -144,6 +217,10 @@ class FollowedThroughTest {
         // Asked at every step of the walk along the curve, not only between the move's stages.
         const val WALK_ASKS = 20
         const val MOVE = 3.0
+        const val BLOCK = 20.0
+        const val ROD = 3.0
+        const val LEAN = 0.3
+        const val RAISE = 0.05
 
         // The search of the region about the edge looked at 392.
         const val CELLS = 100L

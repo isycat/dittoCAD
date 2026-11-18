@@ -112,16 +112,9 @@ private fun Session.placeOf(problem: Problem, of: Part = part): Work {
     return part.featureOrNull(problem.feature)?.let(::workOf) ?: Work()
 }
 
-/**
- * What [feature]'s row says failed: its own problem, else that of an edit of its faces, which stands in no row of its
- * own (report 384) and is named before what it says.
- */
-internal fun Session.rowProblem(feature: Feature): String? {
-    (evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { return Units.written(it.problem.said) }
-    return evaluation.problems.firstNotNullOfOrNull { problem ->
-        part.featureOrNull(problem.feature)?.takeIf { editedBy(it) == feature.id }?.let { "${it.name}: ${Units.written(problem.said)}" }
-    }
-}
+/** What [feature]'s row says failed: its own problem. */
+internal fun Session.rowProblem(feature: Feature): String? =
+    (evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { Units.written(it.problem.said) }
 
 /** What [element]'s row says failed within it: the first of what it holds that did, named before what it says. */
 internal fun Session.rowProblem(element: ElementId): String? {

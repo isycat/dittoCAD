@@ -74,6 +74,10 @@ the distinction matters, never the everyday word.
 - **cut**: takes a tool volume's space out of the volumes it meets, whatever made the tool (an extrusion, a plane, a
   pushed face). A slice is a cut with a plane, not a different thing. Never "subtract", "difference", "remove material",
   "split" (for the act itself; the pieces it leaves are derived volumes).
+- **suppress**: an element suppressed stays defined and in the list, and the model is made as if it were not there;
+  **Unsuppress** makes it act on the model again, on one element or several picked, one step named for how many
+  ("Unsuppress 4 elements"). Never "Apply" for it: **Apply** is only what confirms an open tool (Enter). Never
+  "disable", "deactivate", "resume".
 - **left empty**: what a cut or intersect leaves of a volume it takes all the space of. The volume, its element and
   everything that depends on it are kept and come back as soon as the tool moves; nothing is ever "used up",
   "consumed", "destroyed" or "gone" (report 544: "there's also no such thing as \"used up\).

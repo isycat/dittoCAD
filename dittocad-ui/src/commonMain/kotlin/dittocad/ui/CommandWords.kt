@@ -9,7 +9,6 @@ val Command.keywords: List<String> get() = WORDS[id].orEmpty()
 
 private val WORDS: Map<String, List<String>> = mapOf(
     // Volumes and their faces.
-    "feature.press-pull" to listOf("Push pull", "Press pull", "Offset face", "Extend face", "Move faces"),
     "feature.turn-face" to listOf("Rotate face", "Tilt face", "Angle face"),
     "feature.cut" to listOf("Boolean subtract", "Subtract", "Remove material", "Pocket"),
     "feature.cut-with-face" to listOf("Split body", "Split part", "Trim with face"),
@@ -23,7 +22,7 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "part.mirror" to listOf("Reflect parts"),
     "element.instance" to listOf("Linked copy", "Derived", "Reference copy"),
     "element.make-independent" to listOf("Unlink instance", "Break instance", "Detach", "Dissolve instance"),
-    "feature.move" to listOf("Translate", "Transform", "Move body"),
+    "feature.move" to listOf("Translate", "Transform", "Move body", "Push pull", "Press pull", "Offset face", "Extend face", "Move faces"),
     "feature.rotate" to listOf("Turn", "Transform", "Spin"),
     "feature.scale" to listOf("Resize", "Grow", "Transform"),
     "feature.separate" to listOf("Split by element"),

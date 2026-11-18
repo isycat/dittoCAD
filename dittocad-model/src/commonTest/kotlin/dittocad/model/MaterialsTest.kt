@@ -56,7 +56,7 @@ class MaterialsTest {
                 "\"faceColours\": { \"plate/top\": \"#c81e28\" }",
             )
         assertTrue("\"colour\"" in older && "\"faceColours\"" in older && "aterial" !in older, older)
-        assertEquals(DocumentFormat.decode(now), DocumentFormat.decode(older))
+        assertEquals(DocumentFormat.decode(now), DocumentFormat.decode(older).copy(upgradeFrom = null))
     }
 
     @Test

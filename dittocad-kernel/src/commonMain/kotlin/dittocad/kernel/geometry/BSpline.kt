@@ -1016,6 +1016,12 @@ data class BSplineSurface(
      */
     internal var runOnKnown: Pair<Pair<Double, Tolerance>, BSplineSurface>? = null
 
+    /**
+     * The branches this surface was followed along where it meets another, by the two surfaces: two faces that both stay
+     * through a move meet where they met, and each trial move of a range would follow them again ([Shells.moveRange]).
+     */
+    internal val metKept = HashMap<Set<Surface>, MutableList<Curve>>()
+
     /** How sharply each open side of the surface bends along itself ([SideBends.read]). */
     internal val sideBends: SideBends by lazy { SideBends.read(this, basisU.samples, basisV.samples, closedU) }
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -163,7 +164,10 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
             LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
             LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
         ) {
-            val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
+            val keys = Modifier.onFocusChanged {
+                held = it.hasFocus
+                workspace.keysAway = it.hasFocus && !it.isFocused
+            }.focusRequester(home).focusable()
                 .onPreviewKeyEvent { shortcut(workspace, it) }
                 .onKeyEvent { handleKey(workspace, it) }
             val sideButtons = Modifier.pointerInput(workspace) { stepOnSideButtons(workspace) }
@@ -205,9 +209,16 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
 private suspend fun PointerInputScope.keyboardStaysHome(workspace: Workspace, home: FocusRequester) = awaitPointerEventScope {
     // The other button opens a menu, which takes the keyboard for its own letters: its press is left to it.
     var primary = false
+    var pressedAt = Offset.Zero
     while (true) {
         val event = awaitPointerEvent(PointerEventPass.Final)
-        if (event.type == PointerEventType.Press) primary = event.buttons.isPrimaryPressed
+        val at = event.changes.first().position
+        if (event.type == PointerEventType.Press) {
+            primary = event.buttons.isPrimaryPressed
+            pressedAt = at
+        }
+        // A drag is no click: what has the keyboard keeps it (owner report 644).
+        if (event.type == PointerEventType.Move && (at - pressedAt).getDistance() > viewConfiguration.touchSlop) primary = false
         if (event.type == PointerEventType.Release && primary && !workspace.typing) home.requestFocus()
     }
 }
@@ -221,10 +232,17 @@ private suspend fun PointerInputScope.keyboardStaysHome(workspace: Workspace, ho
 internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
     if (workspace.recordingKeys) return false
     if (!(event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)) return false
-    val fieldsOwn = workspace.typing && event.key != Key.Spacebar && event.key != Key.Tab
-    val ran = !fieldsOwn && handleKey(workspace, event)
-    return ran || (!workspace.typing && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
+    // While a field or anything else has the keyboard, its keys are its own: only the chords no field uses go past it.
+    val ran = (!workspace.keysOwned || passesFields(event)) && handleKey(workspace, event)
+    return ran || (!workspace.keysOwned && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
 }
+
+/**
+ * Whether [event] is one of the few chords no text field uses, which reach the keymap whatever has the keyboard:
+ * Ctrl+Space, Ctrl+Tab and Ctrl+Shift+Tab. Ctrl+Alt is AltGr on many layouts, typing a character, so it never is.
+ */
+internal fun passesFields(event: KeyEvent): Boolean = event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed &&
+    ((event.key == Key.Spacebar && !event.isShiftPressed) || event.key == Key.Tab)
 
 /**
  * A press that starts off the text field that has the keyboard and leaves it there once it is done confirms the field,
@@ -233,11 +251,17 @@ internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
  */
 private suspend fun PointerInputScope.confirmOnPressOff(place: TypingPlace, home: FocusRequester) = awaitPointerEventScope {
     var held: Any? = null
+    var pressedAt = Offset.Zero
     while (true) {
         val event = awaitPointerEvent(PointerEventPass.Final)
         val at = event.changes.first().position
         when (event.type) {
-            PointerEventType.Press -> held = place.owner?.takeIf { place.off(at) }
+            PointerEventType.Press -> {
+                held = place.owner?.takeIf { place.off(at) }
+                pressedAt = at
+            }
+            // A drag, as one turning or moving the view, is no click: the field keeps the keyboard (owner report 644).
+            PointerEventType.Move -> if ((at - pressedAt).getDistance() > viewConfiguration.touchSlop) held = null
             PointerEventType.Release -> {
                 if (held != null && place.owner === held) home.requestFocus()
                 held = null
@@ -288,7 +312,10 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     if (event.key == Key.Escape && workspace.popups.closeNewest()) return true
     // A menu open over the window takes its rows' letters first.
     if (keysOf(event)?.let(workspace.popups::keys) == true) return true
-    if (workspace.typing && !event.isCtrlPressed && !event.isAltPressed) return false
+    // What has the keyboard keeps every key it did not take but the chords no field uses (owner report 640).
+    // Escape still reaches the keymap from what is no text field, as a menu or a button the keyboard was tabbed to.
+    val escapes = event.key == Key.Escape && !workspace.typing
+    if (workspace.keysOwned && !passesFields(event) && !escapes) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
     return workspace.front?.let { typedSize(it, event) } == true ||
         keysOf(event)?.let { keys ->

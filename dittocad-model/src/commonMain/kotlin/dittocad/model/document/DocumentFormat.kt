@@ -54,7 +54,13 @@ object DocumentFormat {
         val apart = tidied(document, written)
         val resolved = located?.let { LocationsResolved.of(apart, it.turns, it.partOrigins) } ?: apart
         // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
-        return resolved.copy(version = Document.VERSION, decimals = resolved.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS))
+        return resolved.copy(
+            version = Document.VERSION,
+            decimals = resolved.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS),
+            // Loops picked before chains were kept, and turns about lines in numbers written before they were read in
+            // their element's coordinates, are made as they were once the document is evaluated.
+            upgradeFrom = written.takeIf { it < FIXED_LINES_IN_ELEMENTS },
+        )
     }
 
     /** [document], read from a file of format version [written], as one written now holds it once read. */
@@ -208,6 +214,7 @@ object DocumentFormat {
     /** The version whose things stand by one location and one rotation, each with an origin of its own. */
     private const val LOCATIONS = 113
     private const val TURNS_FOLDED = 117
+    private const val FIXED_LINES_IN_ELEMENTS = 121
 
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"

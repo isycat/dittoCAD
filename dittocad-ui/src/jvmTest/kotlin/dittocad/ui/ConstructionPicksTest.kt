@@ -20,7 +20,6 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
-import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.viewport.EdgeKey
@@ -53,13 +52,12 @@ class ConstructionPicksTest {
     }
 
     @Test
-    fun aPlaneOnAFaceSquareToAnAxisIsOneOfTheModelsPlanesThroughACorner() {
+    fun aPlaneOnAFaceIsLinkedToItAndLiesOnIt() {
         sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
         assertTrue(workspace.runCommand(Commands.PLANE_ON_FACE))
         val (id, datum) = added()
-        val plane = assertIs<Datum.Plane>(datum)
-        assertEquals(SketchPlane.XY, plane.plane)
-        assertEquals("20 mm", plane.origin[2], "through the top, 20 mm up")
+        val plane = assertIs<Datum.OnFace>(datum)
+        assertEquals("F1.top", plane.link.made, "linked to the top, following it")
         assertEquals(20.0, (sample.evaluation.datums[id] as DatumGeometry.Plane).frame.origin.z, 1e-9)
     }
 

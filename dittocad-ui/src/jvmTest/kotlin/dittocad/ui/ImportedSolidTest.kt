@@ -59,29 +59,21 @@ class ImportedSolidTest {
     }
 
     /**
-     * A face pulled is the solid changed in place, not an extension beside it (report 384): the elements list the solid
-     * alone, and its inspector lists the edit, to change or take back.
+     * A face of a solid read from a file pulled out, where no size of the solid moves it, is an extension: a row of its
+     * own in the elements, never hidden in the solid's.
      */
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun aPulledFaceChangesTheSolidAndAddsNoRowBesideIt() = uiTest {
+    fun aPulledFaceOfASolidIsAnExtensionWithARowOfItsOwn() = uiTest {
         itsTopDragsAsAnyFaceDoes()
-        val edit = session.part.features.single { it.definition is FaceMoveFeature }
-        assertEquals(feature.id, editedBy(edit), "an edit of the solid's own face")
-        assertEquals(listOf(edit), session.part.faceEditsOf(feature.id))
+        session.part.features.single { it.definition is FaceMoveFeature }
         val workspace = Workspace(session)
         setContent { App(workspace) }
         waitForIdle()
-        onAllNodesWithText("extension").assertCountEquals(0)
+        onAllNodesWithText("extension").assertCountEquals(1)
         session.view.select(Selection.Feature(feature.id))
         waitForIdle()
-        onNodeWithText("Face edits").assertExists()
-        // Each edit is an item headed by what it moves, deleted by an icon on that row, with no word beside it (report 584).
-        val item = hasAnyAncestor(hasTestTag(INSPECTOR_ITEM))
-        onAllNodes(hasText(DELETE_TITLE) and item, useUnmergedTree = true).assertCountEquals(0)
-        onNode(hasTestTag(ITEM_DELETE) and item, useUnmergedTree = true).performClick()
-        waitForIdle()
-        assertEquals(emptyList(), session.part.faceEditsOf(feature.id), "deleted from its item")
+        onAllNodesWithText("Face edits").assertCountEquals(0)
     }
 
     /**
@@ -107,25 +99,23 @@ class ImportedSolidTest {
         opened.view.select(Selection.Faces(listOf(FaceKey(id.value, wall))))
         assertTrue(Workspace(opened).runCommand(Commands.DELETE))
         assertEquals(listOf(solid.id), opened.part.features.filter { it.definition is ImportedFeature }.map { it.id }, "the solid stays")
-        val edit = opened.part.features.single { it.definition is FaceDeleteFeature }
-        assertEquals(solid.id, editedBy(edit), "an edit of the solid's own faces")
+        opened.part.features.single { it.definition is FaceDeleteFeature }
         assertEquals(emptyList(), opened.evaluation.problems.map { it.said.toString() })
         val healed = opened.evaluation.bodies.values.single()
         assertEquals(10.0 * 4.0 * 2.0, MassProperties.of(healed).volume, 1e-9, "the block whole")
     }
 
     /**
-     * Delete on a solid takes the edits made in place to its faces with it (owner report 652: the solid's cut, listed in
-     * its row, was left standing alone, failing on a face that was no longer there): nothing is left, nothing fails, and
-     * one undo brings back the solid and its edit.
+     * Delete on a solid deletes the solid, as on any feature: its extension, a row of its own (owner report 659), is
+     * deleted when it is picked too, and one undo brings back what went.
      */
     @Test
-    fun deletingASolidTakesItsFaceEditsWithIt() {
+    fun deletingASolidAndItsExtensionPickedTakesBoth() {
         itsTopDragsAsAnyFaceDoes()
         val edit = session.part.features.single { it.definition is FaceMoveFeature }
-        session.view.select(Selection.Feature(feature.id))
+        session.view.select(rowsOf(listOf(Selection.Feature(feature.id), Selection.Feature(edit.id))))
         assertTrue(Workspace(session).runCommand(Commands.DELETE))
-        assertEquals(emptyList(), session.part.features.map { it.name }, "the solid and its edit both go")
+        assertEquals(emptyList(), session.part.features.map { it.name }, "the solid and its extension both go")
         assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
         session.undo()
         assertEquals(listOf(feature.id, edit.id), session.part.features.map { it.id }, "one step brings both back")

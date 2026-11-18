@@ -87,10 +87,7 @@ class EveryFailureTest {
                 else -> Where.NOWHERE
             }
             assertEquals(case.second, where, what)
-            // An edit of a volume's faces stands in no row of its own: that volume's row says it, named.
-            val maker = editedBy(failed)?.let(session.part::feature)
             assertEquals(why, session.rowProblem(failed), what)
-            if (maker != null) assertEquals("failing: $why", session.rowProblem(maker), "$what, on its volume's row")
             assertEquals(null, session.rowProblem(session.part.features[1]), "$what: the post beside it says nothing")
         }
     }
@@ -145,11 +142,13 @@ class EveryFailureTest {
     }
 
     @Test
-    fun aFailedFaceEditShowsOnItsVolumesRowAndAProblemThatNamesNoPlaceHasAMarker() = uiTest {
+    fun aFailedFaceEditShowsOnItsOwnRowAndAProblemThatNamesNoPlaceHasAMarker() = uiTest {
         val moved = session("a face moved through its block")
         moved.view.select(Selection.Empty)
         setContent { App(Workspace(moved)) }
-        onNode(hasTestTag(VOLUME_ROW) and hasText("block") and hasText("failing: top of", substring = true)).assertExists()
+        // A face edit has its own row (report 659), and its problem is its own, not its volume's.
+        onNode(hasTestTag(VOLUME_ROW) and hasText("failing", substring = true)).assertExists()
+        onNode(hasTestTag(VOLUME_ROW) and hasText("block") and hasText("failing:", substring = true)).assertDoesNotExist()
         onAllNodesWithTag(FAILURE_MARKER).assertCountEquals(1)
     }
 

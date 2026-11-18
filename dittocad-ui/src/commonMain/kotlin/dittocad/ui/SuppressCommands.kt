@@ -7,9 +7,10 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 
 /**
- * Suppress and Apply, on one feature picked or on several, listed under
- * [category]: Suppress where any of them is applied, Apply where all of them are suppressed, and both where some are and
- * some are not. One step for all of them, named for how many: "Suppress 4 features".
+ * Suppress and Unsuppress, on one element picked or on several, listed
+ * under [category]: Suppress where any of them acts on the model, Unsuppress where all of them are suppressed, and both
+ * where some are and some are not. One step for all of them, named for how many: "Suppress 4 elements". Never "Apply",
+ * which confirms an open tool (docs/terminology.md).
  */
 internal fun suppressCommands(category: String): List<Command> = listOf(
     Command(
@@ -22,7 +23,7 @@ internal fun suppressCommands(category: String): List<Command> = listOf(
         looks = { workspace ->
             workspace.front?.pickedFeatures()?.takeIf { it.isNotEmpty() }
                 ?.let {
-                    if (it.all(Feature::suppressed)) Look(APPLY, Icons.Outlined.CheckCircle) else Look(SUPPRESS, Icons.Outlined.Block)
+                    if (it.all(Feature::suppressed)) Look(UNSUPPRESS, Icons.Outlined.CheckCircle) else Look(SUPPRESS, Icons.Outlined.Block)
                 }
         },
     ) { workspace ->
@@ -30,8 +31,8 @@ internal fun suppressCommands(category: String): List<Command> = listOf(
         workspace.session.setSuppressed(picked.map { it.id }, !picked.all(Feature::suppressed))
     },
     Command(
-        Commands.APPLY_FEATURES,
-        APPLY,
+        Commands.UNSUPPRESS_FEATURES,
+        UNSUPPRESS,
         category,
         Icons.Outlined.CheckCircle,
         forSelection = true,
@@ -53,6 +54,6 @@ internal fun Session.pickedFeatures(): List<Feature> = when (val picked = view.s
     else -> emptyList()
 }
 
-/** Suppresses [features], or applies them where not [suppressed], in one step: "Suppress 4 features". */
+/** Suppresses [features], or unsuppresses them where not [suppressed], in one step: "Suppress 4 elements". */
 internal fun Session.setSuppressed(features: List<FeatureId>, suppressed: Boolean) =
     change(part.copy(features = part.features.map { if (it.id in features) it.copy(suppressed = suppressed) else it }))

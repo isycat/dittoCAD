@@ -212,7 +212,8 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is ConstructionFeature -> when (val datum = definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line, is Datum.OnAxis, is Datum.FixedLine -> "line"
-        is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed, is Datum.AtAngle -> "plane"
+        is Datum.AtAngle -> if (datum.line) "line" else "plane"
+        is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
         is Datum.Point, is Datum.Between, is Datum.Centroid -> "point"
         is Datum.Through -> if (datum.planar) "plane" else "line"
     }
@@ -774,10 +775,9 @@ private fun Session.scopeRows(scope: ElementId?): List<ScopeRow> {
     // An edit of one piece of a split stands under that piece, on its branch of the fork, not among the rest.
     val pieceEdits = part.features.filter { it.element == scope && pieceOf(it) in evaluation.derived }
     val pieceEditIds = pieceEdits.mapTo(HashSet()) { it.id }
-    // An edit of a volume's own faces, a face moved or turned, is that volume changed in place: no row of its own (384).
-    val faceEditIds = listedIds.filterTo(HashSet()) { id -> part.featureOrNull(id)?.let { editedBy(it) in listedIds } == true }
+    // An edit of a volume's own faces, a face moved, drafted, deleted or held, has its row like any feature (report 659).
     return listed.filterNot { item ->
-        item is Selection.Feature && (item.id in pieceEditIds || item.id in faceEditIds)
+        item is Selection.Feature && item.id in pieceEditIds
     }.mapNotNull { item ->
         when (item) {
             is Selection.Element -> part.elementsById[item.id]?.let(ScopeRow::Element)
@@ -952,17 +952,6 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
  */
 internal fun Session.meetsNothing(feature: Feature): Boolean = feature.definition.targets != null &&
     feature.definition.operation !is Operation.Add && evaluation.targetsOf(feature.id)?.targets?.isEmpty() == true
-
-/**
- * The one volume [feature] edits in place, by the feature that made it, where it changes only the faces that volume's
- * feature made: a face moved, turned or drafted, all on one volume. Null for anything else.
- */
-internal fun editedBy(feature: Feature): FeatureId? = feature.definition.facesMoved
-    .takeIf { pieceOf(feature) == null }
-    ?.map { makerOf(FaceName(it.value)) }?.distinct()?.singleOrNull()?.takeIf { it != feature.id }
-
-/** The edits made in place to the volume [maker] made, in the order they were made. */
-internal fun Part.faceEditsOf(maker: FeatureId): List<Feature> = features.filter { editedBy(it) == maker }
 
 /**
  * What a volume's row says of [feature]: its problem, why it stands dimmed, what it shows and whether that is hidden,

@@ -1,0 +1,167 @@
+package dittocad.model.evaluation
+
+import dittocad.code.units.Dimension
+import dittocad.kernel.blend.Blends
+import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.EdgeChains
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.AT_ORIGIN
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.EdgeChain
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceTurnFeature
+import dittocad.model.document.Feature
+import dittocad.model.document.Part
+import dittocad.model.document.TurnAxis
+import dittocad.model.document.UNSCALED
+import dittocad.model.document.UNTURNED
+import dittocad.model.document.standsIn
+import kotlin.math.abs
+
+/**
+ * What a part read from an older file holds, made as it was once it has been evaluated as [evaluation]: what only the
+ * volumes it made can tell. Each change leaves the part made as the file made it.
+ */
+object Upgrades {
+    /** [part], written by format version [from], with each of its turns about lines and loops picked written as now. */
+    fun of(part: Part, evaluation: Evaluation, from: Int): Part {
+        val turned = if (from < LINES_IN_ELEMENTS) Lines(part, evaluation).upgraded() else part
+        return if (from < CHAINS) Loops(turned, evaluation).upgraded() else turned
+    }
+
+    // Before 121 a turn's line in numbers was read in the part's coordinates; before 119 a loop picked was kept as edges.
+    private const val LINES_IN_ELEMENTS = 121
+    private const val CHAINS = 119
+}
+
+/**
+ * Turns about lines in numbers written before they were read in their element's own coordinates (report 653). Each was
+ * written where the part's coordinates were, and turns its face about a line that lies in the face's plane before the
+ * turn: read as it is read now it does where its element stood at the origin when it was turned, and is kept; else, read
+ * as the part's, it is written in the element's coordinates, so it turns about the line it was turned about.
+ */
+private class Lines(private val part: Part, private val evaluation: Evaluation) {
+    private val values = evaluation.parameters.inScope
+
+    fun upgraded(): Part = part.copy(
+        features = part.features.map { feature ->
+            if (feature.suppressed) return@map feature
+            val folded = feature.faceTurns.takeIf { turns -> turns.any { it.about is TurnAxis.Fixed } }
+            val apart = (feature.definition as? FaceTurnFeature)?.takeIf { it.about is TurnAxis.Fixed }
+            when {
+                folded != null -> feature.copy(faceTurns = folded(feature, folded))
+                apart != null -> feature.copy(definition = folded(feature, listOf(apart)).single())
+                else -> feature
+            }
+        },
+    )
+
+    /** [turns], made in order by [feature], each about the line it was turned about, read as lines are now. */
+    private fun folded(feature: Feature, turns: List<FaceTurnFeature>): List<FaceTurnFeature> {
+        val place = evaluation.frames[part.standsIn(feature)] ?: Transform.IDENTITY
+        if (place == Transform.IDENTITY) return turns
+        val motion = motionOf(feature, place) ?: return turns
+        // Each face as the evaluation left it, carried back to where its turns were made, then taken back turn by turn.
+        val planes = turns.map { it.face }.distinct().associateWith { face -> planeOf(feature, face)?.carried(motion.inverse()) }
+            .toMutableMap()
+        return turns.asReversed().map { turn ->
+            val about = turn.about as? TurnAxis.Fixed ?: return@map turn
+            val after = planes[turn.face] ?: return@map turn
+            val angle = evaluateExpression(turn.angle, values).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }?.value
+                ?: return@map turn
+            val stored = Line(about.origin.vector(), about.direction.vector())
+            val read = stored.carried(place)
+            val before = after.carried(Transform.rotation(read.direction, -angle, read.origin))
+            planes[turn.face] = before
+            when {
+                before.holds(read) -> turn
+                before.holds(stored) -> stored.carried(place.inverse()).let { written ->
+                    turn.copy(about = TurnAxis.Fixed(written.origin.list(), written.direction.list()))
+                }
+                else -> turn
+            }
+        }.asReversed()
+    }
+
+    /** How [feature]'s own location and rotation carry what it makes from where its scope, [place], stands; null where grown or reflected. */
+    private fun motionOf(feature: Feature, place: Transform): Transform? {
+        if (feature.scale.trim() != UNSCALED || feature.mirroredIn != null) return null
+        if (feature.location == AT_ORIGIN && feature.rotation == UNTURNED) return Transform.IDENTITY
+        return place after Locating.transformOf(feature, values) after place.inverse()
+    }
+
+    /** The plane [face] lies in as [feature] left it: null where it is not there, or not flat. */
+    private fun planeOf(feature: Feature, face: FaceReference): Flat? {
+        val name = FaceName(face.value)
+        val found = evaluation.featureBodies[feature.id].orEmpty().values.firstNotNullOfOrNull { body -> body.named(name) }
+        return (found?.surface as? Plane)?.frame?.let { Flat(it.origin, it.z.normalized()) }
+    }
+}
+
+/** A plane through [at], facing [normal]. */
+private data class Flat(val at: Vec3, val normal: Vec3) {
+    fun carried(by: Transform) = Flat(by.point(at), by.direction(normal).normalized())
+
+    /** Whether [line] lies in it. */
+    fun holds(line: Line): Boolean = abs(normal dot (line.origin - at)) <= ON && abs(normal dot line.direction.normalized()) <= ON
+}
+
+private fun Line.carried(by: Transform) = Line(by.point(origin), by.direction(direction))
+
+/**
+ * Fillets and chamfers of edges saved before chains were kept (report 642): one whose edges were, when it was picked,
+ * one whole chain is that chain. What it was picked on is the body before it less what features made after it made:
+ * feature ids are handed out in the order features are made, so an edge with a face of a later feature was not there.
+ */
+private class Loops(private val part: Part, private val evaluation: Evaluation) {
+    fun upgraded(): Part = part.copy(
+        features = part.features.map { feature ->
+            val blend = feature.definition as? BlendFeature
+            val chain = blend?.takeIf { !feature.suppressed && it.chains.isEmpty() && it.edges.size >= 2 }?.let { chainOf(feature, it) }
+            if (chain == null) feature else feature.copy(definition = blend.copy(edges = emptyList(), chains = listOf(chain)))
+        },
+    )
+
+    private fun chainOf(feature: Feature, blend: BlendFeature): EdgeChain? {
+        val number = numberOf(feature.id.value) ?: return null
+        val body = before(feature) ?: return null
+        val frozen = blend.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }.toSet()
+        val seed = blend.edges.first().let { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }
+            .firstOrNull() ?: return null
+        val made = { edge: Edge -> body.faces.filter { edge in it.edges }.none { face -> madeAfter(face, number) } }
+        return body.faces.filter { seed in it.edges }.firstNotNullOfOrNull { along ->
+            val walked = EdgeChains.chainOf(body.faces, seed, along).filter(made).toSet()
+            along.takeIf { frozen.size >= 2 && walked == frozen }
+        }?.let { along -> EdgeChain(blend.edges, FaceReference(along.name.value)) }
+    }
+
+    /** The body [feature] blends as the features before it left it: null where it blends none, or more than one. */
+    private fun before(feature: Feature): Body? {
+        val id = evaluation.featureBodies[feature.id]?.keys?.singleOrNull() ?: return null
+        val at = evaluation.order.indexOf(feature.id).takeIf { it > 0 } ?: return null
+        return evaluation.order.subList(0, at).asReversed().firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(id) }
+    }
+
+    /** Whether a feature made after the one numbered [number] made [face], or split it. */
+    private fun madeAfter(face: Face, number: Int): Boolean = (listOf(face.name) + face.origins).any { name ->
+        featuresIn(FaceReference(name.value)).any { maker -> (numberOf(maker.value) ?: 0) > number }
+    }
+
+    // The number of a feature's id, F12's 12.
+    private fun numberOf(id: String): Int? = id.removePrefix("F").toIntOrNull()
+}
+
+private fun Body.named(name: FaceName): Face? = faces.firstOrNull { face -> face.name == name || name in face.origins }
+
+private fun List<Double>.vector() = Vec3(this[0], this[1], this[2])
+
+private fun Vec3.list() = listOf(x, y, z)
+
+// How far a line may lie off a plane, in millimetres, and still be in it.
+private const val ON = 1e-6

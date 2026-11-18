@@ -217,12 +217,20 @@ menu when they are.
 
 | Tool | Ways |
 |---|---|
-| Plane | Plane on face; Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614); *Plane offset from plane or face; Plane tangent to round face* |
-| Line | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (pointing from the first to the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); *Line normal to face at point* |
+| Plane | Plane on face (linked to the face, its offset out from it, 0 mm to start, open to type at once and dragged by an arrow); Plane offset from plane (a construction plane, 10 mm to start, typed or dragged the same); Plane tangent to cylinder at point (along the line of it nearest the point); Plane of circle (the plane a circle or arc edge lies in); Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614) |
+| Line | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (pointing from the first to the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); Line normal to plane at point (a construction plane or flat face); Line normal to line at point (a straight edge or construction line: off the line, from it to the point; on it, its angle about the line open to type at once and dragged by a ring, from the face the edge bounds or the model's plane that holds the line; owner, 2026-11-18); Line parallel through point; Line midway between 2 lines (parallel) |
 | Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre); Polygon (regular, by its centre and a corner on a construction circle, sides held equal; its radius typed, and its sides after a comma, "20, 8"; 6 sides until another count is typed) |
 | Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
 | Arc (sketch) | Arc by centre; Arc from 3 points (its ends, then a point it passes through) |
-| Point | Point at vertex; Point at midpoint (of 2 points or a straight edge; between corners or on an edge it is linked to them and follows them, unlink fixes it where it lies); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; *Point along edge* |
+| Point | Point at vertex; Point at midpoint (of 2 points or a straight edge; between corners or on an edge it is linked to them and follows them, unlink fixes it where it lies); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; Point along edge (any edge, straight or curved, linked to it, its portion of the way along, 0.5 to start, open to type at once) |
+
+Each plane way has its line counterpart and each line way its plane counterpart, where the two mean anything (owner
+report 615): on a face and along an edge; offset from a plane, or through a point parallel to a plane, and parallel to
+a line through a point; from 3 points and from 2; through 2 lines and where 2 planes meet; normal to a line at a point
+and normal to a plane at a point, or normal to a line at a point; midway between 2 planes and between 2 lines; at an
+angle about a line, and normal to a line at a point on it, at an angle; of a circle and from a circle (its axis);
+tangent to a cylinder and from a cylinder (its axis). A new way of one comes with its counterpart, or says here why it
+has none.
 
 Wherever a way reads a point, a vertex and a construction point are the same to it, in any mix, picked on the model
 or as rows of the elements panel (owner report 613); a straight edge and a
@@ -516,6 +524,10 @@ Already built, each held by its test:
 
 - a new thing opens with its value or name selected, so typing replaces it: LeadingValueTest, ElementOrderTest;
 - F2 renames what is selected, Enter opens it, Delete deletes it: StandardKeysTest;
+- while a text field, the palette or anything else has the keyboard, every key it types or edits with is its own, AltGr (Ctrl+Alt) too; only Ctrl+Space, Ctrl+Tab and Ctrl+Shift+Tab reach the keymap past it (report 640): TypedKeysTest;
+- turning, moving or zooming the view never takes the keyboard from a field, the picks or the tool: only a click does (report 644): ConfirmToolTest;
+- whatever a command makes opens as a tool, however the command was started: Enter applies it, Escape takes it back; a tool still waiting for picks says what it waits for (report 658): EveryToolEndsTest;
+- a key for the selection that cannot act on what is picked says why and what to pick, never nothing; M moves whatever is picked, a face as Move face (report 649): SelectionKeysTest;
 - a double click on a face, a vertex or a construction item selects what it belongs to whole, and a second one opens
   that, one edit context at a time: ClimbingTest (report 292);
 - a double click on an edge selects its chain of linked edges: on through each corner while the next edge leaves it
@@ -702,7 +714,9 @@ has a test:
 - **A panel's header adds only to what the panel lists**. Beside its title, a panel's header has only the one plus that adds to what it
   lists: the elements panel's plus offers Add part and Add assembly (an element holding what is put in it, at the top of the part). Commands that make something with a place of
   its own (New drawing, which opens its sheet in a tab; New document) are in the menu behind the hamburger, with their
-  keys and in the palette (WindowContentTest).
+  keys and in the palette (WindowContentTest). The hamburger holds the app's and the document's commands alone: no tool that
+  models (a solid, construction geometry, a sketch, an element, Delete, a view command) is in it; those are on the
+  toolbar, in hold menus, beside the selection, on their keys and in the palette (owner report 657).
 
 - **A list of items, each deleted on its own**. Each item (a volume's face edits) is headed by what it is, with an icon
   alone to delete it at that row's end, named Delete by its tooltip; its own rows follow close together, and items stand
@@ -753,28 +767,28 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 construction points | Frame selection, Line from 2 points, Point at midpoint |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Point at midpoint |
-| 1 straight edge | Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line |
+| 1 straight edge | Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line, Point along edge |
 | 2 straight edges meeting | Frame selection, Fillet, Chamfer, Plane through 2 lines |
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
-| circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre |
-| straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid |
+| circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
+| straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
 | flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Rotate |
 | 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut |
 | 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
 | 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
 | cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Point at centre, Cut |
 | flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Turn face, Make tangent, Swap roles, Point at centroid, Cut |
-| flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid |
-| construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Sketch on it |
+| flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
+| construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Sketch on it, Plane offset from plane |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet |
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
 | 3 construction planes meeting | Frame selection, Point where 3 planes meet |
 | construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Cut |
 | construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Plane at angle about line |
 | construction line and plane | Frame selection, Point where line meets plane |
-| construction line and point | Frame selection, Plane through line and point, Plane normal to line at point |
+| construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
-| construction plane and point | Frame selection, Plane parallel through point |
+| construction plane and point | Frame selection, Plane parallel through point, Line normal to plane at point |
 | volume | Frame selection, Group into a new element, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
 | extrusion | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
 | volume and flat face | Frame selection, Hide, Isolated view, Cut, Pattern, Mirror |

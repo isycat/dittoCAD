@@ -66,18 +66,16 @@ class MenuLettersTest {
         setContent { App(workspace) }
         waitForIdle()
         val titles = Commands.MENU.flatten().map { id -> workspace.commands.first { it.id == id }.lookIn(workspace).title }
-        // The first of the solids to add that has a letter left, of the menu's thirty rows.
         val letters = mnemonicsOf(titles)
-        val row = listOf(Commands.ADD_BOX, Commands.ADD_CYLINDER, Commands.ADD_SPHERE, Commands.ADD_POINT)
-            .map { Commands.MENU.flatten().indexOf(it) }.first { letters[it] != null }
+        val row = Commands.MENU.flatten().indexOf(Commands.ADD_PART)
         val letter = titles[row][checkNotNull(letters[row])].uppercaseChar()
         onNodeWithContentDescription("Menu").performClick()
         waitForIdle()
-        val before = session.part.features.size
+        val before = session.document.parts.size
         onNodeWithText(titles[row]).performKeyInput { pressKey(Key(java.awt.event.KeyEvent.getExtendedKeyCodeForChar(letter.code))) }
         waitForIdle()
         onNodeWithText(titles[row]).assertDoesNotExist()
-        assertEquals(before + 1, session.part.features.size, "$letter ran ${titles[row]}")
+        assertEquals(before + 1, session.document.parts.size, "$letter ran ${titles[row]}")
     }
 
     @Test

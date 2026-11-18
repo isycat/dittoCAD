@@ -344,6 +344,12 @@ class PartView(internal val session: Session) {
     /** A field waiting for curves picked in the view, any sketch's: a sweep's or a pattern's path. */
     var pickingCurves: CurvePicking? by mutableStateOf(null)
 
+    /** The feature made last, until the command that made it ends and opens it as a tool ([openMadeAsTool]). */
+    internal var lastMade: FeatureId? = null
+
+    /** How many edits there were to undo before the feature made last: where Cancel takes the history back to. */
+    internal var madeFrom: Int? = null
+
     /** The handle being held, and the size it sets now, while it is: shown heads-up and drawn as a dimension. */
     var dragging: LiveDrag? by mutableStateOf(null)
 
