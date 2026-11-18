@@ -231,6 +231,9 @@ the pointer.
   a modifier alone (the key recorder takes one pressed and let go alone); a modifier held so still modifies other keys.
   "Look under the tool" (Ctrl in a tool) is one: the volumes drawn as they were before the open tool, what it acts on
   lit, so what it took away can be picked out again (report 648). `PeekUnderToolTest`.
+- **Every key goes through the keymap.** A dialog's or popup's keys are `dialogKeys`: the keys bound to Apply confirm
+  it, those bound to Cancel close it, so rebinding them rebinds every dialog; a field's are `valueKeys`. No other raw key
+  handler: `KeyHandlersTest` scans the sources and lists the few places where every key typed is the text itself.
 
 ## 3. Hold menus
 
@@ -660,7 +663,10 @@ Already built, each held by its test:
 - **Inherited values are a mark, never a sentence** (report 621). A control whose value comes from elsewhere (an
   instance's from its source, a part's from its assembly) has `InheritedMark` beside it: a small icon whose tooltip says
   where it is set ("Set on Felni_1:1"), a link like any other, lighting the source while pointed at and selecting it on
-  a click. No caption under the control says so: InheritedMarkTest.
+  a click. No caption under the control says so: InheritedMarkTest. The same goes for every note about a control or a
+  name: why an action cannot run is the tooltip of its button, shown disabled ("Cannot be made independent: …"); what a
+  part is (reflected) is a mark beside its name with a tooltip; settings that differ across what is picked show
+  "Mixed" in the field itself, as switches do.
 
 - **Warnings are yellow, failures red** (report 618). Something worth knowing
   where nothing failed (an overlap, a drop refused, two commands on one key) is in the theme's `WarningColour`, with
@@ -722,7 +728,7 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
    changed or not, and confirms the tool, which ends and leaves its context; a click on empty space confirms it as well,
    every tool alike (ConfirmToolTest).
 9. **Never left open half done** (report 590). Going anywhere else while a tool is open (another
-   edit context, a part or the document whole, another tab) ends it first, by one path (`Session.leaveTool`): what it
+   edit context, a part or the document whole, another tab, another tool started from a key, a button or the palette) ends it first, by one path (`Session.leaveTool`): what it
    has to apply is applied, as clicking away from a move keeps it; one with nothing to apply yet, waiting for a pick, is
    cancelled. Undo cancels a tool and lets go of a pick waited for; redo does the same, and keeps a feature open in its
    context as it is. ToolLeavesTest goes through every tool and every way out.

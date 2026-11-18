@@ -27,6 +27,8 @@ import dittocad.render.ReadbackImage
 import dittocad.ui.App
 import dittocad.ui.ConstraintKind
 import dittocad.ui.DesktopFiles
+import dittocad.ui.EngineThread
+import dittocad.ui.EvaluateNow
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelDrawing
 import dittocad.ui.Picked
@@ -172,7 +174,8 @@ fun uiCheck(picture: String, files: List<String>, edits: List<String> = emptyLis
         val gpu = ReadbackImage()
         val drawing = ModelDrawing(gpu::drawMade)
         files.forEachIndexed { at, file ->
-            val run = UiRun(worker, drawing, file)
+            // An edit that reads what is worked out behind the engine, as the clash search, runs with the engine on its own thread.
+            val run = UiRun(worker, drawing, file, behind = ASSEMBLY_REPORTS in edits)
             val numbered = File(picture).numbered(at, files.size)
             // With edits named (--ui-edit), each file is opened and those edits made on it: see UiEdits.kt.
             if (edits.isEmpty()) run.check(numbered) else run.edited(numbered, edits)
@@ -200,9 +203,18 @@ private class UiCheckFailed(message: String, cause: Throwable? = null) : Excepti
 internal fun fail(message: String): Nothing = throw UiCheckFailed(message)
 
 @OptIn(ExperimentalComposeUiApi::class)
-internal class UiRun(private val worker: java.util.concurrent.ExecutorService, drawing: ModelDrawing, private val file: String) {
+internal class UiRun(
+    private val worker: java.util.concurrent.ExecutorService,
+    drawing: ModelDrawing,
+    private val file: String,
+    behind: Boolean = false,
+) {
     val name = File(file).name
-    val workspace = Workspace(documentFiles = DesktopFiles { null }, modelDrawing = drawing)
+    val workspace = Workspace(
+        documentFiles = DesktopFiles { null },
+        evaluations = if (behind) EngineThread() else EvaluateNow,
+        modelDrawing = drawing,
+    )
     private lateinit var scene: ImageComposeScene
     private var time = 0L
 

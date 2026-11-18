@@ -26,6 +26,9 @@ private const val HEIGHT = 480
 private const val DARK = 60
 
 private const val SIDES = 3
+
+/** How many dark pixels the faint lines may lighten where they cross the dark ones. */
+private const val CROSSINGS = 8
 private const val ROUND = 3.0
 
 /**
@@ -43,12 +46,14 @@ class TangentEdgesTest {
         ROUND,
         "fillet",
     ).orThrow()
-    private val scene = Scene(listOf(SceneBody("rounded", rounded, Tessellator(0.01).mesh(rounded).orThrow(), Rgb(150, 160, 175))))
+
+    // A light part, its edges dark on every face of it as lit (report 617 draws them light where dark ones would not show).
+    private val scene = Scene(listOf(SceneBody("rounded", rounded, Tessellator(0.01).mesh(rounded).orThrow(), Rgb(215, 220, 230))))
     private val camera = Camera.framing(rounded.bounds)
 
     private fun dark(tangentEdges: TangentEdges): Int {
         val look = Look(List(scene.faces.size + 1) { null }, Rgb(14, 15, 18), 1.5, tangentEdges = tangentEdges)
-        val frame = ModelFrame(scene, emptyList(), look, Framing(camera, WIDTH, HEIGHT), Backdrop(Rgb(150, 160, 175), null), emptyList())
+        val frame = ModelFrame(scene, emptyList(), look, Framing(camera, WIDTH, HEIGHT), Backdrop(Rgb(215, 220, 230), null), emptyList())
         val bytes = checkNotNull(Bitmap.makeFromImage(ReadbackImage().imageOf(frame)).readPixels())
         return (0 until WIDTH * HEIGHT).count { (bytes[4 * it + 1].toInt() and 0xff) < DARK }
     }
@@ -61,6 +66,10 @@ class TangentEdgesTest {
         assertTrue(hidden > 0, "hidden, the edges where faces meet at an angle are still drawn: $hidden dark pixels")
         assertTrue(hidden < visible * 0.9, "hidden, fewer pixels are a line's: $hidden of $visible")
         val faint = dark(TangentEdges.FAINT)
-        assertTrue(faint in hidden until visible, "faint, they are too light to count as dark: $faint between $hidden and $visible")
+        // Where a faint line crosses a dark one at a corner it lightens a pixel or two of it.
+        assertTrue(
+            faint in hidden - CROSSINGS until visible,
+            "faint, they are too light to count as dark: $faint between $hidden and $visible",
+        )
     }
 }

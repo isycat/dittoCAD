@@ -531,14 +531,33 @@ private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance
 /** How far apart, in tolerances, two roots found for one touch may lie. */
 private const val TOUCH_REACH = 100.0
 
+/**
+ * The greatest of [f] between [from] and [to], or the least where not [maximum], by golden section: each step keeps one
+ * of its two inner points as an inner point of the next and asks [f] at one new point only. Asking it at both was twice
+ * the work, and [f] is a point's distance from a surface, a search of a spline surface's spread each time.
+ */
 private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Boolean): Double {
     var a = from
     var b = to
     val sign = if (maximum) 1.0 else -1.0
+    var left = b - (b - a) * GOLDEN
+    var right = a + (b - a) * GOLDEN
+    var atLeft = sign * f(left)
+    var atRight = sign * f(right)
     repeat(EXTREME_STEPS) {
-        val left = b - (b - a) * GOLDEN
-        val right = a + (b - a) * GOLDEN
-        if (sign * f(left) < sign * f(right)) a = left else b = right
+        if (atLeft < atRight) {
+            a = left
+            left = right
+            atLeft = atRight
+            right = a + (b - a) * GOLDEN
+            atRight = sign * f(right)
+        } else {
+            b = right
+            right = left
+            atRight = atLeft
+            left = b - (b - a) * GOLDEN
+            atLeft = sign * f(left)
+        }
     }
     return (a + b) / 2
 }

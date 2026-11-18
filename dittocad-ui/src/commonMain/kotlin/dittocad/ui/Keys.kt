@@ -119,6 +119,8 @@ private val NAMES: Map<Key, String> = buildMap {
     put(Key.Spacebar, "Space")
     put(Key.Escape, "Escape")
     put(Key.Enter, "Enter")
+    // The number pad's Enter is Enter, as every field takes it.
+    put(Key.NumPadEnter, "Enter")
     put(Key.Tab, "Tab")
     put(Key.Backspace, "Backspace")
     put(Key.Delete, "Delete")

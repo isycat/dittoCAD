@@ -182,12 +182,16 @@ private fun Session.spanMoveOf(face: FaceKey, span: Annotation.Span): SpanMove? 
     return at(span.from, span.to) ?: at(span.to, span.from) ?: pastRound(span.from, span.to) ?: pastRound(span.to, span.from)
 }
 
-/** [shown], the sizes to edit and what setting one does, with what relates two picked faces where typing a value sets it. */
+/**
+ * [shown], the sizes to edit and what setting one does, with what relates two picked faces where typing a value sets it,
+ * and the move typed for a picked face among [handles], the handles shown.
+ */
 internal fun withRelationSizes(
     session: Session,
     shown: Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>,
+    handles: Pair<FeatureId?, List<Handle>>?,
 ): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
-    val related = relationSizes(session) + listOfNotNull(faceMoveSize(session))
+    val related = relationSizes(session) + listOfNotNull(faceMoveSize(session, handles))
     // Nothing related, as almost always: what was shown, as it was, with no new list or setter for each frame it turns.
     if (related.isEmpty()) return shown
     val (sizes, set) = shown

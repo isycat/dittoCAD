@@ -3,7 +3,10 @@ package dittocad.kernel
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.ConicalSpiral
+import dittocad.kernel.geometry.EasedSpine
+import dittocad.kernel.geometry.Easing
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.SplineCrossings
 import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.between
@@ -150,5 +153,19 @@ class CurveSplinesTest {
         val longer = arc.extendedTo(arc.to + (arc.to - arc.from) * 0.5)
         samples(longer).forEach { p -> assertEquals(7.0, p.distanceTo(frame.origin), 1e-9) }
         assertTrue(longer.point(longer.to).distanceTo(arc.point(arc.to)) > 1.0, "it runs on")
+    }
+
+    /**
+     * A ball's centre path whose size eases by the smootherstep from 1.6 to 2.4 along a line: a cubic between its ends,
+     * with their directions, meets it at its middle and strays 0.04 off it either side. Fitted, it holds within the
+     * tolerance all along, as an opening's outline drawn from it must to meet the face it opens.
+     */
+    @Test
+    fun aCurveThatEasesSymmetricallyIsFittedWithinTheToleranceAllAlong() {
+        val eased = EasedSpine(Line(Vec3.ZERO, Vec3.X), Vec3(0.0, 1.0, -1.0), 0.0, Easing(1.6, 2.4, 0.0, 6.8), 0.0..6.8)
+        val spline = eased.asSpline(0.0, 6.8, 1e-7)
+        (0..256).map { 6.8 * it / 256 }.forEach { t ->
+            assertTrue(spline.point(t).distanceTo(eased.point(t)) <= 1e-7, "within the tolerance at $t")
+        }
     }
 }

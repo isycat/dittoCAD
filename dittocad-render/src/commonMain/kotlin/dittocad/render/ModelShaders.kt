@@ -117,6 +117,9 @@ internal const val PICTURE_PIXELS = "uPicturePixels"
 /** How wide an edge is drawn, in pixels of the picture. */
 internal const val EDGE_WIDTH = "uEdgeWidth"
 
+/** How many of the picture's pixels make one pixel shown, each way: two where it is drawn supersampled, else one. */
+internal const val SHOWN_PIXEL = "uShownPixel"
+
 /** The share of a line that shows where it is the edge between two faces that meet smoothly: one, a part or none. */
 internal const val TANGENT_SHOWS = "uTangentShows"
 
@@ -399,17 +402,21 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     val edges = uniformFloat3(EDGE_RGB)
     val eye = uniformFloat3(EYE)
     val toEye = uniformFloat3(TO_EYE)
+    val key = uniformFloat3(KEY_LIGHT)
     val parallel = uniformFloat1(PARALLEL)
     val width = uniformFloat1(EDGE_WIDTH)
+    val shownPixel = uniformFloat1(SHOWN_PIXEL)
     val pixels = uniformFloat2(PICTURE_PIXELS)
     val tangentShows = uniformFloat1(TANGENT_SHOWS)
     val states = texture2d(FACE_STATES)
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
     val lines = if (pulled) storage<KslFloat4>(LINES) else null
     val visible = if (pulled) storage<KslInt1>(VISIBLE) else null
-    val idA = interStageInt1()
-    val idB = interStageInt1()
+    val (idA, idB) = interStageInt1() to interStageInt1()
     val shows = interStageFloat1(interpolation = KslInterStageInterpolation.Flat)
+    // How lit the two faces are where the edge runs, as the faces' shader lights them ([litBy]), and whether each faces the eye.
+    // One for the whole line, as its first end has them: a line is one colour along its length, never two.
+    val lit = interStageFloat4(interpolation = KslInterStageInterpolation.Flat)
     // Across the strip as the screen has it: a strip as wide in pixels at both ends is no flat strip in space.
     val across = interStageFloat1(interpolation = KslInterStageInterpolation.NoPerspective)
     vertexStage {
@@ -431,32 +438,79 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
             idA.input set faceId(placement.first, line.faceA)
             idB.input set faceId(placement.first, line.faceB)
             val towards by mix(eye - at, toEye, parallel)
-            // An outline shows where it outlines its face begin the eye; an edge always, in its layer.
-            val facesA by 1f.const - step(dot(turnA, towards), 0f.const)
-            val facesB by 1f.const - step(dot(turnB, towards), 0f.const)
+            val (lightA, lightB) = litBy(turnA, key, toEye) to litBy(turnB, key, toEye)
+            lit.input set float4Value(lightA, lightB, seenBeside(turnA, towards), seenBeside(turnB, towards))
             // An outline, an edge, or an edge between faces that meet smoothly, which shows as much as the look says.
             val tangent by step((TANGENT_EDGE - 0.5f).const, line.kind)
             val outline by line.kind * (1f.const - tangent)
             shows.input set mix(1f.const, tangentShows, tangent)
-            val turns by abs(facesA - facesB)
-            // Layer 0 takes every edge, 1 those behind, 2 those in front.
-            val inFront by max(max(facesA, facesB), outline)
-            val inLayer by 1f.const - step(0.5f.const, layer) * abs(inFront - (layer - 1f.const))
-            val shown by mix(1f.const, turns, outline) * inLayer * placement.shown
+            val shown by facing(turnA, turnB, towards, outline, layer) * placement.shown
             val camera = cameraData()
             val other by (model * float4Value(mix(line.other, line.at, atEnd), 1f.const)).xyz
             val (here, there) = LineSight(eye, toEye, parallel, outline * OUTLINE_BACK.const).ends(this, camera.viewProjMat, at, other)
-            val strip = strip(here, there, side, Drawn(width, pixels, camera.clipNear))
+            val strip = strip(here, there, side, Drawn(width, pixels, camera.clipNear, shownPixel))
             across.input set strip.across
             outPosition set mix(OUTSIDE.const, strip.placed, shown * strip.inFront * step(0.001f.const, shows.input))
         }
     }
     fragmentStage {
         main {
-            colorOutput(edgeColour(states, idA.output, idB.output, edges), cover(width, across.output) * shows.output)
+            val colour = edgeColour(states, Faces(idA.output, idB.output, lit.output), edges)
+            colorOutput(colour, crispCover(width, across.output, shownPixel) * shows.output)
         }
     }
 }
+
+/**
+ * How much of a line shows by the way its faces, turned to [turnA] and [turnB], face the way [towards] the eye: an
+ * outline (where [outline] is 1) where it outlines its face against the eye, an edge always; in its [layer], 0 taking
+ * every edge, 1 those behind and 2 those in front.
+ */
+private fun KslScopeBuilder.facing(
+    turnA: KslExprFloat3,
+    turnB: KslExprFloat3,
+    towards: KslExprFloat3,
+    outline: KslExprFloat1,
+    layer: KslExprFloat1,
+): KslExprFloat1 {
+    val facesA = facesEye(turnA, towards)
+    val facesB = facesEye(turnB, towards)
+    val inFront = float1Var(max(max(facesA, facesB), outline))
+    val inLayer = float1Var(1f.const - step(0.5f.const, layer) * abs(inFront - (layer - 1f.const)))
+    return float1Var(mix(1f.const, abs(facesA - facesB), outline) * inLayer)
+}
+
+/**
+ * Whether a face turned to [turn] is seen beside its edge from the way [towards] the eye: 1 where it faces the eye by more
+ * than [SEEN_SLANT] (the cosine), else 0. A face seen edge on, as a box's sides from above, shows no pixel beside the edge.
+ */
+private fun KslScopeBuilder.seenBeside(turn: KslExprFloat3, towards: KslExprFloat3): KslExprFloat1 =
+    float1Var(step(SEEN_SLANT.const, dot(turn / max(length(turn), 1e-6f.const), towards / max(length(towards), 1e-6f.const))))
+
+/** How far a face must turn to the eye, as the cosine, for an edge's colour to be judged against it ([seenBeside]). */
+private const val SEEN_SLANT = 0.05f
+
+/** Whether a face turned to [turn] faces the way [towards] the eye: 1 where it does, else 0. */
+private fun KslScopeBuilder.facesEye(turn: KslExprFloat3, towards: KslExprFloat3): KslExprFloat1 =
+    float1Var(1f.const - step(dot(turn, towards), 0f.const))
+
+/**
+ * How lit a face turned to [turn] is by the key light from [key] and the light at the eye along [toEye], as the faces'
+ * shader lights it before its highlight: what its colour is drawn at, which an edge on it must contrast with. None for a
+ * face that is not there (no turn).
+ */
+private fun KslScopeBuilder.litBy(turn: KslExprFloat3, key: KslExprFloat3, toEye: KslExprFloat3): KslExprFloat1 {
+    val normal = float3Var(turn / max(length(turn), 1e-6f.const))
+    return float1Var(
+        AMBIENT.const + KEY_SHARE.const * max(dot(normal, key), 0f.const) + HEAD_SHARE.const * max(dot(normal, toEye), 0f.const),
+    )
+}
+
+/**
+ * The two faces an edge bounds, by their ids, [b] -1 where it bounds one; how [lit] each is where it runs, and whether
+ * each faces the eye (x and y, then z and w).
+ */
+private class Faces(val a: KslExprInt1, val b: KslExprInt1, val lit: KslExprFloat4)
 
 /** Where the eye is, the way to it in a parallel view, whether the view is parallel, and how far [putBack] puts back. */
 private class LineSight(val eye: KslExprFloat3, val toEye: KslExprFloat3, val parallel: KslExprFloat1, val back: KslExprFloat1) {
@@ -488,39 +542,53 @@ private fun KslScopeBuilder.faceId(first: KslExprInt1, face: KslExprFloat1): Ksl
 }
 
 /**
- * The colour an edge is drawn in, its marks apart: [edges], dark, where the faces it bounds are light enough for it to
- * show, else the light edge colour, so it contrasts with whatever it lies on, a black part's included. The faces' own colours are read from [states], their perceived
- * luminance worked as sRGB squared, near enough to linear for the choice; an edge with no second face takes its one
- * face's. One rule for every body, on the GPU, no work of the CPU's per frame.
+ * The colour an edge is drawn in, its marks apart: [edges], dark, where it contrasts with the faces it bounds as they are
+ * drawn by [EDGE_CONTRAST] or more; else the light edge colour where that contrasts more, so it shows on whatever it
+ * lies on, a black part's and a mid-grey one's included (report 617). Each face's colour is read from [states] and lit as
+ * the faces' shader lights it where the edge runs ([Faces.lit]): a mid-grey face turned from the light is drawn dark
+ * enough that a dark edge would not show on it. The faces seen beside it are taken together, their luminance averaged
+ * (a face turned away, as below a silhouette, is not seen): where they differ much their own difference marks the edge. Luminance is worked as sRGB squared, near enough to linear for
+ * the choice; an edge with one face takes that face's. One rule for every body, on the GPU, no work of the CPU's per frame.
  */
-private fun KslScopeBuilder.contrasting(
-    states: KslExpression<KslColorSampler2d>,
-    idA: KslExprInt1,
-    idB: KslExprInt1,
-    edges: KslExprFloat3,
-): KslExprFloat3 {
-    fun colourOf(id: KslExprInt1): KslExprFloat3 {
+private fun KslScopeBuilder.contrasting(states: KslExpression<KslColorSampler2d>, faces: Faces, edges: KslExprFloat3): KslExprFloat3 {
+    fun luminanceOf(id: KslExprInt1, lit: KslExprFloat1): KslExprFloat1 {
         val at = int1Var(id * TEXELS_PER_FACE.const)
         val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
-        return float3Var(states.load(int2Value(x, y), 0.const).rgb)
+        val drawn = float3Var(min(states.load(int2Value(x, y), 0.const).rgb * lit, float3Value(1f, 1f, 1f)))
+        return float1Var(dot(drawn * drawn, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE)))
     }
-    val a = colourOf(idA)
-    val b = colourOf(idB)
-    val both = float1Var(step(1f.const, idB.toFloat1()))
-    val surface = float3Var(mix(a, (a + b) * 0.5f.const, both))
-    val luminance = float1Var(dot(surface * surface, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE)))
-    return mix(edges, float3Value(LIGHT_EDGE, LIGHT_EDGE, LIGHT_EDGE), step(luminance, DARK_SURFACE.const))
+    val a = luminanceOf(faces.a, faces.lit.x)
+    val both = float1Var(step(1f.const, faces.b.toFloat1()))
+    val b = float1Var(mix(a, luminanceOf(max(faces.b, 0.const), faces.lit.y), both))
+    // The faces seen beside it: one turned away is not, as below a silhouette; where neither is, both.
+    val (seenA, seenB) = faces.lit.z to faces.lit.w * both
+    val seen = float1Var(seenA + seenB)
+    val surface = float1Var(mix((a + b) * 0.5f.const, (a * seenA + b * seenB) / max(seen, 1f.const), step(0.5f.const, seen)))
+    val dark = float1Var(dot(edges * edges, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE)))
+    val light = (LIGHT_EDGE * LIGHT_EDGE).const
+
+    // The WCAG ratio of a colour with the faces.
+    fun ratio(edge: KslExprFloat1): KslExprFloat1 =
+        float1Var((max(edge, surface) + WCAG_FLARE.const) / (min(edge, surface) + WCAG_FLARE.const))
+
+    // Dark wherever it contrasts enough, as edges are drawn on most parts; light where that does not and light does better.
+    val (againstDark, againstLight) = ratio(dark) to ratio(light)
+    val lightWins = float1Var((1f.const - step(EDGE_CONTRAST.const, againstDark)) * step(againstDark, againstLight))
+    return mix(edges, float3Value(LIGHT_EDGE, LIGHT_EDGE, LIGHT_EDGE), lightWins)
 }
 
 /** How light the light edge colour is, each channel, as sRGB: drawn on faces too dark for the dark one to show. */
 internal const val LIGHT_EDGE = 0.9f
 
 /**
- * The perceived luminance of a face's own colour, as [contrasting] works it (sRGB squared), below which the light edge
- * colour is drawn on it: chosen so the edge colour drawn, dark or light, contrasts with every face by a WCAG ratio of
- * 3.8 or more, the least at this turn (EdgeContrastTest sweeps it).
+ * The contrast ratio, luminance worked as sRGB squared, a dark edge is to have with the faces it bounds: 3.6, which is
+ * 3:1 or more as WCAG works it, as WCAG asks of graphics (EdgeContrastTest sweeps it). Squaring makes greys darker than
+ * WCAG does, and their ratio with a dark edge less.
  */
-internal const val DARK_SURFACE = 0.2f
+internal const val EDGE_CONTRAST = 3.6f
+
+/** The flare WCAG adds to both luminances of a contrast ratio. */
+private const val WCAG_FLARE = 0.05f
 
 // Rec. 709's weights of red, green and blue in perceived luminance.
 private const val LUMA_RED = 0.2126f
@@ -528,15 +596,11 @@ private const val LUMA_GREEN = 0.7152f
 private const val LUMA_BLUE = 0.0722f
 
 /**
- * The edge colour that contrasts with faces [idA] and [idB] ([contrasting]), blended towards the more marked of their
- * marks in [states], the first on a tie, by that mark's edge weight.
+ * The edge colour that contrasts with its two [faces] ([contrasting]), blended towards the more marked of their marks in
+ * [states], the first on a tie, by that mark's edge weight.
  */
-private fun KslScopeBuilder.edgeColour(
-    states: KslExpression<KslColorSampler2d>,
-    idA: KslExprInt1,
-    idB: KslExprInt1,
-    edges: KslExprFloat3,
-): KslExprFloat3 {
+private fun KslScopeBuilder.edgeColour(states: KslExpression<KslColorSampler2d>, faces: Faces, edges: KslExprFloat3): KslExprFloat3 {
+    val (idA, idB) = faces.a to faces.b
     // A face's mark, its colour and its weight on the face, with its weight on the edges as a fifth number.
     fun markOf(id: KslExprInt1): Pair<KslExprFloat4, KslExprFloat1> {
         val at = int1Var(id * TEXELS_PER_FACE.const)
@@ -548,7 +612,7 @@ private fun KslScopeBuilder.edgeColour(
     val toB = float1Var(1f.const - step(markB.a, markA.a))
     val mark = float4Var(mix(markA, markB, toB))
     val weight = float1Var(mix(edgeA, edgeB, toB))
-    val base = float3Var(contrasting(states, idA, idB, edges))
+    val base = float3Var(contrasting(states, faces, edges))
     return floor(base * LEVELS.const + (mark.rgb * LEVELS.const - base * LEVELS.const) * weight) / LEVELS.const
 }
 
@@ -562,8 +626,16 @@ internal object GridCorner : Struct("GridCorner", MemoryLayout.TightlyPacked) {
     val side = float1("attrSide")
 }
 
-/** How lines are drawn in a picture: how wide, in its pixels; its size in them; and how far the camera's near plane is. */
-private data class Drawn(val width: KslExprFloat1, val pixels: KslExprFloat2, val nearPlane: KslExprFloat1)
+/**
+ * How lines are drawn in a picture: how wide, in its pixels; its size in them; how far the camera's near plane is; and,
+ * where they are put on the pixels shown ([strip]), how many of the picture's pixels one shown is each way.
+ */
+private data class Drawn(
+    val width: KslExprFloat1,
+    val pixels: KslExprFloat2,
+    val nearPlane: KslExprFloat1,
+    val shownPixel: KslExprFloat1? = null,
+)
 
 /**
  * A corner of a line's strip: where it is on the screen, how far across the line, whether the line is in front of the
@@ -574,7 +646,10 @@ private class Strip(val placed: KslExprFloat4, val across: KslExprFloat1, val in
 /**
  * This corner of the strip of two triangles a line is drawn as: the line from [here], this corner's end, to [there], its
  * other end, both as the camera places them; [side] as [LineQuad.side] has it; [drawn] how lines are drawn. The strip is the line's width and [LINE_FADE] more each side, square to the line as the
- * screen has it, so a line is as wide wherever and however it runs.
+ * screen has it, so a line is as wide wherever and however it runs. Where [Drawn.shownPixel] is given, the strip is moved
+ * square to the way it mostly runs, less than half a shown pixel, so its middle at this end passes through the middle
+ * of a shown pixel: a line along the screen's rows or columns covers one row or column of pixels whole, as crisp as a
+ * line can be, never two halves of two (report 617).
  */
 private fun KslScopeBuilder.strip(here: KslExprFloat4, there: KslExprFloat4, side: KslExprFloat1, drawn: Drawn): Strip {
     val (width, pixels, nearPlane) = drawn
@@ -592,13 +667,54 @@ private fun KslScopeBuilder.strip(here: KslExprFloat4, there: KslExprFloat4, sid
     val way = float2Var(along / max(length(along), 1e-6f.const))
     val reach = float1Var(width * 0.5f.const + LINE_FADE.const)
     val aside = float2Var(float2Value(0f.const - way.y, way.x) * sign(side) * reach * 2f.const / pixels)
+    val onPixels = drawn.shownPixel?.let { shown -> onShownPixels(begin, way, pixels, shown) } ?: float2Value(0f.const, 0f.const)
     return Strip(
-        float4Var(float4Value(begin.xy + aside * begin.w, begin.z, begin.w)),
+        float4Var(float4Value(begin.xy + (aside + onPixels) * begin.w, begin.z, begin.w)),
         float1Var(sign(side) * (1f.const - 2f.const * step(1.5f.const, abs(side))) * reach),
         float1Var(1f.const - step(here.w, near) * step(there.w, near)),
         moved,
     )
 }
+
+/**
+ * How far to move a line whose end is [end], as the camera places it, running [way] across a picture [pixels] in size,
+ * for its middle there to pass through the middle of a pixel shown, [shown] of the picture's each way: across its rows
+ * where it runs more along them than up, else across its columns. Less than half a shown pixel, as the clip space has it.
+ */
+private fun KslScopeBuilder.onShownPixels(
+    end: KslExprFloat4,
+    way: KslExprFloat2,
+    pixels: KslExprFloat2,
+    shown: KslExprFloat1,
+): KslExprFloat2 {
+    val at = float2Var((end.xy / end.w * 0.5f.const + 0.5f.const) * pixels / shown)
+    val upright = float1Var(step(abs(way.x), abs(way.y)))
+    val toMiddle = float2Var(float2Value(floor(at.x) + 0.5f.const - at.x, floor(at.y) + 0.5f.const - at.y))
+    return float2Var(float2Value(toMiddle.x * upright, toMiddle.y * (1f.const - upright)) * shown * 2f.const / pixels)
+}
+
+/**
+ * The share of a pixel an edge [width] pixels wide covers, [across] being how far the pixel is across its strip from
+ * its middle, [shown] of the picture's pixels to a pixel shown: whole out to [CRISP_CORE] of a shown pixel short of its
+ * side, then fading to nothing over [CRISP_FADE] of one. A line between two rows of pixels shown covers each of them by
+ * 0.8 of what one row whole would be, never by halves: an edge's nearest pixel takes on its colour enough to contrast with
+ * the face it lies on by 3:1 or more, a mid-grey face's included, and a line put on a row ([onShownPixels]) covers it
+ * alone (report 617). Drawn at twice the size each way, a pixel shown is the mean of two rows of the picture's, a quarter
+ * and three quarters of a pixel shown from the line's side: the line covers them whole out to its side, so the far row
+ * still takes 0.6 and the pixel shown 0.8.
+ */
+private fun KslScopeBuilder.crispCover(width: KslExprFloat1, across: KslExprFloat1, shown: KslExprFloat1): KslExprFloat1 {
+    val perPixel = float1Var(length(float2Value(dpdx(across), dpdy(across))))
+    val off = float1Var(abs(across) / max(perPixel, 1e-6f.const))
+    val core = float1Var(CRISP_CORE.const * (2f.const - shown) * shown)
+    return float1Var(clamp((width * 0.5f.const + CRISP_FADE.const * shown - core - off) / (CRISP_FADE.const * shown), 0f.const, 1f.const))
+}
+
+/** How far short of a line's side, in shown pixels, it covers pixels whole where each pixel is drawn once ([crispCover]). */
+private const val CRISP_CORE = 0.125f
+
+/** Over how many shown pixels a line's side fades to nothing ([crispCover]). */
+private const val CRISP_FADE = 0.625f
 
 /**
  * The share of a pixel a line [width] pixels wide covers, [across] being how far the pixel is across the line's strip

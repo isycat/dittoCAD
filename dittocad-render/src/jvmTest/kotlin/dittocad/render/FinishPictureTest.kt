@@ -60,8 +60,11 @@ class FinishPictureTest {
     private fun body(colour: Rgb, finish: Finish = Finish.PLAIN) = SceneBody("slab", shining, mesh, colour, finish = finish)
 
     /** The pixels well inside the slab's face turned to the eye: the face seen most. */
-    private val face: List<Pair<Int, Int>> = run {
-        val reference = Rasterizer().render(Scene(listOf(body(GREY))), camera, wide, high)
+    private val face: List<Pair<Int, Int>> = insideOf(Scene(listOf(body(GREY))))
+
+    /** The pixels well inside the face of [scene] seen most, as the reference rasterizer draws it. */
+    private fun insideOf(scene: Scene): List<Pair<Int, Int>> = run {
+        val reference = Rasterizer().render(scene, camera, wide, high)
         val around = (-INSET..INSET).flatMap { dy -> (-INSET..INSET).map { dx -> dx to dy } }
         fun inside(x: Int, y: Int) = around.all { (dx, dy) -> reference.idAt(x + dx, y + dy) == reference.idAt(x, y) }
         (INSET until high - INSET).flatMap { y -> (INSET until wide - INSET).map { x -> x to y } }
@@ -135,9 +138,11 @@ class FinishPictureTest {
         // Turned a little away, the polished face has lost the highlight the plain one still shows some of.
         val away = slab((halfway + camera.right * 0.25).normalized())
         val awayMesh = Tessellator(0.02).mesh(away).orThrow()
+        // Inside its face alone: its edges are drawn light or dark to contrast with it, whatever its finish.
+        val awayFace = insideOf(Scene(listOf(SceneBody("slab", away, awayMesh, GREY))))
         fun brightest(finish: Finish): Int {
             val seen = ReadbackImage().imageOf(frameOf(SceneBody("slab", away, awayMesh, DIM, finish = finish))).pixels()
-            return (0 until high).maxOf { y -> (0 until wide).maxOf { x -> seen[x, y] and 0xff } }
+            return awayFace.maxOf { (x, y) -> seen[x, y] and 0xff }
         }
         assertTrue(brightest(Finish(roughness = 0.2)) < brightest(Finish.PLAIN), "a highlight drawn in is gone sooner as a face turns away")
     }

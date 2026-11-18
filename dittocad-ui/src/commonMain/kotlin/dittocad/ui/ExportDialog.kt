@@ -86,14 +86,7 @@ fun ExportDialog(workspace: Workspace, session: Session) {
         Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM))
             .pointerInput(Unit) { detectTapGestures { close() } }
             .focusRequester(focus)
-            .onPreviewKeyEvent { event ->
-                val down = event.type == KeyEventType.KeyDown
-                when {
-                    down && event.key == Key.Escape -> true.also { close() }
-                    down && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also { export() }
-                    else -> false
-                }
-            }
+            .dialogKeys(LocalKeys.current, cancel = close, confirm = { export() })
             .focusable(),
         contentAlignment = Alignment.Center,
     ) {

@@ -92,12 +92,12 @@ private data class ParameterShared(val name: String) : Shared {
         val scope = shown.session.resultOf(parts.first()).evaluation.parameters.inScope
         NumberField(
             name,
-            // Where they differ, the field is empty, and its label says so.
+            // Where they differ, the field is empty and says Mixed in it, as a switch of mixed states shows it.
             values.singleOrNull() ?: "",
             expressionCheck(scope, scope[name]?.dimension),
             { written -> shown.session.setParameterOnAll(shown.holders, name, written) },
+            placeholder = MIXED.takeIf { values.size > 1 },
         )
-        if (values.size > 1) Caption("$name: $MIXED")
     }
 }
 

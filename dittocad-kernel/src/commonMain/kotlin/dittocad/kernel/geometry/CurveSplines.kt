@@ -143,7 +143,7 @@ internal fun Curve.asCubic(from: Double, to: Double, tolerance: Double): BSpline
 
 /**
  * The curve at [point], its direction [derivative], from [from] to [to] as a cubic B-spline through points of it, its
- * direction there at each: a span halved until its middle lies within [tolerance] of the curve's, or it is
+ * direction there at each: a span halved until its middle and quarters lie within [tolerance] of the curve, or it is
  * [SMALLEST_SPAN] of the whole long.
  */
 private fun hermiteThrough(
@@ -158,15 +158,20 @@ private fun hermiteThrough(
         val third = (b - a) / 3
         return listOf(point(a) + derivative(a) * third, point(b) - derivative(b) * third, point(b))
     }
-    fun middleOf(a: Double, b: Double): Vec3 = piece(a, b).let { (c1, c2, end) ->
-        (point(a) + (c1 + c2) * INNER_WEIGHT + end) * (1.0 / WEIGHTS_SUM)
+
+    // A cubic's point a share [s] along, by its Bernstein weights: its degree is its inner points' binomial.
+    fun along(a: Double, b: Double, s: Double): Vec3 = piece(a, b).let { (c1, c2, end) ->
+        val r = 1 - s
+        point(a) * (r * r * r) + c1 * (CUBIC * r * r * s) + c2 * (CUBIC * r * s * s) + end * (s * s * s)
     }
+
+    // Checked at its quarters too: a curve that eases symmetrically, as a smootherstep does, meets the cubic at its middle.
+    fun strays(a: Double, b: Double): Boolean = CHECKED.any { s -> along(a, b, s).distanceTo(point(a + (b - a) * s)) > tolerance }
     val cuts = mutableListOf(from, to)
     var i = 0
     while (i < cuts.size - 1) {
         val (a, b) = cuts[i] to cuts[i + 1]
-        val m = (a + b) / 2
-        if (b - a > range * SMALLEST_SPAN && middleOf(a, b).distanceTo(point(m)) > tolerance) cuts.add(i + 1, m) else i++
+        if (b - a > range * SMALLEST_SPAN && strays(a, b)) cuts.add(i + 1, (a + b) / 2) else i++
     }
     val points = listOf(point(from)) + cuts.zipWithNext { a, b -> piece(a, b) }.flatten()
     val knots = listOf(from) + cuts.flatMap { listOf(it, it, it) } + to
@@ -178,9 +183,8 @@ private const val WEIGHED = 4
 private const val WEIGHT = 3
 private const val CUBIC = 3
 
-// A cubic's middle weighs its inner control points three times its ends, of eight in all (Bernstein, at a half).
-private const val INNER_WEIGHT = 3.0
-private const val WEIGHTS_SUM = 8.0
+// Where along each piece a fitted cubic is held to the curve.
+private val CHECKED = listOf(0.25, 0.5, 0.75)
 
 // A turn this little past a quarter, as a share of one, is a quarter: rounding does not add a piece.
 private const val SAME_TURN = 1e-9

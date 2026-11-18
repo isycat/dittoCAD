@@ -288,8 +288,8 @@ private fun Aim.pixelsFrom(point: Vec3, pixel: Offset): Float? =
 
 /**
  * Picks what [pick] is on, or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it
- * out; while the document is looked at whole, the part it is on. Null picks nothing, or with [adding] leaves the
- * selection be.
+ * out; while the document is looked at whole, a face picks the part it is on, an edge or a vertex itself. Null picks
+ * nothing, or with [adding] leaves the selection be.
  */
 fun PartView.select(pick: Pick?, adding: Boolean = false) {
     // Beside a volume picked, what is clicked with Ctrl is kept with it: the edge or the line to repeat it along, say.
@@ -298,20 +298,19 @@ fun PartView.select(pick: Pick?, adding: Boolean = false) {
     val datums = session.pickedDatums()
     when (pick) {
         null -> select(null as FaceKey?, adding)
-        // A face as faces are picked, the whole part while the document is looked at whole.
+        // A face as faces are picked, the whole part while the document is looked at whole; an edge or a vertex as itself
+        // wherever it is, to measure or place by from outside its part (report 592).
         is Pick.OnFace -> select(pick.key, adding)
         is Pick.OnEdge -> select(
             pick.key.takeIf { adding }?.let(::besidePart)
-                ?: whole(pick.key.body)
                 ?: if (adding) picked(now.faces, now.edges.toggled(pick.key), now.vertices, datums) else Selection.Edges(listOf(pick.key)),
         )
         is Pick.OnVertex -> select(
-            whole(pick.key.body)
-                ?: if (adding) {
-                    picked(now.faces, now.edges, now.vertices.toggled(pick.key), datums)
-                } else {
-                    Selection.Vertices(listOf(pick.key))
-                },
+            if (adding) {
+                picked(now.faces, now.edges, now.vertices.toggled(pick.key), datums)
+            } else {
+                Selection.Vertices(listOf(pick.key))
+            },
         )
         // Construction geometry is picked as the feature it is, or added to faces, edges and vertices picked with it.
         is Pick.OnDatum -> select(
@@ -349,9 +348,6 @@ private fun PartView.besidePart(key: EdgeKey): Selection? {
     val face = wholeFace?.takeIf { !inPart && part != null && drawing.partOf(it.body) == part && drawing.partOf(key.body) != part }
     return face?.let { picked(listOf(it), listOf(key)) }
 }
-
-/** The part [body] is of, picked whole, while the document is looked at whole; null within a part. */
-private fun PartView.whole(body: String): Selection? = if (inPart) null else Selection.Part(drawing.partOf(body))
 
 /**
  * [faces], [edges], [vertices] and construction geometry, [datums], picked: nothing where there are none, one kind alone

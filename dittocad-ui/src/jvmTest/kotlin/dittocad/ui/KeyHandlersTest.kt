@@ -1,0 +1,90 @@
+package dittocad.ui
+
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * Keys reach what they do through the keymap (report 585): the window's one dispatcher, fields' own keys
+ * ([valueKeys]), dialogs' ([dialogKeys]), and the few places where every key typed is the text itself. Any other raw
+ * key handler, in a new file or one more in these, fails here: route it through the keymap, or, if it really is typing,
+ * add it below with the reason.
+ */
+@OptIn(ExperimentalTestApi::class)
+class KeyHandlersTest {
+    @Test
+    fun aDialogsKeysAreTheKeymapsApplyAndCancelAsBound() = uiTest {
+        val done = mutableListOf<String>()
+        val bound = mapOf(MoveCommands.TOOL_CANCEL to "Q", MoveCommands.TOOL_APPLY to "W")
+        setContent {
+            CompositionLocalProvider(LocalKeys provides bound::get) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                Box(
+                    Modifier.size(100.dp).dialogKeys(bound::get, cancel = {
+                        done += "cancel"
+                    }, confirm = { done += "confirm" }).focusRequester(focus).focusable(),
+                )
+            }
+        }
+        waitForIdle()
+        onRoot().performKeyInput {
+            pressKey(Key.Escape)
+            pressKey(Key.Enter)
+            pressKey(Key.Q)
+            pressKey(Key.W)
+        }
+        waitForIdle()
+        assertEquals(listOf("cancel", "confirm"), done, "Escape and Enter rebound away do nothing; Q and W do")
+    }
+
+    private val allowed = mapOf(
+        // The window's dispatcher: shortcuts before what has the keyboard, then the keymap; a menu's letters.
+        "ui/App.kt" to 3,
+        // Fields' Enter, Escape and the undo keys, the one path every value field takes.
+        "ui/ValueKeys.kt" to 1,
+        // Dialogs' and popups' keys, read from the keymap.
+        "ui/DialogKeys.kt" to 1,
+        // The code editor: what is typed is code, its keys its own.
+        "ui/ScriptEditor.kt" to 1,
+        // A size's field on the model: what is typed is the value; Delete takes out what it stands for.
+        "ui/Dimensions.kt" to 1,
+        // The key recorder: every key pressed is the binding being recorded.
+        "ui/SettingsPage.kt" to 1,
+        // The desktop window hands its keys to the app's dispatcher.
+        "desktop/Main.kt" to 3,
+    )
+
+    @Test
+    fun noRawKeyHandlerOutsideTheKeymapsOwnPaths() {
+        val roots = listOf(File("src"), File("../dittocad-desktop/src/main"))
+        val found = roots.flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" && "Test" !in it.path }.toList() }
+            .associate { file -> file.invariantSeparatorsPath.substringAfter("kotlin/dittocad/") to handlersIn(file.readText()) }
+            .filterValues { it > 0 }
+        assertEquals(allowed.toSortedMap(), found.toSortedMap(), "raw key handlers by file")
+    }
+
+    private fun handlersIn(source: String): Int = source.lines().count { line ->
+        val code = line.trim()
+        !code.startsWith("import ") && !code.startsWith("//") && !code.startsWith("*") && HANDLER.containsMatchIn(code)
+    }
+
+    private companion object {
+        val HANDLER = Regex("""\bon(Preview)?KeyEvent\b""")
+    }
+}

@@ -74,6 +74,92 @@ class DragSettlesTest {
     }
 
     @Test
+    fun aHolesRadiusDraggedIsMeshedAsOpeningTheDocumentMeshesIt() {
+        val session = Session(plate, "plate")
+        session.beginGesture()
+        (1..STEPS).forEach { step ->
+            session.update(first) {
+                val hole = it.definition as ExtrudeFeature
+                it.copy(definition = hole.copy(profile = ProfileDefinition.Circle("${3 + step * 0.37} mm")))
+            }
+        }
+        session.endGesture()
+        assertFalse(session.meshes().any { it.passing }, "no patched mesh once the drag is over")
+        assertEquals(Session(session.part, "plate").triangles(), session.triangles(), "meshed as opening the document meshes it")
+    }
+
+    @Test
+    fun aFaultMidDragDropsTheDragsMeshesAsLettingGoDoes() {
+        val session = Session(plate, "plate")
+        val workspace = Workspace(session)
+        session.beginGesture()
+        session.dragFirstHole()
+        assertTrue(session.meshes().any { it.passing }, "patched while the drag goes on")
+        workspace.caught(IndexOutOfBoundsException("Index 1 out of bounds for length 1"))
+        assertFalse(session.meshes().any { it.passing }, "no patched mesh once a fault took the drag back")
+        assertEquals(Session(session.part, "plate").triangles(), session.triangles(), "meshed as opening the document meshes it")
+    }
+
+    @Test
+    fun aHoleDraggedAcrossAFacesEdgeIsPatchedCoveringTheFaceAsItIs() {
+        // A hole near the plate's corner, dragged out across its edge into a notch and back, then its radius grown
+        // across both edges and the next hole, step by step, as a radius handle drags it.
+        val session = Session(plate, "plate")
+        session.beginGesture()
+        val moves = listOf(6.0, 3.0, 1.0, -1.0, 1.0, 4.0).map { y -> hole(PITCH, y) }
+        val grows = listOf(5.0, 9.0, 14.0, 19.0, 22.0, 17.0).map { r -> hole(8.0, 6.0).copy(profile = ProfileDefinition.Circle("$r mm")) }
+        var patched = 0
+        (moves + grows).forEachIndexed { step, made ->
+            val y = step
+            session.update(first) { it.copy(definition = made) }
+            patched += session.meshes().flatMap { it.faces }.count { it.passing }
+            val fresh = Session(session.part, "plate")
+            val areas = { mesh: List<dittocad.kernel.mesh.BodyMesh> ->
+                mesh.flatMap { it.faces }.associate { face -> face.face.name to areaOf(face) }
+            }
+            val now = areas(session.meshes())
+            areas(fresh.meshes()).forEach { (name, area) ->
+                assertEquals(area, now[name] ?: 0.0, 1e-3 * maxOf(1.0, area), "$name at step $y: no triangle off the face")
+            }
+        }
+        assertTrue(patched > 0, "faces were patched while the hole was dragged")
+        session.endGesture()
+    }
+
+    @Test
+    fun aHolesRadiusGrownThroughABlockOnAPlateIsMeshedCoveringEachFaceAsItIsAtEveryStep() {
+        // A block standing on a plate, a hole through both whose radius a drag grows past the block's sides to R 22.
+        val block = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "20 mm", origin = listOf("30 mm", "10 mm", "10 mm"))
+        val through = { r: Double ->
+            ExtrudeFeature(
+                ProfileDefinition.Circle("$r mm"),
+                "50 mm",
+                operation = Operation.Cut(),
+                origin = listOf("40 mm", "20 mm", "-10 mm"),
+            )
+        }
+        val base = Part().adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("100 mm", "40 mm"), "10 mm")).first
+            .adding("block", block).first.adding("hole", through(3.0)).first
+        val hole = FeatureId("F3")
+        val session = Session(base, "blocks")
+        session.beginGesture()
+        listOf(5.0, 8.0, 10.5, 12.0, 14.5, 17.0, 20.0, 22.0).forEach { r ->
+            session.update(hole) { it.copy(definition = through(r)) }
+            val fresh = Session(session.part, "blocks").meshes().flatMap { it.faces }.associate { it.face.name to areaOf(it) }
+            val now = session.meshes().flatMap { it.faces }.associate { it.face.name to areaOf(it) }
+            fresh.forEach { (name, area) ->
+                assertEquals(area, now[name] ?: 0.0, 1e-3 * maxOf(1.0, area), "$name at R $r: no triangle off the face")
+            }
+        }
+        session.endGesture()
+    }
+
+    private fun areaOf(mesh: dittocad.kernel.mesh.FaceMesh): Double = (mesh.triangles.indices step 3).sumOf { i ->
+        val (a, b, c) = listOf(i, i + 1, i + 2).map { mesh.positions[mesh.triangles[it]] }
+        ((b - a) cross (c - a)).length / 2
+    }
+
+    @Test
     fun aToolAppliedOrCancelledLeavesEveryCutInItsPlace() {
         val session = Session(plate, "plate")
         val before = faces(session.shown())

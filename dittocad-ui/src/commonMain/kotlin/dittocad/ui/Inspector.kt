@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.JoinInner
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -304,6 +307,7 @@ private fun PartInspector(session: Session, part: PartId) {
     NameField(shown.name, {
         Row(verticalAlignment = Alignment.CenterVertically) {
             source?.let { instanceMark(session, Selection.Part(it.id), it.name)() }
+            if (shown.reflected) ReflectedMark()
             FreedomMark(session, part)
         }
     }) { session.renamePart(part, it) }
@@ -314,10 +318,7 @@ private fun PartInspector(session: Session, part: PartId) {
             TextButton(onClick = { openFile(from.file) }, modifier = Modifier.testTag(IMPORTED_FROM)) { Text("Imported from ${from.name}") }
         }
     }
-    if (source != null) {
-        session.document.whyNotUnlinkable(part)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
-        MakeIndependentAction(session)
-    }
+    if (source != null) MakeIndependentAction(session, session.document.whyNotUnlinkable(part))
     // Where it stands among the document's parts, each instance on its own: its location and rotation.
     StandingFields(session, Selection.Part(part))
     SnapLinksSection(session, part, HandleOwner.Part)
@@ -339,15 +340,15 @@ private fun PartInspector(session: Session, part: PartId) {
             ?: source?.let { { InheritedMark(session, Selection.Part(it.id)) } },
         enabled = held == null,
     )
-    // A part made reflected says so: its sketches are drawn as its features make it, before the reflection.
-    if (shown.reflected) Caption(REFLECTED_CAPTION)
     session.patternOf(part)?.let { PartPatternSection(session, it) }
     ParametersSection(session, ParameterScope.OfPart(part))
     // A problem names a feature of its own part, which is selected only where that part is being edited.
     Problems(session, session.resultOf(part), fixing = session.view.inPart && part == session.active)
-    // The document's own, last, under its heading: nothing of the part's stands after it (owner report 622).
+    // The document's own, last, under its heading: nothing of the part's stands after it (owner report 622). Its overlap
+    // warning threshold with them: the inspector shows nothing with nothing picked unless set to (report 639).
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
+    if (session.document.parts.size > 1) OverlapThresholdRow(session)
 }
 
 /** An assembly: its name, what it holds, and what it is an instance of where it is one. */
@@ -361,8 +362,7 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
             instanceMark(session, Selection.Assembly(it.id), it.name)
         },
     ) { session.renameAssembly(assembly, it) }
-    if (source != null) MakeIndependentAction(session)
-    session.document.whyNotUnlinkableAssembly(assembly)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
+    if (source != null) MakeIndependentAction(session, session.document.whyNotUnlinkableAssembly(assembly))
     // Every part in it, at any depth, ignores its overlaps while this is on; one it is in holds it on (report 624).
     val held = shown.parent?.let { session.ignoringAssemblyAbove(it) }
     SwitchField(
@@ -507,7 +507,7 @@ private fun ElementInspector(session: Session, element: Element) {
     InspectorButtons {
         EditAction(ELEMENT_EDIT_TIP) { session.view.enter(element.id) }
         if (source != null) {
-            MakeIndependentButton(session)
+            MakeIndependentButton(session, part.whyNotUnlinkable(element.id))
         } else if (session.hasLinks(element.id)) {
             UnlinkButton(session, session.linkChoices(element.id), ELEMENT_UNLINK_TIP) { session.unlink(element.id) }
         }
@@ -518,7 +518,6 @@ private fun ElementInspector(session: Session, element: Element) {
     }
     // Where all it holds stands, from where what holds it stands: its location and rotation.
     StandingFields(session, Selection.Element(element.id))
-    element.link?.let { part.whyNotUnlinkable(element.id)?.let { Caption("Cannot be unlinked: $it", Modifier.padding(vertical = 4.dp)) } }
     // Its volumes one solid wherever they meet, or each its own, the tooltip saying which; an instance's as its source's.
     if (source == null) {
         HoverTooltip(tooltip = { Tip(COMBINE_CHILDREN_TIP) }) {
@@ -677,12 +676,37 @@ private val PIECES = listOf(false, true)
 
 /** Make independent, for the instance selected, beside what else can be done to it. */
 @Composable
-private fun MakeIndependentButton(session: Session) =
-    InspectorAction(MAKE_INDEPENDENT_TITLE, Icons.Outlined.LinkOff, enabled = session.instanceSelected()) { session.makeIndependent() }
+private fun MakeIndependentButton(session: Session, whyNot: String? = null) = InspectorAction(
+    MAKE_INDEPENDENT_TITLE,
+    Icons.Outlined.LinkOff,
+    enabled = whyNot == null && session.instanceSelected(),
+    // Why it cannot be, on the button itself, never a sentence under it (owner report 621).
+    tip = whyNot?.let { "$CANNOT_MAKE_INDEPENDENT: $it" },
+) { session.makeIndependent() }
+
+/** What Make independent's tooltip says before why, where an instance cannot be made independent. */
+const val CANNOT_MAKE_INDEPENDENT = "Cannot be made independent"
+
+/**
+ * The mark beside a reflected part's name, its tooltip saying what that means: an icon, never a sentence under the name
+ * (owner report 621). Its sketches are drawn as its features make it, before the reflection.
+ */
+@Composable
+private fun ReflectedMark() = HoverTooltip(tooltip = { Tip(REFLECTED_TIP) }) {
+    Icon(
+        Icons.Outlined.Flip,
+        REFLECTED_TIP,
+        Modifier.padding(horizontal = 6.dp).size(16.dp).testTag(REFLECTED_MARK),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Marks a reflected part's mark. */
+const val REFLECTED_MARK = "reflected-mark"
 
 /** Make independent on a row of its own, where an inspector has no row of actions. */
 @Composable
-private fun MakeIndependentAction(session: Session) = InspectorButtons { MakeIndependentButton(session) }
+private fun MakeIndependentAction(session: Session, whyNot: String?) = InspectorButtons { MakeIndependentButton(session, whyNot) }
 
 /** What can be done to [feature], small and under its name, before what defines it (report 373). */
 @Composable
@@ -2008,7 +2032,7 @@ private fun acrossName(normal: List<Double>): String {
 }
 
 /** What a part made reflected says in the inspector. */
-const val REFLECTED_CAPTION = "A mirror image: made as its features make it, then reflected in its own YZ plane"
+const val REFLECTED_TIP = "A mirror image: made as its elements make it, then reflected in its own YZ plane"
 
 // How near a mirror's normal lies to an axis to be named by it.
 private const val SQUARE_TO_AXIS = 1e-9

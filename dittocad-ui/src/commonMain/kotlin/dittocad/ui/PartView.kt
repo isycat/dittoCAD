@@ -153,12 +153,12 @@ class PartView(internal val session: Session) {
 
     /**
      * The operation whose tool volume is drawn: the one being edited in its context, else a cut, join or intersection
-     * selected, or the one whose tool volume something picked is on.
+     * selected, or the one whose tool volume something picked is on; in the assembly as in its part, a cut of the part
+     * edited picked in the list shows its tool where the part stands.
      */
     private val toolShown: FeatureId? by derivedStateOf(structuralEqualityPolicy()) {
         when {
-            !inPart -> null
-            operation != null -> operation
+            inPart && operation != null -> operation
             else -> when (val picked = selection) {
                 is Selection.Feature -> picked.id.takeIf { session.part.isOperation(it) }
                 // An element of cuts alone shows its first cut's tool, as the cut picked would: what isolating it shows.
@@ -250,8 +250,13 @@ class PartView(internal val session: Session) {
             bodies.map { it to part.id }
         }
         val all = own + theirs.map { it.first }
-        // With the document looked at whole, where parts clash, drawn see-through in red over them.
-        val shownTools = if (inPart) tools else tools + session.clashBodies()
+        // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
+        // in red over them.
+        val shownTools = if (inPart) {
+            tools
+        } else {
+            tools.map { if (placedOwn == Transform.IDENTITY) it else it.movedBy(placedOwn) } + session.clashBodies()
+        }
         return Drawing(
             Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + shownTools),
             all,

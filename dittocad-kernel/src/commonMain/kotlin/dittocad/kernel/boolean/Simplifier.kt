@@ -160,9 +160,11 @@ internal class Simplifier(
         var current = faces
         edgesAt.forEach { (vertex, edges) ->
             if (edges.none { it in replaced } && joinable(edges, uses, vertex)) {
-                current = replaceThrough(current, vertex)
-                replaced += edges
-                joined++
+                replaceThrough(current, vertex)?.let {
+                    current = it
+                    replaced += edges
+                    joined++
+                }
             }
         }
         return current to joined
@@ -208,9 +210,10 @@ internal class Simplifier(
     private fun endsAt(curve: Curve, vertex: Vertex): Boolean =
         curve is BSplineCurve && listOf(curve.from, curve.to).any { curve.point(it).distanceTo(vertex.position) <= tolerance.linear }
 
-    private fun replaceThrough(faces: List<Face>, vertex: Vertex): List<Face> {
+    /** [faces] with the two edges meeting at [vertex] one edge; null where no one edge of their curve runs through it. */
+    private fun replaceThrough(faces: List<Face>, vertex: Vertex): List<Face>? {
         val (loop, at) = faces.asSequence().flatMap { it.loops }.firstNotNullOf { loop -> loop.junctionAt(vertex)?.let { loop to it } }
-        val edge = joinedEdge(loop.coedges[at], loop.coedges[(at + 1) % loop.coedges.size])
+        val edge = joinedEdge(loop.coedges[at], loop.coedges[(at + 1) % loop.coedges.size]) ?: return null
         // A face none of whose loops passes through the vertex stays the very same face.
         return faces.map { face ->
             val loops = face.loops.map { rejoined(it, vertex, edge) }
@@ -237,8 +240,13 @@ internal class Simplifier(
     /** The index of the use that ends at [vertex]; the use after it carries on through the vertex. */
     private fun Loop.junctionAt(vertex: Vertex): Int? = coedges.indexOfFirst { it.endVertex === vertex }.takeIf { it >= 0 }
 
-    /** One edge running from where [first] starts to where [second] ends, along [first]. */
-    private fun joinedEdge(first: Coedge, second: Coedge): Edge {
+    /**
+     * One edge running from where [first] starts to where [second] ends, along [first]'s curve; none where that curve
+     * does not run so: a curve that coincides with [second]'s but ends short of it, as one B-spline beside a longer one
+     * does, reads both far ends at its own end, and an edge between them would run backwards (the RC buggy's damper and
+     * its spring seat, intersected, so stopped the clash search of the whole assembly).
+     */
+    private fun joinedEdge(first: Coedge, second: Coedge): Edge? {
         val start = first.startVertex
         val end = second.endVertex
         val curve = first.edge.curve
@@ -252,13 +260,13 @@ internal class Simplifier(
         val closed = start === end
         val period = curve.period
         val turn = { angle: Double -> period?.let { positiveTurn(angle, it) } ?: angle }
-        return if (first.forward) {
-            val span = if (closed) checkNotNull(period) else turn(m - a) + turn(b - m)
-            Edge(curve, a, a + span, start, if (closed) start else end)
+        val (from, span) = if (first.forward) {
+            a to if (closed) checkNotNull(period) else turn(m - a) + turn(b - m)
         } else {
-            val span = if (closed) checkNotNull(period) else turn(m - b) + turn(a - m)
-            Edge(curve, b, b + span, if (closed) start else end, start)
+            b to if (closed) checkNotNull(period) else turn(m - b) + turn(a - m)
         }
+        val (fromVertex, toVertex) = if (first.forward) start to (if (closed) start else end) else (if (closed) start else end) to start
+        return if (span > 0.0) Edge(curve, from, from + span, fromVertex, toVertex) else null
     }
 
     /** The direction [use] sets out in from its start. */

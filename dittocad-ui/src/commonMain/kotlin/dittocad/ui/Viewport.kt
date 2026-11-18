@@ -274,8 +274,10 @@ private fun SizesAndHandles(
         derivedStateOf<Following?>(nothingAlike) {
             val aim = aimNow()
             val over = overOf(session, aim)
-            val sized = withRelationSizes(session, sizesShown(session, session.evaluation.parameters.inScope, aim, over, labelPixels))
+            // The handles found once: on a many-sided sketch's wall each is costly, and a face's typed move reads them too.
             val handles = handlesShown(session)
+            val shown = sizesShown(session, session.evaluation.parameters.inScope, aim, over, labelPixels)
+            val sized = withRelationSizes(session, shown, handles)
             val follows = session.view.reaching != null || handles != null || drawingSizes(session).isNotEmpty() ||
                 dragSize(session, sized.first).isNotEmpty() || sized.first.isNotEmpty() ||
                 annotationsOf(session, sized.first, over).isNotEmpty()
@@ -595,7 +597,7 @@ private fun sizedFeature(session: Session): Feature? {
         is Selection.Feature -> selection.id
         is Selection.Faces -> selection.faces.singleOrNull()?.let { makerOf(it) }
         // Edges and vertices the feature that made them, as a double click climbs to it.
-        is Selection.Edges, is Selection.Vertices -> lastMaker(session, linePicksFaces(selection))
+        is Selection.Edges, is Selection.Vertices -> lastMaker(session, linePicksFaces(selection)).takeIf { session.view.inPart }
         else -> null
     }
     return session.part.featureOrNull(id)

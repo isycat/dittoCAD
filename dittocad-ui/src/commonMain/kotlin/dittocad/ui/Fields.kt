@@ -288,6 +288,7 @@ fun NumberField(
     action: (@Composable () -> Unit)? = null,
     takesUnchanged: Boolean = false,
     name: (@Composable (Modifier) -> Unit)? = null,
+    placeholder: String? = null,
 ) {
     val edit = rememberValueEdit(definition, definition, check, onCommit, takesUnchanged)
     val result = edit.result
@@ -319,7 +320,7 @@ fun NumberField(
             ValueBox(
                 edit,
                 Modifier.weight(1f).focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
-                FieldLook(invalid = result is FieldCheck.Invalid, trailing = evaluated, end = action),
+                FieldLook(invalid = result is FieldCheck.Invalid, trailing = evaluated, placeholder = placeholder, end = action),
             )
         }
         (result as? FieldCheck.Invalid)?.let {

@@ -18,6 +18,20 @@ class ToolLeavesTest {
     )
 
     @Test
+    fun everyToolEndsAsAnotherToolStarts() = ToolPanelTest().kinds.forEach { kind ->
+        val fresh = ToolPanelTest()
+        val history = fresh.sample.historyLength
+        val before = fresh.sample.document
+        fresh.open(kind)
+        val was = fresh.sample.openTool()
+        assertTrue(fresh.workspace.runCommand(Commands.ADD_PLANE), "$kind: a plane started over it")
+        val session = fresh.sample
+        assertTrue(session.openTool() != was, "$kind ended as another tool started")
+        val kept = session.document != before
+        assertTrue(!kept || session.historyLength > history, "$kind: what it kept is an edit to undo")
+    }
+
+    @Test
     fun everyToolLeftAnyWayEndsAppliedOrCancelledNeverHalfDone() = ToolPanelTest().kinds.forEach { kind ->
         ways.forEach { (way, leave) ->
             val fresh = ToolPanelTest()

@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Cylinder
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.Problem
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
@@ -11,11 +12,11 @@ import kotlin.math.sign
 /**
  * The size typed to move a picked face that nothing sizes yet, as its press-pull handle moves it (owner report 629): a
  * round face's radius, drawn as its own size is and typed there, which the handle's tap opens too; any other face's
- * distance to move, opened by the tap.
+ * distance to move, opened by the tap. [shown] is what [handlesShown] gives now, found once by the caller.
  */
-internal fun faceMoveSize(session: Session): Pair<DrivenSize, (String) -> Unit>? {
+internal fun faceMoveSize(session: Session, shown: Pair<FeatureId?, List<Handle>>?): Pair<DrivenSize, (String) -> Unit>? {
     val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull() ?: return null
-    val (feature, handles) = handlesShown(session) ?: return null
+    val (feature, handles) = shown ?: return null
     // A face moved already is moved on by the distance of its press-pull, whose own size that handle's tap opens.
     val moved = feature?.let { session.definitionOf(it) } is FaceMoveFeature
     val handle = handles.singleOrNull { it.name == HandleName.FACE_MOVE || (moved && it.name == HandleName.DISTANCE) } ?: return null

@@ -728,14 +728,7 @@ private fun RenameField(
             .widthIn(min = RENAME_WIDTH)
             .focusRequester(focus)
             .testTag(SCRIPT_RENAME)
-            .onPreviewKeyEvent { event ->
-                when {
-                    event.type != KeyEventType.KeyDown -> false
-                    event.key == Key.Enter -> true.also { renames(name.text) }
-                    event.key == Key.Escape -> true.also { leaves() }
-                    else -> false
-                }
-            },
+            .dialogKeys(LocalKeys.current, cancel = { leaves() }, confirm = { renames(name.text) }),
     )
 }
 

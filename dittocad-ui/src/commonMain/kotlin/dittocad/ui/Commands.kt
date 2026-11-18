@@ -103,7 +103,19 @@ class Command(
 )
 
 /** Whether [this] is offered in the selection's right-click menu in [workspace] now. */
-fun Command.inMenu(workspace: Workspace): Boolean = forSelection && available(workspace) && offeredFor(workspace)
+fun Command.inMenu(workspace: Workspace): Boolean = forSelection && actsOnPicks(workspace) && available(workspace) && offeredFor(workspace)
+
+/**
+ * Whether [this] may act on what is picked in [workspace] now. Looked at whole, the document's edges and vertices are
+ * picked to measure and place by (report 592): what edits a part acts on them only inside it, so only the view's
+ * commands act on them there.
+ */
+fun Command.actsOnPicks(workspace: Workspace): Boolean {
+    val view = workspace.front?.view ?: return true
+    // A part's face picked with them, as Pattern parts takes a part and an edge to repeat it along, is the document's to act on.
+    val lines = view.selection.let { it is Selection.Edges || it is Selection.Vertices }
+    return view.inPart || !forSelection || !lines || category == Commands.VIEW
+}
 
 /** Whether [this] is offered in the selection's action bar in [workspace] now. */
 fun Command.onBar(workspace: Workspace): Boolean = inBar && inMenu(workspace)
@@ -130,7 +142,8 @@ fun Command.lookIn(workspace: Workspace): Look = looks(workspace) ?: Look(title,
 fun Workspace.runsOnPicks(id: String): Boolean = commands.firstOrNull { it.id == id }?.onPicks?.invoke(this) ?: false
 
 /** Whether the command [id] can be chosen now, to act at once or to wait for its picks. */
-fun Workspace.available(id: String): Boolean = commands.firstOrNull { it.id == id }?.available?.invoke(this) ?: false
+fun Workspace.available(id: String): Boolean =
+    commands.firstOrNull { it.id == id }?.let { it.actsOnPicks(this) && it.available(this) } ?: false
 
 /** The commands every view offers; the palette lists those that can run now. */
 object Commands {
@@ -231,9 +244,9 @@ object Commands {
 
     private const val FILE = "File"
     private const val EDIT = "Edit"
-    private const val VIEW = "View"
+    internal const val VIEW = "View"
     private const val SELECTION = "Selection"
-    private const val CREATE = "Create"
+    internal const val CREATE = "Create"
     private const val ELEMENT = "Element"
     private const val PART = "Part"
 

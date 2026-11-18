@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.unlessDropped
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
@@ -51,12 +52,16 @@ object Booleans {
 
     /**
      * [intersect] for as long as [going] says the result is still wanted, asked before each pair of faces is met and
-     * through each trace of two surfaces: null where it was dropped on the way, as a search nobody waits on is.
+     * through each trace of two surfaces: null where it was dropped on the way, as a search nobody waits on is. A fault
+     * of the kernel's own on the way is a failure said of the pair, never one that stops whatever asks pair after pair, as
+     * the clash search of an assembly does.
      */
     fun intersect(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT, going: () -> Boolean): Outcome<Body>? =
         unlessDropped {
             outcomeOf {
-                BooleanOperation(BooleanKind.INTERSECTION, target, tool, tolerance.over(target, tool), tolerance, going = going).run()
+                refusingFaults(emptyList(), INTERSECTION_STOPPED) {
+                    BooleanOperation(BooleanKind.INTERSECTION, target, tool, tolerance.over(target, tool), tolerance, going = going).run()
+                }
             }
         }
 
@@ -417,3 +422,6 @@ private class BooleanOperation(
         const val PARALLEL = 1.0 - 1e-9
     }
 }
+
+/** What an intersection says where a fault of the kernel's own stopped it. */
+private const val INTERSECTION_STOPPED = "the intersection stopped"

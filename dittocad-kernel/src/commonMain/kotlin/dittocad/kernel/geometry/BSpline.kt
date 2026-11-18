@@ -1056,8 +1056,10 @@ data class BSplineSurface(
      * nearest point runs along the border as [p] moves, and the normal it carries turns with it: by that turn, over how
      * far [p] lies out along the surface's slope, the distance changes besides.
      */
-    internal fun distanceGradient(p: Vec3): Vec3 {
-        val uv = parameters(p)
+    internal fun distanceGradient(p: Vec3, near: Vec2? = null): Vec3 {
+        // Given [near], the nearest of a point beside [p], the nearest searched for from there: the gradient along one
+        // sheet of the distance, as its bend is measured about a point ([hessian]), the whole surface never searched again.
+        val uv = near?.let { searchedFrom(p, it) } ?: parameters(p)
         val pastU = periodU == null && (uv.x <= spanU.start || uv.x >= spanU.endInclusive)
         val pastV = uv.y <= spanV.start || uv.y >= spanV.endInclusive
         if (pastU == pastV) return normal(uv)

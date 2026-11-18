@@ -86,6 +86,10 @@ private const val FACE_SIZES = "face-sizes"
  * - `move-element-with-rotated-face`: a box made in an element, its top rotated by a ring, the element moved along X:
  *   the top keeps its tilt and moves with it ([moveElementWithRotatedFace]).
  * - `face-sizes`: a box made in a new document, its side towards the viewer clicked: its sizes drawn ([faceSizes]).
+ * - `assembly-reports`: on an assembly with clashes, instances and assemblies, what the window shows for reports 618–625
+ *   and 639: the warnings, the inspector's marks, links and shared settings, and Ctrl on a face adding a part ([assemblyReports]).
+ * - `suppress-several`: two boxes in a new document suppressed and unsuppressed together, one step each ([suppressSeveral]).
+ * - `edge-contrast`: edges drawn by the app's GPU drawing on black to white boxes contrast 3:1 or more ([edgeContrast]).
  *
  * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
  * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
@@ -107,9 +111,13 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == ROTATE_ABOUT_PIVOT -> rotateAboutPivot()
             edit == MOVE_ELEMENT_WITH_ROTATED_FACE -> moveElementWithRotatedFace()
             edit == FACE_SIZES -> faceSizes()
+            edit == ASSEMBLY_REPORTS -> assemblyReports(session)
+            edit == SUPPRESS_SEVERAL -> suppressSeveral()
+            edit == EDGE_CONTRAST -> edgeContrast()
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
-                    "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE or $FACE_SIZES",
+                    "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
+                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL or $EDGE_CONTRAST",
             )
         }.also { println("UI edit: $name $it") }
     }

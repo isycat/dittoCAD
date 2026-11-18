@@ -553,17 +553,6 @@ internal class Resurfacing(
     }
 
     /**
-     * Whether flat [moved], two of whose edges cross, stands as [was] stood: each of its loops still runs the way
-     * round it ran, bounding area of the sign it bounded. Then two faces that were apart have run into each other
-     * across it, as the walls of a hole and of a side do. A loop turned inside out is a face that has closed up, its
-     * sides having passed each other, which is a change in how the faces meet and no meeting of walls.
-     */
-    private fun standsAsItStood(moved: Face, was: Face): Boolean = moved.loops.indices.all { index ->
-        val area = { face: Face -> Face(face.surface, face.forward, listOf(face.loops[index]), face.name).boundedArea() }
-        (area(moved) > 0.0) == (area(was) > 0.0)
-    }
-
-    /**
      * The edges that have closed up between corners that are [lost], no two sharing a corner: those to flip, each with
      * a lost corner at both ends, its two faces' offsets no longer meeting near it, one [EdgeFlips.flippable] allows;
      * and those to merge round, whose two lost corners hold the same third face ([EdgeMerges.mergeable]), which has
@@ -715,7 +704,10 @@ internal class Resurfacing(
      */
     private fun meeting(vertex: Vertex): Vec3 {
         val faces = facesAt.getValue(vertex)
-        val found = within(touching.corner(vertex, faces) ?: alongKept(vertex) ?: meeting(faces, vertex.position), vertex.position)
+        val found = within(
+            touching.corner(vertex, faces) ?: alongKept(vertex) ?: meeting(faces, vertex.position),
+            vertex.position,
+        )
         // Settled on the far crossing of the edge between two that stay: the near one on the corner's side is taken.
         val kept = edgesAt.getValue(vertex).firstOrNull { edge -> facesOf.getValue(edge).let { it.size == 2 && it.all(::stays) } }
         val third = kept?.let { edge -> faces.singleOrNull { it !in facesOf.getValue(edge) } }
@@ -739,20 +731,23 @@ internal class Resurfacing(
     }
 
     /**
-     * Where the one face of [vertex]'s three that moves crosses the smooth edge between the two that stay: they touch
-     * along that edge alone, though they lie within the tolerance of each other a long way either side of it, so a
-     * corner found by steps onto all three may settle that far off it (a file's round written as a B-spline beside a
-     * cylinder it runs on from, at a flat face pulled). None where no such edge is there or the face does not cross it.
+     * Where the one face of [vertex]'s three that moves crosses the edge between the two that stay: the corner slides
+     * along that edge. Along a smooth one the two touch alone, though they lie within the tolerance of each other a long
+     * way either side of it, so a corner found by steps onto all three may settle that far off it (a file's round written
+     * as a B-spline beside a cylinder it runs on from, at a flat face pulled). Along one they cross on, steps from the
+     * corner's tangent planes go astray where the moved face meets the edge at a graze, as a threaded hole's end face
+     * meets the edge between its flanks, and the corner slides millimetres along it for a tenth of one: it is found within
+     * the edge, nearest the corner. None where no such edge is there or the face does not cross it.
      */
     private fun alongKept(vertex: Vertex): Vec3? {
         val faces = facesAt.getValue(vertex)
-        if (faces.size != CORNER || faces.count(::stays) != 2 || move.cornerCarried(faces, vertex.position) != null) return null
-        val kept = edgesAt.getValue(vertex).firstOrNull { edge ->
-            facesOf.getValue(edge).let { pair -> pair.size == 2 && pair.all(::stays) && smoothAlong(edge, pair[0], pair[1]) }
-        } ?: return null
-        val moved = faces.map(surfaces::getValue)
-        return crossingOn(kept.curve, surfaces.getValue(faces.single { !stays(it) }), vertex.position)
-            ?.takeIf { at -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        if (faces.size != CORNER || faces.count(::stays) != 2 || carried(faces, vertex.position) != null) return null
+        val kept = edgesAt.getValue(vertex).filter { edge -> facesOf.getValue(edge).let { pair -> pair.size == 2 && pair.all(::stays) } }
+        val smooth = kept.firstOrNull { edge -> facesOf.getValue(edge).let { pair -> smoothAlong(edge, pair[0], pair[1]) } }
+        val moving = surfaces.getValue(faces.single { !stays(it) })
+        val on = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+        return smooth?.let { crossingOn(it.curve, moving, vertex.position, MEETING_STEPS) }?.takeIf(on)
+            ?: kept.firstOrNull()?.let { crossingAlong(it, if (it.startVertex === vertex) it.start else it.end, moving) }?.takeIf(on)
     }
 
     /**
@@ -799,6 +794,14 @@ internal class Resurfacing(
         return corner.position + (sides[0] + sides[1]).normalized() * step
     }
 
+    /**
+     * Where the corner of [faces] at [p] goes with a face carried whole, if the move says so and that point lies on every
+     * moved surface: a face shifted along carries its corners straight, which holds only where the faces that stay run
+     * on along the shift, and not where a thread's flanks wind round.
+     */
+    private fun carried(faces: List<Face>, p: Vec3): Vec3? = move.cornerCarried(faces, p)
+        ?.takeIf { at -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+
     /** Where the offsets of [faces], which meet at [p], now meet. */
     private fun meeting(faces: List<Face>, p: Vec3): Vec3 {
         val normals = faces.map { it.normalAt(p) }
@@ -806,7 +809,7 @@ internal class Resurfacing(
         val start = p + leastSquares(normals, distances)
         val moved = faces.map(surfaces::getValue)
         // A corner of a face carried whole goes with it, where the faces that stay run on along the move.
-        move.cornerCarried(faces, p)?.takeIf { at -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }?.let { return it }
+        carried(faces, p)?.let { return it }
         // Faces that all meet smoothly here and move alike carry the corner straight along their shared normal: steps
         // towards where their offsets meet would crawl along the curve those touch on and stop beside it.
         val carried = p + normals.first() * distances.first()
@@ -853,7 +856,7 @@ internal class Resurfacing(
         return if (pair == null || other == null) {
             null
         } else {
-            touchingLine(moved[pair.first], moved[pair.second], near)?.let { crossingOn(it, other, near) }
+            touchingLine(moved[pair.first], moved[pair.second], near)?.let { crossingOn(it, other, near, MEETING_STEPS) }
         }
     }
 
@@ -861,14 +864,8 @@ internal class Resurfacing(
     private fun onTouching(moved: List<Surface>, near: Vec3): Vec3? = moved.indices.firstNotNullOfOrNull { third ->
         val (a, b) = moved.filterIndexed { index, _ -> index != third }
         val other = moved[third]
-        tried { touchingLine(a, b, near) }?.let { crossingOn(it, other, near) }
+        tried { touchingLine(a, b, near) }?.let { crossingOn(it, other, near, MEETING_STEPS) }
     }
-
-    /**
-     * Where [other] crosses [line] nearest [near], by steps along the line. Along a line [other] all but runs along the
-     * steps run away, and no corner lies where they end: none then.
-     */
-    private fun crossingOn(line: Curve, other: Surface, near: Vec3): Vec3? = crossingOn(line, other, near, MEETING_STEPS)
 
     /**
      * The curve [first] and [second] touch along nearest [near], if they touch. Two faces that both stay touch along
@@ -1022,14 +1019,15 @@ internal class Resurfacing(
             "where two faces' offsets meet near an edge was not found",
             listOf(edge.midpoint),
         )
-        val runs = way(edge)
-        if (!edge.isClosed && ((end - start) dot lie(edge, tolerance)) <= 0.0) closedUp(a, b, start)
+        val between = (a.surface to b.surface) to (surfaces.getValue(a) to surfaces.getValue(b))
+        val (crossing, passed) = runOf(edge, between, found, start to end, tolerance)
+        if (passed) closedUp(a, b, start)
         // An open edge runs from its start to its end; a closed one round the way it ran before.
         val along = when {
             edge.isClosed -> runsAlong(found, edge, middle)
-            else -> runsLike(found, edge, start, end, tolerance) ?: when {
+            else -> crossing ?: runsLike(found, edge, start, end, tolerance) ?: when {
                 found.period != null -> shorterBy(found, start, end, middle)
-                else -> (found.derivative(found.parameter(middle)) dot runs) >= 0.0
+                else -> (found.derivative(found.parameter(middle)) dot way(edge)) >= 0.0
             }
         }
         val curve = if (along) found else reversed(found)
@@ -1425,3 +1423,89 @@ private fun way(edge: Edge): Vec3 = edge.curve.derivative((edge.start + edge.end
  */
 private fun lie(edge: Edge, tolerance: Tolerance): Vec3 = (edge.curve.point(edge.end) - edge.curve.point(edge.start))
     .takeIf { edge.curve !is Line && it.length > tolerance.linear }?.normalized() ?: way(edge)
+
+/** Where [off] changes sign between [a] and [b], by halving. */
+private fun bisected(a: Double, b: Double, off: (Double) -> Double): Double = (0 until CROSSING_HALVINGS).fold(a to b) { (low, high), _ ->
+    val middle = (low + high) / 2
+    if (off(low) * off(middle) <= 0.0) low to middle else middle to high
+}.let { (low, high) -> (low + high) / 2 }
+
+/**
+ * Whether [edge]'s corners, moved to [ends] on [found], which runs the way the edge ran or, not [forward], the other
+ * way, have passed each other: the end comes before the start along it. Round a curve that closes on itself every
+ * point comes after every other, and corners have passed each other where the arc between them has jumped by more
+ * than half the way round from what it was; null where the edge's own curve does not close, as an arc of a file's
+ * B-spline, and says nothing of what part of the way round it took.
+ */
+private fun passedOn(edge: Edge, found: Curve, forward: Boolean, ends: Pair<Vec3, Vec3>): Boolean? {
+    val (from, to) = found.parameter(ends.first) to found.parameter(ends.second)
+    val period = found.period ?: return (to - from) * (if (forward) 1.0 else -1.0) <= 0.0
+    val was = edge.curve.period?.let { wrapped(edge.end - edge.start, 0.0, it) / it } ?: return null
+    val now = (wrapped(to - from, 0.0, period) / period).let { if (forward) it else 1.0 - it }
+    return abs(now - was) > HALF
+}
+
+/** Whether [tangent] runs along the cross product of [faces]' normals at [p]; null where they lie too nearly along each other. */
+private fun sideOf(tangent: Vec3, faces: Pair<Surface, Surface>, p: Vec3): Boolean? {
+    val across = faces.first.gradient(p).normalized() cross faces.second.gradient(p).normalized()
+    return if (across.length <= CROSSING) null else (tangent dot across) > 0.0
+}
+
+/** Stretches an edge between two faces that stay is searched in for where a moved face crosses it. */
+private const val KEPT_EDGE_SAMPLES = 64
+
+/** Halvings that narrow a crossing on an edge from one stretch to well below the tolerance. */
+private const val CROSSING_HALVINGS = 60
+
+/** Half of the way round a curve that closes on itself. */
+private const val HALF = 0.5
+
+/** How far from parallel, as a sine, two surfaces' normals are for the line they meet on to have a side each. */
+private const val CROSSING = 1e-2
+
+/** Where [moving] crosses [kept]'s curve within the edge, nearest the parameter [from]: none where it does not cross it. */
+private fun crossingAlong(kept: Edge, from: Double, moving: Surface): Vec3? {
+    val off = { t: Double -> moving.signedDistance(kept.curve.point(t)) }
+    val samples = (0..KEPT_EDGE_SAMPLES).map { kept.start + (kept.end - kept.start) * it / KEPT_EDGE_SAMPLES }
+    return samples.zipWithNext()
+        .filter { (a, b) -> off(a) * off(b) <= 0.0 }
+        .minByOrNull { (a, b) -> minOf(abs(a - from), abs(b - from)) }
+        ?.let { (a, b) -> kept.curve.point(bisected(a, b, off)) }
+}
+
+/**
+ * Which way [found], where [edge]'s two faces meet once moved, runs, and whether the edge's corners, moved
+ * to [ends], have passed each other along it. Along a line two faces cross on, which way it runs is told by which of
+ * them lies on its left, there as before, wherever the move has taken it: a thread's end face moved half a turn along
+ * it takes the edge where it cuts a flank half round the axis, and only the faces say which way it runs there. The way
+ * is null where the edge closes on itself, or the two meet too nearly smoothly to tell, at the edge's middle or at the
+ * moved start; the corners are then held against the way they lay ([lie]). The faces' [surfaces] are as they were and
+ * as they are moved.
+ */
+private fun runOf(
+    edge: Edge,
+    surfaces: Pair<Pair<Surface, Surface>, Pair<Surface, Surface>>,
+    found: Curve,
+    ends: Pair<Vec3, Vec3>,
+    tolerance: Tolerance,
+): Pair<Boolean?, Boolean> {
+    if (edge.isClosed) return null to false
+    val middle = (edge.start + edge.end) / 2
+    val before = sideOf(edge.curve.derivative(middle), surfaces.first, edge.curve.point(middle))
+    val u = found.parameter(ends.first)
+    val after = sideOf(found.derivative(u), surfaces.second, found.point(u))
+    val way = if (before == null || after == null) null else before == after
+    val passed = way?.let { passedOn(edge, found, it, ends) } ?: (((ends.second - ends.first) dot lie(edge, tolerance)) <= 0.0)
+    return way to passed
+}
+
+/**
+ * Whether flat [moved], two of whose edges cross, stands as [was] stood: each of its loops still runs the way
+ * round it ran, bounding area of the sign it bounded. Then two faces that were apart have run into each other
+ * across it, as the walls of a hole and of a side do. A loop turned inside out is a face that has closed up, its
+ * sides having passed each other, which is a change in how the faces meet and no meeting of walls.
+ */
+private fun standsAsItStood(moved: Face, was: Face): Boolean = moved.loops.indices.all { index ->
+    val area = { face: Face -> Face(face.surface, face.forward, listOf(face.loops[index]), face.name).boundedArea() }
+    (area(moved) > 0.0) == (area(was) > 0.0)
+}

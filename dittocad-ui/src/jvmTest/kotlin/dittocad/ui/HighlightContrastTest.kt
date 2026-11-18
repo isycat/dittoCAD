@@ -32,16 +32,23 @@ private const val EDGE_PIXELS = 1.5
 /** The default body colour, which a highlight must stand out from. */
 private val BODY = Rgb(0x7A, 0xA2, 0xD2)
 
-/** How far apart, as distances in RGB, a plain, a hovered and a picked face, and their edges, are at least. */
+/**
+ * How far apart, as distances in RGB, a plain, a hovered and a picked face, and their edges, are at least. An edge is
+ * drawn on the pixels shown and covers its nearest pixel whole (report 617), with nothing of the background beside it
+ * mixed in: a picked and a hovered edge differ by their marks alone, as a picked and a hovered face do.
+ */
 private const val HOVERED_FROM_PLAIN = 35.0
 private const val PICKED_FROM_HOVERED = 20.0
 private const val HOVERED_EDGE_FROM_PLAIN = 90.0
-private const val PICKED_EDGE_FROM_HOVERED = 25.0
+private const val PICKED_EDGE_FROM_HOVERED = 20.0
 private const val EDGE_FROM_ITS_FACE = 60.0
 
 /** How near the background a pixel is to count as background, and how far inside a face its edge's pixels are looked for. */
 private const val NEAR = 6.0
 private const val EDGE_REACH = 4
+
+/** Colours are said in hexadecimal. */
+private const val HEX = 16
 
 /**
  * A hovered and a picked face stand out from a plain one, and their edges more than their faces (owner's visual pass,
@@ -112,7 +119,9 @@ class HighlightContrastTest {
         assertTrue(hoveredEdgeBy >= HOVERED_EDGE_FROM_PLAIN, "a hovered face's edge is ${"%.0f".format(hoveredEdgeBy)} from a plain one's")
         assertTrue(hoveredEdgeBy > hoveredBy, "a hovered face's edge stands out more than its fill: $hoveredEdgeBy, $hoveredBy")
         val pickedEdgeBy = distance(pickedEdge, hoveredEdge)
-        assertTrue(pickedEdgeBy >= PICKED_EDGE_FROM_HOVERED, "a picked face's edge is ${"%.0f".format(pickedEdgeBy)} from a hovered one's")
+        val colours = listOf(pickedEdge, hoveredEdge, plainEdge).joinToString { it.toString(HEX) }
+        val said = "a picked face's edge is ${"%.0f".format(pickedEdgeBy)} from a hovered one's: $colours"
+        assertTrue(pickedEdgeBy >= PICKED_EDGE_FROM_HOVERED, said)
         // A lit face's outline shows over the face itself: its edge is not drawn in the face's own colour.
         for ((edge, fill) in listOf(hoveredEdge to hovered, pickedEdge to picked)) {
             val by = distance(edge, fill)

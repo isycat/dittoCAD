@@ -144,9 +144,7 @@ private fun MaterialPopup(material: Material, begin: () -> Unit, end: () -> Unit
         // The popup has the keyboard from the moment it opens, so Escape reaches it wherever in it the keyboard is.
         val keyboard = remember { FocusRequester() }
         LaunchedEffect(Unit) { keyboard.requestFocus() }
-        val escapes = Modifier.onPreviewKeyEvent { event ->
-            (event.type == KeyEventType.KeyDown && event.key == Key.Escape).also { if (it) close() }
-        }
+        val escapes = Modifier.dialogKeys(LocalKeys.current, cancel = close)
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,

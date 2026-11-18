@@ -202,7 +202,15 @@ class Workspace(
 
     /** Runs command [id] if it is available; returns whether it ran. */
     fun runCommand(id: String): Boolean {
-        val command = commands.firstOrNull { it.id == id }?.takeIf { it.available(this) } ?: return false
+        val command = commands.firstOrNull { it.id == id }?.takeIf { it.actsOnPicks(this) && it.available(this) } ?: return false
+        // Another tool started ends the one open first, as going anywhere else does (report 590), what is picked kept for
+        // the new one.
+        front?.takeIf { command.category == Commands.CREATE && it.openTool() != null }?.let { session ->
+            val picked = session.view.selection
+            session.leaveTool()
+            session.view.select(picked)
+            if (!command.available(this)) return false
+        }
         commandsRun += id
         if (commandsRun.size > RUN_KEPT) commandsRun.removeAt(0)
         val session = front

@@ -8,7 +8,11 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Document
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.Joining
 import dittocad.viewport.Picking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,6 +50,28 @@ class ToolVolumeTest {
         assertTrue(handles.isNotEmpty())
         sample.view.select(Selection.Feature(FeatureId("F1")))
         assertTrue(sample.view.drawing.tools.isEmpty(), "a volume of its own has no tool")
+    }
+
+    /**
+     * With the document seen whole, a cut picked in the list shows its tool as it does in its part, where the part
+     * stands; isolated, it shows its tool too.
+     */
+    @Test
+    fun aCutPickedShowsItsToolInTheAssemblyAndInIsolatedView() {
+        val alone = Document.of(SampleModel.document())
+        val (two, other) = alone.addingPart("Other")
+        val placed = Joining.placing(two, mapOf(alone.parts.first().id to Transform.translation(Vec3(0.0, 0.0, 30.0))))
+        val session = Session(placed, "two parts").also { assertTrue(other != it.active) }
+        session.view.enterPart(null)
+        session.view.select(Selection.Feature(hole))
+        val shown = assertNotNull(session.view.drawing.tools.singleOrNull(), "the cut's tool, seen whole").body
+        val plate = session.view.shown.bodies.first { it.id == "F1" }.body
+        assertTrue(shown.bounds.overlaps(plate.bounds), "where the plate it cuts is drawn")
+        sample.view.select(Selection.Feature(hole))
+        sample.view.isolate(sample.view.shownBy(Selection.Feature(hole)))
+        assertTrue(sample.view.isolated)
+        assertEquals(listOf(tool), sample.view.drawing.tools.map { it.id }, "isolated, its tool is drawn")
+        assertTrue(sample.view.shown.bodies.any { it.id == tool }, "and shown")
     }
 
     @Test

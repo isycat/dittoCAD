@@ -457,14 +457,9 @@ private fun NameRow(keymap: Keymap, renaming: String?, onName: (String) -> Unit,
         Field(
             name,
             { written -> name = written.filter { it != '\n' && it != '\t' } },
-            Modifier.weight(1f).focusRequester(focus).testTag(KEY_SCHEME_NAME).onPreviewKeyEvent { event ->
-                when {
-                    event.type != KeyEventType.KeyDown -> false
-                    event.key == Key.Enter -> true.also { take() }
-                    event.key == Key.Escape -> true.also { onCancel() }
-                    else -> false
-                }
-            },
+            Modifier.weight(
+                1f,
+            ).focusRequester(focus).testTag(KEY_SCHEME_NAME).dialogKeys(LocalKeys.current, cancel = onCancel, confirm = ::take),
             invalid = problem != null && name.isNotEmpty(),
             trailing = problem.takeIf { name.isNotEmpty() },
             placeholder = if (renaming == null) "Name of the copy" else "New name",
@@ -603,20 +598,14 @@ private fun ReportsFolderRow(reporting: BugReporting) {
         Field(
             typed,
             { written -> typed = written.filter { it != '\n' && it != '\t' } },
-            Modifier.weight(1f).testTag(REPORTS_FOLDER).onFocusChanged { if (!it.isFocused) take() }.onPreviewKeyEvent { event ->
-                when {
-                    event.type != KeyEventType.KeyDown -> false
-                    event.key == Key.Enter -> true.also {
-                        take()
-                        home?.requestFocus()
-                    }
-                    event.key == Key.Escape -> true.also {
-                        typed = reporting.folder
-                        home?.requestFocus()
-                    }
-                    else -> false
-                }
-            },
+            Modifier.weight(1f).testTag(REPORTS_FOLDER).onFocusChanged { if (!it.isFocused) take() }.valueKeys(
+                home,
+                take = {
+                    take()
+                    home?.requestFocus()
+                },
+                putBack = { typed = reporting.folder },
+            ),
         )
     }
 }

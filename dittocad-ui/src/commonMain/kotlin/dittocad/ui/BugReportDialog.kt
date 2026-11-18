@@ -70,14 +70,8 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
     Box(
         Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM))
             .pointerInput(Unit) { detectTapGestures { } }
-            .onPreviewKeyEvent { event ->
-                val down = event.type == KeyEventType.KeyDown
-                when {
-                    down && event.key == Key.Escape -> true.also { reporting.cancel() }
-                    down && event.isCtrlPressed && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also { save() }
-                    else -> false
-                }
-            },
+            // Enter types a new line in the description: Ctrl with it files the report.
+            .dialogKeys(LocalKeys.current, cancel = { reporting.cancel() }, confirm = { save() }, confirmWith = "Ctrl+"),
         contentAlignment = Alignment.Center,
     ) {
         Surface(

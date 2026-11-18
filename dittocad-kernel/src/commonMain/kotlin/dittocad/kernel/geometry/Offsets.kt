@@ -77,7 +77,7 @@ internal fun Surface.hessian(p: Vec3): Matrix3 = when (this) {
     is Ruled -> distanceHessian(p)
     is SetbackPatch -> notCrossable()
     is BSplineSurface -> pastSides(p, spanU to spanV, periodU != null, ::distanceGradient) ?: distanceHessian(p)
-    is OffsetSurface -> pastSides(p, base.spanU to base.spanV, periodU != null) { normal(parameters(it)) }
+    is OffsetSurface -> pastSides(p, base.spanU to base.spanV, periodU != null) { at, _ -> normal(parameters(at)) }
         ?: distanceHessian(p)
 }
 
@@ -202,8 +202,8 @@ internal fun bending(velocity: Vec3, acceleration: Vec3): Vec3 {
  * of u and v and open along u unless [closedU]; null where it does not. Its nearest point is then on
  * that side, and [p] stands off it sideways, not only along the normal there as a point over the side itself does.
  * Out there the nearest point runs along the side and the distance is to the patch carried on straight past it: the
- * patch's own bend across the side is not the surface's. Past one side they are measured from how the [gradient]
- * changes about [p]; past two, at a corner, the gradient is the corner's normal and does not change. A fillet's centre
+ * patch's own bend across the side is not the surface's. Past one side they are measured from how the [gradient] changes
+ * about [p], each point measured on the sheet of [p]'s nearest (the gradient taking the parameters searched from); past two, at a corner, the gradient is the corner's normal and does not change. A fillet's centre
  * path running on past a B-spline wall's end, where the wall's offset is flat, bent by the wall's bend at its end, and
  * the fillet's derivatives there were a tenth out, its volume three parts in a million.
  */
@@ -211,7 +211,7 @@ private fun Surface.pastSides(
     p: Vec3,
     spans: Pair<ClosedFloatingPointRange<Double>, ClosedFloatingPointRange<Double>>,
     closedU: Boolean,
-    gradient: (Vec3) -> Vec3,
+    gradient: (Vec3, Vec2) -> Vec3,
 ): Matrix3? {
     val (spanU, spanV) = spans
     val uv = parameters(p)
@@ -222,7 +222,10 @@ private fun Surface.pastSides(
     return when {
         !sideways || (!pastU && !pastV) -> null
         pastU && pastV -> Matrix3.ZERO
-        else -> measuredHessian(p, gradient)
+        // Measured on the sheet of the distance [p]'s nearest is on: each point measured is searched for from that
+        // nearest, not over the whole surface again (six searches of a spline wall's whole spread for each bend, which
+        // held a core for over 50 s in the RC buggy's clash search), and a sheet beside it never mixed in.
+        else -> measuredHessian(p) { at -> gradient(at, uv) }
     }
 }
 
