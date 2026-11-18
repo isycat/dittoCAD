@@ -108,6 +108,7 @@ internal object RegionTraces {
 internal fun branchNear(a: Surface, b: Surface, near: Vec3, region: Aabb): IntersectionCurve? {
     val meeting = Meeting(a, b)
     val seed = meeting.nearest(near) ?: return null
+    TracingWork.followed++
     return Marcher(meeting, region, closedOn(meeting, region)).trace(seed)?.let { IntersectionCurve(a, b, it) }
 }
 
@@ -211,6 +212,10 @@ object TracingWork {
 
     /** How many times a curve leaving a point where two surfaces touch was solved for where it lies a distance out ([Cap]). */
     var capPoints: Long = 0L
+        internal set
+
+    /** How many branches were followed alone from a point of them ([branchNear]), not found by searching a region. */
+    var followed: Long = 0L
         internal set
 }
 
@@ -545,22 +550,41 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         count(box.center)
         val centre = box.center
         val radius = box.size.length / 2
-        if (abs(a.signedDistance(centre)) > radius || abs(b.signedDistance(centre)) > radius) return emptyList()
+        val (toA, toB) = a.signedDistance(centre) to b.signedDistance(centre)
+        if (abs(toA) > radius || abs(toB) > radius) return emptyList()
         // Nor does it hold one a surface with a border reaches: the cell's every point is further past it than curves are followed.
         if (meeting.beyond(centre) > radius + margin) return emptyList()
-        val ka = a.curvatureBound(centre, radius)
-        val kb = b.curvatureBound(centre, radius)
+        val ka = a.bendAbout(centre, radius)
+        val kb = b.bendAbout(centre, radius)
         val flat = radius * max(ka, kb) <= FLAT
         val spread = PI * (ka + kb) * radius
-        val angle = acos((a.gradient(centre) dot b.gradient(centre)).coerceIn(-1.0, 1.0))
+        val (normalA, normalB) = a.gradient(centre) to b.gradient(centre)
+        val angle = acos((normalA dot normalB).coerceIn(-1.0, 1.0))
         val crossing = flat && angle > spread && angle < PI - spread
         return when {
             crossing -> listOf(Found.Crossing(box))
+            flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
             radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
             radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
             else -> halves(box).flatMap(::cell)
         }
+    }
+
+    /**
+     * Whether surfaces that run side by side through a flat cell of [radius], their [distances] from its centre and
+     * their [normals] there, stay apart all through it. Where they meet the two distances are both
+     * nothing, so their difference, signed so its slopes nearly cancel, is too; and that difference changes across the
+     * cell by no more than its slope at the centre and the two surfaces' bend, [bend], allow. Each distance's own slope
+     * turns by its surface's curvature over one less that curvature times how far off the surface it is measured.
+     */
+    private fun apart(distances: Pair<Double, Double>, normals: Pair<Vec3, Vec3>, bend: Double, radius: Double): Boolean {
+        val (toA, toB) = distances
+        val (normalA, normalB) = normals
+        val sense = if ((normalA dot normalB) >= 0.0) 1.0 else -1.0
+        val slope = (normalA - normalB * sense).length
+        val turn = bend / (1.0 - 2 * bend * radius)
+        return abs(toA - toB * sense) > slope * radius + turn * radius * radius * HALF
     }
 
     /**
@@ -778,9 +802,10 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      */
     private fun step(here: Vec3, heading: Vec3): Pair<Vec3, Double>? {
         val sine = meeting.crossingSine(here)
-        val shortest = if (meeting.beyond(here) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
+        val (outA, outB) = a.beyond(here) to b.beyond(here)
+        val shortest = if (maxOf(outA, outB) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
         return generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it >= shortest }.filter { length ->
-            length * (a.curvatureBound(here, length) + b.curvatureBound(here, length)) <= PIECE_BEND * sine
+            length * (a.bendAbout(here, length) { outA } + b.bendAbout(here, length) { outB }) <= PIECE_BEND * sine
         }.firstNotNullOfOrNull { length ->
             meeting.projection(here + heading * length, heading, here)?.let { next ->
                 meeting.pieceCurvature(here, next)?.takeIf {
@@ -795,7 +820,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      * proven to bend little enough, as beside where the border's own bend draws its points carried on together.
      */
     fun ends(here: Vec3): Boolean = (margin * NEAR_JUMP).let { shortest ->
-        shortest * (a.curvatureBound(here, shortest) + b.curvatureBound(here, shortest)) > PIECE_BEND * meeting.crossingSine(here)
+        shortest * (a.bendAbout(here, shortest) + b.bendAbout(here, shortest)) > PIECE_BEND * meeting.crossingSine(here)
     }
 
     private companion object {

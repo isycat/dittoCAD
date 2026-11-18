@@ -2,9 +2,12 @@ package dittocad.desktop
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -49,13 +52,16 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
+import java.awt.Component
 import java.awt.EventQueue
+import java.awt.event.KeyEvent
 import java.io.File
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.math.abs
+import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 
 private const val UI_WIDTH = 1443
 private const val UI_HEIGHT = 900
@@ -123,6 +129,12 @@ private const val DRAWN_PIXELS = 40
 private const val PICKED_TOLERANCE = 0.1f
 private const val NAME = "Name"
 
+// Frames after a key, enough for what it opens to be laid out and take the keyboard.
+private const val KEY_FRAMES = 4
+
+/** What the window's key events come from: a component of no window, so no key of the system is ever pressed. */
+private val keySource = object : Component() {}
+
 // Set, the check also uses the sketch's tools as a user clicks them (Touching, right click, Offset).
 private const val SKETCH_TOOLS_CHECK = "DITTOCAD_UI_CHECK_SKETCH_TOOLS"
 
@@ -178,6 +190,9 @@ fun uiCheck(picture: String, files: List<String>, edits: List<String> = emptyLis
     error("unreachable")
 }
 
+/** Whether the model covers enough of the middle of [image] to count as drawn. */
+internal fun drawn(image: Image): Boolean = covered(image) >= COVERED
+
 private fun File.numbered(at: Int, of: Int) = if (of == 1) this else resolveSibling("$nameWithoutExtension-${at + 1}.$extension")
 
 private class UiCheckFailed(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -206,20 +221,10 @@ internal class UiRun(private val worker: java.util.concurrent.ExecutorService, d
         return shown
     }
 
-    /** Whether the model covers enough of the middle of [image] to count as drawn. */
-    fun drawn(image: Image): Boolean = covered(image) >= COVERED
-
-    /**
-     * What the window shows under the node tagged [tag], to be read within a [step]: each button's description, as its
-     * tooltip names it, and whether it is enabled, as the window draws it lit or dimmed.
-     */
-    fun buttonsUnder(tag: String): List<Pair<String, Boolean>> = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
+    /** Every node the window shows under the node tagged [tag], that one first, to be read within a [step]. */
+    fun nodesTagged(tag: String): List<SemanticsNode> = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
         .filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
         .flatMap { nodesUnder(it) }
-        .mapNotNull { node ->
-            node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
-                ?.let { it to (SemanticsProperties.Disabled !in node.config) }
-        }
 
     /** Closes the window's scene. */
     fun close() = step("closing") { scene.close() }
@@ -520,14 +525,14 @@ internal class UiRun(private val worker: java.util.concurrent.ExecutorService, d
         }
     }
 
-    private fun modelViewBounds() = step("finding the model view") {
+    fun modelViewBounds() = step("finding the model view") {
         scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.firstOrNull { node ->
             node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(MODEL_VIEW)
         }?.boundsInRoot
     } ?: fail("$name: no model view")
 
     /** A click at [at], on [what], the pointer moved there first, with frames between as a user's would have. */
-    private fun clickAt(at: Offset, what: String, button: PointerButton = PointerButton.Primary) {
+    fun clickAt(at: Offset, what: String, button: PointerButton = PointerButton.Primary) {
         step("moving to $what") { move(at, pressed = false) }
         frame("the frame over $what")
         step("a click on $what") {
@@ -554,6 +559,27 @@ internal class UiRun(private val worker: java.util.concurrent.ExecutorService, d
     private fun texts(): Set<String> = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
         .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
         .toSet()
+
+    /**
+     * Key [code] pressed and let go, typing [char] where it types one, then the frames after, as [what]. Compose makes a
+     * key event of an AWT one only inside itself: the event is made here as it makes it, the AWT one inside it.
+     */
+    @OptIn(InternalComposeUiApi::class)
+    fun key(code: Int, char: Char = KeyEvent.CHAR_UNDEFINED, what: String) {
+        step(what) {
+            val now = time / NANOS_PER_MILLI
+            fun send(id: Int, type: KeyEventType, keyCode: Int = code) {
+                val awt = KeyEvent(keySource, id, now, 0, keyCode, char)
+                val point = if (char == KeyEvent.CHAR_UNDEFINED) 0 else char.code
+                scene.sendKeyEvent(ComposeKeyEvent(Key(keyCode), type, point, nativeEvent = awt))
+            }
+            send(KeyEvent.KEY_PRESSED, KeyEventType.KeyDown)
+            // As AWT hands a typed character to the window: a key event of its own, which text fields type from.
+            if (char != KeyEvent.CHAR_UNDEFINED) send(KeyEvent.KEY_TYPED, KeyEventType.Unknown, KeyEvent.VK_UNDEFINED)
+            send(KeyEvent.KEY_RELEASED, KeyEventType.KeyUp)
+        }
+        repeat(KEY_FRAMES) { frame("the frame after $what") }
+    }
 
     private fun press(at: Offset, button: PointerButton = PointerButton.Primary) = scene.sendPointerEvent(
         PointerEventType.Press,
@@ -690,7 +716,7 @@ private fun sameImage(a: Image, b: Image): Boolean {
 }
 
 /** Whether the view shows [point]: no face of what [picking] holds lies nearer the eye along the line of sight to it. */
-private fun seen(picking: Picking, camera: Camera, point: Vec3): Boolean {
+internal fun seen(picking: Picking, camera: Camera, point: Vec3): Boolean {
     val (ray, along) = camera.sightOf(point)
     return (picking.hitAt(ray)?.second ?: Double.POSITIVE_INFINITY) >= along - SEEN_SLACK * maxOf(1.0, abs(along))
 }

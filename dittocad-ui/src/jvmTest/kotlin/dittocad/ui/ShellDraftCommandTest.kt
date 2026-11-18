@@ -26,10 +26,10 @@ class ShellDraftCommandTest {
 
     @Test
     fun aFacePickedOpensTheShellOfTheVolumeItLiesOn() {
-        assertFalse(workspace.available(Commands.SHELL), "nothing picked")
+        assertFalse(workspace.runsOnPicks(Commands.SHELL), "nothing picked")
         val top = plateFaces("top")
         sample.view.select(Selection.Faces(top))
-        assertTrue(workspace.available(Commands.SHELL))
+        assertTrue(workspace.runsOnPicks(Commands.SHELL))
         workspace.runCommand(Commands.SHELL)
         assertEquals(ShellFeature("2 mm", top.map { FaceReference(it.face.name.value) }), made().definition)
         assertEquals(Selection.Feature(made().id), sample.view.selection, "selected, its thickness to set")
@@ -47,7 +47,7 @@ class ShellDraftCommandTest {
     @Test
     fun theFacesPickedAreDrafted() {
         sample.view.select(Selection.Feature(plate))
-        assertFalse(workspace.available(Commands.DRAFT), "a draft tilts faces, not a volume")
+        assertFalse(workspace.runsOnPicks(Commands.DRAFT), "a draft tilts faces, not a volume")
         val sides = plateFaces("side")
         sample.view.select(Selection.Faces(sides))
         workspace.runCommand(Commands.DRAFT)

@@ -193,6 +193,12 @@ internal class Resurfacing(
 
     private val surfaces: Map<Face, Surface> = body.faces.associateWith(move::surfaceOf)
 
+    /**
+     * The branches followed alone so far, by the two surfaces they lie on: two edges of one face on one closed curve,
+     * as a round's two edges on a wall about it, take the one branch, followed once.
+     */
+    private val followed = HashMap<Pair<Surface, Surface>, MutableList<Curve>>()
+
     /** Corners on the curves two of their faces touch along ([TouchingCorners]). */
     private val touching = TouchingCorners(move, tolerance, surfaces, ::stays, facesOf, edgesAt)
 
@@ -1014,9 +1020,8 @@ internal class Resurfacing(
         val reaches = { curve: Curve, byEnds: Set<Curve> ->
             if (edge.isClosed) miss(curve, byEnds) <= tolerance.linear * ENDS else passes(curve, edge, start, end)
         }
-        val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), Searching(region, tolerance, going)) {
-            reaches(it, emptySet())
-        }
+        val searching = Searching(region, tolerance, going, followed.getOrPut(first to second) { mutableListOf() })
+        val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }
         val reached = curves.filter { reaches(it, byEnds) }
         if (reached.isEmpty()) unsearched(edge, a to b, start to end)?.let { return it }
         val found = reached.minByOrNull { miss(it, byEnds) } ?: fail(
@@ -1343,7 +1348,12 @@ private fun runsAlong(curve: Curve, edge: Edge, at: Vec3): Boolean =
 private const val SEAM_MARGIN = 0.5
 
 /** A region a meeting is searched for in, to a tolerance, while the search is [going]. */
-private class Searching(val region: Aabb, val tolerance: Tolerance, val going: () -> Boolean)
+private class Searching(
+    val region: Aabb,
+    val tolerance: Tolerance,
+    val going: () -> Boolean,
+    val followed: MutableList<Curve> = mutableListOf(),
+)
 
 /**
  * The branch of [surfaces]' meeting that leaves the corner of [ends] where [branch], [edge]'s curve, left the point
@@ -1378,9 +1388,12 @@ private fun meetingIn(
     val (first, second) = surfaces
     fromTouch(edge, surfaces, start to end)?.let { return listOf(it) to setOf(it) }
     // The branch through the middle is followed alone first, kept where it reaches the edge as [alone] asks: a search of
-    // the region for every branch was most of each move of a face beside a file's B-spline faces.
-    val through = if (edge.curve is TouchingBranch) null else tracedThrough(first, second, within.tolerance, within.region, middle)
-    through?.takeIf(alone)?.let { return listOf(it) to emptySet() }
+    // the region for every branch was most of each move of a face beside a file's B-spline faces. A branch another edge
+    // of the move followed on the same two surfaces is taken where it reaches this one ([Searching.followed]).
+    val through = within.followed.firstOrNull(alone)
+        ?: (if (edge.curve is TouchingBranch) null else tracedThrough(first, second, within.tolerance, within.region, middle))
+            ?.takeIf(alone)?.also(within.followed::add)
+    through?.let { return listOf(it) to emptySet() }
     val meeting = intersect(first, second, within.tolerance, within.region, within.going) as? SurfaceIntersection.Curves
     return meeting?.curves.orEmpty() to meeting?.touching.orEmpty().toSet()
 }

@@ -56,18 +56,18 @@ class CutToolTest {
     fun aVolumePickedOffersCutWhichWaitsForAPlaneAndCutsWithItAsItIsOnEnter() {
         val session = session()
         val workspace = Workspace(session)
-        assertFalse(workspace.available(Commands.CUT), "nothing picked, nothing to cut")
+        assertFalse(workspace.runsOnPicks(Commands.CUT), "nothing picked, nothing to cut")
         session.view.select(Selection.Feature(plane))
-        assertFalse(workspace.available(Commands.CUT), "a plane alone is not cut")
+        assertFalse(workspace.runsOnPicks(Commands.CUT), "a plane alone is not cut")
         session.view.select(Selection.Feature(block))
-        assertTrue(workspace.available(Commands.CUT))
+        assertTrue(workspace.runsOnPicks(Commands.CUT))
         val before = session.document
         assertTrue(workspace.runCommand(Commands.CUT))
         val tool = assertNotNull(session.view.cut)
         assertNull(tool.cutter, "it waits for what to cut with")
         assertEquals(before, session.document, "nothing changed yet")
-        assertFalse(workspace.available(Commands.CUT), "one tool at a time")
-        assertFalse(workspace.available(MoveCommands.MOVE), "nor the move tool over it")
+        assertFalse(workspace.runsOnPicks(Commands.CUT), "one tool at a time")
+        assertFalse(workspace.runsOnPicks(MoveCommands.MOVE), "nor the move tool over it")
         // Enter with nothing to cut with yet leaves it waiting.
         assertTrue(workspace.runCommand(MoveCommands.TOOL_APPLY))
         assertNotNull(session.view.cut)

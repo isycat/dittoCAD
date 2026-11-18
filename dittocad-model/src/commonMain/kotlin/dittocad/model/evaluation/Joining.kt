@@ -49,7 +49,9 @@ private class Made(val bodiesOf: (PartId) -> Collection<Body>, val originOf: (Pa
 /** Where origins stand with nothing said of them: each at its part's own. */
 private val NO_ORIGINS: (PartId, ElementId?) -> Vec3 = { _, _ -> Vec3.ZERO }
 
-/** Places a document's parts so its joints hold, its first part staying where it is. */
+/**
+ * Places a document's parts so its joints hold. No part is fixed by being first: every part moves; placing the joints alone, the parts held move as little as they need, the first of them kept as it stands.
+ */
 object Joining {
     /**
      * [document]'s parts placed so its joints hold, starting from where they are placed now: each part's faces are its
@@ -98,7 +100,7 @@ object Joining {
     /**
      * Where [document]'s parts go as [pull]'s part is dragged, its point grabbed, in its own coordinates, taken as near
      * the target as its joints let it, every joint then holding: a part no joint holds goes straight there; null for the
-     * first part, which stays where it is, or where the joints cannot hold. The parts [holding] names stay where they are.
+     * where the joints cannot hold. The parts [holding] names stay where they are.
      */
     fun dragged(
         document: Document,
@@ -110,7 +112,6 @@ object Joining {
     ): Map<PartId, Transform>? {
         val made = Made(bodiesOf, originOf)
         val (part, grabbed, target) = pull
-        if (part == document.parts.first().id) return null
         val start = startOf(document)
         val relations = relationsOf(document, made, parameters, mutableMapOf(), start)
         val held = relations.any { (_, relation) -> relation.references.any { it.part.value == part.value } }
@@ -215,12 +216,16 @@ object Joining {
         is Reference.Axis -> Reference.Point(reference.part, reference.origin)
     }
 
-    /** The parts that stay where they are: the first, and those no joint holds but [moving]. */
+    /**
+     * The parts that stay where they are while the joints are solved: every part but [moving], which goes as its joints
+     * let it; with nothing moved, those no joint holds and the first part one does, as it stands now, for the others to
+     * be placed from.
+     */
     private fun groundedOf(document: Document, relations: List<Pair<Int, Relation>>, moving: PartId?): Set<Placed> {
+        val all = document.parts.map { Placed(it.id.value) }
+        if (moving != null) return all.filter { it.value != moving.value }.toSet()
         val joined = relations.flatMap { (_, relation) -> relation.references.map { it.part } }.toSet()
-        val first = document.parts.first().id
-        return document.parts.map { Placed(it.id.value) }
-            .filter { (it !in joined && it.value != moving?.value) || it.value == first.value }.toSet()
+        return all.filter { it !in joined || it == all.firstOrNull { held -> held in joined } }.toSet()
     }
 
     /** Where [part] is placed in [document]: as its place says, else where its own features put it. */
@@ -232,9 +237,9 @@ object Joining {
         return PartPlace(part, listOf(origin.x, origin.y, origin.z), listOf(x.x, x.y, x.z), listOf(y.x, y.y, y.z))
     }
 
-    /** [document] with each part placed as [placements] says, the first part's place left as it is unless not [keepingFirst]. */
-    fun placing(document: Document, placements: Map<PartId, Transform>, keepingFirst: Boolean = true): Document {
-        val moved = if (keepingFirst) placements.filterKeys { it != document.parts.first().id } else placements
+    /** [document] with each part placed as [placements] says. */
+    fun placing(document: Document, placements: Map<PartId, Transform>): Document {
+        val moved = placements
         // Copies of a pattern follow their sources.
         return document.copy(places = document.places.filterNot { it.part in moved } + moved.map { (part, at) -> placeOf(part, at) })
             .placingPatterns()

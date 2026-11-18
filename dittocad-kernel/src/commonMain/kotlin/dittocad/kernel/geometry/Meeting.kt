@@ -19,6 +19,14 @@ internal const val ARC_PER_CHORD = 1.05
 internal fun Surface.gradient(p: Vec3): Vec3 = if (this is BSplineSurface) distanceGradient(p) else normal(parameters(p))
 
 /**
+ * How the surface bends within [reach] of [p]: as [curvatureBound] says, but past a B-spline's side by more than
+ * [reach], where none of its own points lies that near, as the surface carried straight on there does
+ * ([BSplineSurface.carriedBound]). Telling which asks for the nearest point of [p], kept for the few points last met.
+ */
+internal fun Surface.bendAbout(p: Vec3, reach: Double, out: () -> Double = { beyond(p) }): Double =
+    (this as? BSplineSurface)?.carriedBound(p, reach, out) ?: curvatureBound(p, reach)
+
+/**
  * How far [p] lies past the border of a surface that has one, a B-spline's or its offset's, measured along the surface's slope there:
  * nothing where the nearest point to it lies inside the border. Out there its signed distance is from that slope carried on.
  */
@@ -79,9 +87,16 @@ internal class Meeting(val first: Surface, val second: Surface) {
     fun pieceCurvature(p: Vec3, q: Vec3): Double? {
         val chord = p.distanceTo(q)
         val middle = (p + q) * HALF
-        val bending = first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord)
-        val crossing = minOf(crossingSine(p), crossingSine(q)) - bending * chord * ARC_PER_CHORD
-        return (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND && joined(p, q) }
+        val bounded = { bending: Double ->
+            val crossing = minOf(crossingSine(p), crossingSine(q)) - bending * chord * ARC_PER_CHORD
+            (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
+        }
+        // Past a side the piece is asked about from its start, whose nearest points are known: what lies within a chord
+        // of its middle lies within half as much again of its start.
+        val about = chord * (1.0 + HALF)
+        val curvature = bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord))
+            ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about))
+        return curvature?.takeIf { joined(p, q) }
     }
 
     /**

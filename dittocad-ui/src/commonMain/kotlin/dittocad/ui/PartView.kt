@@ -57,9 +57,21 @@ class PartView(internal val session: Session) {
     var inPart: Boolean by mutableStateOf(true)
         private set
 
-    /** The element being edited in place, or null for the part itself. */
-    var editing: ElementId? by mutableStateOf(null)
+    /**
+     * Where the view stands while the document is looked at whole: where the part opened stood as the view left it, so
+     * that part moved moves on screen as any other does (owner report 654); null in a part, which is seen from itself.
+     */
+    internal var frame: Transform? by mutableStateOf(null)
         private set
+
+    /** The element being edited in place, or null for the part itself. */
+    var editing: ElementId?
+        get() = editingNow
+        private set(next) {
+            editingNow = next
+            session.shownApart = next
+        }
+    private var editingNow: ElementId? by mutableStateOf(null)
 
     /** The feature being edited in its own context, inside [editing]: an operation, or any volume; null where none is. */
     var operation: FeatureId?
@@ -164,6 +176,7 @@ class PartView(internal val session: Session) {
             session.scene,
             session.document.parts.map { session.resultOf(it.id).scene },
             session.joined().placements,
+            frame,
             session.gesturing,
             // The overlap of the clash picked, the one drawn (owner report 573): the same list while its pair's answer
             // stands, so a search going on draws nothing anew (Wabeco: a drawing a step while its pairs were asked).
@@ -187,8 +200,14 @@ class PartView(internal val session: Session) {
         val (tools, ownBodies) = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown).bodies.partition {
             toolOf(it.id) != null
         }
-        // Outside a part's editing context its volumes take the part's own colour (owner report 511).
-        val own = if (inPart) ownBodies else ownBodies.map(session.painting::outsideContext)
+        // Outside a part's editing context its volumes take the part's own colour (owner report 511), and stand where
+        // the part does, moved from where the view stands.
+        val placedOwn = session.ownPlaced()
+        val own = if (inPart) {
+            ownBodies
+        } else {
+            ownBodies.map(session.painting::outsideContext).map { if (placedOwn == Transform.IDENTITY) it else it.movedBy(placedOwn) }
+        }
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
         val theirs = session.document.parts.filter { it.id != session.seenAs }.flatMap { part ->
             // Each where its joints place it, seen from the part being edited; a part neither made anew nor moved since
@@ -339,6 +358,9 @@ class PartView(internal val session: Session) {
 
     /** A construction way open as an operation, while one is: what it takes from the picks and what it shows. */
     var construct: ConstructTool? by mutableStateOf(null)
+
+    /** A tool chosen before its picks, while it waits for them. */
+    var waiting: WaitingTool? by mutableStateOf(null)
 
     // Where construction geometry showed when the handle held now was pressed.
     private var reachHeld: DatumReach? = null
@@ -558,6 +580,7 @@ class PartView(internal val session: Session) {
         private fun go(visit: Visit) {
             if (session.document.parts.any { it.id == visit.part }) session.active = visit.part
             inPart = visit.inPart
+            frame = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
             editing = visit.editing
             operation = visit.operation
             reaching = null
@@ -572,14 +595,20 @@ class PartView(internal val session: Session) {
         private fun here() = Visit(inPart, session.seenAs, editing, operation, sketch.feature, sketch.picked, selection)
     }
 
-    // The face last clicked to pick its part whole, while the document is looked at whole: a joint's first face.
-    var wholeFace: FaceKey? = null
-        private set
+    // The face last clicked on each part picked whole by it, while the document is looked at whole: a joint's faces.
+    private var wholeFaces: Map<PartId, FaceKey> = emptyMap()
+
+    /** The face clicked on each part picked whole by one, the document looked at whole: what a joint of them joins. */
+    val wholeFacesPicked: Map<PartId, FaceKey> get() = wholeFaces
+
+    // The face last clicked to pick its part whole: of the one part picked, where one is.
+    val wholeFace: FaceKey? get() = (selection as? Selection.Part)?.id?.let(wholeFaces::get)
 
     /**
      * Picks [key], or with [adding] adds it to what is picked, faces, edges and vertices together, or takes it out; null
-     * picks nothing. While the document is looked at as a whole, it picks the part [key] is of; a face of another part
-     * added to a part picked so picks the two faces, to join them.
+     * picks nothing. While the document is looked at as a whole, it picks the part [key] is of; added to parts picked
+     * whole, it adds that part or takes it out: what is picked keeps its level (owner report 625). Two parts picked so
+     * offer the joint their two faces suggest.
      */
     fun select(key: FaceKey?, adding: Boolean = false) = steps.taking {
         refused = null
@@ -589,16 +618,28 @@ class PartView(internal val session: Session) {
         val now = selection.picks
         selection = when {
             key == null -> if (adding) selection else Selection.Empty
-            // A face of another part added to a part picked whole picks the two faces, to join them.
-            !inPart && adding && (selection as? Selection.Part)?.id.let { it != null && it != drawing.partOf(key.body) } &&
-                wholeFace?.let { drawing.partOf(it.body) == (selection as Selection.Part).id } == true ->
-                Selection.Faces(listOf(checkNotNull(wholeFace), key))
+            !inPart && adding && partsIn(selection) != null -> partsToggled(checkNotNull(partsIn(selection)), key)
             !inPart && adding && selection is Selection.Faces -> picked(if (key in now.faces) now.faces - key else now.faces + key)
-            !inPart -> Selection.Part(drawing.partOf(key.body)).also { wholeFace = key }
+            !inPart -> Selection.Part(drawing.partOf(key.body)).also { wholeFaces = mapOf(it.id to key) }
             adding -> addedFace(key)
             else -> Selection.Faces(listOf(key))
         }
         session.retargetTool()
+    }
+
+    // [parts] picked whole with the part face [key] is of added, or taken out where it was there: one part alone where
+    // one is left, several as rows. Two parts picked by their faces offer the joint those faces suggest.
+    private fun partsToggled(parts: List<PartId>, key: FaceKey): Selection {
+        val part = drawing.partOf(key.body)
+        val next = if (part in parts) parts - part else parts + part
+        wholeFaces = if (part in parts) wholeFaces - part else wholeFaces + (part to key)
+        val faces = next.mapNotNull(wholeFaces::get)
+        if (next.size == 2 && faces.size == 2) session.offerJointOf(faces[0], faces[1])
+        return when (next.size) {
+            0 -> Selection.Empty
+            1 -> Selection.Part(next.single())
+            else -> Selection.Rows(next.map(Selection::Part))
+        }
     }
 
     // What is picked with face [key] clicked with Ctrl: added, or taken out where it was there; beside a volume picked,
@@ -641,6 +682,7 @@ class PartView(internal val session: Session) {
         session.leaveTool()
         part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let { session.active = it }
         inPart = part != null
+        frame = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
         sketch.open(null)
         reaching = null
         enter(null)
@@ -859,7 +901,7 @@ internal fun PartView.framedOnce() {
  */
 internal fun Session.everyPartsBounds(): Aabb? = document.parts.mapNotNull { part ->
     val bounds = resultOf(part.id).scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union) ?: return@mapNotNull null
-    val placed = if (part.id == active) Transform.IDENTITY else seenFromActive(part.id)
+    val placed = if (part.id == active) ownPlaced() else seenFromActive(part.id)
     if (placed == Transform.IDENTITY) bounds else Aabb.of(bounds.corners.map(placed::point))
 }.reduceOrNull(Aabb::union)
 

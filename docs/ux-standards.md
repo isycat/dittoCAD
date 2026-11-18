@@ -564,6 +564,12 @@ Already built, each held by its test:
   RowEndsTest. The inspector's rows step evenly, a row of choices as tall as a row with a field (report 472):
   InspectorSpacingTest. A row of choices never clips or wraps an option's name: names that will not fit side by side
   go onto the next line, each whole (report 646): ChoiceFitsTest.
+- No part stays put for being first: every part moves by M, its handles, a drag and its
+  Location, the first and the one opened too, drawn where it goes; only the part open for editing, the frame its own
+  context is drawn in, has no move handle there: JoinTest, MoveHandleTest. A turn of a face about a line is written in
+  its element's own coordinates, so it goes wherever the element goes (report 653): FaceTurnsFollowTheirElementTest.
+  Inside a composite element's own edit context its children are pieces of their own; everywhere else the one solid
+  they combine into: CombinedElementTest.
 - The view menu (the eye at the status line's end) holds only how the view looks now: the projection, ortho when
   face-on, the grid and Reset view. A preference kept between runs (which sizes a face shows, what the view orbits
   about, when handles show, edge smoothing, selection through objects) is in Settings, View, and not in the menu
@@ -607,12 +613,22 @@ Already built, each held by its test:
   only some of them have are left out, as a value set on all could not reach them. Built from the per-item settings,
   never by hand for each kind of selection: BatchSettingsTest.
 
+- **Adding keeps the selection's level**. With parts picked whole, a click with Ctrl or Shift on a face adds that face's part, or takes it out
+  where it is picked; faces stay faces only where faces are picked. The face clicked on each part is remembered: two
+  parts picked by their faces offer the joint those faces suggest, and Join, Add stops, Pattern parts and Mirror parts
+  take the two faces as before: SelectionLevelTest, JoinTest, PartPatternUiTest.
+
 ## 11. Tools: open, set up, show, confirm
 
 A tool that makes or changes something from inputs (the cut, the move tool) has one life, the same for every tool:
 
-1. **Offered by the selection.** A tool whose first input is selected shows among the selection's tools (and the
-   right-click menu, and the palette); with nothing it can use selected, it is not offered there.
+1. **Offered by the selection, chosen without one.** A tool whose first input is selected shows among the selection's
+   tools (and the right-click menu, and the palette); with nothing it can use selected, it is not offered beside the
+   selection. It can still be chosen from the palette, its button or its key, whatever is selected, nothing included,
+   and is never greyed out for want of a pick (owner report 641): chosen so, it opens, puts down what was picked, says
+   what it waits for ("Pick edges, faces or volumes to round") and takes each click on the model as a pick, added or
+   taken out, in any order; as soon as the picks are enough it opens on them as if they had been selected first.
+   Escape or Cancel closes it and picks again what was picked.
 2. **Opens on the selection.** Its command opens it. What is selected fills every input it can, in any order
    ([§1](#1-every-input-is-standard)): with a volume and exactly one plane, flat face or profile selected, the cut opens
    with both set, and the heads-up place pulses what it took ([§5](#5-inferred-actions-say-what-they-did)): "Cut with
@@ -716,8 +732,9 @@ Three places offer commands, each only what applies where it is:
   Export.
 - **Keys only**: Move up and Move down (Alt+Up, Alt+Down) are on neither the bar nor the menu; the palette has them
   while they can run.
-- **Whole volumes** are not offered Fillet, Chamfer or Shell beside them; edges and faces are. Rounding every edge of
-  a volume is reached from the palette and its key.
+- **Whole volumes** are not offered Fillet or Chamfer beside them; edges and faces are. Rounding every edge of a
+  volume is reached from the palette and its key. Shell is offered beside a volume, a body or an element whole, which it
+  hollows closed all round (owner report 645).
 
 Each is a property of the command (`inBar`, `offeredFor`), the same for every selection; MenuFitTest holds the
 menu and the palette, this table the bar.
@@ -758,8 +775,8 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
 | construction plane and point | Frame selection, Plane parallel through point |
-| volume | Frame selection, Group into a new element, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Cut, Scale, Set origin |
-| extrusion | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Cut, Scale, Set origin |
+| volume | Frame selection, Group into a new element, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
+| extrusion | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
 | volume and flat face | Frame selection, Hide, Isolated view, Cut, Pattern, Mirror |
 | volume and cylindrical face | Frame selection, Hide, Isolated view, Pattern |
 | volume and straight edge | Frame selection, Hide, Isolated view, Pattern |
@@ -768,8 +785,8 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 volumes | Delete, Suppress, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
 | flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Turn face, Point at centroid, Point where line meets plane |
 | sketch | Delete, Suppress, Frame selection, Edit, Group into a new element, Extrude, Cut, Revolve |
-| element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Cut, Scale, Set origin |
-| fillet across elements | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Cut, Pattern, Mirror, Move, Rotate, Scale |
+| element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin |
+| fillet across elements | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
 | part | Frame selection, Hide, Isolated view, Move, Rotate, Cut, Scale |
 | assembly | Frame selection, Hide, Isolated view |
 

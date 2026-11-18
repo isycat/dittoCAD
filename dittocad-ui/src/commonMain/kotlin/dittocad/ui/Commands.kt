@@ -95,6 +95,8 @@ class Command(
     val looks: (Workspace) -> Look? = { null },
     val inBar: Boolean = true,
     val offeredFor: (Workspace) -> Boolean = { true },
+    /** Whether what is picked now is enough for it to act on at once; a tool that waits for its picks is available without. */
+    val onPicks: (Workspace) -> Boolean = available,
     val run: (Workspace) -> Unit,
 )
 
@@ -119,7 +121,10 @@ data class Look(val title: String, val icon: ImageVector?)
 /** What [command] is called and drawn as in [workspace] now: what it would do, where that depends on what it acts on. */
 fun Command.lookIn(workspace: Workspace): Look = looks(workspace) ?: Look(title, icon)
 
-/** Whether command [id] can run now. */
+/** Whether what is picked now is enough for command [id] to act at once. */
+fun Workspace.runsOnPicks(id: String): Boolean = commands.firstOrNull { it.id == id }?.onPicks?.invoke(this) ?: false
+
+/** Whether the command [id] can be chosen now, to act at once or to wait for its picks. */
 fun Workspace.available(id: String): Boolean = commands.firstOrNull { it.id == id }?.available?.invoke(this) ?: false
 
 /** The commands every view offers; the palette lists those that can run now. */
@@ -222,7 +227,7 @@ object Commands {
     private const val ELEMENT = "Element"
     private const val PART = "Part"
 
-    val STANDARD: List<Command> = listOf(
+    private val UNWRAPPED: List<Command> = listOf(
         Command(NEW_TAB, "New tab", FILE, Icons.Outlined.Tab) { it.openStart() },
         Command(NEW_DOCUMENT, "New document", FILE, Icons.Outlined.Add) { it.newDocument() },
         Command(ADD_PART, "Add part", PART, Icons.Outlined.ViewInAr, available = { it.hasPart() }) { it.session.addPart() },
@@ -544,7 +549,6 @@ object Commands {
                     (session.pickedFaces().isNotEmpty() || session.pickedBodies().isNotEmpty()) && session.onlyPicked(faces = true)
                 }
             },
-            offeredFor = ::onEdgesOrFaces,
         ) { it.session.shell(it.session.pickedFaces(), it.session.pickedBodies()) },
         Command(
             DRAFT,
@@ -719,6 +723,9 @@ object Commands {
         RoleCommands.ALL +
         ReportCommands.ALL + TabCommands.ALL
 
+    /** Every command, each tool that works on picks able to open and wait for them (owner report 641). */
+    val STANDARD: List<Command> = UNWRAPPED.map(WaitingTools::waiting)
+
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(
         listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, CLOSE_TAB),
@@ -791,15 +798,16 @@ private fun Session.givesFor(kind: KClass<out DatumGeometry>, pick: Pick): Boole
 private fun Session.pickedFaces() = view.selection.picks.faces.filter { toolOf(it.body) == null }
 
 /**
- * Whether a blend or a shell is offered beside what is picked: on edges and faces, not on whole volumes, where rounding
- * every edge is reached from the palette and its key.
+ * Whether a blend is offered beside what is picked: on edges and faces, not on whole volumes, where rounding every edge
+ * is reached from the palette and its key. A shell is offered on a volume or an element whole, which it hollows (owner report 645).
  */
 private fun onEdgesOrFaces(workspace: Workspace): Boolean = workspace.front?.pickedBodies()?.isEmpty() == true
 
-/** The bodies a picked volume or body is: what a shell closed all round hollows. */
+/** The bodies a picked volume, body or element is, an element's combined: what a shell closed all round hollows. */
 private fun Session.pickedBodies(): List<BodyId> = when (val selection = view.selection) {
     is Selection.Body -> listOf(selection.id)
     is Selection.Feature -> evaluation.featureBodies[selection.id]?.keys?.toList().orEmpty()
+    is Selection.Element -> evaluation.elementBodies[selection.id]?.keys?.toList().orEmpty()
     else -> emptyList()
 }
 

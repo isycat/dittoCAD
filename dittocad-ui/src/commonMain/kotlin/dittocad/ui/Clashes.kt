@@ -40,7 +40,7 @@ internal fun Session.clashBodies(): List<SceneBody> {
     if (gesturing || document.parts.size < 2) return emptyList()
     val clash = pickedClash() ?: return emptyList()
     val picked = clashing?.clashes.orEmpty().indexOf(clash).takeIf { it >= 0 } ?: return emptyList()
-    val seen = (joined().placements[seenAs] ?: Transform.IDENTITY).inverse()
+    val seen = viewFrame().inverse()
     return clashing?.overlapOf(clash).orEmpty().mapIndexed { piece, drawn ->
         SceneBody("$CLASH$picked.$piece", drawn.body, drawn.mesh, drawn.color)
     }

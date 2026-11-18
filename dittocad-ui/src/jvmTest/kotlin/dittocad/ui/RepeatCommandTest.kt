@@ -52,7 +52,7 @@ class RepeatCommandTest {
 
     @Test
     fun aPickedVolumeIsPatternedAlongXApartAndPlacedRoundAnAxisInTheInspector() = uiTest {
-        assertFalse(workspace.available(Commands.PATTERN), "not without a volume picked")
+        assertFalse(workspace.runsOnPicks(Commands.PATTERN), "not without a volume picked")
         session.view.select(Selection.Body(BodyId("F1")))
         assertTrue(workspace.runCommand(Commands.PATTERN))
         val pattern = session.part.features.last()
@@ -225,7 +225,7 @@ class RepeatCommandTest {
         val planed = Session(withPlane, "plane")
         planed.view.select(Selection.Rows(listOf(Selection.Feature(FeatureId("F1")), Selection.Feature(FeatureId("F2")))))
         val inside = Workspace(planed)
-        assertFalse(inside.available(Commands.PATTERN), "a plane is no line to repeat round")
+        assertFalse(inside.runsOnPicks(Commands.PATTERN), "a plane is no line to repeat round")
         assertTrue(inside.runCommand(Commands.MIRROR))
         val mirror = planed.part.features.last()
         assertEquals(PlaneReference.Construction(FeatureId("F2")), (mirror.definition as MirrorFeature).plane)
@@ -242,7 +242,7 @@ class RepeatCommandTest {
         val lined = Session(withLine, "line")
         lined.view.select(Selection.Rows(listOf(Selection.Feature(FeatureId("F2")), Selection.Feature(FeatureId("F1")))))
         val inside = Workspace(lined)
-        assertFalse(inside.available(Commands.MIRROR), "a line is no plane to mirror in")
+        assertFalse(inside.runsOnPicks(Commands.MIRROR), "a line is no plane to mirror in")
         assertTrue(inside.runCommand(Commands.PATTERN))
         val pattern = lined.part.features.last()
         val placement = (pattern.definition as PatternFeature).placement
@@ -272,7 +272,7 @@ class RepeatCommandTest {
         session.view.select(right, adding = true)
         assertEquals(Selection.Rows(listOf(Selection.Feature(FeatureId("F1")), Selection.Faces(listOf(right)))), session.view.selection)
         assertEquals("1 volume, 1 face", describe(session, session.view.selection))
-        assertTrue(workspace.available(Commands.PATTERN), "a flat face square to X gives a pattern its direction too")
+        assertTrue(workspace.runsOnPicks(Commands.PATTERN), "a flat face square to X gives a pattern its direction too")
         val undoable = session.historyLength
         assertTrue(workspace.runCommand(Commands.MIRROR))
         val mirror = session.part.features.last()
@@ -303,7 +303,7 @@ class RepeatCommandTest {
         val faces = body.faces.filter { upright in it.edges }.map { it.name }.toSet()
         session.view.select(Selection.Body(BodyId("F1")))
         session.view.select(Pick.OnEdge(dittocad.viewport.EdgeKey("F1", upright, faces)), adding = true)
-        assertFalse(workspace.available(Commands.MIRROR), "an edge is no plane to mirror in")
+        assertFalse(workspace.runsOnPicks(Commands.MIRROR), "an edge is no plane to mirror in")
         assertTrue(workspace.runCommand(Commands.PATTERN))
         val pattern = session.part.features.last().id
         val placement = (session.part.feature(pattern).definition as PatternFeature).placement as Placement.Along

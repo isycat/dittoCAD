@@ -146,7 +146,8 @@ class PartPatternUiTest {
         val block = session.view.shown.faces.first { session.view.drawing.partOf(it.body) == p2 }
         session.view.select(block)
         session.view.select(baseTop(), adding = true)
-        assertEquals(Selection.Faces(listOf(block, baseTop())), session.view.selection, "the two faces, as Join takes them")
+        // Two parts, picked by the faces Join takes (owner report 625: picking by faces keeps them parts).
+        assertEquals(listOf(block, baseTop()), session.facesPickedToJoin()?.toList(), "the two faces, as Join takes them")
         assertTrue(Workspace(session).runCommand(PATTERN_PARTS))
         assertNull(session.view.pickingForParts, "its way already picked: no click awaited")
         val pattern = session.document.patterns.single()

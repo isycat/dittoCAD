@@ -1010,6 +1010,9 @@ private class ViewportGestures(private val session: Session, private val picture
      */
     private fun pickedForTool(primary: Boolean, at: Offset, double: Boolean): Boolean = when {
         session.view.cut != null -> cutterClicked(primary, at)
+        // A sketch's curve clicked picks the sketch, for a tool waiting for one to sweep.
+        primary && !double && session.view.waiting != null && curveUnder(at) != null ->
+            true.also { session.view.select(Selection.Feature(checkNotNull(curveUnder(at)).sketch)) }
         primary && !double -> true.also { session.view.constructClicked(picture().pickAt(at)) }
         else -> false
     }

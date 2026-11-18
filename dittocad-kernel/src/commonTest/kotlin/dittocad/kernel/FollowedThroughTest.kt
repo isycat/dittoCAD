@@ -1,12 +1,17 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
+import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.TracingWork
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
@@ -74,6 +79,42 @@ class FollowedThroughTest {
     }
 
     /**
+     * A pin whose round wall is written as two halves on one rational B-spline, as a file writes a hole: its top meets
+     * the wall in one circle, two edges of it. Moved, the circle is followed once, from the first edge, and the second
+     * takes it: on the DC motor file each of a round's two edges followed the same closed curve, 42 mm in some 100,000
+     * steps, again.
+     */
+    @Test
+    fun twoEdgesOnOneCurveFollowItOnce() {
+        val circle = listOf(Vec2(-PIN, 0.0), Vec2(PIN, 0.0)).map { Segment.ArcTo(it, Vec2(0.0, 0.0), true) }
+        val pin = Solids.extrude(Profile(ProfileLoop.Path(Vec2(PIN, 0.0), circle)), Frame.WORLD, PIN_HEIGHT, "pin").orThrow()
+        val w = sqrt(0.5)
+        val around =
+            listOf(1.0 to 0.0, 1.0 to 1.0, 0.0 to 1.0, -1.0 to 1.0, -1.0 to 0.0, -1.0 to -1.0, 0.0 to -1.0, 1.0 to -1.0, 1.0 to 0.0)
+        val wall = BSplineSurface(
+            2,
+            1,
+            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 4.0, 4.0, 4.0),
+            listOf(0.0, 0.0, PIN_HEIGHT, PIN_HEIGHT),
+            around.map { (x, y) -> listOf(Vec3(x * PIN, y * PIN, 0.0), Vec3(x * PIN, y * PIN, PIN_HEIGHT)) },
+            around.indices.map { if (it % 2 == 0) listOf(1.0, 1.0) else listOf(w, w) },
+        )
+        val body = Body(
+            pin.faces.map { face ->
+                if (face.surface !is Cylinder) return@map face
+                val middle = face.edges.first().midpoint
+                Face(wall, (wall.normal(wall.parameters(middle)) dot face.normalAt(middle)) > 0.0, face.loops, face.name)
+            },
+        )
+        val top = body.faces.single { it.surface !is BSplineSurface && it.normalAt(it.edges.first().midpoint).z > 0.5 }
+        assertEquals(2, top.edges.size, "the top meets the wall in two edges")
+        val before = TracingWork.followed
+        val moved = Shells.moveFace(body, top.name, -MOVE).orThrow()
+        assertEquals(1L, TracingWork.followed - before, "the circle followed once")
+        assertNear(PI * PIN * PIN * (PIN_HEIGHT - MOVE), checkedProperties(moved).volume, 1e-6, "the pin that much shorter:")
+    }
+
+    /**
      * A move dropped while the curve is followed stops there, within a step: the walk along it asks whether the move is
      * still wanted at every step, as the move itself asks only between its stages. A range dropped on the DC motor file
      * ran on for a minute and more in one trace.
@@ -97,6 +138,8 @@ class FollowedThroughTest {
 
     private companion object {
         const val RADIUS = 5.0
+        const val PIN = 5.0
+        const val PIN_HEIGHT = 10.0
 
         // Asked at every step of the walk along the curve, not only between the move's stages.
         const val WALK_ASKS = 20

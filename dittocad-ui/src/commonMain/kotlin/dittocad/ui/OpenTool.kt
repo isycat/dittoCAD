@@ -52,6 +52,13 @@ sealed interface OpenTool {
         override val applies: Boolean get() = tool.made != null
     }
 
+    /** A tool chosen with nothing it works on picked, waiting for its picks; it runs once they are enough. */
+    data class Awaiting(val tool: WaitingTool) : OpenTool {
+        override val title: String get() = tool.command.title
+        override val says: String get() = tool.needs
+        override val applies: Boolean get() = false
+    }
+
     /** A handle clicked, waiting for what its size reaches to. */
     data object Reach : OpenTool {
         override val title = "Reach"
@@ -86,7 +93,7 @@ sealed interface OpenTool {
 
 /** The tool open in the part, where one is: the move tool first, then whatever waits for a pick on the model. */
 internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: view.cut?.let(OpenTool::Cut)
-    ?: view.construct?.let(OpenTool::Construct) ?: when {
+    ?: view.construct?.let(OpenTool::Construct) ?: view.waiting?.let(OpenTool::Awaiting) ?: when {
     view.reaching != null -> OpenTool.Reach
     view.pickingFace != null -> OpenTool.PickFace
     view.pickingCurves != null -> OpenTool.PickCurves
@@ -102,8 +109,7 @@ internal val Session.toolOpen: Boolean get() = inTool || openTool() is OpenTool.
 
 /** Whether what is open only waits for a pick on the model, a handle's reach, a face or a path: ended by a step back. */
 internal val Session.waitsForPick: Boolean get() = openTool().let {
-    it == OpenTool.Reach || it == OpenTool.PickFace ||
-        it == OpenTool.PickCurves
+    it == OpenTool.Reach || it == OpenTool.PickFace || it == OpenTool.PickCurves || it is OpenTool.Awaiting
 }
 
 /** Applies the tool open, as Enter or Apply does: its work becomes one edit; one waiting for a pick has nothing to make yet. */
@@ -126,6 +132,7 @@ fun Session.cancelTool() {
         is OpenTool.Move -> cancelMove()
         is OpenTool.Cut -> cancelCut()
         is OpenTool.Construct -> cancelConstruct()
+        is OpenTool.Awaiting -> cancelWaiting()
         is OpenTool.Operation -> cancelOperation()
         OpenTool.Reach -> view.reaching = null
         OpenTool.PickFace -> {

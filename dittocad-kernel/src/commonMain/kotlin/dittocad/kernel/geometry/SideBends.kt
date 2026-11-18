@@ -2,6 +2,18 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * The bound taken for the bend within [reach] of [p] where it lies past one open side by more than that reach, [out]:
+ * no point of the surface lies that near, only the surface carried straight on past the side ([SideBends.carriedNear]).
+ * Null where it lies nearer or past no side, or past a corner.
+ */
+internal fun BSplineSurface.carriedBound(p: Vec3, reach: Double, out: () -> Double = { beyond(p) }): Double? {
+    val uv = parameters(p)
+    return if (!sideBends.pastOne(uv) || out() <= reach) null else sideBends.carriedNear(uv, point(uv), reach)
+}
 
 /**
  * How sharply each open side of a B-spline surface bends along itself, as a curve in space: read at a spread of its
@@ -11,10 +23,18 @@ import dittocad.kernel.math.Vec3
  */
 internal class SideBends private constructor(private val sides: List<Side>) {
     /**
-     * A side: where u ([alongV] false: the side runs along v) or v is [at]; its spread's [points] and the bend of
-     * each, no number where the side all but stops; no two neighbours further apart than [spread].
+     * A side: where u ([alongV] false: the side runs along v) or v is [at]; its spread's [points], the bend of each and
+     * the bend there of the surface carried straight on past the side ([carriedBend]), no number where the side all but
+     * stops; no two neighbours further apart than [spread].
      */
-    private class Side(val alongV: Boolean, val at: Double, val points: List<Vec3>, val bends: DoubleArray, val spread: Double)
+    private class Side(
+        val alongV: Boolean,
+        val at: Double,
+        val points: List<Vec3>,
+        val bends: DoubleArray,
+        val carried: DoubleArray,
+        val spread: Double,
+    )
 
     /**
      * Whether [uv] lies on an open side of the surface, and if so the bound taken for the bend along the side of its
@@ -22,16 +42,31 @@ internal class SideBends private constructor(private val sides: List<Side>) {
      * does, and half as much again; without bound where the side all but stops. Where [uv] is at a corner the sharper
      * side's. Null where it lies on no side. Measured, not proven, as [SurfaceBends.bound] is.
      */
-    fun bendNear(uv: Vec2, p: Vec3, reach: Double): Double? {
+    fun bendNear(uv: Vec2, p: Vec3, reach: Double): Double? = mostNear(uv, p, reach) { it.bends }
+
+    /**
+     * The bound taken for the principal curvatures of the surface carried straight on past the side [uv] lies on, at
+     * its points whose side's points lie within [reach] of [p], a point of the side: as [bendNear] takes the side's own.
+     * Null where [uv] lies on no side, or at a corner, past which nothing is carried straight on.
+     */
+    fun carriedNear(uv: Vec2, p: Vec3, reach: Double): Double? = mostNear(uv, p, reach) { it.carried }.takeIf { pastOne(uv) }
+
+    /** Whether [uv] lies on one open side and not at a corner. */
+    fun pastOne(uv: Vec2): Boolean = sides.count { it.holds(uv) } == 1
+
+    private fun Side.holds(uv: Vec2) = (if (alongV) uv.x else uv.y) == at
+
+    private inline fun mostNear(uv: Vec2, p: Vec3, reach: Double, of: (Side) -> DoubleArray): Double? {
         var most: Double? = null
         for (side in sides) {
-            if ((if (side.alongV) uv.x else uv.y) != side.at) continue
+            if (!side.holds(uv)) continue
             val near = reach + side.spread
+            val values = of(side)
             // Asked of most points a search finds past a side: read in place, nothing made.
             var bend = 0.0
             for (k in side.points.indices) {
                 val stands = side.points[k].distanceTo(p) <= near
-                if (stands) bend = maxOf(bend, side.bends[k].takeUnless(Double::isNaN) ?: Double.POSITIVE_INFINITY)
+                if (stands) bend = maxOf(bend, values[k].takeUnless(Double::isNaN) ?: Double.POSITIVE_INFINITY)
             }
             most = maxOf(most ?: 0.0, bend * BEND_MARGIN)
         }
@@ -49,24 +84,43 @@ internal class SideBends private constructor(private val sides: List<Side>) {
         fun read(surface: BSplineSurface, us: List<Double>, vs: List<Double>, closedU: Boolean): SideBends {
             val closedV = surface.net.all { row -> row.first().distanceTo(row.last()) <= Tolerance.DEFAULT.linear } &&
                 surface.weights?.all { it.first() == it.last() } != false
-            val alongV = { u: Double -> side(true, u, finer(vs)) { surface.curved(Vec2(u, it)).let { c -> c.point to (c.dv to c.dvv) } } }
-            val alongU = { v: Double -> side(false, v, finer(us)) { surface.curved(Vec2(it, v)).let { c -> c.point to (c.du to c.duu) } } }
+            val alongV = { u: Double -> side(true, u, finer(vs)) { surface.curved(Vec2(u, it)) } }
+            val alongU = { v: Double -> side(false, v, finer(us)) { surface.curved(Vec2(it, v)) } }
             val sides = (if (closedU) emptyList() else listOf(surface.spanU.start, surface.spanU.endInclusive).map(alongV)) +
                 (if (closedV) emptyList() else listOf(surface.spanV.start, surface.spanV.endInclusive).map(alongU))
             return SideBends(sides)
         }
 
-        /** A side at [at] read at [along], each point and the side's first and second derivative there by [read]. */
-        private fun side(alongV: Boolean, at: Double, along: List<Double>, read: (Double) -> Pair<Vec3, Pair<Vec3, Vec3>>): Side {
+        /** A side at [at] read at [along], the surface and its derivatives at each point by [read]. */
+        private fun side(alongV: Boolean, at: Double, along: List<Double>, read: (Double) -> BSplineSurface.Curved): Side {
             val values = along.map(read)
             val bends = DoubleArray(values.size) { k ->
-                val (slope, turn) = values[k].second
+                val (slope, turn) = values[k].let { if (alongV) it.dv to it.dvv else it.du to it.duu }
                 val speed = slope.length
                 if (speed <= STOPPED) Double.NaN else (slope cross turn).length / (speed * speed * speed)
             }
-            val points = values.map { it.first }
+            val carried = DoubleArray(values.size) { k -> carriedBend(values[k], alongV) }
+            val points = values.map { it.point }
             val spread = points.zipWithNext().maxOfOrNull { (a, b) -> a.distanceTo(b) } ?: 0.0
-            return Side(alongV, at, points, bends, spread)
+            return Side(alongV, at, points, bends, carried, spread)
+        }
+
+        /**
+         * The most the surface carried straight on past a side bends at [c], a point of the side: along its lines it
+         * does not bend, along the side it bends as the surface does that way, and the two ways twist into each other
+         * as the normal turns across as it runs along the side. How sharply the surface bends across the side plays
+         * no part. No number where the side all but stops or the surface has no normal.
+         */
+        private fun carriedBend(c: BSplineSurface.Curved, alongV: Boolean): Double {
+            val (slope, turn) = if (alongV) c.dv to c.dvv else c.du to c.duu
+            val (raised, speed) = (c.du cross c.dv) to slope.length
+            if (speed <= STOPPED || raised.length <= STOPPED) return Double.NaN
+            val normal = raised.normalized()
+            val out = normal cross (slope / speed)
+            val raisedTurn = if (alongV) (c.duv cross c.dv) + (c.du cross c.dvv) else (c.duu cross c.dv) + (c.du cross c.duv)
+            val half = (turn dot normal) / (speed * speed) * HALF
+            val twist = (raisedTurn dot out) / (raised.length * speed)
+            return abs(half) + sqrt(half * half + twist * twist)
         }
 
         private fun finer(samples: List<Double>): List<Double> =
@@ -75,6 +129,7 @@ internal class SideBends private constructor(private val sides: List<Side>) {
         /** How many steps each step of the spread is read in along a side. */
         private const val STEPS = 4
         private const val BEND_MARGIN = 1.5
+        private const val HALF = 0.5
 
         /** A side's speed below which it all but stops, and its bend has no bound. */
         private const val STOPPED = 1e-12

@@ -121,6 +121,7 @@ internal object FaceMoves {
      */
     private fun otherwise(move: Move, ready: Ready, refused: Outcome<Body>): Body = with(move) {
         Slabs.moved(body, face, distance, tolerance)
+            ?: ChamferedSlabs.moved(body, face, distance, tolerance)
             ?: Bores.moved(body, ready.filled { Bores.filled(body, face, tolerance) }, tolerance) { filled ->
                 outcomeOf { moved(filled, face, distance, tolerance, ready.within, going) }.orNull()
             }

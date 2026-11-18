@@ -75,7 +75,6 @@ internal object LocationsResolved {
                 val reflected = if (document.isMirrorImage(held.id)) MIRROR_IMAGE after carry after MIRROR_IMAGE else carry
                 held.id to (Joining.placementOf(document, held.id) after reflected)
             },
-            keepingFirst = false,
         )
     }
 

@@ -6,12 +6,14 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
+import dittocad.model.document.ElementId
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceTurnFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.TurnAxis
+import dittocad.model.evaluation.Locating
 import dittocad.model.evaluation.featuresIn
 import dittocad.model.evaluation.levelFor
 import kotlin.math.atan2
@@ -27,12 +29,18 @@ internal fun Session.faceSpun(target: Target.FaceSpin, expression: String): Docu
     val turn = quantityOf(expression, evaluation.parameters.inScope, Dimension.ANGLE)?.value ?: return gestureFrom
     val start = gestureFrom
     val held = start.partsById[active] ?: return start
-    // Turns are written where the volume is made; it is carried to where it stands after.
+    // Turns are written where what they turn is made, in its element's own coordinates, so they go wherever that
+    // element or volume is moved after (owner report 653); carried from there to where it stands now.
     val motion = ownMotionOf(BodyId(target.body).creator)
     val maker = featuresIn(target.face).singleOrNull()?.let(held::featureOrNull)
-        ?.takeIf { motion != null && it.link == null && it.definition !is FaceTurnFeature }
+        ?.takeIf { motion != null && it.link == null && it.definition !is FaceTurnFeature && ownMotionOf(it.id) != null }
     val turns = turnsOf(held, target.face, maker)
-    val carry = motion ?: Transform.IDENTITY
+    val apartIn = held.features.firstOrNull { it.isTurnOf(target.face) }?.element ?: held.levelFor(
+        FaceTurnFeature(target.face, TurnAxis.Fixed(listOf(0.0, 0.0, 0.0), listOf(0.0, 0.0, 1.0)), "0 deg"),
+        view.editing,
+        evaluation,
+    )
+    val carry = maker?.let { placeOf(Mover.Volume(it.id)) } ?: Locating.frameOf(held, apartIn, evaluation.parameters.inScope)
     // Where the face lay before any of them: each taken back, the last first.
     val first = turns.reversed().fold(PlaneAt(target.at, target.normal)) { plane, (line, angle) ->
         plane.turned(Line(carry.point(line.origin), carry.direction(line.direction)), -angle)
@@ -52,13 +60,13 @@ internal fun Session.faceSpun(target: Target.FaceSpin, expression: String): Docu
             made.copy(faceTurns = made.faceTurns.filter { it.face != target.face } + listOfNotNull(one))
         }
     } else {
-        apartTurned(held, apart, one)
+        apartTurned(held, apart, one, apartIn)
     }
     return start.updatingPart(active) { next }
 }
 
 /** [held] with the Turns of the face in [apart] made [one], the first kept and the rest gone; none where [one] is none. */
-private fun Session.apartTurned(held: Part, apart: Set<FeatureId>, one: FaceTurnFeature?): Part {
+private fun Session.apartTurned(held: Part, apart: Set<FeatureId>, one: FaceTurnFeature?, level: ElementId?): Part {
     val kept = held.features.firstOrNull { it.id in apart }
     val rest = held.copy(features = held.features.filter { it.id !in apart || it.id == kept?.id })
     return when {
@@ -72,7 +80,7 @@ private fun Session.apartTurned(held: Part, apart: Set<FeatureId>, one: FaceTurn
                 },
             ),
             one,
-            element = rest.levelFor(one, view.editing, evaluation),
+            element = level,
         ).first
     }
 }

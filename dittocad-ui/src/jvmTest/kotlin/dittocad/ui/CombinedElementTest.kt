@@ -46,4 +46,23 @@ class CombinedElementTest {
         }
         assertEquals(4, floorEdges.size, "the boss's foot, four edges on the floor")
     }
+
+    /**
+     * Her words. Inside the element, the tray and the boss are pieces of their own to pick;
+     * out of it, in the part, the one solid again.
+     */
+    @Test
+    fun piecesAreShownApartOnlyInsideTheElement() {
+        val session = Session(Document.of(part()), "tray")
+        session.view.select(rowsOf(session.part.features.map { Selection.Feature(it.id) }))
+        session.group()
+        val element = session.part.elements.single().id
+        val solid = session.evaluation.bodies.values.single()
+        session.view.enter(element)
+        assertEquals(2, session.scene.faces.map { it.body }.toSet().size, "the tray and the boss, each its own")
+        assertTrue(session.part.elements.single().joined, "the document keeps Combine children on")
+        session.view.enter(null)
+        assertEquals(1, session.scene.faces.map { it.body }.toSet().size, "one solid in the part")
+        assertEquals(solid.faces.size, session.evaluation.bodies.values.single().faces.size)
+    }
 }

@@ -1,5 +1,7 @@
 package dittocad.desktop
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.PartId
@@ -26,6 +28,15 @@ private const val PARALLEL = 1e-6
 
 /** What the Sweep button says while it waits for a path, as its tooltip names it. */
 private const val SWEEP_WAITS = "draw its path in another sketch first"
+
+/**
+ * What the window shows under the node tagged [tag], to be read within a [UiRun.step]: each button's description, as its
+ * tooltip names it, and whether it is enabled, as the window draws it lit or dimmed.
+ */
+private fun UiRun.buttonsUnder(tag: String): List<Pair<String, Boolean>> = nodesTagged(tag).mapNotNull { node ->
+    node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(" ")
+        ?.let { it to (SemanticsProperties.Disabled !in node.config) }
+}
 
 /**
  * A new sketch opened in the part being edited, or in the document's first part where it is looked at whole: its bar

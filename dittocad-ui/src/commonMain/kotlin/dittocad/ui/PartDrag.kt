@@ -33,20 +33,19 @@ internal class PartDrag(val part: PartId, var grabbed: Vec3, val through: Vec3, 
 
 /**
  * A drag of the part picked whole, begun on [pick] along [ray] in a view looking along [facing], where a pixel is
- * [perPixel] millimetres at a point as drawn; null where it is not on that part, or the part is the first, which stays
- * put, or the part being edited, from which the rest are drawn.
+ * [perPixel] millimetres at a point as drawn; null where it is not on that part, or it is a pattern's copy.
  */
 internal fun Session.partDragAt(pick: Pick?, ray: Ray, facing: Vec3, perPixel: (Vec3) -> Double? = { null }): PartDrag? {
     if (view.inPart) return null
     val key = (pick as? Pick.OnFace)?.key ?: return null
     val part = view.drawing.partOf(key.body)
-    // The first part, the one being edited and a pattern's copy (placed from its source) stay where they are.
-    val fixed = part == document.parts.first().id || part == seenAs || document.patternHolding(part) != null
+    // A pattern's copy is placed from its source; every other part moves, the first and the one opened too (report 654).
+    val fixed = document.patternHolding(part) != null
     if (view.selection != Selection.Part(part) || fixed) return null
     val direction = ray.direction.normalized()
     val seen = ray.origin + direction * ((faceMiddle(key) - ray.origin) dot direction)
     val placements = joined().placements
-    val world = (placements[seenAs] ?: Transform.IDENTITY).point(seen)
+    val world = viewFrame().point(seen)
     val grabbed = (placements[part] ?: Transform.IDENTITY).inverse().point(world)
     beginGesture()
     return PartDrag(part, grabbed, seen, facing, (perPixel(seen) ?: MILLIMETRES_PER_PIXEL) * SNAP_PIXELS)
@@ -68,7 +67,7 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
     val across = ray.direction dot drag.facing
     if (kotlin.math.abs(across) < EDGE_ON) return
     val seen = ray.origin + ray.direction * (((drag.through - ray.origin) dot drag.facing) / across)
-    val target = (joined().placements[seenAs] ?: Transform.IDENTITY).point(seen)
+    val target = viewFrame().point(seen)
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
     if (turning && turnPart(drag, seen, through, bodies)) return
     drag.turnedFrom = null
@@ -108,7 +107,7 @@ private fun Session.turnPart(
 ): Boolean {
     val held = document.joints.any { !it.holds.stops && (it.a.part == drag.part || it.b.part == drag.part) }
     val own = bodies(drag.part).takeUnless { held || it.isEmpty() } ?: return false
-    val seenFrom = (joined().placements[seenAs] ?: Transform.IDENTITY)
+    val seenFrom = viewFrame()
     val at = Joining.placementOf(document, drag.part)
     val middle = own.map { it.bounds }.reduce { all, next -> all.union(next) }.center.let(at::point)
     val from = drag.turnedFrom ?: seen

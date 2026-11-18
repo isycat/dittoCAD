@@ -55,7 +55,7 @@ class SweepCommandTest {
         val (session, profile) = session()
         val workspace = Workspace(session)
         session.view.select(Selection.Feature(profile))
-        assertFalse(workspace.commands.single { it.id == SketchCommands.SWEEP }.available(workspace))
+        assertFalse(workspace.commands.single { it.id == SketchCommands.SWEEP }.onPicks(workspace))
     }
 
     @Test
@@ -64,7 +64,7 @@ class SweepCommandTest {
         val (session, profile) = session(50.0, 0.0)
         val workspace = Workspace(session)
         session.view.select(Selection.Feature(profile))
-        assertTrue(SketchCommands.SWEEP in workspace.commands.filter { it.forSelection && it.available(workspace) }.map { it.id })
+        assertTrue(SketchCommands.SWEEP in workspace.commands.filter { it.forSelection && it.onPicks(workspace) }.map { it.id })
         assertTrue(workspace.runCommand(SketchCommands.SWEEP))
         val made = session.part.features.last()
         val sweep = assertIs<SweepFeature>(made.definition)

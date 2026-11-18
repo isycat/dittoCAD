@@ -69,6 +69,7 @@ import de.fabmax.kool.modules.ksl.lang.storage
 import de.fabmax.kool.modules.ksl.lang.texture2d
 import de.fabmax.kool.modules.ksl.lang.texture2dInt
 import de.fabmax.kool.modules.ksl.lang.times
+import de.fabmax.kool.modules.ksl.lang.toFloat1
 import de.fabmax.kool.modules.ksl.lang.toInt1
 import de.fabmax.kool.modules.ksl.lang.uniformFloat1
 import de.fabmax.kool.modules.ksl.lang.uniformFloat2
@@ -487,8 +488,48 @@ private fun KslScopeBuilder.faceId(first: KslExprInt1, face: KslExprFloat1): Ksl
 }
 
 /**
- * [edges] blended towards the more marked of the marks of faces [idA] and [idB] in [states], the first on a tie, by
- * that mark's edge weight.
+ * The colour an edge is drawn in, its marks apart: [edges], dark, where the faces it bounds are light enough for it to
+ * show, else the light edge colour, so it contrasts with whatever it lies on, a black part's included. The faces' own colours are read from [states], their perceived
+ * luminance worked as sRGB squared, near enough to linear for the choice; an edge with no second face takes its one
+ * face's. One rule for every body, on the GPU, no work of the CPU's per frame.
+ */
+private fun KslScopeBuilder.contrasting(
+    states: KslExpression<KslColorSampler2d>,
+    idA: KslExprInt1,
+    idB: KslExprInt1,
+    edges: KslExprFloat3,
+): KslExprFloat3 {
+    fun colourOf(id: KslExprInt1): KslExprFloat3 {
+        val at = int1Var(id * TEXELS_PER_FACE.const)
+        val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
+        return float3Var(states.load(int2Value(x, y), 0.const).rgb)
+    }
+    val a = colourOf(idA)
+    val b = colourOf(idB)
+    val both = float1Var(step(1f.const, idB.toFloat1()))
+    val surface = float3Var(mix(a, (a + b) * 0.5f.const, both))
+    val luminance = float1Var(dot(surface * surface, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE)))
+    return mix(edges, float3Value(LIGHT_EDGE, LIGHT_EDGE, LIGHT_EDGE), step(luminance, DARK_SURFACE.const))
+}
+
+/** How light the light edge colour is, each channel, as sRGB: drawn on faces too dark for the dark one to show. */
+internal const val LIGHT_EDGE = 0.9f
+
+/**
+ * The perceived luminance of a face's own colour, as [contrasting] works it (sRGB squared), below which the light edge
+ * colour is drawn on it: chosen so the edge colour drawn, dark or light, contrasts with every face by a WCAG ratio of
+ * 3.8 or more, the least at this turn (EdgeContrastTest sweeps it).
+ */
+internal const val DARK_SURFACE = 0.2f
+
+// Rec. 709's weights of red, green and blue in perceived luminance.
+private const val LUMA_RED = 0.2126f
+private const val LUMA_GREEN = 0.7152f
+private const val LUMA_BLUE = 0.0722f
+
+/**
+ * The edge colour that contrasts with faces [idA] and [idB] ([contrasting]), blended towards the more marked of their
+ * marks in [states], the first on a tie, by that mark's edge weight.
  */
 private fun KslScopeBuilder.edgeColour(
     states: KslExpression<KslColorSampler2d>,
@@ -507,7 +548,8 @@ private fun KslScopeBuilder.edgeColour(
     val toB = float1Var(1f.const - step(markB.a, markA.a))
     val mark = float4Var(mix(markA, markB, toB))
     val weight = float1Var(mix(edgeA, edgeB, toB))
-    return floor(edges * LEVELS.const + (mark.rgb * LEVELS.const - edges * LEVELS.const) * weight) / LEVELS.const
+    val base = float3Var(contrasting(states, idA, idB, edges))
+    return floor(base * LEVELS.const + (mark.rgb * LEVELS.const - base * LEVELS.const) * weight) / LEVELS.const
 }
 
 /** An end of a grid line: its place and the line's colour. */

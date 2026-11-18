@@ -66,6 +66,7 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         reaching?.handle?.ring == true -> Readout(PICK_TURN_LINE, null, modifier)
         view.cut?.let { it.cutter == null } == true -> Readout(PICK_CUTTER, null, modifier)
         view.construct?.let { it.made == null } == true -> Readout(checkNotNull(view.construct).way.needs, null, modifier)
+        view.waiting != null -> Readout(checkNotNull(view.waiting).needs, null, modifier)
         view.tool?.waitingFor == Waiting.ORIGIN -> Readout(PICK_ORIGIN, null, modifier)
         view.tool?.waitingFor == Waiting.AXIS -> Readout(PICK_AXIS_LINE, null, modifier)
         view.tool?.pointing == true -> Readout(if (view.tool?.from == null) PICK_FROM else PICK_TO, null, modifier)

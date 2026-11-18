@@ -86,11 +86,11 @@ class ToolVolumeTest {
         assertTrue(sample.view.reaches(top), "picked like any other face")
         sample.view.select(Pick.OnFace(top))
         assertNull(sample.flatFacePicked(), "a tool's face is no body's, for a volume to follow")
-        assertFalse(workspace.available(SketchCommands.EXTRUDE), "no volume extruded from it")
-        assertFalse(workspace.available(Commands.CUT_WITH_FACE), "nor a cut by its plane")
+        assertFalse(workspace.runsOnPicks(SketchCommands.EXTRUDE), "no volume extruded from it")
+        assertFalse(workspace.runsOnPicks(Commands.CUT_WITH_FACE), "nor a cut by its plane")
         val rim = Pickables(sample.view.shown).edges.first { it.key.body == tool }.key
         sample.view.select(Selection.Edges(listOf(rim)))
-        assertFalse(workspace.available(Commands.FILLET), "nor a blend of its edges")
+        assertFalse(workspace.runsOnPicks(Commands.FILLET), "nor a blend of its edges")
     }
 
     @Test

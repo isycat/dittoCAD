@@ -25,7 +25,9 @@ fun Session.separateByElement() {
     val (feature, separated) = separable() ?: return
     val size = leadingValue(feature.definition)
     val shared = size?.let { parameterNameFor(feature.name) }
-    val start = (shared?.let { part.withParameter(it, size) } ?: part).deleting(feature.id)
+    // The feature is replaced, not deleted: what edits its faces stays, as it did (Part.deleting would take it too).
+    val sized = shared?.let { part.withParameter(it, size) } ?: part
+    val start = sized.copy(features = sized.features.filterNot { it.id == feature.id })
     val (next, made) = separated.fold(start to emptyList<FeatureId>()) { (at, ids), (level, definition) ->
         val linked = shared?.let { withLeadingValue(definition, it) } ?: definition
         val (added, id) = at.adding(freeName(feature.name, at.features.map { it.name }), linked, element = level)

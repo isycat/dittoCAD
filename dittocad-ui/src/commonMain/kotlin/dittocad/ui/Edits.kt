@@ -49,6 +49,7 @@ import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.pressingOrPulling
+import dittocad.model.evaluation.removing
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 
@@ -290,11 +291,14 @@ private const val DRAFT = "Draft"
 private const val SHELL_THICKNESS = "2 mm"
 private const val DRAFT_ANGLE = "3 deg"
 
-/** Removes [feature] from the part; its bodies go with it, and the selection lets go of what is gone. */
+/**
+ * Removes [feature] from the part with the edits made in place to its volumes (report 652); its bodies go with it, and
+ * the selection lets go of what is gone.
+ */
 fun Session.delete(feature: FeatureId) = change(part.deleting(feature))
 
-/** This part without [feature]: what deleting it does, however it is asked for. */
-fun Part.deleting(feature: FeatureId): Part = copy(features = features.filterNot { it.id == feature })
+/** This part without [feature] and the edits made in place to what it makes: what deleting it does, however it is asked for. */
+fun Part.deleting(feature: FeatureId): Part = removing(setOf(feature))
 
 /**
  * Adds a feature named after [base], numbered past those already named so, and selects it. It is made in the innermost

@@ -635,6 +635,14 @@ class Session(
         show(next)
     }
 
+    /** The element edited in place, whose children are shown apart, each its own piece: [apartIn]. */
+    internal var shownApart: ElementId? = null
+        set(open) {
+            if (open == field) return
+            field = open
+            show(document)
+        }
+
     /** Shows [next] and evaluates it; [links] where it is what links made by snapping moved, which no step waits on. */
     private fun show(next: Document, links: Boolean = false) {
         document = next
@@ -664,7 +672,8 @@ class Session(
         // thread, the newest step each time the engine is free, never holding a frame.
         val sketched = view.sketch.feature.takeIf { dragging }?.let { sketchedStep(next, before, it) }
         if (sketched != null) evaluated = sketched
-        running({ evaluate(next, before, drawn, notation, dragging).also { measurePicked(it.parts.values, picked) } }) { ended ->
+        val made = next.apartIn(editedPart, shownApart)
+        running({ evaluate(made, before, drawn, notation, dragging).also { measurePicked(it.parts.values, picked) } }) { ended ->
             evaluated(next, asked, ended, dragging, sketchDrag = sketched != null)
         }
     }
@@ -945,18 +954,6 @@ class Session(
             image.id to (kept ?: evaluatePart(next, source, index, dragging, before, reflected = true).also { partsEvaluated++ })
         }
 
-    /** [kept], made as [part] is, shown for [part], its colours from [colours] along the palette, as made before. */
-    private fun reshown(kept: PartResult, part: Part, colours: Int): PartResult {
-        val painting = Painting(part, kept.evaluation, colours, PALETTE)
-        val scene =
-            Scene(
-                kept.evaluation.bodies.entries.map { (id, body) ->
-                    painting.sceneBody(id, body, kept.meshes.byBody.getValue(body).first)
-                },
-            )
-        return PartResult(part, kept.shared, kept.evaluation, scene, colours, kept.meshes, painting, kept.making)
-    }
-
     /**
      * Evaluates [part] of [document], its bodies coloured from [colours] along the palette; a body the evaluator hands
      * back as it was in [previous], unchanged by the edit, keeps the mesh it had there and the faces it could not draw,
@@ -1140,7 +1137,7 @@ class Session(
 
         // How many steps the lists under undo and redo show.
         private const val STEPS_LISTED = 20
-        private val PALETTE = listOf(Rgb(122, 162, 210), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
+        internal val PALETTE = listOf(Rgb(122, 162, 210), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
 
         /** The first of "Part 1", "Part 2" and on that no part of [document] is called. */
         fun firstPartName(document: Document): String =

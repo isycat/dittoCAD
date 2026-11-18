@@ -54,6 +54,8 @@ private const val FACE_DRAG = "face-drag"
 private const val BALL_CUT = "ball-cut"
 private const val SKETCH_BAR = "sketch-bar"
 private const val PATTERN_PARTS_EDIT = "pattern-parts"
+private const val ROTATE_VOLUME = "rotate-volume"
+private const val TURN_FACE_TWICE = "turn-face-twice"
 
 /**
  * The edits `--ui-check <png> --ui-edit <edit> ... <file>` makes on each file, in the window off-screen, each through the
@@ -69,6 +71,10 @@ private const val PATTERN_PARTS_EDIT = "pattern-parts"
  *   ([sketchBar]).
  * - `pattern-parts`: a part's face picked and a straight edge of another part added, then Pattern parts: copies made
  *   along the edge with no click awaited ([patternParts]).
+ * - `rotate-volume`: a box made in a new document, its row clicked in the tree, R, an edge clicked, 90 typed and Enter:
+ *   the box turned a quarter about the edge ([rotateVolume]).
+ * - `turn-face-twice`: a box made in a new document, its top clicked, R and a ring turned, twice: no Turn row in the
+ *   tree, one turn folded into the box ([turnFaceTwice]).
  *
  * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
  * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
@@ -84,7 +90,12 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == BALL_CUT -> ballCut(session)
             edit == SKETCH_BAR -> sketchBar(session)
             edit == PATTERN_PARTS_EDIT -> patternParts(session)
-            else -> fail("unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR or $PATTERN_PARTS_EDIT")
+            edit == ROTATE_VOLUME -> rotateVolume()
+            edit == TURN_FACE_TWICE -> turnFaceTwice()
+            else -> fail(
+                "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
+                    "$ROTATE_VOLUME or $TURN_FACE_TWICE",
+            )
         }.also { println("UI edit: $name $it") }
     }
     val last = frame("the frame after the edits")

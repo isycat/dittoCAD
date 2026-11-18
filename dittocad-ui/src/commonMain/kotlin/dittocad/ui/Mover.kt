@@ -39,8 +39,11 @@ internal fun Session.moversOf(selection: Selection = view.selection): List<Mover
 private fun Session.moverOf(body: BodyId): Mover =
     part.elementMaking(body)?.takeIf { part.elementsById[it]?.link != null }?.let { Mover.Element(it) } ?: Mover.Volume(body.creator)
 
-/** Whether part [id] moves on its own: not the first, which the others are placed from, nor a pattern's copy. */
-private fun Session.movesAsPart(id: PartId): Boolean = id != document.parts.first().id && document.patternHolding(id) == null
+/**
+ * Whether part [id] moves on its own: any part, the first too (owner report 654), but a pattern's copy, and the part
+ * open for editing, the frame its own edit context is drawn in, where moving it would move nothing in view.
+ */
+private fun Session.movesAsPart(id: PartId): Boolean = document.patternHolding(id) == null && !(view.inPart && id == seenAs)
 
 /** What [mover] is called, as a list names it. */
 internal fun Session.moverName(mover: Mover): String = when (mover) {

@@ -42,16 +42,15 @@ internal fun Session.constructPicked() {
     }
 }
 
-/** Whether a tool open takes the clicks on the model as its picks: the cut tool, or a construction way's operation. */
-internal val PartView.toolTakesPicks: Boolean get() = cut != null || construct != null
+/** Whether a tool open takes the clicks on the model as its picks: the cut tool, a construction way's operation, or a tool waiting. */
+internal val PartView.toolTakesPicks: Boolean get() = cut != null || construct != null || waiting != null
 
 /**
- * A click on the model while an operation is open: what is under it is added to its picks, or taken out where it was
+ * A click on the model while an operation is open, or a tool waits for its picks: what is under it is added to its picks, or taken out where it was
  * there; what it shows itself is no pick of its own.
  */
 internal fun PartView.constructClicked(pick: Pick?) {
-    val tool = construct ?: return
-    if (pick is Pick.OnDatum && pick.feature == tool.made) return
+    if (!toolTakesPicks || (pick is Pick.OnDatum && pick.feature == construct?.made)) return
     select(pick, adding = true)
 }
 

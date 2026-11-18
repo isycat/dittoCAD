@@ -22,7 +22,7 @@ import kotlin.math.abs
 internal fun Session.placeOf(mover: Mover, document: Document = this.document): Transform {
     val values = evaluation.parameters.inScope
     return when (mover) {
-        is Mover.Part -> Joining.placementOf(document, seenAs).inverse() after Joining.placementOf(document, mover.part)
+        is Mover.Part -> (view.frame ?: Joining.placementOf(document, seenAs)).inverse() after Joining.placementOf(document, mover.part)
         is Mover.Element, is Mover.Volume -> {
             val part = document.partsById[active] ?: return Transform.IDENTITY
             val thing = locatedOf(document, mover) ?: return Transform.IDENTITY

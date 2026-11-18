@@ -20,6 +20,8 @@ $home_ = $cfg.StateDir
 $stepFiles = @($cfg.StepFiles | Where-Object { $_ -and (Test-Path $_) })
 $faceMoves = @($cfg.FaceMoves | Where-Object { $_ -and (Test-Path $_.File) })
 $uiEdits = @($cfg.UiEdits | Where-Object { $_ -and (Test-Path $_.File) })
+# Edits that build their own model in a new document, run on every deploy whatever the settings name (UiTurnChecks.kt).
+$ownModelEdits = @('rotate-volume', 'turn-face-twice')
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
@@ -100,7 +102,7 @@ $checks = @(
 ) | Where-Object { $_ }
 # Edits made on a file off-screen through the app's own commands, each of which must stand at every step (UiEdits.kt).
 $editAt = 0
-foreach ($e in $uiEdits) {
+foreach ($e in @(@{ File = $model; Edits = $ownModelEdits }) + $uiEdits) {
     $editAt++
     $editArgs = @($e.Edits | ForEach-Object { '--ui-edit', "`"$_`"" })
     $failure = Run-Java "ui-edit-check-$editAt" 600 ($cp + @('--ui-check', "`"$(Join-Path $home_ "ui-edit-check-$editAt.png")`"") + $editArgs + @("`"$($e.File)`""))

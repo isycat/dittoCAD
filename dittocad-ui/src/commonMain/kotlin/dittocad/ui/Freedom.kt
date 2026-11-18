@@ -26,7 +26,7 @@ import kotlin.math.abs
 @Composable
 internal fun FreedomMark(session: Session, part: PartId) {
     val said = session.freedomOf(part)
-    val stays = said.startsWith(STAYS) || said == HELD_FAST
+    val stays = said == HELD_FAST
     HoverTooltip(tooltip = { Tip(if (said == FREELY) MOVES_FREELY else said) }) {
         Icon(
             if (stays) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
@@ -40,7 +40,7 @@ internal fun FreedomMark(session: Session, part: PartId) {
 /** Marks how a part can move, beside its name. */
 const val FREEDOM_MARK = "freedom-mark"
 
-private const val STAYS = "Stays where it is"
+private const val FOLLOWED = "Moves freely: the parts joined to it follow"
 private const val HELD_FAST = "Held fast by its joints"
 private const val FREELY = "Freely: no joint holds it"
 private const val MOVES_FREELY = "Moves freely: no joint holds it"
@@ -50,9 +50,18 @@ private const val MOVES_FREELY = "Moves freely: no joint holds it"
  * slides and turns.
  */
 internal fun Session.freedomOf(part: PartId): String {
-    if (part == document.parts.first().id) return "$STAYS: the first part"
-    val joined = document.joints.any { !it.holds.stops && (it.a.part == part || it.b.part == part) }
-    if (!joined) return FREELY
+    val holding = document.joints.filter { !it.holds.stops }
+    // The first part a joint holds is where the others are placed from: it moves freely, they follow it.
+    val anchor = document.parts.firstOrNull { held -> holding.any { it.a.part == held.id || it.b.part == held.id } }?.id
+    return when {
+        holding.none { it.a.part == part || it.b.part == part } -> FREELY
+        part == anchor -> FOLLOWED
+        else -> motionsOf(part)
+    }
+}
+
+/** The ways [part] slides and turns as its joints let it, in words; held fast where it does neither. */
+private fun Session.motionsOf(part: PartId): String {
     val motions = joined().motions[part].orEmpty()
     if (motions.isEmpty()) return HELD_FAST
     val slides = motions.filterIsInstance<Motion.Translation>().map { "slides along ${wayOf(it.direction)}" }
@@ -78,7 +87,7 @@ internal fun Session.freedomShown(part: PartId): List<Annotation> {
     val bounds = bodies.map { it.body.bounds }.reduce { all, next -> all.union(next) }
     val size = (bounds.max - bounds.min).length * HALF
     if (size <= 0.0) return listOf(note)
-    val seen = (joined().placements[seenAs] ?: Transform.IDENTITY).inverse()
+    val seen = viewFrame().inverse()
     val marks = joined().motions[part].orEmpty().map { motion ->
         when (motion) {
             is Motion.Translation -> {

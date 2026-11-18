@@ -99,11 +99,24 @@ fun Part.editsBroughtInto(element: ElementId): Part {
 }
 
 /**
+ * The part without the features [gone] and the elements [holders] with all they hold, and without every edit made in
+ * place to what goes: a face moved, turned, drafted or deleted on a volume that goes, which the elements panel lists in
+ * that volume's row, goes with it rather than standing alone with nothing to edit (owner report 652: Delete on an
+ * imported solid left its cut behind, failing).
+ */
+fun Part.removing(gone: Set<FeatureId>, holders: Set<ElementId> = emptySet()): Part {
+    val inside = holders.flatMap(::within).toSet()
+    val held = gone + features.filter { it.element in inside }.map { it.id }
+    val going = held + editsOf(held)
+    return copy(elements = elements.filterNot { it.id in inside }, features = features.filterNot { it.id in going })
+}
+
+/**
  * Every edit made in place to what [held] makes, outside it: a feature that moves, turns, drafts or deletes faces each
  * made by one of them, as the elements panel lists it in that volume's row, or by an edit before it, as a turn of a face
  * a cut moved; taken until no more are found.
  */
-private fun Part.editsOf(held: Set<FeatureId>): Set<FeatureId> = generateSequence(emptySet<FeatureId>()) { found ->
+fun Part.editsOf(held: Set<FeatureId>): Set<FeatureId> = generateSequence(emptySet<FeatureId>()) { found ->
     val reach = held + found
     val more = features.filter { edit ->
         edit.id !in reach && edit.definition.facesMoved.isNotEmpty() &&

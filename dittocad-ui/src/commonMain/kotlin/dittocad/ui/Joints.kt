@@ -25,41 +25,23 @@ import kotlin.math.abs
 /** The document's parts placed so its joints hold, as each part is made now. */
 internal fun Session.joined(): Joined = placing?.joined ?: Joined(emptyMap(), emptyMap(), 0)
 
-/** How part [part] is drawn from where the part opened stands: placed where its joints put it, seen from that part. */
-internal fun Session.seenFromActive(part: PartId): Transform {
-    val placements = joined().placements
-    val seen = placements[seenAs] ?: Transform.IDENTITY
-    return seen.inverse() after (placements[part] ?: Transform.IDENTITY)
-}
-
 /** The two faces picked, of two parts, while the document is looked at whole: what a joint joins. */
-internal fun Session.facesToJoin(): Pair<PartFace, PartFace>? {
-    if (view.inPart) return null
-    val (a, b) = (view.selection as? Selection.Faces)?.faces?.takeIf { it.size == 2 } ?: return null
-    val (one, other) = partFaceOf(a) to partFaceOf(b)
-    return (one to other).takeIf { one.part != other.part }
-}
+internal fun Session.facesToJoin(): Pair<PartFace, PartFace>? = facesPickedToJoin()?.let { (a, b) -> partFaceOf(a) to partFaceOf(b) }
 
 /**
- * Two parts picked whole are held as one at their origins, their axes running the same way. Else joins the two picked faces as their shapes suggest: two flat faces mated, against each other; two round faces on
- * one axis; two balls at one centre; a round face resting on a flat one; any other two running the same way. The parts are placed so it holds at once, the first part staying put;
+ * Two parts picked whole by their rows are held as one at their origins, their axes running the same way. Else joins the two picked faces, or the faces two parts were picked by, as their shapes suggest: two flat faces mated, against each other; two round faces on
+ * one axis; two balls at one centre; a round face resting on a flat one; any other two running the same way. The parts are placed so it holds at once, the first part they hold staying where it stands;
  * where it cannot hold, it is not kept and why is said.
  */
 internal fun Session.join() {
-    partsToJoin()?.let { (one, other) ->
+    // Two parts picked by their faces are joined by those faces; picked by their rows, at their origins.
+    partsToJoin()?.takeIf { facesPickedToJoin() == null }?.let { (one, other) ->
         val origins = Joint(freeName(JOINT, document.joints.map { it.name }), PartFace.origin(one), PartFace.origin(other), JointKind.FIXED)
         setJoints(document.joints + origins, document.joints.size)?.let(::refuse) ?: view.select(Selection.Empty)
         return
     }
     val (a, b) = facesToJoin() ?: return
-    val faces = (view.selection as Selection.Faces).faces
-    val holds = when {
-        faces.all { it.face.surface is Plane } -> JointKind.MATE
-        faces.all { it.face.surface is Cylinder } -> JointKind.CONCENTRIC
-        faces.all { it.face.surface is Sphere } -> JointKind.BALL
-        faces.any { it.face.surface is Plane } && faces.any { it.face.surface is Cylinder } -> JointKind.TANGENT
-        else -> JointKind.PARALLEL
-    }
+    val holds = kindOf(checkNotNull(facesPickedToJoin()).toList())
     val name = freeName(JOINT, document.joints.map { it.name })
     val problem = setJoints(document.joints + inferredOnAxis(Joint(name, a, b, holds)), document.joints.size)
     if (problem == null) view.select(Selection.Empty) else refuse(problem)
@@ -72,7 +54,7 @@ internal fun Session.join() {
  */
 internal fun Session.addStops() {
     val (a, b) = facesToJoin() ?: return
-    val (one, other) = (view.selection as Selection.Faces).faces
+    val (one, other) = checkNotNull(facesPickedToJoin())
     val plane = one.face.surface as? Plane
     val along = directionOf(other)
     val slides = plane != null && along != null && (plane.frame.z cross along).length <= SQUARE

@@ -50,11 +50,11 @@ class JoinTest {
 
     @Test
     fun aPinsSideAndTheHolesWallPickedAreJoinedConcentricAndThePinIsDrawnInTheHole() {
-        // A click on the plate's hole picks the plate whole; one added on the pin's side picks the two faces.
+        // A click on the plate's hole picks the plate whole; one added on the pin's side picks the pin too, by that face.
         session.view.select(round("P1"))
         assertEquals(Selection.Part(PartId("P1")), session.view.selection)
         session.view.select(round("P2"), adding = true)
-        assertEquals(2, (session.view.selection as Selection.Faces).faces.size)
+        assertEquals(2, session.facesPickedToJoin()?.toList()?.size)
         assertTrue(Workspace(session).runCommand(Commands.JOIN))
         assertEquals(JointKind.CONCENTRIC, session.document.joints.single().holds)
         assertNull(session.joined().problems[0])
@@ -68,8 +68,8 @@ class JoinTest {
         val top = session.view.shown.faces.first { it.face.name.value == "F1.top" && session.view.drawing.partOf(it.body).value == "P1" }
         session.view.select(top)
         session.view.select(round("P1"), adding = true)
-        assertEquals(Selection.Part(PartId("P1")), session.view.selection, "still the part, whole")
-        assertTrue(!Workspace(session).available(Commands.JOIN))
+        assertEquals(Selection.Empty, session.view.selection, "a face of the part picked, added, takes the part out (owner report 625)")
+        assertTrue(!Workspace(session).runsOnPicks(Commands.JOIN))
     }
 
     @Test
@@ -94,10 +94,18 @@ class JoinTest {
     }
 
     @Test
-    fun theFirstPartIsNotDragged() {
+    fun theFirstPartIsDraggedAsAnyOtherAndIsDrawnWhereItGoes() {
+        // Owner report 654.
         val plate = round("P1")
+        val before = (plate.face.surface as Cylinder).frame.origin
         session.view.select(Selection.Part(PartId("P1")))
-        assertNull(session.partDragAt(Pick.OnFace(plate), Ray(Vec3(0.0, 0.0, 100.0), -Vec3.Z), Vec3.Z))
+        assertEquals(listOf<Mover>(Mover.Part(PartId("P1"))), session.moversOf(), "the move handles show on it")
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(plate), Ray(Vec3(0.0, 0.0, 100.0), -Vec3.Z), Vec3.Z))
+        session.dragPart(drag, Ray(Vec3(30.0, 0.0, 100.0), -Vec3.Z))
+        session.endGesture()
+        val after = (round("P1").face.surface as Cylinder).frame.origin
+        assertEquals(30.0, after.x - before.x, 1e-6, "drawn where it went: ${session.document.places}")
+        assertTrue(session.document.places.any { it.part == PartId("P1") }, "kept")
     }
 
     @Test
@@ -106,7 +114,7 @@ class JoinTest {
         session.view.select(round("P2"), adding = true)
         assertTrue(Workspace(session).runCommand(Commands.JOIN))
         assertEquals("Slides along Z, turns about Z", session.freedomOf(p2))
-        assertEquals("Stays where it is: the first part", session.freedomOf(PartId("P1")))
+        assertEquals("Moves freely: the parts joined to it follow", session.freedomOf(PartId("P1")))
         session.view.select(Selection.Part(p2))
         assertTrue(annotationsOf(session).any { it.text == "Slides along Z, turns about Z" }, "said on the model too")
         val marks = annotationsOf(session)

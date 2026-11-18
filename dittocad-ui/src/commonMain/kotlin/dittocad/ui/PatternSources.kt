@@ -53,7 +53,9 @@ internal fun Session.partsToPattern(): PatternSources? {
  * part, the other as its way.
  */
 private fun Session.facesToPattern(): PatternSources? {
-    val picks = view.selection.picks
+    // Two parts picked by their faces are taken as those two faces, as Join takes them (owner report 625).
+    val picks = facesPickedToJoin()?.takeIf { view.selection !is Selection.Faces }?.let { (a, b) -> picked(listOf(a, b)).picks }
+        ?: view.selection.picks
     val first = picks.faces.firstOrNull() ?: return null
     val way = when {
         picks.vertices.isNotEmpty() || picks.datums.isNotEmpty() -> null

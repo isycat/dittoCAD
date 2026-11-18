@@ -42,7 +42,7 @@ class FaceHoldsTest {
         val session = Session(block, "block")
         val workspace = Workspace(session)
         session.view.select(Selection.Faces(listOf(session.flat(-Vec3.Z), session.flat(Vec3.Z))))
-        assertFalse(workspace.available(Commands.MAKE_PARALLEL), "parallel already")
+        assertFalse(workspace.runsOnPicks(Commands.MAKE_PARALLEL), "parallel already")
         assertTrue(workspace.runCommand(Commands.HOLD_DISTANCE))
         val held = session.part.features.last()
         assertEquals("20 mm", assertIs<FaceConstraintFeature>(held.definition).distance, "held where it is")
@@ -65,7 +65,7 @@ class FaceHoldsTest {
         val session = Session(block.adding("tilt", FaceTurnFeature(FaceReference("F1.top"), about, "10 deg")).first, "tilted")
         val top = session.view.shown.faces.single { it.face.name.value == "F1.top" }
         session.view.select(Selection.Faces(listOf(session.flat(-Vec3.Z), top)))
-        assertFalse(Workspace(session).available(Commands.HOLD_DISTANCE), "no one distance between faces that lean")
+        assertFalse(Workspace(session).runsOnPicks(Commands.HOLD_DISTANCE), "no one distance between faces that lean")
         assertTrue(Workspace(session).runCommand(Commands.MAKE_PARALLEL))
         assertEquals(emptyList(), session.evaluation.problems)
         val level = session.view.shown.faces.single { it.face.name.value == "F1.top" }.face.surface as Plane

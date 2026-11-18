@@ -41,7 +41,7 @@ class BlendCommandTest {
 
     @Test
     fun pickedEdgesAreFilletedFromTheSelectionsActionsAndTheRadiusIsEditedInTheInspector() = uiTest {
-        assertFalse(workspace.available(Commands.FILLET), "not without edges picked")
+        assertFalse(workspace.runsOnPicks(Commands.FILLET), "not without edges picked")
         pickTopEdge()
         assertTrue(workspace.runCommand(Commands.FILLET))
         val blend = session.part.features.last()
@@ -74,7 +74,7 @@ class BlendCommandTest {
     fun aPickedFaceIsBlendedAllRoundAndKeptAsTheFace() {
         val top = session.evaluation.bodies.getValue(BodyId("F1")).faces.single { it.name == FaceName("F1.top") }
         session.view.select(Selection.Faces(listOf(FaceKey("F1", top))))
-        assertTrue(workspace.available(Commands.FILLET) && workspace.available(Commands.CHAMFER), "a face is blended as its edges are")
+        assertTrue(workspace.runsOnPicks(Commands.FILLET) && workspace.runsOnPicks(Commands.CHAMFER), "a face is blended as its edges are")
         assertTrue(workspace.runCommand(Commands.FILLET))
         val blend = session.part.features.last().definition as BlendFeature
         assertEquals(BlendFeature(emptyList(), "2 mm", BlendShape.FILLET, faces = listOf(FaceReference("F1.top"))), blend)

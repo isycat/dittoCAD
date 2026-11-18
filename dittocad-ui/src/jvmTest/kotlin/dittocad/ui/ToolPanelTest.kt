@@ -52,6 +52,11 @@ class ToolPanelTest {
                 sample.view.select(Selection.Empty)
                 workspace.runWay(HoldTools.PLANE.ways.first { it.id == Commands.PLANE_THROUGH_POINTS })
             }
+            // A tool chosen with nothing picked, waiting for its picks.
+            is OpenTool.Awaiting -> {
+                sample.view.select(Selection.Empty)
+                assertTrue(workspace.runCommand(Commands.DRAFT))
+            }
             OpenTool.Reach -> {
                 sample.view.select(Selection.Feature(FeatureId("F1")))
                 sample.view.reaching = Reaching(FeatureId("F1"), assertNotNull(handlesShown(sample)).second.first())
@@ -73,6 +78,7 @@ class ToolPanelTest {
         OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)),
         OpenTool.Cut(CutTool(listOf(plate))),
         OpenTool.Construct(ConstructTool(HoldTools.PLANE.ways.first(), Selection.Empty)),
+        OpenTool.Awaiting(WaitingTool(workspace.commands.first { it.id == Commands.DRAFT }, "", Selection.Empty, { false }) {}),
         OpenTool.Reach,
         OpenTool.PickFace,
         OpenTool.PickCurves,

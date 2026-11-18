@@ -7,6 +7,7 @@ package dittocad.ui
  */
 internal fun Session.retargetTool() {
     if (view.construct != null) return constructPicked()
+    if (view.waiting != null) return waitingPicked()
     val open = view.tool?.takeIf { !it.waiting && view.reaching == null } ?: return
     if (view.selection == Selection.Empty) return applyMove()
     val picked = moversOf().takeIf { it.isNotEmpty() && it != open.movers } ?: return

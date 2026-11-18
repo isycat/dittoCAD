@@ -115,6 +115,23 @@ class ImportedSolidTest {
     }
 
     /**
+     * Delete on a solid takes the edits made in place to its faces with it (owner report 652: the solid's cut, listed in
+     * its row, was left standing alone, failing on a face that was no longer there): nothing is left, nothing fails, and
+     * one undo brings back the solid and its edit.
+     */
+    @Test
+    fun deletingASolidTakesItsFaceEditsWithIt() {
+        itsTopDragsAsAnyFaceDoes()
+        val edit = session.part.features.single { it.definition is FaceMoveFeature }
+        session.view.select(Selection.Feature(feature.id))
+        assertTrue(Workspace(session).runCommand(Commands.DELETE))
+        assertEquals(emptyList(), session.part.features.map { it.name }, "the solid and its edit both go")
+        assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
+        session.undo()
+        assertEquals(listOf(feature.id, edit.id), session.part.features.map { it.id }, "one step brings both back")
+    }
+
+    /**
      * Delete on a face whose gap cannot be healed changes nothing: no edit stands in the elements, why is said, the face is still picked, and there is nothing to undo.
      */
     @Test

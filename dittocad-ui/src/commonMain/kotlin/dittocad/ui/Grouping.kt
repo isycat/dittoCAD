@@ -6,6 +6,7 @@ import dittocad.model.evaluation.Members
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.editsBroughtInto
 import dittocad.model.evaluation.grouping
+import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.topOf
 import dittocad.model.evaluation.ungrouping
 import dittocad.model.evaluation.unreached
@@ -67,9 +68,8 @@ fun Session.ungroup() {
 fun Session.deleteMembers(members: Members) {
     val top = part.topOf(members)
     view.editing?.let { open -> top.elements.firstOrNull { open in part.within(it) } }?.let { view.enter(part.element(it).parent) }
-    val gone = top.elements.flatMap { part.within(it) }.toSet()
-    val features = part.features.filterNot { it.element in gone || it.id in top.features }
-    change(part.copy(elements = part.elements.filterNot { it.id in gone }, features = features))
+    // What goes takes the edits made in place to its volumes with it (report 652).
+    change(part.removing(top.features, top.elements))
 }
 
 /**

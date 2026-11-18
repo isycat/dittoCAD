@@ -78,7 +78,7 @@ class RegionInspectorTest {
         workspace.runKeys("Escape")
         part.view.sketch.open(null)
         part.view.select(Selection.Feature(sketch))
-        val offered = workspace.commands.filter { it.forSelection && it.available(workspace) }
+        val offered = workspace.commands.filter { it.forSelection && it.onPicks(workspace) }
         assertTrue(offered.none { "the sketch" in it.title }, offered.joinToString { it.title })
         assertEquals(
             listOf("Extrude", "Cut", "Revolve"),

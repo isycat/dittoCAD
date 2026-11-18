@@ -46,7 +46,7 @@ class FaceActionsTest {
     @Test
     fun twoFacesMeetingAlongAnEdgeTurnTheSecondAboutIt() {
         session.view.select(Selection.Faces(listOf(flat(Vec3.Z), flat(Vec3.Z * -1.0))))
-        assertFalse(workspace.available(Commands.TURN_FACE), "the top and the bottom share no edge")
+        assertFalse(workspace.runsOnPicks(Commands.TURN_FACE), "the top and the bottom share no edge")
         val (front, top) = flat(Vec3.Y * -1.0) to flat(Vec3.Z)
         session.view.select(Selection.Faces(listOf(front, top)))
         assertTrue(workspace.runCommand(Commands.TURN_FACE))

@@ -67,9 +67,9 @@ class RoundHoldsTest {
         val top = session.view.shown.faces.first { it.face.surface is Plane }
         session.view.select(Selection.Faces(listOf(top, session.wall(5.0))))
         val workspace = Workspace(session)
-        assertFalse(workspace.available(Commands.MAKE_CONCENTRIC), "a flat face has no axis")
-        assertTrue(workspace.available(Commands.MAKE_TANGENT))
-        assertFalse(workspace.available(Commands.HOLD_DIAMETER), "two faces picked")
+        assertFalse(workspace.runsOnPicks(Commands.MAKE_CONCENTRIC), "a flat face has no axis")
+        assertTrue(workspace.runsOnPicks(Commands.MAKE_TANGENT))
+        assertFalse(workspace.runsOnPicks(Commands.HOLD_DIAMETER), "two faces picked")
         assertEquals(FaceConstraintKind.entries.count { it.single }, 2)
     }
 }

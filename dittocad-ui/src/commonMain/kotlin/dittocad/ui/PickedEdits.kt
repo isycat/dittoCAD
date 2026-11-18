@@ -18,6 +18,20 @@ fun Session.dragPickedFace(by: Double): Boolean {
 }
 
 /**
+ * Turns the one flat face picked [degrees] by ring [axis] of the two Rotate shows on it, in one drag of the ring as the
+ * pointer gives it; false where no such ring shows.
+ */
+fun Session.turnPickedFace(axis: Int, degrees: Double): Boolean {
+    val (feature, handles) = handlesShown(this) ?: return false
+    val ring = handles.filter { it.ring }.getOrNull(axis) ?: return false
+    val changes = ring.drag(degrees) ?: return false
+    beginGesture()
+    dragTo(feature, changes)
+    endGesture()
+    return true
+}
+
+/**
  * Chamfers [size] the first edge the one face picked shares with another face of its volume, as the chamfer command
  * does on a picked edge; its feature, or null where the selection is no face with such an edge.
  */

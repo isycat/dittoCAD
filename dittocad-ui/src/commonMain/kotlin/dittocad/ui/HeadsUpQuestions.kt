@@ -68,7 +68,7 @@ fun Session.question(told: (Notice) -> Unit = {}): Question? {
     val view = view
     val busy = view.sketch.typed != null || view.sketch.placing || view.sketch.arming != null || view.pickingCurves != null ||
         view.pickingFace != null || view.dragging != null || view.reaching != null || view.cut?.let { it.cutter == null } == true ||
-        view.construct?.let { it.made == null } == true
+        view.construct?.let { it.made == null } == true || view.waiting != null
     val joint = view.jointOffer
     return when {
         busy -> null

@@ -8,6 +8,7 @@ import dittocad.model.document.Part
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.makerOf
+import dittocad.model.evaluation.removing
 import dittocad.viewport.FaceKey
 
 /** The first of [base], "[base] 2", "[base] 3" and on that none of [taken] is. */
@@ -43,7 +44,8 @@ fun Session.renameElement(element: ElementId, name: String) =
 /** Removes [element] and what it is composed of; editing in place inside it goes back to where it was. */
 fun Session.deleteElement(element: ElementId) {
     if (view.editing?.let { it in part.within(element) } == true) view.enter(part.element(element).parent)
-    change(part.removingElement(element))
+    // With the edits made in place to its volumes, wherever they stand (report 652).
+    change(part.removing(emptySet(), setOf(element)))
 }
 
 /** The bodies made inside [element]: by its features and those of the elements in it. */

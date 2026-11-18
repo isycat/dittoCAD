@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 /**
  * Two parts held to each other: face [a] of one and face [b] of another, as [holds] says, at [value] where it holds to a
  * distance or an angle; or, where it is one of [JointKind.stops], kept from [value] to [upTo] apart as the parts are
- * dragged, or held [at] a size between them, where it is given: a hinge set to an angle, a slider to a travel. The document places its parts so every joint holds, the first part staying where it is; each time a part
+ * dragged, or held [at] a size between them, where it is given: a hinge set to an angle, a slider to a travel. The document places its parts so every joint holds, no part fixed for being first; each time a part
  * changes, its faces are measured anew and the parts placed again, so a joint holds through any edit.
  */
 @Serializable

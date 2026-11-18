@@ -57,8 +57,9 @@ class MenuFitTest {
 
     @Test
     fun aWholeVolumeIsNotOfferedBlendsAndItsEdgesAre() {
-        val blends = setOf(Commands.FILLET, Commands.CHAMFER, Commands.SHELL)
+        val blends = setOf(Commands.FILLET, Commands.CHAMFER)
         sample.view.select(Selection.Feature(FeatureId("F1")))
+        assertTrue(Commands.SHELL in menu(), "a shell hollows it whole (report 645)")
         assertEquals(emptySet(), menu() intersect blends, "not beside a volume's row")
         assertEquals(emptySet(), bar() intersect blends)
         assertTrue(palette().containsAll(blends), "still in the palette for it")
