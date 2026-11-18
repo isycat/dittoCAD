@@ -15,7 +15,7 @@ import kotlin.test.assertNull
 /** The second click of a double click goes to what the first hit, never to a handle the first brought (owner report 294). */
 @OptIn(ExperimentalTestApi::class)
 class HandleDoubleClickTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
     private val plate = FeatureId("F1")
     private val top = sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") }
 

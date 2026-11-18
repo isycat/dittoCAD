@@ -48,7 +48,7 @@ class EditFirstTest {
 
     @Test
     fun anExtrusionsTopDragsItsDepthThoughALaterCutTrimmedIt() {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
         val (key, grew) = dragged(sample, sample.face("F1") { it.facing(Vec3.Z) && it.face.name.value == "F1.top" })
         assertEquals(FeatureId("F1"), key, "the plate's own depth, though the hole notches its top")
         assertEquals(false, grew, "no element added")
@@ -64,7 +64,7 @@ class EditFirstTest {
 
     @Test
     fun aCirclesWallDragsItsRadius() {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
         val (key, grew) = dragged(sample, sample.face("F1") { it.face.surface is Cylinder })
         assertEquals(FeatureId("F3") to false, key to grew, "the hole's radius")
         assertEquals("11 mm", sample.part.parameters.single { it.name == "hole" }.expression)
@@ -116,7 +116,7 @@ class EditFirstTest {
                 "second",
                 ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "t", origin = listOf("50 mm", "0 mm", "0 mm")),
             ).first
-        val session = Session(part, "shared")
+        val session = Session(part.unlocking("t"), "shared")
         val (key, grew) = dragged(session, session.face("F1") { it.face.name.value == "F1.top" })
         assertEquals(FeatureId("F1") to false, key to grew)
         assertEquals("10 mm", session.part.parameters.single().expression, "the shared parameter as it was")

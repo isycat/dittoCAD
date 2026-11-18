@@ -66,7 +66,6 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -206,15 +205,13 @@ object Commands {
     const val PRESS_PULL = MoveCommands.MOVE
     const val TURN_FACE = "feature.turn-face"
     const val MAKE_PARALLEL = "constraint.parallel"
-    const val HOLD_DISTANCE = "constraint.distance"
+    const val LINK_DISTANCE = "constraint.distance"
     const val MAKE_COINCIDENT = "constraint.coincident"
     const val MAKE_CONCENTRIC = "constraint.concentric"
     const val MAKE_TANGENT = "constraint.tangent"
     const val JOIN = "joint.make"
     const val ADD_STOPS = "joint.stops"
     const val DRAG_THROUGH = "joint.drag-through"
-    const val HOLD_RADIUS = "constraint.radius"
-    const val HOLD_DIAMETER = "constraint.diameter"
     const val MIRROR = "feature.mirror"
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
@@ -618,46 +615,46 @@ object Commands {
             checkNotNull(workspace.session.turnPicked()).let { (face, axis) -> workspace.session.turnFace(face, axis) }
         },
     ) + listOf(
-        // The second face picked held to the first: parallel, at the distance between them, or in its plane.
-        Triple(MAKE_PARALLEL, "Make parallel", FaceConstraintKind.PARALLEL),
-        Triple(HOLD_DISTANCE, "Hold distance", FaceConstraintKind.DISTANCE),
-        Triple(MAKE_COINCIDENT, "Make coincident", FaceConstraintKind.COINCIDENT),
-    ).map { (id, title, holds) ->
+        // The second face picked linked to the first: parallel, at the distance between them, or in its plane.
+        Triple(MAKE_PARALLEL, "Make parallel", FaceLinkWay.PARALLEL),
+        Triple(LINK_DISTANCE, "Link distance", FaceLinkWay.DISTANCE),
+        Triple(MAKE_COINCIDENT, "Make coincident", FaceLinkWay.COINCIDENT),
+    ).map { (id, title, way) ->
         Command(
             id,
             title,
             CREATE,
-            Icons.Outlined.PushPin,
+            Icons.Outlined.Link,
             forSelection = true,
             available = {
                 it.onPart { session ->
-                    session.view.sketch.feature == null && session.facesToHold()?.let { (held, moved) ->
+                    session.view.sketch.feature == null && session.facesToLink()?.let { (to, moved) ->
                         // Parallel faces are parallel already; a distance or one plane needs them so.
-                        parallel(held, moved) != (holds == FaceConstraintKind.PARALLEL)
+                        parallel(to, moved) != (way == FaceLinkWay.PARALLEL)
                     } == true
                 }
             },
-        ) { workspace -> checkNotNull(workspace.session.facesToHold()).let { (held, moved) -> workspace.session.hold(held, moved, holds) } }
+        ) { workspace -> checkNotNull(workspace.session.facesToLink()).let { (to, moved) -> workspace.session.linkFaces(to, moved, way) } }
     } + listOf(
         // The second face picked, one of two at least one of which is round, on the first's axis or touching it.
-        Triple(MAKE_CONCENTRIC, "Make concentric", FaceConstraintKind.CONCENTRIC),
-        Triple(MAKE_TANGENT, "Make tangent", FaceConstraintKind.TANGENT),
-    ).map { (id, title, holds) ->
+        Triple(MAKE_CONCENTRIC, "Make concentric", FaceLinkWay.CONCENTRIC),
+        Triple(MAKE_TANGENT, "Make tangent", FaceLinkWay.TANGENT),
+    ).map { (id, title, way) ->
         Command(
             id,
             title,
             CREATE,
-            Icons.Outlined.PushPin,
+            Icons.Outlined.Link,
             forSelection = true,
             available = {
                 it.onPart { session ->
-                    session.view.sketch.feature == null && session.roundToHold()?.let { (held, moved) ->
+                    session.view.sketch.feature == null && session.roundToLink()?.let { (to, moved) ->
                         // Concentric needs two round faces running the same way; tangent a round face and any other.
-                        holds != FaceConstraintKind.CONCENTRIC || alongAxes(held, moved)
+                        way != FaceLinkWay.CONCENTRIC || alongAxes(to, moved)
                     } == true
                 }
             },
-        ) { workspace -> checkNotNull(workspace.session.roundToHold()).let { (held, moved) -> workspace.session.hold(held, moved, holds) } }
+        ) { workspace -> checkNotNull(workspace.session.roundToLink()).let { (to, moved) -> workspace.session.linkFaces(to, moved, way) } }
     } + listOf(
         // Two faces of two parts picked, the document looked at whole: the parts joined as the faces suggest.
         Command(
@@ -689,19 +686,6 @@ object Commands {
             },
         ) { it.session.view.dragThrough = !it.session.view.dragThrough },
     ) + listOf(
-        // One round face picked, held at the size it is now, open to type.
-        Triple(HOLD_RADIUS, "Hold radius", FaceConstraintKind.RADIUS),
-        Triple(HOLD_DIAMETER, "Hold diameter", FaceConstraintKind.DIAMETER),
-    ).map { (id, title, holds) ->
-        Command(
-            id,
-            title,
-            CREATE,
-            Icons.Outlined.PushPin,
-            forSelection = true,
-            available = { it.onPart { session -> session.view.sketch.feature == null && session.roundToSize() != null } },
-        ) { workspace -> checkNotNull(workspace.session.roundToSize()).let { face -> workspace.session.hold(face, face, holds) } }
-    } + listOf(
         // A volume, or its row with a construction line's (a pattern) or plane's (a mirror) picked with it.
         Command(PATTERN, "Pattern", CREATE, Icons.Outlined.ViewWeek, forSelection = true, available = {
             it.onPart { session -> session.repeatPicks(DatumGeometry.Line::class) != null }

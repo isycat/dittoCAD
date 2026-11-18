@@ -393,6 +393,20 @@ private fun portionWritten(portion: Double): String {
 }
 
 /**
+ * [this] handle, refused where it would set a parameter named in [locked]: a locked parameter changes only where it is
+ * edited itself, so a drag of a size it gives neither changes it nor leaves its link.
+ */
+internal fun Handle.lockedBy(locked: Set<String>): Handle {
+    val terms = (moves as? Moves.Numbers)?.terms ?: return this
+    val parameter = terms.firstNotNullOfOrNull { term -> (term.number as? Target.Parameter)?.name?.takeIf { it in locked } }
+        ?: return this
+    return Handle(name, at, direction, length, Moves.Not(lockedWhy(parameter)), axis, start, lying, free, gizmoAxis, reach, says, ring)
+}
+
+/** Why a size [parameter] gives does not drag. */
+internal fun lockedWhy(parameter: String): String = "$parameter is locked: unlock it to drag what it sets"
+
+/**
  * [this] handle setting, for each parameter it would set that is not its element's own by [owns], given the feature
  * that names it where that is another's than the handle's, the element's own number.
  */

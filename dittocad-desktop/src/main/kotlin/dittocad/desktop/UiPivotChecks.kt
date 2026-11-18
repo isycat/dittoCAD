@@ -101,7 +101,7 @@ internal fun UiRun.rotateAboutPivot(): String {
  * A click on a straight edge of [face] the view shows, tried along each until one is what the face's rings rotate
  * about; the direction of the edge picked.
  */
-private fun UiRun.clickAnEdgeOf(session: Session, face: FaceKey): Vec3 {
+internal fun UiRun.clickAnEdgeOf(session: Session, face: FaceKey): Vec3 {
     val bounds = modelViewBounds()
     val places = step("finding the face's edges in view") {
         val camera = session.view.camera

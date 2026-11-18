@@ -18,6 +18,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.locationHolderOf
 import kotlin.math.abs
 
 /** The features [this] anchor reads: each that made or split a face it is named by, and the creators of their bodies. */
@@ -43,6 +44,8 @@ fun Document.linkReads(part: PartId): Map<FeatureId, Set<FeatureId>> {
             // An element waits for what any feature within it reads outside it.
             is HandleOwner.Element -> within.within(owner.element).let { inside -> within.features.filter { it.element in inside } }
                 .map { it.id }
+            // A face's place waits as what holds it.
+            is HandleOwner.Face -> listOfNotNull(within.locationHolderOf(owner.face, owner.body)?.id)
             HandleOwner.Part -> emptyList()
         }.map { it to reads }
     }.groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.flatten().toSet() }

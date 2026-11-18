@@ -82,7 +82,6 @@ import dittocad.model.document.Element
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
-import dittocad.model.document.FaceConstraintKind
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -374,7 +373,7 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
         enabled = held == null,
     )
     val parts = session.document.partsWithin(assembly).size
-    ReadOnlyRow("Holds", if (parts == 1) "1 part" else "$parts parts")
+    ReadOnlyRow("Parts", if (parts == 1) "1 part" else "$parts parts")
     session.patternOfAssembly(assembly)?.let { PartPatternSection(session, it) }
 }
 
@@ -433,7 +432,7 @@ private fun JointsSection(session: Session) {
         }
         // Stops stay stops, and a joint that holds the parts stays one.
         val kinds = JointKind.entries.filter { it.stops == joint.holds.stops }
-        Choice("Holds", kinds, joint.holds, { it.word.replaceFirstChar(Char::uppercase) }) { kind ->
+        Choice("Joint", kinds, joint.holds, { it.word.replaceFirstChar(Char::uppercase) }) { kind ->
             // A hinge or a slider starts free, its limits both nothing, in its own kind of size.
             val none = if (kind.length) startingSize(0.0) else Units.written.angle(0.0)
             set(if (kind.limits && kind != joint.holds) joint.copy(holds = kind, value = none, upTo = none) else joint.copy(holds = kind))
@@ -444,7 +443,7 @@ private fun JointsSection(session: Session) {
                 expressionCheck(session.evaluation.parameters.ofDocument, if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE)
             NumberField("From", joint.value, check, { set(joint.copy(value = it)) })
             NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
-            Choice("Moves", listOf(false, true), joint.at != null, { if (it) "Held at a size" else "Freely between them" }) {
+            Choice("Moves", listOf(false, true), joint.at != null, { if (it) "At a size" else "Freely between them" }) {
                 session.drive(index, if (it) joint.value else null)
             }
             joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
@@ -461,7 +460,7 @@ private fun JointsSection(session: Session) {
             if (joint.holds.stops) {
                 NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
                 // Stops can hold the parts at a size between them: a hinge set to an angle, a slider to a travel.
-                Choice("Moves", listOf(false, true), joint.at != null, { if (it) "Held at a size" else "Freely between them" }) {
+                Choice("Moves", listOf(false, true), joint.at != null, { if (it) "At a size" else "Freely between them" }) {
                     session.drive(index, if (it) joint.value else null)
                 }
                 joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
@@ -585,7 +584,6 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         is PlaneCutFeature -> PlaneCutEditor(session, feature.id, definition)
         is ShellFeature -> ShellEditor(session, feature.id, definition)
         is DraftFeature -> DraftEditor(session, feature.id, definition)
-        is FaceConstraintFeature -> FaceConstraintEditor(session, feature.id, definition)
         is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
         is ImportedFeature -> if (definition.fromFile) {
             ImportedEditor(session, feature.id, definition)
@@ -593,6 +591,8 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
             SphereEditor(session, feature.id, definition)
         }
         is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
+        // Only read from an older file, and made a link as it opens: nothing to edit.
+        is FaceConstraintFeature -> Unit
     }
     // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
     FaceRotations(session, feature, face?.let { FaceReference(it.face.name.value) })
@@ -629,7 +629,7 @@ private fun FeatureReadings(session: Session, feature: Feature) {
         is ShellFeature -> ReadOnlyRow("Open faces", "${definition.open.size}")
         is ImportedFeature -> if (definition.fromFile) FileReadings(session, feature.id, definition)
         is FaceDeleteFeature -> ReadOnlyRow("Faces", "${definition.faces.size}")
-        is FaceConstraintFeature -> ReadOnlyRow("Held to", Names.ofFace(session.part, definition.held.value))
+        is FaceConstraintFeature -> ReadOnlyRow("Linked to", Names.ofFace(session.part, definition.held.value))
         is PatternFeature -> ReadOnlyRow("Repeats", session.repeatedName(definition.source, definition.body))
         is MirrorFeature -> ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
         is BlendFeature -> {
@@ -1194,20 +1194,6 @@ private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: Fa
     NumberField("Angle", rotation.angle, expressionCheck(scope, Dimension.ANGLE), { set(rotation.copy(angle = it)) })
 }
 
-/** A face held to another: the face it moves, the face it holds it to, how, and at what size where it holds one. */
-@Composable
-private fun FaceConstraintEditor(session: Session, feature: FeatureId, definition: FaceConstraintFeature) {
-    val set = { changed: FaceConstraintFeature -> session.update(feature) { it.copy(definition = changed) } }
-    Caption(Names.ofFace(session.part, definition.moved.value))
-    // A size held on one round face stays one; a hold between two faces stays between two.
-    val kinds = FaceConstraintKind.entries.filter { it.single == definition.holds.single }
-    Choice("Holds", kinds, definition.holds, { it.word.replaceFirstChar(Char::uppercase) }) { set(definition.copy(holds = it)) }
-    sizeOf(definition.holds)?.let { field ->
-        val size = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-        NumberField(field.label, definition.distance, size, { set(definition.copy(distance = it)) })
-    }
-}
-
 /** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
 internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (axis) {
     is RotationAxis.Edge -> "Edge"
@@ -1317,7 +1303,7 @@ private fun AroundChoice(session: Session, feature: FeatureId, placement: Placem
 private const val ROUND_AXIS = "Round face's axis"
 
 // Said of a joint the others already hold.
-internal const val REDUNDANT = "Already held by the other joints: it changes nothing"
+internal const val REDUNDANT = "Already fixed by the other joints: it changes nothing"
 
 /** A pattern: what its copies make, how many there are with the source, and how each is placed on from the last. */
 @Composable

@@ -52,7 +52,13 @@ internal fun wallHandles(sketch: SketchedProfile, solved: SolvedSketch, regions:
 }
 
 /** A sketch an extrusion sweeps: [feature] and its [definition], solved with [parameters]. */
-internal class SketchedProfile(val feature: FeatureId, val definition: SketchDefinition, val parameters: Map<String, Quantity>)
+internal class SketchedProfile(
+    val feature: FeatureId,
+    val definition: SketchDefinition,
+    val parameters: Map<String, Quantity>,
+    /** The names of [parameters] that are locked, which a wall dragged never changes. */
+    val locked: Set<String> = emptySet(),
+)
 
 /** A wall: the [curve] it is swept from. */
 private sealed interface Wall {
@@ -226,7 +232,7 @@ private class WallMoves {
     private var last: Pair<Any, List<WallMove>>? = null
 
     fun of(sketch: SketchedProfile, solved: SolvedSketch, walls: List<PlacedWall>): List<WallMove> {
-        val key = listOf(sketch.feature, sketch.definition, sketch.parameters, walls.map { it.curve.id to it.out })
+        val key = listOf(sketch.feature, sketch.definition, sketch.parameters, sketch.locked, walls.map { it.curve.id to it.out })
         last?.takeIf { it.first == key }?.let { return it.second }
         val worked = work(sketch, solved, walls)
         last = key to worked
@@ -286,13 +292,17 @@ private fun settled(sketch: SketchDefinition, geometry: SketchGeometry): SketchD
     },
 )
 
-/** A knob for each length size of [base] a drag can set: one written as a number, or as a parameter's name. */
+/**
+ * A knob for each length size of [base] a drag can set: one written as a number, or as the name of a parameter that is
+ * not locked.
+ */
 private fun sizeKnobs(sketch: SketchedProfile, base: SketchDefinition): List<Knob> =
     base.constraints.mapIndexedNotNull { index, constraint ->
         val written = lengthOf(constraint)?.trim() ?: return@mapIndexedNotNull null
         val value = evaluateExpression(written, sketch.parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
             ?: return@mapIndexedNotNull null
         when {
+            written in sketch.locked -> null
             written in sketch.parameters -> Knob(
                 listOf(Term(Target.Parameter(written), value, NUDGE)),
                 SIZE_WEIGHT,

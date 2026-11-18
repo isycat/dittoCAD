@@ -58,9 +58,9 @@ object DocumentFormat {
             version = Document.VERSION,
             decimals = resolved.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS),
             // Loops picked before chains were kept, turns about lines in numbers written before they were read in their
-            // element's coordinates, and faces held to faces before holds were links, are made as they were once the
-            // document is evaluated.
-            upgradeFrom = written.takeIf { it < HOLDS_LINKED },
+            // element's coordinates, and faces constrained to faces before those were links, are made as they were once
+            // the document is evaluated.
+            upgradeFrom = written.takeIf { it < CONSTRAINTS_LINKED },
         )
     }
 
@@ -252,7 +252,7 @@ object DocumentFormat {
     /** The version whose things stand by one location and one rotation, each with an origin of its own. */
     private const val LOCATIONS = 113
     private const val ROTATIONS = 123
-    private const val HOLDS_LINKED = 124
+    private const val CONSTRAINTS_LINKED = 126
 
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"

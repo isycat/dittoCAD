@@ -18,6 +18,7 @@ import dittocad.kernel.topology.transformed
 import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
@@ -44,7 +45,37 @@ internal class Turning(
 
     /** [made] with the turns of faces folded into [feature] applied, one after another, as it is made (owner report 616). */
     fun folded(feature: Feature, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
-        rotated(feature.faceRotations, made, tolerance)
+        rotated(feature.faceRotations, located(feature.faceLocations, made, tolerance), tolerance)
+
+    /**
+     * [made] with the face each of [locations] names carried whole by it, read in the scope's own coordinates, one after
+     * another: the faces round it stretch or shrink to meet it.
+     */
+    fun located(locations: List<FaceLocation>, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
+        locations.fold(made) { so, location ->
+            val (x, y, z) = location.location.zip(AXES) { expression, axis -> length(expression, "face location $axis") }
+            val by = place.direction(Vec3(x, y, z))
+            val name = FaceName(location.face.value)
+            val moving = so.filterKeys { location.body == null || it == location.body }.filterValues { it.named(name) != null }
+            if (moving.isEmpty()) {
+                refuse(Problem("the face it moves, ${faceName(location.face)}, is not there", remedy = RESTORE_FACE))
+            }
+            if (by.length <= tolerance.linear) return@fold so
+            so + moving.mapValues { (_, body) ->
+                val face = checkNotNull(body.named(name))
+                when (val moved = Shells.shiftFace(body, face.name, by, tolerance)) {
+                    is Outcome.Done -> moved.value
+                    is Outcome.Failed -> refuse(
+                        Problem(
+                            "${faceName(location.face)} cannot move so: ${moved.failure.said}",
+                            at = moved.failure.at,
+                            faces = listOf(face.name),
+                            remedy = "move it less far",
+                        ),
+                    )
+                }
+            }
+        }
 
     /** [made] with each of [rotations] applied, one after another. */
     fun rotated(rotations: List<FaceRotation>, made: Map<BodyId, Body>, tolerance: Tolerance): Map<BodyId, Body> =
@@ -241,3 +272,5 @@ fun ownAxisOf(about: RotationAxis.OwnAxis, bodies: Map<BodyId, Body>): Line? = b
         (face.surface as? Plane)?.frame?.let { frame -> Line(middleOf(face), (if (about.which == 0) frame.x else frame.y).normalized()) }
     }
 }
+
+private const val RESTORE_FACE = "move a face the part has, or restore the element that made this one"

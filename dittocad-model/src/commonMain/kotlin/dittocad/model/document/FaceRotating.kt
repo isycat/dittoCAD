@@ -9,7 +9,7 @@ import dittocad.model.evaluation.word
  * [about] is there by then; else the extension or cut of the face alone that moves it last, where nothing after that
  * moves or reads it; else none, and a rotation of it makes one, moved by nothing.
  */
-fun Part.rotationHolderOf(face: FaceReference, about: RotationAxis, body: BodyId? = null): Feature? {
+fun Part.rotationHolderOf(face: FaceReference, about: RotationAxis?, body: BodyId? = null): Feature? {
     val maker = makerHolding(face, about, body)
     // What moves or reads the face after what made it: its rotation goes after them, so where it lies now is what turns.
     val after = features.filter { it.id != maker?.id && (face in it.definition.facesMoved || face in it.definition.facesRead) }
@@ -47,11 +47,11 @@ fun Part.rotatingFace(rotation: FaceRotation, element: ElementId?): Part {
     return updating(holder.id) { it.holding(next) }
 }
 
-private fun Part.makerHolding(face: FaceReference, about: RotationAxis, body: BodyId?): Feature? {
+private fun Part.makerHolding(face: FaceReference, about: RotationAxis?, body: BodyId?): Feature? {
     val maker = featuresIn(face).singleOrNull()?.let(::featureOrNull)?.takeIf { it.link == null && body == null } ?: return null
     if (maker.definition is FaceMoveFeature) return null
     val at = features.indexOf(maker)
-    val axisFrom = about.faces.flatMap(::featuresIn) + listOfNotNull((about as? RotationAxis.Construction)?.feature)
+    val axisFrom = about?.faces.orEmpty().flatMap(::featuresIn) + listOfNotNull((about as? RotationAxis.Construction)?.feature)
     return maker.takeIf { axisFrom.all { source -> source == maker.id || features.indexOfFirst { it.id == source } in 0 until at } }
 }
 
@@ -67,3 +67,37 @@ fun Feature.holding(rotations: List<FaceRotation>): Feature =
 
 /** An extension or cut of this rotation's face alone, moving it by nothing and holding this rotation of it. */
 fun FaceRotation.alone(): FaceMoveFeature = FaceMoveFeature(face, UNMOVED, body, rotations = listOf(this))
+
+/**
+ * The feature that holds the location of [face]: as for its rotations, what made it where nothing after moves or reads
+ * it, else the extension or cut of the face alone that moves it last; none where neither does.
+ */
+fun Part.locationHolderOf(face: FaceReference, body: BodyId? = null): Feature? = rotationHolderOf(face, null, body)
+
+/** The location of [face] that [holder] holds; none where it holds none. */
+fun Feature.locationOf(face: FaceReference): FaceLocation? = locationsHeld.lastOrNull { it.face == face }
+
+/** The locations of faces it holds: an extension's or cut's of its face, or what made the faces'. */
+val Feature.locationsHeld: List<FaceLocation> get() = (definition as? FaceMoveFeature)?.locations ?: faceLocations
+
+/**
+ * The part with [location] the location of its face where the face's place is held, in place of the one it had (none
+ * where it is nothing). Where nothing holds it, an extension or cut of the face alone is made in [element] to hold it.
+ */
+fun Part.locatingFace(location: FaceLocation, element: ElementId?): Part {
+    val nothing = location.location.all(::isNothing)
+    val holder = locationHolderOf(location.face, location.body)
+        ?: return if (nothing) {
+            this
+        } else {
+            FaceMoveFeature(location.face, UNMOVED, location.body, locations = listOf(location)).let {
+                adding(it.word, it, element = element).first
+            }
+        }
+    val kept = holder.locationsHeld.filterNot { it.face == location.face && it.body == location.body }
+    val next = if (nothing) kept else kept + location
+    return updating(holder.id) { feature ->
+        (feature.definition as? FaceMoveFeature)?.let { feature.copy(definition = it.copy(locations = next)) }
+            ?: feature.copy(faceLocations = next)
+    }
+}

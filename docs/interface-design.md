@@ -316,12 +316,14 @@ Every tool (move, rotate, scale, and those to come) behaves the same way (owner,
 - A keybinding editor in Settings (a tab, as cardSTUDIO's): every command, its keys, conflicts shown as they are made,
   kept per user.
 
-## Face constraints
+## Face links
 
-- Two flat faces picked offer "Make parallel", or where they are parallel "Hold distance" and "Make coincident": the
-  second picked is held to the first by a constraint in the history, which measures them where it stands and turns or
-  moves the second face to hold, so it holds through every change made before it. A held distance is drawn between its
-  faces and typed where it is drawn.
+- Two flat faces picked offer "Make parallel", or where they are parallel "Link distance" and "Make coincident"; two
+  faces with a round one among them offer "Make concentric" and "Make tangent". The second picked is linked to the
+  first (Model: links), made as snapping makes a link and stored on the attribute it drives: parallel, the face's
+  rotation; at a distance or in the plane, the length of its extension or cut; concentric or tangent, its location. It
+  moves there at once and follows the first face from then on. A linked distance is drawn between its faces and typed
+  where it is drawn. No element is made for a link.
 
 ## Failures
 

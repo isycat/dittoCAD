@@ -33,8 +33,6 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "constraint.distance" to listOf("Offset faces", "Gap", "Spacing", "Dimension faces"),
     "constraint.concentric" to listOf("Coaxial", "Same axis"),
     "constraint.tangent" to listOf("Tangent faces"),
-    "constraint.radius" to listOf("Hole size", "Radius"),
-    "constraint.diameter" to listOf("Hole size", "Diameter"),
     "joint.make" to listOf("Mate", "Constraint", "Assemble", "Hinge", "Slider"),
     "create.box" to listOf("Cube", "Block", "Cuboid"),
     "create.cylinder" to listOf("Rod", "Disc", "Cylinder"),

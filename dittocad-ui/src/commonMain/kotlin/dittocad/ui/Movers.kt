@@ -23,6 +23,7 @@ internal fun Session.placeOf(mover: Mover, document: Document = this.document): 
     val values = evaluation.parameters.inScope
     return when (mover) {
         is Mover.Part -> (view.frame ?: Joining.placementOf(document, seenAs)).inverse() after Joining.placementOf(document, mover.part)
+        is Mover.Face -> facePlaceOf(mover, document)
         is Mover.Element, is Mover.Volume -> {
             val part = document.partsById[active] ?: return Transform.IDENTITY
             val thing = locatedOf(document, mover) ?: return Transform.IDENTITY
@@ -39,6 +40,7 @@ internal fun Session.handleOf(mover: Mover): Vec3 = placeOf(mover).point(originO
  * its middle, where its handle stands, until it is moved or given one.
  */
 internal fun Session.originOf(mover: Mover, document: Document = this.document): Vec3 {
+    if (mover is Mover.Face) return faceOriginOf(mover)
     val thing = locatedOf(document, mover) ?: return Vec3.ZERO
     if (asMade(thing)) middleOf(mover)?.let { return placeOf(mover, document).inverse().point(it) }
     return Locating.vectorOf(thing.origin, Dimension.LENGTH, evaluation.parameters.inScope)
@@ -50,7 +52,7 @@ internal fun Session.locatedOf(document: Document, mover: Mover): Located? {
     return when (mover) {
         is Mover.Element -> part.elementsById[mover.element]
         is Mover.Volume -> part.featureOrNull(mover.feature)
-        is Mover.Part -> null
+        is Mover.Part, is Mover.Face -> null
     }
 }
 
@@ -70,7 +72,7 @@ internal fun Session.ownMotionOf(feature: FeatureId): Transform? {
 private fun holderOf(document: Document, mover: Mover): ElementId? = when (mover) {
     is Mover.Element -> document.parts.firstNotNullOfOrNull { it.elementsById[mover.element] }?.parent
     is Mover.Volume -> document.parts.firstNotNullOfOrNull { it.featureOrNull(mover.feature) }?.element
-    is Mover.Part -> null
+    is Mover.Part, is Mover.Face -> null
 }
 
 /**
@@ -86,6 +88,8 @@ internal fun Session.moving(document: Document, movers: List<Mover>, motion: Tra
             val active = Joining.placementOf(at, seenAs)
             Joining.placing(at, mapOf(mover.part to (active after motion after now)))
         }
+        // A face carried whole: its location; a turn of it is its rotation, set by the ring that turns it.
+        is Mover.Face -> faceMoved(at, mover, motion.point(now.point(originOf(mover))) - now.point(originOf(mover)))
         is Mover.Element, is Mover.Volume -> standing(at, mover, motion after now)
     }
 }

@@ -44,11 +44,12 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is RevolveFeature -> SizeField.ANGLE
     is ShellFeature -> SizeField.THICKNESS
     is DraftFeature -> SizeField.ANGLE
-    is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
     is ConstructionFeature -> definition.datum.leading()?.first
-    is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature, is SketchFeature, is FaceDeleteFeature -> null
+    is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature, is SketchFeature, is FaceDeleteFeature,
+    is FaceConstraintFeature,
+    -> null
 }
 
 /**
@@ -125,7 +126,6 @@ internal fun leadingValue(definition: FeatureDefinition): String? = when (defini
     is RevolveFeature -> definition.angle
     is ShellFeature -> definition.thickness
     is DraftFeature -> definition.angle
-    is FaceConstraintFeature -> definition.distance
     is BlendFeature -> definition.size
     is ImportedFeature -> definition.sphere?.radius
     is ConstructionFeature -> definition.datum.leading()?.second
@@ -140,7 +140,6 @@ internal fun withLeadingValue(definition: FeatureDefinition, value: String): Fea
     is RevolveFeature -> definition.copy(angle = value)
     is ShellFeature -> definition.copy(thickness = value)
     is DraftFeature -> definition.copy(angle = value)
-    is FaceConstraintFeature -> definition.copy(distance = value)
     is BlendFeature -> definition.copy(size = value)
     is ImportedFeature -> if (definition.sphere != null) definition.copy(shape = SolidShape.Sphere(value)) else definition
     is ConstructionFeature -> definition.datum.leading()?.first?.let { field ->

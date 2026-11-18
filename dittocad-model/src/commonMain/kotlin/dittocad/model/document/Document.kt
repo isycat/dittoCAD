@@ -154,10 +154,12 @@ value class BodyId(val value: String) : Comparable<BodyId> {
 
 /**
  * A parameter of a part or of its document, written as an expression of units and other parameters: `40 mm`,
- * `width / 2`. A document's parameters can be read by every part's expressions; a part's own only by its own.
+ * `width / 2`. A document's parameters can be read by every part's expressions; a part's own only by its own. It is
+ * locked unless [drivable]: locked, only an edit of the parameter itself changes it; drivable, dragging a size it gives,
+ * or a sketch being solved, may change it too. An attribute of the parameter (Model: attributes).
  */
 @Serializable
-data class Parameter(val name: String, val expression: String)
+data class Parameter(val name: String, val expression: String, val drivable: Boolean = false)
 
 /** The named construction planes an extrusion can be drawn on. */
 @Serializable
@@ -842,6 +844,8 @@ data class Feature(
      * makes them. Format 123; `faceTurns` before.
      */
     val faceRotations: List<FaceRotation> = emptyList(),
+    /** The locations of faces it makes, attributes of what it makes, applied before their rotations. Format 126. */
+    val faceLocations: List<FaceLocation> = emptyList(),
 ) : Located {
     override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Feature =
         copy(location = location, rotation = rotation, origin = origin)
@@ -854,7 +858,7 @@ data class Feature(
         get() = (
             (location + rotation + origin).flatMap(::namesIn) + namesIn(scale) +
                 (mirroredIn as? PlaneReference.Principal)?.origin.orEmpty().flatMap(::namesIn) +
-                faceRotations.flatMap { it.namesRead() }
+                faceRotations.flatMap { it.namesRead() } + faceLocations.flatMap { it.namesRead() }
             ).toSet()
 }
 
@@ -1160,8 +1164,11 @@ data class Document(
         // and a line normal to a line at a point. Version 121 a turn of a face about a line in numbers read in its
         // element's own coordinates, as it is written, so it goes where its element goes. Version 122 a link to the
         // centre of a round edge, which follows the round. Version 123 a face's rotation an attribute, never an element.
-        // Version 124 a link standing off its place by a distance; a face held to another a link.
-        const val VERSION = 124
+        // Version 124 a link standing off its place by a distance; a face in another's plane or at a distance from it a
+        // link. Version 125 a parameter drivable or locked, locked where
+        // it does not say. Version 126 a face's location an attribute beside its rotation; a face
+        // parallel, concentric or tangent to another a link, never an element; no radius or diameter of a face kept apart.
+        const val VERSION = 126
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"
@@ -1192,6 +1199,28 @@ data class Document(
     }
 }
 
-/** These parameters with [name] set to [expression], added at the end when none has that name. */
-private fun List<Parameter>.setting(name: String, expression: String): List<Parameter> =
-    if (any { it.name == name }) map { if (it.name == name) Parameter(name, expression) else it } else this + Parameter(name, expression)
+/** These parameters with [name] set to [expression], drivable or locked as it was, added at the end when none has that name. */
+private fun List<Parameter>.setting(name: String, expression: String): List<Parameter> = if (any { it.name == name }) {
+    map { if (it.name == name) it.copy(expression = expression) else it }
+} else {
+    this + Parameter(name, expression)
+}
+
+/** The part with its own parameter [name] [drivable], or locked. */
+fun Part.withParameterDrivable(name: String, drivable: Boolean): Part = copy(parameters = parameters.driving(name, drivable))
+
+/** The document with its parameter [name] [drivable], or locked. */
+fun Document.withParameterDrivable(name: String, drivable: Boolean): Document = copy(parameters = parameters.driving(name, drivable))
+
+/** These parameters with [name] [drivable], or locked. */
+private fun List<Parameter>.driving(name: String, drivable: Boolean): List<Parameter> =
+    map { if (it.name == name) it.copy(drivable = drivable) else it }
+
+/**
+ * The names of the parameters [part]'s expressions read that are locked: its own, and its document's it does not give
+ * one of the same name.
+ */
+fun Document.lockedIn(part: Part): Set<String> {
+    val own = part.parameters.map { it.name }.toSet()
+    return (part.parameters + parameters.filter { it.name !in own }).filterNot { it.drivable }.map { it.name }.toSet()
+}

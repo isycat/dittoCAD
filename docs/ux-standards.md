@@ -23,14 +23,15 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
 - **Model: things.** Elements are things a person has: volumes, sketches, construction planes, lines and points,
   composite elements, and the extensions and cuts (material added or taken away), face deletes and edge deletes that
   change a volume. Every element has its own row in the hierarchy. Nothing is hidden in another row.
-- **Model: operations.** Operations are things a person does: move, rotate, scale, align, hold. They change attributes
+- **Model: operations.** Operations are things a person does: move, rotate, scale, align, link. They change attributes
   of elements. They are never elements, never rows, and never stored.
 - **Model: attributes.** Things have attributes: location, rotation, scale, material. A rotation always has an axis the
   person picked (an edge, a round face's axis, a construction line, or X, Y or Z through a chosen point), never an
   implied global one. A face's location and rotation are attributes of the element the face belongs to. A face change
   that has to fork the solid is an extension and/or cut, a visible element.
 - **Model: links.** A dependency between attributes is a link, made the one way snapping makes it, and stored on the
-  attribute it drives: a face held to another face, a snap and a linked size are all links. There is no second system
+  attribute it drives: a face linked to another face (parallel, concentric, tangent, at a distance, in its plane), a
+  snap and a linked size are all links. There is no second system
   and no element for a dependency.
 - **Model: hierarchy.** The hierarchy of elements is not a timeline or a history. Its order follows dependencies and
   priority, never the order things were done.
@@ -97,7 +98,7 @@ for the user to learn: what a person sees is volumes, sketches and construction 
 | imported, code | a solid read from a file, or a volume a script declares |
 | pattern, mirror | the copies, which are volumes of their own |
 | shell, draft, plane-cut, press-pull, delete-faces | the changed shape of a volume, kept as what changes it, depended on by what follows: a shell, a draft, a cut by a plane, an extension or cut of a face (which also holds the rotation of a face split after what made it), deleted faces |
-| face-constraint | to be taken out: a face held to another is a link on the face's location and rotation (Model: links) |
+| face-constraint | gone (format 126): a face linked to another is a link on the face's location and rotation (Model: links); one read from an older file opens as the extension or cut of its face, linked so |
 
 Added since and not kinds, each now taken out again:
 
@@ -160,9 +161,9 @@ see-through and picked like a tool volume, its construction geometry as when sho
   that can be rebound in Settings (Keys). No key is hard-wired into a view. Keys bound in a narrower scope (in a
   sketch) win over the same keys bound everywhere (report 366).
 - **No selection-order rituals.** An action that is symmetric takes its inputs in any order. Where roles matter (the
-  face that moves, the face it is held to), the roles are shown on the model and can be swapped. Two faces picked, or
+  face that moves, the face it is linked to), the roles are shown on the model and can be swapped. Two faces picked, or
   two points that Move point to point takes, are tagged on the model "Moves" and "Stays", and Swap roles in the action
-  bar swaps them (PickRolesTest): the face that moves is the one a hold holds, a joint moves, a turn turns about the
+  bar swaps them (PickRolesTest): the face that moves is the one a link moves, a joint moves, a turn turns about the
   edge they share and a typed angle or distance moves; the point that moves is the one put on the other.
 - **Anything can be selected with anything.** Faces, edges, vertices, volumes, construction geometry (planes, lines,
   rays, points), sketch curves and points, and elements can be in one selection together. An action takes what it
@@ -585,7 +586,7 @@ Already built, each held by its test:
 - while a text field, the palette or anything else has the keyboard, every key it types or edits with is its own, AltGr (Ctrl+Alt) too; only Ctrl+Space, Ctrl+Tab and Ctrl+Shift+Tab reach the keymap past it (report 640): TypedKeysTest;
 - turning, moving or zooming the view never takes the keyboard from a field, the picks or the tool: only a click does (report 644): ConfirmToolTest;
 - whatever a command makes opens as a tool, however the command was started: Enter applies it, Escape takes it back; a tool still waiting for picks says what it waits for (report 658): EveryToolEndsTest;
-- a key for the selection that cannot act on what is picked says why and what to pick, never nothing; M moves whatever is picked, a face as Move face (report 649): SelectionKeysTest;
+- a key for the selection that cannot act on what is picked says why and what to pick, never nothing; M moves whatever is picked: one face in the move tool, its own location and rotation; several faces as Move face (report 649): SelectionKeysTest;
 - a double click on a face, a vertex or a construction item selects what it belongs to whole, and a second one opens
   that, one edit context at a time: ClimbingTest (report 292);
 - a double click on an edge selects its chain of linked edges: on through each corner while the next edge leaves it
@@ -678,6 +679,12 @@ Already built, each held by its test:
 - **A part's state is a mark on it, the document's settings under the document** (owner report 622). How a part moves
   is a lock beside its name with its tooltip; nothing of a part's stands under the "Document parameters" heading, which
   comes last: WarningSurfaceTest.
+
+- **A parameter is locked until made drivable.** Each parameter's field shows a lock, always: closed where it is
+  locked, open where it is drivable, a click turning one into the other in one undo step, its tooltip saying which and
+  what a click does. A size a locked parameter gives shows no arrow, and a drag of its face leaves the parameter and the
+  size's link to it as they were; a sketch being solved never moves it. Editing the parameter itself always changes it.
+  A lock is an attribute of the parameter (Model: attributes), never a row: ParameterLockTest.
 
 - **Settings of several** (report 623). With several parts or assemblies picked,
   the inspector lists each as a link, then the settings every one of them has, each once: Ignore overlaps, and for
@@ -834,11 +841,11 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
-| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move face, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Rotate |
+| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Rotate |
 | 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut |
-| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
+| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
 | 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
-| cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Hold radius, Hold diameter, Line from cylinder, Point at centre, Cut |
+| cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut |
 | flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
 | construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Sketch on it, Plane offset from plane |

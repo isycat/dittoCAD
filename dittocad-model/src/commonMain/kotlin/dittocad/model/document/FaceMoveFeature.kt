@@ -13,7 +13,8 @@ import kotlinx.serialization.Serializable
  * names with the other pieces'. [others], where there are any, move with it by the same distance, each along its own
  * normal, as Move face on several faces picked together moves them (format 110). [rotations] rotate [face] after it
  * moves, where the face cannot be rotated in what made it, as a face split by a cut made after it: an extension or a
- * cut of the face, whatever it adds and cuts. Format 123.
+ * cut of the face, whatever it adds and cuts. Format 123. [locations] carry [face] whole before it rotates, as its
+ * rotations do, where what made it cannot hold them. Format 126.
  */
 @Serializable
 @SerialName("press-pull")
@@ -23,12 +24,14 @@ data class FaceMoveFeature(
     val body: BodyId? = null,
     val others: List<FaceReference> = emptyList(),
     val rotations: List<FaceRotation> = emptyList(),
+    val locations: List<FaceLocation> = emptyList(),
 ) : FeatureDefinition {
 
     /** Every face it moves: [face], then [others]. */
     val faces: List<FaceReference> get() = listOf(face) + others
 
-    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(distance) + rotations.flatMap { it.namesRead() }
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(distance) + rotations.flatMap { it.namesRead() } +
+        locations.flatMap { it.namesRead() }
 
     override val facesMoved: List<FaceReference> get() = faces
 
@@ -38,6 +41,7 @@ data class FaceMoveFeature(
         face = face.repointed(from, to),
         others = others.map { it.repointed(from, to) },
         rotations = rotations.map { it.repointing(from, to) },
+        locations = locations.map { it.repointing(from, to) },
     )
 
     /** Without a face it moves: the rest move on, and it goes where that face was its last. */
@@ -45,15 +49,10 @@ data class FaceMoveFeature(
         val gone = (reference as? FeatureReference.Face)?.face ?: return this
         val kept = faces.filter { it != gone }
         return when {
-            kept.size == faces.size -> rotations.mapNotNull { it.without(reference) }.let {
-                if (it ==
-                    rotations
-                ) {
-                    this
-                } else {
-                    copy(rotations = it)
-                }
-            }
+            kept.size == faces.size -> copy(
+                rotations = rotations.mapNotNull { it.without(reference) },
+                locations = locations.mapNotNull { it.without(reference) },
+            ).takeIf { it != this } ?: this
             kept.isEmpty() -> null
             else -> copy(face = kept.first(), others = kept.drop(1))
         }

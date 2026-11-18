@@ -223,6 +223,7 @@ fun handlesOf(
     swept: ProfileDefinition.Frozen? = null,
     scope: Vec3 = Vec3.ZERO,
     facing: Vec3 = Vec3.ZERO,
+    locked: Set<String> = emptySet(),
     drawn: (FeatureId) -> SketchDefinition? = { null },
 ): List<Handle> {
     val extrude = feature.definition as? ExtrudeFeature ?: return emptyList()
@@ -239,7 +240,7 @@ fun handlesOf(
         Handle(HandleName.DISTANCE, middle + sweep, out, abs(distance), Moves.Not(NO_DISTANCE))
     }
     val sketched = (extrude.profile as? ProfileDefinition.Sketched)?.let { profile ->
-        drawn(profile.sketch)?.let { SketchedProfile(profile.sketch, it, parameters) }?.let { it to profile }
+        drawn(profile.sketch)?.let { SketchedProfile(profile.sketch, it, parameters, locked) }?.let { it to profile }
     }
     val start = startOf(numbers, sketched?.first, frame, middle, distance)
     // A radius drags from any side: from the edge the screen's right points to, across the view, never at the eye.
@@ -611,6 +612,9 @@ internal fun Vec3.axis(axis: Int): Double = when (axis) {
 /** What each handle is called, by what it moves. */
 object HandleName {
     const val DISTANCE = "Distance"
+
+    /** A face's rotation, as a parallel link drives it: the way the face faces. */
+    const val FACING = "Facing"
 
     /** The handle that extends or cuts a face no face move moves yet. */
     const val FACE_MOVE = "Extend or cut"

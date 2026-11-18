@@ -96,7 +96,10 @@ private fun Session.along(document: Document, target: Target.Along, expression: 
 /** The document as the drag began, [target]'s movers turned about its line by [expression], an angle. */
 private fun Session.spun(target: Target.Spin, expression: String): Document {
     val angle = quantityOf(expression, evaluation.parameters.inScope, Dimension.ANGLE)?.value ?: return document
-    return moving(gestureFrom, target.movers, Transform.rotation(target.about.direction, angle, target.about.origin))
+    // A face turned is its rotation about the line, never a carrying of it.
+    val (faces, others) = target.movers.partition { it is Mover.Face }
+    val turned = faces.fold(gestureFrom) { so, face -> faceTurned(so, face as Mover.Face, target.about, angle) }
+    return moving(turned, others, Transform.rotation(target.about.direction, angle, target.about.origin))
 }
 
 /** [document] with coordinate or angle [axis] of [mover]'s location, or its rotation, written as [expression]. */
@@ -185,7 +188,6 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is PatternFeature -> withSize(field, expression)
     is ShellFeature -> if (field == SizeField.THICKNESS) copy(thickness = expression) else this
     is DraftFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
-    is FaceConstraintFeature -> if (field == sizeOf(holds)) copy(distance = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
     is ConstructionFeature -> copy(datum = datum.withLeading(field, expression))
     else -> this

@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 /** Handles on the model move an extrusion's faces, as one edit; a parameter a size names keeps its link. */
 @OptIn(ExperimentalTestApi::class)
 class HandlesTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
     private val plate = FeatureId("F1")
     private val hole = FeatureId("F3")
 

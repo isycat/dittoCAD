@@ -17,7 +17,7 @@ class NegatedSizesTest {
         val part = SampleModel.document().updating(plate) {
             it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = distance))
         }
-        return Session(part, SampleModel.TITLE)
+        return Session(part.unlocking("thickness"), SampleModel.TITLE)
     }
 
     private fun Session.distance() =

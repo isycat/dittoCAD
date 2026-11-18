@@ -1244,7 +1244,11 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     // input and would only be in the way of the click: none is shown or picked until the wait ends.
     if (session.view.tool?.waiting == true) return null
     // The move tool open shows its own handle, whatever is picked, until it is applied or cancelled.
-    session.toolHandles()?.let { (move, handles) -> return (move to handles.filter { it.drags }).takeIf { handles.isNotEmpty() } }
+    // A size a locked parameter gives does not drag, whichever handle sets it.
+    val locked = session.lockedParameters()
+    session.toolHandles()?.let { (move, handles) ->
+        return (move to handles.map { it.lockedBy(locked) }.filter { it.drags }).takeIf { handles.isNotEmpty() }
+    }
     val values = session.evaluation.parameters.inScope
     fun of(id: FeatureId) = sizeHandlesOf(session, id)
     // A move handle dragged open stays on what was picked as it opened, whatever is picked after, until applied or cancelled.
@@ -1264,7 +1268,7 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
         else -> null
         // A handle that cannot drag is not shown: it would only be in the way.
     }?.let { (maker, handles) ->
-        maker to handles.map { it.ownedIn(session, maker) }.filter { it.drags }
+        maker to handles.map { it.lockedBy(locked).ownedIn(session, maker) }.filter { it.drags }
     }?.takeIf { it.second.isNotEmpty() }
 }
 
@@ -1278,7 +1282,8 @@ private fun Handle.ownedIn(session: Session, maker: FeatureId?): Handle =
  */
 internal fun faceMoveHandles(session: Session, face: FaceKey): Pair<FeatureId?, List<Handle>> =
     faceHandles(session, face) { sizeHandlesOf(session, it) }?.let { (maker, handles) ->
-        maker to handles.map { it.ownedIn(session, maker) }.filter { it.drags }
+        val locked = session.lockedParameters()
+        maker to handles.map { it.lockedBy(locked).ownedIn(session, maker) }.filter { it.drags }
     } ?: (null to emptyList())
 
 /** The handles of [feature]'s sizes, of its sides and of its script's roles, from every side. */
@@ -1294,6 +1299,7 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
             session.sweptBy(feature),
             scope,
             session.view.camera.facing,
+            session.lockedParameters(),
         ) { sketch ->
             sketchOf(session, sketch)
         } + ballHandlesOf(it, values, clearOfAxes(session.view.camera), scope) +
@@ -1325,6 +1331,7 @@ internal fun handlesOf(session: Session, part: PartId, owner: HandleOwner): List
         sizeHandlesOf(session, owner.feature) + originHandles(session, owner.feature) + movedFaceHandles(session, owner.feature) +
             locationHandles(session, owner.feature)
     owner is HandleOwner.Element -> session.locationHandlesOf(listOf(Mover.Element(owner.element)))
+    owner is HandleOwner.Face -> session.locationHandlesOf(listOf(Mover.Face(owner.face, owner.body)))
     else -> emptyList()
 }.filter { it.drags }
 

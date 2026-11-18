@@ -35,11 +35,12 @@ class FaceActionsTest {
     }
 
     @Test
-    fun aPickedFaceIsPressedOrPulledWithItsDistanceOpen() {
-        session.view.select(Selection.Faces(listOf(flat(Vec3.Z))))
+    fun facesPickedTogetherArePressedOrPulledWithTheirDistanceOpen() {
+        // One face picked opens the move tool on it (FaceMoveToolTest); several move along their normals together.
+        session.view.select(Selection.Faces(listOf(flat(Vec3.Z), flat(Vec3.X))))
         assertTrue(workspace.runCommand(Commands.PRESS_PULL))
         val made = session.part.features.last()
-        assertIs<FaceMoveFeature>(made.definition)
+        assertEquals(1, assertIs<FaceMoveFeature>(made.definition).others.size, "both faces")
         assertEquals(Opening(made.id, SizeField.DISTANCE), session.view.opening, "its distance open to type")
         assertEquals(emptyList(), session.evaluation.problems)
     }

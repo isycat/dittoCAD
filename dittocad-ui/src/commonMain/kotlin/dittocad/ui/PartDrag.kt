@@ -140,7 +140,7 @@ private fun Session.dragAssembly(drag: PartDrag, seen: Vec3, pass: Boolean, turn
     val name = document.assembly(assembly).name
     val holder = document.joints.firstOrNull { !it.holds.stops && ((it.a.part in inside) != (it.b.part in inside)) }
     if (holder != null) {
-        view.partDragSays = name to "Held by a joint to a part outside it: open it to drag its parts"
+        view.partDragSays = name to "Joined to a part outside it: open it to drag its parts"
         return
     }
     // Moved where the pointer is, or, with Ctrl held, turned about the view's direction through its middle as a part is.

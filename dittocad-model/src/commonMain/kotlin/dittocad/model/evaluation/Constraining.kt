@@ -71,7 +71,7 @@ internal class Constraining(private val part: Part, private val tolerance: Toler
                 Problem(
                     "${name(definition.moved)} on the axis of ${name(definition.held)} would lie wholly inside the wider hole",
                     faces = listOf(face.name, held.name),
-                    remedy = "hold it on another axis, or remove the narrower hole",
+                    remedy = "put it on another axis, or remove the narrower hole",
                 ),
             )
         }

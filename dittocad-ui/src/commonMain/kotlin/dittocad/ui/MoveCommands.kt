@@ -48,6 +48,7 @@ object MoveCommands {
                 workspace.front?.let { session ->
                     when {
                         session.movesPointToPoint() -> Look(POINT_TO_POINT, Icons.Outlined.OpenWith)
+                        session.faceToMove() != null -> null
                         session.movesFaces() -> Look(MOVE_FACE, Icons.Outlined.UnfoldMore)
                         else -> null
                     }
@@ -55,9 +56,14 @@ object MoveCommands {
             },
             needs = "a volume, a face or two points",
         ) { workspace ->
-            // One Move for whatever is picked (owner report 649): faces move along their normals, volumes in the move tool.
+            // One Move for whatever is picked (owner report 649): one face in the move tool, its own location and rotation;
+            // several faces along their normals; volumes in the move tool.
             val session = checkNotNull(workspace.front)
-            if (session.movesFaces()) session.pressOrPull(checkNotNull(session.facesToMove())) else session.openMove(ToolHandle.MOVE)
+            when {
+                session.faceToMove() != null -> session.openFaceMove(ToolHandle.MOVE)
+                session.movesFaces() -> session.pressOrPull(checkNotNull(session.facesToMove()))
+                else -> session.openMove(ToolHandle.MOVE)
+            }
         },
         Command(ROTATE, ToolHandle.ROTATE.title, EDIT, Icons.Outlined.Rotate90DegreesCcw, forSelection = true, available = {
             it.front?.canRotate() == true

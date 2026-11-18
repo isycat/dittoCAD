@@ -17,6 +17,7 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.document.linkingSnap
+import dittocad.model.document.locationHolderOf
 import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.ScopeOrder
@@ -25,6 +26,7 @@ import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.facePointAt
+import dittocad.model.evaluation.featuresIn
 import dittocad.model.evaluation.linkReads
 import dittocad.model.evaluation.linkWouldCycle
 import dittocad.model.evaluation.orderOf
@@ -89,6 +91,9 @@ internal fun Session.linkingAt(owner: FeatureId, name: String, point: Vec3, offs
     return true
 }
 
+/** Whether [link] would read what reads what it moves: a cycle, which it would chase. */
+internal fun Session.linkCycles(link: SnapLink): Boolean = wouldCycle(link.handle, link.to.part, link.to.reads() - owned(link.handle))
+
 /** Makes [links] again, as an edit: what they hold follows their places once more. */
 fun Session.keepLinks(links: List<SnapLink>) {
     view.letGo = emptyList()
@@ -150,7 +155,8 @@ private fun Session.holds(link: SnapLink, next: Document): Boolean {
         }
 }
 
-private fun Session.following(document: Document, link: SnapLink): Document? {
+internal fun Session.following(document: Document, link: SnapLink): Document? {
+    if (link.parallel) return parallelFollowed(document, link)
     val all = handlesOf(this, link.handle.part, link.handle.of)
     val handles = link.handle.names.mapNotNull { name -> all.firstOrNull { it.name == name } }
     val point = link.to.point(resultOf(link.to.part).evaluation.bodies)?.let { place ->
@@ -176,6 +182,7 @@ private fun Session.following(document: Document, link: SnapLink): Document? {
 private fun moverOf(handle: SnappedHandle): Mover? = when (val owner = handle.of) {
     is HandleOwner.Feature -> Mover.Volume(owner.feature)
     is HandleOwner.Element -> Mover.Element(owner.element)
+    is HandleOwner.Face -> Mover.Face(owner.face, owner.body)
     HandleOwner.Part -> Mover.Part(handle.part)
 }
 
@@ -186,6 +193,8 @@ private fun Session.ownerThere(link: SnapLink): Boolean {
     return when (val owner = link.handle.of) {
         is HandleOwner.Feature -> part.features.any { it.id == owner.feature }
         is HandleOwner.Element -> part.elements.any { it.id == owner.element }
+        // A face's link waits while the face is not there, as a link waits for its place.
+        is HandleOwner.Face -> true
         HandleOwner.Part -> true
     }
 }
@@ -202,6 +211,7 @@ private fun Session.snappedHandleOf(feature: FeatureId?, handles: List<Handle>):
             is Mover.Part -> SnappedHandle(mover.part, HandleOwner.Part, names)
             is Mover.Element -> SnappedHandle(active, HandleOwner.Element(mover.element), names)
             is Mover.Volume -> SnappedHandle(active, HandleOwner.Feature(mover.feature), names)
+            is Mover.Face -> SnappedHandle(active, HandleOwner.Face(mover.face, mover.body), names)
         }
         is Target.FaceMove -> part.faceMoving(first.face, first.body)?.let {
             SnappedHandle(active, HandleOwner.Feature(it), listOf(HandleName.DISTANCE))
@@ -226,6 +236,7 @@ private fun Session.wouldCycle(handle: SnappedHandle, part: PartId, reads: Set<F
     return when (val owner = handle.of) {
         is HandleOwner.Feature -> holding.linkWouldCycle(owner.feature, reads, links)
         is HandleOwner.Element -> owned(handle).any { holding.linkWouldCycle(it, reads, links) }
+        is HandleOwner.Face -> owned(handle).any { holding.linkWouldCycle(it, reads, links) }
         HandleOwner.Part -> true
     }
 }
@@ -271,6 +282,8 @@ private fun Session.owned(handle: SnappedHandle): Set<FeatureId> = when (val own
         val inside = part.within(owner.element)
         part.features.filter { it.element in inside }.map { it.id }.toSet()
     }
+    // A face's place is what made the face's, or the extension or cut of it that holds it.
+    is HandleOwner.Face -> featuresIn(owner.face).toSet() + listOfNotNull(part.locationHolderOf(owner.face, owner.body)?.id)
     HandleOwner.Part -> emptySet()
 }
 

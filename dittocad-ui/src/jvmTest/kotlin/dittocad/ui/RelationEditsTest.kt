@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  * normal by what that takes, through the number that drives it, as a drag of its own handle would.
  */
 class RelationEditsTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
 
     // The plate is 70 by 40 from the origin and as thick as its parameter, 20.
     private fun flat(normal: Vec3): FaceKey = sample.view.shown.faces.first { key ->

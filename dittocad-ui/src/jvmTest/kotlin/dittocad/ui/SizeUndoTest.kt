@@ -19,7 +19,7 @@ import kotlin.test.assertFalse
 /** One edit of a size on the model is one undo (owner report 155). */
 @OptIn(ExperimentalTestApi::class)
 class SizeUndoTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
 
     private fun ComposeUiTest.onModel(label: String) =
         onNode(hasTestTag("$NUMBER_FIELD:$label") and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))

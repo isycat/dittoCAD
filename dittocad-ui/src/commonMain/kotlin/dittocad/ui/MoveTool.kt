@@ -90,6 +90,7 @@ internal fun Session.bodiesOf(movers: List<Mover>): List<BodyId> = evaluation.bo
             is Mover.Volume -> body.creator == mover.feature
             is Mover.Element -> part.featureOrNull(body.creator)?.element?.let { it in part.within(mover.element) } == true
             is Mover.Part -> mover.part == active
+            is Mover.Face -> faceOf(mover)?.first == body
         }
     }
 }.sorted()
@@ -133,7 +134,7 @@ internal fun Session.openOriginMove() {
 /** Shows the move tool's next handle: the rings after the arrows, the scale after the rings, the arrows after the scale. */
 fun Session.cycleMoveHandle() {
     val open = view.tool ?: return
-    val shown = ToolHandle.entries.filter { it != ToolHandle.SCALE || scales(open) }
+    val shown = ToolHandle.entries.filter { (it != ToolHandle.SCALE || scales(open)) && (it != ToolHandle.ROTATE || rotates(open)) }
     openMove(shown[(shown.indexOf(open.handle) + 1) % shown.size])
 }
 

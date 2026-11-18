@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
  * leaves in the model.
  */
 class CutFacesTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
     private val hole = FeatureId("F3")
     private val tool = Session.TOOL + hole.value
 

@@ -1,0 +1,20 @@
+package dittocad.model.document
+
+import kotlinx.serialization.Serializable
+
+/**
+ * The location of a face: an attribute of the element the face belongs to, never an element of its own, beside its
+ * rotations. The face is carried whole by [location], three lengths in the element's own coordinates, the faces round
+ * it stretching or shrinking to meet it, before it rotates. Where [body] is named, only that body's face moves. Format 126.
+ */
+@Serializable
+data class FaceLocation(val face: FaceReference, val location: List<String>, val body: BodyId? = null) {
+    /** The parameters it reads. */
+    fun namesRead(): Set<String> = location.flatMap(::namesIn).toSet()
+
+    /** This, found by [to] wherever it was found by [from]. */
+    fun repointing(from: FaceReference, to: FaceReference) = copy(face = face.repointed(from, to))
+
+    /** This, or none where it reads [reference]. */
+    fun without(reference: FeatureReference): FaceLocation? = takeIf { (reference as? FeatureReference.Face)?.face != face }
+}

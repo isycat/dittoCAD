@@ -28,7 +28,7 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalTestApi::class)
 class ToolVolumeTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
     private val workspace = Workspace(sample)
     private val hole = FeatureId("F3")
     private val tool = Session.TOOL + hole.value

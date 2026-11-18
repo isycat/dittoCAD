@@ -59,6 +59,8 @@ private const val TURN_FACE_TWICE = "turn-face-twice"
 private const val ROTATE_FACE_ABOUT_EDGE = "rotate-face-about-edge"
 private const val ROTATE_ABOUT_PIVOT = "rotate-about-pivot"
 private const val MOVE_ELEMENT_WITH_ROTATED_FACE = "move-element-with-rotated-face"
+private const val PARALLEL_LINK = "parallel-link"
+private const val MOVE_FACE = "move-face"
 private const val FACE_SIZES = "face-sizes"
 private const val PART_DRAG = "part-drag"
 private const val FLOWS_WALK = "flows-walk"
@@ -87,6 +89,10 @@ private const val FLOWS_WALK = "flows-walk"
  *   about Z and Enter: the corner kept, the box across, nothing added ([rotateAboutPivot]).
  * - `move-element-with-rotated-face`: a box made in an element, its top rotated by a ring, the element moved along X:
  *   the top keeps its tilt and moves with it ([moveElementWithRotatedFace]).
+ * - `parallel-link`: a box's top tilted by its ring, then made parallel to the bottom: level again by a parallel link and
+ *   no row; the bottom tilted, the top turns with it ([parallelLink]).
+ * - `move-face`: a box's top clicked, M: the move tool on the face; its arrow along Z dragged, Enter: the top stands
+ *   higher, the box's own face location, nothing added ([moveFace]).
  * - `face-sizes`: a box made in a new document, its side towards the viewer clicked: its sizes drawn ([faceSizes]).
  * - `assembly-reports`: on an assembly with clashes, instances and assemblies, what the window shows for reports 618–625
  *   and 639: the warnings, the inspector's marks, links and shared settings, and Ctrl on a face adding a part ([assemblyReports]).
@@ -95,6 +101,8 @@ private const val FLOWS_WALK = "flows-walk"
  * - `part-drag`: a part not picked dragged, Escape mid-drag, dragged again and undone ([partDrag]).
  * - `flows-walk`: everyday flows on the file opened, each written as ok or a gap, never stopping the check ([flowsWalk]).
  * - `split-circle`: a file whose rim is written as two half circles opened: the rim is one closed circle ([splitCircle]).
+ * - `parameter-lock`: a box whose depth is a parameter, thickness, in a new document: a closed lock on thickness and the
+ *   top does not drag; a click on the lock opens it and the top drags, thickness following ([parameterLock]).
  *
  * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
  * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
@@ -115,6 +123,8 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == ROTATE_FACE_ABOUT_EDGE -> rotateFaceAboutEdge()
             edit == ROTATE_ABOUT_PIVOT -> rotateAboutPivot()
             edit == MOVE_ELEMENT_WITH_ROTATED_FACE -> moveElementWithRotatedFace()
+            edit == PARALLEL_LINK -> parallelLink()
+            edit == MOVE_FACE -> moveFace()
             edit == FACE_SIZES -> faceSizes()
             edit == ASSEMBLY_REPORTS -> assemblyReports(session)
             edit == SUPPRESS_SEVERAL -> suppressSeveral()
@@ -122,10 +132,13 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == PART_DRAG -> partDrag(session)
             edit == FLOWS_WALK -> flowsWalk(session)
             edit == SPLIT_CIRCLE -> splitCircle()
+            edit == PARAMETER_LOCK_CHECK -> parameterLock()
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
                     "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
-                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $EDGE_CONTRAST, $PART_DRAG, $SPLIT_CIRCLE or $FLOWS_WALK",
+                    "$PARALLEL_LINK, $MOVE_FACE, " +
+                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $EDGE_CONTRAST, $PART_DRAG, $SPLIT_CIRCLE, " +
+                    "$PARAMETER_LOCK_CHECK or $FLOWS_WALK",
             )
         }.also { println("UI edit: $name $it") }
     }

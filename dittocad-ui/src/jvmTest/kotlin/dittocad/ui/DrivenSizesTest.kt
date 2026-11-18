@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 /** The sizes a feature's definition drives, drawn where they are on the model and edited there. */
 @OptIn(ExperimentalTestApi::class)
 class DrivenSizesTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
     private val values = sample.evaluation.parameters.inScope
 
     // The default view: from the front right, above.

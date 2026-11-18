@@ -13,7 +13,7 @@ internal fun Session.upgradedOnOpen(): Document? = document.upgradeFrom?.let { f
             part to emptyList()
         } else {
             val evaluation = resultOf(part.id).evaluation
-            Upgrades.linkingHolds(Upgrades.of(part, evaluation, from), evaluation, from)
+            Upgrades.linkingConstraints(Upgrades.of(part, evaluation, from), evaluation, from)
         }
     }
     document.copy(upgradeFrom = null, parts = upgraded.map { it.first }, snapLinks = document.snapLinks + upgraded.flatMap { it.second })

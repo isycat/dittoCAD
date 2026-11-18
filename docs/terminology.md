@@ -17,14 +17,15 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
 - **Model: things.** Elements are things a person has: volumes, sketches, construction planes, lines and points,
   composite elements, and the extensions and cuts (material added or taken away), face deletes and edge deletes that
   change a volume. Every element has its own row in the hierarchy. Nothing is hidden in another row.
-- **Model: operations.** Operations are things a person does: move, rotate, scale, align, hold. They change attributes
+- **Model: operations.** Operations are things a person does: move, rotate, scale, align, link. They change attributes
   of elements. They are never elements, never rows, and never stored.
 - **Model: attributes.** Things have attributes: location, rotation, scale, material. A rotation always has an axis the
   person picked (an edge, a round face's axis, a construction line, or X, Y or Z through a chosen point), never an
   implied global one. A face's location and rotation are attributes of the element the face belongs to. A face change
   that has to fork the solid is an extension and/or cut, a visible element.
 - **Model: links.** A dependency between attributes is a link, made the one way snapping makes it, and stored on the
-  attribute it drives: a face held to another face, a snap and a linked size are all links. There is no second system
+  attribute it drives: a face linked to another face (parallel, concentric, tangent, at a distance, in its plane), a
+  snap and a linked size are all links. There is no second system
   and no element for a dependency.
 - **Model: hierarchy.** The hierarchy of elements is not a timeline or a history. Its order follows dependencies and
   priority, never the order things were done.
@@ -39,8 +40,12 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
 
 These are not things in dittoCAD and no word for them is used anywhere a person reads, nor as a kind in the code:
 
-- **move**, **turn**, **hold** as elements or rows: moving, rotating and holding are operations that set attributes
-  (location, rotation) or make links. Never a Move, Turn or Hold row, kind or file entry.
+- **move**, **turn** as elements or rows: moving and rotating are operations that set attributes (location, rotation)
+  or make links. Never a Move or Turn row, kind or file entry.
+- **hold** for a dependency: a face kept parallel to, concentric with, tangent to, at a distance from or in the plane
+  of another is **linked** to it, a **parallel link**, a **concentric link**, and so on, made as snapping makes a link.
+  Never "hold", "held", "holds" for one, nor a row, kind or file entry for it. No radius or diameter of a face is kept
+  apart from what made it.
 - **timeline**, **history**, **feature order** for the hierarchy: the hierarchy of elements holds what a person has,
   ordered by dependencies and priority. Never "timeline", "history", "rollback".
 
@@ -100,6 +105,10 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   A volume read from a file is shown in the colour the file gives it until a material is chosen. Never "appearance",
   "texture", "finish", "shader", or "colour" for the whole choice; never "transparency" or "alpha" for opacity.
 - **parameter**: a named value elements and sizes read, edited in one place.
+- **locked** / **drivable** (of a parameter): a parameter is locked until made drivable. Locked, only editing the
+  parameter itself changes it: no drag of a size it gives, and no sketch being solved, changes it or leaves its link.
+  Drivable, a drag of a size it gives changes the parameter. Its field shows a closed lock or an open one, which a click
+  turns into the other. Never "fixed", "frozen", "driven" or "held" for it.
 - **link**: a lasting connection that keeps one thing following another (a sketch on a face, a face snapped to a face).
 
 ## What making and changing does

@@ -6,7 +6,6 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.model.document.EdgeReference
-import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
@@ -82,19 +81,11 @@ internal fun relationSizes(session: Session): List<Pair<DrivenSize, (String) -> 
     val move = relation.move ?: return@mapNotNull null
     val current = span.from.distanceTo(span.to)
     val size = DrivenSize(relation.kind.label, startingSize(current), span, measured = true, key = "$RELATION ${relation.kind.name}")
-    // A distance a constraint holds is that constraint's to set, never fought by a move of its own.
+    // A distance a link keeps is that link's to set, never fought by a move of its own.
     val faces = (session.view.selection as? Selection.Faces)?.faces.orEmpty()
-    val held = faces.takeIf {
-        relation.kind == RelationKind.BETWEEN_PLANES && it.size == 2
-    }?.let { (one, other) -> session.distanceHeld(one, other) }
     val linked = faces.takeIf { relation.kind == RelationKind.BETWEEN_PLANES && it.size == 2 }
         ?.let { (one, other) -> session.distanceLinked(one, other) }
     if (linked != null) return@mapNotNull size to { expression: String -> session.settingOffset(linked, expression) }
-    if (held != null) {
-        return@mapNotNull size to { expression: String ->
-            session.update(held.id) { it.copy(definition = (it.definition as FaceConstraintFeature).copy(distance = expression)) }
-        }
-    }
     size to { expression: String ->
         lengthOf(expression, session.evaluation.parameters.inScope)?.let { session.setSpan(move, it, current) }?.let { why ->
             session.refuse(

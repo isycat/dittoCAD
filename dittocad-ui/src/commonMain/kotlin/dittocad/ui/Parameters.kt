@@ -18,6 +18,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -118,6 +120,7 @@ private fun ParameterRow(
             Modifier.focusRequester(focus),
             name = { place -> ParameterName(session, scope, parameter, place) { renameProblem = it } },
             action = {
+                ParameterLock(session, scope, parameter)
                 if (pointed && !isNumber(parameter.expression)) {
                     InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
                 }
@@ -229,6 +232,30 @@ private fun NewParameterRow(
 private fun nameFrom(typed: String): String =
     typed.map { if (it == ' ') '_' else it }.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' }
         .dropWhile { it !in 'a'..'z' && it !in 'A'..'Z' }.joinToString("")
+
+/**
+ * Whether [parameter] is locked, always shown in its field: a closed lock, where only editing it changes it, or an open
+ * one, where dragging a size it gives changes it too. A click turns one into the other, one undo step.
+ */
+@Composable
+private fun ParameterLock(session: Session, scope: ParameterScope, parameter: Parameter) {
+    val drivable = parameter.drivable
+    Box(Modifier.testTag("$PARAMETER_LOCK:${parameter.name}")) {
+        InFieldButton(
+            if (drivable) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+            if (drivable) unlockedTip(parameter.name) else lockedTip(parameter.name),
+        ) { session.setParameterDrivable(scope, parameter.name, !drivable) }
+    }
+}
+
+/** What a locked parameter's lock says. */
+internal fun lockedTip(name: String): String = "Locked: dragging never changes $name. Click to let drags change it"
+
+/** What a drivable parameter's open lock says. */
+internal fun unlockedTip(name: String): String = "Drivable: dragging a size $name gives changes it. Click to lock it"
+
+/** Tags each parameter's lock, by the parameter's name after a colon. */
+const val PARAMETER_LOCK = "parameter-lock"
 
 /** A button small enough to sit inside a field without making it taller. */
 @Composable

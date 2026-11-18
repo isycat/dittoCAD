@@ -23,7 +23,7 @@ class FaceDragAreaTest {
 
         override val hasBesides = true
     }
-    private val session = Session(SampleModel.document(), SampleModel.TITLE, evaluations = engine)
+    private val session = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE, evaluations = engine)
 
     private fun settle() {
         while (waiting.isNotEmpty()) waiting.removeFirst()()

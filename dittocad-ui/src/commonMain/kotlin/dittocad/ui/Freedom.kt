@@ -41,7 +41,7 @@ internal fun FreedomMark(session: Session, part: PartId) {
 const val FREEDOM_MARK = "freedom-mark"
 
 private const val FOLLOWED = "Moves freely: the parts joined to it follow"
-private const val HELD_FAST = "Held fast by its joints"
+private const val HELD_FAST = "Fixed by its joints"
 private const val FREELY = "Freely: no joint holds it"
 private const val MOVES_FREELY = "Moves freely: no joint holds it"
 

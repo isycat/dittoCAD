@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.elementMaking
@@ -18,6 +19,9 @@ sealed interface Mover {
     data class Element(val element: ElementId) : Mover
 
     data class Part(val part: PartId) : Mover
+
+    /** A face, by its name, on [body] alone where it names one: its location and rotation, attributes of its element. */
+    data class Face(val face: FaceReference, val body: BodyId? = null) : Mover
 }
 
 /**
@@ -50,4 +54,5 @@ internal fun Session.moverName(mover: Mover): String = when (mover) {
     is Mover.Part -> document.partsById[mover.part]?.name.orEmpty()
     is Mover.Element -> part.elementsById[mover.element]?.name.orEmpty()
     is Mover.Volume -> part.featureOrNull(mover.feature)?.name.orEmpty()
+    is Mover.Face -> faceMoverName(mover)
 }

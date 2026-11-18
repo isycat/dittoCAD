@@ -28,7 +28,7 @@ import kotlin.test.assertEquals
 /** Every kind of value field keeps one rule (owner report 240): Enter takes what is typed, Escape puts the value back. */
 @OptIn(ExperimentalTestApi::class)
 class ValueKeysTest {
-    private val sample = Session(SampleModel.document(), SampleModel.TITLE)
+    private val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
     private val plate = FeatureId("F1")
 
     private fun SemanticsNodeInteraction.press(key: Key) = performKeyInput { pressKey(key) }

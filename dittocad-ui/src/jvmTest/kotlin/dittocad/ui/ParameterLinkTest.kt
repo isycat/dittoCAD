@@ -27,7 +27,7 @@ class ParameterLinkTest {
 
     @Test
     fun aValueTypedIntoAParameterDrivenSizeSetsTheParameter() {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
         sample.typeDistance("30 mm")
         assertEquals("30 mm", sample.thickness(), "the parameter takes the value")
         assertEquals("thickness", sample.distance().trim(), "the distance still follows it")
@@ -36,7 +36,7 @@ class ParameterLinkTest {
 
     @Test
     fun aSharedParameterStaysAndTheChangeIsSaid() {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
+        val sample = Session(SampleModel.document().unlocking("thickness", "hole"), SampleModel.TITLE)
         sample.setParameter("lip", "thickness / 2")
         sample.typeDistance("30 mm")
         assertEquals("20 mm", sample.thickness(), "another reads it: it stays")

@@ -61,9 +61,9 @@ private class Rename(private val from: String, private val to: String, private v
     private fun all(texts: List<String>) = texts.map(::maths)
 
     /** [parameter] with its expression renamed, and itself where it is [from] and [named]. */
-    fun parameter(parameter: Parameter, named: Boolean) = Parameter(
-        if (named && parameter.name == from) to else parameter.name,
-        maths(parameter.expression),
+    fun parameter(parameter: Parameter, named: Boolean) = parameter.copy(
+        name = if (named && parameter.name == from) to else parameter.name,
+        expression = maths(parameter.expression),
     )
 
     fun part(part: Part) = part.copy(
@@ -96,6 +96,7 @@ private class Rename(private val from: String, private val to: String, private v
                     about = (rotation.about as? RotationAxis.Principal)?.let { it.copy(origin = all(it.origin)) } ?: rotation.about,
                 )
             },
+            locations = definition.locations.map { it.copy(location = all(it.location)) },
         )
         is FaceConstraintFeature -> definition.copy(distance = maths(definition.distance))
         is PatternFeature -> definition.copy(

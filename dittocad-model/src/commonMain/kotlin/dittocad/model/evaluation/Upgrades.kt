@@ -38,15 +38,15 @@ object Upgrades {
     }
 
     /**
-     * [part], written by format version [from], with each face held in another's plane or at a distance from it a link,
-     * as now, and the links that hold them.
+     * [part], written by format version [from], with each face constrained to another made a link as now, and the
+     * links that keep them ([ConstraintsLinked]).
      */
-    fun linkingHolds(part: Part, evaluation: Evaluation, from: Int): Pair<Part, List<SnapLink>> =
-        if (from < HOLDS_LINKED) HoldsLinked(part, evaluation).linked() else part to emptyList()
+    fun linkingConstraints(part: Part, evaluation: Evaluation, from: Int): Pair<Part, List<SnapLink>> =
+        if (from < CONSTRAINTS_LINKED) ConstraintsLinked(part, evaluation, from).linked() else part to emptyList()
 
-    // Before 124 a face held to another was an element; before 121 a turn's line in numbers was read in the part's
-    // coordinates; before 119 a loop picked was kept as edges.
-    private const val HOLDS_LINKED = 124
+    // Before 126 a face constrained to another was an element; before 121 a turn's line in numbers was read in the
+    // part's coordinates; before 119 a loop picked was kept as edges.
+    private const val CONSTRAINTS_LINKED = 126
     private const val LINES_IN_ELEMENTS = 121
     private const val CHAINS = 119
 }

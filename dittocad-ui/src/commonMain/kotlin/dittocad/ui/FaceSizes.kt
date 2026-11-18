@@ -243,7 +243,8 @@ internal fun sameRadius(a: Annotation, b: Annotation.Radius): Boolean {
 /**
  * Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to
  * [expression]. Where the number is a parameter and a plain value is typed, the link is kept: the parameter is set,
- * where [feature] alone reads it; else the number is set and the heads-up place says it no longer follows it.
+ * where [feature] alone reads it; else the number is set and the heads-up place says it no longer follows it. A locked
+ * parameter is neither set nor left: the heads-up place says it is locked.
  */
 internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) {
     size.drive?.let { drive ->
@@ -253,6 +254,10 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
     val parameter = size.expression.trim().takeIf { name -> part.parameters.any { it.name == name } }
     val plain = parseMaths(expression).valueOrNull()?.readNames()?.isEmpty() == true
     if (parameter != null && plain) {
+        if (parameter in lockedParameters()) {
+            view.announce("$parameter is locked: unlock it to change it here")
+            return
+        }
         if (evaluation.owns(feature, parameter, part)) {
             setParameter(parameter, expression)
             return

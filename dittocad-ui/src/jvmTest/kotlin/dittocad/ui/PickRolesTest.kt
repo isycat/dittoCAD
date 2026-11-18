@@ -47,7 +47,7 @@ class PickRolesTest {
         assertTrue(workspace.runCommand(RoleCommands.SWAP_ROLES))
         val roles = assertNotNull(session.pickRoles())
         assertEquals(0.0 to 20.0, roles.moves.z to roles.stays.z, "swapped: the bottom moves, the top stays")
-        assertTrue(workspace.runCommand(Commands.HOLD_DISTANCE))
+        assertTrue(workspace.runCommand(Commands.LINK_DISTANCE))
         // The bottom's extension or cut is linked to the top (Model: links).
         val moved = assertIs<FaceMoveFeature>(session.part.features.last().definition)
         val held = assertIs<Anchor.OnFace>(session.document.snapLinks.single().to)

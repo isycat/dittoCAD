@@ -1050,7 +1050,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val definition = (feature.definition as? SketchFeature)?.let { "sketch " + fronts.sketchTexts.of(feature.id, it.sketch) }
             ?: feature.definition
         val parts = listOf(
-            feature.id, definition, feature.apart, read, sketched, feature.faceRotations,
+            feature.id, definition, feature.apart, read, sketched, feature.faceRotations, feature.faceLocations,
             run.datumKeyOf(
                 feature,
             ),
@@ -1133,7 +1133,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             is FaceMoveFeature -> modified(
                 run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) }
-                    .let { moved -> turning.rotated(definition.rotations, moved, tolerance) },
+                    .let { moved ->
+                        turning.rotated(definition.rotations, turning.located(definition.locations, moved, tolerance), tolerance)
+                    },
             )
             is FaceConstraintFeature -> modified(
                 Constraining(run.part, tolerance) { throw FeatureFailure(it) }.held(

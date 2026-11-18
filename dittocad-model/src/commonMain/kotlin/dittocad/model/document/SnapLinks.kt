@@ -19,7 +19,10 @@ data class SnapLink(val handle: SnappedHandle, val to: Anchor, val offset: Strin
 @Serializable
 data class SnappedHandle(val part: PartId, val of: HandleOwner, val names: List<String>, val from: List<Double> = emptyList())
 
-/** What a handle belongs to: a feature, an element's placement, or the part's own place among the document's parts. */
+/**
+ * What a handle belongs to: a feature, an element's placement, a face's location and rotation (format 126), or the
+ * part's own place among the document's parts.
+ */
 @Serializable
 sealed interface HandleOwner {
     @Serializable
@@ -29,6 +32,11 @@ sealed interface HandleOwner {
     @Serializable
     @SerialName("element")
     data class Element(val element: ElementId) : HandleOwner
+
+    /** A face's own place, its location and rotation, wherever they are held; on [body] alone where it is named. */
+    @Serializable
+    @SerialName("face")
+    data class Face(val face: FaceReference, val body: BodyId? = null) : HandleOwner
 
     @Serializable
     @SerialName("part")

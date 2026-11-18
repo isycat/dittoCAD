@@ -39,6 +39,7 @@ import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
 import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
@@ -209,6 +210,7 @@ private fun Session.heldBy(link: SnapLink): String {
     val whose = when (val owner = link.handle.of) {
         is HandleOwner.Feature -> document.parts.firstOrNull { it.id == link.handle.part }?.featureOrNull(owner.feature)?.name
         is HandleOwner.Element -> document.parts.firstOrNull { it.id == link.handle.part }?.elementsById?.get(owner.element)?.name
+        is HandleOwner.Face -> document.parts.firstOrNull { it.id == link.handle.part }?.let { Names.ofFace(it, owner.face.value) }
         HandleOwner.Part -> document.partsById[link.handle.part]?.name
     }.orEmpty()
     return "$whose's ${link.handle.names.joinToString(", ") { it.lowercase() }}"
