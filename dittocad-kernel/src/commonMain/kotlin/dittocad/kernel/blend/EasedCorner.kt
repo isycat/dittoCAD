@@ -26,8 +26,18 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.math.tan
 
-/** A size easing [from] one value [to] another, over at most [room] of an edge, its rate along the edge [steepest] at most. */
-internal class Ease(val from: Double, val to: Double, val room: Double, val steepest: Double = Double.POSITIVE_INFINITY)
+/**
+ * A size easing [from] one value [to] another, over at most [room] of an edge, its rate along the edge [steepest] at
+ * most; over at most [roundRoom] to keep its canal regular all round, which leaves the edge's far end for whatever the
+ * blend meets there.
+ */
+internal class Ease(
+    val from: Double,
+    val to: Double,
+    val room: Double,
+    val steepest: Double = Double.POSITIVE_INFINITY,
+    val roundRoom: Double = room,
+)
 
 /** How a unit of size moves a blend's balls' centres: by [lift] off its edge and, round a circle, [spread] out from its centre. */
 internal class Lay(val lift: Vec3, val spread: Double, val convex: Boolean)
@@ -83,7 +93,7 @@ internal class EasedStretch(
     private val curve: Curve = base.curve
     private val perLength = (curve as? Circle)?.let { 1.0 / it.radius } ?: 1.0
     private val easing = abs(from - to)
-    private val length = lengthFor(ease)
+    private val length = lengthFor(ease, curve is Line)
 
     /** The base's parameter at [at], and where the easing ends, along the edge away from [at]. */
     val start = base.parameterOf(at.position)
@@ -141,14 +151,18 @@ internal class EasedStretch(
         /**
          * How long a stretch [ease] takes along a straight edge: 2.5·√(size·easing), or as long as keeps its rate within
          * its steepest, and longer, a tenth at a time, where the size bends too sharply for the canal's circles to keep
-         * apart where the blend lies; within its room.
+         * apart all round it, along a [straight] edge within its round room; where that is too short, or round an arc,
+         * the least within its room that keeps them apart where the blend lies.
          */
-        fun lengthFor(ease: Ease): Double {
+        fun lengthFor(ease: Ease, straight: Boolean = true): Double {
             val (from, to) = ease.from to ease.to
             val easing = abs(from - to)
             val least = maxOf(EASED * sqrt(maxOf(from, to) * easing), STEEPEST * easing / ease.steepest)
-            return generateSequence(least) { it * LONGER }.takeWhile { it < ease.room }
-                .firstOrNull { Easing(from, to, 0.0, it).keepsCirclesApart(1.0) } ?: minOf(least, ease.room)
+            val lengths = { room: Double -> generateSequence(least) { it * LONGER }.takeWhile { it < room } }
+            val allRound = lengths(ease.roundRoom).firstOrNull { Easing(from, to, 0.0, it).keepsCirclesApart(1.0, true) }
+            return allRound.takeIf { straight }
+                ?: lengths(ease.room).firstOrNull { Easing(from, to, 0.0, it).keepsCirclesApart(1.0) }
+                ?: minOf(least, ease.room)
         }
 
         /** A stretch along [onward]'s edge from [at], between [plane] and its side, laid as its sweep or rim has it. */
@@ -206,6 +220,7 @@ internal class EasedCorner(
             section.size,
             room,
             SPARE / tan((arc.edge.end - arc.edge.start) / 2),
+            EasedStretch.lengthOf(partner.edge) * SHARED,
         ),
     )
 

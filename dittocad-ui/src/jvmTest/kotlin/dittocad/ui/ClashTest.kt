@@ -180,6 +180,18 @@ class ClashTest {
         assertEquals(emptyList(), search.found().uncompared)
     }
 
+    /** A clash shows as soon as its pair is answered, before the other pairs are asked; a pair answered clear shows nothing anew. */
+    @Test
+    fun aClashShowsAsSoonAsItIsFound() {
+        val opened = Session(three, "at once")
+        val search = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        search.step()
+        assertTrue(!search.settling, "two pairs still to ask")
+        val first = assertNotNull(search.toShow(null), "the first clash, shown at once")
+        assertEquals(1, first.clashes.size)
+        assertNull(search.toShow(first), "nothing new to show for what is shown")
+    }
+
     /** A search dropped stops, the pair it is in the middle of included, and a later one stands for it. */
     @Test
     fun aSearchDroppedAsksNoMore() {
@@ -206,7 +218,7 @@ class ClashTest {
         val start = Booleans.runs
         behind.waiting.removeFirst()()
         assertEquals(start + 1, Booleans.runs, "one pair answered: the first two parts, which the edit leaves be")
-        assertNull(crowded.clashing, "nothing shown yet")
+        assertEquals(1, crowded.clashes().size, "its clash shown at once")
         val third = crowded.document.parts.last().id
         crowded.changeDocument(Joining.placing(crowded.document, mapOf(third to Transform.translation(Vec3(0.0, 6.0, 0.0)))))
         while (behind.waiting.isNotEmpty()) behind.waiting.removeFirst()()

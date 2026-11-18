@@ -426,7 +426,7 @@ object Commands {
             Icons.AutoMirrored.Outlined.ArrowBack,
             available = {
                 it.hasPart { session ->
-                    session.view.selection != Selection.Empty || session.view.editing != null || session.view.inPart ||
+                    session.gesturing || session.view.selection != Selection.Empty || session.view.editing != null || session.view.inPart ||
                         session.view.isolated ||
                         session.view.sketch.feature != null || session.view.reaching != null || session.view.sketch.placing ||
                         session.view.pickingFace != null
@@ -869,6 +869,8 @@ private fun back(session: Session) {
     val sketch = view.sketch
     val editing = view.editing
     when {
+        // A drag under way is taken back first, as if it had never begun, as undo takes it back (report 578).
+        session.gesturing && session.openTool() == null -> session.undo()
         view.reaching != null -> view.reaching = null
         view.pickingFace != null -> view.pickingFace = null
         view.pickingForParts != null -> view.pickingForParts = null

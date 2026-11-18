@@ -150,7 +150,10 @@ model. Three rules apply this in a Boolean or a face edit:
   teeth in line contact cross at a third of a degree). Two vertices a curve would stop at that lie at one place on it,
   nearer each other along it than either lies off it, are one stop: the nearer vertex. Every vertex accepted this way is
   recorded with its distance (`loosened`). Only the ends of loose edges get this extra reach. All other vertices are
-  held to the working resolution.
+  held to the working resolution, but for one that lies within it of both surfaces a curve is where they meet: that
+  one is reached as far off as the resolution over the sine of their crossing angle, up to twice the resolution. A
+  file's edge a fraction of a micron off its face, crossing the other solid's face beside its end, is split at that
+  end, which the curve passes that far off where the faces cross shallowly.
 - **Inherited defects are not new failures.** After an operation, the check runs on the result. A finding the result
   shares with an operand (the same kind, at the same place, no larger), or one that lies along a loose operand edge or
   at a vertex recorded in `loosened`, came from the file, and the operation is not refused for it
@@ -251,7 +254,10 @@ of the volume, or of the face inside a rim narrower than the blend. The result i
 Faces are edited on any body, one read from a file as well as one made here. `Rounds` and `ChamferMoves` find the
 fillets and chamfers a body has, whatever made them, so that they can be taken off, resized, or carried with a face
 that moves. A face moved along its normal goes onto its surface's offset, and every vertex and edge round it is found
-again where the moved surfaces meet (`Resurfacing`). A round beside it that the move parts from a face it runs into is
+again where the moved surfaces meet (`Resurfacing`). A file's B-spline face beside it is run on past where the file
+ends its surface: by the motion its net repeats by where it does, round a thread's helix, straight round a revolved
+wall or along a swept one (`screwedOnPast`), and else straight on from its border; a corner past the end of an edge
+between two faces that stay is followed along where they meet (`ThreadEndPullTest`). A round beside it that the move parts from a face it runs into is
 rolled anew between the two (`RoundAnew`): along a line as a cylinder, round a circle as a torus, and along an ellipse,
 as between a flat face and a bore slanted to it, and along a middle line with no closed form, traced where the two
 offsets meet, as the pipe a ball sweeps (`SlantedRimRoundTest`, `TracedRoundMoveTest`). Two rounds made anew that

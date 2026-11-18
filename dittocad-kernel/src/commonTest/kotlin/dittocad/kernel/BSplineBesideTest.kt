@@ -1,8 +1,14 @@
 package dittocad.kernel
 
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Meeting
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.hessian
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -30,8 +36,44 @@ class BSplineBesideTest {
         assertTrue(searched <= POINTS, "$searched searches of the whole wall for the bend at $POINTS points; each was 7")
     }
 
+    /**
+     * A point brought onto where two spline walls cross, by Newton's method, finds each step's point on each wall from the
+     * last step's: each wall's whole spread is searched once, for the first point, however many steps it takes. Every step
+     * searched both walls whole, the most of the RC buggy's clash search.
+     */
+    @Test
+    fun aPointBroughtOntoWhereTwoWallsCrossSearchesEachWallWholeOnce() {
+        val (wall, across) = wall() to
+            wall().let { w ->
+                BSplineSurface(3, 3, w.knotsU, w.knotsV, w.net.map { row -> row.map { Vec3(it.x, it.z + 6.0, it.y - 4.0) } })
+            }
+        val (before, acrossBefore) = wall.searches to across.searches
+        val met = Meeting(wall, across).nearest(Vec3(6.0, 4.0, 1.0))
+        assertTrue(met != null, "the point settles on the curve")
+        assertTrue(
+            wall.searches - before <= 1 && across.searches - acrossBefore <= 1,
+            "${wall.searches - before} and ${across.searches - acrossBefore} searches",
+        )
+    }
+
+    /**
+     * Where a circle crosses a spline wall, its roots are found point after point beside the last: a point within a
+     * hundred tolerances of the wall is found from the last one's nearest, not over the wall's whole spread.
+     */
+    @Test
+    fun aCircleCrossingAWallSearchesItWholeFewTimes() {
+        val wall = wall()
+        val circle = Circle(Frame(Vec3(6.0, 6.0, 0.0), Vec3.X, Vec3.Z), 3.0)
+        val before = wall.searches
+        val met = curveSurfaceContact(circle, 0.0, 2 * PI, wall, Tolerance.DEFAULT)
+        val searched = wall.searches - before
+        assertTrue(met.parameters.size == 2, "the circle crosses the wall twice: ${met.parameters}")
+        assertTrue(searched <= MOST_ALONG, "$searched searches of the whole wall along the circle")
+    }
+
     private companion object {
         const val PIECES = 6
         const val POINTS = 5
+        const val MOST_ALONG = 70
     }
 }

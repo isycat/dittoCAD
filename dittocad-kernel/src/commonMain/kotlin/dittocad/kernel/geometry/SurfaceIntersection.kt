@@ -49,8 +49,23 @@ fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null
         a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
+        a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
         else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going)
     }
+
+/**
+ * Whether two pipes about one spine keep apart: one's balls the other's grown or shrunk by one size all along, as a
+ * blend and its offset under a shell's walls are. They are the envelopes of concentric balls, which never meet.
+ */
+private fun apart(a: Pipe, b: Pipe, tolerance: Tolerance): Boolean {
+    if (!a.spine.coincidesWith(b.spine, tolerance)) return false
+    val span = (a.spine as? EasedSpine)?.span ?: (0.0..1.0)
+    val gaps = (0..APART_SAMPLES).map { k -> span.start + (span.endInclusive - span.start) * k / APART_SAMPLES }
+        .map { u -> a.radiusAt(u) - b.radiusAt(u) }
+    return abs(gaps.first()) > tolerance.linear && gaps.all { abs(it - gaps.first()) <= tolerance.linear }
+}
+
+private const val APART_SAMPLES = 16
 
 /**
  * The curves along which two surfaces touch without crossing, within [region]. A plane touches a cone along a curve only

@@ -105,6 +105,45 @@ class BoxTreeTest {
         assertTrue(asked <= WIDE_ASKED * 300, "a wide reach asked ${asked / 300.0} boxes on average of $count")
     }
 
+    /**
+     * Points that do not count, as a surface's points nearer where its net closes than any within reach, are passed
+     * over a node at a time where the node's box says none of its points count: the largest is the one a scan finds,
+     * and the points with the largest sizes, packed round where they do not count, are not asked one by one.
+     */
+    @Test
+    fun nodesWhosePointsDoNotCountAreNotRead() {
+        val count = 2000
+        // Half packed close round the origin, as a surface's points crowd where its net closes to a point.
+        val points = List(count) { point(if (it % 2 == 0) 5.0 else 100.0) }
+        val sizes = DoubleArray(count) { 1.0 / (points[it].length + 1e-3) }
+        val tree = BoxTree(points.map { Aabb(it, it) }, sizes)
+        val asked = (0 until 300).map {
+            val at = point(50.0)
+            val margin = random.nextDouble(60.0, 120.0)
+            val clear = random.nextDouble(20.0, 60.0)
+            val counts = { p: Vec3 -> p.distanceTo(at) <= margin && p.length >= clear }
+            val holds = { box: Aabb ->
+                val far = Vec3(maxOf(-box.min.x, box.max.x), maxOf(-box.min.y, box.max.y), maxOf(-box.min.z, box.max.z))
+                val gap = Vec3(
+                    maxOf(box.min.x - at.x, 0.0, at.x - box.max.x),
+                    maxOf(box.min.y - at.y, 0.0, at.y - box.max.y),
+                    maxOf(box.min.z - at.z, 0.0, at.z - box.max.z),
+                )
+                far.length >= clear && gap.length <= margin
+            }
+            val calls = intArrayOf(0, 0)
+            val read = { at: Int -> { index: Int -> calls[at]++.let { if (counts(points[index])) sizes[index] else Double.NaN } } }
+            val found = tree.largest(at, margin, holds, read(0))
+            assertEquals(points.indices.filter { counts(points[it]) }.maxOfOrNull { sizes[it] }, found, "the largest near $at")
+            assertEquals(found, tree.largest(at, margin, read(1)), "the largest near $at, every node read")
+            calls[0] to calls[1]
+        }.let { all -> all.sumOf { it.first } to all.sumOf { it.second } }
+        assertTrue(
+            asked.first * PASSED_OVER <= asked.second,
+            "points that do not count asked ${asked.first / 300.0} boxes on average, ${asked.second / 300.0} read",
+        )
+    }
+
     /** Whether any box near a point is a hit is what a scan says, nodes that cannot hold one passed over. */
     @Test
     fun anyNearAPointIsWhatAScanSays() {
@@ -129,5 +168,8 @@ class BoxTreeTest {
     private companion object {
         // The most boxes a wide reach asks on average, of 2000: 18 before the halves were read the likelier first.
         const val WIDE_ASKED = 6
+
+        /** How many times fewer boxes are asked where nodes whose points do not count are passed over. */
+        const val PASSED_OVER = 4
     }
 }

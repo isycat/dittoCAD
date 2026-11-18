@@ -543,13 +543,26 @@ internal class UiRun(
         }?.boundsInRoot
     } ?: fail("$name: no model view")
 
-    /** A click at [at], on [what], the pointer moved there first, with frames between as a user's would have. */
-    fun clickAt(at: Offset, what: String, button: PointerButton = PointerButton.Primary) {
+    /**
+     * A click at [at] on [what]; or, given [dragTo], a press there dragged to it in [DRAG_STEPS] steps, a frame each, the
+     * primary button held, [held] done before it is let go, as a part is grabbed and moved.
+     */
+    fun clickAt(at: Offset, what: String, button: PointerButton = PointerButton.Primary, dragTo: Offset? = null, held: () -> Unit = {}) {
         step("moving to $what") { move(at, pressed = false) }
         frame("the frame over $what")
-        step("a click on $what") {
-            press(at, button)
-            release(at, button)
+        if (dragTo == null) {
+            step("a click on $what") {
+                press(at, button)
+                release(at, button)
+            }
+        } else {
+            step("pressing on $what") { press(at, button) }
+            for (i in 1..DRAG_STEPS) {
+                step("dragging $what") { move(at + (dragTo - at) * (i.toFloat() / DRAG_STEPS), pressed = true) }
+                frame("the frame of $what dragged")
+            }
+            held()
+            step("letting go of $what") { release(dragTo, button) }
         }
         repeat(APART_FRAMES) { frame("the frame after the click on $what") }
     }

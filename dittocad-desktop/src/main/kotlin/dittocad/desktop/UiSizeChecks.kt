@@ -1,8 +1,15 @@
 package dittocad.desktop
 
+import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.geometry.Plane
+import dittocad.model.document.PartId
+import dittocad.model.evaluation.assembly
+import dittocad.model.evaluation.patternHolding
 import dittocad.ui.Selection
+import dittocad.ui.Session
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Picking
+import java.awt.event.KeyEvent
 import kotlin.math.abs
 
 private const val UPRIGHT = 1e-6
@@ -27,3 +34,79 @@ internal fun UiRun.faceSizes(): String {
     }
     return "picked the side ${side.face.name.value} of a box: its sizes drawn"
 }
+
+/**
+ * `part-drag`: the document looked at whole, a part not picked pressed on and dragged turns the view and moves nothing;
+ * picked whole, it is grabbed and dragged; Escape while the button is still down takes it back and leaves nothing to
+ * undo; dragged again and let go, one step, which undo takes back (report 578).
+ */
+internal fun UiRun.partDrag(session: Session): String {
+    step("looking at the document whole, parts let pass through each other") {
+        session.view.enterPart(null)
+        session.view.select(Selection.Empty)
+        // Parts of an assembly touch: dragged into one, a part stops there, which is not what this checks.
+        session.view.dragThrough = true
+    }
+    val (part, at) = grabPoint(session)
+    // Not picked, a part pressed on and dragged is the view's: it orbits, and nothing moves.
+    val untouched = session.document
+    val camera = session.view.camera
+    clickAt(at, "a part not picked, to orbit", dragTo = at + Offset(DRAG_PIXELS, 0f))
+    if (session.document != untouched) fail("$name: a drag on a part not picked moved it")
+    if (session.view.camera == camera) fail("$name: a drag on a part not picked did not turn the view")
+    // Picked whole, as its row picks it, it is grabbed where it is pressed.
+    step("picking the part whole") { session.view.select(Selection.Part(part)) }
+    val grabbedAt = faceMiddleOf(session, part) ?: fail("$name: the part is out of view once the view turned")
+    val before = session.document
+    val history = session.undoSteps.size
+    val away = grabbedAt + Offset(DRAG_PIXELS, DRAG_PIXELS / 2)
+    clickAt(grabbedAt, "a part, taken back by Escape", dragTo = away) {
+        if (session.document == before) {
+            val says = session.view.partDragSays
+            fail("$name: a part pressed on and dragged did not move: picked ${session.view.selection}, it says $says")
+        }
+        if (session.view.selection != Selection.Part(part)) fail("$name: the part dragged is no longer picked: ${session.view.selection}")
+        key(KeyEvent.VK_ESCAPE, what = "Escape mid-drag")
+    }
+    settled(session, "the drag taken back")
+    if (session.document != before || session.undoSteps.size != history) fail("$name: Escape mid-drag did not take the part back")
+    clickAt(grabbedAt, "a part, let go", dragTo = away)
+    settled(session, "the part moved")
+    if (session.document == before || session.undoSteps.size != history + 1) fail("$name: a part dragged is not one step")
+    step("undoing the drag") { session.undo() }
+    settled(session, "the drag undone")
+    if (session.document != before) fail("$name: undo did not put the part back")
+    return "orbited over ${session.document.part(
+        part,
+    ).name} unpicked; picked, dragged it, Escape took it back, dragged again as one step, undone"
+}
+
+/** Where [part]'s flat face in view nearest the view's middle is on the window; null where none is in view. */
+private fun UiRun.faceMiddleOf(session: Session, part: PartId): Offset? = runCatching { grabPoint(session, part).second }.getOrNull()
+
+/**
+ * A point of the model view nearest its middle where a part, or [only] that part, is under the pointer, and that part:
+ * looked for by casting the view's rays over its middle half, every [GRAB_STEP] pixels, nearest the middle first.
+ */
+internal fun UiRun.grabPoint(session: Session, only: PartId? = null): Pair<PartId, Offset> {
+    val bounds = modelViewBounds()
+    return step("finding a part to grab") { grabIn(session, bounds, only) }
+        ?: fail("$name: no part under the model view's middle half to grab")
+}
+
+private fun grabIn(session: Session, bounds: androidx.compose.ui.geometry.Rect, only: PartId?): Pair<PartId, Offset>? {
+    val (width, height) = bounds.width.toInt() to bounds.height.toInt()
+    val picking = Picking(session.view.drawing.scene)
+    val camera = session.view.camera
+    val points = (height / 4 until height - height / 4 step GRAB_STEP).flatMap { y ->
+        (width / 4 until width - width / 4 step GRAB_STEP).map { x -> x to y }
+    }.sortedBy { (x, y) -> Offset((x - width / 2).toFloat(), (y - height / 2).toFloat()).getDistance() }
+    return points.firstNotNullOfOrNull { (x, y) ->
+        picking.faceAt(camera.ray(x.toDouble(), y.toDouble(), width, height))?.let { face -> session.view.drawing.partOf(face.body) }
+            ?.takeIf { part -> (only == null || part == only) && session.document.patternHolding(part) == null }
+            ?.let { part -> part to bounds.topLeft + Offset(x.toFloat(), y.toFloat()) }
+    }
+}
+
+private const val DRAG_PIXELS = 80f
+private const val GRAB_STEP = 24

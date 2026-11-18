@@ -281,6 +281,9 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]). */
     val bounds: Aabb by cached { boxFrom(edges.map(Edge::bounds).reduce(Aabb::union)) }
 
+    /** A box holding the face whole ([extentOf]), worked out once: a pipe's asks where its points lie along the spine. */
+    internal val extent: Aabb by cached { extentOf(this) }
+
     /** The boundary in the surface's parameters, by which a face on a surface no plane scans is located. */
     internal val rim: ParameterRim by cached { ParameterRim.of(this) }
 

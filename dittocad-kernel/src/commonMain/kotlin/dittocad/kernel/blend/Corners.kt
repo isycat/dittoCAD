@@ -58,7 +58,7 @@ internal class Joint(
 internal class Past(val at: Vertex, val gone: Set<Edge>, val ends: Map<Edge, Vertex>, val links: Map<Face, List<Edge>>)
 
 /** The share of an edge a stretch easing at one end may take where another eases at its other. */
-private const val SHARED = 0.45
+internal const val SHARED = 0.45
 
 /** The corner of a blend at a vertex where three planar faces meet, built in closed form from the sweeps' contact lines and surfaces. */
 internal class Corners(
@@ -97,7 +97,13 @@ internal class Corners(
         val onward = if (edge != null && section != null) onwardFrom(vertex, turns, edges, edge, section) else null
         val sides = sweep?.let { listOf(it.forward, it.backward) } ?: listOfNotNull(arc?.plane, arc?.wall)
         return onward?.let { (way, plane) ->
-            val ease = Ease(checkNotNull(section).size, 0.0, roomAlong(way.edge, vertex))
+            val ease = Ease(
+                checkNotNull(section).size,
+                0.0,
+                roomAlong(way.edge, vertex),
+                roundRoom =
+                EasedStretch.lengthOf(way.edge) * SHARED,
+            )
             FadedEnd(vertex, checkNotNull(edge), ease, plane to sides.single { it !== plane }, way, cornerName(faces))
                 .takeIf { it.fits }?.joint()
         }

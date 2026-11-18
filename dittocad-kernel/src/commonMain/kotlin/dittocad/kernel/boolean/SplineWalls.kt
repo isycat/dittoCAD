@@ -6,11 +6,13 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.followedBy
 import dittocad.kernel.geometry.layings
 import dittocad.kernel.geometry.runOnPastBorders
+import dittocad.kernel.geometry.screwedOnPast
 import dittocad.kernel.geometry.smoothAcross
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.over
 import kotlin.math.abs
 
 /** Faces, some laid on [walls]: surfaces each made of pieces a file wrote apart and that close on themselves together. */
@@ -154,9 +156,13 @@ private const val WEIGHT_CLOSE = 1e-9
 fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double = runOnReach(Double.POSITIVE_INFINITY)): Body {
     val moved = faces.firstOrNull { it.name == face } ?: return this
     val edges = moved.edges.toSet()
+    // A file's wall repeats as nearly as the file was written: its rows are held to the solid's own resolution.
+    val fit = tolerance.over(this)
     val run = faces.map { other ->
         val surface = other.surface as? BSplineSurface
-        val on = surface?.takeIf { other !== moved && other.edges.any { it in edges } }?.runOnPastBorders(reach, tolerance)
+        val on = surface?.takeIf { other !== moved && other.edges.any { it in edges } }?.let { wall ->
+            wall.screwedOnPast(reach, fit)?.takeIf { other.liesAlike(wall, it, fit) } ?: wall.runOnPastBorders(reach, tolerance)
+        }
         if (on == null || on === surface) other else Face(on, other.forward, other.loops, other.name, other.origins)
     }
     return if (run.indices.all { run[it] === faces[it] }) this else Body(run)
@@ -183,3 +189,18 @@ private const val RUN_PAST = 4.0
 
 /** How many times shorter than the most a B-spline wall may run on. */
 private const val RUN_LEAST = 256.0
+
+/**
+ * Whether this face lies on [run] as it lies on [wall]: its edges, at their ends and between, as far from the one as
+ * from the other, within the tolerance. A wall run on by the motion its net repeats by leaves out the pieces a file's
+ * clamped ends bend in by; a face that reaches into those is not on it.
+ */
+private fun Face.liesAlike(wall: Surface, run: Surface, tolerance: Tolerance): Boolean = edges.all { edge ->
+    (0..ALIKE_POINTS).all { k ->
+        val p = edge.curve.point(edge.start + (edge.end - edge.start) * k / ALIKE_POINTS)
+        abs(run.signedDistance(p) - wall.signedDistance(p)) <= tolerance.linear
+    }
+}
+
+/** The pieces each edge of a face is checked in, at their ends, for lying on a wall run on as on the wall. */
+private const val ALIKE_POINTS = 8

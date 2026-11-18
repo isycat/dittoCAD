@@ -45,13 +45,7 @@ class ElbowRimTest {
     private fun volume(r: Double, size: Double, round: Boolean): Double? {
         val runs = SIDES.map { it - 2 * r }
         val easings = runs.zip(OUTWARD_ENDS).map { (run, outward) ->
-            EasedStretch.lengthFor(
-                Ease(
-                    size,
-                    r,
-                    run * if (outward == 2) SHARED else 1.0,
-                ),
-            )
+            EasedStretch.lengthFor(Ease(size, r, run * if (outward == 2) SHARED else 1.0, roundRoom = run * SHARED))
         }
         if (easings.any { !Easing(size, r, 0.0, it).keepsCirclesApart(1.0) }) return null
         val ends = OUTWARD_ENDS.zip(runs.zip(easings)).sumOf { (outward, run) ->

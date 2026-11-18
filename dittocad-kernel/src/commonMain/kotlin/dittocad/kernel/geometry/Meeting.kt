@@ -186,14 +186,35 @@ internal class Meeting(val first: Surface, val second: Surface) {
     fun projectOnto(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3 = projection(near, direction, beside, from)
         ?: unsettled(near, stepping(near, inPlane(near, direction)).toList().takeLast(STEPS_SAID))
 
-    /** The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle. */
-    fun nearest(near: Vec3): Vec3? = settled(near) { p ->
-        val na = first.gradient(p)
-        val nb = second.gradient(p)
-        val c = na dot nb
-        val fa = first.signedDistance(p)
-        val fb = second.signedDistance(p)
-        (na * (fa - c * fb) + nb * (fb - c * fa)) / (1.0 - c * c)
+    /**
+     * The point of the curve nearest [near], by Newton's method with least-norm steps, or null where it does not settle.
+     * Each step's point is found on a spline surface from the last step's ([Sheet]): Newton's method follows one sheet of
+     * each distance from where it starts, and searching each surface's whole spread again at every step, as each step
+     * of every knot of every trace did, was most of the clash search's work on the RC buggy.
+     */
+    fun nearest(near: Vec3): Vec3? {
+        val (a, b) = Sheet(first, near) to Sheet(second, near)
+        return settled(near) { p ->
+            val (na, fa) = a.at(p)
+            val (nb, fb) = b.at(p)
+            val c = na dot nb
+            (na * (fa - c * fb) + nb * (fb - c * fa)) / (1.0 - c * c)
+        }
+    }
+
+    /**
+     * One surface's sheet of the distance a Newton search follows from [start]: a spline's nearest point searched for from
+     * the last one's, the first from the whole spread; any other surface's in closed form.
+     */
+    private class Sheet(private val surface: Surface, start: Vec3) {
+        private var at: Vec2? = (surface as? BSplineSurface)?.parameters(start)
+
+        /** The gradient of the surface's signed distance at [p], and the distance. */
+        fun at(p: Vec3): Pair<Vec3, Double> {
+            val spline = surface as? BSplineSurface ?: return surface.gradient(p) to surface.signedDistance(p)
+            val uv = spline.parametersNear(p, checkNotNull(at), Double.POSITIVE_INFINITY).also { at = it }
+            return spline.distanceGradient(p, uv) to ((p - spline.point(uv)) dot spline.normal(uv))
+        }
     }
 
     /**

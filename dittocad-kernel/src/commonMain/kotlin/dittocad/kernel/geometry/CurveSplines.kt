@@ -143,8 +143,8 @@ internal fun Curve.asCubic(from: Double, to: Double, tolerance: Double): BSpline
 
 /**
  * The curve at [point], its direction [derivative], from [from] to [to] as a cubic B-spline through points of it, its
- * direction there at each: a span halved until its middle and quarters lie within [tolerance] of the curve, or it is
- * [SMALLEST_SPAN] of the whole long.
+ * direction there at each: a span halved until it lies within [tolerance] of the curve at its middle and quarters, or
+ * it is [SMALLEST_SPAN] of the whole long.
  */
 private fun hermiteThrough(
     point: (Double) -> Vec3,
@@ -152,30 +152,68 @@ private fun hermiteThrough(
     from: Double,
     to: Double,
     tolerance: Double,
-): BSplineCurve {
+): BSplineCurve = hermitesThrough(listOf(point to derivative), from, to, tolerance).single()
+
+/**
+ * Each of [curves], a point and a direction at each parameter, from [from] to [to] as a cubic B-spline through points
+ * of it, its direction there at each, all cut at the same places: a span halved until each lies within [tolerance] of
+ * its curve at the span's middle and quarters, or it is [SMALLEST_SPAN] of the whole long.
+ */
+private fun hermitesThrough(
+    curves: List<Pair<(Double) -> Vec3, (Double) -> Vec3>>,
+    from: Double,
+    to: Double,
+    tolerance: Double,
+    breaks: List<Double> = emptyList(),
+): List<BSplineCurve> {
     val range = to - from
-    fun piece(a: Double, b: Double): List<Vec3> {
+    fun piece(curve: Pair<(Double) -> Vec3, (Double) -> Vec3>, a: Double, b: Double): List<Vec3> {
+        val (point, derivative) = curve
         val third = (b - a) / 3
         return listOf(point(a) + derivative(a) * third, point(b) - derivative(b) * third, point(b))
     }
 
     // A cubic's point a share [s] along, by its Bernstein weights: its degree is its inner points' binomial.
-    fun along(a: Double, b: Double, s: Double): Vec3 = piece(a, b).let { (c1, c2, end) ->
-        val r = 1 - s
-        point(a) * (r * r * r) + c1 * (CUBIC * r * r * s) + c2 * (CUBIC * r * s * s) + end * (s * s * s)
-    }
+    fun along(curve: Pair<(Double) -> Vec3, (Double) -> Vec3>, a: Double, b: Double, s: Double): Vec3 =
+        piece(curve, a, b).let { (c1, c2, end) ->
+            val r = 1 - s
+            curve.first(a) * (r * r * r) + c1 * (CUBIC * r * r * s) + c2 * (CUBIC * r * s * s) + end * (s * s * s)
+        }
 
     // Checked at its quarters too: a curve that eases symmetrically, as a smootherstep does, meets the cubic at its middle.
-    fun strays(a: Double, b: Double): Boolean = CHECKED.any { s -> along(a, b, s).distanceTo(point(a + (b - a) * s)) > tolerance }
-    val cuts = mutableListOf(from, to)
+    fun strays(a: Double, b: Double): Boolean = curves.any { curve ->
+        CHECKED.any { s -> along(curve, a, b, s).distanceTo(curve.first(a + (b - a) * s)) > tolerance }
+    }
+    val cuts = (listOf(from, to) + breaks.filter { it > from && it < to }).sorted().distinct().toMutableList()
     var i = 0
     while (i < cuts.size - 1) {
         val (a, b) = cuts[i] to cuts[i + 1]
         if (b - a > range * SMALLEST_SPAN && strays(a, b)) cuts.add(i + 1, (a + b) / 2) else i++
     }
-    val points = listOf(point(from)) + cuts.zipWithNext { a, b -> piece(a, b) }.flatten()
     val knots = listOf(from) + cuts.flatMap { listOf(it, it, it) } + to
-    return BSplineCurve(CUBIC, knots, points)
+    return curves.map { curve ->
+        BSplineCurve(CUBIC, knots, listOf(curve.first(from)) + cuts.zipWithNext { a, b -> piece(curve, a, b) }.flatten())
+    }
+}
+
+/**
+ * [this] ruled surface from [from] to [to] along its curves, and [across] its rulings, as a B-spline over the same
+ * parameters, cubic along the curves and straight across: both curves fitted within [tolerance], cut at the same places,
+ * [breaks] among them, where the fit takes the curves' points and directions as they are, and joined point to point,
+ * each ruling carried on straight to the ends of [across].
+ */
+internal fun Ruled.asSpline(
+    from: Double,
+    to: Double,
+    tolerance: Double,
+    breaks: List<Double> = emptyList(),
+    across: ClosedFloatingPointRange<Double> = 0.0..1.0,
+): BSplineSurface {
+    val rails = listOf(first::point to first::derivative, second::point to second::derivative)
+    val (one, other) = hermitesThrough(rails, from, to, tolerance, breaks)
+    val (low, high) = across.start to across.endInclusive
+    val net = one.points.zip(other.points) { a, b -> listOf(a + (b - a) * low, a + (b - a) * high) }
+    return BSplineSurface(CUBIC, 1, one.knots, listOf(low, low, high, high), net)
 }
 
 // The weighed coordinates of a control point, and where its weight is among them.

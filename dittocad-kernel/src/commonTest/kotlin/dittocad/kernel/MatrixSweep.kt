@@ -214,9 +214,9 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
     /**
      * Sweeps the uprights' [radii], for each the rim's blend by each of [shares] of it, a fillet and a chamfer, and for
      * each body walls of each of [walls], given the radius and the blend's size: closed, opened at the top, opened
-     * through the side [side].
+     * through the side [side], where one is given.
      */
-    fun run(radii: List<Double>, shares: List<Double>, walls: (Double, Double) -> List<Double>, side: String = "p.side1") {
+    fun run(radii: List<Double>, shares: List<Double>, walls: (Double, Double) -> List<Double>, side: String? = "p.side1") {
         val uprights = body.edges.filter { it.curve is Line && it.startVertex.position.z != it.endVertex.position.z }
         val whole = Outline(area, perimeter)
         radii.forEach { radius ->
@@ -228,7 +228,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
     }
 
     /** [column] with its top rim blended as [rim] says, held against its closed form, and its shells under each of [walls]. */
-    private fun blended(column: Body, rim: Rim, walls: List<Double>, side: String) {
+    private fun blended(column: Body, rim: Rim, walls: List<Double>, side: String?) {
         val edges = column.faceNamed(FaceName("p.top"))!!.edges
         val case = "$shape r=${rim.radius} ${rim.blend}=${rim.size}"
         val expected = volume(Outline(area, perimeter), HEIGHT, rim)
@@ -239,7 +239,7 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
 
     /** The shells of [made], a body of volume [outside] blended as [rim] says. */
     private inner class Shelled(private val made: Body, private val case: String, private val outside: Double?, private val rim: Rim) {
-        fun run(walls: Double, side: String) {
+        fun run(walls: Double, side: String?) {
             // Where the walls leave more of a chamfer than of the uprights, the corners' cones close to their points
             // inside the hollow: no closed form is held against that here.
             val fits = rim.size > rim.radius + EXACT || left(rim, walls).let { it.size <= it.radius + EXACT }
@@ -247,8 +247,14 @@ class MatrixSweep(private val shape: String, private val points: List<Vec2>) {
             held("${rim.blend}, shell closed", case, less(closed), Shells.shell(made, walls, emptySet(), "s"))
             val top = Shells.shell(made, walls, setOf(FaceName("p.top")), "s")
             held("${rim.blend}, shell open top", case, less(openHollow(rim, walls)), top)
-            val through = FaceName(side)
-            held("${rim.blend}, shell open side", case, secondRoute(made, walls, through), Shells.shell(made, walls, setOf(through), "s"))
+            side?.let(::FaceName)?.let { through ->
+                held(
+                    "${rim.blend}, shell open side",
+                    case,
+                    secondRoute(made, walls, through),
+                    Shells.shell(made, walls, setOf(through), "s"),
+                )
+            }
         }
 
         private fun less(hollow: Double?): Double? = if (outside == null || hollow == null) null else outside - hollow

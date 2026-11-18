@@ -509,7 +509,7 @@ internal class Resurfacing(
      */
     private fun crossed(): Crossed? = body.edges.asSequence().filter { edges.getValue(it) !== it }
         .map { edge -> edge to facesOf.getValue(edge).let { it.first() to it.last() } }
-        .filter { (edge, faces) -> faces.first !== faces.second && !smoothAlong(edge, faces.first, faces.second) }
+        .filter { (edge, faces) -> faces.first !== faces.second && !smoothAlong(edge, faces.first, faces.second, tolerance) }
         .firstNotNullOfOrNull { (edge, faces) ->
             listOf(faces, faces.second to faces.first).firstNotNullOfOrNull { (on, through) ->
                 on.edges.firstNotNullOfOrNull { other ->
@@ -743,11 +743,13 @@ internal class Resurfacing(
         val faces = facesAt.getValue(vertex)
         if (faces.size != CORNER || faces.count(::stays) != 2 || carried(faces, vertex.position) != null) return null
         val kept = edgesAt.getValue(vertex).filter { edge -> facesOf.getValue(edge).let { pair -> pair.size == 2 && pair.all(::stays) } }
-        val smooth = kept.firstOrNull { edge -> facesOf.getValue(edge).let { pair -> smoothAlong(edge, pair[0], pair[1]) } }
+        val smooth = kept.firstOrNull { edge -> facesOf.getValue(edge).let { pair -> smoothAlong(edge, pair[0], pair[1], tolerance) } }
         val moving = surfaces.getValue(faces.single { !stays(it) })
         val on = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         return smooth?.let { crossingOn(it.curve, moving, vertex.position, MEETING_STEPS) }?.takeIf(on)
             ?: kept.firstOrNull()?.let { crossingAlong(it, if (it.startVertex === vertex) it.start else it.end, moving) }?.takeIf(on)
+            ?: kept.firstOrNull()?.let { edge -> pastEnd(edge, vertex, facesOf.getValue(edge).map(surfaces::getValue), moving, tolerance) }
+                ?.takeIf(on)
     }
 
     /**
@@ -830,10 +832,7 @@ internal class Resurfacing(
             ?: tried { touchingMeeting(normals, moved, stepped, carried, smoothToo = true) }
                 ?.takeIf { (off || it.distanceTo(stepped) <= NUDGE) && settled(it) }
             ?: stepped
-        if (moved.any { abs(it.signedDistance(found)) > tolerance.linear }) {
-            fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(p))
-        }
-        return found
+        return found.takeIf(settled) ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(p))
     }
 
     /**
@@ -947,8 +946,6 @@ internal class Resurfacing(
         fail(FailureKind.UNSUPPORTED_GEOMETRY, said, listOf(at), listOf(a.name, b.name))
     }
 
-    private fun smoothAlong(edge: Edge, a: Face, b: Face): Boolean = smoothAlong(edge, a, b, tolerance)
-
     /** [edge]'s curve from [start] to [end] as the move carries it with its faces [a] and [b], or where they now meet. */
     private fun spanned(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> =
         ordered(edge, (if (edge in anew) null else carried(edge, a, b, start, end)) ?: met(edge, a, b, start, end))
@@ -958,7 +955,7 @@ internal class Resurfacing(
      * line they meet smoothly on; null where they cross and meet anew.
      */
     private fun carried(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
-        (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b)) move.smooth(edge, a, b, start, end) else null)
+        (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b, tolerance)) move.smooth(edge, a, b, start, end) else null)
             ?.let { spanOf(it, start, end, edge.isClosed, tolerance) }
 
     /**
@@ -1402,9 +1399,26 @@ private fun meetingIn(
     val through = within.followed.firstOrNull(alone)
         ?: (if (edge.curve is TouchingBranch) null else tracedThrough(first, second, within.tolerance, within.region, middle))
             ?.takeIf(alone)?.also(within.followed::add)
-    through?.let { return listOf(it) to emptySet() }
+    val followed = through?.let(::listOf)
+        ?: fromCorner(edge, surfaces, start to end, within)?.let { listOfNotNull(it.takeIf(alone)?.also(within.followed::add)) }
+    if (followed != null) return followed to emptySet()
     val meeting = intersect(first, second, within.tolerance, within.region, within.going) as? SurfaceIntersection.Curves
     return meeting?.curves.orEmpty() to meeting?.touching.orEmpty().toSet()
+}
+
+/**
+ * Where the middle found none, the branch through a corner of [edge] at [ends] that both [surfaces] pass through and
+ * cross at: there is one, which an open edge's curve must be, so where it does not reach the other corner no curve of
+ * theirs joins the two. A corner split's new edge is laid straight between its corners and its middle may lie
+ * millimetres off both, where the search from it finds nothing and a search of the whole region was all that was left.
+ */
+private fun fromCorner(edge: Edge, surfaces: Pair<Surface, Surface>, ends: Pair<Vec3, Vec3>, within: Searching): Curve? {
+    if (edge.isClosed || edge.curve is TouchingBranch) return null
+    val (first, second) = surfaces
+    val on = { p: Vec3 -> listOf(first, second).all { abs(it.signedDistance(p)) <= within.tolerance.linear } }
+    return ends.toList().filter(on).firstNotNullOfOrNull { corner ->
+        tracedThrough(first, second, within.tolerance, within.region, corner)
+    }
 }
 
 /**
@@ -1509,3 +1523,70 @@ private fun standsAsItStood(moved: Face, was: Face): Boolean = moved.loops.indic
     val area = { face: Face -> Face(face.surface, face.forward, listOf(face.loops[index]), face.name).boundedArea() }
     (area(moved) > 0.0) == (area(was) > 0.0)
 }
+
+/**
+ * Where [moving] crosses the curve [kept]'s two faces meet on, on their [surfaces], past [vertex], the end of [kept]
+ * that it no longer crosses within: a threaded hole's end face pulled out takes the corners where it cut the flanks on
+ * round the thread past where the file's edges end, on the flanks run on along their helix ([screwedOnPast]). The
+ * curve is followed from the vertex out the way the edge leaves it, in steps a [PAST_STEPS]th of the edge's length,
+ * each taken onto both surfaces, until the moved face is crossed, at most [PAST_MOST] times the edge's length on; null
+ * where the moved face lies back along the edge, or the steps do not stay on the surfaces.
+ */
+private fun pastEnd(kept: Edge, vertex: Vertex, surfaces: List<Surface>, moving: Surface, tolerance: Tolerance): Vec3? {
+    val atStart = kept.startVertex === vertex
+    val out = kept.curve.derivative(if (atStart) kept.start else kept.end).normalized() * (if (atStart) -1.0 else 1.0)
+    val side = moving.signedDistance(vertex.position)
+    if (side * (moving.gradient(vertex.position) dot out) >= 0.0) return null
+    val onBoth = { q: Vec3 ->
+        (0 until PAST_SETTLE).fold(q) { at, _ ->
+            at - leastSquares(surfaces.map { it.gradient(at) }, surfaces.map { it.signedDistance(at) })
+        }
+            .takeIf { at -> surfaces.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+    }
+    val step = kept.bounds.size.length / PAST_STEPS
+    val most = kept.bounds.size.length * PAST_MOST
+    // A distance off a surface changes by no more than the way gone, so a point that far off the moved surface has
+    // that far to go before the curve can cross it: the step is as long as half that, and never shorter than a share
+    // of the edge. Far off, the curve is followed in a few steps where a share of the edge at a time took thousands.
+    var (at, way) = vertex.position to out
+    var off = moving.signedDistance(at)
+    var gone = 0.0
+    var crossed: Pair<Vec3, Vec3>? = null
+    while (crossed == null && gone < most) {
+        val length = maxOf(step, abs(off) * PAST_SHARE)
+        // A point that falls off either surface ends the curve there.
+        val next = onBoth(at + way * length) ?: break
+        val nextOff = moving.signedDistance(next)
+        if (nextOff * side <= 0.0) crossed = at to next
+        way = (surfaces[0].gradient(next) cross surfaces[1].gradient(next)).normalized().let { if ((it dot way) < 0.0) -it else it }
+        gone += length
+        at = next
+        off = nextOff
+    }
+    return crossed?.let { (from, to) -> crossingBetween(from, to, onBoth) { moving.signedDistance(it) * side > 0.0 } }
+}
+
+/** The share of the way to the moved surface a step past a kept edge's end takes. */
+private const val PAST_SHARE = 0.5
+
+/** Where between [from], [before] it, and [to], past it, a curve that [onBoth] takes points onto crosses, by halving; null where a point falls off. */
+private fun crossingBetween(from: Vec3, to: Vec3, onBoth: (Vec3) -> Vec3?, before: (Vec3) -> Boolean): Vec3? {
+    var (near, far) = from to to
+    repeat(PAST_HALVINGS) {
+        val middle = onBoth((near + far) / 2.0) ?: return null
+        if (before(middle)) near = middle else far = middle
+    }
+    return onBoth((near + far) / 2.0)
+}
+
+/** The steps along an edge's length a corner is followed in past its end. */
+private const val PAST_STEPS = 64
+
+/** How many times the edge's length a corner is followed past its end, at most. */
+private const val PAST_MOST = 64
+
+/** Gauss-Newton steps that take a point onto two surfaces. */
+private const val PAST_SETTLE = 8
+
+/** Halvings that narrow where the moved face is crossed to well below the tolerance. */
+private const val PAST_HALVINGS = 50

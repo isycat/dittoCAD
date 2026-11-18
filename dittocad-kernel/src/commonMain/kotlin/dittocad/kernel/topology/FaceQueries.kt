@@ -2,6 +2,7 @@ package dittocad.kernel.topology
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.ARC_PER_CHORD
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
@@ -33,6 +34,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TorusSection
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.chords
+import dittocad.kernel.geometry.curvatureBound
 import dittocad.kernel.geometry.ends
 import dittocad.kernel.geometry.endsDrawn
 import dittocad.kernel.geometry.monotoneRoot
@@ -120,23 +122,6 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
     is Sphere -> swollen(rim, AXES.flatMap { listOf(shape.frame.origin + it * shape.radius, shape.frame.origin - it * shape.radius) })
     is Torus -> swollen(rim, AXES.flatMap(shape::turningPoints))
 }
-
-/**
- * A box holding the whole face: its bounds, or for a pipe's face those grown by its widest ball, and for a set-back
- * corner's its patch's own box. A file's face whose edges stray off its surface reaches that much past them
- * ([Face.reach]): a cylinder's fitted edges 1.6 µm inside its bulge leave the bulge outside their box.
- */
-internal val Face.extent: Aabb
-    get() = when (val shape = surface) {
-        is Plane, is Cylinder, is Cone, is Ruled, is Sphere, is Torus, is BSplineSurface, is OffsetSurface ->
-            reach.takeIf { it > 0.0 }?.let(bounds::grown) ?: bounds
-        is Pipe -> {
-            val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
-                .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
-            Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
-        }
-        is SetbackPatch -> shape.box
-    }
 
 /**
  * How far each edge of [face] strays from its surface, in millimetres. On a B-spline surface it is the furthest of the

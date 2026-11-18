@@ -40,9 +40,23 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     private var last: Pair<Double, Vec3>? = null
 
     /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
-    private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 = last?.takeIf { it.first == t }?.second
-        ?: meeting.projectOnto(piece.position(at), piece.velocity(at), piece.start.point, starts.getValue(piece).value)
-            .also { last = t to it }
+    private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 {
+        last?.takeIf { it.first == t }?.let { return it.second }
+        val knot = knots.binarySearch(t).takeIf { it >= 0 }
+        knot?.let { atKnots[it] }?.let { return it }
+        return meeting.projectOnto(piece.position(at), piece.velocity(at), piece.start.point, starts.getValue(piece).value)
+            .also { found ->
+                last = t to found
+                knot?.let { atKnots[it] = found }
+            }
+    }
+
+    /**
+     * The curve's point at each of its [knots], once found: a search for where it meets a surface starts from its knots
+     * every time it is asked, as each trial of a move asks again of an edge it leaves where it was. Two threads may
+     * both find one; either is the same.
+     */
+    private val atKnots: Array<Vec3?> by lazy { arrayOfNulls(knots.size) }
 
     /** Each piece's start in the parameters of a surface drawn over them, found once: the piece's points are stepped to from there. */
     private val starts: Map<TracePiece, Lazy<Vec2?>> by lazy {
@@ -70,18 +84,31 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
      * step counts how the curve bends towards [p] or away: without that a point as far off as the curve's own radius of
      * bending, as a ball's contact is from its centre's path, is closed in on by a fixed share a step and never reached.
      */
-    override fun parameter(p: Vec3): Double {
+    override fun parameter(p: Vec3): Double = feet.firstOrNull { it.first == p }?.second
+        ?: nearestTo(p).also { feet = (listOf(p to it) + feet).take(FEET) }
+
+    /**
+     * The last [FEET] points whose parameters were asked for, with them. A surface round the curve, as a ball rolled
+     * along it sweeps, is asked its distance to a point and its normal there in turn, and each asks the point's place
+     * on the curve: found once, with all its steps, it is not stepped to again.
+     */
+    private var feet: List<Pair<Vec3, Double>> = emptyList()
+
+    private fun nearestTo(p: Vec3): Double {
         val span = trace.lengths.last()
-        val refined = (0 until NEAREST_STEPS).fold(trace.nearest(p)) { t, _ ->
+        // Once a step moves the point less than [SETTLED], the rest would move it less still and are not taken.
+        val refined = (0 until NEAREST_STEPS).fold(trace.nearest(p) to false) { (t, settled), _ ->
+            if (settled) return@fold t to true
             val velocity = derivative(t)
             val off = point(t) - p
             val bent = 1.0 + (off dot bendingBetween(first, second, point(t), velocity.normalized()))
             val reach = trace.locate(t).second.length
             // Where the surfaces touch the bending is not told, and past the curve's own centre of bending it leads away.
             val rate = (velocity dot velocity) * (bent.takeIf { it.isFinite() && it >= LEAST_BENT } ?: 1.0)
-            val next = t - ((off dot velocity) / rate).coerceIn(-reach, reach)
-            if (trace.closed) next else next.coerceIn(0.0, span)
-        }
+            val step = ((off dot velocity) / rate).coerceIn(-reach, reach)
+            val next = (t - step).let { if (trace.closed) it else it.coerceIn(0.0, span) }
+            next to (abs(next - t) * velocity.length <= SETTLED)
+        }.first
         return trace.period?.let { wrapped(refined, 0.0, it) } ?: refined
     }
 
@@ -141,7 +168,8 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
         return trace.pieces.filter { it.to > from && it.from < to }.flatMap { piece ->
             val low = if (from > piece.from) from to rate(from) else piece.from to (piece.start.tangent dot axis)
             val high = if (to < piece.to) to to rate(to) else piece.to to (piece.end.tangent dot axis)
-            rootsOfRate(low, high, piece.bend * along * (high.first - low.first) / piece.length, rate)
+            val share = (high.first - low.first) / piece.length
+            rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate)
         }
     }
 
@@ -160,6 +188,12 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     private companion object {
         const val NEAREST_STEPS = 8
         const val LEAST_BENT = 0.125
+
+        /** A step along the curve that moves its point less than this, in millimetres, a thousandth of a nanometre, settles it. */
+        const val SETTLED = 1e-12
+
+        /** How many points' parameters are kept: a point's distance and normal, and the point stepped to after it. */
+        const val FEET = 2
 
         /** The cosine of [RUN_TURN]. */
         val RUN_COSINE = cos(RUN_TURN)
@@ -203,9 +237,18 @@ internal class Run(private val meeting: Meeting, val knots: List<Passing>) {
  * times the span, the turn squared over the curvature. A span whose rate is nothing at both ends and the middle, within
  * [FLAT_RATE], runs square to the direction all along, as a straight ruling does across its surface's turn: no pruning
  * ends its halving, which would only follow the tangents' rounding, and its middle stands for it. That is taken from
- * the three rates, not proven from the bend.
+ * the three rates, not proven from the bend. Where the span is known to be [arc] long at most, a span along which the coordinate
+ * cannot stray by more than [FLAT_LENGTH], its rate's least end and the bend over all its length, is as flat: its ends
+ * stand for any extreme in it, and its middle for one where its rate changes sign, as a long run-on line of a trace, traced in steps of microns, all but square to the
+ * direction asks; halved to [ROOT_BEND] each of its pieces cost sixteen thousand points of the curve.
  */
-internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, bend: Double, rate: (Double) -> Double): List<Double> {
+internal fun rootsOfRate(
+    from: Pair<Double, Double>,
+    to: Pair<Double, Double>,
+    bend: Double,
+    arc: Double = Double.POSITIVE_INFINITY,
+    rate: (Double) -> Double,
+): List<Double> {
     // A turn with no bound prunes no span and ends no halving: the search would not end.
     if (!bend.isFinite()) {
         fail(FailureKind.LIMIT_EXCEEDED, "where a curve turns back along a direction is not found where its turning has no bound")
@@ -215,6 +258,9 @@ internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, b
         !changes && abs(from.second) + abs(to.second) > bend -> emptyList()
         // By the rates the change was read from: read again, a rate of next to nothing may fall the other side of it.
         bend <= ROOT_BEND -> if (changes) listOf(monotoneRoot(rate, from.first, to.first, from.second, to.second)) else emptyList()
+        // Flat: its ends stand for its extremes, its middle for one where the rate changes sign.
+        (min(abs(from.second), abs(to.second)) + bend) * arc <= FLAT_LENGTH ->
+            if (changes) listOf((from.first + to.first) / 2) else emptyList()
         else -> {
             stillWanted()
             val middle = (from.first + to.first) / 2
@@ -222,7 +268,7 @@ internal fun rootsOfRate(from: Pair<Double, Double>, to: Pair<Double, Double>, b
             if (listOf(from, atMiddle, to).all { abs(it.second) <= FLAT_RATE }) {
                 listOf(middle)
             } else {
-                rootsOfRate(from, atMiddle, bend / 2, rate) + rootsOfRate(atMiddle, to, bend / 2, rate)
+                rootsOfRate(from, atMiddle, bend / 2, arc / 2, rate) + rootsOfRate(atMiddle, to, bend / 2, arc / 2, rate)
             }
         }
     }
@@ -233,6 +279,9 @@ private const val ROOT_BEND = 1e-6
 
 /** A share of a unit tangent along a direction this small is nothing: a traced tangent is known no closer. */
 private const val FLAT_RATE = 1e-9
+
+/** How far along a direction a span may stray and be flat along it: a hundredth of the model's resolution. */
+private const val FLAT_LENGTH = 1e-9
 
 /** A point of a traced curve with its unit tangent. */
 internal class Knot(val point: Vec3, val tangent: Vec3)

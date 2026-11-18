@@ -2,12 +2,16 @@ package dittocad.ui
 
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.Joint
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Collisions
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Pull
 import dittocad.model.evaluation.Snapping
+import dittocad.model.evaluation.assembliesHolding
+import dittocad.model.evaluation.assembly
+import dittocad.model.evaluation.partsWithin
 import dittocad.model.evaluation.patternHolding
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -18,7 +22,15 @@ import dittocad.viewport.Ray
  * follows the pointer over the plane through [through], where it was grabbed as drawn, square to [facing], the view.
  * A face of it within [reach] millimetres of one it fits snaps there, and [snapped] is the joint that would hold it.
  */
-internal class PartDrag(val part: PartId, var grabbed: Vec3, val through: Vec3, val facing: Vec3, val reach: Double) {
+internal class PartDrag(
+    val part: PartId,
+    var grabbed: Vec3,
+    val through: Vec3,
+    val facing: Vec3,
+    val reach: Double,
+    /** The assembly dragged whole, every part in it with [part], where [part] lies in one inside the level open. */
+    val assembly: AssemblyId? = null,
+) {
     var snapped: Joint? = null
 
     /** Where the pointer last met the drag's plane while the part was turned, as drawn; null while it is not turned. */
@@ -32,23 +44,27 @@ internal class PartDrag(val part: PartId, var grabbed: Vec3, val through: Vec3, 
 }
 
 /**
- * A drag of the part picked whole, begun on [pick] along [ray] in a view looking along [facing], where a pixel is
- * [perPixel] millimetres at a point as drawn; null where it is not on that part, or it is a pattern's copy.
+ * A drag of the part picked whole whose face [pick] is, the face under the pointer, or of the assembly picked whole that
+ * holds it (report 578), begun along [ray] in a view looking along [facing], where a pixel is [perPixel]
+ * millimetres at a point as drawn; null within a part, on anything not picked (the view orbits), or on a pattern's copy.
  */
 internal fun Session.partDragAt(pick: Pick?, ray: Ray, facing: Vec3, perPixel: (Vec3) -> Double? = { null }): PartDrag? {
     if (view.inPart) return null
     val key = (pick as? Pick.OnFace)?.key ?: return null
     val part = view.drawing.partOf(key.body)
+    // Only what is picked is dragged: a press on anything else is the view's, which orbits as it always has. The part
+    // picked whole is dragged alone; an assembly picked whole holding it, whole (report 578).
+    val assembly = (view.selection as? Selection.Assembly)?.id?.takeIf { it in document.assembliesHolding(part) }
     // A pattern's copy is placed from its source; every other part moves, the first and the one opened too (report 654).
-    val fixed = document.patternHolding(part) != null
-    if (view.selection != Selection.Part(part) || fixed) return null
+    val picked = assembly != null || view.selection == Selection.Part(part)
+    if (!picked || document.patternHolding(part) != null) return null
     val direction = ray.direction.normalized()
     val seen = ray.origin + direction * ((faceMiddle(key) - ray.origin) dot direction)
     val placements = joined().placements
     val world = viewFrame().point(seen)
     val grabbed = (placements[part] ?: Transform.IDENTITY).inverse().point(world)
     beginGesture()
-    return PartDrag(part, grabbed, seen, facing, (perPixel(seen) ?: MILLIMETRES_PER_PIXEL) * SNAP_PIXELS)
+    return PartDrag(part, grabbed, seen, facing, (perPixel(seen) ?: MILLIMETRES_PER_PIXEL) * SNAP_PIXELS, assembly)
 }
 
 /** How many millimetres a pixel is at [at], as [camera] shows it in a [width] by [height] view; null where it is not seen. */
@@ -66,8 +82,24 @@ internal fun millimetresPerPixel(camera: Camera, width: Int, height: Int, at: Ve
 internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false, turning: Boolean = false) {
     val across = ray.direction dot drag.facing
     if (kotlin.math.abs(across) < EDGE_ON) return
+    // What is dragged is picked, as it would be clicked.
+    val picked = drag.assembly?.let(Selection::Assembly) ?: Selection.Part(drag.part)
+    if (view.selection != picked) view.select(picked)
     val seen = ray.origin + ray.direction * (((drag.through - ray.origin) dot drag.facing) / across)
     val target = viewFrame().point(seen)
+    val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
+    val assembly = drag.assembly
+    if (assembly !=
+        null
+    ) {
+        dragAssembly(drag, assembly, target, view.dragThrough || through, bodies)
+    } else {
+        dragAlone(drag, seen, target, through, turning)
+    }
+}
+
+/** [drag]'s part alone, to [target], where the pointer is [seen] on the drag's plane, or turned while [turning]. */
+private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through: Boolean, turning: Boolean) {
     val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
     if (turning && turnPart(drag, seen, through, bodies)) return
     drag.turnedFrom = null
@@ -88,6 +120,56 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
         view.partDragSnap = snap?.joint
         changeDocument(Joining.placing(document, next))
     }
+}
+
+/**
+ * [drag]'s [assembly] carried whole, every part in it as one, the part grabbed held under the pointer at [target]: its
+ * parts' places moved together, as a part's are, so what holds them to each other holds as it did. A step that runs one
+ * of them into a part outside it is not taken, unless they [pass]. Held by a joint to a part outside it, it stays.
+ */
+private fun Session.dragAssembly(
+    drag: PartDrag,
+    assembly: AssemblyId,
+    target: Vec3,
+    pass: Boolean,
+    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+) {
+    val inside = document.partsWithin(assembly).map { it.id }.toSet()
+    val name = document.assembly(assembly).name
+    val holder = document.joints.firstOrNull { !it.holds.stops && ((it.a.part in inside) != (it.b.part in inside)) }
+    if (holder != null) {
+        view.partDragSays = name to "Held by a joint to a part outside it: open it to drag its parts"
+        return
+    }
+    val shift = Transform.translation(target - Joining.placementOf(document, drag.part).point(drag.grabbed))
+    val next = inside.associateWith { shift after Joining.placementOf(document, it) }
+    val hit = if (pass) null else runsIntoOutside(drag, inside, next, bodies)
+    drag.blocked = hit != null
+    view.partDragSays = name to (hit?.let { "Stopped: runs into ${document.part(it.second).name}. $HOLD_TO_PASS" } ?: HOLD_TO_PASS)
+    if (hit == null) changeDocument(Joining.placing(document, next))
+}
+
+/**
+ * The first pair, a part of [inside] and one outside it, that the step to [next] runs into each other, of those not
+ * already in each other's space as the drag began; null for none. Parts moving together never run into each other, so
+ * their own pairs are never looked at: an assembly of hundreds of parts starts its drag at once.
+ */
+private fun Session.runsIntoOutside(
+    drag: PartDrag,
+    inside: Set<PartId>,
+    next: Map<PartId, Transform>,
+    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+): Pair<PartId, PartId>? {
+    val meshes = collisionMeshes()
+    val already = drag.already ?: run {
+        var found = inside.flatMap { one -> inside.filter { it != one }.map { setOf(one, it) } }.toSet()
+        while (true) {
+            val (one, other) = Collisions.first(document, bodies, inside, found, meshes) ?: break
+            found = found + setOf(setOf(one, other))
+        }
+        found
+    }.also { drag.already = it }
+    return Collisions.first(Joining.placing(document, next), bodies, inside, already, meshes)
 }
 
 /** The joint a part being dragged snaps to, said at the face it came to, as the drag goes on. */

@@ -11,9 +11,9 @@ import kotlin.test.assertEquals
  * millimetre apart on a hexagon, a parallelogram and a triangle, 103 were refused, which ones turning on the last digits of their sizes ("curves through points where two surfaces touch
  * rather than cross are not built yet", "the cut across r ends inside it"), and no such body would move in under thin
  * walls. The sizes here are ones that were refused; the sweep ([MatrixSweep]) holds each body against its closed
- * form. Its size is its count of cases, which is held here; nothing is timed. Shells of these bodies under thin walls, which the mitred blends
- * let through, are not built yet over the eased corners' canals (owner report 638's open items): what they refuse is
- * said, and no shell is made wrong.
+ * form. Its size is its count of cases, which is held here; nothing is timed. Under walls thinner than the blend each
+ * body shells closed and opened at the top, held against the closed forms of its hollow: the eased fillets' canals
+ * and the eased chamfers' ruled bands move in, the chamfers' as B-splines drawn over their own parameters.
  */
 class LargerRimTest {
     private fun swept(shape: String, radii: List<Double>, share: Double): MatrixSweep =
@@ -25,20 +25,45 @@ class LargerRimTest {
     }
 
     @Test
-    fun aHexagonsLargerRimHoldsItsVolume() = holds(swept("hexagon", listOf(0.8, 2.4), 1.5))
+    fun aHexagonsLargerRimHoldsItsVolume() = holds(swept("hexagon", listOf(0.8, 2.4), SHARE))
 
     /** Twice the uprights' radius: the fillet's axis lies as deep as the far side of the upright's rounding. */
     @Test
     fun aHexagonsRimOfTwiceItsUprightsRadiusHoldsItsVolume() = holds(swept("hexagon", listOf(1.1, 1.9), 2.0))
 
     @Test
-    fun aParallelogramsLargerRimHoldsItsVolume() = holds(swept("parallelogram", listOf(1.0, 3.4), 1.5))
+    fun aParallelogramsLargerRimHoldsItsVolume() = holds(swept("parallelogram", listOf(1.0, 3.4), SHARE))
 
     @Test
-    fun aTrianglesLargerRimHoldsItsVolume() = holds(swept("triangle", listOf(1.6, 2.6), 1.5))
+    fun aTrianglesLargerRimHoldsItsVolume() = holds(swept("triangle", listOf(1.6, 2.6), SHARE))
+
+    /** The smaller radius of each shape, its fillet and chamfer shelled closed and opened at the top. */
+    @Test
+    fun aHexagonsLargerRimShellsClosedAndOpenAtTheTop() = shells("hexagon", 0.8)
+
+    @Test
+    fun aParallelogramsLargerRimShellsClosedAndOpenAtTheTop() = shells("parallelogram", 1.0)
+
+    @Test
+    fun aTrianglesLargerRimShellsClosedAndOpenAtTheTop() = shells("triangle", 1.6)
+
+    private fun shells(shape: String, radius: Double) {
+        val sweep = MatrixSweep(shape, MatrixSweep.SHAPES.getValue(shape))
+        sweep.run(listOf(radius), listOf(SHARE), { _, size -> listOf(size * THIN) }, side = null)
+        assertEquals(emptyList(), sweep.table(), shape)
+        assertEquals(SHELLED, sweep.tried, "$shape: the cases tried")
+    }
 
     private companion object {
         /** Two radii, each with its uprights, a fillet and a chamfer. */
         const val CASES = 6
+
+        const val SHARE = 1.5
+
+        /** Walls this share of the blend's size leave a blend in the hollow, still larger than what is left of the uprights. */
+        const val THIN = 0.4
+
+        /** One radius: its uprights, a fillet and a chamfer, each shelled closed and opened at the top. */
+        const val SHELLED = 7
     }
 }

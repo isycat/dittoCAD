@@ -233,6 +233,13 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         fun found(): Clashing = foundOf(answers)
 
         /**
+         * What to show now, [shown] being what is shown: what is found, where its clashes differ from those shown or all
+         * is asked; else null, and nothing is drawn anew. A clash shows as soon as it is found, never only once every
+         * pair has been asked once: on the RC buggy that was most of a minute after opening.
+         */
+        fun toShow(shown: Clashing?): Clashing? = found().takeIf { done || it.clashes != shown?.clashes }
+
+        /**
          * [found], asked from any thread, as the last answer left it: what a later search starts from, so a pair this one
          * answered before it was dropped is not asked again. An edit made while the search ran once dropped every pair
          * answered since the clashes were last shown, and steady edits kept the search from ever finishing.

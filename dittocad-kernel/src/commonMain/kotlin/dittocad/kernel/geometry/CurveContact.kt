@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
 import kotlin.math.abs
@@ -153,19 +154,25 @@ private fun certifiedRoots(
     tolerance: Tolerance,
     bendAt: (Double) -> Double,
 ): List<Double> {
-    val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
-    val slope = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t).normalized() }
+    // Each end of a span is the end of the next, and is halved from again: its point, distance and slope are found once.
+    val points = HashMap<Double, Vec3>()
+    val distances = HashMap<Double, Double>()
+    val slopes = HashMap<Double, Double>()
+    val point = { t: Double -> points.getOrPut(t) { curve.point(t) } }
+    val distance = { t: Double -> distances.getOrPut(t) { surface.signedDistance(point(t)) } }
+    val slope = { t: Double -> slopes.getOrPut(t) { surface.gradient(point(t)) dot curve.derivative(t).normalized() } }
     fun span(from: Double, to: Double, curvature: Double): List<Double> {
-        val (p, q) = curve.point(from) to curve.point(to)
+        val (p, q) = point(from) to point(to)
         val (g0, g1) = distance(from) to distance(to)
         val arc = p.distanceTo(q) * ARC_PER_CHORD
+        // A span further from the surface than it is long reaches it nowhere: its slopes are not needed.
+        if (abs(g0) + abs(g1) > arc) return emptyList()
         val far = max(abs(g0), abs(g1)) + arc
         val bending = surface.curvatureBound((p + q) * HALF_WAY, far)
         val hessian = if (bending * far < HESSIAN_REACH) bending / (1.0 - bending * far) else Double.POSITIVE_INFINITY
         val (s0, s1) = slope(from) to slope(to)
         val changes = (g0 <= 0.0) != (g1 <= 0.0)
         return when {
-            abs(g0) + abs(g1) > arc -> emptyList()
             (s0 > 0.0) == (s1 > 0.0) && min(abs(s0), abs(s1)) > (hessian + curvature) * arc ->
                 if (changes) listOf(monotoneRoot(distance, from, to)) else emptyList()
             arc <= tolerance.linear -> {
@@ -310,7 +317,7 @@ private fun circleSphereRoots(circle: Circle, sphere: Sphere): List<Double> {
 
 /**
  * Where a circle in a plane square to a cylinder's axis meets it: the meeting of two circles in that plane, solved in
- * closed form. A tangency gives the one point on the line of centres; root finding would place it only to about the
+ * closed form. A tangency, or two crossings nearer each other than the tolerance, gives the one point on the line of centres; root finding would place it only to about the
  * square root of the rounding error, and two such estimates of one point can land further apart than the tolerance.
  */
 private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolerance: Tolerance): List<Double> {
@@ -322,21 +329,24 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
     val r2 = cylinder.radius
     val external = apart - (r1 + r2)
     val internal = apart - abs(r1 - r2)
+    if (apart <= tolerance.linear || external > tolerance.linear || internal < -tolerance.linear) return emptyList()
+    // Half the chord between the crossings, by Heron's product of the gaps, each worked out from the sizes themselves:
+    // squaring sizes of millimetres and taking them from each other would leave rounding of their squares in it.
+    val chord = -external * (apart + r1 - r2) * (apart + r2 - r1) * (apart + r1 + r2)
+    val half = sqrt(maxOf(0.0, chord)) / (2.0 * apart)
     return when {
-        apart <= tolerance.linear -> emptyList()
-        external > tolerance.linear || internal < -tolerance.linear -> emptyList()
-        abs(external) <= tolerance.linear -> listOf(circle.parameter(circle.frame.origin + toCentre * (r1 / apart)))
-        abs(internal) <= tolerance.linear -> {
-            val side = if (r1 >= r2) 1.0 else -1.0
-            listOf(circle.parameter(circle.frame.origin + toCentre * (side * r1 / apart)))
-        }
-        else -> {
-            val along = (apart * apart + r1 * r1 - r2 * r2) / (2.0 * apart)
-            val half = sqrt(maxOf(0.0, r1 * r1 - along * along))
+        // Crossings further apart than the tolerance are two however near the circles come to touching: the curves
+        // where the faces meet end at each, and an edge between them that runs within the tolerance is still an edge.
+        2.0 * half > tolerance.linear -> {
             val unit = toCentre / apart
             val sideways = circle.frame.z cross unit
-            val foot = circle.frame.origin + unit * along
+            val foot = circle.frame.origin + unit * ((apart * apart + r1 * r1 - r2 * r2) / (2.0 * apart))
             listOf(circle.parameter(foot + sideways * half), circle.parameter(foot - sideways * half))
+        }
+        abs(external) <= tolerance.linear -> listOf(circle.parameter(circle.frame.origin + toCentre * (r1 / apart)))
+        else -> {
+            val side = if (r1 >= r2) 1.0 else -1.0
+            listOf(circle.parameter(circle.frame.origin + toCentre * (side * r1 / apart)))
         }
     }
 }
@@ -349,7 +359,8 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
  * along the curve changes sign ([touchNear]).
  */
 private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
-    val distance = { t: Double -> surface.signedDistance(curve.point(t)) }
+    val along = AlongSurface(surface, tolerance)
+    val distance = { t: Double -> along.signedDistance(curve.point(t)) }
     val rate = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t) }
     if (curve !is BSplineCurve && (end - start) / TWO_PI * ROOT_SAMPLES_PER_TURN > ROOT_SAMPLES_MOST) {
         fail(
@@ -397,6 +408,31 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         .filter { t -> curve.point(t).let { p -> p.distanceTo(surface.point(surface.parameters(p))) } <= tolerance.linear }
     return deduplicated(roots, curve, tolerance, distance, Span(start, end, extremes.map { it.first }.toSet()))
 }
+
+/**
+ * The signed distance from [surface] of point after point along a curve: on a spline surface, a point near it is found
+ * from the last one's nearest ([BSplineSurface.parametersNear]) where that comes within [NEAR_SURFACE] tolerances of it,
+ * as the roots and touches of the distance are sought, step after step beside the last; else from the whole spread.
+ * A search of the whole spread for each step was most of the work of a curve's meeting with a spline face.
+ */
+private class AlongSurface(private val surface: Surface, tolerance: Tolerance) {
+    private val reach = tolerance.linear * NEAR_SURFACE
+
+    // The last point's nearest, where that point lay within reach of the surface: none else, and the next is searched for whole.
+    private var last: Vec2? = null
+
+    fun signedDistance(p: Vec3): Double {
+        val spline = surface as? BSplineSurface ?: return surface.signedDistance(p)
+        if (!p.isFinite) return Double.NaN
+        val uv = last?.let { spline.parametersNear(p, it, reach) } ?: spline.parameters(p)
+        val distance = (p - spline.point(uv)) dot spline.normal(uv)
+        last = uv.takeIf { abs(distance) <= reach }
+        return distance
+    }
+}
+
+/** How many tolerances off a spline surface a point may lie to be found from the last point's nearest ([AlongSurface]). */
+private const val NEAR_SURFACE = 100.0
 
 /**
  * The parameters from [start] to [end], both among them, at which a curve is asked its distance from a surface:

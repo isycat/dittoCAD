@@ -79,7 +79,7 @@ class ConicalSpiral internal constructor(
         val rate = { t: Double -> derivative(t).normalized() dot axis }
         return (0 until PIECES).flatMap { index ->
             val (from, to) = span.start + step * index to span.start + step * (index + 1)
-            rootsOfRate(from to rate(from), to to rate(to), curvatureBound * speed * step, rate)
+            rootsOfRate(from to rate(from), to to rate(to), curvatureBound * speed * step, rate = rate)
         }
     }
 

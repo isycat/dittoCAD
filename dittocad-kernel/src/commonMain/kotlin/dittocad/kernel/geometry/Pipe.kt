@@ -100,19 +100,35 @@ data class Pipe(
 
     private fun bendAt(u: Double): Double = law?.bend(u) ?: 0.0
 
-    /** The frame round the spine at [u]: its centre and velocity, the direction towards the reference and the one a right angle on. */
-    private class Ring(val centre: Vec3, val velocity: Vec3, val toward: Vec3, val across: Vec3, val turnToward: Vec3, val turnAcross: Vec3)
+    /**
+     * The frame round the spine at [u]: its centre and velocity, the direction towards the reference and the one a right
+     * angle on, and how fast those two turn along the spine. How they turn asks the reference's bend and the spine's,
+     * which along a curve where two offsets cross are each measured from a search on both: a point or a normal does not
+     * need them, and they are found only when asked.
+     */
+    private class Ring(val centre: Vec3, val velocity: Vec3, val toward: Vec3, val across: Vec3, turns: () -> Pair<Vec3, Vec3>) {
+        private val turned by lazy(LazyThreadSafetyMode.PUBLICATION, turns)
+        val turnToward: Vec3 get() = turned.first
+        val turnAcross: Vec3 get() = turned.second
+    }
 
-    private fun ring(u: Double): Ring {
+    /** The last ring asked for, at its u: a point and its derivatives are asked at the same u in turn. */
+    private var lastRing: Pair<Double, Ring>? = null
+
+    private fun ring(u: Double): Ring = lastRing?.takeIf { it.first == u }?.second ?: freshRing(u).also { lastRing = u to it }
+
+    private fun freshRing(u: Double): Ring {
         val centre = spine.point(u)
         val velocity = spine.derivative(u)
         val tangent = velocity.normalized()
         val side = if (reference.signedDistance(centre) > 0.0) -1.0 else 1.0
         val toward = reference.gradient(centre) * side
         val across = toward cross tangent
-        val turnToward = reference.hessian(centre) * velocity * side
-        val turnTangent = spine.curvature(u) * velocity.length
-        return Ring(centre, velocity, toward, across, turnToward, (turnToward cross tangent) + (toward cross turnTangent))
+        return Ring(centre, velocity, toward, across) {
+            val turnToward = reference.hessian(centre) * velocity * side
+            val turnTangent = spine.curvature(u) * velocity.length
+            turnToward to (turnToward cross tangent) + (toward cross turnTangent)
+        }
     }
 
     override fun point(uv: Vec2): Vec3 = if (!varies) {
@@ -164,7 +180,11 @@ data class Pipe(
 
     /**
      * Along an eased spine, where [measure] of the balls is least: found among samples on and a span's length
-     * past either end of its span, where the size holds, then closed in on by golden sections either side of the best.
+     * past either end of its span, where the size holds, then closed in on by golden sections either side of each sample
+     * less than its neighbours, the least of those kept. Where the balls' circles do not keep apart all round the canal,
+     * a point on its far side has two such: the ball whose circle it lies on, and another a few samples off that it
+     * lies just outside, whose sample may come out the lesser before either is closed in on. Less at the first or last
+     * sample, it is least further out, where the size holds: Newton's method finds it there, as along a pipe.
      * Newton's method from the nearest centre may run, from a point across the canal from it, to a ball on the wrong
      * side of the one it lies on. Null along any other spine.
      */
@@ -172,13 +192,20 @@ data class Pipe(
         val eased = spine as? EasedSpine ?: return null
         val length = eased.span.endInclusive - eased.span.start
         val step = 3 * length / START_SAMPLES
-        val best = (0..START_SAMPLES).map { eased.span.start - length + step * it }.minBy(measure)
-        var (low, high) = best - step to best + step
-        repeat(GOLDEN_STEPS) {
-            val (a, b) = high - (high - low) * GOLDEN to low + (high - low) * GOLDEN
-            if (measure(a) < measure(b)) high = b else low = a
+        val samples = (0..START_SAMPLES).map { eased.span.start - length + step * it }
+        val values = samples.map(measure)
+        // Each sample less than both beside it is closed in on: two may come near alike, the lesser only once closed in on.
+        val dips = (1 until START_SAMPLES).filter { values[it] <= values[it - 1] && values[it] <= values[it + 1] }.map { index ->
+            var (low, high) = samples[index] - step to samples[index] + step
+            repeat(GOLDEN_STEPS) {
+                val (a, b) = high - (high - low) * GOLDEN to low + (high - low) * GOLDEN
+                if (measure(a) < measure(b)) high = b else low = a
+            }
+            ((low + high) / 2).let { it to measure(it) }
         }
-        return (low + high) / 2
+        val best = dips.minByOrNull { it.second } ?: return null
+        // Less at the last sample either way, it is least further on, where the size holds and the canal is a pipe.
+        return best.first.takeIf { best.second <= minOf(values.first(), values.last()) }
     }
 
     /** The spine's second derivative: a spiral's own, and for a curve run at a steady speed its curvature times the speed squared. */
@@ -221,9 +248,10 @@ data class Pipe(
 
     /**
      * A canal's frame at [u]: the centre and the spine's velocity, the reference's direction square to the spine and the
-     * one a right angle on, how far the circle leans back along the spine (the sine σ = r'/|c'|) and how each turns.
+     * one a right angle on, how far the circle leans back along the spine (the sine σ = r'/|c'|) and how each turns, found only when asked, as a [Ring]'s.
      */
-    private class Canal(val centre: Vec3, val velocity: Vec3, val toward: Vec3, val across: Vec3, val lean: Double, val turns: Turns) {
+    private class Canal(val centre: Vec3, val velocity: Vec3, val toward: Vec3, val across: Vec3, val lean: Double, turning: () -> Turns) {
+        private val turns by lazy(LazyThreadSafetyMode.PUBLICATION, turning)
         private val tangent = velocity.normalized()
         private val upright = sqrt(1.0 - lean * lean)
 
@@ -241,7 +269,12 @@ data class Pipe(
     /** How a canal's tangent, reference directions and lean turn per unit of u. */
     private class Turns(val tangent: Vec3, val toward: Vec3, val across: Vec3, val lean: Double)
 
-    private fun canal(u: Double): Canal {
+    /** The last canal frame asked for, at its u. */
+    private var lastCanal: Pair<Double, Canal>? = null
+
+    private fun canal(u: Double): Canal = lastCanal?.takeIf { it.first == u }?.second ?: freshCanal(u).also { lastCanal = u to it }
+
+    private fun freshCanal(u: Double): Canal {
         val centre = spine.point(u)
         val velocity = spine.derivative(u)
         val speed = velocity.length
@@ -251,16 +284,18 @@ data class Pipe(
         val square = gradient - tangent * (gradient dot tangent)
         val toward = square.normalized()
         val across = toward cross tangent
-        val acceleration = acceleration(u)
-        val tangentRate = (acceleration - tangent * (acceleration dot tangent)) / speed
-        val gradientRate = reference.hessian(centre) * velocity * side
-        val squareRate =
-            gradientRate - tangent * ((gradientRate dot tangent) + (gradient dot tangentRate)) - tangentRate * (gradient dot tangent)
-        val towardRate = (squareRate - toward * (toward dot squareRate)) / square.length
-        val acrossRate = (towardRate cross tangent) + (toward cross tangentRate)
         val lean = rateAt(u) / speed
-        val leanRate = bendAt(u) / speed - lean * (velocity dot acceleration) / (speed * speed)
-        return Canal(centre, velocity, toward, across, lean, Turns(tangentRate, towardRate, acrossRate, leanRate))
+        return Canal(centre, velocity, toward, across, lean) {
+            val acceleration = acceleration(u)
+            val tangentRate = (acceleration - tangent * (acceleration dot tangent)) / speed
+            val gradientRate = reference.hessian(centre) * velocity * side
+            val squareRate =
+                gradientRate - tangent * ((gradientRate dot tangent) + (gradient dot tangentRate)) - tangentRate * (gradient dot tangent)
+            val towardRate = (squareRate - toward * (toward dot squareRate)) / square.length
+            val acrossRate = (towardRate cross tangent) + (toward cross tangentRate)
+            val leanRate = bendAt(u) / speed - lean * (velocity dot acceleration) / (speed * speed)
+            Turns(tangentRate, towardRate, acrossRate, leanRate)
+        }
     }
 
     private fun canalDerivatives(uv: Vec2): Pair<Vec3, Vec3> {
@@ -343,7 +378,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
 
     private fun extremesOver(axis: Vec3, pieces: List<Triple<Double, Double, Double>>): List<Double> = pieces.flatMap { (from, to, bend) ->
         val rate = { t: Double -> derivative(t).normalized() dot axis }
-        rootsOfRate(from to rate(from), to to rate(to), bend, rate)
+        rootsOfRate(from to rate(from), to to rate(to), bend, rate = rate)
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||

@@ -307,13 +307,35 @@ class IntersectionTest {
             asked++
             sin(t * 1e6) * 1e-14
         }
-        val roots = rootsOfRate(0.0 to rounding(0.0), 1.0 to rounding(1.0), 1.0, rounding)
+        val roots = rootsOfRate(0.0 to rounding(0.0), 1.0 to rounding(1.0), 1.0, rate = rounding)
         assertTrue(asked < 10, "the rate was asked $asked times")
         assertTrue(roots.all { it in 0.0..1.0 }, "its candidates $roots lie on the span")
         // A rate that crosses nothing within the span is found as ever.
         val crossing = rootsOfRate(0.0 to -0.3, 1.0 to 0.7, 1.0) { t -> t - 0.3 }
         assertEquals(1, crossing.size)
         assertNear(0.3, crossing.single(), 1e-6, "the root")
+    }
+
+    /**
+     * A run-on line of a trace stepped in microns, all but square to an axis, its rate a few millionths all along and the
+     * bound on its turn far larger: along a few microns the coordinate strays by picometres, and the span is taken as
+     * flat in a few hundred evaluations, where halving to the bound's millionth took sixteen thousand. A span whose rate
+     * changes sign keeps a candidate in it.
+     */
+    @Test
+    fun aShortSpanThatCannotStrayMoreThanAPicometreIsFlat() {
+        var asked = 0
+        val slight = { t: Double ->
+            asked++
+            -2.7e-6 + 1e-9 * t
+        }
+        val length = 1.6e-3
+        assertEquals(emptyList(), rootsOfRate(0.0 to slight(0.0), length to slight(length), 0.05, length, slight))
+        assertTrue(asked < 1000, "the rate was asked $asked times")
+        val crossing = { t: Double -> t - length / 3 }
+        val roots = rootsOfRate(0.0 to crossing(0.0), length to crossing(length), 0.05, length, crossing)
+        assertEquals(1, roots.size)
+        assertNear(length / 3, roots.single(), length, "the candidate")
     }
 
     /**

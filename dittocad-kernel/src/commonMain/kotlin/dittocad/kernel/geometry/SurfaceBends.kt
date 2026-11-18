@@ -44,7 +44,9 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
         val near = reach + spread
         val closing = closings.minByOrNull { it.distanceTo(p) }?.takeIf { it.distanceTo(p) <= near }
         val clear = closing?.let { it.distanceTo(p) - reach } ?: 0.0
-        val most = tree.largest(p, near) { at ->
+        // A node all of whose points lie beyond reach, or nearer the closing point than [clear], holds none that stand.
+        val holds = { box: Aabb -> nearest(box, p) <= near && (closing == null || farthest(box, closing) >= clear) }
+        val most = tree.largest(p, near, holds) { at ->
             val point = bends[at].point
             val stands = point.distanceTo(p) <= near && (closing == null || point.distanceTo(closing) >= clear)
             if (stands) unbounded(bends[at].bend) else Double.NaN
@@ -128,3 +130,17 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
         private const val SAME_CLOSING = 1e-6
     }
 }
+
+/** How far the point of [box] nearest [p] lies from it: nothing inside it. */
+private fun nearest(box: Aabb, p: Vec3): Double = Vec3(
+    maxOf(box.min.x - p.x, 0.0, p.x - box.max.x),
+    maxOf(box.min.y - p.y, 0.0, p.y - box.max.y),
+    maxOf(box.min.z - p.z, 0.0, p.z - box.max.z),
+).length
+
+/** How far the point of [box] farthest from [p] lies from it. */
+private fun farthest(box: Aabb, p: Vec3): Double = Vec3(
+    maxOf(p.x - box.min.x, box.max.x - p.x),
+    maxOf(p.y - box.min.y, box.max.y - p.y),
+    maxOf(p.z - box.min.z, box.max.z - p.z),
+).length

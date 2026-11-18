@@ -471,12 +471,20 @@ object BodyCheck {
      * of another lump it overlaps, as a bearing's shield pressed into its ring, are none of its own, and the shield is
      * no void of the ring however far into it it is pressed (RC buggy file, report 405).
      */
-    private fun encloses(outer: Body, inner: Body, at: Vec3, tolerance: Tolerance): Boolean =
-        outer.bounds.contains(inner.bounds.min, tolerance.linear) && outer.bounds.contains(inner.bounds.max, tolerance.linear) &&
-            inner.vertices.none { outer.locate(it.position, tolerance) == Containment.OUTSIDE } &&
-            (sequenceOf(at) + inner.faces.asSequence().flatMap { it.interiorPoints().take(SAMPLED_POINTS) })
-                .map { outer.locate(it, tolerance) }
-                .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
+    private fun encloses(outer: Body, inner: Body, at: Vec3, tolerance: Tolerance): Boolean = edgesBox(inner).let { box ->
+        outer.bounds.contains(box.min, tolerance.linear) && outer.bounds.contains(box.max, tolerance.linear)
+    } &&
+        inner.vertices.none { outer.locate(it.position, tolerance) == Containment.OUTSIDE } &&
+        (sequenceOf(at) + inner.faces.asSequence().flatMap { it.interiorPoints().take(SAMPLED_POINTS) })
+            .map { outer.locate(it, tolerance) }
+            .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
+
+    /**
+     * The box of [body]'s edges. Shells that do not cross hold each other whole or not at all, which the points below
+     * tell; this only spares them where the edges already lie outside. A face's own box may reach well past its edges,
+     * an offset drawn over a B-spline's parameters as far as the distance every way, past a shell that holds it.
+     */
+    private fun edgesBox(body: Body): Aabb = body.edges.map { it.bounds }.reduce(Aabb::union)
 
     private fun volume(body: Body): List<Finding> {
         val volume = MassProperties.of(body).volume

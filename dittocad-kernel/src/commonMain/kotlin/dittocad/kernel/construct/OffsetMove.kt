@@ -12,13 +12,16 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -62,9 +65,9 @@ internal class OffsetMove(
     }
 
     /** A face written as a B-spline, or its offset, folds over itself where the move takes it in past the radius it bends at. */
-    private fun folds(face: Face): Boolean {
+    private fun folds(face: Face, surface: Surface): Boolean {
         val along = distances(face) * if (face.forward) 1.0 else -1.0
-        return when (val surface = face.surface) {
+        return when (surface) {
             is BSplineSurface -> surface.foldsOffset(along)
             is OffsetSurface -> surface.base.foldsOffset(surface.distance + along)
             else -> false
@@ -76,8 +79,8 @@ internal class OffsetMove(
      * A face moved by nothing keeps its surface, of whatever kind.
      */
     override fun surfaceOf(face: Face): Surface {
-        val surface = face.surface
-        if (distances(face) == 0.0) return surface
+        if (distances(face) == 0.0) return face.surface
+        val surface = (face.surface as? Ruled)?.let { written(face, it) } ?: face.surface
         if (!offsetsAlong(surface) && radiusOf(face) == null) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
@@ -85,7 +88,7 @@ internal class OffsetMove(
                 faces = listOf(face.name),
             )
         }
-        if (shut(face) || folds(face)) {
+        if (shut(face) || folds(face, surface)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "a move of one face that closes a curved face up or folds it over itself, as one moved in by its radius or more, is not built yet",
@@ -93,6 +96,46 @@ internal class OffsetMove(
             )
         }
         return surface.offset(distances(face) * if (face.forward) 1.0 else -1.0)
+    }
+
+    /**
+     * A corner of a ruled face and one beside it that it runs smoothly into along a ruling, as an eased chamfer's band
+     * and the flat chamfer it eases from: the ruling moves along their shared normal, and the corner lies where the
+     * third face's offset crosses it. The ruled face moves onto an offset drawn over a B-spline's parameters, along
+     * which steps towards the corner crawl and stop beside it. Null where no two of [faces] meet so at [p].
+     */
+    override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? {
+        if (faces.size != CORNER) return null
+        val ruled = faces.firstOrNull { it.surface is Ruled } ?: return null
+        val surface = ruled.surface as Ruled
+        val uv = surface.parameters(p)
+        val normal = ruled.normalAt(p)
+        val distance = distances(ruled)
+        // Half a ruling in from the corner, the ruling still lies on the face beside it.
+        val inward = surface.point(Vec2(uv.x, if (uv.y < HALF) uv.y + HALF else uv.y - HALF))
+        val beside = faces.firstOrNull { other ->
+            other !== ruled && other.normalAt(p).distanceTo(normal) <= SMOOTH_NORMALS &&
+                abs(distances(other) - distance) <= tolerance.linear && abs(other.surface.signedDistance(inward)) <= tolerance.linear
+        } ?: return null
+        val third = faces.single { it !== ruled && it !== beside }
+        val carried = p + normal * distance
+        return crossingOn(Line(carried, (inward - p).normalized()), surfaceOf(third), carried, CROSSING_STEPS)
+    }
+
+    /**
+     * The ruled [face]'s surface as a B-spline over its own parameters, within a hundredth of the tolerance, along its
+     * curves as far as the face reaches and a [REACH] of that on either way, and its rulings an [ACROSS] of their
+     * length on past both curves: the offset of a ruled surface is no ruled surface, and a B-spline's is drawn over its
+     * parameters. Its offset's face may end a little past the face's own, as one moved in ends past a face that stays.
+     */
+    private fun written(face: Face, ruled: Ruled): BSplineSurface {
+        val along = face.edges.flatMap { edge ->
+            (0..EDGE_SAMPLES).map { ruled.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * it / EDGE_SAMPLES)).x }
+        }
+        val (low, high) = ruled.periodU?.let { 0.0 to it }
+            ?: ((along.max() - along.min()) * REACH).let { reach -> along.min() - reach to along.max() + reach }
+        // Where the face ends along the curves the fit is exact, so an edge across the face there moves as the faces beside it do.
+        return ruled.asSpline(low, high, tolerance.linear * FITTED, listOf(along.min(), along.max()), -ACROSS..1.0 + ACROSS)
     }
 
     /**
@@ -153,5 +196,15 @@ internal class OffsetMove(
         val at = edge.midpoint
         val alike = a !== b && abs(distances(a) - distances(b)) <= tolerance.linear && (a.normalAt(at) dot b.normalAt(at)) > 0.0
         return if (alike && a.surface.coincidesWith(b.surface, tolerance, at)) tried { smooth(edge, a, b, at, at) } else null
+    }
+
+    private companion object {
+        const val EDGE_SAMPLES = 8
+        const val REACH = 0.1
+        const val FITTED = 0.01
+        const val ACROSS = 1.0
+        const val CORNER = 3
+        const val HALF = 0.5
+        const val CROSSING_STEPS = 12
     }
 }

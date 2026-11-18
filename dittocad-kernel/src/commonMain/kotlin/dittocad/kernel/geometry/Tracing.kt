@@ -807,6 +807,8 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
     /**
      * The longest step, halving from an eighth of the region, whose bend is proven and whose end turns little from here;
      * null where there is none past a surface's border, however short a step that matters there, and the curve ends.
+     * One that comes to a crease of either surface ends there too, as a B-spline's piece does at its crease
+     * ([creased]): no step across it is proven, and none is wanted, for each side is another surface.
      */
     private fun step(here: Vec3, heading: Vec3): Pair<Vec3, Double>? {
         val sine = meeting.crossingSine(here)
@@ -815,12 +817,28 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         return generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it >= shortest }.filter { length ->
             length * (a.bendAbout(here, length) { outA } + b.bendAbout(here, length) { outB }) <= PIECE_BEND * sine
         }.firstNotNullOfOrNull { length ->
-            meeting.projection(here + heading * length, heading, here)?.let { next ->
+            // A projection that lands back where the walk stands, as onto a crease it cannot pass, is no step.
+            meeting.projection(here + heading * length, heading, here)?.takeIf { ((it - here) dot heading) > 0.0 }?.let { next ->
                 meeting.pieceCurvature(here, next)?.takeIf {
                     (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
                 }?.let { next to it }
             }
-        } ?: if (shortest > 0.0) null else meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
+        } ?: if (shortest > 0.0 || creased(here, heading)) {
+            null
+        } else {
+            meeting.lost(here, Message.of("no step along it from there, however short, was proven"))
+        }
+    }
+
+    /**
+     * Whether either surface has a crease at [here] across [heading]: its normal a step of a millionth of the region
+     * ahead turned by more than a step that short turns any smooth surface's. An eased canal whose balls' circles keep
+     * apart only where its blend lies has them cross on its far side, where it is no face's: its points there lie where
+     * two balls' spheres meet, and its normal turns at once from one ball's to the other's.
+     */
+    private fun creased(here: Vec3, heading: Vec3): Boolean {
+        val ahead = here + heading * (reach * CREASE_STEP)
+        return listOf(a, b).any { (it.gradient(here) cross it.gradient(ahead)).length > CREASE_SINE }
     }
 
     /**
@@ -839,6 +857,12 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
 
         /** A point this far past a border, against the region's size, is off the surface and not on its border. */
         const val OFF_SURFACE = 1e-9
+
+        /** The step, as a share of the region, a crease is looked for across: a smooth surface's normal turns by its bend times as much. */
+        const val CREASE_STEP = 1e-6
+
+        /** The sine of the least turn of the normal over [CREASE_STEP] that is a crease: a bend a hundred thousand times the region's. */
+        const val CREASE_SINE = 0.1
         const val MAX_STEPS = 200_000
         const val MIN_LOOP_STEPS = 3
         const val CLOSING_SLANT = 0.2

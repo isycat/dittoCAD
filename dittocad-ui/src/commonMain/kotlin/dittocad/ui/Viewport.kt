@@ -776,8 +776,10 @@ private class ViewportGestures(private val session: Session, private val picture
         sketching = button == PointerButton.Primary && actions.sketch() != null
         draggingPart = if (button == PointerButton.Primary && !sketching) {
             val aim = picture().aim
+            // The face under the pointer, never an edge or a vertex a few pixels off it: a press beside what is
+            // picked orbits the view (report 578: the install's orbit check pressed by a picked part's edge).
             session.partDragAt(
-                picture().pickAt(at),
+                picture().faceAt(at)?.let(Pick::OnFace),
                 aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second),
                 aim.camera.facing,
             ) { point -> millimetresPerPixel(aim.camera, aim.size.first, aim.size.second, point) }

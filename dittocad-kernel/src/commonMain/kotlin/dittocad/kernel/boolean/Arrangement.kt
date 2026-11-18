@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.runsOnPast
@@ -25,7 +26,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
-import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
@@ -430,7 +430,25 @@ internal class Arrangement(
         if ((curve as? IntersectionCurve)?.runsOnPast(vertex.position, held) == true) return emptyList()
         val t = curve.parameter(vertex.position)
         val off = curve.point(t).distanceTo(vertex.position)
-        return listOfNotNull(Stop(t, vertex, off).takeIf { off <= held })
+        return listOfNotNull(Stop(t, vertex, off).takeIf { off <= held || onBoth(curve, vertex, held, curve.point(t), off) })
+    }
+
+    /**
+     * Whether [vertex], [off] from [curve]'s nearest point [near], lies on both surfaces the curve is where they meet, as
+     * nearly as [held]: a point that near each surface lies as near the curve as the angle they cross at allows, which
+     * at a shallow crossing is further than [held] itself. A file's edge a fraction of a micron off its face, crossing a
+     * surface beside its end, is split at the end's vertex, which lies on its face and within the tolerance of the
+     * surface: the curve where the two meet, crossing at a fifth of a right angle, passes it three times as far off as
+     * it lies from the surface (a nut's chamfer against a round of its copy). No further than twice [held]: surfaces
+     * that all but touch lie that near each other a long way along their curve, and a vertex beside them there is
+     * passed by, not reached.
+     */
+    private fun onBoth(curve: Curve, vertex: Vertex, held: Double, near: Vec3, off: Double): Boolean {
+        val meeting = curve as? IntersectionCurve ?: return false
+        val at = vertex.position
+        if (off > 2 * held || listOf(meeting.first, meeting.second).any { abs(it.signedDistance(at)) > held }) return false
+        val sine = (meeting.first.gradient(near).normalized() cross meeting.second.gradient(near).normalized()).length
+        return off * sine <= held
     }
 
     /** A closed section curve that meets neither face's boundary lies wholly inside both faces or outside one. */

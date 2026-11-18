@@ -851,11 +851,10 @@ class Session(
         clashSearch = search
         val started = TimeSource.Monotonic.markNow()
 
-        // One pair behind after another while it is the search wanted, what is found shown once only the long pairs are left.
+        // One pair behind after another while it is the search wanted, each clash shown as soon as it is found.
         fun searchOn(asked: Clashing.Search) {
             if (clashSearch !== asked) return
-            // What is found is shown again only where the clashes changed, or once all is asked.
-            if (asked.settling || asked.done) asked.found().takeIf { asked.done || it.clashes != clashing?.clashes }?.let { clashing = it }
+            asked.toShow(clashing)?.let { clashing = it }
             if (asked.done) {
                 clashSearch = null
                 println(

@@ -29,13 +29,14 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
      * circles keep apart where the blend lies: the next ball's circle stays clear of this one's there while the size
      * times its bend, times √2 − 1, is less than one and the rate squared, which is checked through the easing with a
      * twentieth to spare. Far round from the blend, where the centres, lifted √2 times the size off the edge, bend
-     * towards as the size does, they may cross: no face lies there. The rate
+     * towards as the size does, they keep apart [allRound] only while that holds with √2 + 1, and two fifths to spare:
+     * no face lies there, but other surfaces met across the whole canal, as a shell's offsets, find it regular. The rate
      * and bend are along the edge, whose length is [unit] times the parameter: a circle's radius, or one along a line.
      */
-    fun keepsCirclesApart(unit: Double): Boolean = (0..REGULARITY_SAMPLES).all { k ->
+    fun keepsCirclesApart(unit: Double, allRound: Boolean = false): Boolean = (0..REGULARITY_SAMPLES).all { k ->
         val t = start + length * k / REGULARITY_SAMPLES
         val (rate, bend) = rate(t) / unit to bend(t) / (unit * unit)
-        value(t) * abs(bend) * (SQRT2 - 1) < (1 + rate * rate) * SPARE
+        value(t) * abs(bend) * (if (allRound) SQRT2 + 1 else SQRT2 - 1) < (1 + rate * rate) * (if (allRound) ROUND_SPARE else SPARE)
     }
 
     /** The largest the size is anywhere, and bounds on its rate and its bend. */
@@ -58,6 +59,9 @@ data class Easing(val from: Double, val to: Double, val start: Double, val end: 
         const val REGULARITY_SAMPLES = 400
         const val SQRT2 = 1.4142135623730951
         const val SPARE = 0.95
+
+        /** All round, more to spare: far round from the blend the canal bends sharply as its circles come near crossing. */
+        const val ROUND_SPARE = 0.6
     }
 }
 
@@ -144,7 +148,7 @@ class EasedSpine internal constructor(
         val rate = { t: Double -> derivative(t).normalized() dot axis }
         return (0 until PIECES).flatMap { index ->
             val (from, to) = span.start + step * index to span.start + step * (index + 1)
-            rootsOfRate(from to rate(from), to to rate(to), curvatureBound * greatestSpeed * step, rate)
+            rootsOfRate(from to rate(from), to to rate(to), curvatureBound * greatestSpeed * step, rate = rate)
         }
     }
 

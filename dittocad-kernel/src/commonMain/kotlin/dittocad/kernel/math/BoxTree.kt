@@ -29,12 +29,24 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
      * tree and a tree to each surface, is built in the time it takes to read them a few times over.
      */
     private fun build(indices: IntArray, from: Int, to: Int): Node {
-        val box = (from + 1 until to).fold(boxes[indices[from]]) { all, at -> all.union(boxes[indices[at]]) }
         if (to - from <= LEAF_SIZE) {
+            val box = (from + 1 until to).fold(boxes[indices[from]]) { all, at -> all.union(boxes[indices[at]]) }
             val most = ceilings?.let { given -> (from until to).maxOf { given[indices[it]] } } ?: Double.POSITIVE_INFINITY
             return Leaf(box, indices.copyOfRange(from, to), most)
         }
-        val size = box.max - box.min
+        // The node's box, read number by number: hundreds of thousands of a surface's points make no box at each level.
+        val least = DoubleArray(3) { Double.POSITIVE_INFINITY }
+        val most = DoubleArray(3) { Double.NEGATIVE_INFINITY }
+        for (at in from until to) {
+            val box = boxes[indices[at]]
+            least[0] = minOf(least[0], box.min.x)
+            least[1] = minOf(least[1], box.min.y)
+            least[2] = minOf(least[2], box.min.z)
+            most[0] = maxOf(most[0], box.max.x)
+            most[1] = maxOf(most[1], box.max.y)
+            most[2] = maxOf(most[2], box.max.z)
+        }
+        val size = Vec3(most[0] - least[0], most[1] - least[1], most[2] - least[2])
         val axis = when {
             size.x >= size.y && size.x >= size.z -> 0
             size.y >= size.z -> 1
@@ -42,6 +54,7 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         }
         val half = from + (to - from) / 2
         part(indices, from to to - 1, half, axis)
+        val box = Aabb(Vec3(least[0], least[1], least[2]), Vec3(most[0], most[1], most[2]))
         return Split(box, build(indices, from, half), build(indices, half, to))
     }
 
@@ -128,8 +141,11 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
      * the most each box may give, [value] gives no more than that for any, and boxes that cannot give more than one
      * already found are passed over: a wide margin over a surface that bends alike all over reads a few, not all.
      */
-    fun largest(point: Vec3, margin: Double, value: IndexValue): Double? =
-        root?.let { largestIn(it, Near(point, margin, value), Double.NaN) }?.takeUnless { it.isNaN() }
+    fun largest(point: Vec3, margin: Double, value: IndexValue): Double? = largest(point, margin, { true }, value)
+
+    /** As [largest], where a node whose box [holds] fails for, every box in which [value] gives nothing for, is not read. */
+    fun largest(point: Vec3, margin: Double, holds: (Aabb) -> Boolean, value: IndexValue): Double? =
+        root?.let { largestIn(it, Near(point, margin, holds, value), Double.NaN) }?.takeUnless { it.isNaN() }
 
     /**
      * Whether [hit] holds for any of the boxes holding [point] within [margin], asked in turn until one does. A node is
@@ -144,11 +160,11 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         return root?.let(::anyIn) ?: false
     }
 
-    private class Near(val point: Vec3, val margin: Double, val value: IndexValue)
+    private class Near(val point: Vec3, val margin: Double, val holds: (Aabb) -> Boolean, val value: IndexValue)
 
     /** The larger of [best] and the largest under [node]: a node none of whose boxes may give more than [best] is not read. */
     private fun largestIn(node: Node, near: Near, best: Double): Double {
-        if (node.most <= best || !node.box.contains(near.point, near.margin)) return best
+        if (node.most <= best || !node.box.contains(near.point, near.margin) || !near.holds(node.box)) return best
         return when (node) {
             is Leaf -> {
                 var most = best

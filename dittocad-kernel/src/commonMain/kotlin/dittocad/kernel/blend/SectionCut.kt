@@ -130,7 +130,8 @@ internal class SectionCut private constructor(
         val size = checkNotNull(radius)
         val up = (circle.frame.origin - centre).normalized()
         val turn = arc.edge.end - arc.edge.start
-        if (turn >= PI - tolerance.angular) {
+        val whole = arc.edge.startVertex === arc.edge.endVertex
+        if (!whole && turn >= PI - tolerance.angular) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "a fillet round an arc of its own radius that turns half way round or more is not built yet",
@@ -159,7 +160,19 @@ internal class SectionCut private constructor(
         // A turn makes the ball in two faces, a cap round the axis and the band below it, each read about its own
         // axis. They are one face here, the fillet's, read about an axis that leaves its poles and its seam off it.
         val (ball, rest) = turned.faces.partition { it.surface is Sphere }
+        if (whole) return Body(rest + capped(ball, Sphere(Frame(centre, start, up cross start), size), corner))
         return Body(rest + joined(ball, ballAbout(centre, arc.edge, size), corner))
+    }
+
+    /**
+     * A ball's cap and the band below it, turned whole round the axis, as one face on [surface], named [name]: the band's
+     * loop round its widest, the circle the two shared left out. Its pole, on the axis at the top, lies inside it: a
+     * cylinder's end rounded by its own radius is half a ball.
+     */
+    private fun capped(faces: List<Face>, surface: Sphere, name: FaceName): Face {
+        val (cap, band) = faces.partition { it.loops.size == 1 }.let { (one, two) -> one.single() to two.single() }
+        val shared = cap.loops.single().coedges.single().edge
+        return Face(surface, band.forward, band.loops.filter { loop -> loop.coedges.none { it.edge === shared } }, name)
     }
 
     /** The two [faces] that share one edge as one face on [surface], named [name]: their loops joined where that edge was. */
@@ -219,7 +232,8 @@ internal class SectionCut private constructor(
         val apex = height(onFlat) + out(onFlat) * rise
         val reach = out(onSide) + (height(onFlat) - height(onSide))
         val turn = arc.edge.end - arc.edge.start
-        if (turn >= PI - tolerance.angular) {
+        val whole = arc.edge.startVertex === arc.edge.endVertex
+        if (!whole && turn >= PI - tolerance.angular) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "a chamfer round an arc of half a turn or more between straight edges is not built yet",
@@ -712,8 +726,16 @@ internal class SectionCut private constructor(
         val past = (body.bounds.center - wedge.start).length + body.bounds.size.length
         val prism = prism(wedge, direction, if (back.isEmpty()) from else from - past, if (on.isEmpty()) to else to + past)
         val blend = blendName(wedge).value
-        (back + on).fold(prism) { left, face -> made(Booleans.intersect(left, behind(face, left, wedge), tolerance)) }
-            .renamed { if (it.value == "$blend.$PRISM_START" || it.value == "$blend.$PRISM_END") FaceName("$blend.$END") else it }
+        val faced = (back + on).fold(prism) { left, face -> made(Booleans.intersect(left, behind(face, left, wedge), tolerance)) }
+        // Past an end where the blend's faces run on round, the corner runs on as far as the hollow inside both rounds does.
+        val runs = listOf(Triple(low, -direction, from - past to from), Triple(high, direction, to to to + past))
+            .filter { (vertex, out) -> facingOn(vertex, wedge, out).isEmpty() }
+            .mapNotNull { (vertex, out, span) -> runOnRounds(vertex, wedge, out)?.let { it to span } }
+        runs.fold(faced) { filled, (rounds, span) ->
+            val beyond = prism(wedge, direction, span.first, span.second)
+            val hollow = rounds.fold(beyond) { left, face -> made(Booleans.intersect(left, insideRound(face, left, wedge), tolerance)) }
+            if (hollow.isEmpty) filled else made(Booleans.union(filled, hollow, tolerance))
+        }.renamed { if (it.value == "$blend.$PRISM_START" || it.value == "$blend.$PRISM_END") FaceName("$blend.$END") else it }
     } ?: ring(wedge)
 
     /**
@@ -727,6 +749,37 @@ internal class SectionCut private constructor(
         }
         if (others.all { square(it, out, tolerance) }) return emptyList()
         return others.filter { (it.normalAt(vertex.position) dot out) > tolerance.angular }
+    }
+
+    /**
+     * The faces at [vertex], an end of a concave [wedge]'s edge, that run on round from the wedge's two faces past it,
+     * [out] of the edge, as a pocket floor's fillets do from its walls under an upright: each round, the body outside its
+     * cylinder, touching one of the wedge's faces along an edge from the vertex. Null unless every other face there is
+     * such a round and each of the wedge's faces has one: the corner between the walls then runs on down between the rounds, hollow where both are, and a
+     * fill that stopped at the end would leave a flat shelf over that hollow.
+     */
+    private fun runOnRounds(vertex: Vertex, wedge: Wedge, out: Vec3): List<Face>? {
+        val others = body.faces.filter { face ->
+            face !== wedge.first && face !== wedge.second && face.edges.any { it.startVertex === vertex || it.endVertex === vertex }
+        }
+        val at = vertex.position
+        val from = { face: Face, wall: Face -> (wall.normalAt(at) - face.normalAt(at)).length <= tolerance.angular }
+        val round = { face: Face ->
+            face.surface is Cylinder && !face.forward && abs(face.normalAt(at) dot out) <= tolerance.angular &&
+                listOf(wedge.first, wedge.second).any { from(face, it) }
+        }
+        // Both walls run on round: where only one does, as a pocket's round back from its side, the other ends there.
+        val both = listOf(wedge.first, wedge.second).all { wall -> others.any { from(it, wall) } }
+        return others.takeIf { both && it.all(round) }
+    }
+
+    /** The solid round inside [face]'s cylinder, the hollow side of a round the body lies outside, as far as [held] reaches. */
+    private fun insideRound(face: Face, held: Body, wedge: Wedge): Body {
+        val surface = face.surface as Cylinder
+        val axis = surface.frame.z
+        val reach = held.bounds.size.length + (held.bounds.center - surface.frame.origin).length
+        val frame = Frame.fromZ(surface.frame.origin - axis * reach, axis)
+        return made(Solids.cylinder(surface.radius, 2 * reach, "${blendName(wedge).value}.$WITHIN", frame, tolerance))
     }
 
     /**

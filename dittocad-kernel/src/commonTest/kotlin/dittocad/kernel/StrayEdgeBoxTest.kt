@@ -16,7 +16,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
-import dittocad.kernel.topology.extent
 import dittocad.kernel.topology.locate
 import kotlin.math.sqrt
 import kotlin.test.Test
