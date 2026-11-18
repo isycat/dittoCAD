@@ -45,6 +45,13 @@ sealed interface OpenTool {
         override val applies: Boolean get() = tool.cut != null
     }
 
+    /** A construction way open as an operation: what it waits for, until its picks place something. */
+    data class Construct(val tool: ConstructTool) : OpenTool {
+        override val title: String get() = tool.way.title
+        override val says: String get() = if (tool.made == null) tool.way.needs else CONSTRUCT_SAYS
+        override val applies: Boolean get() = tool.made != null
+    }
+
     /** A handle clicked, waiting for what its size reaches to. */
     data object Reach : OpenTool {
         override val title = "Reach"
@@ -78,7 +85,8 @@ sealed interface OpenTool {
 }
 
 /** The tool open in the part, where one is: the move tool first, then whatever waits for a pick on the model. */
-internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: view.cut?.let(OpenTool::Cut) ?: when {
+internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: view.cut?.let(OpenTool::Cut)
+    ?: view.construct?.let(OpenTool::Construct) ?: when {
     view.reaching != null -> OpenTool.Reach
     view.pickingFace != null -> OpenTool.PickFace
     view.pickingCurves != null -> OpenTool.PickCurves
@@ -103,6 +111,7 @@ fun Session.applyTool() {
     when (openTool()) {
         is OpenTool.Move -> applyMove()
         is OpenTool.Cut -> applyCut()
+        is OpenTool.Construct -> applyConstruct()
         is OpenTool.Operation -> applyOperation()
         else -> Unit
     }
@@ -116,6 +125,7 @@ fun Session.cancelTool() {
     when (openTool()) {
         is OpenTool.Move -> cancelMove()
         is OpenTool.Cut -> cancelCut()
+        is OpenTool.Construct -> cancelConstruct()
         is OpenTool.Operation -> cancelOperation()
         OpenTool.Reach -> view.reaching = null
         OpenTool.PickFace -> {
@@ -200,6 +210,9 @@ const val TOOL_PANEL = "tool-panel"
 
 /** What the cut tool says once it has what it cuts with. */
 const val CUT_TOOL_SAYS = "Apply to cut, or pick another plane, face or profile"
+
+/** What a construction way open as an operation says once its picks place something. */
+const val CONSTRUCT_SAYS = "Apply to place it, or click to add or take away picks"
 
 /** What a feature open in its own context says. */
 const val OPERATION_SAYS = "Click edges, faces or volumes to add them or take them away"

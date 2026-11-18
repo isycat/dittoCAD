@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -487,6 +488,12 @@ private fun KeysChip(text: String, muted: Boolean, onClick: () -> Unit) {
 @Composable
 private fun Recorder(onPressed: (String) -> Unit, onCancel: () -> Unit) {
     val focus = remember { FocusRequester() }
+    // While it listens, every key is its own: the window runs none of them (report 585).
+    val recording = LocalRecordingKeys.current
+    DisposableEffect(Unit) {
+        recording(true)
+        onDispose { recording(false) }
+    }
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val colors = MaterialTheme.colorScheme

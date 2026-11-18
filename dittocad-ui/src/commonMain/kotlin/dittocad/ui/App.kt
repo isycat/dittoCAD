@@ -62,6 +62,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -70,6 +71,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -148,13 +150,17 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             LocalMotion provides motion,
             LocalPopups provides workspace.popups,
             LocalKeys provides workspace.keymap::keysFor,
+            LocalRecordingKeys provides { workspace.recordingKeys = it },
+            LocalConfirmTool provides { workspace.front?.takeIf { it.toolOpen }?.applyTool() },
             LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
             LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
         ) {
             val keys = Modifier.onFocusChanged { held = it.hasFocus }.focusRequester(home).focusable()
+                .onPreviewKeyEvent { shortcut(workspace, it) }
                 .onKeyEvent { handleKey(workspace, it) }
             val sideButtons = Modifier.pointerInput(workspace) { stepOnSideButtons(workspace) }
                 .pointerInput(typingPlace) { confirmOnPressOff(typingPlace, home) }
+                .pointerInput(workspace) { keyboardStaysHome(workspace, home) }
             Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons), color = MaterialTheme.colorScheme.background) {
                 Box {
                     Column(Modifier.fillMaxSize()) {
@@ -181,6 +187,35 @@ fun App(workspace: Workspace, window: TitleBarWindow? = null, icon: Painter? = n
             }
         }
     }
+}
+
+/**
+ * A click on anything but a text field leaves the keyboard with the window, whatever was clicked or where the press was
+ * let go: no button, row or card keeps it to take the
+ * next keys, so a click cancelled by moving off a card leaves nothing to press. Tab still moves the keyboard between them.
+ */
+private suspend fun PointerInputScope.keyboardStaysHome(workspace: Workspace, home: FocusRequester) = awaitPointerEventScope {
+    // The other button opens a menu, which takes the keyboard for its own letters: its press is left to it.
+    var primary = false
+    while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Final)
+        if (event.type == PointerEventType.Press) primary = event.buttons.isPrimaryPressed
+        if (event.type == PointerEventType.Release && primary && !workspace.typing) home.requestFocus()
+    }
+}
+
+/**
+ * A key held with Ctrl, Alt or Cmd reaches the keymap before whatever has the keyboard (owner report 585), so no button,
+ * row, card or panel that holds it can swallow a shortcut: Ctrl+Space, Ctrl+Tab, Ctrl+Alt+Left, Ctrl+Z. A text field keeps
+ * its own Ctrl keys (copy, paste, select all) but Ctrl+Space and Ctrl+Tab. Space or Enter held with any of them never
+ * presses the button, row or card that has the keyboard: a shortcut is never a click.
+ */
+internal fun shortcut(workspace: Workspace, event: KeyEvent): Boolean {
+    if (workspace.recordingKeys) return false
+    if (!(event.isCtrlPressed || event.isAltPressed || event.isMetaPressed)) return false
+    val fieldsOwn = workspace.typing && event.key != Key.Spacebar && event.key != Key.Tab
+    val ran = !fieldsOwn && handleKey(workspace, event)
+    return ran || (!workspace.typing && (event.key == Key.Spacebar || event.key == Key.Enter || event.key == Key.NumPadEnter))
 }
 
 /**
@@ -808,9 +843,13 @@ private fun Palette(workspace: Workspace) {
     )
 }
 
-/** What the palette lists where [workspace] is now: each command that can run, the selection's actions first. */
+/**
+ * What the palette lists where [workspace] is now: each command that can run, the selection's actions first; a way that
+ * would only open as an operation waiting for its picks is not one of them.
+ */
 internal fun paletteCommands(workspace: Workspace): List<Command> {
-    val (forSelection, rest) = workspace.commands.filter { it.available(workspace) }.partition { it.forSelection }
+    val runnable = workspace.commands.filter { it.available(workspace) }
+    val (forSelection, rest) = runnable.partition { it.forSelection && it.offeredFor(workspace) }
     return forSelection + workspace.recentCommands.first(rest) { it.id }
 }
 

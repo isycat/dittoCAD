@@ -91,13 +91,14 @@ class ToolKeysTest {
         keys.down(workspace, "P", Commands.ADD_PLANE)
         assertEquals(before, part.part.features.size, "nothing until it is let go")
         keys.up(workspace, "P")
-        assertEquals(before + 1, part.part.features.size, "tapped: a plane, as a click on the tool makes")
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "tapped with nothing picked: its menu, as a click on the tool opens")
+        workspace.holdMenus.close()
         keys.down(workspace, "P", Commands.ADD_PLANE)
         keys.recognise(workspace, checkNotNull(keys.held))
         assertTrue(keys.holding(Commands.ADD_PLANE), "held: its button lights")
         keys.up(workspace, "P")
         assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "and its menu opens as it is let go")
-        assertEquals(before + 1, part.part.features.size)
+        assertEquals(before, part.part.features.size)
     }
 
     @Test

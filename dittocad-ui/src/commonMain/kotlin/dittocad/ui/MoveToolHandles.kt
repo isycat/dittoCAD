@@ -84,7 +84,7 @@ private fun ringOf(name: String, line: Line, target: Target, axis: Int): Handle 
     ring = true,
 )
 
-private const val RADIANS_PER_DEGREE = PI / 180
+internal const val RADIANS_PER_DEGREE = PI / 180
 
 // The scale arrow points up and out, between the axes, so it stands clear of the move arrows.
 private val SCALE_DIRECTION = Vec3(1.0, 1.0, 1.0).normalized()

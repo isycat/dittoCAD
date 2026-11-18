@@ -212,7 +212,7 @@ fun kindOf(feature: Feature): String = when (val definition = feature.definition
     is ConstructionFeature -> when (val datum = definition.datum) {
         is Datum.Plane -> "plane"
         is Datum.Line, is Datum.OnAxis, is Datum.FixedLine -> "line"
-        is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed -> "plane"
+        is Datum.ThroughPoints, is Datum.OnFace, is Datum.Fixed, is Datum.AtAngle -> "plane"
         is Datum.Point, is Datum.Between, is Datum.Centroid -> "point"
         is Datum.Through -> if (datum.planar) "plane" else "line"
     }
@@ -927,7 +927,8 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
             }
             (why ?: state.retargeted)?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
-        LinkMark(state.linked)
+        // A linked copy, as Clone for each interaction makes, is marked as any instance is.
+        state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
         Caption(kindOf(feature))
         RowEnd {
             val holds = feature.definition as? FaceConstraintFeature
@@ -975,6 +976,7 @@ private data class RowState(
     val opens: Boolean = false,
     val linked: Boolean = false,
     val retargeted: String? = null,
+    val instanceOf: String? = null,
 )
 
 private fun Session.rowState(feature: Feature): RowState {
@@ -989,7 +991,8 @@ private fun Session.rowState(feature: Feature): RowState {
     val shown = view.shownBy(Selection.Feature(feature.id))
     val opens = opening(this, Selection.Feature(feature.id)) != null
     val retargeted = if (why == null) targetChangeOf(feature.id)?.let { retargetedWords(feature, it) } else null
-    return RowState(problem, why, shown, view.isHidden(shown), opens, isLinked(feature.id), retargeted)
+    val instanceOf = feature.link?.let { part.featureOrNull(it.source)?.name }
+    return RowState(problem, why, shown, view.isHidden(shown), opens, isLinked(feature.id), retargeted, instanceOf)
 }
 
 /**

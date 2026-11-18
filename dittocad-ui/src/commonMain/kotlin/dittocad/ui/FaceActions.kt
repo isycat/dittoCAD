@@ -111,5 +111,3 @@ internal fun Session.faceRingsOf(face: FaceKey): List<Handle> {
 /** Whether Rotate turns a face: one flat face picked alone, of no tool, outside a sketch and any tool. */
 internal fun Session.faceToTurn(): FaceKey? = (view.selection as? Selection.Faces)?.faces?.singleOrNull()
     ?.takeIf { it.face.surface is Plane && toolOf(it.body) == null && view.tool == null && !inTool && view.sketch.feature == null }
-
-private const val RADIANS_PER_DEGREE = kotlin.math.PI / 180

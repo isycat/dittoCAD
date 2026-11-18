@@ -13,6 +13,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.addingAssembly
 import dittocad.viewport.Annotation
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -296,5 +297,46 @@ class ClashTest {
         val picked = crowded.view.drawing
         assertTrue(picked !== first && picked.scene.bodies.any { clashing(it.id) })
         assertSame(picked, crowded.view.drawing)
+    }
+
+    /**
+     * The document's overlap warning threshold, typed in its inspector as a length: the half-cube overlap, 2.5 mm thick
+     * on average, is no warning under a threshold of 2.6 mm, but counted at the list's foot; one step to undo.
+     */
+    @Test
+    fun anOverlapNoThickerThanTheThresholdIsNoWarningButIsCounted() {
+        assertEquals(1, session.warnings().size, "at 0 mm, every overlap")
+        session.setOverlapThreshold("2.6 mm")
+        session.searchClashes()
+        assertEquals(emptyList(), session.warnings().map { it.words })
+        assertEquals(1, session.thinnerClashes())
+        assertEquals("Set overlap warning threshold to 2.6 mm", session.undoSteps.first())
+        session.undo()
+        session.searchClashes()
+        assertEquals(1, session.warnings().size, "undone")
+        assertEquals(0, session.thinnerClashes())
+    }
+
+    /**
+     * An assembly with Ignore overlaps on ignores the overlaps of every part in it, at any depth (owner report 624),
+     * one step to undo, and kept through a file.
+     */
+    @Test
+    fun anAssemblysIgnoreOverlapsCoversEveryPartInItAtAnyDepth() {
+        val (outer, outerId) = session.document.addingAssembly("Outer", null)
+        val (inner, innerId) = outer.addingAssembly("Inner", outerId)
+        session.changeDocument(inner.updatingPart(p2) { it.copy(assembly = innerId) })
+        session.searchClashes()
+        assertEquals(1, session.warnings().size)
+        session.ignoreOverlaps(outerId, true)
+        session.searchClashes()
+        assertEquals(emptyList(), session.warnings().map { it.words })
+        assertEquals(outerId, session.ignoringAssemblyOf(p2))
+        assertEquals(1, session.ignoredClashes())
+        assertEquals("Ignore overlaps of Outer", session.undoSteps.first())
+        val read = DocumentFormat.decode(DocumentFormat.encode(session.document))
+        assertTrue(read.assemblies.single { it.id == outerId }.ignoreOverlaps, "kept in the file")
+        session.undo()
+        assertEquals(1, session.warnings().size, "undone")
     }
 }

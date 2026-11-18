@@ -828,7 +828,7 @@ class Session(
         val meshOf = { id: PartId, body: Body -> parts[id]?.meshes?.byBody?.get(body)?.first }
         val search = Clashing.Search(made, { id: PartId ->
             parts[id]?.evaluation ?: unevaluated.evaluation
-        }, placing, clashing, meshOf = meshOf)
+        }, placing, clashing, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE)
         if (search.done) {
             clashing = search.found()
             return

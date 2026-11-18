@@ -72,7 +72,8 @@ class InstanceStandardsTest {
         val instance = session.part.elements.single { it.link != null }
         val linked = session.part
         session.view.select(Selection.Element(instance.id))
-        assertTrue(workspace.runCommand(Commands.UNLINK), "the Unlink command, as for any link")
+        assertFalse(workspace.runCommand(Commands.UNLINK), "being an instance is no link to cut")
+        assertTrue(workspace.runCommand(Commands.MAKE_INDEPENDENT), "Make independent, as for any instance")
         assertTrue(session.part.elements.none { it.link != null })
         assertTrue(session.part.features.any { it.element == instance.id }, "it holds a copy of its own")
         assertEquals("Unlink ${instance.name}", session.undoSteps.first())

@@ -101,8 +101,10 @@ import dittocad.model.document.standsIn
 import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sign
+import kotlin.math.sin
 import dittocad.code.units.Unit as MeasureUnit
 
 /**
@@ -706,11 +708,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is Datum.Point -> DatumGeometry.Point(origin)
                 is Datum.Fixed -> DatumGeometry.Plane(datum.plane.frame().let { it.copy(origin = it.toWorld(origin)) })
                 is Datum.FixedLine -> fixedLine(datum)
+                is Datum.AtAngle -> DatumGeometry.Plane(atAngle(datum, measured(datum.angle, "angle", Dimension.ANGLE, parameters)))
                 is Datum.OnFace, is Datum.OnAxis, is Datum.Between, is Datum.Centroid, is Datum.Through ->
                     error("what lies on a face is placed among the features")
             }
             // Placed by its own numbers where its scope stands; a plane or line frozen where it was stays there.
-            (if (datum is Datum.Fixed || datum is Datum.FixedLine) geometry else geometry.movedBy(placements.of(part.standsIn(feature)))) to
+            (if (datum.fixed) geometry else geometry.movedBy(placements.of(part.standsIn(feature)))) to
                 null
         }.getOrElse { null to problemOf(it) }
     }.toMap()
@@ -3010,4 +3013,12 @@ private class Sweeps(private val tolerance: Tolerance) {
     fun done(name: String) {
         last[name] = now.remove(name).orEmpty()
     }
+}
+
+/** The plane [datum] makes: through its line, turned by [angle] from the plane its [Datum.AtAngle.from] lies in. */
+private fun atAngle(datum: Datum.AtAngle, angle: Double): Frame {
+    val (point, along, from) = listOf(datum.point, datum.direction, datum.from).map { (x, y, z) -> Vec3(x, y, z) }
+    val x = along.normalized()
+    val zero = (from - x * (from dot x)).normalized()
+    return Frame(point, x, zero * cos(angle) + (x cross zero) * sin(angle))
 }

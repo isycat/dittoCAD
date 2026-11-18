@@ -11,17 +11,23 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
+import dittocad.numbers.Order
+import dittocad.numbers.Real
 
-/** Parts [a] and [b] taking up the same space, [volume] cubic millimetres of it, where [overlap] is, in the document. */
-data class Clash(val a: PartId, val b: PartId, val volume: Double, val overlap: List<Body>)
+/**
+ * Parts [a] and [b] taking up the same space, [volume] cubic millimetres of it, where [overlap] is, in the document, its
+ * thickest piece [thickness] millimetres thick on average.
+ */
+data class Clash(val a: PartId, val b: PartId, val volume: Double, val overlap: List<Body>, val thickness: Double = 0.0)
 
 /** What asking whether two parts clash came to: never a guess where they were not compared to the end. */
 sealed interface ClashAnswer {
     /**
-     * Compared to the end: [clash] where the two take up the same space, null where they do not; and where a screw of
-     * one is in a tapped hole of the other, each [threaded] band where its thread engages, which is no clash.
+     * Compared to the end: [clash] where the two take up the same space thicker than the document's overlap warning
+     * threshold, null where they do not; where a screw of one is in a tapped hole of the other, each [threaded] band
+     * where its thread engages, which is no clash; and where they overlap no thicker than the threshold, [thinner].
      */
-    data class Compared(val clash: Clash?, val threaded: List<Body> = emptyList()) : ClashAnswer
+    data class Compared(val clash: Clash?, val threaded: List<Body> = emptyList(), val thinner: Clash? = null) : ClashAnswer
 
     /** Not compared: whoever asked wanted the answer no more before it was had. */
     data object Dropped : ClashAnswer
@@ -34,15 +40,18 @@ sealed interface ClashAnswer {
 object Interference {
     /**
      * Each two of [document]'s parts whose bodies, as [bodiesOf] gives them in each part's own coordinates, placed as
-     * [placements] says, overlap by more than [least] cubic millimetres: touching is no clash. Bodies whose boxes do not
-     * meet are not compared; a pair the kernel cannot intersect is left out here, and said by [Candidates.asked].
+     * [placements] says, overlap thicker than [threshold] millimetres: at nothing, every overlap there is; faces that
+     * only touch overlap by nothing. Bodies whose boxes do not meet are not compared; a pair the kernel cannot intersect
+     * is left out here, and said by [Candidates.asked].
      */
     fun of(
         document: Document,
         bodiesOf: (PartId) -> Collection<Body>,
         placements: Map<PartId, Transform>,
-        least: Double = LEAST,
-    ): List<Clash> = candidates(document, bodiesOf, placements).let { found -> found.pairs.mapNotNull { found.clashOf(it, least) } }
+        threshold: Real = Real.ZERO,
+    ): List<Clash> = candidates(document, bodiesOf, placements, threshold = threshold).let { found ->
+        found.pairs.mapNotNull { found.clashOf(it) }
+    }
 
     /**
      * [document]'s parts placed as [placements] says, their bodies as [bodiesOf] gives them, and the pairs of them whose
@@ -54,7 +63,8 @@ object Interference {
         bodiesOf: (PartId) -> Collection<Body>,
         placements: Map<PartId, Transform>,
         meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
-        depth: Double = DEEPEST_TOUCH,
+        threshold: Real = Real.ZERO,
+        meshTolerance: Double = 0.0,
     ): Candidates {
         val own = document.parts.associate { part -> part.id to bodiesOf(part.id).toList() }
         val ids = document.parts.map { it.id }.filter { own.getValue(it).isNotEmpty() }
@@ -67,7 +77,7 @@ object Interference {
         val pairs = ids.flatMapIndexed { index, a ->
             ids.drop(index + 1).filter { b -> boxes.getValue(a).overlaps(boxes.getValue(b)) }.map { a to it }
         }
-        return Candidates(own, placements, pairs, meshOf, depth)
+        return Candidates(own, placements, pairs, meshOf, threshold, meshTolerance)
     }
 
     /** [box] carried by [at]: the box round its eight corners moved, as large as the box it was or larger. */
@@ -89,8 +99,14 @@ object Interference {
         private val placements: Map<PartId, Transform>,
         val pairs: List<Pair<PartId, PartId>>,
         private val meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
-        private val depth: Double = DEEPEST_TOUCH,
+        private val threshold: Real = Real.ZERO,
+        meshTolerance: Double = 0.0,
     ) {
+        // How deep one mesh must lie in the other for the two to be intersected exactly: the threshold, less what the two
+        // meshes may each be off their solids, so no overlap thicker than the threshold is ever passed over. Below
+        // nothing, a point near the other mesh, within that much, is enough.
+        private val depth = threshold.toDouble() - 2 * meshTolerance
+
         private val placed = HashMap<PartId, List<Pair<Body, Body>>>()
 
         /** How many pairs of bodies were intersected exactly so far: work, counted. */
@@ -124,15 +140,15 @@ object Interference {
             meshOf(part, body)?.let { MeshOverlap.Placed(it, placements[part] ?: Transform.IDENTITY) }
         }
 
-        /** Where the two parts of [pair] take up the same space by more than [least] cubic millimetres; null where they do not. */
-        fun clashOf(pair: Pair<PartId, PartId>, least: Double = LEAST): Clash? = (asked(pair, least) as? ClashAnswer.Compared)?.clash
+        /** Where the two parts of [pair] take up the same space thicker than the threshold; null where they do not. */
+        fun clashOf(pair: Pair<PartId, PartId>): Clash? = (asked(pair) as? ClashAnswer.Compared)?.clash
 
         /**
          * Whether the two parts of [pair] take up the same space by more than [least] cubic millimetres, for as long as
          * [going] says the answer is wanted, asked through the kernel's work: a pair dropped on the way, or one the
          * kernel cannot intersect, is said to be so, never taken for parts that are clear of each other.
          */
-        fun asked(pair: Pair<PartId, PartId>, least: Double = LEAST, going: () -> Boolean = { true }): ClashAnswer {
+        fun asked(pair: Pair<PartId, PartId>, going: () -> Boolean = { true }): ClashAnswer {
             val (a, b) = pair
             val overlap = placedOf(a).flatMap { (ownOne, one) ->
                 placedOf(b).filter { (ownOther, other) ->
@@ -145,34 +161,31 @@ object Interference {
                     }
                 }
             }
-            // A piece thinner than modelling precision is faces that touch, as a bearing seated in its bore whose sizes the
-            // file gives a few microns apart: no clash. Nor is a screw's thread in its tapped hole, the band between the
-            // screw at its nominal size and the hole at the thread's minor size (owner report 572).
-            val thick = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> thickness(mass) > THINNEST }
+            // What is in both is an overlap however thin: no tolerance hides any.
+            // A screw's thread in its tapped hole, the band between the screw at its nominal size and the hole at the
+            // thread's minor size, is no clash (owner report 572).
+            val pieces = overlap.map { it to MassProperties.of(it) }.filter { (_, mass) -> mass.volume > 0.0 }
             val threads = ArrayList<Body>()
             // A piece that is a thread engaged and nothing more is no clash; one about a thread and more is what is left of
             // it without the band the thread engages in, if anything.
-            val clashing = thick.mapNotNull { (piece, mass) ->
+            val clashing = pieces.mapNotNull { (piece, mass) ->
                 if (Threads.engaged(piece, mass)) return@mapNotNull null.also { threads += piece }
                 val rest = Threads.withoutThread(piece) ?: return@mapNotNull piece to mass
                 threads += piece
-                rest.takeIf { !it.isEmpty }?.let { it to MassProperties.of(it) }?.takeIf { (_, left) -> thickness(left) > THINNEST }
+                rest.takeIf { !it.isEmpty }?.let { it to MassProperties.of(it) }?.takeIf { (_, left) -> left.volume > 0.0 }
             }
-            val volume = clashing.sumOf { it.second.volume }
-            return ClashAnswer.Compared(Clash(a, b, volume, clashing.map { it.first }).takeIf { volume > least }, threads)
+            // Thicker than the threshold, compared exactly with the threshold as written: a warning; else counted apart.
+            val (above, below) = clashing.partition { (_, mass) -> Real.of(thickness(mass)).compare(threshold) == Order.Greater }
+            return ClashAnswer.Compared(clashOf(a, b, above), threads, clashOf(a, b, below))
+        }
+
+        private fun clashOf(a: PartId, b: PartId, pieces: List<Pair<Body, MassProperties>>): Clash? = pieces.takeIf {
+            it.isNotEmpty()
+        }?.let {
+            Clash(a, b, it.sumOf { (_, mass) -> mass.volume }, it.map { (piece, _) -> piece }, it.maxOf { (_, mass) -> thickness(mass) })
         }
     }
 
     /** How thick a piece is on average: its volume over half its area, a slab's own thickness. */
     private fun thickness(mass: MassProperties): Double = if (mass.area > 0.0) 2 * mass.volume / mass.area else 0.0
-
-    // Overlaps smaller than this, in cubic millimetres, are faces touching, not a clash.
-    private const val LEAST = 1e-6
-
-    // How deep, in millimetres, one mesh may lie in another and only touch it: twice the chord tolerance the view meshes
-    // to (0.02 mm), and the thinnest overlap that counts, beyond.
-    const val DEEPEST_TOUCH = 0.05
-
-    // Pieces of overlap thinner than this, in millimetres, are faces touching within the precision files give sizes to.
-    private const val THINNEST = 0.01
 }

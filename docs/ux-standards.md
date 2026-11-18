@@ -194,14 +194,16 @@ or at once by a click on the button's corner round the mark.
 
 - **Each way is a command of its own**, with its name ("Plane from 3 points"), its icon, and its own rebindable key;
   the palette (Ctrl+Space) lists each one.
-- **Filtered by the selection.** With something selected, every way that cannot use the selection is shown disabled,
-  in its place: the menu's rows never move or vanish (the layout never shifts).
-- **One valid way runs at once.** With something selected, a tap (click or key) on the tool:
-  - runs the one way that can use the selection, if there is exactly one, without opening the menu, and says which it
-    chose ([§5](#5-inferred-actions-say-what-they-did));
-  - opens the filtered menu, if more than one way can use it;
-  - starts the tool's own way of placing it on the model, if no way can.
-  With nothing selected, a tap starts the tool's own way of placing it on the model.
+- **Every way can be chosen, whatever is picked.** The menu's rows never move, vanish or grey out (the layout never
+  shifts); the first row the picks place is lit. A way chosen whose picks place it is placed at once. A way chosen
+  whose picks are not all there opens as an operation ([§11](#11-tools-open-set-up-show-confirm)), what is picked
+  already its first picks: the heads-up place and its panel say what it waits for ("Pick 3 points"), each click on the
+  model is added to its picks, or taken out where it was there, in any order, what it places shows as soon as they
+  place something, and Enter or Apply makes it one edit while Escape, Cancel or a right click takes it all back.
+- **One valid way runs at once.** A tap (click or key) on the tool:
+  - runs the one way the selection places, if there is exactly one, without opening the menu, and says which it chose
+    ([§5](#5-inferred-actions-say-what-they-did));
+  - otherwise opens the menu, nothing picked included.
 - **Keys in the menu.** The arrow keys move between rows, Enter runs the lit row, each row's underlined letter runs
   it ([§4](#4-heads-up-questions-answer-by-key)), and Escape closes the menu. A click elsewhere closes it, and the
   click goes on to what it was on.
@@ -214,14 +216,15 @@ menu when they are.
 
 | Tool | Ways |
 |---|---|
-| Plane | Plane on face; Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); *Plane offset from plane or face; Plane tangent to round face; Plane at angle about line* |
+| Plane | Plane on face; Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614); *Plane offset from plane or face; Plane tangent to round face* |
 | Line | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (pointing from the first to the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); *Line normal to face at point* |
 | Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre); Polygon (regular, by its centre and a corner on a construction circle, sides held equal; its radius typed, and its sides after a comma, "20, 8"; 6 sides until another count is typed) |
 | Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
 | Arc (sketch) | Arc by centre; Arc from 3 points (its ends, then a point it passes through) |
 | Point | Point at vertex; Point at midpoint (of 2 points or a straight edge; between corners or on an edge it is linked to them and follows them, unlink fixes it where it lies); Point at centre (of a round face, circle or arc); Point at centroid (of 3 or more points, or of faces); Point where line meets plane; Point where 3 planes meet; *Point along edge* |
 
-Wherever a way reads a point, a vertex and a construction point are the same to it, in any mix; a straight edge and a
+Wherever a way reads a point, a vertex and a construction point are the same to it, in any mix, picked on the model
+or as rows of the elements panel (owner report 613); a straight edge and a
 construction line are the same line; a flat face and a construction plane are the same plane.
 
 A ray is not a tool: it is the word for a line without end one way, a line whose Runs is set one way in its inspector.
@@ -539,7 +542,13 @@ Already built, each held by its test:
   picked: SketchPicksInspectorTest;
 - a sketch selected outside it is drawn on the model on its plane, in the picked colour, whatever is made from it or
   hidden, and only while it is selected: SelectedSketchesTest;
-- the mouse's back and forward buttons and Alt+Left/Alt+Right step through recent selections.
+- the mouse's back and forward buttons and Ctrl+Alt+Left/Ctrl+Alt+Right step through recent selections, as JetBrains'
+  IDEs go back and forward; Ctrl+Tab brings to front the tab used before, Ctrl+Shift+Tab the one used longest ago
+  (report 585, TabCommands, ShortcutsTest).
+- **Shortcuts work whatever has the keyboard**. A key held with Ctrl, Alt or Cmd reaches the keymap before whatever has the keyboard; a text field
+  keeps its own Ctrl keys but Ctrl+Space and Ctrl+Tab. A click leaves the keyboard with the window unless it lands in a
+  text field, so no button, row or card keeps it, and Space or Enter held with a modifier never presses one
+  (ShortcutsTest: a press on a card cancelled by moving off it, then Ctrl+Space, opens the palette and nothing else).
 - Unlink, by its button or Ctrl+Shift+G, cuts the one link of what is selected at once; an element or a feature with
   several links, which is valid, opens the list of them, each named by what it follows, to pick which to cut, or All
   links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Alt+G: GroupCommandsTest. A pattern's copies are its
@@ -563,8 +572,15 @@ Already built, each held by its test:
   the model. The warning sign and how many there are stand at the left of the view's foot, before the status, only while
   there are any. A click lists them, largest first; picking one picks what it is about, draws it (an overlap see-through,
   in the colour of a cut, only while its parts are picked) and frames it. A part set to **Ignore overlaps** in its
-  inspector is warned of no more, and the list's foot counts what it does not say: ClashTest. A failure is not a
+  inspector, or in an assembly with it on, is warned of no more, and the list's foot counts what it does not say. The
+  document's **Overlap warning threshold** (0 mm until set, kept as typed and compared exactly, no tolerance anywhere)
+  leaves out overlaps no thicker than it, counted at the foot too: ClashTest, InterferenceTest. A failure is not a
   warning: it is a problem, marked on the model where it is (Failures).
+
+- **Inherited values are a mark, never a sentence**. A control whose value comes from elsewhere (an instance's from its source, a part's from its
+  assembly) has `InheritedMark` beside it: a small icon whose tooltip says where it is set ("Set on Felni_1:1"), a link
+  like any other, lighting the source while pointed at and selecting it on a click. No caption under the control says
+  so: InheritedMarkTest.
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -593,12 +609,15 @@ A tool that makes or changes something from inputs (the cut, the move tool) has 
 
 The cut follows it (CutToolTest); the move tool follows it, with its handles as inputs (MoveToolTest).
 
-8. **Never left open half done**. Going anywhere else while a tool is open (another
+8. **Enter and a click on nothing confirm**. Enter in any of its value fields takes the value,
+   changed or not, and confirms the tool, which ends and leaves its context; a click on empty space confirms it as well,
+   every tool alike (ConfirmToolTest).
+9. **Never left open half done**. Going anywhere else while a tool is open (another
    edit context, a part or the document whole, another tab) ends it first, by one path (`Session.leaveTool`): what it
    has to apply is applied, as clicking away from a move keeps it; one with nothing to apply yet, waiting for a pick, is
    cancelled. Undo cancels a tool and lets go of a pick waited for; redo does the same, and keeps a feature open in its
    context as it is. ToolLeavesTest goes through every tool and every way out.
-9. **No fault reaches the user bare**. Whatever nothing
+10. **No fault reaches the user bare**. Whatever nothing
    else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
    notice says what failed and where (`Workspace.caught`, FaultsTest).
 
@@ -692,7 +711,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 construction points | Frame selection, Line from 2 points, Point at midpoint |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Point at midpoint |
-| 1 straight edge | Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint |
+| 1 straight edge | Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line |
 | 2 straight edges meeting | Frame selection, Fillet, Chamfer, Plane through 2 lines |
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre |
@@ -709,7 +728,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
 | 3 construction planes meeting | Frame selection, Point where 3 planes meet |
 | construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Cut |
-| construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view |
+| construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Plane at angle about line |
 | construction line and plane | Frame selection, Point where line meets plane |
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |

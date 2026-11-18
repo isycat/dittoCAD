@@ -79,7 +79,12 @@ class Workspace(
         private set(next) {
             if (next != inFront) inFront.let { (it as? Tab.Part)?.session ?: (it as? Tab.Drawing)?.session }?.leaveTool()
             inFront = next
+            usedTabs.remove(next)
+            usedTabs.add(0, next)
         }
+
+    /** The tabs in the order they were last in front, the one in front first: what Ctrl+Tab steps through. */
+    internal val usedTabs = mutableListOf<Tab>()
     var paletteOpen: Boolean by mutableStateOf(false)
 
     /** The quick list the palette is open on, by its number, its commands alone listed; null for every command. */
@@ -99,6 +104,9 @@ class Workspace(
 
     /** Whether a text field has the keyboard, so keys bound without Ctrl or Alt are left to it. */
     var typing: Boolean by mutableStateOf(false)
+
+    /** Whether keys are being recorded for a binding in Settings, Keys: then every key, Ctrl+Space too, is the recorder's. */
+    var recordingKeys: Boolean by mutableStateOf(false)
 
     /** A part with changes not saved whose tab is asked to close, until the user says what becomes of them. */
     var closing: Tab.Part? by mutableStateOf(null)

@@ -13,6 +13,7 @@ import dittocad.model.evaluation.Clash
 import dittocad.model.evaluation.ClashAnswer
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Interference
+import dittocad.model.evaluation.overlapThresholdOf
 import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
 import kotlin.concurrent.Volatile
@@ -95,6 +96,9 @@ internal fun Session.clashesOf(part: PartId?): List<String> =
 internal class Clashing private constructor(private val kept: Map<Pair<PartId, PartId>, Kept>, val uncompared: List<Uncompared>) {
     val clashes: List<Clash> = kept.values.mapNotNull { (it.answer as? ClashAnswer.Compared)?.clash }
 
+    /** Where parts overlap no thicker than the document's overlap warning threshold: not warned of, but counted. */
+    val thinner: List<Clash> = kept.values.mapNotNull { (it.answer as? ClashAnswer.Compared)?.thinner }
+
     /**
      * [clash]'s overlap meshed, as the search drew it: the very same list while its pair's answer stands, however many
      * searches since, so what the view draws of it is made again only where it changed.
@@ -110,11 +114,12 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
     private class Kept(
         val made: Pair<Evaluation, Evaluation>,
         val at: Pair<Transform, Transform>,
+        val threshold: String,
         val answer: ClashAnswer,
         val drawn: List<SceneBody>,
     ) {
-        fun reads(parts: Pair<Evaluation, Evaluation>, placed: Pair<Transform, Transform>): Boolean =
-            made.first === parts.first && made.second === parts.second && at == placed
+        fun reads(parts: Pair<Evaluation, Evaluation>, placed: Pair<Transform, Transform>, over: String): Boolean =
+            made.first === parts.first && made.second === parts.second && at == placed && threshold == over
     }
 
     /**
@@ -133,10 +138,21 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         private val before: Clashing?,
         private val budget: Long = PAIR_BUDGET,
         meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
+        meshTolerance: Double = 0.0,
     ) {
         private val placements = placing.joined.placements
         private val made = document.parts.associate { it.id to evaluationOf(it.id) }
-        private val candidates = Interference.candidates(document, { made.getValue(it).bodies.values }, placements, meshOf)
+
+        // The document's overlap warning threshold as written: a pair answered under another is asked again.
+        private val threshold = document.overlapThreshold
+        private val candidates = Interference.candidates(
+            document,
+            { made.getValue(it).bodies.values },
+            placements,
+            meshOf,
+            overlapThresholdOf(document),
+            meshTolerance,
+        )
 
         /** How many pairs of bodies this search intersected exactly, and how many its meshes found only touching: work, counted. */
         val exact: Int get() = candidates.exact
@@ -145,7 +161,7 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         /** How many pairs of parts whose boxes meet there are to ask. */
         val pairs: Int get() = candidates.pairs.size
         private val answers: MutableMap<Pair<PartId, PartId>, Kept> = candidates.pairs.mapNotNull { pair ->
-            before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair)) }?.let { pair to it }
+            before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
         }.toMap(LinkedHashMap())
         private val light = ArrayDeque(candidates.pairs.filterNot { it in answers })
         private val heavy = ArrayDeque<Pair<PartId, PartId>>()
@@ -184,7 +200,7 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
             when {
                 !wanted -> Unit
                 answer is ClashAnswer.Dropped -> heavy += pair
-                else -> answers[pair] = Kept(madeOf(pair), placedOf(pair), answer, drawn(answer))
+                else -> answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
             }
         }
 

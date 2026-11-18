@@ -46,7 +46,10 @@ class ContextPicking(val feature: FeatureId) {
 }
 
 /** What is under the pointer in an edit context: the model's face, edge or vertex, a sketch's curve, a profile's region. */
-class Under(val pick: Pick?, val curve: SketchCurveKey? = null, val region: Input.Region? = null)
+class Under(val pick: Pick?, val curve: SketchCurveKey? = null, val region: Input.Region? = null) {
+    /** Whether anything is under the pointer: a pick on the model, a curve or a region. */
+    val holdsAny: Boolean get() = pick != null || curve != null || region != null
+}
 
 /**
  * The input of [feature] a click on [under] adds or takes away, or null where it is on nothing [feature] acts on: a

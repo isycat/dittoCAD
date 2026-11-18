@@ -93,8 +93,9 @@ the distinction matters, never the everyday word.
 - **instance**: an element, a part or an assembly linked to another of its kind, its source, and placed: it stands for everything the source holds, its
   elements and features however deep, every volume the same as the source's but for where it stands, and an edit made on
   it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked. An assembly's instance holds an instance of each part
-  and assembly its source holds. **Copy as instance** makes one of what is selected; **Unlink** makes it hold a copy of
-  its own. Never
+  and assembly its source holds. **Copy as instance** makes one of what is selected; **Make independent** (owner, 2026-11-18)
+  makes any instance, a clone of a feature too, a thing of its own, holding a copy of what it held where it stood;
+  **Unlink** is for links a thing follows, never for being an instance. Never
   "reference", "linked copy". **Clone for each interaction** (report 451, the owner's words) makes a linked copy of a
   feature for each other volume it acts on (an add, cut or intersection, a fillet or a chamfer): a feature linked to
   its source, of its source's kind.
@@ -147,7 +148,9 @@ the distinction matters, never the everyday word.
 - **warning**: something worth knowing where nothing failed, such as two parts that **overlap**, listed behind the
   warning sign at the view's foot, in the warning colour; never written on the model. Parts **overlap** where they take up
   the same space ("A and B overlap by 12 mm³"); a screw in its tapped hole is its **thread engaged**, not an overlap.
-  **Ignore overlaps**, on a part, stops its overlaps being warned of (a press fit, a spring). Never "interference",
+  **Ignore overlaps**, on a part or an assembly (every part in it), stops its overlaps being warned of (a press fit,
+  a spring). The document's **overlap warning threshold** is the thickness, as typed and read exactly, an overlap must be
+  thicker than to be warned of: 0 mm, every overlap, until it is set. Never "interference",
   "collision", "clash" in a label.
 - **hold menu**: the menu a long press opens: on the model, over everything that can be picked there; on a tool's
   button or key, the ways that tool can be done. A button with one carries the **hold mark**. Never "dropdown",

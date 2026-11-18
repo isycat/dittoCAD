@@ -19,6 +19,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,7 +167,11 @@ private fun Grip(carry: Carry) {
  * reads found anew, as on each step of a drag, composes the caller once, and only when what it finds changed.
  */
 @Composable
-internal fun <T> aFrameLater(read: () -> T): T {
+internal fun <T> aFrameLater(read: () -> T): T = aFrameLaterState(read).value
+
+/** [aFrameLater] as the state it is kept in: read where it is wanted, as in a derived state, it composes only there. */
+@Composable
+internal fun <T> aFrameLaterState(read: () -> T): State<T> {
     val reading by rememberUpdatedState(read)
     val shown = remember { mutableStateOf(Snapshot.withoutReadObservation(read)) }
     LaunchedEffect(Unit) {
@@ -177,7 +182,7 @@ internal fun <T> aFrameLater(read: () -> T): T {
             }
         }
     }
-    return shown.value
+    return shown
 }
 
 /** Marks the action bar, its grip, and the selection's actions in it. */

@@ -23,8 +23,26 @@ import dittocad.model.evaluation.cuts
  * "Add part Part 2", "Delete through hole". Read from the two documents, so every edit is named the same way wherever
  * it was made; an edit of several things at once is named for what it changed.
  */
-fun changeBetween(before: Document, after: Document): String =
-    partsChange(before, after) ?: parametersChange(before.parameters, after.parameters, "document parameter") ?: CHANGE
+fun changeBetween(before: Document, after: Document): String = partsChange(before, after)
+    ?: parametersChange(before.parameters, after.parameters, "document parameter")
+    ?: settingsChange(before, after)
+    ?: CHANGE
+
+/** A change to the document's own settings: its overlap warning threshold, an assembly's overlaps ignored. */
+private fun settingsChange(before: Document, after: Document): String? {
+    if (before.overlapThreshold != after.overlapThreshold) return "Set overlap warning threshold to ${after.overlapThreshold}"
+    val flipped = after.assemblies.filter { now ->
+        before.assemblies.firstOrNull { it.id == now.id }?.let {
+            it.ignoreOverlaps !=
+                now.ignoreOverlaps
+        } ==
+            true
+    }
+    return flipped.singleOrNull()?.let { "${if (it.ignoreOverlaps) "Ignore" else "Count"} overlaps of ${it.name}" }
+        ?: flipped.takeIf {
+            it.isNotEmpty()
+        }?.let { "${if (it.first().ignoreOverlaps) "Ignore" else "Count"} overlaps of ${it.size} assemblies" }
+}
 
 private fun partsChange(before: Document, after: Document): String? {
     val olds = before.parts.asReversed().associateBy { it.id }

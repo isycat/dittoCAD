@@ -63,7 +63,8 @@ internal fun Session.warnings(): List<Warning> =
 internal fun WarningsSign(session: Session) {
     val warnings = session.warnings()
     val ignored = session.ignoredClashes()
-    if (warnings.isEmpty() && ignored == 0) return
+    val thinner = session.thinnerClashes()
+    if (warnings.isEmpty() && ignored == 0 && thinner == 0) return
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box {
@@ -91,6 +92,9 @@ internal fun WarningsSign(session: Session) {
             }
             if (ignored > 0) {
                 Caption(ignoredInWords(ignored), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+            if (thinner > 0) {
+                Caption(thinnerInWords(thinner, session.document.overlapThreshold), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
         }
     }
@@ -124,6 +128,10 @@ private fun WarningRow(warning: Warning, onClick: () -> Unit) = DropdownMenuItem
 /** How many overlaps are not warned of, said at the foot of the warnings. */
 internal fun ignoredInWords(count: Int): String =
     "${if (count == 1) "1 overlap" else "$count overlaps"} not warned of: a part of each has $IGNORE_OVERLAPS on"
+
+/** How many overlaps are not warned of for being no thicker than the document's overlap warning threshold, [threshold]. */
+internal fun thinnerInWords(count: Int, threshold: String): String =
+    "${if (count == 1) "1 overlap" else "$count overlaps"} no thicker than the $OVERLAP_THRESHOLD, $threshold"
 
 /** Marks the warning sign, and the list of warnings it opens. */
 const val WARNINGS = "warnings"

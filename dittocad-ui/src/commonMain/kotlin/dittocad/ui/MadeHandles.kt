@@ -8,6 +8,8 @@ import dittocad.kernel.mesh.FaceMesh
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -86,6 +88,7 @@ private fun handlesMadeBy(
         is ShellFeature -> made.wallsOf(definition, parameters)
         is BlendFeature -> made.blendsOf(definition, parameters)
         is SweepFeature -> listOfNotNull(path?.let { made.portionOf(definition, parameters, it) })
+        is ConstructionFeature -> listOfNotNull((definition.datum as? Datum.AtAngle)?.let { PlaneAtAngle.ringOf(it, parameters) })
         else -> emptyList()
     }
 }

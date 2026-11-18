@@ -210,7 +210,7 @@ class PartPatternUiTest {
         assertEquals(-20.0, zsOf(image).min(), 1e-6, "the block, 20 to 30 up, reflected in z = 5")
         session.changeDocument(session.document.dissolvingPattern(name))
         session.view.select(Selection.Assembly(copy))
-        assertTrue(Workspace(session).runCommand(Commands.UNLINK))
+        assertTrue(Workspace(session).runCommand(Commands.MAKE_INDEPENDENT))
         assertTrue(session.document.part(image).reflected, "its part a mirror image of its own")
         assertEquals(-20.0, zsOf(image).min(), 1e-6, "standing where it stood")
         assertEquals(-10.0, zsOf(image).max(), 1e-6)

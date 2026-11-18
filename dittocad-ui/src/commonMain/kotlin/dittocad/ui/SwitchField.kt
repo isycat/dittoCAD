@@ -18,7 +18,8 @@ import androidx.compose.ui.platform.testTag
 
 /**
  * A row that is on or off, in an inspector: [label] where a field's label stands, in the muted colour where [dim], with
- * [note] under it saying why where there is one, and a switch at the row's end, tagged [tag]. As tall as a row with a
+ * [note] under it saying why where there is one, [mark] before the switch where its value comes from elsewhere
+ * ([InheritedMark]), and a switch at the row's end, tagged [tag]. As tall as a row with a
  * field, so rows of switches and fields stand evenly down the panel (report 472).
  */
 @Composable
@@ -30,6 +31,7 @@ fun SwitchField(
     tag: String? = null,
     note: (@Composable () -> Unit)? = null,
     dim: Boolean = false,
+    mark: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().padding(vertical = ROW_GAP).heightIn(min = FIELD_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
@@ -37,6 +39,7 @@ fun SwitchField(
             Text(label, style = MaterialTheme.typography.bodyMedium, color = if (dim) colors.onSurfaceVariant else colors.onSurface)
             note?.invoke()
         }
+        mark?.invoke()
         // A switch is a little taller than a field: it stands over the row's gaps rather than making the row taller.
         Box(Modifier.height(FIELD_HEIGHT), contentAlignment = Alignment.Center) {
             Switch(

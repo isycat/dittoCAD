@@ -32,6 +32,27 @@ internal class HighlightedFaces {
         return found
     }
 
+    /** How many lists were made sets, over the view's life: what a turning frame adds none to. */
+    var setsMade = 0
+        private set
+
+    // The last lists of faces asked for as sets, by identity, each with its set and the bodies it is on.
+    private val sets = ArrayDeque<Triple<List<FaceKey>, Set<FaceKey>, Set<String>>>()
+
+    /**
+     * [faces], one of the lists [of] found, as a set, with the bodies they are on: worked out once a list, never again as
+     * each frame of a turning view asks what a size would be drawn over (owner report 628).
+     */
+    fun setsOf(faces: List<FaceKey>): Pair<Set<FaceKey>, Set<String>> {
+        sets.firstOrNull { it.first === faces }?.let { return it.second to it.third }
+        setsMade++
+        val set = faces.toSet()
+        val made = Triple(faces, set, set.mapTo(HashSet()) { it.body })
+        if (sets.size >= KEPT) sets.removeFirst()
+        sets.addLast(made)
+        return made.second to made.third
+    }
+
     private companion object {
         // Selections kept for one scene: the few a frame asks for, and those the pointer passed over lately.
         const val KEPT = 8

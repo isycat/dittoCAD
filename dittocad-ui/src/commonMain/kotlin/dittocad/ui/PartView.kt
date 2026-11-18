@@ -337,6 +337,9 @@ class PartView(internal val session: Session) {
     /** The cut tool, while it is open: what it cuts, and with what. */
     var cut: CutTool? by mutableStateOf(null)
 
+    /** A construction way open as an operation, while one is: what it takes from the picks and what it shows. */
+    var construct: ConstructTool? by mutableStateOf(null)
+
     // Where construction geometry showed when the handle held now was pressed.
     private var reachHeld: DatumReach? = null
 

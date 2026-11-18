@@ -947,7 +947,7 @@ private class ViewportGestures(private val session: Session, private val picture
             button == PointerButton.Secondary && actions.sketch() == null && session.openTool() != null -> session.cancelTool()
             view.tool?.waiting == true -> clickMoveWaiting(primary, at)
             // The cut tool takes a plane, a flat face or a sketch's curve clicked as what it cuts with.
-            view.cut != null -> if (!cutterClicked(primary, at)) return false
+            view.toolTakesPicks -> if (!pickedForTool(primary, at, double)) return false
             reaching != null -> if (primary) reach(reaching, at) else view.reaching = null
             face != null -> {
                 if (primary) pickedFor(face, at)
@@ -1004,6 +1004,16 @@ private class ViewportGestures(private val session: Session, private val picture
         }
     }
 
+    /**
+     * Gives the cut tool, or a construction way open as an operation, what is clicked at [at]: the cut what it cuts with,
+     * the operation another pick, added or taken out, in any order; false where the click is not theirs.
+     */
+    private fun pickedForTool(primary: Boolean, at: Offset, double: Boolean): Boolean = when {
+        session.view.cut != null -> cutterClicked(primary, at)
+        primary && !double -> true.also { session.view.constructClicked(picture().pickAt(at)) }
+        else -> false
+    }
+
     /** Has the open cut tool cut with the sketch's curve, the plane or the flat face clicked at [at]; false where it is none. */
     private fun cutterClicked(primary: Boolean, at: Offset): Boolean {
         if (!primary) return false
@@ -1012,11 +1022,32 @@ private class ViewportGestures(private val session: Session, private val picture
         return true
     }
 
+    /**
+     * A click on nothing while a tool is open that works on what is selected (a move, a fillet, a chamfer, a cut): it is
+     * done with, as Enter does, and closes (owner reports 590, 611: deselecting confirms, every tool alike). One waiting
+     * for a pick, or a move waiting for a point, still takes the click as that pick.
+     */
+    private fun confirmedOnNothing(at: Offset): Boolean {
+        val tool = session.openTool() ?: return false
+        if (session.waitsForPick || session.view.tool?.waiting == true) return false
+        if (actions.sketch() != null) return false
+        if (tool is OpenTool.Operation && underAt(at).holdsAny) return false
+        if (picture().pickAt(at) != null) return false
+        session.leaveTool()
+        return true
+    }
+
     /** The curve of any sketch under [at], within the reach an edge is picked from. */
     private fun curveUnder(at: Offset): SketchCurveKey? =
         picture().let { curveAt(session, it.aim.camera, it.aim.size, at, it.reaches.second) }
 
     private fun click(button: PointerButton, at: Offset, adding: Boolean, double: Boolean) {
+        val plain = button == PointerButton.Primary && !(adding || double)
+        if (plain && confirmedOnNothing(at)) return
+        clickOn(button, at, adding, double)
+    }
+
+    private fun clickOn(button: PointerButton, at: Offset, adding: Boolean, double: Boolean) {
         if (clickWaiting(button, at, adding, double)) return
         if (button == PointerButton.Primary && clickInContext(at, double)) return
         val pick = picture().pickAt(at)
@@ -1404,8 +1435,8 @@ private fun ownSizesOf(session: Session, face: FaceKey, over: (Vec3) -> Over): L
 
 /** What a size at a point would be drawn over: the picked faces count as most in the way, then the rest of their bodies. */
 internal fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
-    val picked = highlightedFaces(session, session.view.selection).toSet()
-    val bodies = picked.map { it.body }.toSet()
+    // Worked out once for each selection and scene, not each frame the view turns (owner report 628).
+    val (picked, bodies) = session.view.highlighted.setsOf(highlightedFaces(session, session.view.selection))
     return { point ->
         val drawn = aim.drawnAt(point)
         when {

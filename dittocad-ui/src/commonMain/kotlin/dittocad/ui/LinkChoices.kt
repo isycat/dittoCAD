@@ -18,7 +18,6 @@ import dittocad.model.document.unlinkingSnap
 import dittocad.model.evaluation.linksOf
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.unlinking
-import dittocad.model.evaluation.unlinkingFeature
 import dittocad.model.evaluation.unlinkingMirror
 import dittocad.model.evaluation.whyNotUnlinkableMirror
 
@@ -82,17 +81,13 @@ fun Session.linkChoices(feature: FeatureId): List<LinkChoice> {
     val snapped = document.snapLinksOf(active, HandleOwner.Feature(feature)).map { snap ->
         LinkChoice("$name: a handle snapped to the model") { changeDocument(document.unlinkingSnap(snap)) }
     }
-    // A clone made for one element, edited as one with its source (report 451), unlinks into a feature of its own.
-    val clone = part.feature(feature).link?.let { link ->
-        LinkChoice("$name: clone of ${linkedName(link.source)}") { change(part.unlinkingFeature(feature)) }
-    }
     // A mirror follows what it reflects; unlinked, it is a copy of that of its own, standing as its image stood.
     val mirror = feature.takeIf { part.whyNotUnlinkableMirror(it) == null }?.let {
         LinkChoice("$name: reflects ${linkedName((part.feature(it).definition as MirrorFeature).source)}") {
             change(part.unlinkingMirror(feature) ?: part)
         }
     }
-    return read + snapped + copyChoices(feature) + listOfNotNull(clone, mirror)
+    return read + snapped + copyChoices(feature) + listOfNotNull(mirror)
 }
 
 /** What [link] reads, in the words the user knows it by. */

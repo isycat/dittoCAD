@@ -20,11 +20,10 @@ private fun relinked(part: Part, feature: FeatureId): Part =
  * is there, or an element with one inside.
  */
 internal fun Session.linkedSelection(): Boolean = when (val selection = view.selection) {
-    is Selection.Feature -> canUnlink(selection.id)
-    is Selection.Element -> canUnlink(selection.id)
+    // Being an instance is no link to cut: Make independent makes one a thing of its own.
+    is Selection.Feature -> followsLinks(selection.id)
+    is Selection.Element -> !isInstance(selection.id) && canUnlink(selection.id)
     is Selection.Body -> copyChoice(selection.id) != null
-    is Selection.Part -> canUnlinkPart(selection.id)
-    is Selection.Assembly -> canUnlinkAssembly(selection.id)
     else -> false
 }
 

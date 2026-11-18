@@ -237,8 +237,11 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             MoveCommands.TOOL_APPLY to "Enter",
             MoveCommands.TOOL_CANCEL to "Escape",
             MoveCommands.TOOL_HANDLE to "Space",
-            Commands.PREVIOUS to "Alt+Left",
-            Commands.NEXT to "Alt+Right",
+            // Back and forward through what was selected and opened, as JetBrains' IDEs go (owner report 585).
+            Commands.PREVIOUS to "Ctrl+Alt+Left",
+            Commands.NEXT to "Ctrl+Alt+Right",
+            TabCommands.NEXT_TAB to "Ctrl+Tab",
+            TabCommands.PREVIOUS_TAB to "Ctrl+Shift+Tab",
             SketchCommands.EXTRUDE to "E",
             Commands.ADD_PLANE to "P",
             Commands.ADD_LINE to "L",

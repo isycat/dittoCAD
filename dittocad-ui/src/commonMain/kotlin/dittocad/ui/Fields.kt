@@ -81,6 +81,9 @@ import kotlin.time.TimeSource
 /** Tells the window whether a text field has the keyboard, so keys bound without a modifier leave typing alone. */
 val LocalTyping = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
+/** Tells the window keys are being recorded for a binding, so it runs none of them. */
+val LocalRecordingKeys = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+
 /** A section heading in a panel, in the accent, as cardSTUDIO's. */
 @Composable
 fun Heading(text: String, modifier: Modifier = Modifier) = Text(

@@ -36,6 +36,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.viewport.Camera
+import dittocad.viewport.FaceKey
 import dittocad.viewport.GridLine
 import dittocad.viewport.GridLines
 import dittocad.viewport.HiddenLayer
@@ -821,9 +822,17 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
             bindUniformFloat1(STRIPE_GAP).set(layer.gap)
             bindUniformFloat1(STRIPE_WIDTH).set(layer.width)
         }
+        // The same faces of the same scene, as each frame of a turning view has: nothing to look up or mark again.
+        if (scene === shownScene && layer.faces === shownFaces) return
+        shownScene = scene
+        shownFaces = layer.faces
         mark(layer.faces.map(scene::idOf), (scene.faceCount + 1 + STATE_ROW - 1) / STATE_ROW)
         fill(layer.faces.mapNotNull(scene::meshOf))
     }
+
+    // The scene and faces last marked.
+    private var shownScene: Scene? = null
+    private var shownFaces: List<FaceKey>? = null
 
     /** Marks the faces of [given] ids as this layer's, in a texture of [needed] rows. */
     private fun mark(given: List<Int>, needed: Int) {

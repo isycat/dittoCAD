@@ -31,7 +31,7 @@ class AssemblyInstancesTest {
         val copy = session.document.parts.single { it.id != source }
         assertEquals(PartLink(source), copy.link, "linked to the part it was made from")
         assertEquals(Selection.Part(copy.id), session.view.selection, "selected, its name open to type")
-        workspace.run(Commands.UNLINK)
+        workspace.run(Commands.MAKE_INDEPENDENT)
         assertNull(session.document.part(copy.id).link, "unlinked, a part of its own")
         assertEquals(session.document.part(source).features, session.document.part(copy.id).features, "holding what it showed")
     }
@@ -52,7 +52,7 @@ class AssemblyInstancesTest {
         assertEquals(assembly.id, assertNotNull(copy.link).source)
         assertTrue(session.document.parts.any { it.assembly == copy.id && it.link == PartLink(held.id) }, "holding an instance of its part")
         session.view.select(Selection.Assembly(copy.id))
-        workspace.run(Commands.UNLINK)
+        workspace.run(Commands.MAKE_INDEPENDENT)
         assertNull(session.document.assemblies.single { it.id == copy.id }.link)
         assertTrue(session.document.parts.filter { it.assembly == copy.id }.all { it.link == null }, "its part a copy of its own")
     }

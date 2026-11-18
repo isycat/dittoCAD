@@ -100,14 +100,23 @@ internal class ConstructionInputs(val points: List<Vec3>, val lines: List<LineAt
         others == 0 && this.points.size == points && this.lines.size == lines && this.planes.size == planes
 }
 
-/** What [Session.view]'s selection gives construction to place from: faces, edges, vertices and construction geometry. */
+/**
+ * What [Session.view]'s selection gives construction to place from: faces, edges, vertices and construction geometry,
+ * picked on the model or as rows of the elements panel, one or several; a vertex and a construction point are the same to it however they were picked.
+ */
 internal fun Session.constructionInputs(): ConstructionInputs {
-    val picks = view.selection.picks
-    val datums = pickedDatums().map { evaluation.datums[it] }
+    val rows = view.selection.rows
+    val picks = rows.map { it.picks }.let { all ->
+        Selection.Mixed(all.flatMap { it.faces }, all.flatMap { it.edges }, all.flatMap { it.vertices }, all.flatMap { it.datums })
+    }
+    val datumIds = (picks.datums + rows.mapNotNull { (it as? Selection.Feature)?.id }.filter { it in evaluation.datums }).distinct()
+    val datums = datumIds.map { evaluation.datums[it] }
     val straight = picks.edges.filter { it.edge.curve is Line }
     val flat = picks.faces.filter { it.face.surface is Plane }
     // A volume, an element or a part picked: nothing construction places from.
-    val whole = view.selection != Selection.Empty && picks.each().isEmpty() && datums.isEmpty()
+    val whole = rows.count { row ->
+        row != Selection.Empty && row.picks.each().isEmpty() && row.picks.datums.isEmpty() && (row as? Selection.Feature)?.id !in datumIds
+    }
     return ConstructionInputs(
         points = picks.vertices.map { it.vertex.position } + datums.filterIsInstance<DatumGeometry.Point>().map { it.at },
         lines =
@@ -116,7 +125,7 @@ internal fun Session.constructionInputs(): ConstructionInputs {
         } +
             datums.filterIsInstance<DatumGeometry.Line>().map { LineAt(it.origin, it.direction.normalized()) },
         planes = flat.map { (it.face.surface as Plane).frame } + datums.filterIsInstance<DatumGeometry.Plane>().map { it.frame },
-        others = picks.faces.size - flat.size + picks.edges.size - straight.size + datums.count { it == null } + if (whole) 1 else 0,
+        others = picks.faces.size - flat.size + picks.edges.size - straight.size + datums.count { it == null } + whole,
     )
 }
 

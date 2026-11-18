@@ -22,6 +22,7 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "part.pattern" to listOf("Array parts", "Repeat parts"),
     "part.mirror" to listOf("Reflect parts"),
     "element.instance" to listOf("Linked copy", "Derived", "Reference copy"),
+    "element.make-independent" to listOf("Unlink instance", "Break instance", "Detach", "Dissolve instance"),
     "feature.move" to listOf("Translate", "Transform", "Move body"),
     "feature.rotate" to listOf("Turn", "Transform", "Spin"),
     "feature.scale" to listOf("Resize", "Grow", "Transform"),

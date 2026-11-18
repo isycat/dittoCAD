@@ -206,6 +206,7 @@ object Commands {
     const val LINE_FROM_CYLINDER = "create.line-from-cylinder"
     const val LINE_FROM_CIRCLE = "create.line-from-circle"
     const val UNLINK = "element.unlink"
+    const val MAKE_INDEPENDENT = "element.make-independent"
     const val RELINK = "element.relink"
 
     /** The command that turns the view to look from [view]'s direction. */
@@ -466,6 +467,16 @@ object Commands {
             inBar = false,
             available = { it.hasPart { session -> session.view.sketch.feature == null && session.linkedSelection() } },
         ) { it.session.unlinkSelected() },
+        // Any instance, a clone, an element, a part or an assembly, made a thing of its own.
+        Command(
+            MAKE_INDEPENDENT,
+            MAKE_INDEPENDENT_TITLE,
+            ELEMENT,
+            Icons.Outlined.LinkOff,
+            forSelection = true,
+            inBar = false,
+            available = { it.hasPart { session -> session.view.sketch.feature == null && session.instanceSelected() } },
+        ) { it.session.makeIndependent() },
         Command(
             RELINK,
             RELINK_TITLE,
@@ -699,15 +710,15 @@ object Commands {
         } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }) {
             it.session.add("sphere", sphere(RADIUS))
         } + listOf(
-            // A tap runs the one way the selection allows, or opens the menu of those it allows, else places it at the origin.
+            // A tap runs the one way the selection allows, or else opens its menu, every way of which opens as an operation.
             Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
-                it.tapTool(HoldTools.PLANE) { it.session.add("plane", ConstructionFeature(Datum.Plane())) }
+                it.tapTool(HoldTools.PLANE)
             },
             Command(ADD_LINE, "Add construction line", CREATE, iconOf(Datum.Line()), available = { it.hasPart() }) {
-                it.tapTool(HoldTools.LINE) { it.session.add("line", ConstructionFeature(Datum.Line())) }
+                it.tapTool(HoldTools.LINE)
             },
             Command(ADD_POINT, "Add construction point", CREATE, iconOf(Datum.Point()), available = { it.hasPart() }) {
-                it.tapTool(HoldTools.POINT) { it.session.add("point", ConstructionFeature(Datum.Point())) }
+                it.tapTool(HoldTools.POINT)
             },
         ) + HoldTools.COMMANDS + StandardView.entries.map { view ->
             Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
@@ -715,7 +726,7 @@ object Commands {
             }
         } + SelectionGroups.COMMANDS + QuickLists.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL +
         RoleCommands.ALL +
-        ReportCommands.ALL
+        ReportCommands.ALL + TabCommands.ALL
 
     /** The menu's groups, in order, a divider between each. */
     val MENU: List<List<String>> = listOf(

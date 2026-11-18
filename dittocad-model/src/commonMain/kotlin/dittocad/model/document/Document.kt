@@ -359,6 +359,9 @@ sealed interface Datum {
         this !is Line && this !is Point && this !is OnAxis && this !is FixedLine && this !is Between && this !is Centroid &&
             !(this is Through && !planar)
 
+    /** Whether it stays where it was placed, in the part's own numbers, wherever the element it is in stands. */
+    val fixed: Boolean get() = this is Fixed || this is FixedLine || this is AtAngle
+
     /** The face it lies on or along, found by its link, so it is placed among the features once the face is there. */
     val lyingOn: FaceLink? get() = null
 
@@ -431,6 +434,23 @@ sealed interface Datum {
         val direction: List<Double>,
         val runs: Direction = Direction.BOTH,
         val from: FaceLink? = null,
+    ) : Datum {
+        override val origin: List<String> get() = point.map { "$it mm" }
+    }
+
+    /**
+     * The plane through a line fixed where it lay, through [point] along the unit [direction] in millimetres, turned by
+     * [angle] about it from the plane through it along the unit [from], square to [direction]: at 0 it holds [from], and
+     * a positive angle turns it towards [direction] crossed with [from]. [reference] names the plane [from] lies in.
+     */
+    @Serializable
+    @SerialName("at-angle")
+    data class AtAngle(
+        val point: List<Double>,
+        val direction: List<Double>,
+        val from: List<Double>,
+        val angle: String,
+        val reference: String = "",
     ) : Datum {
         override val origin: List<String> get() = point.map { "$it mm" }
     }
@@ -975,6 +995,11 @@ data class Document(
      * needs to say as much.
      */
     val decimals: Int = DECIMALS,
+    /**
+     * How thick, on average, two parts' overlap must be to be warned of, a length as typed and read exactly: "0 mm",
+     * where every overlap is warned of.
+     */
+    val overlapThreshold: String = NO_THRESHOLD,
     /** The joints holding parts to each other. */
     val joints: List<Joint> = emptyList(),
     /** The selection groups kept with each part, to pick again by number (docs/ux-standards.md §7). */
@@ -1118,8 +1143,13 @@ data class Document(
         // with an origin of its own, in place of origins, angles and placements; a part's origin folded into where each of
         // its instances is placed. Version 114 a fillet or chamfer that acts on some volumes alone, as Clone for each
         // interaction splits it into a linked copy for each volume. Version 115 a face turn folded into what made the face.
-        // Version 117 the Turns of faces made before folded into what made each face as the file is read.
-        const val VERSION = 117
+        // Version 116 a construction plane at an angle about a line. Version 117 the Turns of faces made before folded
+        // into what made each face as the file is read. Version 118 the document's overlap warning threshold, and an
+        // assembly's overlaps ignored.
+        const val VERSION = 118
+
+        /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
+        const val NO_THRESHOLD = "0 mm"
 
         /**
          * The fewest places a length is shown to, in millimetres, and the places a drag or a new dimension writes it to:

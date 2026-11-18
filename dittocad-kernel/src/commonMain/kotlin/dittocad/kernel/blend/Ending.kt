@@ -69,7 +69,15 @@ internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::conta
  * the two touch along, and the other where the third face crosses it past the edge's end; where the third face does
  * not cross it there, as a round wall running on from a corner's round along an edge not blended, it stops ([stoppedEnd]).
  */
-internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {
+internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint =
+    if (faces.size > CORNER_FACES && turns.size == faces.size) {
+        fannedEnd(vertex, ending, turns, tolerance)
+    } else {
+        thirdFaceEnd(vertex, ending, turns, faces)
+    }
+
+/** [cutEnd] where one face meets the blend's two. */
+private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {
     if (faces.size != CORNER_FACES || turns.size != CORNER_FACES) {
         fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
@@ -109,6 +117,63 @@ internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, f
         contacts = ends.mapKeys { (face, _) -> ending.edge to face },
         links = mapOf(z to listOf(cap)),
         blendEnds = mapOf(ending.edge to listOf(cap)),
+    )
+}
+
+/**
+ * A blend reaching a vertex where more faces meet than its own two and one more, as an upright's rounding reaching the
+ * crease where two blends over it meet: past the vertex its surface is cut by each further face in turn round the
+ * vertex, from the face beside its first to the face beside its second, each cut ending where the surface crosses the
+ * edge to the next face, as a straight blend's end fans ([fanEnd]).
+ */
+private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, tolerance: Tolerance): Joint {
+    val beyond = { face: Face, edge: Edge ->
+        turns.single { it.face !== face && (it.arriving.edge === edge || it.leaving.edge === edge) }.face
+    }
+    val leaving = { face: Face, from: Edge ->
+        turns.single { it.face === face }.let { if (it.arriving.edge === from) it.leaving.edge else it.arriving.edge }
+    }
+    val start = leaving(ending.first, ending.edge)
+    val fan = generateSequence(beyond(ending.first, start) to start) { (face, entered) ->
+        val next = leaving(face, entered)
+        beyond(face, next).takeIf { it !== ending.second }?.let { it to next }
+    }.toList()
+    val near = vertex.position
+    val crossings = fan.zipWithNext { _, (_, between) -> between }
+    val ends = listOf(start) + crossings + leaving(fan.last().first, fan.last().second)
+    val points = ends.mapIndexed { index, edge ->
+        Vertex(
+            when (index) {
+                0 -> crossingNear(ending.contactOn(ending.first), fan.first().first.surface, near, ending.size, tolerance)
+                ends.lastIndex -> crossingNear(ending.contactOn(ending.second), fan.last().first.surface, near, ending.size, tolerance)
+                // The edge between two further faces is crossed within its own span: a traced seam holds nothing past it.
+                else -> curveSurfaceContact(edge.curve, edge.start, edge.end, ending.surface, tolerance).parameters.map(edge.curve::point)
+                    .minByOrNull { it.distanceTo(near) }
+                    ?: fail(
+                        FailureKind.UNSUPPORTED_GEOMETRY,
+                        "a blend end that misses an edge at its corner is not built yet",
+                        listOf(near),
+                    )
+            },
+        )
+    }
+    val cuts = fan.mapIndexed { index, (face, _) ->
+        face to
+            along(
+                capCurve(ending, face.surface, points[index].position to points[index + 1].position, tolerance),
+                points[index],
+                points[
+                    index +
+                        1,
+                ],
+                near,
+            )
+    }
+    return Joint(
+        ends = ends.zip(points).toMap(),
+        contacts = mapOf((ending.edge to ending.first) to points.first(), (ending.edge to ending.second) to points.last()),
+        links = cuts.associate { (face, cut) -> face to listOf(cut) },
+        blendEnds = mapOf(ending.edge to cuts.map { it.second }),
     )
 }
 

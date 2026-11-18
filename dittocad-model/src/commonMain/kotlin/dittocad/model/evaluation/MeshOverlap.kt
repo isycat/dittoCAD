@@ -12,27 +12,36 @@ import kotlin.math.sqrt
  * Whether two solids, as their meshes draw them, may take up the same space deeper than a depth: the cheap look that
  * comes before the kernel's exact intersection, so two parts that only touch, or whose boxes meet with no part of either
  * in the other, never reach it (on Support Wabeco the exact B-spline intersections of touching parts held a core for
- * 26 s from opening, owner report 572). A mesh lies within its chord tolerance of its solid, so the depth must be
- * more than twice that: what lies shallower is faces touching at the precision the view draws them.
+ * 26 s from opening, owner report 572). A mesh lies within its chord tolerance of its solid, so the depth asked is
+ * the document's overlap warning threshold less twice that, never more: no overlap that is to be warned of is passed
+ * over. Below twice the chord tolerance, parts that touch are intersected exactly.
  */
 internal object MeshOverlap {
     /**
      * Whether some point of [a]'s mesh, placed by [atA], lies inside [b]'s, placed by [atB], deeper than [depth], or one
-     * of [b]'s inside [a]'s: points at the mesh's corners and along its edges, where the two boxes meet.
+     * of [b]'s inside [a]'s: points at the mesh's corners and along its edges, where the two boxes meet. A [depth] of
+     * nothing or less asks for a point inside, or within that much outside.
      */
     fun mayOverlap(a: BodyMesh, atA: Transform, b: BodyMesh, atB: Transform, depth: Double): Boolean =
         mayOverlap(Placed(a, atA), Placed(b, atB), depth)
 
     /** [mayOverlap] of two meshes already placed, as a search keeps them for each pair they are in. */
     fun mayOverlap(one: Placed, other: Placed, depth: Double): Boolean {
-        val met = meeting(one.box, other.box) ?: return false
-        // Boxes that meet by less than the depth across one axis hold no overlap that deep.
+        // At no depth or less, a point within that much outside the other mesh is enough: the meshes may each lie off
+        // their solids, and an overlap however thin is wanted.
+        val near = max(0.0, -depth)
+        val met = meeting(grown(one.box, near), grown(other.box, near)) ?: return false
         val size = met.max - met.min
-        if (min(size.x, min(size.y, size.z)) <= depth) return false
-        val spacing = max(min(size.x, min(size.y, size.z)) / SAMPLES_ACROSS, depth)
-        return one.pointsWithin(met, spacing).any { other.deepInside(it, depth) } ||
-            other.pointsWithin(met, spacing).any { one.deepInside(it, depth) }
+        val narrowest = min(size.x, min(size.y, size.z))
+        // Boxes that meet by less than the depth across one axis hold no overlap that deep.
+        if (depth > 0.0 && narrowest <= depth) return false
+        val spacing = max(narrowest / SAMPLES_ACROSS, max(depth, near))
+        val within = { mesh: Placed, p: Vec3 -> if (depth > 0.0) mesh.deepInside(p, depth) else mesh.nearInside(p, near) }
+        return one.pointsWithin(met, spacing).any { within(other, it) } || other.pointsWithin(met, spacing).any { within(one, it) }
     }
+
+    /** [box] grown by [by] on every side. */
+    private fun grown(box: Aabb, by: Double): Aabb = if (by == 0.0) box else Aabb(box.min - Vec3(by, by, by), box.max + Vec3(by, by, by))
 
     /** Where boxes [a] and [b] meet; null where they do not. */
     private fun meeting(a: Aabb, b: Aabb): Aabb? {
@@ -111,6 +120,9 @@ internal object MeshOverlap {
 
         /** Whether [p] is inside the mesh and so is each point [depth] from it along each axis either way. */
         fun deepInside(p: Vec3, depth: Double): Boolean = inside(p) && AROUND.all { inside(p + it * depth) }
+
+        /** Whether [p] is inside the mesh, or within [near] of it along an axis. */
+        fun nearInside(p: Vec3, near: Double): Boolean = inside(p) || (near > 0.0 && AROUND.any { inside(p + it * near) })
 
         /** Whether [p] is inside the mesh: a ray up Z from it, nudged off the mesh's edges, crosses it an odd number of times. */
         private fun inside(p: Vec3): Boolean {

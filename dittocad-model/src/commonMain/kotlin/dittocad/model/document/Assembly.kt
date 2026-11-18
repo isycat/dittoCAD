@@ -29,6 +29,8 @@ data class Assembly(
     val parent: AssemblyId? = null,
     val link: AssemblyLink? = null,
     val place: Int = 0,
+    // Whether where its parts, at any depth, overlap other parts is meant: no warning says so (owner report 624).
+    val ignoreOverlaps: Boolean = false,
 )
 
 /**

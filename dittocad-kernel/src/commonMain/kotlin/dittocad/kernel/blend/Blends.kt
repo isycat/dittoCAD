@@ -121,14 +121,16 @@ object Blends {
                 remedy = "use a smaller ${section.noun}",
             )
         }
-        InTurn(body, edges, tolerance) { on, chosen -> blended(on, chosen, section, name, tolerance) }.result()?.let { return it }
-        throw FailureException(
-            if (made is Outcome.Failed && refused.kind == FailureKind.INVALID_INPUT) {
-                made.failure.let { it.copy(fix = it.fix ?: refused.fix) }
-            } else {
-                refused
-            },
-        )
+        val again = { on: Body, chosen: List<Edge> -> blended(on, chosen, section, name, tolerance) }
+        return InTurn(body, edges, tolerance, again).result()
+            ?: Swallowed(body, edges, tightArcs(body, edges, section, tolerance), tolerance, again).result()
+            ?: throw FailureException(
+                if (made is Outcome.Failed && refused.kind == FailureKind.INVALID_INPUT) {
+                    made.failure.let { it.copy(fix = it.fix ?: refused.fix) }
+                } else {
+                    refused
+                },
+            )
     }
 
     /**
@@ -141,13 +143,9 @@ object Blends {
      * blend's path there is wider than the arc. Null where no edge is so tight.
      */
     private fun tightCorner(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance): Failure? {
-        val radiusOf = { edge: Edge -> (edge.curve as? Circle)?.radius?.takeIf { !edge.isClosed } }
-        val besideOf = { edge: Edge -> body.faces.filter { edge in it.edges } }
-        val tight = edges.filter { edge -> radiusOf(edge)?.let { it < section.size - tolerance.linear } == true }
-            .filter { edge -> besideOf(edge).let { it.size == 2 && SectionCut.turnsRoundBody(it[0], it[1]) } }
-            .minByOrNull { radiusOf(it) ?: 0.0 } ?: return null
+        val tight = tightArcs(body, edges, section, tolerance).minByOrNull { radiusOf(it) ?: 0.0 } ?: return null
         val radius = checkNotNull(radiusOf(tight))
-        val beside = besideOf(tight).map { it.name }
+        val beside = body.faces.filter { tight in it.edges }.map { it.name }
         return Failure(
             FailureKind.INVALID_INPUT,
             Message.say(
@@ -161,6 +159,13 @@ object Blends {
             Message.say("use a ${section.noun} of {} or less, or round that corner by more first", Message.Size.Length(radius)),
         )
     }
+
+    private fun radiusOf(edge: Edge): Double? = (edge.curve as? Circle)?.radius?.takeIf { !edge.isClosed }
+
+    /** Those of [edges] that are arcs tighter than [section] is wide, turning round the body ([tightCorner]). */
+    private fun tightArcs(body: Body, edges: List<Edge>, section: Section, tolerance: Tolerance): List<Edge> =
+        edges.filter { edge -> radiusOf(edge)?.let { it < section.size - tolerance.linear } == true }
+            .filter { edge -> body.faces.filter { edge in it.edges }.let { it.size == 2 && SectionCut.turnsRoundBody(it[0], it[1]) } }
 
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {

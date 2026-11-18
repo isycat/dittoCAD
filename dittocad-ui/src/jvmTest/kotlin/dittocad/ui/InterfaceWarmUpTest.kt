@@ -11,6 +11,30 @@ import kotlin.test.assertTrue
  * never timed): the warm-up loaded the inspector, the sizes and the action bar a pick composes.
  */
 class InterfaceWarmUpTest {
+    /**
+     * Owner report 631: the window's thread applying the model's
+     * changes while the warm-up composes never works through the warm-up's layout itself, and neither thread fails.
+     */
+    @Test
+    fun theWindowsThreadApplyingChangesBesideTheWarmUpNeverTouchesItsLayout() {
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val handler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, failure -> failures += failure }
+        try {
+            val warmed = java.util.concurrent.CountDownLatch(1)
+            warmInterface { warmed.countDown() }
+            // As the window's thread does each frame: the changes made anywhere applied, and its observers told here.
+            val deadline = System.nanoTime() + WAIT_NANOS
+            while (warmed.count > 0 && System.nanoTime() < deadline) {
+                runCatching { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }.exceptionOrNull()?.let(failures::add)
+            }
+            assertTrue(warmed.count == 0L, "the warm-up ended")
+            assertTrue(failures.isEmpty(), "failed: ${failures.map { it.message }}")
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(handler)
+        }
+    }
+
     @Test
     fun aFirstFacePickedAfterTheWarmUpLoadsNextToNoClasses() {
         warmInterfaceNow()
@@ -42,5 +66,6 @@ class InterfaceWarmUpTest {
 
         // Without the warm-up it loaded 427 (2026-11-18), with it 12.
         const val MOST = 40L
+        const val WAIT_NANOS = 120_000_000_000L
     }
 }

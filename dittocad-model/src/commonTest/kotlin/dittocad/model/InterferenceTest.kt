@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Operation
 import dittocad.model.document.PartId
@@ -10,8 +11,13 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.ClashAnswer
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Interference
+import dittocad.model.evaluation.overlapThresholdOf
+import dittocad.numbers.Order
+import dittocad.numbers.Rational
+import dittocad.numbers.Real
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** Parts placed into each other's space are found to clash, by how much; parts only touching are not. */
 class InterferenceTest {
@@ -43,12 +49,12 @@ class InterferenceTest {
     }
 
     /**
-     * A valid assembly as files give it (owner, RC buggy): a pin seated in a bore whose sizes are given a few microns
-     * apart, and a cube resting on another a micron into it, touch; half a millimetre into it is a clash.
+     * Every overlap counts, however thin, where the document's overlap warning threshold is nothing, as it is until set: a cube a micron into another, a pin a few
+     * microns larger than its bore. Set to a length, overlaps no thicker than it are not warned of, but counted.
      */
     @Test
-    fun sizesAFewMicronsApartAreFacesTouchingNotAClash() {
-        assertEquals(emptyList(), clashes(Vec3(9.999, 0.0, 0.0)))
+    fun everyOverlapCountsHoweverThinUnlessTheThresholdIsAbove() {
+        assertEquals(1, clashes(Vec3(9.999, 0.0, 0.0)).size, "a micron into it, at no threshold")
         assertEquals(50.0, clashes(Vec3(9.5, 0.0, 0.0)).single().volume, 1e-6)
         val seated = Document().updatingPart(p1) { part ->
             part.adding("housing", ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")).first.adding(
@@ -68,8 +74,45 @@ class InterferenceTest {
                 ).first
             }
         }
-        assertEquals(emptyList(), Interference.of(seated, { Evaluator().evaluate(seated.part(it)).bodies.values }, emptyMap()))
+        val bodies = { part: PartId -> Evaluator().evaluate(seated.part(part)).bodies.values }
+        assertEquals(1, Interference.of(seated, bodies, emptyMap()).size, "a pin a few microns into its bore, at no threshold")
+        val above = Interference.candidates(seated, bodies, emptyMap(), threshold = exactly("0.01 mm"))
+        val answer = above.asked(above.pairs.single()) as ClashAnswer.Compared
+        assertEquals(null, answer.clash, "not warned of under a threshold of 0.01 mm")
+        assertTrue((answer.thinner?.thickness ?: 0.0) in 0.0..0.01, "but counted as thinner: ${answer.thinner?.thickness}")
     }
+
+    /**
+     * The threshold is compared exactly: the half-cube overlap is a slab 5 mm thick, 2.5 mm thick on average (its volume
+     * over half its area, as the kernel measures it, to a double's precision); a threshold of 2.5001 mm leaves it out,
+     * one of 2.4999 mm warns of it.
+     */
+    @Test
+    fun aThresholdJustAboveAnOverlapsThicknessDropsExactlyThatOne() {
+        val bodies = { part: PartId -> Evaluator().evaluate(document.part(part)).bodies.values }
+        val at = mapOf(p2 to Transform.translation(Vec3(5.0, 0.0, 0.0)))
+        val asked = { threshold: String ->
+            Interference.candidates(document, bodies, at, threshold = exactly(threshold)).let {
+                it.asked(it.pairs.single()) as ClashAnswer.Compared
+            }
+        }
+        assertEquals(2.5, asked("0 mm").clash?.thickness ?: 0.0, 1e-9)
+        assertEquals(null, asked("2.5001 mm").clash)
+        assertEquals(500.0, asked("2.5001 mm").thinner?.volume ?: 0.0, 1e-6)
+        assertEquals(500.0, asked("2.4999 mm").clash?.volume ?: 0.0, 1e-6)
+    }
+
+    /** The threshold is kept as typed, and read back exactly, through a file. */
+    @Test
+    fun theThresholdIsKeptExactlyThroughAFile() {
+        val set = document.copy(overlapThreshold = "0.05 mm")
+        val read = DocumentFormat.decode(DocumentFormat.encode(set))
+        assertEquals("0.05 mm", read.overlapThreshold)
+        assertEquals(Order.Equal, overlapThresholdOf(read).compare(Real.of(Rational.of(5, 100))))
+        assertEquals("0 mm", Document().overlapThreshold, "every overlap counts until it is set")
+    }
+
+    private fun exactly(threshold: String) = overlapThresholdOf(document.copy(overlapThreshold = threshold))
 
     @Test
     fun partsApartAreFoundByTheirBoxesAloneNoBodyMoved() {
@@ -169,11 +212,32 @@ class InterferenceTest {
         val meshOf = { _: PartId, body: dittocad.kernel.topology.Body ->
             meshes.getOrPut(body) { (dittocad.kernel.mesh.Tessellator(0.02).mesh(body) as dittocad.kernel.diagnostics.Outcome.Done).value }
         }
-        val found = Interference.candidates(row, { made.getValue(it) }, placements, meshOf)
+        // A threshold of 0.1 mm, less twice the meshes' chord tolerance: what touches is not intersected exactly.
+        val found = Interference.candidates(row, { made.getValue(it) }, placements, meshOf, exactly("0.1 mm"), meshTolerance = 0.02)
         val clashes = found.pairs.mapNotNull { found.clashOf(it) }
         assertEquals(listOf(ids.first() to ids.last()), clashes.map { it.a to it.b })
         assertEquals(500.0, clashes.single().volume, 1e-6)
         assertEquals(1, found.exact, "only the pair that overlaps is intersected exactly")
         assertEquals(found.pairs.size - 1, found.touching)
+    }
+
+    /**
+     * At no threshold, every overlap is wanted however thin, so parts whose meshes touch are intersected exactly: they
+     * are none the less no clash, as touching is no overlap.
+     */
+    @Test
+    fun atNoThresholdTouchingPartsAreIntersectedExactlyAndAreNoClash() {
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val pair = Document().updatingPart(p1) { it.adding("cube", cube).first }
+            .addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
+        val made = pair.parts.associate { it.id to Evaluator().evaluate(pair.part(it.id)).bodies.values.toList() }
+        val meshOf = { _: PartId, body: dittocad.kernel.topology.Body ->
+            (dittocad.kernel.mesh.Tessellator(0.02).mesh(body) as dittocad.kernel.diagnostics.Outcome.Done).value
+        }
+        val touching = Interference.candidates(pair, {
+            made.getValue(it)
+        }, mapOf(p2 to Transform.translation(Vec3(10.0, 0.0, 0.0))), meshOf, meshTolerance = 0.02)
+        assertEquals(null, touching.clashOf(touching.pairs.single()))
+        assertEquals(1, touching.exact, "asked exactly, at no threshold")
     }
 }

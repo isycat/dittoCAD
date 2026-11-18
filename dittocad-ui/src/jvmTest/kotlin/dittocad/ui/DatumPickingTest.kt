@@ -135,18 +135,28 @@ class DatumPickingTest {
     }
 
     @Test
-    fun linesRaysAndPointsAreMadeFromTheMenuAtTheOriginOrFromWhatIsPicked() = uiTest {
-        setContent { App(Workspace(sample, modelDrawing = testModelDrawing())) }
-        // Nothing picked: at the origin.
-        clickAt(pixel(Vec3(55.0, 20.0, 80.0)), MouseButton.Secondary)
-        onNodeWithText("Add construction ray").performClick()
-        waitForIdle()
-        val made = (sample.part.features.last().definition as ConstructionFeature).datum
-        assertEquals(Datum.Line(runs = Direction.ALONG), made, "a ray from the origin")
-        assertEquals(DatumGeometry.Line(Vec3.ZERO, Vec3.Z, ray = true), sample.evaluation.datums[sample.part.features.last().id])
-        // A corner picked: there.
+    fun linesAndPointsAreMadeFromTheMenuAndALineRunsOneWayAsARay() = uiTest {
+        val workspace = Workspace(sample, modelDrawing = testModelDrawing())
+        setContent { App(workspace) }
         val corner = sample.evaluation.bodies.getValue(dittocad.model.document.BodyId("F1")).edges
             .flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position == Vec3(0.0, 0.0, 20.0) }
+        // Nothing picked: the line tool's menu opens (owner report 606), and Line through point waits for its point.
+        clickAt(pixel(Vec3(55.0, 20.0, 80.0)), MouseButton.Secondary)
+        onNodeWithText("Add construction line").performClick()
+        waitForIdle()
+        assertEquals(HoldTools.LINE, workspace.holdMenus.open)
+        workspace.holdMenus.keys(workspace, "P")
+        assertIs<OpenTool.Construct>(sample.openTool(), "Line through point waits for its point")
+        sample.view.constructClicked(Pick.OnVertex(VertexKey("F1", corner, emptySet())))
+        sample.applyTool()
+        waitForIdle()
+        val line = sample.part.features.last()
+        assertEquals(Datum.Line(origin = listOf("0 mm", "0 mm", "20 mm")), (line.definition as ConstructionFeature).datum)
+        // A ray is a line whose Runs is one way (owner report 608).
+        val ray = Datum.Line(origin = listOf("0 mm", "0 mm", "20 mm"), runs = Direction.ALONG)
+        sample.update(line.id) { it.copy(definition = ConstructionFeature(ray)) }
+        assertEquals(DatumGeometry.Line(Vec3(0.0, 0.0, 20.0), Vec3.Z, ray = true), sample.evaluation.datums[line.id])
+        // A corner picked: a point there.
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", corner, emptySet()))))
         waitForIdle()
         // With something picked the bar offers what acts on it, not what makes something new (owner report 288).

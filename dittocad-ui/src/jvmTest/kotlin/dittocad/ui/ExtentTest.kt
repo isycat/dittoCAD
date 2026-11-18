@@ -41,11 +41,11 @@ class ExtentTest {
     }
 
     @Test
-    fun aConstructionPlaneAddedFromItsCommandIsWhatTheHoleCanRunUpTo() = uiTest {
+    fun aConstructionPlaneIsWhatTheHoleCanRunUpTo() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         val workspace = Workspace(session)
         setContent { App(workspace) }
-        assertTrue(workspace.runCommand(Commands.ADD_PLANE))
+        session.add("plane", ConstructionFeature(Datum.Plane()))
         val plane = session.part.features.last()
         assertEquals(ConstructionFeature(Datum.Plane()), plane.definition, "a plane through the origin, parallel to XY")
         // The plane, built on nothing, is listed at the top: the hole's row is found by its name.

@@ -4,7 +4,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -26,9 +25,8 @@ import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §3 and §5: a tap on a tool with a hold menu runs the one way the selection allows and pulses its
- * name, opens the menu of those it allows where there are several, and places it its own way where nothing is picked; a
- * held press opens the menu with every way the selection cannot use disabled in its place; the menu runs a row by its
- * letter, by Enter on the lit row, and closes on Escape.
+ * name, and otherwise opens the menu, nothing picked included; a held press opens the menu, every row open to choose,
+ * the first the picks place lit; the menu runs a row by its letter, by Enter on the lit row, and closes on Escape.
  */
 @OptIn(ExperimentalTestApi::class)
 class HoldToolsTest {
@@ -57,12 +55,17 @@ class HoldToolsTest {
     }
 
     @Test
-    fun withNothingPickedATapPlacesItItsOwnWayAndAnnouncesNothing() {
-        sample.view.select(Selection.Empty)
-        workspace.runCommand(Commands.ADD_PLANE)
-        assertEquals(Datum.Plane(), added())
-        assertNull(sample.view.announced)
-        assertNull(workspace.holdMenus.open)
+    fun withNothingPickedATapOpensTheMenuAndMakesNothing() {
+        // Owner report 606.
+        HoldTools.ALL.forEach { tool ->
+            sample.view.select(Selection.Empty)
+            val before = sample.part.features.size
+            workspace.runCommand(tool.tool)
+            assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu opens")
+            assertEquals(before, sample.part.features.size, "${tool.tool}: and nothing is made")
+            assertNull(sample.view.announced)
+            workspace.holdMenus.close()
+        }
     }
 
     @Test
@@ -71,13 +74,13 @@ class HoldToolsTest {
         val tool = HoldTool(
             Commands.ADD_POINT,
             listOf(
-                Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", "point", midpoint),
-                Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", "point", midpoint),
+                Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", "point", datum = midpoint),
+                Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", "point", datum = midpoint),
             ),
         )
         pick(2)
         val before = sample.part.features.size
-        workspace.tapTool(tool) { error("the selection allows two ways") }
+        workspace.tapTool(tool)
         assertEquals(tool, workspace.holdMenus.open, "two ways: the menu opens")
         assertEquals(before, sample.part.features.size, "and nothing is made yet")
         assertEquals(false, workspace.holdMenus.keys(workspace, "Q"), "a letter no row has does nothing")
@@ -86,7 +89,7 @@ class HoldToolsTest {
         assertEquals(before + 1, sample.part.features.size)
         assertNull(sample.view.announced, "a way chosen by name is not announced")
         pick(2)
-        workspace.tapTool(tool) { error("the selection allows two ways") }
+        workspace.tapTool(tool)
         workspace.holdMenus.keys(workspace, "Enter")
         assertEquals(before + 2, sample.part.features.size, "Enter runs the lit row")
     }
@@ -138,8 +141,9 @@ class HoldToolsTest {
         waitForIdle()
         assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "the held press opens it")
         assertEquals(before, sample.part.features.size, "and makes nothing")
-        onNodeWithTag("Plane on face").assertIsNotEnabled()
-        onNodeWithTag("Plane from 3 points").assertIsNotEnabled()
+        // Every way can be chosen with nothing picked: it opens as an operation waiting for its picks (owner report 607).
+        onNodeWithTag("Plane on face").assertIsEnabled()
+        onNodeWithTag("Plane from 3 points").assertIsEnabled()
         workspace.popups.closeNewest()
         waitForIdle()
         assertNull(workspace.holdMenus.open, "Escape closes it")
@@ -148,8 +152,7 @@ class HoldToolsTest {
         pick(3)
         workspace.holdMenus.open(HoldTools.PLANE, workspace)
         waitForIdle()
-        onNodeWithTag("Plane on face").assertIsNotEnabled()
         onNodeWithTag("Plane from 3 points").assertIsEnabled()
-        assertEquals(1, workspace.holdMenus.lit, "the first row that can run is lit")
+        assertEquals(1, workspace.holdMenus.lit, "the first row the picks place is lit")
     }
 }

@@ -125,6 +125,7 @@ import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.cuts
 import dittocad.model.evaluation.dissolvingPattern
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.model.evaluation.isOverlapThreshold
 import dittocad.model.evaluation.length
 import dittocad.model.evaluation.made
 import dittocad.model.evaluation.moving
@@ -173,9 +174,32 @@ fun InspectorContent(session: Session) {
     val opening = session.view.opening?.takeIf {
         it.onModel == false
     }?.let { InspectorOpening(it.field.label) { session.view.opening = null } }
-    // The model answers a pick in the frame it is made; what is said about it here follows in the next.
-    val selection = aFrameLater { session.view.selection }
+    // The model answers a pick in the frame it is made; what is said about it here follows in the next. The same picks
+    // found again in an edit's result, as at each step of a drag, are said at once, beside that result: a frame later
+    // they were the last result's faces read against this one's numbers, and a face's sizes dropped out.
+    val later = aFrameLaterState { session.view.selection }
+    val selection by remember(session, later) {
+        derivedStateOf {
+            val now = session.view.selection
+            later.value.let { if (it != now && keyOf(it) == keyOf(now)) now else it }
+        }
+    }
     CompositionLocalProvider(LocalOpening provides opening) { Inspected(session, selection) }
+}
+
+/** What [selection] picks, by name: alike for the same picks found again in another result, whatever objects they are. */
+private fun keyOf(selection: Selection): Any = when (selection) {
+    is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> selection.picks.let { picks ->
+        listOf(
+            selection::class,
+            picks.faces.map { it.body to it.face.name },
+            picks.edges.map { it.body to it.faces },
+            picks.vertices.map { it.body to it.faces },
+            picks.datums,
+        )
+    }
+    is Selection.Rows -> selection.rows.map(::keyOf)
+    else -> selection
 }
 
 @Composable
@@ -248,18 +272,20 @@ private fun Inspected(session: Session, selection: Selection) {
 @Composable
 private fun PartInspector(session: Session, part: PartId) {
     val shown = session.document.parts.firstOrNull { it.id == part } ?: return
-    NameField(shown.name) { session.renamePart(part, it) }
+    // An instance is made as its source is made, its origin and parameters the source's: marked by the link beside its
+    // name, whose tooltip names the source and whose click selects it.
+    val source = shown.link?.source?.let { linked -> session.document.parts.firstOrNull { it.id == linked } }
+    NameField(shown.name, source?.let { instanceMark(session, Selection.Part(it.id), it.name) }) { session.renamePart(part, it) }
     // Imported from another document, which alone changes it: its title opens that document (report 516).
     shown.from?.let { from ->
         val openFile = LocalOpenFile.current
-        TextButton(onClick = { openFile(from.file) }, modifier = Modifier.testTag(IMPORTED_FROM)) { Text("Imported from ${from.name}") }
-        Caption("Not editable here, but its parameters: open its document to change it, then refresh imports")
+        HoverTooltip(tooltip = { Tip(IMPORTED_TIP) }) {
+            TextButton(onClick = { openFile(from.file) }, modifier = Modifier.testTag(IMPORTED_FROM)) { Text("Imported from ${from.name}") }
+        }
     }
-    // An instance is made as its source is made, its origin and parameters the source's.
-    val source = shown.link?.source?.let { linked -> session.document.parts.firstOrNull { it.id == linked } }
     if (source != null) {
-        Caption(instanceCaption(source.name))
         session.document.whyNotUnlinkable(part)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
+        MakeIndependentAction(session)
     }
     // Where it stands among the document's parts, each instance on its own: its location and rotation.
     StandingFields(session, Selection.Part(part))
@@ -274,9 +300,7 @@ private fun PartInspector(session: Session, part: PartId) {
         owner.ignoreOverlaps,
         { session.ignoreOverlaps(owner.id, it) },
         tag = IGNORE_OVERLAPS,
-        note = source?.let {
-            { Caption("Set on ${it.name}, which it is an instance of") }
-        },
+        mark = source?.let { { InheritedMark(session, Selection.Part(it.id)) } },
     )
     // A part made reflected says so: its sketches are drawn as its features make it, before the reflection.
     if (shown.reflected) Caption(REFLECTED_CAPTION)
@@ -293,10 +317,14 @@ private fun PartInspector(session: Session, part: PartId) {
 @Composable
 private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
     val shown = session.document.assemblies.firstOrNull { it.id == assembly } ?: return
-    NameField(shown.name) { session.renameAssembly(assembly, it) }
-    shown.link?.source?.let { linked -> session.document.assemblies.firstOrNull { it.id == linked } }?.let { source ->
-        Caption(instanceCaption(source.name))
-    }
+    val source = shown.link?.source?.let { linked -> session.document.assemblies.firstOrNull { it.id == linked } }
+    NameField(
+        shown.name,
+        source?.let {
+            instanceMark(session, Selection.Assembly(it.id), it.name)
+        },
+    ) { session.renameAssembly(assembly, it) }
+    if (source != null) MakeIndependentAction(session)
     session.document.whyNotUnlinkableAssembly(assembly)?.takeIf { shown.link != null }?.let { Caption("Cannot be unlinked: $it") }
     val parts = session.document.partsWithin(assembly).size
     ReadOnlyRow("Holds", if (parts == 1) "1 part" else "$parts parts")
@@ -308,8 +336,30 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
 private fun DocumentInspector(session: Session) {
     ParametersSection(session, ParameterScope.OfDocument)
     DecimalsRow(session)
+    OverlapThresholdRow(session)
     JointsSection(session)
 }
+
+/**
+ * The document's overlap warning threshold, a length typed like any other: overlaps no thicker than it are not warned
+ * of; at 0 mm, every one is. Kept as typed and read exactly ([overlapThresholdOf]).
+ */
+@Composable
+private fun OverlapThresholdRow(session: Session) = NumberField(
+    OVERLAP_THRESHOLD,
+    session.document.overlapThreshold,
+    { text ->
+        when (val checked = expressionCheck(emptyMap(), Dimension.LENGTH)(text)) {
+            is FieldCheck.Valid -> if (isOverlapThreshold(checked.definition)) checked else FieldCheck.Invalid(THRESHOLD_WANTED)
+            else -> checked
+        }
+    },
+    session::setOverlapThreshold,
+)
+
+/** What the document's overlap warning threshold is called, and what it must be. */
+const val OVERLAP_THRESHOLD = "Overlap warning threshold"
+private const val THRESHOLD_WANTED = "a length of nothing or more, written exactly, as 0.05 mm"
 
 /** The part inspector's switch that stops a part's overlaps with other parts being warned of, and its tag. */
 const val IGNORE_OVERLAPS = "Ignore overlaps"
@@ -398,14 +448,20 @@ private fun Problems(session: Session, result: Session.PartResult, fixing: Boole
 @Composable
 private fun ElementInspector(session: Session, element: Element) {
     val part = session.part
-    NameField(element.name) { session.renameElement(element.id, it) }
-    Caption(elementCaption(element.parent?.let { part.element(it).name } ?: part.name), Modifier.padding(top = 2.dp))
     // An instance is an element as its source is, linked to it: what it holds is the source's, edited there.
     val source = part.sourceOf(element.id).takeIf { it != element.id }?.let(part::element)
-    source?.let { Caption(instanceCaption(it.name), Modifier.padding(top = 2.dp)) }
+    NameField(
+        element.name,
+        source?.let {
+            instanceMark(session, Selection.Element(it.id), it.name)
+        },
+    ) { session.renameElement(element.id, it) }
+    Caption(elementCaption(element.parent?.let { part.element(it).name } ?: part.name), Modifier.padding(top = 2.dp))
     InspectorButtons {
         EditAction(ELEMENT_EDIT_TIP) { session.view.enter(element.id) }
-        if (session.hasLinks(element.id)) {
+        if (source != null) {
+            MakeIndependentButton(session)
+        } else if (session.hasLinks(element.id)) {
             UnlinkButton(session, session.linkChoices(element.id), ELEMENT_UNLINK_TIP) { session.unlink(element.id) }
         }
         if (session.canRelink(element.id)) {
@@ -459,7 +515,13 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
     // What stands under here is given the feature's id and the one thing of it each shows, never the feature whole:
     // a number of it edited every frame, as a drag does, composes again only what shows that number.
     val id = feature.id
-    if (face == null) NameField(feature.name) { session.update(id) { current -> current.copy(name = it) } }
+    // A linked copy, as Clone for each interaction makes, is marked as any instance is.
+    val copied = feature.link?.let { session.part.featureOrNull(it.source) }
+    if (face == null) {
+        NameField(feature.name, copied?.let { instanceMark(session, Selection.Feature(it.id), it.name) }) { name ->
+            session.update(id) { current -> current.copy(name = name) }
+        }
+    }
     FeatureButtons(session, id, feature.suppressed)
     watched(session, id) { session.evaluation.outcomes[id] as? FeatureOutcome.Failed }?.let { FailureCard(session.failureOf(it.problem)) }
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
@@ -553,10 +615,26 @@ const val ELEMENT_RELINK_TIP = "Make this element's copies instances again, so a
 const val ELEMENT_DELETE_TIP = "Delete this element and everything inside it"
 
 /** What an instance says it is: an instance of [source], edited there. */
-fun instanceCaption(source: String) = "Instance of $source: linked, so an edit of either is made on $source and both change."
+fun instanceCaption(source: String) = "Instance of $source"
+
+/** The mark beside an instance's name: the link, its tooltip naming [source], a click selecting it (owner report 621). */
+private fun instanceMark(session: Session, source: Selection, name: String): @Composable () -> Unit =
+    { InheritedMark(session, source, Icons.Outlined.Link, instanceCaption(name)) }
+
+/** What an imported part's title says on pointing at it. */
+private const val IMPORTED_TIP = "Not editable here, but its parameters: open its document to change it, then refresh imports"
 
 /** Whether a feature's pieces stay together or go on apart. */
 private val PIECES = listOf(false, true)
+
+/** Make independent, for the instance selected, beside what else can be done to it. */
+@Composable
+private fun MakeIndependentButton(session: Session) =
+    InspectorAction(MAKE_INDEPENDENT_TITLE, Icons.Outlined.LinkOff, enabled = session.instanceSelected()) { session.makeIndependent() }
+
+/** Make independent on a row of its own, where an inspector has no row of actions. */
+@Composable
+private fun MakeIndependentAction(session: Session) = InspectorButtons { MakeIndependentButton(session) }
 
 /** What can be done to [feature], small and under its name, before what defines it (report 373). */
 @Composable
@@ -565,6 +643,7 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
         // Into the feature's own edit context, as a double click on it goes (report 359).
         opening(session, Selection.Feature(feature))?.let { open -> EditAction("Open this feature to edit it (or double-click it)", open) }
         SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
+        if (session.part.featureOrNull(feature)?.link != null) MakeIndependentButton(session)
         if (session.isLinked(feature) || session.unlinkableCopies(feature).isNotEmpty()) {
             val tip = if (session.isLinked(feature)) FEATURE_UNLINK_TIP else COPY_UNLINK_TIP
             UnlinkButton(session, session.linkChoices(feature), tip) { session.unlink(feature) }
@@ -641,7 +720,7 @@ internal const val MATERIAL = "Material"
 
 /** A name, taken on Enter or when the field is left; an empty name is not taken. */
 @Composable
-internal fun NameField(name: String, onRename: (String) -> Unit) {
+internal fun NameField(name: String, mark: (@Composable () -> Unit)? = null, onRename: (String) -> Unit) {
     var text by remember(name) { mutableStateOf(name) }
     fun commit() {
         if (text.isNotBlank() && text.trim() != name) onRename(text.trim()) else text = name
@@ -658,6 +737,7 @@ internal fun NameField(name: String, onRename: (String) -> Unit) {
                 focused = state.isFocused
             },
         )
+        mark?.invoke()
     }
 }
 
@@ -878,6 +958,16 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
             Heading("Construction plane")
             Caption("Fixed where the face it was linked to lay, moved by its point")
         }
+        is Datum.AtAngle -> {
+            Heading("Construction plane")
+            Caption("At an angle about a line fixed where it lay, from ${datum.reference}")
+            NumberField(
+                SizeField.ANGLE.label,
+                datum.angle,
+                expressionCheck(session.evaluation.parameters.inScope, Dimension.ANGLE),
+                onCommit = { set(datum.copy(angle = it)) },
+            )
+        }
         is Datum.ThroughPoints -> {
             Heading("Construction plane")
             Caption("A plane without bounds through three points")
@@ -903,7 +993,7 @@ private fun ConstructionEditor(session: Session, feature: FeatureId, definition:
                     is Datum.OnFace -> datum.copy(origin = origin)
                     is Datum.Fixed -> datum.copy(origin = origin)
                     is Datum.ThroughPoints, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Centroid,
-                    is Datum.Through,
+                    is Datum.Through, is Datum.AtAngle,
                     -> datum
                 },
             )
@@ -1675,13 +1765,7 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey) {
             }
         }
     }
-    // Held while a drag goes on: a step whose sizes did not yet match their numbers never adds or takes away a row
-    // (report: "Dragging a face adds 2 extra fields for 1 frame").
-    val held = remember(face) { arrayOf(rows) }
-    if (!session.gesturing || held[0].map { it.size == null } == rows.map { it.size == null } || held[0].size != rows.size) {
-        held[0] = rows
-    }
-    val (driven, own) = held[0].partition { it.size != null }
+    val (driven, own) = rows.partition { it.size != null }
     val numbers = driven.distinctBy { it.label }.filterNot { it.label == DISTANCE }
     val extrusion = maker.definition as? ExtrudeFeature
     val farEnd = extrusion != null && isFarEnd(face)

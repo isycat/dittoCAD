@@ -6,6 +6,7 @@ package dittocad.ui
  * is, the tool still open with its panel. A pick the tool waits for, a place or a line, is no such pick.
  */
 internal fun Session.retargetTool() {
+    if (view.construct != null) return constructPicked()
     val open = view.tool?.takeIf { !it.waiting && view.reaching == null } ?: return
     if (view.selection == Selection.Empty) return applyMove()
     val picked = moversOf().takeIf { it.isNotEmpty() && it != open.movers } ?: return

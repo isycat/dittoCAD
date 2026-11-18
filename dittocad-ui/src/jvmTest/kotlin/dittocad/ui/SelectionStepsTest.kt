@@ -132,11 +132,11 @@ class SelectionStepsTest {
         val (a, b) = faces.take(2)
         sample.view.select(a)
         sample.view.select(b)
-        assertTrue(workspace.runKeys("Alt+Left"))
+        assertTrue(workspace.runKeys("Ctrl+Alt+Left"))
         assertEquals(Selection.Faces(listOf(a)), sample.view.selection)
-        assertTrue(workspace.runKeys("Alt+Right"))
+        assertTrue(workspace.runKeys("Ctrl+Alt+Right"))
         assertEquals(Selection.Faces(listOf(b)), sample.view.selection)
-        assertFalse(workspace.runKeys("Alt+Right"), "nothing forward of b")
+        assertFalse(workspace.runKeys("Ctrl+Alt+Right"), "nothing forward of b")
     }
 
     @Test

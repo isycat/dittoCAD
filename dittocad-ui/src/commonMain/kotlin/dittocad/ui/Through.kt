@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -160,8 +161,14 @@ internal fun distinct(names: List<String>): List<String> {
 internal fun hiddenLayers(session: Session): List<HiddenLayer> {
     val colour = MaterialTheme.colorScheme.primary.toArgb()
     val (gap, width) = with(LocalDensity.current) { STRIPE_GAP.toPx() to STRIPE_WIDTH.toPx() }
-    val selected = highlightedFaces(session, session.view.selection).filterNot { session.view.seeThrough(it.body) }
-        .takeIf { session.view.selectionThrough }.orEmpty()
+    // Found again only where the selection, the scene or what is see-through changed: the same list every frame the view
+    // turns, which the GPU then marks nothing anew for (owner report 628).
+    val selected by remember(session) {
+        derivedStateOf {
+            highlightedFaces(session, session.view.selection).filterNot { session.view.seeThrough(it.body) }
+                .takeIf { session.view.selectionThrough }.orEmpty()
+        }
+    }
     val pointed = (session.view.through?.pointed as? Pick.OnFace)?.key?.takeUnless { session.view.seeThrough(it.body) }
     return listOfNotNull(
         selected.takeIf { it.isNotEmpty() }?.let { HiddenLayer(it, colour, SELECTED_BEHIND, SELECTED_STRIPE, gap, width) },

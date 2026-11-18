@@ -46,6 +46,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.addingAssembly
 import dittocad.model.evaluation.movingPart
 import dittocad.viewport.Projection
+import dittocad.viewport.VertexKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -620,10 +621,12 @@ class WindowContentTest {
         assertTrue(session.view.hidden.isNotEmpty(), "H hides the clicked row's volume, the palette gone")
         // A button clicked keeps the keyboard no more than a row: Ctrl+Space opens the palette, not the button again.
         val features = session.part.features.size
-        // What makes something new shows with nothing selected (owner report 288).
-        session.view.select(Selection.Empty)
+        // A corner picked, the action bar's Point at vertex places a point at it at once, opening nothing to type in.
+        val block = session.evaluation.bodies.values.first()
+        val corner = VertexKey(session.evaluation.bodies.keys.first().value, block.edges.first().startVertex, emptySet())
+        session.view.select(Selection.Vertices(listOf(corner)))
         waitForIdle()
-        onNode(hasContentDescription("Add construction plane", substring = true) and hasAnyAncestor(hasTestTag(CREATE_BAR))).performClick()
+        onNode(hasContentDescription("Point at vertex", substring = true)).performClick()
         waitForIdle()
         assertEquals(features + 1, session.part.features.size)
         onNodeWithTag(APP_ROOT).assertIsFocused()

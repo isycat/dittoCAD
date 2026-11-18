@@ -29,6 +29,11 @@ fun Session.canUnlink(feature: FeatureId): Boolean =
     snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null) || unlinkableCopies(feature).isNotEmpty() ||
         part.featureOrNull(feature)?.link != null || part.whyNotUnlinkableMirror(feature) == null
 
+/** Whether [feature] holds a link it follows that can be cut now, being an instance aside, which Make independent ends. */
+fun Session.followsLinks(feature: FeatureId): Boolean =
+    snapLinked(feature) || (isLinked(feature) && part.unlinked(feature, evaluation) != null) || unlinkableCopies(feature).isNotEmpty() ||
+        part.whyNotUnlinkableMirror(feature) == null
+
 /** Whether a link of [element]'s, or of an element inside it, can be cut now. */
 fun Session.canUnlink(element: ElementId): Boolean = canUnlinkInstance(element) || inside(element).any(::canUnlink)
 

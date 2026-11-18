@@ -47,6 +47,11 @@ class ToolPanelTest {
                 sample.view.select(Selection.Body(plate))
                 sample.openCut()
             }
+            // A construction way chosen with nothing picked, waiting for its picks.
+            is OpenTool.Construct -> {
+                sample.view.select(Selection.Empty)
+                workspace.runWay(HoldTools.PLANE.ways.first { it.id == Commands.PLANE_THROUGH_POINTS })
+            }
             OpenTool.Reach -> {
                 sample.view.select(Selection.Feature(FeatureId("F1")))
                 sample.view.reaching = Reaching(FeatureId("F1"), assertNotNull(handlesShown(sample)).second.first())
@@ -67,6 +72,7 @@ class ToolPanelTest {
     internal val kinds = listOf(
         OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)),
         OpenTool.Cut(CutTool(listOf(plate))),
+        OpenTool.Construct(ConstructTool(HoldTools.PLANE.ways.first(), Selection.Empty)),
         OpenTool.Reach,
         OpenTool.PickFace,
         OpenTool.PickCurves,

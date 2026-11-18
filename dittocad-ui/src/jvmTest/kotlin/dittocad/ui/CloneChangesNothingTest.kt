@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import dittocad.kernel.check.MassProperties
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -89,5 +90,17 @@ class CloneChangesNothingTest {
         assertEquals(1, (source.definition as BlendFeature).on.size)
         assertEquals(1, (copy.definition as BlendFeature).on.size)
         assertTrue((source.definition as BlendFeature).on != (copy.definition as BlendFeature).on, "one volume each")
+    }
+
+    /** Owner, 2026-11-18. */
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test
+    fun aCloneIsMarkedAsAnInstanceOfItsSource() = uiTest {
+        filleting(wall("F1"))
+        session.view.select(Selection.Feature(hole))
+        session.cloneForEach()
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        assertTrue(onAllNodesWithContentDescription(instanceCaption(session.part.feature(hole).name)).fetchSemanticsNodes().isNotEmpty())
     }
 }

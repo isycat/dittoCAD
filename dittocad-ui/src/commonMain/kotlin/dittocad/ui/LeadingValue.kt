@@ -5,6 +5,7 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
@@ -48,9 +49,8 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is FaceConstraintFeature -> sizeOf(definition.holds)
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
-    is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature,
-    is ConstructionFeature, is SketchFeature, is FaceDeleteFeature,
-    -> null
+    is ConstructionFeature -> SizeField.ANGLE.takeIf { definition.datum is Datum.AtAngle }
+    is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature, is SketchFeature, is FaceDeleteFeature -> null
 }
 
 /**
@@ -118,6 +118,7 @@ internal fun leadingValue(definition: FeatureDefinition): String? = when (defini
     is FaceConstraintFeature -> definition.distance
     is BlendFeature -> definition.size
     is ImportedFeature -> definition.sphere?.radius
+    is ConstructionFeature -> (definition.datum as? Datum.AtAngle)?.angle
     else -> null
 }.takeIf { leadingSize(definition) != null }
 
@@ -133,6 +134,7 @@ internal fun withLeadingValue(definition: FeatureDefinition, value: String): Fea
     is FaceConstraintFeature -> definition.copy(distance = value)
     is BlendFeature -> definition.copy(size = value)
     is ImportedFeature -> if (definition.sphere != null) definition.copy(shape = SolidShape.Sphere(value)) else definition
+    is ConstructionFeature -> definition.withNumber(Target.Size(SizeField.ANGLE), value)
     else -> definition
 }
 

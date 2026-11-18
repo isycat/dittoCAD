@@ -5,6 +5,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -68,9 +70,11 @@ class InspectorLabelsTest {
         setContent { App(workspace) }
         waitForIdle()
         onNodeWithText(elementCaption(session.part.name)).assertExists()
-        onNodeWithText(instanceCaption(boss.name)).assertExists()
+        // An icon with a tooltip, never a sentence (owner report 621).
+        onNodeWithText(instanceCaption(boss.name)).assertDoesNotExist()
+        onNode(hasTestTag(INHERITED_MARK) and hasContentDescription(instanceCaption(boss.name))).assertExists()
         onNodeWithText(EDIT_TITLE).assertExists()
-        onNodeWithText(UNLINK_TITLE).assertExists()
+        onNodeWithText(MAKE_INDEPENDENT_TITLE).assertExists()
         // Made of: what its source holds, every feature of it.
         session.part.features.filter { it.element == boss.id }.forEach {
             assertTrue(onAllNodesWithText(it.name).fetchSemanticsNodes().isNotEmpty(), "${it.name} listed")

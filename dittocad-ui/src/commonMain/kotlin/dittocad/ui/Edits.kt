@@ -188,6 +188,10 @@ private fun FeatureDefinition.withVolumeSize(field: SizeField, expression: Strin
     is FaceTurnFeature -> if (field == SizeField.ANGLE) copy(angle = expression) else this
     is FaceConstraintFeature -> if (field == sizeOf(holds)) copy(distance = expression) else this
     is SweepFeature -> if (field == SizeField.PORTION) copy(portion = expression) else this
+    is ConstructionFeature -> (datum as? Datum.AtAngle)?.takeIf {
+        field == SizeField.ANGLE
+    }?.let { copy(datum = it.copy(angle = expression)) }
+        ?: this
     else -> this
 }
 
@@ -295,14 +299,14 @@ fun Part.deleting(feature: FeatureId): Part = copy(features = features.filterNot
 /**
  * Adds a feature named after [base], numbered past those already named so, and selects it. It is made in the innermost
  * element holding everything it acts on and depends on ([levelFor], owner reports 374, 450), which is opened where it is
- * outside the one being edited.
+ * outside the one being edited. Shown by an operation still open, it is not [select]ed: what is picked is its inputs.
  */
-fun Session.add(base: String, definition: FeatureDefinition): FeatureId {
+fun Session.add(base: String, definition: FeatureDefinition, select: Boolean = true): FeatureId {
     val level = part.levelFor(definition, view.editing, evaluation)
     val (next, id) = part.adding(freeName(base, part.features.map { it.name }), definition, element = level)
     change(next)
     if (!part.isWithin(level, view.editing)) view.enter(level)
-    made(id)
+    if (select) made(id)
     return id
 }
 
@@ -337,7 +341,7 @@ private fun FeatureDefinition.withOrigin(axis: Int, expression: String): Feature
                 is Datum.ThroughPoints -> datum.copy(points = listOf(datum.origin.with(axis)) + datum.points.drop(1))
                 // Placed in its face's axes, a plane on a face has no world origin a handle moves.
                 is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.Between, is Datum.Centroid,
-                is Datum.Through,
+                is Datum.Through, is Datum.AtAngle,
                 -> datum
             },
         )

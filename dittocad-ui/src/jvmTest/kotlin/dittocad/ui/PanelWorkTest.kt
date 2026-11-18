@@ -106,7 +106,9 @@ class PanelWorkTest {
         }
         assertEquals(STEPS, PanelWork.by["VolumeRow"], "rows composed: ${PanelWork.by}")
         assertEquals(STEPS, PanelWork.by["TreeRow"], "tree rows composed: ${PanelWork.by}")
-        assertEquals(STEPS, PanelWork.by["InspectorContent"], "inspectors composed: ${PanelWork.by}")
+        // The inspector's frame composes nothing again: what it shows of the face found anew is all that does.
+        assertEquals(null, PanelWork.by["InspectorContent"], "inspectors composed: ${PanelWork.by}")
+        assertEquals(STEPS, PanelWork.by["Inspected"], "inspectors composed: ${PanelWork.by}")
     }
 
     @Test

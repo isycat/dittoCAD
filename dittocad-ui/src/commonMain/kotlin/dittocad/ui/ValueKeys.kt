@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
@@ -9,6 +10,11 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+
+/**
+ * Confirms the tool open, where one is, as its Apply does: what Enter in a value field does once it has taken the value.
+ */
+val LocalConfirmTool = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**
  * The one rule every value field keeps with its keys (owner report 240): Enter takes what is typed, through [take], told
@@ -24,11 +30,16 @@ fun Modifier.valueKeys(
     takenBack: () -> Boolean = { false },
 ): Modifier = composed {
     val history = LocalHistoryKeys.current
+    val confirm = LocalConfirmTool.current
     onPreviewKeyEvent { event ->
         val down = event.type == KeyEventType.KeyDown
         val keys = keysOf(event)?.takeIf { down && history?.takes(it) == true }
         when {
-            down && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also { take(event.isCtrlPressed) }
+            // Enter takes the value, changed or not, and confirms the tool open, which ends (owner report 611).
+            down && (event.key == Key.Enter || event.key == Key.NumPadEnter) -> true.also {
+                take(event.isCtrlPressed)
+                confirm?.invoke()
+            }
             down && event.key == Key.Escape -> true.also {
                 putBack()
                 home?.requestFocus()
