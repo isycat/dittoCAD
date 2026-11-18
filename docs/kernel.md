@@ -242,6 +242,13 @@ with a Boolean:
   its own lies between them, the edge and the face's tip under it (`RunAcross`; a joint may say what it does at the
   vertex past its own, `Past`).
 
+Open: where the third face at a blend's end runs on smoothly from the blend's wall, the contact on its other face
+crosses the third face twice, as far from the vertex each way (the vertex lies on the line through the contact's centre
+square to the third face). The nearer is taken, so for a blend in an inside corner the last digits of the body decide
+whether it runs on in front of the third face or is cut back before it: a 0.5 mm fillet over the end of a 2 mm round,
+laid on two bodies that differ by a few ulps, comes out 0.068 mm3 apart. The existing tests expect it run on at some
+such ends and cut back at others; the rule that tells them apart is not found yet.
+
 Where that construction does not apply (a blend as large as a face beside its edge, or larger) the blend's section
 is swept along the edge and cut from the body, or added to it in an inside corner (`SectionCut`). The blend keeps its
 surface and ends on whichever face it grows past. Blends that grow into each other, as along both edges of a side
@@ -301,7 +308,9 @@ earlier one does not have the later one for a side of its own: by that the two a
 earlier one cannot come off and leave the later one as it is, so it goes with the later one's chain
 (`Heals.wholeOf`), and asked for together the later comes off first, chain after chain where they will not come off at
 once (`Rounds.remove`). Asked for alone the earlier one still goes: both come off, and the later one's fillets are
-laid back on the edges that are left, under the names they had (`Rounds.removeFromUnder`). A fillet whose end stands on three faces
+laid back on the edges that are left, under the names they had (`Rounds.removeFromUnder`). A face moved where the fillets
+beside it come off and go back round it (`Rounds.sharpAround`) takes off with them every fillet laid over them, first,
+and lays it back after them (`RoundOverARoundMoveTest`). A fillet whose end stands on three faces
 at once, as an upright one over a floor, the fillet at the floor's edge and the round below it, closes to a corner of
 five faces that meet at no one point: one face of it is taken to a corner of its own, a new edge between the two either
 side of it, and what is left splits again; the ways of taking one off are tried in turn, two more than the first at
@@ -369,6 +378,11 @@ viewport.
 
 For a B-spline patch of degree 4 or less along a direction, the 8-point Gauss rule is exact along that direction, so
 the integral needs no refinement there (`exactAlongU`, `exactAlongV`).
+
+Open: a ring's tube cut by a cylinder it crosses at a few thousandths of a degree, beside its inner equator, measures
+its two halves, mirror images, apart by up to 1.3e-6 mm² of area (6 parts in a million of the volume, at 1e-10 mm
+from touching); the pieces of one half cut by the cylinder add up to that half to within 1e-8 mm², the other's not.
+The cause is not yet known (`RingGrazingSleeveTest` bounds it).
 
 ### Meshing
 

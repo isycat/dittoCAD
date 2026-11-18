@@ -11,6 +11,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -231,6 +232,30 @@ internal class UiRun(
         val shown = shows("the model's first frame", SHOW_SECONDS)
         println("UI check: $name showed its model ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
         return shown
+    }
+
+    /** Whether Ctrl is held, as the user holds it: pressed and let go as a key, and held for the clicks and keys between. */
+    var ctrlHeld = false
+        set(held) {
+            if (held == field) return
+            field = held
+            step(if (held) "pressing Ctrl" else "letting go of Ctrl") { sendCtrl(held) }
+        }
+
+    @OptIn(InternalComposeUiApi::class)
+    private fun sendCtrl(down: Boolean) {
+        val id = if (down) KeyEvent.KEY_PRESSED else KeyEvent.KEY_RELEASED
+        val awt =
+            KeyEvent(
+                keySource,
+                id,
+                time / NANOS_PER_MILLI,
+                if (down) KeyEvent.CTRL_DOWN_MASK else 0,
+                KeyEvent.VK_CONTROL,
+                KeyEvent.CHAR_UNDEFINED,
+            )
+        val type = if (down) KeyEventType.KeyDown else KeyEventType.KeyUp
+        scene.sendKeyEvent(ComposeKeyEvent(Key.CtrlLeft, type, 0, isCtrlPressed = down, nativeEvent = awt))
     }
 
     /** Every node the window shows under the node tagged [tag], that one first, to be read within a [step]. */
@@ -545,11 +570,20 @@ internal class UiRun(
 
     /**
      * A click at [at] on [what]; or, given [dragTo], a press there dragged to it in [DRAG_STEPS] steps, a frame each, the
-     * primary button held, [held] done before it is let go, as a part is grabbed and moved.
+     * primary button held, [held] done before it is let go, as a part is grabbed and moved; [over] is done with the pointer
+     * over [at], before it is pressed.
      */
-    fun clickAt(at: Offset, what: String, button: PointerButton = PointerButton.Primary, dragTo: Offset? = null, held: () -> Unit = {}) {
+    fun clickAt(
+        at: Offset,
+        what: String,
+        button: PointerButton = PointerButton.Primary,
+        dragTo: Offset? = null,
+        over: () -> Unit = {},
+        held: () -> Unit = {},
+    ) {
         step("moving to $what") { move(at, pressed = false) }
         frame("the frame over $what")
+        over()
         if (dragTo == null) {
             step("a click on $what") {
                 press(at, button)
@@ -567,7 +601,7 @@ internal class UiRun(
         repeat(APART_FRAMES) { frame("the frame after the click on $what") }
     }
 
-    /** Frames until [done], within [seconds]; whether it came. */
+    /** Frames until [done], within [seconds]; whether it came. [done] is read within a step: it makes no step itself. */
     fun settles(what: String, seconds: Long = SHOW_SECONDS, done: () -> Boolean): Boolean {
         val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
         while (System.nanoTime() < until) {
@@ -594,9 +628,9 @@ internal class UiRun(
         step(what) {
             val now = time / NANOS_PER_MILLI
             fun send(id: Int, type: KeyEventType, keyCode: Int = code) {
-                val awt = KeyEvent(keySource, id, now, 0, keyCode, char)
+                val awt = KeyEvent(keySource, id, now, if (ctrlHeld) KeyEvent.CTRL_DOWN_MASK else 0, keyCode, char)
                 val point = if (char == KeyEvent.CHAR_UNDEFINED) 0 else char.code
-                scene.sendKeyEvent(ComposeKeyEvent(Key(keyCode), type, point, nativeEvent = awt))
+                scene.sendKeyEvent(ComposeKeyEvent(Key(keyCode), type, point, isCtrlPressed = ctrlHeld, nativeEvent = awt))
             }
             send(KeyEvent.KEY_PRESSED, KeyEventType.KeyDown)
             // As AWT hands a typed character to the window: a key event of its own, which text fields type from.
@@ -614,6 +648,7 @@ internal class UiRun(
             isPrimaryPressed = button == PointerButton.Primary,
             isSecondaryPressed = button == PointerButton.Secondary,
         ),
+        keyboardModifiers = PointerKeyboardModifiers(isCtrlPressed = ctrlHeld),
         button = button,
     )
 
@@ -622,6 +657,7 @@ internal class UiRun(
         at,
         timeMillis = time / NANOS_PER_MILLI,
         buttons = PointerButtons(),
+        keyboardModifiers = PointerKeyboardModifiers(isCtrlPressed = ctrlHeld),
         button = button,
     )
 

@@ -142,23 +142,23 @@ private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, toleran
     }.toList()
     val near = vertex.position
     val crossings = fan.zipWithNext { _, (_, between) -> between }
-    val ends = listOf(start) + crossings + leaving(fan.last().first, fan.last().second)
-    val points = ends.mapIndexed { index, edge ->
-        Vertex(
-            when (index) {
-                0 -> crossingNear(ending.contactOn(ending.first), fan.first().first.surface, near, ending.size, tolerance)
-                ends.lastIndex -> crossingNear(ending.contactOn(ending.second), fan.last().first.surface, near, ending.size, tolerance)
-                // The edge between two further faces is crossed within its own span: a traced seam holds nothing past it.
-                else -> curveSurfaceContact(edge.curve, edge.start, edge.end, ending.surface, tolerance).parameters.map(edge.curve::point)
-                    .minByOrNull { it.distanceTo(near) }
-                    ?: fail(
-                        FailureKind.UNSUPPORTED_GEOMETRY,
-                        "a blend end that misses an edge at its corner is not built yet",
-                        listOf(near),
-                    )
-            },
-        )
+    val last = leaving(fan.last().first, fan.last().second)
+    val ends = listOf(start) + crossings + last
+    // The edge between two further faces is crossed within its own span: a traced seam holds nothing past it.
+    val middles = crossings.map { edge ->
+        curveSurfaceContact(edge.curve, edge.start, edge.end, ending.surface, tolerance).parameters.map(edge.curve::point)
+            .minByOrNull { it.distanceTo(near) }
     }
+    if (middles.any { it == null }) {
+        return heldEnd(vertex, ending, fan.first().first to start, ending.first to ending.second, tolerance)
+            ?: heldEnd(vertex, ending, fan.last().first to last, ending.second to ending.first, tolerance)
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a blend end that misses an edge at its corner is not built yet", listOf(near))
+    }
+    val points = (
+        listOf(crossingNear(ending.contactOn(ending.first), fan.first().first.surface, near, ending.size, tolerance)) +
+            middles.filterNotNull() +
+            crossingNear(ending.contactOn(ending.second), fan.last().first.surface, near, ending.size, tolerance)
+        ).map(::Vertex)
     val cuts = fan.mapIndexed { index, (face, _) ->
         face to
             along(
@@ -177,6 +177,79 @@ private fun fannedEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, toleran
         links = cuts.associate { (face, cut) -> face to listOf(cut) },
         blendEnds = mapOf(ending.edge to cuts.map { it.second }),
     )
+}
+
+/**
+ * A blend whose surface the face beside one of its own two, the cutter across the edge in [cut] from it, cuts off before
+ * it reaches that face's next edge, as a boss's foot round ending where the plate it stands on stops under the boss: the
+ * cutter crosses the other of the blend's faces at the vertex, so the cut runs from the blend's contact on the near face
+ * of its [own] two to its contact on the
+ * far one, and the far face and the cutter meet from the vertex up to there. Null where they do not.
+ */
+private fun heldEnd(vertex: Vertex, ending: Ending, cut: Pair<Face, Edge>, own: Pair<Face, Face>, tolerance: Tolerance): Joint? {
+    val (cutter, edge) = cut
+    val (nearFace, farFace) = own
+    val at = vertex.position
+    val made = outcomeOf {
+        val onNear = Vertex(crossingNear(ending.contactOn(nearFace), cutter.surface, at, ending.size, tolerance))
+        val onFar = Vertex(crossingNear(ending.contactOn(farFace), cutter.surface, at, ending.size, tolerance))
+        val meeting = sectionNear(cutter.surface, farFace.surface, at, ending.size, tolerance, listOf(at, onFar.position))
+        val apart = listOf(onNear, onFar).all { it.position.distanceTo(at) > tolerance.linear }
+        val through = listOf(at, onFar.position).all { meeting.point(meeting.parameter(it)).distanceTo(it) <= tolerance.linear }
+        if (apart && through) {
+            val cap = along(capCurve(ending, cutter.surface, onNear.position to onFar.position, tolerance), onNear, onFar, at)
+            val side = along(meeting, vertex, onFar, at)
+            Joint(
+                ends = mapOf(edge to onNear),
+                contacts = mapOf((ending.edge to nearFace) to onNear, (ending.edge to farFace) to onFar),
+                links = mapOf(cutter to listOf(cap, side), farFace to listOf(side)),
+                blendEnds = mapOf(ending.edge to listOf(cap)),
+            )
+        } else {
+            null
+        }
+    }
+    return (made as? Outcome.Done)?.value
+}
+
+/**
+ * Two blends whose edges meet at a vertex where a fourth face, [faces]' one not beside either, lies across both from the
+ * face they share, as a boss's foot round on a plate and its underside round where the boss overhangs the plate's edge:
+ * that face cuts each off, from its contact on its own other face up to where both reach the face they share, together.
+ * Null where they do not reach it at one point.
+ */
+internal fun Corners.heldPair(vertex: Vertex, a: Ending, b: Ending, turns: List<Turn>, faces: List<Face>): Joint? {
+    val shared = listOf(a.first, a.second).singleOrNull { it === b.first || it === b.second }
+    val cutter = faces.singleOrNull { face -> listOf(a.first, a.second, b.first, b.second).none { it === face } }
+    if (faces.size != CORNER_FACES + 1 || shared == null || cutter == null) return null
+    val at = vertex.position
+    val made = outcomeOf {
+        val sides = listOf(a, b).map { ending ->
+            val own = if (ending.first === shared) ending.second else ending.first
+            val onOwn = crossingNear(ending.contactOn(own), cutter.surface, at, ending.size, tolerance)
+            Triple(ending, own, onOwn) to crossingNear(ending.contactOn(shared), cutter.surface, at, ending.size, tolerance)
+        }
+        val (top, otherTop) = sides.map { it.second }
+        val apart = sides.all { (side, _) -> side.third.distanceTo(at) > tolerance.linear } && top.distanceTo(at) > tolerance.linear
+        if (apart && top.distanceTo(otherTop) <= tolerance.linear) {
+            val meeting = Vertex(top)
+            val feet = sides.map { (side, _) -> side to Vertex(side.third) }
+            val caps = feet.map { (side, foot) ->
+                side.first.edge to along(capCurve(side.first, cutter.surface, foot.position to top, tolerance), foot, meeting, at)
+            }
+            Joint(
+                ends = feet.associate { (side, foot) -> between(turns, side.second, cutter) to foot },
+                contacts = feet.flatMap { (side, foot) ->
+                    listOf((side.first.edge to side.second) to foot, (side.first.edge to shared) to meeting)
+                }.toMap(),
+                links = mapOf(cutter to caps.map { it.second }),
+                blendEnds = caps.associate { (edge, cap) -> edge to listOf(cap) },
+            )
+        } else {
+            null
+        }
+    }
+    return (made as? Outcome.Done)?.value
 }
 
 /** The edges at the corner the [turns] go round. */

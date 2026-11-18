@@ -60,6 +60,25 @@ class AssemblyGrabTest {
     }
 
     @Test
+    fun anAssemblyPickedTurnsWholeWithCtrlItsPartsKeepingTheirPlacesToEachOther() {
+        session.view.select(Selection.Assembly(session.document.assemblies.single().id))
+        val drag = assertNotNull(session.partDragAt(Pick.OnFace(topOf(b)), Ray(Vec3(45.0, 5.0, 100.0), down), Vec3.Z))
+        val apart = { (Joining.placementOf(session.document, c).inverse() after Joining.placementOf(session.document, b)) }
+        val before = apart()
+        // Round its middle, about (55, 5): from beside it to above it, a quarter turn.
+        session.dragPart(drag, Ray(Vec3(70.0, 5.0, 100.0), down), turning = true)
+        session.dragPart(drag, Ray(Vec3(55.0, 20.0, 100.0), down), turning = true)
+        session.endGesture()
+        val turned = Joining.placementOf(session.document, b).direction(Vec3.X)
+        assertEquals(1.0, kotlin.math.abs(turned.y), 1e-6, "turned a quarter: $turned")
+        val after = apart()
+        assertEquals(before.translation.x, after.translation.x, 1e-6, "its parts as they stood to each other")
+        assertEquals(0.0, Joining.placementOf(session.document, loose).translation.length, 1e-9, "the loose box stays")
+        session.undo()
+        assertEquals(1.0, Joining.placementOf(session.document, b).direction(Vec3.X).x, 1e-6, "one undo")
+    }
+
+    @Test
     fun insideTheAssemblyItsPartsAreDraggedOneByOne() {
         session.view.enterAssembly(session.document.assemblies.single().id)
         session.view.select(Selection.Part(b))

@@ -36,6 +36,35 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     /** Where the parametrisation's pieces join: the trace's knots, whose parameters are the chord lengths up to them. */
     val knots: List<Double> by lazy { trace.lengths.dropLast(if (trace.closed) 1 else 0) }
 
+    /**
+     * A box the curve keeps within from [from] to [to]: the box of the knots of the pieces holding that span, grown by
+     * [errorBound], as far as the curve may lie off their chords. Its points are none of them found, where its own
+     * extremes are each a search along it. On a closed trace, or a span reaching past an open one's ends, where the
+     * curve runs on past its knots, null.
+     */
+    internal fun enclosure(from: Double, to: Double): Aabb? {
+        val lengths = trace.lengths
+        val within = from >= 0.0 && to <= lengths.last()
+        if (trace.closed || from > to || !within) return null
+        val first = lengths.indexOfLast { it <= from }
+        val last = lengths.indexOfFirst { it >= to }
+        return Aabb.of(trace.points.subList(first, last + 1)).grown(errorBound)
+    }
+
+    /**
+     * The curve's pieces from [from] to [to], each clipped to the span, with a box it keeps within: its chord's, grown by
+     * [errorBound]. On a closed trace, or a span reaching past an open one's ends, null.
+     */
+    internal fun pieceBoxes(from: Double, to: Double): List<Pair<ClosedFloatingPointRange<Double>, Aabb>>? {
+        val lengths = trace.lengths
+        val within = from >= 0.0 && to <= lengths.last()
+        if (trace.closed || from > to || !within) return null
+        return (0 until lengths.size - 1).filter { lengths[it + 1] >= from && lengths[it] <= to }.map { index ->
+            maxOf(lengths[index], from)..minOf(lengths[index + 1], to) to
+                Aabb.of(listOf(trace.points[index], trace.points[index + 1])).grown(errorBound)
+        }
+    }
+
     /** The last parameter asked for and the curve's point there: a point and its tangent are most often asked together. */
     private var last: Pair<Double, Vec3>? = null
 

@@ -316,6 +316,12 @@ class PartView(internal val session: Session) {
     /** Whether the tool open is being ended by [Session.leaveTool], so what ending it does does not end it again. */
     internal var leavingTool = false
 
+    /**
+     * What the pointer is on in the viewport, found by the same pick a click there makes, and lit as that click would
+     * pick it: looked at whole, a face lights its part, an edge or a vertex itself. Null off the model.
+     */
+    var hovering: Pick? by mutableStateOf(null)
+
     /** What the pointer is on in a panel, lit in the viewport as a face under the pointer is. */
     var pointing: Selection? by mutableStateOf(null)
 

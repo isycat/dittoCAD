@@ -87,12 +87,10 @@ internal fun Session.dragPart(drag: PartDrag, ray: Ray, through: Boolean = false
     if (view.selection != picked) view.select(picked)
     val seen = ray.origin + ray.direction * (((drag.through - ray.origin) dot drag.facing) / across)
     val target = viewFrame().point(seen)
-    val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
-    val assembly = drag.assembly
-    if (assembly !=
+    if (drag.assembly !=
         null
     ) {
-        dragAssembly(drag, assembly, target, view.dragThrough || through, bodies)
+        dragAssembly(drag, seen, view.dragThrough || through, turning)
     } else {
         dragAlone(drag, seen, target, through, turning)
     }
@@ -127,13 +125,9 @@ private fun Session.dragAlone(drag: PartDrag, seen: Vec3, target: Vec3, through:
  * parts' places moved together, as a part's are, so what holds them to each other holds as it did. A step that runs one
  * of them into a part outside it is not taken, unless they [pass]. Held by a joint to a part outside it, it stays.
  */
-private fun Session.dragAssembly(
-    drag: PartDrag,
-    assembly: AssemblyId,
-    target: Vec3,
-    pass: Boolean,
-    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
-) {
+private fun Session.dragAssembly(drag: PartDrag, seen: Vec3, pass: Boolean, turning: Boolean) {
+    val assembly = checkNotNull(drag.assembly)
+    val bodies = { part: PartId -> resultOf(part).evaluation.bodies.values }
     val inside = document.partsWithin(assembly).map { it.id }.toSet()
     val name = document.assembly(assembly).name
     val holder = document.joints.firstOrNull { !it.holds.stops && ((it.a.part in inside) != (it.b.part in inside)) }
@@ -141,12 +135,43 @@ private fun Session.dragAssembly(
         view.partDragSays = name to "Held by a joint to a part outside it: open it to drag its parts"
         return
     }
-    val shift = Transform.translation(target - Joining.placementOf(document, drag.part).point(drag.grabbed))
-    val next = inside.associateWith { shift after Joining.placementOf(document, it) }
+    // Moved where the pointer is, or, with Ctrl held, turned about the view's direction through its middle as a part is.
+    val motion = if (turning) turnOf(drag, inside, seen, bodies) else movedTo(drag, seen)
+    val next = inside.associateWith { motion after Joining.placementOf(document, it) }
     val hit = if (pass) null else runsIntoOutside(drag, inside, next, bodies)
     drag.blocked = hit != null
     view.partDragSays = name to (hit?.let { "Stopped: runs into ${document.part(it.second).name}. $HOLD_TO_PASS" } ?: HOLD_TO_PASS)
-    if (hit == null) changeDocument(Joining.placing(document, next))
+    if (hit == null) {
+        changeDocument(Joining.placing(document, next))
+        // Held where the pointer is, however it turned.
+        drag.grabbed = Joining.placementOf(document, drag.part).inverse().point(viewFrame().point(seen))
+    }
+}
+
+/** The shift taking the point [drag] holds to where the pointer is, [seen]; it stops turning. */
+private fun Session.movedTo(drag: PartDrag, seen: Vec3): Transform {
+    drag.turnedFrom = null
+    return Transform.translation(viewFrame().point(seen) - Joining.placementOf(document, drag.part).point(drag.grabbed))
+}
+
+/** The turn about the view's direction through the middle of [inside] that goes round with the pointer from where it was to [seen]. */
+private fun Session.turnOf(
+    drag: PartDrag,
+    inside: Set<PartId>,
+    seen: Vec3,
+    bodies: (PartId) -> Collection<dittocad.kernel.topology.Body>,
+): Transform {
+    // The middle of its volumes' middles, where they stand.
+    val middles = inside.flatMap { part -> bodies(part).map { Joining.placementOf(document, part).point(it.bounds.center) } }
+    if (middles.isEmpty()) return Transform.IDENTITY
+    val middle = middles.reduce { sum, next -> sum + next } / middles.size.toDouble()
+    val from = drag.turnedFrom ?: seen
+    drag.turnedFrom = seen
+    val seenFrom = viewFrame()
+    val axis = seenFrom.direction(drag.facing).normalized()
+    val (a, b) = listOf(from, seen).map { seenFrom.point(it) - middle }.map { it - axis * (it dot axis) }
+    val angle = if (a.length < EDGE_ON || b.length < EDGE_ON) 0.0 else kotlin.math.atan2((a cross b) dot axis, a dot b)
+    return Transform.rotation(axis, angle, middle)
 }
 
 /**

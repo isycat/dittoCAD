@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.ui.FileRequest
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 internal const val SPLIT_CIRCLE = "split-circle"
@@ -18,6 +19,9 @@ private const val ON_TOP = 1e-6
 
 /** How long the file may take to open and show its faces. */
 private const val SPLIT_OPEN_SECONDS = 120L
+
+/** How long to wait between frames while the run's model is drawn again. */
+private const val REDRAW_MILLIS = 16L
 
 /**
  * `split-circle`: a file whose screw head's top rim is written as two half circles, each on a circle of its own, as
@@ -47,9 +51,12 @@ internal fun UiRun.splitCircle(): String {
         workspace.shown.takeIf { it != before }?.let(workspace::close)
         workspace.show(before)
     }
-    // The run's model is drawn again before the edit is done: the frame after the edits is its.
-    if (!settles("the run's model drawn in front again", SPLIT_OPEN_SECONDS) { drawn(frame("the run's model again")) }) {
-        fail("$name: the run's model is not drawn again once the head's file is closed")
+    // The run's model is drawn again before the edit is done: the frame after the edits is its. Each frame is a step of
+    // its own, never made within another step, which would wait on the one worker that runs it.
+    val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SPLIT_OPEN_SECONDS)
+    while (!drawn(frame("the run's model drawn in front again"))) {
+        if (System.nanoTime() > until) fail("$name: the run's model is not drawn again once the head's file is closed")
+        Thread.sleep(REDRAW_MILLIS)
     }
     val circle = rim.singleOrNull()?.takeIf { it.isClosed }?.curve as? Circle
     if (circle == null || abs(circle.radius - RADIUS) > ON_TOP) {

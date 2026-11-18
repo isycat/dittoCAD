@@ -451,7 +451,7 @@ internal class Corners(
             cornered && partner in sweeps -> straightMitre(vertex, arc, sweeps.getValue(partner), edges)
             cornered && partner in arcs -> arcsMitre(vertex, arc, arcs.getValue(partner), edges)
             else -> null
-        } ?: meetingAlone(vertex, turns, edges, faces, blended) ?: notBuilt(ARCS_MEETING, vertex, names)
+        } ?: meetingOrHeld(vertex, turns, edges, faces, blended) ?: notBuilt(ARCS_MEETING, vertex, names)
     }
 
     /** The blended arc a junction turns on: one wider than its radius where there is one, as it decides the corner. */
@@ -535,6 +535,11 @@ internal class Corners(
         return meetingAlone(vertex, turns, edges, faces, blended)
             ?: notBuilt("blends on curved edges or of varying radius meeting another blend at a corner", vertex, faces.map(Face::name))
     }
+
+    /** [meetingAlone], or two blends that a fourth face cuts off together ([heldPair]). */
+    private fun meetingOrHeld(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>, blended: List<Edge>): Joint? =
+        meetingAlone(vertex, turns, edges, faces, blended)
+            ?: blended.takeIf { it.size == 2 }?.let { (a, b) -> heldPair(vertex, endingOf(a), endingOf(b), turns, faces) }
 
     /** Two or three blends at a corner of three faces, at least one of them on a curved face or of varying radius. */
     private fun meetingAlone(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>, blended: List<Edge>): Joint? {

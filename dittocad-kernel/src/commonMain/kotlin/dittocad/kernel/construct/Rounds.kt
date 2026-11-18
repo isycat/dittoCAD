@@ -97,7 +97,26 @@ object Rounds {
 
     private fun roundOf(seen: Seen, face: Face): Round? {
         val chain = chainOf(seen, face)
-        return roundIn(seen, face, chain)?.takeIf { face in chain }
+        return roundIn(seen, face, chain)?.takeIf { face in chain && !wallBetween(seen, face, it) }
+    }
+
+    /**
+     * Whether [face], read as [round], is instead the wall between two smaller fillets that round its edges: each of its
+     * sides is a fillet of a smaller radius that has [face] for a side of its own. A wall rounded along both its edges
+     * runs smoothly into a fillet along each, as a fillet does into its sides, and is told from one by that.
+     */
+    private fun wallBetween(seen: Seen, face: Face, round: Round): Boolean {
+        val beside = face.edges.flatMap { seen.neighbours[it].orEmpty() }.filter { it !== face }.distinct()
+        val rounding = { names: Set<FaceName> ->
+            beside.filter { it.name in names }.all { side ->
+                roundIn(seen, side, setOf(side))?.let {
+                    it.radius < round.radius &&
+                        (face.name in it.sides.first || face.name in it.sides.second)
+                } ==
+                    true
+            }
+        }
+        return rounding(round.sides.first) && rounding(round.sides.second)
     }
 
     /** [face] as a fillet of the faces [chain] it runs on into: rails on the faces outside it alone. */
@@ -272,24 +291,34 @@ object Rounds {
      * again, as sharp as before it was rounded, every other face as it was and keeping its name. A face that is no fillet
      * is refused, saying which.
      */
-    fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        val all = withSwept(body, tolerance)
-        // A chain is listed from each of its fillets in turn: it is one chain however it is listed.
-        val chains = chainsOf(all, faces).distinctBy { chain -> chain.mapTo(HashSet()) { it.face } }
-        val asked = chains.flatten()
-        val named = { rounds: List<Round> -> rounds.mapTo(HashSet()) { it.face } }
-        // A fillet laid over another comes off before it, as it was put on after it: the one under it is then whole again.
-        val first = laterThan(all, asked).flatMapTo(HashSet()) { it.chain + it.face }
-        val over = asked.filter { it.face in first }
-        when {
-            over.isNotEmpty() && over.size < asked.size ->
-                remove(remove(body, named(over), tolerance).orFail(), named(asked) - first, tolerance).orFail()
-            // Chains that will not come off at once come off one after another, each read anew on what the last left.
-            chains.size > 1 -> outcomeOf { removed(body, asked, tolerance) }.orNull()
-                ?: remove(remove(body, named(chains.first()), tolerance).orFail(), named(chains.drop(1).flatten()), tolerance).orFail()
-            else -> removed(body, asked, tolerance)
+    fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        removeAmong(body, faces, tolerance) { withSwept(it, tolerance) }
+
+    /** [remove] among the fillets [found] on a body, read anew on what each fillet taken off leaves. */
+    private fun removeAmong(body: Body, faces: Set<FaceName>, tolerance: Tolerance, found: (Body) -> List<Round>): Outcome<Body> =
+        outcomeOf {
+            val all = found(body)
+            // A chain is listed from each of its fillets in turn: it is one chain however it is listed.
+            val chains = chainsOf(all, faces).distinctBy { chain -> chain.mapTo(HashSet()) { it.face } }
+            val asked = chains.flatten()
+            val named = { rounds: List<Round> -> rounds.mapTo(HashSet()) { it.face } }
+            // A fillet laid over another comes off before it, as it was put on after it: the one under it is then whole again.
+            val first = laterThan(all, asked).flatMapTo(HashSet()) { it.chain + it.face }
+            val over = asked.filter { it.face in first }
+            when {
+                over.isNotEmpty() && over.size < asked.size ->
+                    removeAmong(removeAmong(body, named(over), tolerance, found).orFail(), named(asked) - first, tolerance, found).orFail()
+                // Chains that will not come off at once come off one after another, each read anew on what the last left.
+                chains.size > 1 -> outcomeOf { removed(body, asked, tolerance) }.orNull()
+                    ?: removeAmong(
+                        removeAmong(body, named(chains.first()), tolerance, found).orFail(),
+                        named(chains.drop(1).flatten()),
+                        tolerance,
+                        found,
+                    ).orFail()
+                else -> removed(body, asked, tolerance)
+            }
         }
-    }
 
     /**
      * The fillets named [faces], each with its chain, and with them every fillet made after one of them that lies over
@@ -473,11 +502,33 @@ object Rounds {
      */
     fun sharpAround(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Sharp> = outcomeOf {
         MoveWork.readied++
-        val beside = of(body, tolerance).filter { round ->
-            faces.any { it in round.sides.first || it in round.sides.second }
-        }.map { it.face }.toSet()
-        val chains = chainsOf(of(body, tolerance), beside)
-        Sharp(removed(body, chains.flatten(), tolerance), chains)
+        val all = of(body, tolerance)
+        val beside = all.filter { round -> faces.any { it in round.sides.first || it in round.sides.second } }
+        // A fillet laid over one beside the faces rounds an edge of it: it comes off first, and goes back after it.
+        val held = generateSequence(beside) { held -> (held + laterThan(all, held)).distinct().takeIf { it.size > held.size } }.last()
+        val chains = underFirst(chainsOf(all, held.mapTo(HashSet()) { it.face }))
+        val asked = chains.flatten()
+        val bare = when {
+            held.size > beside.size -> removeAmong(body, asked.mapTo(HashSet()) { it.face }, tolerance) { of(it, tolerance) }.orFail()
+            else -> removed(body, asked, tolerance)
+        }
+        Sharp(bare, chains)
+    }
+
+    /** [chains] ordered so that each comes after every chain one of its fillets rounds an edge of: as they were put on. */
+    private fun underFirst(chains: List<List<Round>>): List<List<Round>> {
+        val faces = chains.map { chain -> chain.flatMapTo(HashSet()) { it.chain + it.face } }
+        val over = { index: Int, under: Int ->
+            index != under && chains[index].any { round -> (round.sides.first + round.sides.second).any { it in faces[under] } }
+        }
+        val left = chains.indices.toMutableList()
+        val ordered = ArrayList<List<Round>>()
+        while (left.isNotEmpty()) {
+            val next = left.firstOrNull { index -> left.none { over(index, it) } } ?: left.first()
+            ordered += chains[next]
+            left -= next
+        }
+        return ordered
     }
 
     /**

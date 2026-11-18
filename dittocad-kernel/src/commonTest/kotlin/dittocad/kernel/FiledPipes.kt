@@ -70,9 +70,17 @@ private fun knotsThrough(count: Int): List<Double> {
 private fun basisThrough(knots: List<Double>, count: Int): List<List<Double>> =
     (0 until count).map { it.toDouble() / (count - 1) }.map { u -> (0 until count).map { basisAt(knots, it, DEGREE, u) } }
 
-/** [ACROSS] points evenly round the arc across [pipe] at [t] from one of [sides] to the other, its middle [loose] further out. */
+/**
+ * [ACROSS] points evenly round the arc across [pipe] at [t] from one of [sides] to the other, its middle [loose] further
+ * out. The pipe is a ball of its radius rolled between [sides], its centre that far from each: a blend that eases out
+ * to nothing along an edge, its centre coming down onto the edge, is no such round and is refused, saying so.
+ */
 private fun pointsAcross(pipe: Pipe, t: Double, sides: Pair<Surface, Surface>, loose: Double): List<List<Double>> {
     val centre = pipe.spine.point(t)
+    val off = sides.toList().map { abs(abs(it.signedDistance(centre)) - pipe.radius) }
+    require(off.all { it <= ROLLED }) {
+        "the pipe at $t is no ball of radius ${pipe.radius} rolled between its sides: its centre is off them by $off"
+    }
     val (a, b) = sides.toList().map { side -> (side.gradient(centre).normalized() * -side.signedDistance(centre)).normalized() }
     val angle = acos((a dot b).coerceIn(-1.0, 1.0))
     val up = (b - a * (a dot b)).normalized()
@@ -111,5 +119,8 @@ private fun solved(matrix: List<List<Double>>, rhs: List<Double>): List<Double> 
 }
 
 private const val STATIONS = 9
+
+// How far a rolled ball's centre may lie from its radius off each side, in millimetres.
+private const val ROLLED = 1e-6
 private const val DEGREE = 3
 private const val ACROSS = 5

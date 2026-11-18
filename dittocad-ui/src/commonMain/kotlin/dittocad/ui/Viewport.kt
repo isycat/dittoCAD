@@ -128,7 +128,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         // What the pointer looks things up in, made off the window's thread as the scene arrives.
         LaunchedEffect(pickables) { withContext(Dispatchers.Default) { pickables.warm() } }
         LaunchedEffect(picking) { withContext(Dispatchers.Default) { picking.warm { isActive } } }
-        var pointerOn by remember { mutableStateOf<Pick?>(null) }
+        // What the pointer is on, by the one pick a click makes there: lit as the click would pick it.
+        val pointerOn = session.view.hovering
         // What the list under a held press points at is lit as the pointer on the model lights it.
         val hovered = session.view.through?.pointed ?: pointerOn
         val picked = highlightedFaces(session, session.view.selection) + session.contextFaces()
@@ -172,7 +173,11 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             remember(shown, picking, width, height, corner) { ByCamera { seen -> Aim(shown, picking, seen, width to height, corner) } }
         val aimNow = remember(aims) { { aims.of(session.view.camera) } }
         val seenNow = remember(aimNow) { { at: Vec3 -> aimNow().visible(at) } }
-        val reaches = with(density) { VERTEX_REACH.toPx() to EDGE_REACH.toPx() }
+        // Looked at whole, a click is for a part: an edge or a vertex is picked with the pointer on it, else the face under
+        // it picks its part whole (report 592; on the RC buggy, an edge a few pixels off took most clicks on a face).
+        val reaches = with(density) {
+            if (inPart) VERTEX_REACH.toPx() to EDGE_REACH.toPx() else OUTSIDE_VERTEX_REACH.toPx() to OUTSIDE_EDGE_REACH.toPx()
+        }
         // Construction geometry is picked as the model is, but not while a sketch is open.
         val datums = if (sketching == null) shownDatums(session) else emptyMap()
         val current by rememberUpdatedState(Picture(aimNow, reach, pickables, reaches, datums to datumReach))
@@ -186,7 +191,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val motion = LocalMotion.current
         val actions =
             ViewportActions(hover = {
-                pointerOn = it
+                session.view.hovering = it
             }, menu = menu, opens = opens, press = { home?.requestFocus() }, sketch = { sketchPointer }, flying = {
                 motion?.input?.moving == true
             })
@@ -1633,6 +1638,10 @@ private val CORNER_SNAP = 10.dp
 // How near a vertex, and an edge, the pointer must be to pick it rather than the face under it.
 private val VERTEX_REACH = 8.dp
 private val EDGE_REACH = 5.dp
+
+// How near an edge or a vertex the pointer must be to pick it while the document is looked at whole.
+private val OUTSIDE_VERTEX_REACH = 2.dp
+private val OUTSIDE_EDGE_REACH = 2.dp
 
 // How far past the viewport's edges what stands outside it reaches, as sizes see it.
 private const val OUTSIDE = 10_000f

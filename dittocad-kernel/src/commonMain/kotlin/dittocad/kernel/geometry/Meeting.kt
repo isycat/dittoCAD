@@ -117,6 +117,15 @@ internal class Meeting(val first: Surface, val second: Surface) {
         drawn?.let { (formed, surface) -> overParameters(formed, surface, Aim(near, direction, beside, from)) }
             ?: settled(near, inPlane(near, direction))
 
+    /**
+     * Whether [p] lies on both surfaces as nearly as its coordinates are written, and they cross there: it is then the
+     * curve's point in any plane through it, as nearly as the angle they cross at lets one be told. Surfaces that lie
+     * along each other there, their normals one but for rounding, meet in no curve through it.
+     */
+    private fun onBoth(p: Vec3): Boolean =
+        listOf(first, second).all { abs(it.signedDistance(p)) <= ROUNDED * (1.0 + p.largestComponent) } &&
+            (first.gradient(p).normalized() cross second.gradient(p).normalized()).length > ROUNDED
+
     /** A surface that answers by a formula and one drawn over a B-spline's parameters, where the two met are those. */
     val drawn: Pair<Surface, Surface>? = listOf(first to second, second to first).firstNotNullOfOrNull { (one, other) ->
         one.takeIf { !it.isSearched && other.splineBase != null }?.let { it to other }
@@ -245,9 +254,16 @@ internal class Meeting(val first: Surface, val second: Surface) {
         return halved(start, at, exact, depth + 1) + halved(at, end, exact, depth + 1)
     }
 
-    /** Applies the Newton [step] from [near] until a step is negligible against the coordinates, or gives up. */
+    /**
+     * Applies the Newton [step] from [near] until a step is negligible against the coordinates; where none is, the first
+     * of [near] and the points stepped through that lies on both surfaces as nearly as rounding lets it ([onBoth]); or
+     * gives up. Where the surfaces cross at a few thousandths of a degree, what rounding leaves of the distances, over
+     * that sine, is a step longer than [SETTLED] at every step, and where they all but touch, as a round at a bore it is
+     * tangent to at a corner, it may send the point millimetres off from where it already was.
+     */
     private fun settled(near: Vec3, step: (Vec3) -> Vec3): Vec3? =
         stepping(near, step).firstOrNull { (p, length) -> length <= SETTLED * (1.0 + p.largestComponent) }?.first
+            ?: (sequenceOf(near) + stepping(near, step).map { it.first }).firstOrNull(::onBoth)
 
     /**
      * The points the Newton [step] leads through from [near], each with the length of the step that reached it. They
@@ -266,6 +282,13 @@ internal class Meeting(val first: Surface, val second: Surface) {
 
         /** A Newton step this small against the coordinates leaves an error of its square: the step lands on the curve. */
         const val SETTLED = 1e-12
+
+        /**
+         * Distances this small against the coordinates are what rounding leaves of a point on a surface. A point only as
+         * near as [SETTLED] lies that far over the sine the surfaces cross at off their curve: a fifth of a micron where
+         * they cross at five thousandths of a degree.
+         */
+        const val ROUNDED = 1e-14
     }
 }
 

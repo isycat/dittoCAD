@@ -90,22 +90,29 @@ private fun UiRun.faceMiddleOf(session: Session, part: PartId): Offset? = runCat
  */
 internal fun UiRun.grabPoint(session: Session, only: PartId? = null): Pair<PartId, Offset> {
     val bounds = modelViewBounds()
-    return step("finding a part to grab") { grabIn(session, bounds, only) }
+    return step("finding a part to grab") { grabIn(session, bounds, only, 1).firstOrNull() }
         ?: fail("$name: no part under the model view's middle half to grab")
 }
 
-private fun grabIn(session: Session, bounds: androidx.compose.ui.geometry.Rect, only: PartId?): Pair<PartId, Offset>? {
+/** Up to [count] points of the model view, each over a part, nearest its middle first, and those parts. */
+internal fun UiRun.grabPoints(session: Session, count: Int): List<Pair<PartId, Offset>> {
+    val bounds = modelViewBounds()
+    return step("finding parts to click") { grabIn(session, bounds, null, count) }
+}
+
+private fun grabIn(session: Session, bounds: androidx.compose.ui.geometry.Rect, only: PartId?, count: Int): List<Pair<PartId, Offset>> {
     val (width, height) = bounds.width.toInt() to bounds.height.toInt()
     val picking = Picking(session.view.drawing.scene)
     val camera = session.view.camera
     val points = (height / 4 until height - height / 4 step GRAB_STEP).flatMap { y ->
         (width / 4 until width - width / 4 step GRAB_STEP).map { x -> x to y }
     }.sortedBy { (x, y) -> Offset((x - width / 2).toFloat(), (y - height / 2).toFloat()).getDistance() }
-    return points.firstNotNullOfOrNull { (x, y) ->
+    return points.asSequence().mapNotNull { (x, y) ->
         picking.faceAt(camera.ray(x.toDouble(), y.toDouble(), width, height))?.let { face -> session.view.drawing.partOf(face.body) }
             ?.takeIf { part -> (only == null || part == only) && session.document.patternHolding(part) == null }
             ?.let { part -> part to bounds.topLeft + Offset(x.toFloat(), y.toFloat()) }
     }
+        .take(count).toList()
 }
 
 private const val DRAG_PIXELS = 80f
