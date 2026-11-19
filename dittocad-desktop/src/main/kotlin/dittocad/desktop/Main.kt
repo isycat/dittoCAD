@@ -132,7 +132,7 @@ fun main(args: Array<String>) {
             // paced by: windows are paced by the screen nearest them).
             SwingWindow(onKeyEvent = keys, create = { checkWindow("$APP_NAME orbit check") }, dispose = ComposeWindow::dispose) {
                 SideEffect { frame = window }
-                Opened(drawing, card = null)
+                Opened(workspace, drawing, card = null)
                 LaunchedEffect(Unit) {
                     // The window closes however the check ends: one that failed never stays on the screen.
                     try {
@@ -155,7 +155,7 @@ fun main(args: Array<String>) {
             SideEffect { frame = window }
             val titleBar = rememberTitleBarWindow(state, close, background = DittoColorScheme.background)
             LaunchedEffect(Unit) { WindowsTitleBar.setDarkMode(window, enabled = true) }
-            Opened(drawing, card)
+            Opened(workspace, drawing, card)
             App(workspace, titleBar, icon, quit = ::exitApplication)
         }
     }
@@ -186,19 +186,20 @@ private fun ApplicationScope.CaughtWindow(
 
 /**
  * Once the window's first frame has drawn: the GPU makes ready all a model's first picture and first turns need, while
- * the start page covers the model's place (or before a file named at launch has opened), the interface a first pick
- * composes is warmed off the window's thread ([warmInterface]), and the opening [card] closes.
+ * the start page covers the model's place (or before a file named at launch has opened), the opening [card] closes, and
+ * the interface a first pick composes is warmed a frame at a time ([warmInterface]) until a file opens.
  */
 @Composable
-private fun Opened(drawing: ModelDrawing, card: OpeningCard?) {
+internal fun Opened(workspace: Workspace, drawing: ModelDrawing, card: OpeningCard?) {
     LaunchedEffect(Unit) {
         // The first frame has drawn by the time the second one starts.
         withFrameNanos { }
         (drawing as? ModelSurface)?.warmUp()
-        // And what the window composes for a first pick, off its thread.
-        warmInterface()
         withFrameNanos { }
         card?.close()
+        // And what the window composes for a first pick, a frame of it between the window's own, until a file opens.
+        val opened = workspace.documents.size
+        warmInterface(stop = { workspace.documents.size != opened || workspace.files?.opening == true }) { withFrameNanos { } }
     }
 }
 

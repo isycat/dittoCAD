@@ -12,24 +12,36 @@ import kotlin.test.assertTrue
  */
 class InterfaceWarmUpTest {
     /**
-     * Owner report 631: the window's thread applying the model's
-     * changes while the warm-up composes never works through the warm-up's layout itself, and neither thread fails.
+     * The warm-up is drawn on the thread that runs it alone, a frame at a time, with the window's work between frames
+     * (reports 631 and a "LayoutNode not found in RectList" failure: Compose posts a scene's layout callbacks to the
+     * window's thread, which changed a scene drawn on a thread of its own at the same time). Here the window's work
+     * between frames sends the changes made anywhere, and runs what the scenes posted to it; nothing fails, it ends,
+     * and it stops at once where the user has begun.
      */
     @Test
-    fun theWindowsThreadApplyingChangesBesideTheWarmUpNeverTouchesItsLayout() {
+    fun theWarmUpRunsAFrameAtATimeOnTheWindowsThreadAndEndsWithNothingFailed() {
         val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
         val handler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, failure -> failures += failure }
         try {
-            val warmed = java.util.concurrent.CountDownLatch(1)
-            warmInterface { warmed.countDown() }
-            // As the window's thread does each frame: the changes made anywhere applied, and its observers told here.
-            val deadline = System.nanoTime() + WAIT_NANOS
-            while (warmed.count > 0 && System.nanoTime() < deadline) {
-                runCatching { androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }.exceptionOrNull()?.let(failures::add)
+            var frames = 0
+            java.awt.EventQueue.invokeAndWait {
+                kotlinx.coroutines.runBlocking {
+                    warmInterface {
+                        frames++
+                        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+                    }
+                }
             }
-            assertTrue(warmed.count == 0L, "the warm-up ended")
+            // What the warm-up's scene posted to the window's thread runs there after it, on a closed scene.
+            java.awt.EventQueue.invokeAndWait { }
+            Thread.sleep(POSTED_MILLIS)
+            java.awt.EventQueue.invokeAndWait { }
+            assertTrue(frames > 0, "it drew frames")
             assertTrue(failures.isEmpty(), "failed: ${failures.map { it.message }}")
+            var stopped = 0
+            kotlinx.coroutines.runBlocking { warmInterface(stop = { true }) { stopped++ } }
+            assertTrue(stopped == 0, "stopped where the user has begun, it draws nothing")
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(handler)
         }
@@ -66,6 +78,6 @@ class InterfaceWarmUpTest {
 
         // Without the warm-up it loaded 427 (2026-11-18), with it 12.
         const val MOST = 40L
-        const val WAIT_NANOS = 120_000_000_000L
+        const val POSTED_MILLIS = 300L
     }
 }

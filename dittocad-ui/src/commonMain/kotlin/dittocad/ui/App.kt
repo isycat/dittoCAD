@@ -600,7 +600,8 @@ private fun Crumb(icon: ImageVector, level: String, text: String, current: Boole
 
 /** Whether the inspector shows: something is selected, or the settings keep it for nothing selected too. */
 fun inspectorShows(workspace: Workspace, session: Session): Boolean =
-    session.view.selection != Selection.Empty || workspace.panels.inspectorAlways || session.openTool() != null
+    session.view.selection != Selection.Empty || workspace.panels.inspectorAlways || session.openTool() != null ||
+        session.view.parametersShown
 
 /** Marks where editing in place is, at the top of the viewport. */
 const val EDITING_PATH = "editing-path"
@@ -633,6 +634,19 @@ private fun AddMenu(session: Session) {
     }
 }
 
+/** The button beside the plus that shows the parameters of what is being worked in. */
+const val PARAMETERS_BUTTON = "Parameters"
+
+/**
+ * Shows the parameters of where the work is in the inspector: a part or assembly picked keeps its own, with those above
+ * it; else the pick is let go and the part being edited, or the document, shows its own.
+ */
+fun Session.showParameters() {
+    val picked = view.selection
+    if (picked !is Selection.Part && picked !is Selection.Assembly) view.select(Selection.Empty)
+    view.parametersShown = true
+}
+
 /** The plus at the top of the elements panel, its menu, and what it adds. */
 const val ADD = "Add"
 const val ADD_MENU = "add-menu"
@@ -650,7 +664,12 @@ private fun ColumnScope.PanelFor(panel: Panel, workspace: Workspace, session: Se
             share,
             // One plus at the top of the hierarchy adds to what this panel lists; New drawing, which opens a sheet of its
             // own, is in the menu (docs/ux-standards.md §13).
-            actions = { AddMenu(session) },
+            actions = {
+                PanelButton(Icons.Outlined.Tune, PARAMETERS_BUTTON, modifier = Modifier.testTag(PARAMETERS_BUTTON)) {
+                    session.showParameters()
+                }
+                AddMenu(session)
+            },
         ) { ElementsContent(session) { workspace.openDrawing(session, it) } }
         Panel.INSPECTOR -> FloatingPanel(
             panel,

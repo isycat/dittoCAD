@@ -7,9 +7,8 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.instancing
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
 
-/** Everything inside a composite element, its instances' volumes too, is drawn in one default colour (owner report 488). */
+/** Everything inside a composite element, its instances' volumes too, inherits the part's colour, as loose volumes do (owner report 488). */
 class CompositeColourTest {
     @Test
     fun everyVolumeInsideACompositeSharesOneColour() {
@@ -24,7 +23,7 @@ class CompositeColourTest {
         val session = Session(part, "bracket")
         val inside = session.evaluation.bodies.keys.filter { it != BodyId.of(loose) }
         assertEquals(3, inside.size, "two blocks and the instance's")
-        assertEquals(1, inside.map(session.painting::paletteOf).toSet().size, "one colour inside the composite")
-        assertNotEquals(session.painting.paletteOf(inside.first()), session.painting.paletteOf(BodyId.of(loose)), "the loose block's own")
+        val colours = session.evaluation.bodies.keys.map { checkNotNull(session.scene.body(it.value)).color }.toSet()
+        assertEquals(setOf(session.painting.partColour), colours, "inside the composite and loose alike, the part's colour")
     }
 }

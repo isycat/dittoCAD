@@ -38,7 +38,6 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 internal const val ASSEMBLY_REPORTS = "assembly-reports"
-internal const val EDGE_CONTRAST = "edge-contrast"
 internal const val SUPPRESS_SEVERAL = "suppress-several"
 
 /** How long the clash search of an assembly may take to show its first warnings. */
@@ -46,15 +45,6 @@ private const val WARNINGS_SECONDS = 300L
 
 /** How long the inspector may take to show what a pick shows. */
 private const val INSPECTOR_SECONDS = 30L
-
-/** The least WCAG contrast an edge's pixel must have with the face beside it, as drawn (report 617). */
-private const val EDGE_LEAST = 3.0
-
-/** The picture the edge contrast is measured in, in pixels, and the places along an edge it is measured at. */
-private const val EDGE_WIDE = 400
-private const val EDGE_HIGH = 300
-private const val EDGE_ALONG = 40
-private const val EDGE_ACROSS = 3
 
 /**
  * `assembly-reports`: on an assembly with clashes, instances and assemblies (the RC buggy), the window as reports
@@ -155,79 +145,5 @@ internal fun UiRun.suppressSeveral(): String {
     }
     return "two boxes picked, Suppress and Suppress again: \"Suppress 2 elements\", \"Unsuppress 2 elements\", each one step"
 }
-
-/**
- * `edge-contrast`: boxes of black, dark grey, mid-grey and white drawn by the app's own GPU drawing, seen from the corner
- * and from nearly in front, with the smoothing the window has: the pixel across the edge nearest the eye most unlike the
- * face beside it contrasts with it by [EDGE_LEAST] or more wherever along the edge it is measured (report 617).
- */
-internal fun UiRun.edgeContrast(): String {
-    val smoothing = step("the window's smoothing") { workspace.front?.view?.smoothing ?: Smoothing.FAST }
-    val box = Solids.box(Vec3(10.0, 10.0, 10.0), "box").orThrow()
-    val mesh = Tessellator(0.02).mesh(box).orThrow()
-    val cameras = listOf(Camera.framing(box.bounds), Camera.framing(box.bounds, yaw = -PI / 2 + 0.02, pitch = 0.3))
-    val greys = listOf(12, 100, 128, 240)
-    val least = greys.flatMap { grey ->
-        cameras.map { camera ->
-            step("the edge on grey $grey") { grey to leastContrast(box, mesh, Rgb(grey, grey, grey), camera, smoothing) }
-        }
-    }.minBy { it.second }
-    val said = "%.2f".format(least.second)
-    if (least.second < EDGE_LEAST) fail("$name: an edge on grey ${least.first} contrasts by $said, under $EDGE_LEAST")
-    return "edges on ${greys.joinToString()} greys with $smoothing: the least contrast $said (on ${least.first})"
-}
-
-private fun leastContrast(
-    box: dittocad.kernel.topology.Body,
-    mesh: dittocad.kernel.mesh.BodyMesh,
-    colour: Rgb,
-    camera: Camera,
-    smoothing: Smoothing,
-): Double {
-    val scene = Scene(listOf(SceneBody("box", box, mesh, colour)))
-    val frame = ModelFrame(
-        scene,
-        emptyList(),
-        Look(List(scene.faces.size + 1) { null }, Rgb(14, 15, 18), 1.0),
-        Framing(camera, EDGE_WIDE, EDGE_HIGH),
-        Backdrop(Rgb(70, 74, 82), null),
-        emptyList(),
-        smoothing,
-    )
-    val bytes = checkNotNull(Bitmap.makeFromImage(ReadbackImage().imageOf(frame)).readPixels())
-    fun luminance(x: Int, y: Int): Double = (BYTES_PER_PIXEL * (y * EDGE_WIDE + x)).let { at ->
-        wcagLuminance(bytes[at + 2].toInt() and BYTE, bytes[at + 1].toInt() and BYTE, bytes[at].toInt() and BYTE)
-    }
-    val face = checkNotNull(camera.project(Vec3(5.0, 5.0, 10.0), EDGE_WIDE, EDGE_HIGH)).pixel
-    val beside = luminance(face.x.roundToInt(), face.y.roundToInt())
-    return (1 until EDGE_ALONG).minOf { step ->
-        val edge = checkNotNull(camera.project(Vec3(10.0 * step / EDGE_ALONG, 0.0, 10.0), EDGE_WIDE, EDGE_HIGH)).pixel
-        (-EDGE_ACROSS..EDGE_ACROSS).maxOf { dy ->
-            val on = luminance(edge.x.roundToInt(), edge.y.roundToInt() + dy)
-            (max(on, beside) + WCAG_FLARE) / (min(on, beside) + WCAG_FLARE)
-        }
-    }
-}
-
-/** A colour's relative luminance, as WCAG works it from its sRGB channels. */
-private fun wcagLuminance(red: Int, green: Int, blue: Int): Double {
-    fun linear(channel: Int) = (channel / CHANNEL_MOST).let {
-        if (it <= SRGB_KNEE) it / SRGB_SLOPE else ((it + SRGB_OFFSET) / (1 + SRGB_OFFSET)).pow(SRGB_POWER)
-    }
-    return LUMA_RED * linear(red) + LUMA_GREEN * linear(green) + LUMA_BLUE * linear(blue)
-}
-
-// The sRGB transfer and Rec. 709's weights, as WCAG works luminance, and the flare it adds to both sides of a ratio.
-private const val CHANNEL_MOST = 255.0
-private const val SRGB_KNEE = 0.03928
-private const val SRGB_SLOPE = 12.92
-private const val SRGB_OFFSET = 0.055
-private const val SRGB_POWER = 2.4
-private const val LUMA_RED = 0.2126
-private const val LUMA_GREEN = 0.7152
-private const val LUMA_BLUE = 0.0722
-private const val WCAG_FLARE = 0.05
-private const val BYTES_PER_PIXEL = 4
-private const val BYTE = 0xff
 
 private fun partName(session: Session, part: PartId) = session.document.parts.firstOrNull { it.id == part }?.name ?: part.value

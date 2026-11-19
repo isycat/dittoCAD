@@ -16,12 +16,10 @@ import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
 
 /**
- * What the view draws [part]'s volumes as, as [evaluation] made them. A volume in a group, an element of the part with
- * all that is within it, takes the group's colour, one for the whole group as for one solid; only what was painted,
- * by the user or by the file it was read from, keeps its own material (reports 350 and 482). A volume of the part
- * itself is drawn as the material the user gave it or in the colours its file did, or else in a colour of its own.
- * The colours go round [palette] from [start], one for each group and each volume of the part itself, in the order
- * the volumes come.
+ * What the view draws [part]'s volumes as, as [evaluation] made them. A volume with no material of its own inherits
+ * its parent's: the part's colour, [palette]'s colour at [start], wherever it stands, in a group or not; only what was
+ * painted, by the user or by the file it was read from, keeps its own material (reports 350 and 482). A file's colours
+ * on a volume in a group are kept only where the file painted it.
  */
 internal class Painting(part: Part, private val evaluation: Evaluation, private val start: Int, private val palette: List<Rgb>) {
     // The group each feature in one stands in: the outermost element holding it.
@@ -35,13 +33,6 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
         part.features.mapNotNull { feature -> feature.element?.let { feature.id to outermostOf(it) } }.toMap() +
             // An instance's volumes are named for it, as a feature's are for the feature.
             part.elements.filter { it.link != null }.associate { FeatureId(it.id.value) to outermostOf(it.id) }
-    }
-
-    private val slots: Map<BodyId, Int> = run {
-        val keys = HashMap<Any, Int>()
-        evaluation.bodies.keys.associateWith { id -> keys.getOrPut(groupOf(id) ?: id) { keys.size } }.mapValues { (_, slot) ->
-            (start + slot) % palette.size
-        }
     }
 
     /**
@@ -60,10 +51,10 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
     /** The material [body] is drawn as, where the user or its file gave it one: its own, never its faces'. */
     fun materialOf(body: BodyId): Material? = chosenFor(body)?.body
 
-    /** The palette's colour for [body]: its group's, or its own where it is in none. */
-    fun paletteOf(body: BodyId): Rgb = palette[slots[body] ?: (start % palette.size)]
-
-    /** The part's own colour: what its volumes are drawn in outside its editing context (owner report 511). */
+    /**
+     * The part's own colour: what every volume of it with no material of its own inherits, never a colour generated for
+     * that volume or its group alone, and what its volumes are drawn in outside its editing context (owner report 511).
+     */
     val partColour: Rgb get() = palette[start % palette.size]
 
     /**
@@ -79,12 +70,12 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
 
     /** [body], made with [id], as the view draws it with [mesh]. */
     fun sceneBody(id: BodyId, body: Body, mesh: BodyMesh): SceneBody {
-        val chosen = chosenFor(id) ?: return SceneBody(id.value, body, mesh, paletteOf(id))
+        val chosen = chosenFor(id) ?: return SceneBody(id.value, body, mesh, partColour)
         return SceneBody(
             id.value,
             body,
             mesh,
-            chosen.body?.let { rgbOf(it.base) } ?: paletteOf(id),
+            chosen.body?.let { rgbOf(it.base) } ?: partColour,
             chosen.faces.mapValues { rgbOf(it.value.base) },
             chosen.body?.finish() ?: Finish.PLAIN,
             chosen.faces.mapValues { it.value.finish() },

@@ -241,11 +241,24 @@ private fun nameFrom(typed: String): String =
 @Composable
 private fun ParameterLock(session: Session, scope: ParameterScope, parameter: Parameter) {
     val drivable = parameter.drivable
-    Box(Modifier.testTag("$PARAMETER_LOCK:${parameter.name}")) {
-        InFieldButton(
-            if (drivable) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
-            if (drivable) unlockedTip(parameter.name) else lockedTip(parameter.name),
-        ) { session.setParameterDrivable(scope, parameter.name, !drivable) }
+    val description = if (drivable) unlockedTip(parameter.name) else lockedTip(parameter.name)
+    val colors = MaterialTheme.colorScheme
+    HoverTooltip(tooltip = { Tip(description) }) {
+        // As large as the field lets it be, without making it taller; locked in the accent locks are drawn in, open in the
+        // colour a value that changes is.
+        Box(
+            Modifier.testTag("$PARAMETER_LOCK:${parameter.name}").padding(start = 4.dp).size(IN_FIELD).clip(CircleShape)
+                .pointerTarget().clickable { session.setParameterDrivable(scope, parameter.name, !drivable) }
+                .pointerHoverIcon(PointerIcon.Hand).semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (drivable) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
+                null,
+                Modifier.size(LOCK_ICON),
+                tint = if (drivable) colors.primary else WarningColour,
+            )
+        }
     }
 }
 
@@ -301,6 +314,9 @@ const val UNIT_CHIP = "unit-chip"
 private val CHIP_HEIGHT = 22.dp
 private val IN_FIELD = 20.dp
 private val IN_FIELD_ICON = 14.dp
+
+// A parameter's lock, larger than the field's other buttons, in the same room.
+private val LOCK_ICON = 18.dp
 
 /** Whether [expression] is a number as typed, with its unit and sign: nothing is left to resolve in it. */
 private fun isNumber(expression: String): Boolean = parseMaths(expression).valueOrNull().let { read ->

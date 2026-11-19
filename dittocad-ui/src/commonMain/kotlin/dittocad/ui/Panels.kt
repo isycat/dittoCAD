@@ -145,6 +145,18 @@ class PanelPlaces(private val preferences: Preferences) {
         preferences[INSPECTOR_ALWAYS] = if (always) ON else null
     }
 
+    /**
+     * Whether the title bar shows the command search box; shown at first. Hidden, the command palette's keys still open
+     * the palette. A setting, kept as it changes, which putting the panels back where they start leaves as it is.
+     */
+    var commandBox: Boolean by mutableStateOf(preferences[COMMAND_BOX] != OFF)
+        private set
+
+    fun commandBox(shown: Boolean) {
+        commandBox = shown
+        preferences[COMMAND_BOX] = if (shown) null else OFF
+    }
+
     /** Where the view cube stands; kept as it changes. */
     var cube: Anchor
         get() = cubeAt
@@ -220,6 +232,8 @@ class PanelPlaces(private val preferences: Preferences) {
         const val INNER = "inner"
         const val INSPECTOR_ALWAYS = "panel.inspector-always"
         const val ON = "on"
+        const val COMMAND_BOX = "title-bar.command-box"
+        const val OFF = "off"
     }
 }
 

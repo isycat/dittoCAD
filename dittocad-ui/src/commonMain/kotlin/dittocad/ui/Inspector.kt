@@ -83,6 +83,7 @@ import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
+import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
@@ -119,6 +120,8 @@ import dittocad.model.document.SolidShape
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
 import dittocad.model.document.holding
+import dittocad.model.document.locating
+import dittocad.model.document.locationsHeld
 import dittocad.model.document.rotationsHeld
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
@@ -749,8 +752,8 @@ private fun <T> watched(session: Session, vararg keys: Any?, read: () -> T): T =
     remember(session, *keys) { derivedStateOf(structuralEqualityPolicy(), read) }.value
 
 /**
- * What the volumes [feature] makes look like: the material the user chose, or else their group's colour, the one a file
- * gave them or the view's own. A feature that makes no volume has none.
+ * What the volumes [feature] makes look like: the material the user chose, or else the colours a file gave them, or
+ * else the part's colour, which they inherit. A feature that makes no volume has none.
  */
 @Composable
 private fun VolumeMaterialRow(session: Session, feature: FeatureId, material: Material?) {
@@ -758,16 +761,12 @@ private fun VolumeMaterialRow(session: Session, feature: FeatureId, material: Ma
     val group = session.painting.groupOf(body)
     val given = if (group == null) watched(session, body) { session.evaluation.givenColours[body]?.body } else null
     // Where the user chose one, what shows without it matters only to say where it would come from.
-    val shown = given ?: session.painting.paletteOf(body).let { Colour(it.red, it.green, it.blue) }
+    val shown = given ?: session.painting.partColour.let { Colour(it.red, it.green, it.blue) }
     MaterialRow(
         MATERIAL,
         material,
         Material(shown),
-        when {
-            group != null -> "the group's"
-            given != null -> "from the file"
-            else -> "automatic"
-        },
+        if (given != null) "from the file" else "the part's",
         session::beginGesture,
         session::endGesture,
     ) { picked -> session.update(feature) { it.copy(material = picked) } }
@@ -1177,14 +1176,31 @@ private fun FaceRotations(session: Session, holder: Feature, only: FaceReference
         val set = { changed: FaceRotation ->
             session.update(holder.id) { it.holding(it.rotationsHeld.mapIndexed { at, old -> if (at == index) changed else old }) }
         }
-        FaceRotationEditor(session, holder.id, rotation, set)
+        // Each an item of its own: deleted, its face stands unrotated (report 664).
+        val deleted = { session.update(holder.id) { it.holding(it.rotationsHeld.filterIndexed { at, _ -> at != index }) } }
+        InspectorItem("Rotation of ${Names.ofFace(session.part, rotation.face.value)}", deleted) {
+            FaceRotationEditor(session, holder.id, rotation, set)
+        }
+    }
+    holder.locationsHeld.forEachIndexed { index, location ->
+        if (only != null && location.face != only) return@forEachIndexed
+        val placed = { next: List<FaceLocation> -> session.update(holder.id) { it.locating(next) } }
+        // Deleted, its face stands where what made it put it.
+        InspectorItem("Location of ${Names.ofFace(session.part, location.face.value)}", { placed(holder.locationsHeld - location) }) {
+            XyzField("Location", location.location, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) {
+                    axis,
+                    written,
+                ->
+                val moved = location.copy(location = location.location.mapIndexed { at, old -> if (at == axis) written else old })
+                placed(holder.locationsHeld.mapIndexed { at, old -> if (at == index) moved else old })
+            }
+        }
     }
 }
 
 @Composable
 private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: FaceRotation, set: (FaceRotation) -> Unit) {
     val scope = session.evaluation.parameters.inScope
-    Caption("Rotation of ${Names.ofFace(session.part, rotation.face.value)}")
     val principal = Axis.entries.map { axis ->
         (rotation.about as? RotationAxis.Principal)?.takeIf { it.axis == axis } ?: RotationAxis.Principal(axis)
     }

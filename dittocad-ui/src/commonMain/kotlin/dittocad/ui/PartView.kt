@@ -523,6 +523,12 @@ class PartView(internal val session: Session) {
     /** A delete that waits to be told what to do with what builds on what it deletes (report 652), until answered or moot. */
     var deleteOffer: DeleteOffer? by mutableStateOf(null)
 
+    /** The locked parameter a handle was just dragged on, which the heads-up place offers to unlock, until answered. */
+    var unlockOffer: String? by mutableStateOf(null)
+
+    /** Whether the Parameters button showed the inspector with nothing picked, until the next pick. */
+    var parametersShown: Boolean by mutableStateOf(false)
+
     /** The joint a part let go near another part's matching face offers, until it is answered or the next pick. */
     var jointOffer: Joint? by mutableStateOf(null)
 
@@ -684,6 +690,7 @@ class PartView(internal val session: Session) {
         faceRings = false
         faceAxis = null
         jointOffer = null
+        parametersShown = false
         val now = selection.picks
         selection = when {
             key == null -> if (adding) selection else Selection.Empty
@@ -727,6 +734,7 @@ class PartView(internal val session: Session) {
         faceRings = false
         faceAxis = null
         jointOffer = null
+        parametersShown = false
         selection = picked
         session.retargetTool()
     }

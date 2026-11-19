@@ -2,7 +2,10 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,6 +83,20 @@ fun Session.question(told: (Notice) -> Unit = {}): Question? {
                 Answer(answer.marked, escape = answer == LinkAnswer.NO, default = answer == LinkAnswer.YES) { answerLink(answer) }
             },
         )
+        view.unlockOffer != null -> checkNotNull(view.unlockOffer).let { name ->
+            Question(
+                "$name is locked",
+                UNLOCK_QUESTION,
+                listOf(
+                    Answer(UNLOCK_MARKED, default = true) {
+                        view.unlockOffer = null
+                        unlockParameter(name)
+                    },
+                    Answer(KEEP_LOCKED_MARKED, escape = true) { view.unlockOffer = null },
+                ),
+                detail = { LockedDetail(name) },
+            )
+        }
         joint != null -> Question(
             "Make a ${joint.holds.word} joint?",
             JOINT_QUESTION,
@@ -119,6 +136,28 @@ fun HeadsUpQuestion(question: Question, modifier: Modifier) {
                 }
             }
         }
+    }
+}
+
+/** Marks the question a handle of a locked parameter let go asks, and its answers, each marked by its letter. */
+const val UNLOCK_QUESTION = "unlock-question"
+const val UNLOCK_MARKED = "&Unlock"
+const val KEEP_LOCKED_MARKED = "&Keep locked"
+
+/** Under the unlock question: the closed lock, and what unlocking does. */
+@Composable
+private fun LockedDetail(name: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            Icons.Outlined.Lock,
+            null,
+            tint = WarningColour,
+        )
+        Text(
+            "Unlocked, dragging a size $name gives changes $name",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

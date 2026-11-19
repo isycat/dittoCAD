@@ -8,12 +8,14 @@ import dittocad.model.document.withAssemblyParameter
 import dittocad.model.evaluation.addingAssembly
 import dittocad.model.evaluation.movingPart
 import dittocad.ui.ADD_PARAMETER
+import dittocad.ui.PARAMETERS_BUTTON
 import dittocad.ui.PARAMETER_LOCK
 import dittocad.ui.ParameterScope
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.change
 import dittocad.ui.dragPickedFace
+import dittocad.ui.pickedFaceLockedBy
 import dittocad.ui.setParameter
 
 internal const val PARAMETER_LOCK_CHECK = "parameter-lock"
@@ -27,9 +29,10 @@ private const val DEPTH = "20 mm"
 private const val PULL = 3.0
 
 /**
- * `parameter-lock`: a new document, a box made in it whose depth is a new parameter, thickness; its part picked: the
- * parameter table shows a closed lock on thickness; the box's top does not drag and thickness stays as it was; a click on
- * the lock opens it, thickness drivable; the top then drags and thickness follows.
+ * `parameter-lock`: a new document, a box made in it whose depth is a new parameter, thickness. With nothing picked, the
+ * Parameters button beside the plus shows the part's parameters, a closed lock on thickness; the box's top shows its
+ * arrow marked locked, does not drag, and thickness stays as it was; a click on the lock opens it, thickness drivable;
+ * the top then drags and thickness follows.
  */
 internal fun UiRun.parameterLock(): String {
     val (session, box) = thicknessBox()
@@ -40,9 +43,7 @@ internal fun UiRun.parameterLock(): String {
     showParameters(session)
     val locked = lockSays()
     if (!locked.startsWith("Locked")) fail("$name: $PARAMETER's lock says \"$locked\", not that it is locked")
-    if (step("dragging the box's top while $PARAMETER is locked") { pickTop() && session.dragPickedFace(PULL) }) {
-        fail("$name: the box's top dragged while $PARAMETER is locked")
-    }
+    lockedTopStays(session, ::pickTop)
     if (step("reading $PARAMETER") { thickness()?.expression } != start.expression) {
         fail("$name: $PARAMETER changed while locked")
     }
@@ -57,11 +58,24 @@ internal fun UiRun.parameterLock(): String {
         "dragged and $PARAMETER went from ${start.expression} to ${step("reading $PARAMETER") { thickness()?.expression }}"
 }
 
-/** The part picked, so the inspector shows its parameters, and drawn. */
+/** The box's top, picked by [pickTop], shows its arrow marked locked by the parameter, and does not drag. */
+private fun UiRun.lockedTopStays(session: Session, pickTop: () -> Boolean) {
+    if (step("reading the top's arrow") { pickTop() && session.pickedFaceLockedBy() != PARAMETER }) {
+        fail("$name: the box's top shows no arrow marked locked by $PARAMETER")
+    }
+    if (step("dragging the box's top while $PARAMETER is locked") { pickTop() && session.dragPickedFace(PULL) }) {
+        fail("$name: the box's top dragged while $PARAMETER is locked")
+    }
+}
+
+/** Nothing picked, a click on the Parameters button beside the plus, so the inspector shows the part's parameters. */
 private fun UiRun.showParameters(session: Session) {
-    step("picking the part") { session.view.select(Selection.Part(session.active)) }
+    step("picking nothing") { session.view.select(Selection.Empty) }
+    val at = step("finding the Parameters button") { nodesTagged(PARAMETERS_BUTTON).firstOrNull()?.boundsInRoot?.center }
+        ?: fail("$name: no Parameters button beside the plus")
+    clickAt(at, "the Parameters button")
     if (!settles("$PARAMETER's lock shown") { nodesTagged("$PARAMETER_LOCK:$PARAMETER").isNotEmpty() }) {
-        fail("$name: no lock is shown on $PARAMETER")
+        fail("$name: the Parameters button shows no lock on $PARAMETER")
     }
 }
 

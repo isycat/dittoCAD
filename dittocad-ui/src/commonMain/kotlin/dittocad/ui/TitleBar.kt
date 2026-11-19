@@ -38,7 +38,7 @@ const val APP_NAME = "dittoCAD"
 /**
  * The window's title bar, the window's own on Windows ([window]), as cardSTUDIO's: the app's icon and name, the
  * menu behind the hamburger, the start page's tab, its icon alone and pinned first, a closable tab for each part and
- * the settings, with a + that shows the start page, the command search, then undo and redo for the part in front.
+ * the settings, with a + that shows the start page, the command search (unless hidden in the settings), then undo and redo for the part in front.
  */
 @Composable
 fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?) {
@@ -81,12 +81,13 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
         windowButtons = TitleBarWindowButtons.Compact,
         menu = { expanded, close -> AppMenu(expanded, workspace, close) },
         menuDescription = "Menu",
+        // The command search box, unless the settings hide it; its keys open the palette either way.
         search = TitleBarSearch(
             onClick = { workspace.runCommand(Commands.PALETTE) },
             placeholder = "Commands",
             shortcut = workspace.keymap.keysFor(Commands.PALETTE),
             hidden = workspace.paletteOpen,
-        ),
+        ).takeIf { workspace.panels.commandBox },
         undoRedo = front.let { session ->
             val (undoSteps, redoSteps) = words.undo to words.redo
             TitleBarUndoRedo(

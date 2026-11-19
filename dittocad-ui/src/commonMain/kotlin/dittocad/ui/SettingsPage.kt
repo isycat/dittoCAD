@@ -181,6 +181,7 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
         INSPECTOR_ALWAYS_SWITCH,
         workspace.panels::inspectorAlways,
     )
+    SwitchRow("Command box in the title bar", workspace.panels.commandBox, COMMAND_BOX_SWITCH, workspace.panels::commandBox)
     SettingRow("Panel layout") { OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") } }
 }
 
@@ -580,6 +581,7 @@ const val OFFER_VALUES = "offer-values"
 const val SPLIT_REGIONS_SWITCH = "split-regions"
 const val LINE_REPEATS_SWITCH = "line-repeats"
 const val INSPECTOR_ALWAYS_SWITCH = "inspector-always"
+const val COMMAND_BOX_SWITCH = "command-box"
 
 /** Marks the switch that has dittoCAD offer to open its files on a double click. */
 const val OFFER_FILE_TYPES_SWITCH = "offer-file-types"

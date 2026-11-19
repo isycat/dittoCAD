@@ -4,9 +4,12 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.gradient
+import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
@@ -27,7 +30,7 @@ internal class TouchingCorners(
     private val stays: (Face) -> Boolean,
     private val facesOf: Map<Edge, List<Face>>,
     private val edgesAt: Map<Vertex, List<Edge>>,
-) {
+) : Seams {
     /**
      * Where the one face of [three] round [vertex] that moves crosses the edge there between the two that stay: their
      * surfaces have not moved, so the corner stays on the curve they meet along ([crossingAlong]). Asked before any
@@ -81,6 +84,46 @@ internal class TouchingCorners(
             else -> move.curveCarried(edge, a, b)
         }
         curve == null || curve.point(curve.parameter(at)).distanceTo(at) <= tolerance.linear
+    }
+
+    override fun section(piece: Face, plane: Plane, near: Vec3): Curve? {
+        val surface = surfaces.getValue(piece)
+        val reach = abs(move.distanceOf(piece)) + tolerance.linear
+        val cut = intersect(plane, surface, tolerance, piece.bounds.grown(reach)) as? SurfaceIntersection.Curves ?: return null
+        return cut.curves.map { it to it.point(it.parameter(near)).distanceTo(near) }
+            .filter { (_, off) -> off <= reach }.minByOrNull { it.second }?.first
+    }
+
+    /**
+     * Where the middle face of [three] crosses [seam], walking along it from [corner] into the middle face, between its
+     * two edges there, the first crossing; at the corner itself where it lies on all three moved surfaces. A seam
+     * across a round turns back over the round's far side, where the middle face crosses it again as near: only the
+     * crossing on the round's own side is the corner.
+     */
+    override fun crossing(seam: Curve, three: List<Face>, fourth: Face, corner: Vertex): Pair<Vec3, Boolean>? {
+        val (first, middle, last) = three
+        val moved = three.map(surfaces::getValue)
+        val on = { at: Vec3 -> moved.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+        val from = seam.parameter(corner.position)
+        val found = corner.position.takeIf(on) ?: run {
+            val ends = listOf(first, last).map { side ->
+                edgesAt.getValue(corner).firstOrNull { facesOf.getValue(it).containsAll(listOf(side, middle)) } ?: return null
+            }
+            // Into the middle face, between its two edges at the corner.
+            val into = ends.map { leavingAt(it, corner) }.let { (one, other) -> one + other }
+            val way = seam.derivative(from).normalized() dot into
+            val span = seam.period?.let { it / 2 } ?: first.bounds.size.length
+            val surface = surfaces.getValue(middle)
+            val forward = firstCrossing(seam, from, from + span, surface)
+            val back = firstCrossing(seam, from, from - span, surface)
+            when {
+                way > CROSSING -> forward
+                way < -CROSSING -> back
+                else -> listOfNotNull(forward, back).minByOrNull { it.distanceTo(corner.position) }
+            }?.takeIf(on)
+        } ?: return null
+        val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
+        return found to (outside <= tolerance.linear)
     }
 
     /** Whether [faces] lie on no more than two surfaces at [at] between them: too few to place a corner by themselves. */
@@ -158,12 +201,18 @@ internal fun crossingOn(line: Curve, other: Surface, near: Vec3, steps: Int): Ve
  * along the edge, then by halving. Steps along the curve stall where it runs level with the surface, as a round's foot
  * does where the round runs out tangent to a wall; the side alone does not. Null where the edge holds no crossing.
  */
-internal fun crossingAlong(edge: Edge, surface: Surface, near: Vec3): Vec3? {
-    val side = { t: Double -> surface.signedDistance(edge.curve.point(t)) }
-    val stations = (0..EDGE_STATIONS).map { edge.start + (edge.end - edge.start) * it / EDGE_STATIONS }
-    return stations.zipWithNext().filter { (a, b) -> side(a) * side(b) <= 0.0 }
-        .map { (a, b) -> edge.curve.point(halved(a, b, side)) }
-        .minByOrNull { it.distanceTo(near) }
+internal fun crossingAlong(edge: Edge, surface: Surface, near: Vec3): Vec3? =
+    crossings(edge.curve, edge.start, edge.end, surface).minByOrNull { it.distanceTo(near) }
+
+/** The first place [surface] crosses [curve] going from [from] to [to], found as [crossingAlong] finds one; null where it does not. */
+internal fun firstCrossing(curve: Curve, from: Double, to: Double, surface: Surface): Vec3? =
+    crossings(curve, from, to, surface).firstOrNull()
+
+/** Where [surface] crosses [curve] between [from] and [to], in order from [from]. */
+private fun crossings(curve: Curve, from: Double, to: Double, surface: Surface): List<Vec3> {
+    val side = { t: Double -> surface.signedDistance(curve.point(t)) }
+    val stations = (0..EDGE_STATIONS).map { from + (to - from) * it / EDGE_STATIONS }
+    return stations.zipWithNext().filter { (a, b) -> side(a) * side(b) <= 0.0 }.map { (a, b) -> curve.point(halved(a, b, side)) }
 }
 
 /** Where [side] turns between [from] and [to], where it has opposite signs, by halving the span [HALVINGS] times. */

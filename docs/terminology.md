@@ -110,7 +110,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **locked** / **drivable** (of a parameter): a parameter is locked until made drivable. Locked, only editing the
   parameter itself changes it: no drag of a size it gives, and no sketch being solved, changes it or leaves its link.
   Drivable, a drag of a size it gives changes the parameter. Its field shows a closed lock or an open one, which a click
-  turns into the other. Never "fixed", "frozen", "driven" or "held" for it.
+  turns into the other; a locked size's arrow still shows, and letting it go offers **Unlock**. Never "fixed", "frozen", "driven" or "held" for it.
 - **link**: a lasting connection that keeps one thing following another (a sketch on a face, a face snapped to a face).
 
 ## What making and changing does

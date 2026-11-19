@@ -182,7 +182,8 @@ internal fun withRelationSizes(
     shown: Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>,
     handles: Pair<FeatureId?, List<Handle>>?,
 ): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
-    val related = relationSizes(session) + listOfNotNull(faceMoveSize(session, handles))
+    val typed = relationSizes(session) + listOfNotNull(faceMoveSize(session, handles))
+    val related = typed + listOfNotNull(tappedSize(session, handles, shown.first + typed.map { it.first }))
     // Nothing related, as almost always: what was shown, as it was, with no new list or setter for each frame it turns.
     if (related.isEmpty()) return shown
     val (sizes, set) = shown

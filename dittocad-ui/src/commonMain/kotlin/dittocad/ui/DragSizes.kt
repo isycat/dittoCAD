@@ -16,7 +16,7 @@ internal fun dragSize(session: Session, shown: List<DrivenSize>): List<Annotatio
 private fun dragSize(session: Session, drag: LiveDrag): List<Annotation> {
     // An origin is none of a feature's sizes: its coordinate shows while it moves, wherever the selection is.
     if (session.view.selection is Selection.Feature && drag.handle.gizmoAxis == null) return emptyList()
-    val text = sizeText(drag.handle, drag.length)
+    val text = drag.handle.parameter?.let { "$it = ${sizeText(drag.handle, drag.length)}" } ?: sizeText(drag.handle, drag.length)
     if (drag.handle.axis != null) return listOf(Annotation.Radius(drag.base, drag.end, text))
     val across = (session.view.camera.facing cross drag.handle.direction).takeIf { it.length > 0.0 }?.normalized()
     return listOf(Annotation.Span(drag.base, drag.end, across, text))

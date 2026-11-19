@@ -16,18 +16,17 @@ import dittocad.model.exchange.StepDocuments
 import dittocad.viewport.Rgb
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
 
 /**
- * Volumes in a group are drawn in the group's colour, one for the whole group, however deep they stand in it; only a
- * volume or face the user repainted, or a file painted, keeps its own. A volume of the part itself keeps one of its own
- * (owner reports 350 and 482).
+ * Volumes with no material of their own inherit the part's colour, however deep they stand in a group, and so do the
+ * part's own volumes; only a volume or face the user repainted, or a file painted, keeps its own (owner reports 350
+ * and 482).
  */
 class GroupColoursTest {
     private fun box(at: String) = ExtrudeFeature(ProfileDefinition.Rectangle("4 mm", "4 mm"), "4 mm", origin = listOf(at, "0 mm", "0 mm"))
 
     @Test
-    fun aGroupsVolumesTakeItsColourAndOnlyRepaintsKeepTheirOwn() {
+    fun everyUnpaintedVolumeInheritsThePartsColourAndOnlyRepaintsKeepTheirOwn() {
         val (withGroup, group) = Part().addingElement("group")
         val (withInner, inner) = withGroup.addingElement("inner", group)
         val (withLoose, loose) = withInner.adding("loose", box("0 mm"))
@@ -44,11 +43,13 @@ class GroupColoursTest {
                 }
             },
         )
-        val scene = Session(Document.of(part), "groups").scene
+        val session = Session(Document.of(part), "groups")
+        val scene = session.scene
         fun colourOf(feature: dittocad.model.document.FeatureId) = scene.body(BodyId.of(feature).value)!!.color
-        val groupColour = colourOf(first)
-        assertEquals(groupColour, colourOf(second), "a volume in an element within the group takes the group's colour")
-        assertNotEquals(groupColour, colourOf(loose), "a volume of the part itself has a colour of its own")
+        val partColour = session.painting.partColour
+        assertEquals(partColour, colourOf(first), "a volume in the group inherits the part's colour")
+        assertEquals(partColour, colourOf(second), "a volume in an element within the group inherits the part's colour")
+        assertEquals(partColour, colourOf(loose), "a volume of the part itself inherits the part's colour")
         assertEquals(Rgb(255, 0, 0), colourOf(painted), "a repainted volume keeps its own colour")
         val secondBody = scene.body(BodyId.of(second).value)!!
         assertEquals(Rgb(0, 255, 0), secondBody.faceColors[face], "a repainted face keeps its own colour")
@@ -57,7 +58,7 @@ class GroupColoursTest {
 
     /**
      * An imported file's solids held in a group keep the colours the file painted them, as a repaint keeps its own: the
-     * file's colours were lost in the group's (owner report 482). A solid the file left unpainted takes the group's.
+     * file's colours were lost in the group's (owner report 482). A solid the file left unpainted inherits the part's colour.
      */
     @Test
     fun importedSolidsInAGroupKeepTheFilesColours() {
@@ -70,7 +71,7 @@ class GroupColoursTest {
         val part = StepDocuments.read(text, "blocks.step").document.parts.single()
         val session = Session(Document.of(part), "blocks")
         val colours = session.scene.bodies.map { it.color }
+        assertEquals(1, colours.count { it == session.painting.partColour }, "the unpainted solid in the part's colour: $colours")
         assertEquals(2, colours.count { it == Rgb(red.red, red.green, red.blue) }, "each painted solid in the file's colour: $colours")
-        assertEquals(1, colours.count { it != Rgb(red.red, red.green, red.blue) }, "the unpainted solid in the group's: $colours")
     }
 }

@@ -42,6 +42,9 @@ internal class MoveRange(
     /** How far out the face goes as a stretch of a chamfer that turns round corners, which then closes; null where it is none. */
     private val closes: Double? by lazy { if (chamfer == null) ChamferChains.closesAt(body, face, tolerance) else null }
 
+    /** Whether the face is a slot's round, which moves with the slot ([FaceMoves.slotRound]). */
+    private val slot: Boolean by lazy { FaceMoves.slotRound(body, face, tolerance.over(body)) }
+
     /**
      * Whether the face is a fillet, the ball where fillets meet or a stretch of a chamfer round corners: a move makes
      * it anew at another size, and no walk follows it.
@@ -90,7 +93,7 @@ internal class MoveRange(
         return when {
             round -> null
             cut != null -> if (sign < 0.0) -cut.start else cut.endInclusive
-            else -> FaceWalk(body, face, sign, tolerance, going).towards(FAR).let { stand ->
+            else -> FaceWalk(body, face, sign, tolerance, going, slot).towards(FAR).let { stand ->
                 if (stand.arrives) Double.POSITIVE_INFINITY else (stand.done + stand.onward).takeIf { it > RESOLUTION }
             }
         }

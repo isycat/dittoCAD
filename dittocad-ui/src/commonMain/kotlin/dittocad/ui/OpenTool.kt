@@ -158,8 +158,10 @@ fun Session.leaveTool() {
     view.leavingTool = true
     try {
         if (tool.applies) applyTool() else cancelTool()
-        // One whose Apply could not make what it shows is taken back whole: it never stays open.
-        if (openTool() != null) cancelTool()
+        // One whose Apply could not make what it shows is taken back whole: it never stays open. Only that one: a tool
+        // under it, as a feature open in its own context under the move tool, is left as it is, never taken back with
+        // what was just applied.
+        if (openTool() == tool) cancelTool()
     } finally {
         view.leavingTool = false
     }

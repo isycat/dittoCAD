@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
@@ -105,6 +106,23 @@ class TypedKeysTest {
         assertFalse(workspace.paletteOpen, "Escape closes it")
         ctrl(Key.Spacebar)
         assertTrue(workspace.paletteOpen, "and Ctrl+Space opens it again")
+    }
+
+    @Test
+    fun theSettingsHideTheTitleBarCommandBoxAndCtrlSpaceStillOpensThePalette() = uiTest {
+        val preferences = RunPreferences()
+        val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE), preferences)
+        setContent { App(workspace) }
+        waitForIdle()
+        onNode(hasText("Commands")).assertExists()
+        workspace.panels.commandBox(false)
+        waitForIdle()
+        onNode(hasText("Commands")).assertDoesNotExist()
+        ctrl(Key.Spacebar)
+        assertTrue(workspace.paletteOpen, "Ctrl+Space still opens the palette")
+        assertFalse(Workspace(Session(BracketModel.document(), BracketModel.TITLE), preferences).panels.commandBox, "kept")
+        workspace.panels.reset()
+        assertFalse(workspace.panels.commandBox, "a setting, not part of the layout")
     }
 
     @Test

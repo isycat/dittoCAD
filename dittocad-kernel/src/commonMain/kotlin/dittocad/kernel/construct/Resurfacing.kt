@@ -358,7 +358,7 @@ internal class Resurfacing(
                 UNMET,
                 unmet.map { it.position },
                 unmet.flatMap { facesAt.getValue(it) }.map { it.name }.distinct(),
-            ) { CornerSplits(body, unmet, ::splitCorner, tolerance).let { it.result() to it.made } }
+            ) { CornerSplits(body, unmet, ::splitCorner, tolerance, seams = touching).let { it.result() to it.made } }
             lost.isNotEmpty() -> regained()
             collapses.isNotEmpty() -> collapse(collapses)
             // Where what is left does not move either, the move has turned the body inside out, not closed a face of it.

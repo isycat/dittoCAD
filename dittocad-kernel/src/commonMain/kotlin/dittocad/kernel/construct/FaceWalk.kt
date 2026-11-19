@@ -41,7 +41,8 @@ object MoveWork {
  * taken to between the first change and the next, the change made there, and on from the body so made, [STAGES] times
  * at most. Where the changes lie is found by halving, to [RESOLUTION], over moves whose corners are placed and whose
  * bodies are not built ([Resurfacing.meetsAsItDid], [Resurfacing.settles]): a body is built only where a change is
- * made. Dropped where [going] says the work is wanted no more, asked before each move begun.
+ * made. Dropped where [going] says the work is wanted no more, asked before each move begun. A slot's round moves
+ * with the slot it rounds where [chain] says so ([FaceMoves.moverOf]).
  */
 internal class FaceWalk(
     private val body: Body,
@@ -49,6 +50,7 @@ internal class FaceWalk(
     private val sign: Double,
     private val tolerance: Tolerance,
     private val going: () -> Boolean,
+    private val chain: Boolean = false,
 ) {
     /**
      * Where a walk stands: the body made with the face [done] along, how far the face goes [onward] from it in one
@@ -58,7 +60,7 @@ internal class FaceWalk(
 
     /** One body of the walk, and its face moved on from it. */
     private inner class Step(val at: Body) {
-        private val mover by lazy { FaceMoves.moverOf(at, face, sign, tolerance) }
+        private val mover by lazy { FaceMoves.moverOf(at, face, sign, tolerance, chain) }
 
         fun moving(by: Double): Resurfacing = Resurfacing(at, mover(by), tolerance, going = going)
 

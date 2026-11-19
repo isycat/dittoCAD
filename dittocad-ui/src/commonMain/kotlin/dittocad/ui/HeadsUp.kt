@@ -1,12 +1,19 @@
 package dittocad.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.MirrorFeature
@@ -53,6 +60,13 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
                 }
             Readout(text, null, modifier)
         }
+        // A locked parameter's handle held: its size stays, and the place says so with the lock.
+        dragging?.handle?.locked != null -> Readout(
+            "${dragging.handle.locked} = ${sizeText(dragging.handle, dragging.length)}",
+            "Locked: let go to unlock it",
+            modifier,
+            locked = true,
+        )
         dragging != null -> Readout(
             dragging.all.joinToString("  ") { signed(it.change) },
             when (dragging.snap) {
@@ -123,11 +137,14 @@ fun sizeText(handle: Handle, length: Double): String =
     handle.says?.invoke(length) ?: ((if (handle.axis != null) "R " else "") + Units.onModel.length(length))
 
 @Composable
-private fun Readout(value: String, note: String?, modifier: Modifier) {
+private fun Readout(value: String, note: String?, modifier: Modifier, locked: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val shadow = halo(colors.background)
     Column(modifier.testTag(HEADS_UP), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.headlineMedium.copy(shadow = shadow), color = colors.primary)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(end = 6.dp).size(28.dp), tint = WarningColour)
+            Text(value, style = MaterialTheme.typography.headlineMedium.copy(shadow = shadow), color = colors.primary)
+        }
         note?.let { Text(it, style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = colors.onSurfaceVariant) }
     }
 }

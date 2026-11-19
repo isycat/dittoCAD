@@ -33,6 +33,40 @@ internal fun faceMoveSize(session: Session, shown: Pair<FeatureId?, List<Handle>
     return radiusMove(face, handle, parameters, set) ?: distanceMove(handle, session.view.editingSize, parameters, set)
 }
 
+/**
+ * The size of the handle tapped, [shown] among the handles, where none of the [sizes] drawn is it, as the height of a
+ * code volume's box on its top face: its length, typed where the handle stands, sets the handle to
+ * it, as dragging it there would. Null with no handle tapped, or one whose size is drawn already.
+ */
+internal fun tappedSize(
+    session: Session,
+    shown: Pair<FeatureId?, List<Handle>>?,
+    sizes: List<DrivenSize>,
+): Pair<DrivenSize, (String) -> Unit>? {
+    val editing = session.view.editingSize ?: return null
+    if (sizes.any { it.key == editing }) return null
+    val (feature, handles) = shown ?: return null
+    val handle = handles.singleOrNull { it.drags && sizeLabelOf(it) == editing } ?: return null
+    val size = DrivenSize(
+        editing,
+        startingSize(handle.length),
+        Annotation.Note(handle.at, Units.onModel.length(handle.length), fixed = true),
+        measured = true,
+        key = editing,
+    )
+    val parameters = session.evaluation.parameters.inScope
+    return size to { expression ->
+        lengthOf(expression, parameters)?.let { length ->
+            val changes = handle.drag(length)?.takeIf { handle.reach == null || length in checkNotNull(handle.reach) }
+            if (changes == null) {
+                session.refuse(Problem("${handle.name} cannot be ${startingSize(length)}", at = listOf(handle.at)))
+            } else {
+                session.dragTo(feature, changes)
+            }
+        }
+    }
+}
+
 /** The distance a new press-pull of a flat face moves it, opened by a tap on its handle, [editing] it. */
 private fun distanceMove(
     handle: Handle,

@@ -65,6 +65,10 @@ val Feature.rotationsHeld: List<FaceRotation> get() = (definition as? FaceMoveFe
 fun Feature.holding(rotations: List<FaceRotation>): Feature =
     (definition as? FaceMoveFeature)?.let { copy(definition = it.copy(rotations = rotations)) } ?: copy(faceRotations = rotations)
 
+/** This holding [locations] as the locations of its faces. */
+fun Feature.locating(locations: List<FaceLocation>): Feature =
+    (definition as? FaceMoveFeature)?.let { copy(definition = it.copy(locations = locations)) } ?: copy(faceLocations = locations)
+
 /** An extension or cut of this rotation's face alone, moving it by nothing and holding this rotation of it. */
 fun FaceRotation.alone(): FaceMoveFeature = FaceMoveFeature(face, UNMOVED, body, rotations = listOf(this))
 

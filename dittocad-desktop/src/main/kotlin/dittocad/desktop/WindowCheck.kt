@@ -109,10 +109,20 @@ fun windowCheck(files: List<String>): Nothing {
     val workspace =
         Workspace(null, FilePreferences(kept.resolve("preferences.properties")), DesktopFiles { null }, EngineThread(), null, surface)
     var layer: SkiaLayer? = null
+    // Anything that fails anywhere while the check runs fails it: in the app it would be said and take back what the
+    // user was doing.
+    val faults = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+    Thread.setDefaultUncaughtExceptionHandler { _, fault ->
+        faults += fault
+        fault.printStackTrace()
+    }
     thread(name = "window check", isDaemon = true) {
         val code = try {
             val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
-            files.forEach { file -> WindowRun(workspace, shown, File(file), surface) { awtWindow }.check() }
+            files.forEach { file ->
+                WindowRun(workspace, shown, File(file), surface) { awtWindow }.check()
+                faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
+            }
             0
         } catch (failed: WindowCheckFailed) {
             System.err.println("Window check failed: ${failed.message}")
@@ -130,6 +140,8 @@ fun windowCheck(files: List<String>): Nothing {
         ) {
             awtWindow = window
             layer = findLayer(window)
+            // As the app opens: the GPU and the interface warmed up after the first frame, while the first file opens.
+            Opened(workspace, surface, card = null)
             App(workspace, PictureWindow, rememberAppIcon())
         }
     }

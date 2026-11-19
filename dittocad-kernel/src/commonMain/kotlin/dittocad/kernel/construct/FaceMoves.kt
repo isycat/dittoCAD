@@ -12,6 +12,7 @@ import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
@@ -181,7 +182,7 @@ internal object FaceMoves {
         return when (val direct = outcomeOf { Resurfacing(body, move, tolerance, going = going).result() }) {
             is Outcome.Done -> direct.value
             is Outcome.Failed ->
-                walked(FaceWalk(body, face, sign, tolerance, going), abs(distance)) ?: throw FailureException(direct.failure)
+                walked(FaceWalk(body, face, sign, tolerance, going, chain), abs(distance)) ?: throw FailureException(direct.failure)
         }
     }
 
@@ -199,7 +200,7 @@ internal object FaceMoves {
         val pieces by lazy {
             when {
                 way != null -> setOf(face)
-                chain -> chainOf(body, moved, tolerance.over(body))
+                chain -> slotOf(body, moved, tolerance.over(body))
                 else -> piecesOf(body, moved, tolerance.over(body))
             }
         }
@@ -266,36 +267,53 @@ internal object FaceMoves {
     }
 
     /**
-     * Whether [face] of [body] is the round bottom of a slot: a cylinder whose faces beside it along its length are two
-     * flat walls, square to each other's way and facing each other, that it runs into smoothly. Moved alone it no
-     * longer touches them, and the corners round it meet nowhere; made another size as a fillet it cannot be, filling
-     * the whole way between them (a NIST part's slot, report 405). It moves with them, the slot wider or narrower all
-     * round, as the whole way its faces run on smoothly is offset as one ([chainOf]).
+     * Whether [face] of [body] is the round bottom of a slot ([slotWalls]). Moved alone it no longer touches its walls,
+     * and the corners round it meet nowhere; made another size as a fillet it cannot be, filling the whole way between
+     * them (a NIST part's slot, report 405). It moves with them, the slot wider or narrower all round ([slotOf]).
      */
-    private fun slotRound(body: Body, face: FaceName, tolerance: Tolerance): Boolean {
-        val round = body.faces.firstOrNull { it.name == face }?.takeIf { it.surface is Cylinder } ?: return false
-        val facesOf = facesOfEdges(body)
+    fun slotRound(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
+        body.faces.firstOrNull { it.name == face }?.let { slotWalls(it, facesOfEdges(body), tolerance) } != null
+
+    /**
+     * The two flat walls of [round], where it is the round bottom or end of a slot: a cylinder or a cone whose faces
+     * beside it along its length are two flat walls that it runs into smoothly, facing each other across its axis,
+     * square to it. A straight slot's walls are parallel; a drafted slot's lean apart as its round end, half a cone,
+     * widens. Null where [round] is no such face.
+     */
+    private fun slotWalls(round: Face, facesOf: Map<Edge, List<Face>>, tolerance: Tolerance): List<Face>? {
+        val axis = when (val surface = round.surface) {
+            is Cylinder -> surface.frame.z
+            is Cone -> surface.frame.z
+            else -> return null
+        }
         val walls = round.edges.flatMap { edge ->
             facesOf.getValue(edge).filter { it !== round && it.surface is Plane && smoothAlong(edge, round, it, tolerance) }
         }.distinct()
-        return walls.size == 2 && walls.map { (it.surface as Plane).frame.z }.let { (a, b) -> (a cross b).length <= tolerance.angular }
+        // Each wall's normal square to the axis: the way across the axis it touches the round from.
+        val across = walls.map { wall -> (wall.surface as Plane).frame.z.let { it - axis * (it dot axis) }.normalized() }
+        return walls.takeIf { across.size == 2 && across.let { (a, b) -> (a cross b).length <= tolerance.angular } }
     }
 
     /**
-     * [face] and every face of [body] it runs on into smoothly, across the edges along which each pair meets with one
-     * normal, facing the same way: a slot's round bottom with its walls, and on through the faces those run into so.
+     * The slot whose round bottom or end [face] is: its walls, the pieces of each and of the round, and on along the
+     * walls each other round of the slot between them, as a slot's two round ends. The fillets round the slot's rim
+     * and along its floor are no part of it: they run on into faces that stay, and are rolled again ([roundsBeside]).
      */
-    private fun chainOf(body: Body, face: Face, tolerance: Tolerance): Set<FaceName> {
+    private fun slotOf(body: Body, face: Face, tolerance: Tolerance): Set<FaceName> {
         val facesOf = facesOfEdges(body)
         val joined = { piece: Face ->
-            piece.edges.flatMap { edge ->
-                facesOf.getValue(edge).filter { other -> other !== piece && smoothAlong(edge, piece, other, tolerance) }
+            val walls = slotWalls(piece, facesOf, tolerance)
+            walls ?: piece.edges.flatMap { edge ->
+                facesOf.getValue(edge).filter { other ->
+                    other !== piece && smoothAlong(edge, piece, other, tolerance) &&
+                        (coincident(piece, other, tolerance) || slotWalls(other, facesOf, tolerance)?.contains(piece) == true)
+                }
             }
         }
-        val chain = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
+        val slot = generateSequence(setOf(face) to setOf(face)) { (known, fresh) ->
             (fresh.flatMap(joined).toSet() - known).takeIf { it.isNotEmpty() }?.let { (known + it) to it }
         }.last().first
-        return chain.mapTo(HashSet()) { it.name } + piecesOf(body, face, tolerance)
+        return slot.mapTo(HashSet()) { it.name } + piecesOf(body, face, tolerance)
     }
 
     /**

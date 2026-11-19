@@ -36,15 +36,16 @@ class ParameterLockTest {
     }
 
     @Test
-    fun aSizeALockedParameterGivesShowsNoArrowAndItsFaceDragKeepsTheParameter() {
+    fun aSizeALockedParameterGivesShowsItsLockedArrowAndItsFaceDragKeepsTheParameter() {
         val session = Session(block(), "locked")
         session.view.select(Selection.Feature(FeatureId("F1")))
         val shown = handlesShown(session)?.second.orEmpty()
-        assertTrue(shown.none { it.name == HandleName.DISTANCE }, "no arrow drags the locked distance")
+        assertEquals("t", shown.single { it.name == HandleName.DISTANCE }.locked, "the arrow shows, marked locked by t")
         session.view.select(session.top())
         handlesShown(session)?.let { (key, handles) ->
             val handle = handles.first()
-            session.dragTo(key, checkNotNull(handle.drag(handle.length + 3.0)))
+            assertEquals(null, handle.drag(handle.length + 3.0), "a locked handle drags nothing")
+            handle.drag(handle.length + 3.0)?.let { session.dragTo(key, it) }
         }
         assertEquals("10 mm", session.part.parameters.single().expression, "the locked parameter as it was")
         assertEquals("t", session.distance(), "the block still reads it")

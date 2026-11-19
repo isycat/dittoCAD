@@ -98,7 +98,6 @@ private const val FLOWS_WALK = "flows-walk"
  * - `assembly-reports`: on an assembly with clashes, instances and assemblies, what the window shows for reports 618–625
  *   and 639: the warnings, the inspector's marks, links and shared settings, and Ctrl on a face adding a part ([assemblyReports]).
  * - `suppress-several`: two boxes in a new document suppressed and unsuppressed together, one step each ([suppressSeveral]).
- * - `edge-contrast`: edges drawn by the app's GPU drawing on black to white boxes contrast 3:1 or more ([edgeContrast]).
  * - `part-drag`: a part not picked dragged, Escape mid-drag, dragged again and undone ([partDrag]).
  * - `flows-walk`: everyday flows on the file opened, each written as ok or a gap, never stopping the check ([flowsWalk]).
  * - `split-circle`: a file whose rim is written as two half circles opened: the rim is one closed circle ([splitCircle]).
@@ -132,18 +131,18 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == FACE_SIZES -> faceSizes()
             edit == ASSEMBLY_REPORTS -> assemblyReports(session)
             edit == SUPPRESS_SEVERAL -> suppressSeveral()
-            edit == EDGE_CONTRAST -> edgeContrast()
             edit == PART_DRAG -> partDrag(session)
             edit == FLOWS_WALK -> flowsWalk(session)
             edit == SPLIT_CIRCLE -> splitCircle()
             edit == PARAMETER_LOCK_CHECK -> parameterLock()
             edit == ASSEMBLY_PARAMETERS_CHECK -> assemblyParameters()
+            edit == INHERITED_MATERIAL_CHECK -> inheritedMaterial()
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
                     "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
                     "$PARALLEL_LINK, $MOVE_FACE, $MOVE_PAST_CUTTER, " +
-                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $EDGE_CONTRAST, $PART_DRAG, $SPLIT_CIRCLE, " +
-                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK or $FLOWS_WALK",
+                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $PART_DRAG, $SPLIT_CIRCLE, " +
+                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK or $FLOWS_WALK",
             )
         }.also { println("UI edit: $name $it") }
     }

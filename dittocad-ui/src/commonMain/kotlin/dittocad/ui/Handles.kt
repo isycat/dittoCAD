@@ -2,8 +2,11 @@ package dittocad.ui
 
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
@@ -62,7 +65,12 @@ class Handle(
     val says: ((Double) -> String)? = null,
     /** Whether it is a ring of the move tool, dragged round its [direction] to set an angle in degrees. */
     val ring: Boolean = false,
+    /** The locked parameter it would set, where it sets one: shown and held, it changes nothing until that is unlocked. */
+    val locked: String? = null,
 ) {
+    /** The parameter it sets, where it sets one: what its size is shown as, "thickness = 20". */
+    val parameter: String? get() = (moves as? Moves.Numbers)?.terms?.firstNotNullOfOrNull { (it.number as? Target.Parameter)?.name }
+
     /** [length] as far as this handle goes: within its [reach]. */
     fun within(length: Double): Double = reach?.let(length::coerceIn) ?: length
 
@@ -75,11 +83,12 @@ class Handle(
      * What dragging it to [length] changes: each number moved by its share of the change from [Handle.length], written
      * by [write], to the micrometre unless it says otherwise; null where it does not drag.
      */
-    fun drag(length: Double, write: (Double) -> String = ::startingSize): List<Change>? = (moves as? Moves.Numbers)?.terms?.map { term ->
-        val value = term.value + term.perMillimetre * (within(length) - this.length)
-        // A sketch's point or free radius is kept as solved, not written as a size: rounding it would move what it holds.
-        Change(term.number, term.writing?.invoke(value) ?: if (term.number.isPlace) placeOf(value) else write(value))
-    }
+    fun drag(length: Double, write: (Double) -> String = ::startingSize): List<Change>? =
+        (moves as? Moves.Numbers)?.takeIf { locked == null }?.terms?.map { term ->
+            val value = term.value + term.perMillimetre * (within(length) - this.length)
+            // A sketch's point or free radius is kept as solved, not written as a size: rounding it would move what it holds.
+            Change(term.number, term.writing?.invoke(value) ?: if (term.number.isPlace) placeOf(value) else write(value))
+        }
 
     /** The size that brings this handle's face to [point]: along its direction, or for a radius, out from its axis. */
     fun lengthReaching(point: Vec3): Double = axis?.let { (on, along) ->
@@ -515,13 +524,33 @@ private fun middleWorkedOut(face: Face, mesh: FaceMesh): Vec3? {
     if (area == 0.0) return null
     val centre = triangles.fold(Vec3.ZERO) { sum, (a, b, c) -> sum + (a + b + c) * (((b - a) cross (c - a)).length / (CORNERS * area)) }
     val surface = face.surface
-    val onSurface = surface.point(surface.parameters(centre))
+    val onSurface = surface.point(surface.parameters(offAxis(surface, centre, kotlin.math.sqrt(area))))
     return if (Located.on(face, onSurface) != Containment.OUTSIDE) {
         onSurface
     } else {
         triangles.map { closestOn(onSurface, it) }.minByOrNull { it.distanceTo(onSurface) }
     }
 }
+
+/**
+ * [centre], a round face's centre of area, moved off its axis where it lies on it, as a whole way round's does: toward
+ * the surface's own x, which stays as the face grows or shrinks. On the axis, which way round its nearest point is would
+ * be the rounding of the mesh's sum, a new way each time the face changed, the handle and the radius drawn from it
+ * swinging round as it is dragged. [scale] is the face's size.
+ */
+private fun offAxis(surface: Surface, centre: Vec3, scale: Double): Vec3 {
+    val axis = when (surface) {
+        is Cylinder -> surface.frame
+        is Cone -> surface.frame
+        else -> return centre
+    }
+    val offset = centre - axis.origin
+    val radial = offset - axis.z * (offset dot axis.z)
+    return if (radial.length > scale * ON_AXIS) centre else centre + axis.x * scale
+}
+
+// A centre of area this near its face's axis, as a share of the face's size, lies on it.
+private const val ON_AXIS = 1e-3
 
 /** The way [face]'s longest straight edge runs, where it has one. */
 private fun longestEdgeOf(face: FaceKey): Vec3? = face.face.edges.filter { it.curve is Line }

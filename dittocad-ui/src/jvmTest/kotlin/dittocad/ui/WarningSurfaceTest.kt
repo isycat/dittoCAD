@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -47,6 +48,31 @@ class WarningSurfaceTest {
         assertTrue(drawn.isNotEmpty())
         assertTrue(drawn.all { it.color == WarningColour.toRgb() })
         assertNotEquals(WarningColour, DittoColorScheme.error)
+    }
+
+    /**
+     * The sign's count is how many warnings its list holds: overlaps no thicker than the threshold, or ignored, are no
+     * warnings, so with only those the sign is not shown at all, never a sign that says 0. The half-cube overlap is 2.5 mm
+     * thick on average.
+     */
+    @Test
+    fun theSignCountsItsWarningsAndIsNotShownWithNone() = uiTest {
+        val session = session()
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        onNodeWithTag(WARNINGS).assertTextEquals("1")
+        session.setOverlapThreshold("2.6 mm")
+        session.searchClashes()
+        waitForIdle()
+        assertEquals(1, session.thinnerClashes())
+        assertEquals(0, session.warnings().size)
+        assertEquals(emptyList(), onAllNodesWithTag(WARNINGS).fetchSemanticsNodes(), "no sign for no warnings")
+        session.setOverlapThreshold("0 mm")
+        session.ignoreOverlaps(p2, true)
+        session.searchClashes()
+        waitForIdle()
+        assertEquals(1, session.ignoredClashes())
+        assertEquals(emptyList(), onAllNodesWithTag(WARNINGS).fetchSemanticsNodes(), "nor for overlaps ignored alone")
     }
 
     /** Each row of the warnings list is as tall as its two lines, however long a part's name (report 619). */

@@ -686,9 +686,22 @@ Already built, each held by its test:
 
 - **A parameter is locked until made drivable.** Each parameter's field shows a lock, always: closed where it is
   locked, open where it is drivable, a click turning one into the other in one undo step, its tooltip saying which and
-  what a click does. A size a locked parameter gives shows no arrow, and a drag of its face leaves the parameter and the
-  size's link to it as they were; a sketch being solved never moves it. Editing the parameter itself always changes it.
-  A lock is an attribute of the parameter (Model: attributes), never a row: ParameterLockTest.
+  what a click does. The lock is coloured, the closed one in the warning accent and the open one in the main accent,
+  larger than the field's other icons without making the field taller. A size a parameter gives always shows its arrow;
+  dragged, the heads-up place says "name = value". Locked, the size stays as it is however far it is dragged, the
+  heads-up place showing the closed lock, and on letting go it asks "name is locked" with Unlock (Enter) and Keep locked
+  (Escape); a sketch being solved never moves it. Drivable, the value follows the drag live. Editing the parameter itself
+  always changes it. A lock is an attribute of the parameter (Model: attributes), never a row: ParameterLockTest.
+- **The Parameters button.** Beside the plus at the top of the elements panel, a Parameters button (icon and tooltip)
+  shows in the inspector the parameters of where the work is: the part or assembly picked, else the part being edited,
+  else the document.
+- **Every handle's tap opens a number to type.** A tap on a handle opens its size where it is drawn; where no
+  dimension shows it (a code volume's height on its top face), a value box opens at the handle, focused with the number
+  selected, and Enter sets the handle to it: CodeHandleTapTest. A whole round face's handle keeps its side as the face
+  is dragged bigger or smaller: RoundFaceHandleSteadyTest.
+- **Material is inherited.** A volume with no material of its own, in a group or not, is drawn in its part's colour,
+  never a colour generated for it; the inspector says "the part's" for it. Only a material the user gave, or colours a
+  file gave, differ: GroupColoursTest.
 - **Every holder shows its parameters where it is picked.** A part picked shows its own parameters, then the
   document's; an assembly picked shows its own, which every part in it reads, then the document's, each table with the
   same rows, locks and Add parameter. Going to a parameter by its name picks the nearest that gives it:

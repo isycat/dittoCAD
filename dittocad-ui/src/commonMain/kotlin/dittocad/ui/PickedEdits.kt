@@ -19,6 +19,9 @@ fun Session.dragPickedFace(by: Double): Boolean {
     return true
 }
 
+/** The locked parameter the press-pull handle the one face picked shows would set; null where it sets none. */
+fun Session.pickedFaceLockedBy(): String? = handlesShown(this)?.second?.singleOrNull()?.locked
+
 /**
  * Turns the one flat face picked [degrees] by ring [axis] of the two Rotate shows on it, in one drag of the ring as the
  * pointer gives it; false where no such ring shows.

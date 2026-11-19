@@ -50,7 +50,8 @@ class PartColourTest {
     @Test
     fun outsideItsEditingContextAPartIsDrawnInItsOwnColourButWhatWasPainted() {
         val inside = colours("P1")
-        assertNotEquals(inside[0], inside[1], "in its own context each volume has a colour of its own")
+        assertEquals(inside[0], inside[1], "in its own context too, each unpainted volume inherits the part's colour")
+        assertEquals(red, inside[2], "what was painted keeps its colour")
         val other = colours("P2")
         assertEquals(1, other.toSet().size, "the other part, not being edited, is one colour: $other")
         session.view.enterPart(null)

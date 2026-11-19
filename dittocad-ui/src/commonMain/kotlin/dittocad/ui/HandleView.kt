@@ -312,6 +312,10 @@ private suspend fun AwaitPointerEventScope.cancelHeld(session: Session, moving: 
     return null
 }
 
+/** [this] setting of numbers, or nothing where any of [handles] would set a locked parameter. */
+private fun ((List<Change>) -> Unit).unlessLocked(handles: List<Handle>): (List<Change>) -> Unit =
+    if (handles.any { it.locked != null }) ({}) else this
+
 /** What a drag sets, each time it changes: [set] the numbers, or back where the drag began, nothing. */
 private class Setting(private val session: Session, private val set: (List<Change>) -> Unit) {
     private var last: List<Change>? = null
@@ -336,7 +340,7 @@ private suspend fun AwaitPointerEventScope.holdAlong(
     val pressed = grab.handle
     val start = pressed.length
     session.view.dragging = LiveDrag(pressed, start, Snap.ZOOM)
-    val setting = Setting(session, actions.set)
+    val setting = Setting(session, if (pressed.locked != null) ({}) else actions.set)
     val (moved, letGo) = hold(session, down, deadZone) { event, at ->
         val snap = snapOf(event)
         val step = stepFor(1.0 / along.pixelsPerMillimetre, snap)
@@ -345,9 +349,11 @@ private suspend fun AwaitPointerEventScope.holdAlong(
         val delta = stepped(((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble(), step)
         // A size never goes below one step; a position goes where it is dragged; neither past where what it moves stops.
         val length = pressed.within((start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) })
-        session.view.dragging = LiveDrag(pressed, length, snap)
-        setting.to(if (length == start) null else pressed.drag(length))
+        // A locked parameter's size stays as it is, and says so, however far it is dragged.
+        session.view.dragging = LiveDrag(pressed, if (pressed.locked != null) start else length, snap)
+        setting.to(if (length == start || pressed.locked != null) null else pressed.drag(length))
     } ?: return
+    if (moved && pressed.locked != null) session.view.unlockOffer = pressed.locked
     // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
     if (clicked(moved, down, letGo, actions)) actions.pick(listOf(pressed))
 }
@@ -381,7 +387,7 @@ private suspend fun AwaitPointerEventScope.holdCentre(
     fun held(lengths: List<Double>, snap: Snap) =
         arrows.zip(lengths).reversed().fold(null as LiveDrag?) { across, (arrow, length) -> LiveDrag(arrow, length, snap, across) }
     session.view.dragging = held(arrows.map { it.length }, Snap.ZOOM)
-    val setting = Setting(session, now.actions.set)
+    val setting = Setting(session, now.actions.set.unlessLocked(arrows))
     var snappedOnto: SnapTarget? = null
     val (moved, letGo) = hold(session, down, deadZone) { event, at ->
         val snap = snapOf(event)
@@ -422,7 +428,7 @@ private suspend fun AwaitPointerEventScope.holdAcross(
     val from = plane.at(down.position) ?: return
     val millimetresPerPixel = gizmoReach(first, now.seen.camera, now.seen.width, now.seen.height, 1f) ?: return
     session.view.dragging = LiveDrag(first, first.length, Snap.ZOOM, LiveDrag(second, second.length, Snap.ZOOM))
-    val setting = Setting(session, now.actions.set)
+    val setting = Setting(session, now.actions.set.unlessLocked(listOf(first, second)))
     hold(session, down, deadZone) { event, at ->
         val to = plane.at(at) ?: return@hold
         val snap = snapOf(event)
@@ -449,7 +455,7 @@ private suspend fun AwaitPointerEventScope.holdRing(
     val plane = PlaneSeen(pressed.at, pressed.direction, now.seen)
     val from = plane.at(down.position)?.minus(pressed.at) ?: return
     session.view.dragging = LiveDrag(pressed, pressed.length, Snap.ZOOM)
-    val setting = Setting(session, now.actions.set)
+    val setting = Setting(session, now.actions.set.unlessLocked(listOf(pressed)))
     var turned = 0.0
     var last = from
     val (moved, letGo) = hold(session, down, deadZone) { event, at ->

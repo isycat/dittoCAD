@@ -4,8 +4,11 @@ import dittocad.kernel.boolean.coincident
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -36,6 +39,7 @@ internal class CornerSplits(
     private val placed: (List<Face>, Face) -> Pair<Vec3, Boolean>?,
     private val tolerance: Tolerance,
     private val peeled: Int = 0,
+    private val seams: Seams? = null,
 ) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
@@ -110,38 +114,99 @@ internal class CornerSplits(
     private fun split(corner: Vertex) {
         val round = round(corner)
         if (round.size > SPLIT) return peel(corner, round)
-        val splits = listOf(0, 1).mapNotNull { i ->
-            val (a, b, c, d) = listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }
-            // A search that runs off where nothing meets places no corner.
-            val one = tried { placed(listOf(a, b, c), d) }
-            val other = tried { placed(listOf(c, d, a), b) }
-            if (one == null || other == null || one.first.distanceTo(other.first) == 0.0) null else Triple(listOf(a, b, c, d), one, other)
-        }
+        val ways = listOf(0, 1).mapNotNull { i -> wayAcross(corner, listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }) }
         // Where both ways meet, the way whose corners the fourth faces keep.
-        val (across, kept, alsoKept) = splits.maxByOrNull { (_, one, other) -> if (one.second && other.second) 1 else 0 } ?: refuse(corner)
-        val (first, second) = kept.first to alsoKept.first
-        val (a, b, c, d) = across
-        val (one, other) = Vertex(first) to Vertex(second)
+        val way = ways.maxByOrNull { if (it.one.second && it.other.second) 1 else 0 } ?: refuse(corner)
+        val (a, b, c, d) = way.across
+        val (one, other) = Vertex(way.one.first) to Vertex(way.other.first)
         // Each edge at the corner lies between two faces next to each other round it: those beside B go to the first
         // new corner, those beside D to the second.
         edgesAt(corner).forEach { edge -> endsAt[edge to corner] = if (b in facesOf.getValue(edge)) one else other }
-        val chord = second - first
-        val made = Edge(Line(first, chord.normalized()), 0.0, chord.length, one, other)
-        // Between two pieces of one surface no meeting of surfaces is there to find: the edge is the line between its
-        // corners, where that lies on the surface, as along a cone.
-        if (!coincident(a, c, tolerance)) {
-            between += made
-        } else if (abs(a.surface.signedDistance(made.midpoint)) > tolerance.linear) {
-            refuse(corner)
+        val made = way.seam?.let { seam -> along(seam, one, other) } ?: run {
+            val chord = other.position - one.position
+            Edge(Line(one.position, chord.normalized()), 0.0, chord.length, one, other)
         }
+        // Between two pieces of one surface no meeting of surfaces is there to find: the edge is the line between its
+        // corners, where that lies on the surface, as along a cone, or the seam it parts along ([parted]).
+        if (!coincident(a, c, tolerance)) between += made
         listOf(a, c).forEach { face ->
             val loop = face.loops.single { loop -> loop.coedges.any { it.endVertex === corner } }.coedges
             val coming = loop.first { it.endVertex === corner }
             // Coming in beside D it arrives at the second corner, and the new edge takes it on to the first.
             val fromSecond = d in facesOf.getValue(coming.edge)
-            after[coming] = Coedge(made, !fromSecond)
+            after[coming] = Coedge(made, (made.startVertex === one) != fromSecond)
         }
     }
+
+    /**
+     * The way [corner] splits across [across]'s first and third faces, its new corners where each three of the four
+     * now meet; between two pieces of one surface, along the line between those where it lies on the surface, or else
+     * along the seam they part on ([parted]). Null where either new corner is not found.
+     */
+    private fun wayAcross(corner: Vertex, across: List<Face>): Way? {
+        val (a, b, c, d) = across
+        // A search that runs off where nothing meets places no corner.
+        val one = tried { placed(listOf(a, b, c), d) }
+        val other = tried { placed(listOf(c, d, a), b) }
+        val placed = if (one != null && other != null && one.first.distanceTo(other.first) > 0.0) Way(across, one, other) else null
+        val middle = placed?.let { (it.one.first + it.other.first) * HALF }
+        return when {
+            !coincident(a, c, tolerance) -> placed
+            middle != null && abs(a.surface.signedDistance(middle)) <= tolerance.linear -> placed
+            else -> parted(corner, across)
+        }
+    }
+
+    /**
+     * The way [corner] splits across [across]'s first and third faces, two pieces of one surface, as a round's either
+     * side of where a hole's wall comes to touch the wall the round runs from: moved off, the hole's wall crosses the
+     * round below the corner, and the pieces join there. The seam between them is where the surface meets the plane
+     * through the corner that parts the first piece's edges there from the third's ([squareAt]), and the new corners lie
+     * where the second and the fourth face cross it. Null where no such seam is found, or either face does not cross it.
+     */
+    private fun parted(corner: Vertex, across: List<Face>): Way? {
+        val (a, b, c, d) = across
+        val seams = seams
+        val square = squareAt(corner, across)
+        if (seams == null || square == null) return null
+        val seam = tried { seams.section(a, Plane(Frame.fromZ(corner.position, square)), corner.position) } ?: return null
+        val one = tried { seams.crossing(seam, listOf(a, b, c), d, corner) }
+        val other = tried { seams.crossing(seam, listOf(c, d, a), b, corner) }
+        val apart = one != null && other != null && one.first.distanceTo(other.first) > tolerance.linear
+        return if (apart && one != null && other != null) Way(across, one, other, seam) else null
+    }
+
+    /**
+     * The way from the edges at [corner] of [across]'s first face to those of its third, along the first's surface
+     * there, as a unit vector: the seam between the two runs square to it. Null where an edge is missing or the way is
+     * none.
+     */
+    private fun squareAt(corner: Vertex, across: List<Face>): Vec3? {
+        val (a, b, c, d) = across
+        val sides = listOf(a to b, a to d, c to b, c to d).mapNotNull { (one, other) ->
+            edgesAt(corner).singleOrNull { facesOf.getValue(it).containsAll(listOf(one, other)) }?.let { leavingAt(it, corner) }
+        }
+        if (sides.size != SPLIT) return null
+        val normal = a.normalAt(corner.position)
+        val towards = sides[2] + sides[3] - sides[0] - sides[1]
+        return (towards - normal * (towards dot normal)).takeIf { it.length > tolerance.linear }?.normalized()
+    }
+
+    /** The edge along [seam] from [one] to [other], the short way round a closed one, running whichever way its parameter does. */
+    private fun along(seam: Curve, one: Vertex, other: Vertex): Edge {
+        var (from, to) = seam.parameter(one.position) to seam.parameter(other.position)
+        seam.period?.let { period ->
+            if (to - from > period / 2) from += period
+            if (from - to > period / 2) to += period
+        }
+        return if (from <= to) Edge(seam, from, to, one, other) else Edge(seam, to, from, other, one)
+    }
+
+    /**
+     * A split of a corner across the first and third of [across], its new corners [one] and [other], and the curve the
+     * edge between them runs along, where that is no line.
+     */
+    private class Way(val across: List<Face>, val one: Pair<Vec3, Boolean>, val other: Pair<Vec3, Boolean>, val seam: Curve? = null)
 
     /**
      * The faces round [corner] in order, each sharing an edge at it with the next. Where a face comes to the corner
@@ -185,5 +250,21 @@ internal class CornerSplits(
 
         /** The faces at a corner taken off one that splits. */
         private const val CORNER = 3
+
+        private const val HALF = 0.5
     }
+}
+
+/** The way [edge]'s curve leaves [corner], one of its ends, as a unit vector. */
+internal fun leavingAt(edge: Edge, corner: Vertex): Vec3 =
+    edge.curve.derivative(if (edge.startVertex === corner) edge.start else edge.end).normalized() *
+        if (edge.startVertex === corner) 1.0 else -1.0
+
+/** Where two pieces of one surface across a corner that splits part ([CornerSplits]), on the surfaces as moved. */
+internal interface Seams {
+    /** The curve [plane] cuts from [piece]'s moved surface, the one nearest [near]; null where none passes near. */
+    fun section(piece: Face, plane: Plane, near: Vec3): Curve?
+
+    /** Where the middle face of [three] crosses [seam] from [corner], on all three, and whether [fourth] keeps that point. */
+    fun crossing(seam: Curve, three: List<Face>, fourth: Face, corner: Vertex): Pair<Vec3, Boolean>?
 }

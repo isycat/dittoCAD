@@ -23,7 +23,7 @@
     # towards the pole; 'face-drag:<volume>/<face>:<mm>' drags that face's press-pull handle in steps; 'sketch-bar' opens a
     # sketch and reads its bar; 'pattern-parts' patterns a part along another part's straight edge (UiBarChecks.kt).
     # 'rotate-volume' and 'turn-face-twice' (UiTurnChecks.kt), 'rotate-face-about-edge' and 'rotate-about-pivot'
-    # (UiPivotChecks.kt), 'move-element-with-rotated-face' (UiElementChecks.kt), 'suppress-several' and 'edge-contrast'
+    # (UiPivotChecks.kt), 'move-element-with-rotated-face' (UiElementChecks.kt), 'suppress-several'
     # (UiReportChecks.kt) build their own model and run on every deploy unasked. 'assembly-reports' (UiReportChecks.kt)
     # reads an assembly with clashes, instances and assemblies (the RC buggy): its warnings, the inspector's marks and
     # links, Ctrl on a face adding a part. It opens the file on its own, the engine behind, and waits up to 5 minutes for
