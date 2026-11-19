@@ -415,6 +415,10 @@ internal fun Surface.closings(): List<Closing> = when (this) {
     else -> emptyList()
 }
 
+/** The points of [closings] the surface bends without bound at: a cone's apex, not a sphere's poles. */
+internal fun Surface.pointsBentWithoutBound(): List<Vec3> =
+    closings().map { it.point }.filter { curvatureBound(it, 0.0) == Double.POSITIVE_INFINITY }
+
 /**
  * How far u runs along the side of a surface's parameters where it closes to a point, between the u at which a loop
  * comes to the point, [from], and the u at which it leaves, [to]. The loop has its face on its left seen from outside,

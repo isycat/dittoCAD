@@ -205,6 +205,24 @@ class ClashTest {
         assertEquals(emptyList(), search.found().uncompared)
     }
 
+    /**
+     * A search made finds nothing until its first step, which runs behind the engine: the window that makes it as an
+     * evaluation comes in finds no pair (the RC buggy's took a gigabyte in that frame), and one dropped first never does.
+     */
+    @Test
+    fun aSearchFindsItsPairsAtItsFirstStepNotWhereItIsMade() {
+        val opened = Session(three, "behind")
+        val search = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        assertFalse(search.begun, "nothing found where it is made")
+        assertNull(search.soFar(), "and what it began from handed on")
+        search.step()
+        assertTrue(search.begun, "its pairs found at its first step")
+        val dropped = Clashing.Search(opened.document, { opened.resultOf(it).evaluation }, assertNotNull(opened.placing), before = null)
+        dropped.drop()
+        dropped.step()
+        assertFalse(dropped.begun, "nor ever, dropped first")
+    }
+
     /** A clash shows as soon as its pair is answered, before the other pairs are asked; a pair answered clear shows nothing anew. */
     @Test
     fun aClashShowsAsSoonAsItIsFound() {

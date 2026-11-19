@@ -12,10 +12,10 @@ import kotlin.math.abs
  * The path the curves of [sketch] make: those that bound, lines and arcs meeting end to end, or its one circle where it
  * has only circles; null where it has none.
  */
-fun Session.pathIn(sketch: FeatureId): PathReference? {
+fun Session.pathIn(sketch: FeatureId): PathReference.Curves? {
     val curves = sketchOf(this, sketch)?.curves.orEmpty().filterNot { it.construction }
     val path = curves.filterNot { it is SketchCurve.Circle }.ifEmpty { curves.take(1) }
-    return path.takeIf { it.isNotEmpty() }?.let { PathReference(sketch, it.map(SketchCurve::id)) }
+    return path.takeIf { it.isNotEmpty() }?.let { PathReference.Curves(sketch, it.map(SketchCurve::id)) }
 }
 
 /**
@@ -23,7 +23,7 @@ fun Session.pathIn(sketch: FeatureId): PathReference? {
  * the plane [profile] is drawn on, where a path can start, else the first with curves; null where no other sketch has
  * any. The sweep's inspector chooses another.
  */
-fun Session.pathFor(profile: FeatureId): PathReference? {
+fun Session.pathFor(profile: FeatureId): PathReference.Curves? {
     val others = part.features.filter { it.id != profile && it.definition is SketchFeature }.mapNotNull { pathIn(it.id) }
     val plane = evaluation.sketches[profile]?.frame ?: return others.firstOrNull()
     return others.firstOrNull { path ->

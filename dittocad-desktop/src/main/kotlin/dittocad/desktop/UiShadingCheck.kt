@@ -48,6 +48,12 @@ private fun UiRun.zoomedOut(factor: Double): Image {
 private val ZOOMED_OUT = listOf(1.0, 3.0, 9.0, 27.0)
 private const val SETTLE_FRAMES = 40
 private const val SETTLE_MILLIS = 16L
+
+/**
+ * The share of the model's pixels that must be lit above near black ([LIT]). The default material's box, seen as first
+ * shown, has two groups: its faces turned from the light at 25 to 49, the lit ones at 100 to 149, and under 1% darker,
+ * its edges. A model drawn unshaded or black puts most of its pixels under [LIT].
+ */
 private const val LEAST_LIT = 0.8
 
 /**
@@ -149,7 +155,7 @@ private const val GRID = 4
 /** The brightness bands the model's pixels are counted in, 0 to 255. */
 private val BANDS = listOf(0, 25, 50, 75, 100, 150, 256)
 private const val HALF = 0.5
-private const val LIT = 50
+private const val LIT = 25
 private const val WHITE = 215
 private const val GREY_SPREAD = 20
 private const val LONG = 60.0

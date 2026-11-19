@@ -74,7 +74,7 @@ class CurvePickingTest {
     }
     private val sweep = session.part.features.last().id
 
-    private fun path() = (session.part.feature(sweep).definition as SweepFeature).path
+    private fun path() = (session.part.feature(sweep).definition as SweepFeature).path as PathReference.Curves
 
     private fun ComposeUiTest.pixel(x: Double, y: Double): Offset {
         val size = onNodeWithContentDescription("model view").fetchSemanticsNode().size
@@ -102,7 +102,7 @@ class CurvePickingTest {
         waitForIdle()
         assertNotNull(session.view.pickingCurves)
         click(pixel(40.0, 15.0))
-        assertEquals(PathReference(apart, listOf(SketchCurveId("C3"))), path(), "a click picks a closed sketch's curve")
+        assertEquals(PathReference.Curves(apart, listOf(SketchCurveId("C3"))), path(), "a click picks a closed sketch's curve")
         click(pixel(0.0, 15.0), double = true)
         assertEquals(bent, path().sketch)
         assertEquals(2, path().curves.size, "a double click takes the curves joined to it")

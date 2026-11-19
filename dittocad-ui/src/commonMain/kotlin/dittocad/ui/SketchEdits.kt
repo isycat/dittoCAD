@@ -120,7 +120,7 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     val profile = ProfileDefinition.Sketched(sketch, picked.takeIf { it.isNotEmpty() })
     val definition = sweep.makes(
         profile,
-        path ?: PathReference(sketch, emptyList()),
+        path ?: PathReference.Curves(sketch, emptyList()),
         axisLine?.let { RevolveAxis.Line(it) } ?: RevolveAxis.OfSketch(SketchDirection.Y),
         onFace,
     )

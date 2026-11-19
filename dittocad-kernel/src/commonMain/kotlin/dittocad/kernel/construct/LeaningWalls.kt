@@ -120,8 +120,9 @@ internal class LeaningWalls(private val body: Body, private val thickness: Doubl
         val out = generateSequence(setOf(opened)) { reached ->
             reached.flatMap { face -> leans(face).filter { it.second >= 1.0 - SMOOTH_NORMALS }.map { it.first } }
                 .toSet().plus(reached).takeIf { it.size > reached.size }
-        }.last()
-        val move = OffsetMove({ if (it in out) thickness else -thickness }, tolerance, true)
+        }.last().map { it.name }.toSet()
+        // By name: the faces a move passes through are made anew at each change in how they meet, as a corner splits.
+        val move = OffsetMove({ if (it.name in out) thickness else -thickness }, tolerance, true)
         val within = outcomeOf { Resurfacing(body, move, tolerance, behind).result() }
         return when (within) {
             is Outcome.Done -> Wall(wall, within.value, behind(wall.name), bounds = true)

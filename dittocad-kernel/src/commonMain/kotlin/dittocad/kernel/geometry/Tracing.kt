@@ -35,9 +35,10 @@ import kotlin.math.sqrt
 internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> Boolean = { true }): SurfaceIntersection.Curves {
     RegionTraces.count()
     val meeting = Meeting(a, b)
-    val cover = Cover(meeting, region, going)
-    val cells = cover.cells()
     val closed = closedOn(meeting, region)
+    val levels = LevelCurves(meeting, region, region.size.length * SMALLEST_CELL, region.size.length * SMALLEST_CELL * LEVEL_WITH, closed)
+    val cover = Cover(meeting, region, going, levels)
+    val cells = cover.cells()
     val crossed = cells.filterIsInstance<Found.Crossing>()
     // Where the surfaces may touch is known of the cells before any is asked for a seed: the curves they touch along
     // are followed first, and a cell a branch runs through is asked for none.
@@ -48,13 +49,13 @@ internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> B
         branches.runsThrough(cell.box.center, cell.box.size.length / 2) ||
             cover.seeds(cell).onEach { (it as? Found.Seed)?.takeUnless(first::holds)?.let(branches::take) }.all { it is Found.Seed }
     }
-    if (seeded) return first.with(branches.followed, closed)
+    if (seeded) return first.with(branches.followed, levels.curves, closed)
     // A cell asked for its seed left one where the surfaces may touch: what touches is told only with those known too.
     cover.passed = { false }
     val found = cells.flatMap { if (it is Found.Crossing) cover.seeds(it) else listOf(it) }
     val all = Touched(meeting, found, region)
     val seeds = found.filterIsInstance<Found.Seed>().filterNot(all::holds)
-    return all.with(Branches(meeting, region, closed).also { seeds.forEach(it::take) }.followed, closed)
+    return all.with(Branches(meeting, region, closed).also { seeds.forEach(it::take) }.followed, levels.curves, closed)
 }
 
 /** Where the surfaces touch among the cells [found] that could not be shown to cross, and the curves they touch along in [region]. */
@@ -68,18 +69,23 @@ private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
     /** Whether [seed] lies on a curve the surfaces touch along, which is followed as one of those. */
     fun holds(seed: Found.Seed): Boolean = along.any { it.passesWithin(seed.point, seed.radius) }
 
-    /** All the surfaces share: these with the [plain] branches, and the points of [closed] none comes to. */
-    fun with(plain: List<IntersectionCurve>, closed: List<Vec3>) =
-        SurfaceIntersection.Curves(along + plain, touches.map(Touch::point) + alone(closed, plain))
+    /**
+     * All the surfaces share: these with the [plain] branches and the [level] curves they touch along, and the points of
+     * [closed] none comes to.
+     */
+    fun with(plain: List<IntersectionCurve>, level: List<IntersectionCurve>, closed: List<Vec3>) =
+        SurfaceIntersection.Curves(along + plain + level, touches.map(Touch::point) + alone(closed, plain + level), level)
 }
 
 /**
- * The points a B-spline closes to, its side brought to one point, that lie on the surface it is met with, within the
- * smallest cell of [region]: no cell about such a point shows the surfaces to cross, and a branch that heads for it
- * ends at it ([Marcher]).
+ * The points a B-spline closes to, its side brought to one point, and those the surface it is met with bends without
+ * bound at, as a cone's apex, that lie on the other within the smallest cell of [region]: no cell about such a point
+ * shows the surfaces to cross, and a branch that heads for it ends at it ([Marcher]).
  */
 private fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> = meeting.drawn?.let { (formed, surface) ->
-    (surface as? BSplineSurface)?.bends?.closings?.filter { abs(formed.signedDistance(it)) <= region.size.length * SMALLEST_CELL }
+    val near = region.size.length * SMALLEST_CELL
+    val own = (surface as? BSplineSurface)?.bends?.closings?.filter { abs(formed.signedDistance(it)) <= near }.orEmpty()
+    own + formed.pointsBentWithoutBound().filter { region.contains(it, near) && abs(surface.signedDistance(it)) <= near }
 }.orEmpty()
 
 /** Those of [closed] that none of [curves] ends at: a point a surface closes to that no curve comes to is all the surfaces share there. */
@@ -88,6 +94,9 @@ private fun alone(closed: List<Vec3>, curves: List<IntersectionCurve>): List<Vec
 
 /** The share of the region a cell is of, at least: one smaller that still shows no crossing is left as it is. */
 private const val SMALLEST_CELL = 1e-7
+
+/** How many of the smallest cells off the other surface a patch may lie, all of it, and be level with it. */
+private const val LEVEL_WITH = 16.0
 
 /** How many regions have been covered in cells to find every branch two surfaces meet in there ([tracedBranches]): counted work. */
 internal object RegionTraces {
@@ -219,7 +228,7 @@ object TracingWork {
         internal set
 }
 
-private class Cover(private val meeting: Meeting, private val region: Aabb, private val going: () -> Boolean) {
+private class Cover(private val meeting: Meeting, private val region: Aabb, private val going: () -> Boolean, private val levels: LevelCurves) {
     private val a = meeting.first
     private val b = meeting.second
     private val smallest = region.size.length * SMALLEST_CELL
@@ -382,7 +391,19 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         breaks.zipWithNext().flatMap { (from, to) -> (0..each).map { from + (to - from) * it / each }.zipWithNext() }
     }
 
-    private fun patch(formed: Surface, surface: Surface, sheet: Sheet, corners: Pair<Vec2, Vec2>, known: Corners? = null): List<Found> {
+    /**
+     * The cells of [surface]'s patch between [corners] that may hold a curve of both. A patch level with [formed] all
+     * over is asked for a curve the two touch along no oftener than once each [LEVEL_RETRY] times smaller, [sought]
+     * being the reach of the last such patch about it that held none.
+     */
+    private fun patch(
+        formed: Surface,
+        surface: Surface,
+        sheet: Sheet,
+        corners: Pair<Vec2, Vec2>,
+        known: Corners? = null,
+        sought: Double = Double.POSITIVE_INFINITY,
+    ): List<Found> {
         val (low, high) = corners
         val middle = (low + high) * HALF
         val at = known ?: cornersOf(sheet, low, high)
@@ -403,15 +424,19 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         // The other's distance changes over the patch by no more than its slope along the patch and the patch's bend allow.
         val gap = abs(formed.signedDistance(centre))
         val change = sin(angle) * radius + turn * radius * radius
+        val level = gap + change <= smallest * LEVEL_WITH
+        val seek = level && sheet.seed != null && reach * LEVEL_RETRY <= sought
         return when {
             gap > change -> emptyList()
             radius * turn <= FLAT && angle > spread && angle < PI - spread ->
                 listOf(Found.Crossing(cube(centre, radius), seedOf(sheet, middle, radius)))
             sheet.seed != null && aboutClosing(surface, centre, reach) -> emptyList()
-            gap + change <= smallest * LEVEL_WITH && alongBorder(surface, sheet, low, high) -> emptyList()
+            level && alongBorder(surface, sheet, low, high) -> emptyList()
+            // Level with the other all over and along a curve they touch along: it holds that curve and no crossing.
+            level && sheet.seed != null && (levels.passes(centre, reach) || seek && levels.found(centre, reach)) -> emptyList()
             reach <= smallest -> unresolved(sheet, centre)
             else -> halved(sheet, low, high, at, middle to centre).takeIf { halves -> halves.none { it.first == corners } }
-                ?.flatMap { (half, its) -> patch(formed, surface, sheet, half, its) }
+                ?.flatMap { (half, its) -> patch(formed, surface, sheet, half, its, if (seek) reach else sought) }
                 ?: unresolved(sheet, centre)
         }
     }
@@ -554,7 +579,11 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         }
     }
 
-    private fun cell(box: Aabb): List<Found> {
+    /**
+     * What [box] holds of the curve. A cell level with both surfaces all over is asked for a curve they touch along no
+     * oftener than once each [LEVEL_RETRY] times smaller, [sought] being the radius of the last such cell about it that held none.
+     */
+    private fun cell(box: Aabb, sought: Double = Double.POSITIVE_INFINITY): List<Found> {
         count(box.center)
         val centre = box.center
         val radius = box.size.length / 2
@@ -569,13 +598,17 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val (normalA, normalB) = a.gradient(centre) to b.gradient(centre)
         val angle = acos((normalA dot normalB).coerceIn(-1.0, 1.0))
         val crossing = flat && angle > spread && angle < PI - spread
+        val level = flat && level(toA to toB, normalA to normalB, ka + kb, radius)
+        val seek = level && radius * LEVEL_RETRY <= sought
         return when {
             crossing -> listOf(Found.Crossing(box))
             flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
             radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)
+            // Level with each other all over and along where they touch: it holds no crossing.
+            level && (levels.passes(centre, radius) || seek && levels.found(centre, radius)) -> emptyList()
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
             radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
-            else -> halves(box).flatMap(::cell)
+            else -> halves(box).flatMap { cell(it, if (seek) radius else sought) }
         }
     }
 
@@ -593,6 +626,19 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val slope = (normalA - normalB * sense).length
         val turn = bend / (1.0 - 2 * bend * radius)
         return abs(toA - toB * sense) > slope * radius + turn * radius * radius * HALF
+    }
+
+    /**
+     * Whether surfaces that run side by side through a flat cell of [radius] lie level with each other all over it, no
+     * more than [LEVEL_WITH] of the smallest cells apart anywhere in it, as [apart] bounds how far that is.
+     */
+    private fun level(distances: Pair<Double, Double>, normals: Pair<Vec3, Vec3>, bend: Double, radius: Double): Boolean {
+        val (toA, toB) = distances
+        val (normalA, normalB) = normals
+        val sense = if ((normalA dot normalB) >= 0.0) 1.0 else -1.0
+        val slope = (normalA - normalB * sense).length
+        val turn = bend / (1.0 - 2 * bend * radius)
+        return abs(toA - toB * sense) + slope * radius + turn * radius * radius * HALF <= smallest * LEVEL_WITH
     }
 
     /**
@@ -644,8 +690,8 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
     private companion object {
         const val FLAT = 0.05
 
-        /** How many of the smallest cells off the other surface a patch along a border may lie, all of it, and be level with it. */
-        const val LEVEL_WITH = 16.0
+        /** How many times smaller than the last a level patch is before it is asked again for a curve the surfaces touch along. */
+        const val LEVEL_RETRY = 16.0
 
         /** The share of the region a cell is of, at most, where a curve is taken to pass through a point a surface closes to. */
         const val CLOSING_CELL = 1e-3

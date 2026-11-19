@@ -324,7 +324,7 @@ internal fun spaceFacesOf(space: SpaceSketch): List<FaceLink> = space.constraint
  */
 internal fun spacePathOf(
     space: SpaceSketch,
-    along: PathReference,
+    along: PathReference.Curves,
     profile: Frame,
     points: Map<SketchPointId, Vec3>,
     linear: Double,
@@ -332,7 +332,7 @@ internal fun spacePathOf(
 
 private fun chainedFrom(
     space: SpaceSketch,
-    along: PathReference,
+    along: PathReference.Curves,
     profile: Frame,
     points: Map<SketchPointId, Vec3>,
     linear: Double,

@@ -476,13 +476,13 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
             val tangent by step((TANGENT_EDGE - 0.5f).const, line.kind)
             val outline by line.kind * (1f.const - tangent)
             shows.input set mix(1f.const, tangentShows, tangent)
-            val turns by abs(facesA - facesB)
-            // Layer 0 takes every edge, 1 those behind, 2 those in front.
-            val inFront by max(max(facesA, facesB), outline)
-            val inLayer by 1f.const - step(0.5f.const, layer) * abs(inFront - (layer - 1f.const))
-            val shown by mix(1f.const, turns, outline) * inLayer * placement.shown
-            val camera = cameraData()
             val other by (model * float4Value(mix(line.other, line.at, atEnd), 1f.const)).xyz
+            val behind by behindOwnBody(turnA, turnB, towards, mix(eye - other, toEye, parallel))
+            // Layer 0 takes every edge but those its own body hides, 1 those behind, 2 those in front.
+            val inFront by max(max(facesA, facesB), outline)
+            val inLayer by mix(1f.const - behind, 1f.const - abs(inFront - (layer - 1f.const)), step(0.5f.const, layer))
+            val shown by mix(1f.const, abs(facesA - facesB), outline) * inLayer * placement.shown
+            val camera = cameraData()
             val (here, there) = LineSight(eye, toEye, parallel, outline * OUTLINE_BACK.const).ends(this, camera.viewProjMat, at, other)
             val strip = strip(here, there, side, Drawn(width, pixels, camera.clipNear))
             across.input set strip.across

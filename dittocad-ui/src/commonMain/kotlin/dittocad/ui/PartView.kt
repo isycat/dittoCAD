@@ -861,8 +861,24 @@ class PartView(internal val session: Session) {
     // The makers of each body's faces, by its mesh, as the last drawing had them.
     private var makersOf: Map<BodyMesh, Set<FeatureId>> = emptyMap()
 
-    /** The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed. */
-    fun bodiesOf(picked: Selection): Set<BodyId> = highlighted.bodiesOf(highlightedFaces(session, picked))
+    /**
+     * The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed.
+     * Bodies picked whole, or a part's or an assembly's, are the drawn bodies themselves, no face of them listed: the
+     * action bar asks after them each time the drawing changes, and a large part picked listed every face of it then.
+     */
+    fun bodiesOf(picked: Selection): Set<BodyId> {
+        fun drawn(keep: (String) -> Boolean): Set<BodyId> =
+            shown.bodies.mapNotNullTo(HashSet()) { BodyId(it.id).takeIf { _ -> keep(it.id) } }
+        return when (picked) {
+            is Selection.Body -> drawn { it == picked.id.value }
+            is Selection.Bodies -> picked.ids.mapTo(HashSet()) { it.value }.let { ids -> drawn { it in ids } }
+            is Selection.Part -> drawing.let { now -> drawn { now.partOf(it) == picked.id } }
+            is Selection.Assembly -> session.document.partsWithin(picked.id).mapTo(HashSet()) { it.id }.let { held ->
+                drawing.let { now -> drawn { now.partOf(it) in held } }
+            }
+            else -> highlighted.bodiesOf(highlightedFaces(session, picked))
+        }
+    }
 
     /** Lets go of what an edit took away: hidden bodies and picked faces, bodies and features that are gone. */
     internal fun follow() {

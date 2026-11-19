@@ -8,9 +8,11 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.branchNear
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.geometry.splineBase
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
@@ -42,6 +44,28 @@ internal class TouchingCorners(
         val moved = moving.singleOrNull()?.let(surfaces::getValue)?.takeIf { staying.size == 2 } ?: return null
         val edge = edgesAt.getValue(vertex).singleOrNull { facesOf.getValue(it).containsAll(staying) } ?: return null
         return crossingAlong(edge, moved, vertex.position)
+    }
+
+    /**
+     * Where the middle face of [three] round [vertex], the one that moves, crosses the curve the other two meet along,
+     * where no edge at the corner lies between those two yet, as when the corner splits: both stay, so the corner stays
+     * on that curve. Where the curve runs level with the middle face at the corner, as a round along a hole's lip does
+     * where a countersink ends on the face the round runs out on, steps from the corner find no way, and the face
+     * crosses the curve on either side of it: the corner is the crossing on the middle face's side, where its edges at
+     * the corner go. Null where the middle face does not move or the others do, or the curve is not found within [region].
+     */
+    fun onStayingMeeting(vertex: Vertex, three: List<Face>, region: Aabb): Vec3? {
+        val (first, middle, last) = three
+        val sides = listOf(first, last).mapNotNull { other ->
+            edgesAt.getValue(vertex).singleOrNull { facesOf.getValue(it).containsAll(listOf(middle, other)) }
+        }
+        val alone = !stays(middle) && stays(first) && stays(last) && sides.size == 2
+        val curve = (if (alone) branchNear(first.surface, last.surface, vertex.position, region) else null) ?: return null
+        val inward = sides.fold(Vec3.ZERO) { sum, edge -> sum + leavingAt(edge, vertex) }
+        val holds = { at: Vec3 -> three.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+        val found = crossingsEitherWay(curve, surfaces.getValue(middle), vertex.position, region.size.length).filter(holds)
+        return found.singleOrNull()
+            ?: found.filter { (it - vertex.position) dot inward > 0.0 }.minByOrNull { it.distanceTo(vertex.position) }
     }
 
     /**

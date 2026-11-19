@@ -102,6 +102,16 @@ private const val INSTANCE_COUNT = 1
 private const val TIE = 1e-4f
 
 /**
+ * How far a face must turn away from the eye, as the cosine of its normal with the sight line, for an edge it bounds to
+ * count as facing away by it ([behindOwnBody]): about 11.5 degrees, more than the turn between the normal at a curved
+ * face's edge and that of the triangle beside it, which is what the screen shows.
+ */
+private const val EDGE_ON = 0.2f
+
+/** A normal shorter than this, squared, is none: a line along the rim of one face has no second face. */
+private const val KNOWN = 0.25f
+
+/**
  * What a line says of itself, wherever it is read from, as [LineCorner]'s sixteen floats in four rows: its start and the
  * first of its end, the rest of its end and its faces, the first normal and the second's first, the rest of the second
  * normal, its kind and its body's slot.
@@ -154,6 +164,25 @@ internal fun KslScopeBuilder.lineAt(lines: KslPrimitiveStorage<KslPrimitiveStora
     )
 }
 
+/**
+ * 1 where an edge lies behind its own body as the eye sees it from [fromAt] and [fromOther], the ways to the eye from its
+ * two ends: both faces it bounds, their normals there [turnA] and [turnB], face away from the eye at both ends, each by
+ * more than [EDGE_ON]; else 0, and 0 where either face is unknown. A body is a closed solid, so a sight line reaching
+ * such an edge has gone into the body through a face nearer the eye: the edge is hidden by its own body, whatever the
+ * depth buffer says. Drawn anyway, the far side's edges came through the near faces as the view zoomed out, once the
+ * depth offset that keeps a face off its own edges was as deep as the body on the screen.
+ */
+internal fun KslScopeBuilder.behindOwnBody(
+    turnA: KslExprFloat3,
+    turnB: KslExprFloat3,
+    fromAt: KslExprFloat3,
+    fromOther: KslExprFloat3,
+): KslExprFloat1 {
+    fun away(turn: KslExprFloat3, from: KslExprFloat3): KslExprFloat1 = step(dot(turn, from), 0f.const - EDGE_ON.const * length(from))
+    val known = float1Var(step(KNOWN.const, dot(turnA, turnA)) * step(KNOWN.const, dot(turnB, turnB)))
+    return float1Var(known * away(turnA, fromAt) * away(turnB, fromAt) * away(turnA, fromOther) * away(turnB, fromOther))
+}
+
 /** 1 where two facing tests [a] and [b] may differ in sign, within [tie] of zero; else 0. */
 private fun KslScopeBuilder.mayDiffer(a: KslExprFloat1, b: KslExprFloat1, tie: KslExprFloat1): KslExprFloat1 =
     step(min(a, b), tie) * step(0f.const - tie, max(a, b))
@@ -199,7 +228,8 @@ internal fun lineMarkShader() = KslComputeShader("dittoCAD line marks") {
                         mayDiffer(dot(turnA, fromOther), dot(turnB, fromOther), tie),
                     ),
                 )
-                val edge = float1Var(1f.const - tangent * (1f.const - step(0.001f.const, tangentShows)))
+                val hidden = float1Var(behindOwnBody(turnA, turnB, fromAt, fromOther))
+                val edge = float1Var((1f.const - tangent * (1f.const - step(0.001f.const, tangentShows))) * (1f.const - hidden))
                 keep[index] = step(0.5f.const, placement.shown * mix(edge, turns, outline)).toInt1()
             }
         }

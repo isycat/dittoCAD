@@ -632,7 +632,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * The path [along]'s curves make, as its sketch is solved and within [linear], run the other way where
          * [reversed], and the plane the sketch lies in.
          */
-        fun pathOf(along: PathReference, reversed: Boolean, bodies: Map<BodyId, Body>, linear: Double): Pair<SketchPath, Frame> {
+        fun pathOf(along: PathReference.Curves, reversed: Boolean, bodies: Map<BodyId, Body>, linear: Double): Pair<SketchPath, Frame> {
             val sketch = along.sketch
             val drawn = (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch
             val geometry = uses.solveOf(sketch, bodies)?.geometry
@@ -1429,7 +1429,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 Repeats.around(line.direction, line.origin, angle(placement.angle, "angle"), count, tolerance.angular)
             }
             is Placement.Path -> pathSteps(
-                run.pathOf(PathReference(placement.sketch, placement.curves), placement.reversed, bodies, tolerance.linear),
+                run.pathOf(PathReference.Curves(placement.sketch, placement.curves), placement.reversed, bodies, tolerance.linear),
                 placement.distance?.let { length(it, "distance") },
                 count,
                 placement.follows,
@@ -1664,13 +1664,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             else -> operate(operation, turning.acting(feature, solid, linkable))
         }
 
-        /** A sketch's regions carried along a path of another sketch's curves, from where the path meets their plane. */
+        /** A sketch's regions carried along a path of another sketch's curves or the part's edges, from where it meets their plane. */
         private fun sweep(definition: SweepFeature): Computed {
             val (regions, frame) = regionsIn(definition.profile, "a sweep carries", "carry")
-            val space = (run.part.featureOrNull(definition.path.sketch)?.definition as? SketchFeature)?.sketch?.space
-            val whole =
-                space?.let { spacePathOf(it, definition.path, frame, solveSpaceSketch(it, parameters, linkable).points, tolerance.linear) }
-                    ?: sweepPathOf(definition.path, frame, regions.first(), run, linkable)
+            val whole = sweptPath(definition.path, frame, linkable, tolerance.linear) { curves ->
+                val space = (run.part.featureOrNull(curves.sketch)?.definition as? SketchFeature)?.sketch?.space
+                space?.let { spacePathOf(it, curves, frame, solveSpaceSketch(it, parameters, linkable).points, tolerance.linear) }
+                    ?: sweepPathOf(curves, frame, regions.first(), run, linkable)
+            }
             val made =
                 made(definition.operation, sweptAlong(named, regions, frame, portioned(whole, definition.portion, parameters)))
             // How long the whole path is, for its portion handle to read a drag along it as a share of it.
@@ -1693,7 +1694,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * the feature does with them, as "a revolve turns", and [doing] asks for it, as "turn".
          */
         private fun regionsIn(profile: ProfileDefinition, does: String, doing: String): Pair<List<Profile>, Frame> {
-            if (profile is ProfileDefinition.Frozen) return profile.profiles().let { (frame, regions) -> regions to frame }
+            outlineOf(profile, does, linkable, run.part)?.let { return it.profiles().let { (frame, regions) -> regions to frame } }
             val sketched = profile as? ProfileDefinition.Sketched ?: throw FeatureFailure(
                 Problem("$does a sketch's regions or an outline frozen from them", remedy = "$doing a sketch's regions"),
             )
@@ -1911,7 +1912,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * The path [along] names, as [run] solved its sketch among [bodies], for the kernel to carry [region], drawn in
      * [profile]'s plane, along: from where it meets that plane, or a problem where it does not.
      */
-    private fun sweepPathOf(along: PathReference, profile: Frame, region: Profile, run: Run, bodies: Map<BodyId, Body>): SweepPath {
+    private fun sweepPathOf(along: PathReference.Curves, profile: Frame, region: Profile, run: Run, bodies: Map<BodyId, Body>): SweepPath {
         val (path, drawn) = run.pathOf(along, false, bodies, tolerance.linear)
         return sweepPath(path, drawn, profile, region, tolerance.linear) ?: throw FeatureFailure(
             Problem(
@@ -2124,11 +2125,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val written = Expression.Literal(Decimal.of(abs(whole)), MeasureUnit.MILLIMETRE)
             return if (whole < 0) Expression.Negation(written) else written
         }
-
-        fun problemOf(failure: Failure) =
-            Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix, fault = failure.trace)
     }
 }
+
+/** What the kernel's [failure] says, as a feature's problem. */
+internal fun problemOf(failure: Failure) =
+    Problem(failure.said, at = failure.at, faces = failure.faces, fix = failure.fix, fault = failure.trace)
 
 /**
  * The moves of copies 2 to [count] along [path] in its plane, over [distance] of it or all of it where that is null,
@@ -2241,7 +2243,10 @@ private fun missedBy(feature: Feature, part: Part, id: BodyId, body: Body?) = Pr
 private fun Ledger.addingAll(element: Element, part: Part, tolerance: Tolerance) {
     if (!element.joined) return
     val names = { pair: List<BodyId> -> pair.joinToString(" and ") { Names.quotedBody(part, it) } }
-    val all = joiningAll(bodies, tolerance.linear) { first, second -> Booleans.union(first, second, tolerance) }
+    val all = joiningAll(bodies, tolerance.linear) { first, second ->
+        compositeUnions++
+        Booleans.union(first, second, tolerance)
+    }
     all.failed.forEach { (pair, failure) ->
         problems += Problem(
             said = Message.of("${names(pair)} in ${element.name} could not be added together: ") + failure.said,
@@ -3027,6 +3032,9 @@ private fun meetingBoxes(boxes: List<Aabb>, margin: Double, met: (Int, Int) -> U
         }
     }
 }
+
+/** How many pairs of volumes composites have added together, over the process's life: counted, never timed. */
+internal var compositeUnions = 0L
 
 /** How many pairs of boxes [unitedApart] has tried, over the process's life: counted, never timed. */
 internal var unitedPairsTried = 0L

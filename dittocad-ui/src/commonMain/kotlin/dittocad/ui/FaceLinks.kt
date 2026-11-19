@@ -3,10 +3,13 @@ package dittocad.ui
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.extrudingFace
 import dittocad.model.evaluation.isWithin
@@ -18,6 +21,34 @@ import dittocad.viewport.FaceKey
 /** The flat face of a body picked on its own, which a volume can be extruded from; null for anything else. */
 internal fun Session.flatFacePicked(): FaceKey? =
     (view.selection as? Selection.Faces)?.faces?.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null }
+
+/**
+ * The flat face of a body picked, with the edges picked along with it, if any, which the face can be swept along; null
+ * where no one flat face is picked, or a corner or construction is picked with it.
+ */
+internal fun Session.faceToSweep(): Pair<FaceKey, List<EdgeReference>>? {
+    val picks = view.selection.picks.takeIf { it.vertices.isEmpty() && it.datums.isEmpty() } ?: return null
+    val face = picks.faces.singleOrNull()?.takeIf { it.face.surface is Plane && toolOf(it.body) == null } ?: return null
+    return face to picks.edges.mapNotNull(::edgeReferenceOf)
+}
+
+/**
+ * Sweeps [face] along the part's [edges] as a new volume, in the innermost element holding the face, linked to it by
+ * how it was made so it follows the face through edits; selects it. With no edges given, it waits, failing for want of
+ * a path, for the edges or a sketch's curves clicked next.
+ */
+fun Session.sweepFrom(face: FaceKey, edges: List<EdgeReference>) {
+    val link = linkTo(BodyId(face.body), face.face.name)
+    val definition = SweepFeature(ProfileDefinition.Face(link), PathReference.Edges(edges))
+    val level = part.levelFor(definition, view.editing, evaluation)
+    val (next, id) = part.made(freeName(Sweep.SWEEP.noun, part.features.map { it.name }), definition, level)
+    change(next)
+    if (!part.isWithin(level, view.editing)) view.enter(level)
+    if (edges.isNotEmpty()) return made(id)
+    // With nothing to run along yet it cannot be made, and stays, selected, to be given its path: not refused as made.
+    view.select(Selection.Feature(id))
+    view.pickingCurves = CurvePicking(id)
+}
 
 /**
  * Extrudes [face] [DEPTH] out along its outward normal as a new volume, in the innermost element holding the face

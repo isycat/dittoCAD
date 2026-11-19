@@ -762,7 +762,11 @@ internal class Resurfacing(
         // Two of them may touch along a line, as a flat face along a cone, which the third crosses: steps towards where
         // all three meet stall beside that line, so the point is taken on it.
         val near = towards(corner, three)
+        // Faces whose normals at the corner lie in one plane give steps from it no way to go.
+        val level = handOf(three.map { it.normalAt(corner.position) }) == null
+        val reach = { levelReach(corner.position, three.maxOf { abs(move.distanceOf(it)) }, body.bounds.size.length) }
         val found = touching.corner(corner, three) ?: touching.onStayingEdge(corner, three)?.takeIf(on)
+            ?: (if (level) touching.onStayingMeeting(corner, three, reach()) else null)
             ?: outcomeOf { meeting(three, near) }.orNull() ?: onTouching(moved, near)?.takeIf(on) ?: return null
         val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
         return found to (outside <= tolerance.linear)
@@ -1702,3 +1706,11 @@ private class Pieces(
 /** A file's loose edges of [body] the move carries, as [edges] holds them now, and how loose each was: they stay as loose. */
 private fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> =
     body.looseness.entries.mapNotNull { (edge, by) -> edges.getValue(edge).takeIf { it !== edge }?.let { it to by } }.toMap()
+
+/**
+ * The box round [at] where a face moved [by] crosses a curve that runs level with it there: the curve leaves the face by
+ * the square of the way along it, so the crossing lies within the square root of the move times the body's [size].
+ */
+private fun levelReach(at: Vec3, by: Double, size: Double): Aabb = (sqrt(by * size) + by).let { reach ->
+    Aabb(at - Vec3(reach, reach, reach), at + Vec3(reach, reach, reach))
+}

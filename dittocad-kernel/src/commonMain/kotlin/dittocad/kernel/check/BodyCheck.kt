@@ -111,7 +111,7 @@ object BodyCheck {
                 old.at!!.distanceTo(at) <= near && finding.said.lengths().zip(old.said.lengths()).all { (now, was) -> now <= was + near }
             }
             inherited || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened, tolerance) ||
-                alongAnOperand(finding, at, result, operands, tolerance) || looseAsBefore(finding, at, carried, tolerance)
+                alongAnOperand(finding, at, result, operands, tolerance) || looseAsBefore(finding, at, result, carried, tolerance)
         }
     }
 
@@ -129,13 +129,26 @@ object BodyCheck {
     }
 
     /**
-     * Whether [finding], an edge off a face at [at], the edge's middle, is an edge an operation carried whole that lies
-     * no further off than the edge it was ([carried]): a file's loose edge moved with its faces stays as loose.
+     * Whether [finding] at [at] is no more than edges an operation carried whole bring with them, each lying no further
+     * off than the edge it was ([carried]): a file's loose edge moved with its faces stays as loose. An edge off a face
+     * is found at the edge's middle; a vertex off its curve where the corner, placed anew on the moved surfaces, misses
+     * the carried curves by no more than they missed those surfaces before.
      */
-    private fun looseAsBefore(finding: Finding, at: Vec3, carried: Map<Edge, Double>, tolerance: Tolerance): Boolean {
-        if (!finding.said.texts.first().startsWith(EDGE_OFF_A_FACE)) return false
-        val gap = finding.said.lengths().firstOrNull() ?: return false
-        return carried.any { (edge, by) -> edge.midpoint == at && gap <= by * FIT_MARGIN + tolerance.linear }
+    private fun looseAsBefore(finding: Finding, at: Vec3, result: Body, carried: Map<Edge, Double>, tolerance: Tolerance): Boolean {
+        val text = finding.said.texts.first()
+        val within = { gap: Double, by: Double? -> gap <= tolerance.linear || (by != null && gap <= by * FIT_MARGIN + tolerance.linear) }
+        return when {
+            text.startsWith(EDGE_OFF_A_FACE) -> finding.said.lengths().firstOrNull()?.let { gap ->
+                carried.any { (edge, by) -> edge.midpoint == at && within(gap, by) }
+            } == true
+            text.endsWith(VERTEX_OFF_ITS_CURVE) -> result.vertices.firstOrNull { it.position == at }?.let { vertex ->
+                result.edges.filter { it.startVertex === vertex || it.endVertex === vertex }.all { edge ->
+                    val ends = listOf(edge.start to edge.startVertex, edge.end to edge.endVertex).filter { it.second === vertex }
+                    within(ends.maxOf { (t, end) -> end.position.distanceTo(edge.curve.point(t)) }, carried[edge])
+                }
+            } == true
+            else -> false
+        }
     }
 
     /**

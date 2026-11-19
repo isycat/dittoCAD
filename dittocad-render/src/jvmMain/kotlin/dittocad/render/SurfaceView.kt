@@ -58,7 +58,7 @@ class SurfaceView(private val surface: Component) {
     /** What the frame presented last was a view of. */
     private var owner: Any? = null
 
-    /** The surface's size when a frame was last drawn. */
+    /** The surface's size in pixels when a frame was last drawn. */
     private var sized: Pair<Int, Int>? = null
     private val driver = FrameDriver<Shown>(thread::execute, { a, b -> a.at == b.at && FrameKey(a.frame) == FrameKey(b.frame) }, ::present)
     private val stats = FrameStats.of("surface")
@@ -203,8 +203,9 @@ class SurfaceView(private val surface: Component) {
             model.show(shown.frame)
             placed = within
             // kool takes a new size with the frame after the one it first sees it in, as [Offscreen.render] allows for:
-            // that frame is drawn and not kept.
-            val size = surface.width to surface.height
+            // that frame is drawn and not kept. The size in pixels: a window moved to a screen of another scale keeps
+            // its size in points, and its surface takes the new one only with the next frame.
+            val size = pixels().let { it.width to it.height }
             val settling = model.takeUnsettled()
             if (size != sized || settling) {
                 window.renderFrame()

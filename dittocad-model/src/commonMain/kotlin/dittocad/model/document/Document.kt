@@ -756,9 +756,22 @@ sealed interface Placement {
     ) : Placement
 }
 
-/** The path [curves] of sketch [sketch] make, meeting end to end: lines and arcs, or one circle. */
+/** What a sweep runs along: curves of a sketch, or edges of the part, meeting end to end. */
 @Serializable
-data class PathReference(val sketch: FeatureId, val curves: List<SketchCurveId>)
+sealed interface PathReference {
+    /** The path [curves] of sketch [sketch] make, meeting end to end: lines and arcs, or one circle. */
+    @Serializable
+    @SerialName("curves")
+    data class Curves(val sketch: FeatureId, val curves: List<SketchCurveId>) : PathReference
+
+    /**
+     * The path the part's [edges] make, meeting end to end, each by the two faces it lies between: straight and round
+     * edges, or one round edge closed on itself. It follows the edges as edits move them.
+     */
+    @Serializable
+    @SerialName("edges")
+    data class Edges(val edges: List<EdgeReference>) : PathReference
+}
 
 /** The line a revolve turns its profile about: a straight line of its sketch, or the sketch's own x or y axis. */
 @Serializable
@@ -1174,8 +1187,9 @@ data class Document(
         // Version 127 parameters of an assembly, read by every part in it. Version 128 a feature acting on a composite's
         // joined solid made after the composite. Version 129 a blend's halves a cut
         // divided, each linked to its size or unlinked with its own. Version 130 a material's emissive intensity, its glow
-        // that many times its colour, 1 where it does not say.
-        const val VERSION = 130
+        // that many times its colour, 1 where it does not say. Version 131 a sweep's path either a sketch's curves or the
+        // part's edges, said by its kind; one before it was a sketch's curves.
+        const val VERSION = 131
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

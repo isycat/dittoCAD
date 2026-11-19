@@ -85,10 +85,10 @@ class ContextWholesTest {
         val (part, bent) = withProfile.adding("bent", SketchFeature(lines(listOf(0.0 to 0.0, 0.0 to 30.0, 20.0 to 30.0))))
         val session = Session(part, "chain").also { it.sweepSketch(profile, Sweep.SWEEP) }
         val sweep = session.part.features.last().id
-        val path = { (session.part.feature(sweep).definition as SweepFeature).path }
+        val path = { (session.part.feature(sweep).definition as SweepFeature).path as PathReference.Curves }
         open(session, sweep)
         click(session, 10.0, 30.0, 0.0)
-        assertEquals(PathReference(bent, listOf(SketchCurveId("C4"))), path())
+        assertEquals(PathReference.Curves(bent, listOf(SketchCurveId("C4"))), path())
         click(session, 0.0, 15.0, 0.0, double = true)
         assertEquals(setOf(SketchCurveId("C4"), SketchCurveId("C5")), path().curves.toSet(), "every curve joined to it")
     }

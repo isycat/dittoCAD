@@ -658,7 +658,10 @@ Already built, each held by its test:
   context is drawn in, has no move handle there: JoinTest, MoveHandleTest. A turn of a face about a line is written in
   its element's own coordinates, so it goes wherever the element goes (report 653): FaceTurnsFollowTheirElementTest.
   Inside a composite element's own edit context its children are pieces of their own; everywhere else the one solid
-  they combine into: CombinedElementTest.
+  they combine into: CombinedElementTest. Outside its edit context a composite is one normal solid for every feature
+  applied after it (CompositeAsOneSolidTest). The edges where its children meet are real edges of the solid, named the
+  same at every rebuild, so a chamfer or fillet across a join, even of children turned to one another, works and makes
+  the same solid each time; the children are added together once a rebuild: CompositeJoinBlendTest.
 - The view menu (the eye at the status line's end) holds how the view looks now: the projection, ortho when face-on,
   what the view orbits about (also in Settings, View: the owner wants it at hand, 2026-11-19), the grid and Reset view.
   Orbit around offers Selection, Cursor and View in that order, each falling back to the next: nothing selected, the
@@ -972,7 +975,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
-| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Rotate |
+| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate |
 | 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut |
 | 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
 | 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
@@ -997,7 +1000,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume and construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Cut, Mirror |
 | volume and construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Pattern |
 | 2 volumes | Delete, Suppress, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
-| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane |
+| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Sweep |
 | sketch | Delete, Suppress, Frame selection, Edit, Group into a new element, Extrude, Cut, Revolve |
 | element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
 | fillet across elements | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |

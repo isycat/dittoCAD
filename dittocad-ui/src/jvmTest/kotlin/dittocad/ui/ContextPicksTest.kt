@@ -218,8 +218,8 @@ class ContextPicksTest {
         val (part, bent) = withProfile.adding("bent", SketchFeature(lines(listOf(0.0 to 0.0, 0.0 to 30.0, 20.0 to 30.0))))
         val session = Session(part, "sweep").also { it.sweepSketch(profile, Sweep.SWEEP) }
         val sweep = session.part.features.last().id
-        val path = { (session.part.feature(sweep).definition as SweepFeature).path }
-        assertEquals(PathReference(bent, listOf(SketchCurveId("C4"), SketchCurveId("C5"))), path())
+        val path = { (session.part.feature(sweep).definition as SweepFeature).path as PathReference.Curves }
+        assertEquals(PathReference.Curves(bent, listOf(SketchCurveId("C4"), SketchCurveId("C5"))), path())
         open(session, sweep)
         click(session, 10.0, 30.0, 0.0)
         assertEquals(listOf(SketchCurveId("C4")), path().curves, "a click on a curve of the path takes it away")

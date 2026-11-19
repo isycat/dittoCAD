@@ -68,7 +68,7 @@ class LeadingValueTest {
             PatternFeature(source, Placement.Along()) to SizeField.COUNT,
             MirrorFeature(source) to null,
             RevolveFeature(box) to SizeField.ANGLE,
-            SweepFeature(box, PathReference(source, emptyList())) to SizeField.PORTION,
+            SweepFeature(box, PathReference.Curves(source, emptyList())) to SizeField.PORTION,
             ShellFeature("2 mm") to SizeField.THICKNESS,
             DraftFeature(emptyList()) to SizeField.ANGLE,
             BlendFeature(emptyList(), "2 mm", BlendShape.FILLET) to SizeField.RADIUS,

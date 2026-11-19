@@ -163,7 +163,9 @@ model. Three rules apply this in a Boolean or a face edit:
 A face edit (`Resurfacing`) follows the same rules. An edge of the solid the edit began on that stays at rest is kept
 as the file wrote it, whether or not its vertices lie on its curve's ends. An edge carried on to a new corner ends at
 a file's loose vertex within the reach a cut's curve has there (the larger of `LOOSEST_FIT` and four times the stray).
-That reach is read from the solid the edit began on, not from the solids its changes pass through.
+That reach is read from the solid the edit began on, not from the solids its changes pass through. An edge carried
+whole with its faces stays as loose as it was: off its faces, and off the corners placed anew on the moved surfaces,
+by no more than it lay off its faces before (`looseAsBefore`).
 
 `InheritedDefectTest`, `LooseSeamCutTest`, `LooseSolidBooleanTest` and `TooLooseSolidEditTest` test these rules. §8 and §9 give their effect on
 real files.
@@ -196,6 +198,16 @@ are nearly flat in it, and whose normals cannot become parallel, holds the curve
 a seed. Each seed is marched both ways in steps whose bend is bounded, until the branch closes or leaves the region.
 Cells where the normals cannot be told apart are where the surfaces may touch; the touching point is found by Newton's
 method and the branches leaving it are started along the directions the two curvatures leave open.
+
+Two surfaces can also touch all along a curve, as a cone round a chamfer's corner and the band that eases on from it do
+along one of its lines once both are moved in. Cells cannot tell such a curve from a crossing, so it is found once and
+followed (`geometry/LevelCurves.kt`). In the first cell the surfaces lie level in, the second surface's distance over the
+first bends one way only; Newton's steps along that way bring the cell's centre onto the curve, which is then walked
+both ways in steps a share of the sharper surface's radius, each brought back onto it, until the surfaces part, it
+leaves the region, it reaches a point a surface closes to (a cone's apex) or it closes. Every later cell it passes
+through is taken as holding it and no crossing. A cell where the distance does not bend at all, or bends across the
+curve by less than the smallest cell can tell, holds no crossing either: there the surfaces lie on each other, as a flat
+chamfer and the band easing on from it do along its flat stretch. Curves the surfaces touch along are not imprinted.
 
 ### Booleans
 
@@ -381,7 +393,13 @@ under a top's lip, which keeps its size as the top moves (`RoundAnewTest`). The 
 anew, a chamfer would grow, shrink or close up by the move.
 
 Corners on the curves two faces touch along are placed on those curves (`TouchingCorners`), and a split's short edge
-closes again where a move brings its corners together (`EdgeCollapses`). Where a corner changes more than a split in two
+closes again where a move brings its corners together (`EdgeCollapses`). A new corner of a split whose moved face is
+the middle of its three, the other two staying, lies on the curve those two meet along, where the moved face crosses
+it; where that curve runs level with the moved face at the corner it is crossed either side, and the crossing on the
+moved face's side is taken (`onStayingMeeting`). Where only one of a split's two new corners is placed and the three
+faces of the other meet nowhere, that one stands where the corner stood and the edge between two of its faces is given
+up for the third, which comes through between them (`CornerSplits.halfWay`, `EdgeMerges`): a countersink that ends on
+a plate at the hole's radius, the plate made thicker (`CountersinkLipMoveTest`). Where a corner changes more than a split in two
 can say (one corner becoming three, faces merging, a cross recess's flanks), the local re-solve still to be built is
 laid out in [kernel-corner-resolve.md](kernel-corner-resolve.md).
 

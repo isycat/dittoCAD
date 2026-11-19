@@ -1,10 +1,13 @@
 package dittocad.ui
 
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.geometry.Line
 import dittocad.model.document.BodyId
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
@@ -15,6 +18,7 @@ import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.FeatureOutcome
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -68,7 +72,7 @@ class SweepCommandTest {
         assertTrue(workspace.runCommand(SketchCommands.SWEEP))
         val made = session.part.features.last()
         val sweep = assertIs<SweepFeature>(made.definition)
-        assertEquals("path 2", session.nameOf(sweep.path.sketch))
+        assertEquals("path 2", session.nameOf((sweep.path as PathReference.Curves).sketch))
         assertEquals(profile, (sweep.profile as ProfileDefinition.Sketched).sketch)
         assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made.id])
         assertEquals(4.0 * 4 * 30, MassProperties.of(session.evaluation.bodies.getValue(BodyId(made.id.value))).volume, 1e-6)
@@ -83,5 +87,44 @@ class SweepCommandTest {
         assertEquals(features, session.part.features.size, "no sweep left behind")
         val refused = assertNotNull(session.view.refused)
         assertTrue("does not meet the plane" in refused.message, refused.message)
+    }
+
+    /** A box 40 x 30 x 20, its top face and an upright edge as drawn: what a face's sweep picks. */
+    private fun box(): Triple<Session, dittocad.viewport.FaceKey, dittocad.viewport.EdgeKey> {
+        val part = Part().adding("box", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
+        val session = Session(part, "box")
+        val edges = Pickables(session.view.shown).edges
+        val top = edges.flatMap { it.faces }.first { it.face.name.value.endsWith(".top") }
+        val upright = edges.first { drawn ->
+            drawn.key.edge.curve is Line && abs(drawn.key.edge.startVertex.position.z - drawn.key.edge.endVertex.position.z) > 1.0
+        }.key
+        return Triple(session, top, upright)
+    }
+
+    @Test
+    fun aFlatFacePickedWithAnEdgeSweepsAlongTheEdgeLinkedToTheFace() {
+        val (session, top, upright) = box()
+        val workspace = Workspace(session)
+        session.view.select(picked(faces = listOf(top), edges = listOf(upright)))
+        assertTrue(workspace.runCommand(SketchCommands.SWEEP), "a flat face and an edge picked: Sweep")
+        val made = session.part.features.last()
+        val sweep = assertIs<SweepFeature>(made.definition)
+        assertIs<ProfileDefinition.Face>(sweep.profile, "the face itself, linked, as an extrusion of a face is")
+        assertEquals(PathReference.Edges(listOfNotNull(edgeReferenceOf(upright))), sweep.path)
+        assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made.id])
+        assertEquals(40.0 * 30 * 20, MassProperties.of(session.evaluation.bodies.getValue(BodyId(made.id.value))).volume, 1e-6)
+    }
+
+    @Test
+    fun aFlatFacePickedAloneWaitsForTheEdgeItRunsAlong() {
+        val (session, top, upright) = box()
+        val workspace = Workspace(session)
+        session.view.select(Selection.Faces(listOf(top)))
+        assertTrue(workspace.runCommand(SketchCommands.SWEEP), "a flat face alone: Sweep, its path to pick")
+        val made = assertNotNull(session.view.pickingCurves, "it waits for its path").feature
+        assertIs<ProfileDefinition.Face>(assertIs<SweepFeature>(session.part.feature(made).definition).profile)
+        session.pickEdge(made, assertNotNull(edgeReferenceOf(upright)), adding = false)
+        assertIs<FeatureOutcome.Done>(session.evaluation.outcomes[made])
+        assertEquals(40.0 * 30 * 20, MassProperties.of(session.evaluation.bodies.getValue(BodyId(made.value))).volume, 1e-6)
     }
 }

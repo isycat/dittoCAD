@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
@@ -36,7 +37,7 @@ class CurvePicking(val feature: FeatureId) {
 /** The path [feature] runs along, where it has one a pick in the view sets: a sweep's, or a pattern's along a path. */
 fun Session.pathOf(feature: FeatureId): PathReference? = when (val definition = part.featureOrNull(feature)?.definition) {
     is SweepFeature -> definition.path
-    is PatternFeature -> (definition.placement as? Placement.Path)?.let { PathReference(it.sketch, it.curves) }
+    is PatternFeature -> (definition.placement as? Placement.Path)?.let { PathReference.Curves(it.sketch, it.curves) }
     else -> null
 }
 
@@ -45,8 +46,10 @@ private fun Session.settingPath(feature: FeatureId, path: PathReference) = updat
     current.copy(
         definition = when (val definition = current.definition) {
             is SweepFeature -> definition.copy(path = path)
-            is PatternFeature -> (definition.placement as? Placement.Path)
-                ?.let { definition.copy(placement = it.copy(sketch = path.sketch, curves = path.curves)) } ?: definition
+            // A pattern runs along a sketch's curves alone.
+            is PatternFeature -> (definition.placement as? Placement.Path)?.takeIf { path is PathReference.Curves }
+                ?.let { definition.copy(placement = it.copy(sketch = (path as PathReference.Curves).sketch, curves = path.curves)) }
+                ?: definition
             else -> definition
         },
     )
@@ -62,7 +65,7 @@ fun Session.pickCurve(curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
 
 /** Picks [curve] for [feature]'s path, as [pickCurve] does for the field waiting. */
 fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean, joined: Boolean) {
-    val now = pathOf(feature)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
+    val now = (pathOf(feature) as? PathReference.Curves)?.takeIf { it.sketch == curve.sketch }?.curves.orEmpty()
     val space = spaceOf(this, curve.sketch)
     val chain = if (joined && space != null) {
         spaceChain(space, curve.curve)
@@ -79,7 +82,25 @@ fun Session.pickCurve(feature: FeatureId, curve: SketchCurveKey, adding: Boolean
         curve.curve in now && !joined -> now - curve.curve
         else -> (now + chain).distinct()
     }
-    if (next.isNotEmpty()) settingPath(feature, PathReference(curve.sketch, next))
+    if (next.isNotEmpty()) settingPath(feature, PathReference.Curves(curve.sketch, next))
+}
+
+/** Whether [feature]'s path may run along the part's edges as well as a sketch's curves: a sweep's may, a pattern's not. */
+fun Session.takesEdges(feature: FeatureId): Boolean = part.featureOrNull(feature)?.definition is SweepFeature
+
+/**
+ * Picks the edge [edge] for [feature]'s path: alone, or with [adding] added to or taken from the edges already picked.
+ * A path runs along edges or a sketch's curves, so an edge picked where it ran along curves starts it again.
+ */
+fun Session.pickEdge(feature: FeatureId, edge: EdgeReference, adding: Boolean) {
+    if (!takesEdges(feature)) return
+    val now = (pathOf(feature) as? PathReference.Edges)?.edges.orEmpty()
+    val next = when {
+        !adding -> listOf(edge)
+        edge in now -> now - edge
+        else -> now + edge
+    }
+    if (next.isNotEmpty()) settingPath(feature, PathReference.Edges(next))
 }
 
 /** The lines of [space] joined end to end with [line], it among them: those that meet it, those that meet them, and on. */
@@ -136,7 +157,8 @@ fun CurvesOverlay(session: Session, camera: () -> Camera, width: Int, height: In
     val context = session.view.inContext?.takeIf { session.pathOf(it.feature) != null }
     val (feature, hovered) = session.view.pickingCurves?.let { it.feature to it.hovered }
         ?: context?.let { it.feature to (it.hovered as? Input.Curve)?.curve } ?: return
-    val picked = session.pathOf(feature)?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }.orEmpty().toSet()
+    val picked = (session.pathOf(feature) as? PathReference.Curves)?.let { path -> path.curves.map { SketchCurveKey(path.sketch, it) } }
+        .orEmpty().toSet()
     val colours = androidx.compose.material3.MaterialTheme.colorScheme
     val curves = drawnCurves(session, camera(), width to height)
     Canvas(Modifier.fillMaxSize()) {

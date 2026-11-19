@@ -98,9 +98,10 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
     }
 
     /**
-     * The view on [window]'s surface, presenting its last frame again whenever the window is shown, changes size, or
-     * gains or loses the focus: Windows paints the window's own background over the model's place then, as when a
-     * dialog opens over it or closes, and the viewport stayed dark until the next change (owner, 2026-11-17).
+     * The view on [window]'s surface, presenting its last frame again whenever the window is shown, moved, changes size
+     * or screen, or gains or loses the focus: Windows paints the window's own background over the model's place then, as
+     * when a dialog opens over it or closes, and the viewport stayed dark until the next change. A window moved onto a
+     * screen of another scale keeps its size in points and changes it in pixels, which no resize says.
      */
     private fun viewOn(window: Window): SurfaceView = SurfaceView(window).also { made ->
         view = made
@@ -109,8 +110,11 @@ private class WindowSurface(private val window: () -> Window?) : ModelSurface {
                 override fun componentResized(event: ComponentEvent) = made.again()
 
                 override fun componentShown(event: ComponentEvent) = made.again()
+
+                override fun componentMoved(event: ComponentEvent) = made.again()
             },
         )
+        window.addPropertyChangeListener(SCREEN) { made.again() }
         window.addWindowStateListener { made.again() }
         // Swing paints nothing of its own panes over the model: their background, painted with each of Compose's
         // frames, hid the GPU's frame until the next (owner, 2026-11-17: dark between hovers).
@@ -161,3 +165,6 @@ internal class Hole(private val painted: () -> Unit) : JPanel() {
 internal fun seeThrough(panes: RootPaneContainer) {
     listOf(panes.rootPane, panes.layeredPane, panes.contentPane as? JComponent).forEach { it?.isOpaque = false }
 }
+
+/** The property a window changes as it moves onto another screen. */
+private const val SCREEN = "graphicsConfiguration"

@@ -93,4 +93,23 @@ class TooLooseSolidEditTest {
         val bottom = { body: Body -> body.faces.single { it.name == FaceName("plate.bottom") } }
         assertTrue(bottom(raised) === bottom(loose), "the bottom, which the move leaves where it was, kept as the file wrote it")
     }
+
+    /**
+     * An edge an edit carried whole, as a file's edge carried with the face it bounds, that lies off its faces as far as
+     * it did before, under a micron, and misses its corners, placed anew on the moved surfaces, by as much: the file's
+     * looseness carried, not the edit's fault. The same edge further off, or not carried, is the edit's.
+     */
+    @Test
+    fun anEdgeCarriedWholeMissesItsCornersAsLooselyAsItWas() {
+        val off = 8e-7
+        val loose = withAnEdgeOff(plate, Vec3(0.0, 0.0, 10.0), Vec3.X, Vec3.Z * off)
+        val carried = loose.edges.single { edge -> edge.endGap > off / 2 }
+        assertTrue(BodyCheck.findings(loose, Tolerance.DEFAULT).isNotEmpty(), "the edge misses its corners")
+        val found = { by: Double? ->
+            BodyCheck.newFindings(loose, listOf(plate), Tolerance.DEFAULT, carried = listOfNotNull(by?.let { carried to it }).toMap())
+        }
+        assertTrue(found(off).isEmpty(), "carried as loose")
+        assertTrue(found(off / 4).isNotEmpty(), "further off than it was")
+        assertTrue(found(null).isNotEmpty(), "not carried")
+    }
 }

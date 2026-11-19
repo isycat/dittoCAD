@@ -41,6 +41,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.partsWithin
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Scene
 import dittocad.viewport.VertexKey
 
 /**
@@ -104,13 +105,16 @@ fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> =
     session.view.highlighted.of(session.view.shown, session.part, selection) { highlightedFacesOf(session, selection) }
 
 private fun highlightedFacesOf(session: Session, selection: Selection): List<FaceKey> {
-    val faces = session.view.shown.faces
+    val shown = session.view.shown
+    val faces = shown.faces
     return when (selection) {
         Selection.Empty, is Selection.Edges, is Selection.Vertices, is Selection.Regions -> emptyList()
         is Selection.Faces -> selection.faces
         is Selection.Mixed -> selection.faces
-        is Selection.Body -> faces.filter { it.body == selection.id.value }
-        is Selection.Bodies -> selection.ids.mapTo(HashSet()) { it.value }.let { bodies -> faces.filter { it.body in bodies } }
+        // Whole bodies' faces taken body by body, never found among every face drawn (the RC buggy's alváz picked whole
+        // went through every face of its 642 parts each time the drawing changed).
+        is Selection.Body -> shown.facesOf(selection.id.value)
+        is Selection.Bodies -> selection.ids.map { it.value }.distinct().flatMap(shown::facesOf)
         is Selection.Feature -> session.part.featureOrNull(selection.id)?.definition?.changesInPlace().orEmpty().let { changed ->
             // What it made found by its index, read once a mesh; only a feature that changes faces in place asks them all.
             if (changed.isEmpty()) {
@@ -128,13 +132,21 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
             val makers = session.part.features.filter { it.element in inside }.mapTo(HashSet()) { it.id }
             MadeFaces.of(session.view.shown).of(makers).map { it.key }
         }
-        is Selection.Part -> faces.filter { session.view.drawing.partOf(it.body) == selection.id }
-        is Selection.Assembly -> session.document.partsWithin(selection.id).mapTo(HashSet()) { it.id }.let { held ->
-            faces.filter { session.view.drawing.partOf(it.body) in held }
-        }
+        is Selection.Part -> facesOfParts(shown, session.view.drawing, setOf(selection.id))
+        is Selection.Assembly -> facesOfParts(
+            shown,
+            session.view.drawing,
+            session.document.partsWithin(selection.id).mapTo(HashSet()) {
+                it.id
+            },
+        )
         is Selection.Rows -> selection.rows.flatMap { highlightedFaces(session, it) }.distinct()
     }
 }
+
+/** The faces [shown] draws of the bodies [drawing] holds of [parts], in the order they are drawn. */
+private fun facesOfParts(shown: Scene, drawing: Drawing, parts: Set<PartId>): List<FaceKey> =
+    shown.bodies.map { it.id }.distinct().filter { drawing.partOf(it) in parts }.flatMap(shown::facesOf)
 
 /**
  * The box about what [selection] picks as [session]'s view shows it: its faces' meshes, its edges, its vertices; null

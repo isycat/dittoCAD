@@ -23,6 +23,7 @@ import dittocad.model.document.Keep
 import dittocad.model.document.Link
 import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
+import dittocad.model.document.PathReference
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
 import dittocad.model.document.PlaneCutFeature
@@ -306,7 +307,8 @@ private fun SweepFeature.pathValue(session: Session?): ToolInput.Reference {
         paths.map {
             it.sketch.value
         },
-        path.sketch.value,
+        // A path along the part's edges is no sketch's: none is chosen in the list, and the edges are picked on the model.
+        (path as? PathReference.Curves)?.sketch?.value.orEmpty(),
         featureNamed(session),
         OnModel.PATH,
     ) { chosen ->

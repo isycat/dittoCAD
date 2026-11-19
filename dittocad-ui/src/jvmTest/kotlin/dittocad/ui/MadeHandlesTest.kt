@@ -138,7 +138,7 @@ class MadeHandlesTest {
         "a sweep's portion, on its end" to Kind(
             SweepFeature(
                 ProfileDefinition.Sketched(FeatureId("F3")),
-                PathReference(FeatureId("F4"), listOf(rise().second)),
+                PathReference.Curves(FeatureId("F4"), listOf(rise().second)),
                 portion = "0.5",
             ),
             HandleName.PORTION,

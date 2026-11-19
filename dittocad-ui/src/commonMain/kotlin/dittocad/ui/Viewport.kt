@@ -1057,7 +1057,6 @@ private class ViewportGestures(private val session: Session, private val picture
         val primary = button == PointerButton.Primary
         val reaching = view.reaching
         val face = view.pickingFace
-        val curve = curveUnder(at).takeIf { primary && view.pickingCurves != null }
         when {
             // A right click cancels the tool open, as Escape does: all it did taken back, and it closes (owner, 2026-11-16).
             button == PointerButton.Secondary && actions.sketch() == null && session.openTool() != null -> session.cancelTool()
@@ -1073,13 +1072,28 @@ private class ViewportGestures(private val session: Session, private val picture
                 if (primary) session.partRepeatPicked(checkNotNull(view.pickingForParts), picture().pickAt(at))
                 view.pickingForParts = null
             }
-            view.pickingCurves != null -> if (curve == null) view.pickingCurves = null else session.pickCurve(curve, adding, double)
+            view.pickingCurves != null -> pickedForPath(checkNotNull(view.pickingCurves).feature, primary, at, adding, double)
             view.sketch.placing -> if (primary) picture().placeAt(at)?.let(session::newSketchAt) else view.sketch.place(false)
             // With the rings shown, an edge or a construction line clicked is what they rotate about (report 609).
             primary && !double && session.turnsAboutClicked(picture().pickAt(at)) -> Unit
             else -> return false
         }
         return true
+    }
+
+    /**
+     * A click at [at] for [feature]'s path: on a sketch's curve, it; else, for a path that may run along edges, the
+     * model's edge there; on nothing, or with the other button, the path is done.
+     */
+    private fun pickedForPath(feature: FeatureId, primary: Boolean, at: Offset, adding: Boolean, double: Boolean) {
+        val curve = curveUnder(at).takeIf { primary }
+        val edge = (picture().pickAt(at) as? Pick.OnEdge)?.key?.takeIf { primary && curve == null && session.takesEdges(feature) }
+            ?.let(::edgeReferenceOf)
+        when {
+            curve != null -> session.pickCurve(curve, adding, double)
+            edge != null -> session.pickEdge(feature, edge, adding)
+            else -> session.view.pickingCurves = null
+        }
     }
 
     // Gives [feature], waiting for a face, what is clicked at [at]: a construction plane or line gives a mirror, a cut or a

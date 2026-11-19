@@ -5,7 +5,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
- * A sketch's regions carried along [path], kept square to it: along each line of the path they move straight, and
+ * A sketch's regions carried along [path], a sketch's curves or the part's edges, kept square to it: along each line of the path they move straight, and
  * round each arc they turn about its centre. An open path starts or ends on the regions' plane and a closed one
  * crosses it, square to it there. What they sweep is the feature's volume, made, cut, added or intersected as
  * [operation] says. [portion] is how much of the path's length they are carried along from its start, a number
@@ -25,5 +25,5 @@ data class SweepFeature(
     override fun namesRead(scripts: Frontend?): Set<String> = namesIn(portion)
 
     override val sketchesRead: List<FeatureId>
-        get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch, path.sketch)
+        get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch, (path as? PathReference.Curves)?.sketch)
 }

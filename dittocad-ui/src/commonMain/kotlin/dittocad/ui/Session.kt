@@ -920,11 +920,13 @@ class Session(
         val search = Clashing.Search(made, { id: PartId ->
             parts[id]?.evaluation ?: unevaluated.evaluation
         }, placing, before, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE)
-        if (search.done) {
-            clashing = search.found()
-            return
-        }
         clashSearch = search
+        // Where nothing runs beside the engine, the pairs are found here, and asked once something asks for them.
+        if (!evaluations.hasBesides && search.done) {
+            clashSearch = null
+            clashing = search.found()
+        }
+        if (!evaluations.hasBesides) return
         val started = TimeSource.Monotonic.markNow()
 
         // One pair behind after another while it is the search wanted, each clash shown as soon as it is found.
@@ -942,7 +944,8 @@ class Session(
                 evaluations.runBehind(asked::step, ::searchOn)
             }
         }
-        if (evaluations.hasBesides) searchOn(search)
+        // Its pairs found and the first asked behind the engine, never on the window's thread.
+        evaluations.runBehind(search::step, ::searchOn)
     }
 
     /**

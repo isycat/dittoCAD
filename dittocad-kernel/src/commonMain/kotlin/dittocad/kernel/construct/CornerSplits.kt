@@ -115,9 +115,10 @@ internal class CornerSplits(
     private fun split(corner: Vertex) {
         val round = round(corner)
         if (round.size > SPLIT) return peel(corner, round)
-        val ways = listOf(0, 1).mapNotNull { i -> wayAcross(corner, listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }) }
+        val tries = listOf(0, 1).map { i -> placings(listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }) }
+        val ways = tries.mapNotNull { wayAcross(corner, it) }
         // Where both ways meet, the way whose corners the fourth faces keep.
-        val way = ways.maxByOrNull { if (it.one.second && it.other.second) 1 else 0 } ?: refuse(corner)
+        val way = ways.maxByOrNull { if (it.one.second && it.other.second) 1 else 0 } ?: halfWay(corner, tries) ?: refuse(corner)
         val (a, b, c, d) = way.across
         val (one, other) = Vertex(way.one.first) to Vertex(way.other.first)
         // Each edge at the corner lies between two faces next to each other round it: those beside B go to the first
@@ -140,15 +141,13 @@ internal class CornerSplits(
     }
 
     /**
-     * The way [corner] splits across [across]'s first and third faces, its new corners where each three of the four
-     * now meet; between two pieces of one surface, along the line between those where it lies on the surface, or else
-     * along the seam they part on ([parted]). Null where either new corner is not found.
+     * The way [corner] splits as [placings] place it, across its faces' first and third, its new corners where each
+     * three of the four now meet; between two pieces of one surface, along the line between those where it lies on the
+     * surface, or else along the seam they part on ([parted]). Null where either new corner is not found.
      */
-    private fun wayAcross(corner: Vertex, across: List<Face>): Way? {
-        val (a, b, c, d) = across
-        // A search that runs off where nothing meets places no corner.
-        val one = tried { placed(listOf(a, b, c), d) }
-        val other = tried { placed(listOf(c, d, a), b) }
+    private fun wayAcross(corner: Vertex, placings: Placings): Way? {
+        val (across, one, other) = placings
+        val (a, _, c) = across
         val placed = if (one != null && other != null && one.first.distanceTo(other.first) > 0.0) Way(across, one, other) else null
         val middle = placed?.let { (it.one.first + it.other.first) * HALF }
         return when {
@@ -156,6 +155,32 @@ internal class CornerSplits(
             middle != null && abs(a.surface.signedDistance(middle)) <= tolerance.linear -> placed
             else -> parted(corner, across)
         }
+    }
+
+    /**
+     * The way [corner] splits where one of its new corners is placed away from it and the three faces of the other
+     * meet nowhere: those of a countersink's rim, the hole's wall, and the plate face the countersink ends on, once the
+     * plate is made thicker, as the countersink, which stays, then ends within the hole. That corner stands where the
+     * corner stood, and the edge between the two of its faces either side of the third is given up for the third face,
+     * which comes through between them ([EdgeMerges]). Of two such ways, the one whose placed corner lies further off:
+     * three faces that all stay meet where the corner stood, as loosely as a file held it. Null where no way places
+     * exactly one new corner off the corner.
+     */
+    private fun halfWay(corner: Vertex, tries: List<Placings>): Way? = tries.mapNotNull { (across, one, other) ->
+        val stood = corner.position to false
+        when {
+            coincident(across[0], across[2], tolerance) -> null
+            one != null && other == null -> Way(across, one, stood) to one.first.distanceTo(corner.position)
+            one == null && other != null -> Way(across, stood, other) to other.first.distanceTo(corner.position)
+            else -> null
+        }
+    }.filter { it.second > tolerance.linear }.maxByOrNull { it.second }?.first
+
+    /** Where each three of [across] meet for a split across its first and third, the fourth's keeping told: null where they do not. */
+    private fun placings(across: List<Face>): Placings {
+        val (a, b, c, d) = across
+        // A search that runs off where nothing meets places no corner.
+        return Placings(across, tried { placed(listOf(a, b, c), d) }, tried { placed(listOf(c, d, a), b) })
     }
 
     /**
@@ -207,6 +232,8 @@ internal class CornerSplits(
      * A split of a corner across the first and third of [across], its new corners [one] and [other], and the curve the
      * edge between them runs along, where that is no line.
      */
+    private data class Placings(val across: List<Face>, val one: Pair<Vec3, Boolean>?, val other: Pair<Vec3, Boolean>?)
+
     private class Way(val across: List<Face>, val one: Pair<Vec3, Boolean>, val other: Pair<Vec3, Boolean>, val seam: Curve? = null)
 
     /**

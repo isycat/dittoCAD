@@ -94,8 +94,10 @@ object DocumentFormat {
         val coloured = if (written < MATERIALS) materialsOf(turned) as JsonObject else turned
         // A face's rotation was a kind of its own before version ROTATIONS: each is an extension or cut of the face now.
         val rotated = if (written < ROTATIONS) rotationsAsAttributes(coloured) as JsonObject else coloured
+        // A sweep's path was a sketch's curves alone before version EDGE_PATHS; it says which it is now.
+        val paths = if (written < EDGE_PATHS) pathsOfCurves(rotated) as JsonObject else rotated
         // Move elements and spheres were kinds of their own before; each is folded into what it is now.
-        return folded(rotated, written)
+        return folded(paths, written)
     }
 
     /** [this] with the source of every code feature of every part made by [rewrite]. */
@@ -133,6 +135,17 @@ object DocumentFormat {
             JsonObject(element.mapValues { (_, value) -> turnsAboutEdges(value) })
         }
         is JsonArray -> JsonArray(element.map(::turnsAboutEdges))
+        else -> element
+    }
+
+    /** [element] with every sweep's path, a sketch's curves, saying so by its kind. */
+    private fun pathsOfCurves(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> if (element[KIND_KEY] == JsonPrimitive(SWEEP) && element[PATH] is JsonObject) {
+            JsonObject(element + (PATH to JsonObject(mapOf(KIND_KEY to JsonPrimitive(CURVES)) + checkNotNull(element[PATH] as JsonObject))))
+        } else {
+            JsonObject(element.mapValues { (_, value) -> pathsOfCurves(value) })
+        }
+        is JsonArray -> JsonArray(element.map(::pathsOfCurves))
         else -> element
     }
 
@@ -254,6 +267,9 @@ object DocumentFormat {
     private const val ROTATIONS = 123
     private const val AFTER_COMPOSITES = 128
 
+    // A sweep's path says whether it is a sketch's curves or the part's edges.
+    private const val EDGE_PATHS = 131
+
     private const val DEFINITION = "definition"
     private const val COLOUR = "colour"
     private const val FACE_COLOURS = "faceColours"
@@ -277,4 +293,7 @@ object DocumentFormat {
     private const val PLANE = "plane"
     private const val CONSTRUCTION = "construction"
     private const val FEATURE = "feature"
+    private const val SWEEP = "sweep"
+    private const val PATH = "path"
+    private const val CURVES = "curves"
 }

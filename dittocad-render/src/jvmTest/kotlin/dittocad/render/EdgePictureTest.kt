@@ -133,7 +133,45 @@ class EdgePictureTest {
         }
     }
 
+    /**
+     * Zoomed far out, a box's edges on its far side, where both faces they bound turn away from the eye, are not drawn
+     * through the faces in front of them: at each of their middles the picture is the face's own shade, no darker than
+     * the faces beside it. Its edges seen are still drawn.
+     */
+    @Test
+    fun theFarSidesEdgesDoNotShowThroughZoomedFarOut() {
+        val size = 100.0
+        val box = Solids.box(Vec3(size, size, size), "cube").orThrow()
+        val centre = Vec3(size / 2, size / 2, size / 2)
+        val camera = Camera(target = centre, distance = size * FAR_OFF, yaw = 0.6, pitch = 0.45)
+        val rgb = drawn(box, camera, "edge-far-side")
+        val middles = box.edges.map { edge -> edge.curve.point((edge.start + edge.end) / 2) }
+        // A box's edge middle lies off its centre along the outward normals of the two faces it bounds.
+        val (hidden, seen) = middles.partition { middle ->
+            listOf(Vec3.X, Vec3.Y, Vec3.Z).filter { axis -> abs((middle - centre) dot axis) > size / 4 }
+                .all { axis -> (axis * ((middle - centre) dot axis)) dot (camera.eye - middle) < 0 }
+        }
+        assertTrue(hidden.size == 3 && seen.size == 9, "${hidden.size} edges on the far side, ${seen.size} seen")
+        val dark = light(edges.argb())
+        fun lightAround(at: Vec3, reach: Int): List<Double> {
+            val pixel = checkNotNull(camera.project(at, width, height)).pixel
+            return (-reach..reach).flatMap { dx -> (-reach..reach).map { dy -> dx to dy } }.map { (dx, dy) ->
+                light(rgb[(pixel.y.roundToInt() + dy) * width + pixel.x.roundToInt() + dx])
+            }
+        }
+        hidden.forEach { middle ->
+            val face = lightAround(middle, BESIDE).max()
+            val darkest = lightAround(middle, 1).min()
+            assertTrue((face - darkest) / (face - dark) < INKED, "the far edge at $middle shows through: $darkest against $face")
+        }
+        val inked = seen.count { middle -> lightAround(middle, 1).min() - dark < (lightAround(middle, BESIDE).max() - dark) * (1 - INKED) }
+        assertTrue(inked == seen.size, "$inked of ${seen.size} edges seen are drawn")
+    }
+
     private companion object {
+        /** How far off a zoomed-out view is, in the box's sizes. */
+        const val FAR_OFF = 25.0
+
         /** The share of an edge left out at each end, where other edges meet it or, far off, run beside it. */
         const val ENDS = 0.15
 

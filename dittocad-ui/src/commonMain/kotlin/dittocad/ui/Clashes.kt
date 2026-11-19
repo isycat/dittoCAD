@@ -162,14 +162,39 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
 
         // The document's overlap warning threshold as written: a pair answered under another is asked again.
         private val threshold = document.overlapThreshold
-        private val candidates = Interference.candidates(
-            document,
-            { made.getValue(it).bodies.values },
-            placements,
-            meshOf,
-            overlapThresholdOf(document),
-            meshTolerance,
-        )
+
+        /**
+         * The pairs of parts whose boxes meet, with what [before] answered of them, found by the first [step]: behind
+         * the engine, never on the window's thread, where the RC buggy's took a gigabyte as its result came in.
+         */
+        private class Asking(val candidates: Interference.Candidates, val answers: MutableMap<Pair<PartId, PartId>, Kept>) {
+            val light = ArrayDeque(candidates.pairs.filterNot { it in answers })
+            val heavy = ArrayDeque<Pair<PartId, PartId>>()
+        }
+
+        private val pairsFound = lazy {
+            val candidates = Interference.candidates(
+                document,
+                { made.getValue(it).bodies.values },
+                placements,
+                meshOf,
+                overlapThresholdOf(document),
+                meshTolerance,
+            )
+            val answers = candidates.pairs.mapNotNull { pair ->
+                before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
+            }.toMap(LinkedHashMap())
+            Asking(candidates, answers).also { published = LinkedHashMap(answers) }
+        }
+        private val asking: Asking by pairsFound
+
+        /** Whether its pairs are found: by its first [step], or by what asks after them first. */
+        internal val begun: Boolean get() = pairsFound.isInitialized()
+
+        private val candidates get() = asking.candidates
+        private val answers get() = asking.answers
+        private val light get() = asking.light
+        private val heavy get() = asking.heavy
 
         /** How many pairs of bodies this search intersected exactly, and how many its meshes found apart: work, counted. */
         val exact: Int get() = candidates.exact
@@ -177,16 +202,11 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
 
         /** How many pairs of parts whose boxes meet there are to ask. */
         val pairs: Int get() = candidates.pairs.size
-        private val answers: MutableMap<Pair<PartId, PartId>, Kept> = candidates.pairs.mapNotNull { pair ->
-            before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
-        }.toMap(LinkedHashMap())
-        private val light = ArrayDeque(candidates.pairs.filterNot { it in answers })
 
         // The answers so far, published whole after each: a search dropped for a later one hands them on ([soFar]) from
-        // the thread that drops it, while a step behind the engine may still be finishing.
+        // the thread that drops it, while a step behind the engine may still be finishing. Null till the pairs are found.
         @Volatile
-        private var published: Map<Pair<PartId, PartId>, Kept> = LinkedHashMap(answers)
-        private val heavy = ArrayDeque<Pair<PartId, PartId>>()
+        private var published: Map<Pair<PartId, PartId>, Kept>? = null
 
         @Volatile
         private var wanted = true
@@ -251,9 +271,10 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         /**
          * [found], asked from any thread, as the last answer left it: what a later search starts from, so a pair this one
          * answered before it was dropped is not asked again. An edit made while the search ran once dropped every pair
-         * answered since the clashes were last shown, and steady edits kept the search from ever finishing.
+         * answered since the clashes were last shown, and steady edits kept the search from ever finishing. Before its
+         * pairs are found, what it began from.
          */
-        fun soFar(): Clashing = foundOf(published)
+        fun soFar(): Clashing? = published?.let(::foundOf) ?: before
 
         private fun foundOf(answers: Map<Pair<PartId, PartId>, Kept>): Clashing {
             val pairs = candidates.pairs.filter { it in answers }.associateWith { answers.getValue(it) }

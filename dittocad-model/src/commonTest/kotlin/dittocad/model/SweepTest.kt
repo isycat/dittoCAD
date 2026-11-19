@@ -62,7 +62,7 @@ class SweepTest {
     ): Pair<Part, FeatureId> {
         val (first, drawn) = before.adding("profile", SketchFeature(profile))
         val (second, along) = first.adding("path", SketchFeature(path))
-        return second.adding("swept", SweepFeature(ProfileDefinition.Sketched(drawn), PathReference(along, curves), operation))
+        return second.adding("swept", SweepFeature(ProfileDefinition.Sketched(drawn), PathReference.Curves(along, curves), operation))
     }
 
     private fun evaluate(part: Part): Evaluation = Evaluator().evaluate(part).also { evaluation ->

@@ -85,7 +85,7 @@ class ToolFocusTest {
             BlendFeature(listOf(edge), "2 mm", BlendShape.CHAMFER) to "3",
             sphere("5 mm") to "6",
             ConstructionFeature(Datum.Fixed(FixedPlane(listOf(0.0, 0.0, 0.0), listOf(1.0, 0.0, 0.0), listOf(0.0, 0.0, 1.0)))) to "4",
-            SweepFeature(ProfileDefinition.Sketched(section), PathReference(pathSketch, curves)) to "0.5",
+            SweepFeature(ProfileDefinition.Sketched(section), PathReference.Curves(pathSketch, curves)) to "0.5",
         )
     }
 

@@ -138,7 +138,7 @@ class SpaceSketchTest {
         val disc = withDisc.addingCurve { SketchCurve.Circle(it, centre, 2.0) }.first
         val (first, profile) = Part().adding("profile", SketchFeature(disc))
         val (second, along) = first.adding("path", SketchFeature(path))
-        val part = second.adding("swept", SweepFeature(ProfileDefinition.Sketched(profile), PathReference(along, lines))).first
+        val part = second.adding("swept", SweepFeature(ProfileDefinition.Sketched(profile), PathReference.Curves(along, lines))).first
         val evaluation = Evaluator().evaluate(part)
         assertEquals(emptyList(), evaluation.problems)
         val body = evaluation.bodies.values.single()

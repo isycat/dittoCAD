@@ -10,6 +10,7 @@ import dittocad.model.document.EdgeReference
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PathReference
 import dittocad.model.document.TargetMode
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
@@ -77,7 +78,11 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
         is Input.Source -> definition?.let(::sourceOf) == input
         is Input.Chain -> false
         is Input.Target -> input.body in evaluation.targetsOf(feature)?.targets.orEmpty()
-        is Input.Curve -> pathOf(feature)?.let { it.sketch == input.curve.sketch && input.curve.curve in it.curves } == true
+        is Input.Curve -> (pathOf(feature) as? PathReference.Curves)?.let {
+            it.sketch == input.curve.sketch &&
+                input.curve.curve in it.curves
+        } ==
+            true
         is Input.Region -> definition?.let(::profileOf)?.let { it.sketch == input.sketch && input.region in regionsIn(it) } == true
     }
 }
