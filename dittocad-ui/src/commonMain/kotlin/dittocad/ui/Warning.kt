@@ -56,17 +56,23 @@ internal fun Session.warnings(): List<Warning> =
         listOfNotNull(stillComparing()?.let(::Warning)) + notCompared().map(::Warning)
 
 /**
+ * The overlaps no thicker than the document's overlap warning threshold, largest first, each named by its two parts as a
+ * warning is, and picked as one is: no warnings, so not counted on the sign, but listed under their count at its foot.
+ */
+internal fun Session.thinnerRows(): List<Warning> = thinnerOverlaps().map { clash -> Warning(clashInWords(clash)) { showClash(clash) } }
+
+/**
  * The warning sign and how many warnings there are, at the left of the view's foot beside the status, only where there
  * are any: overlaps ignored or no thicker than the threshold are no warnings, so they alone never show the sign. A click
  * lists the warnings, and picking one does what it does ([Warning.pick]); the overlaps not warned of are counted at the
- * list's foot.
+ * list's foot, those no thicker than the threshold listed there by their parts too.
  */
 @Composable
 internal fun WarningsSign(session: Session) {
     val warnings = session.warnings()
     if (warnings.isEmpty()) return
     val ignored = session.ignoredClashes()
-    val thinner = session.thinnerClashes()
+    val thinner = session.thinnerOverlaps()
     var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Box {
@@ -95,8 +101,17 @@ internal fun WarningsSign(session: Session) {
             if (ignored > 0) {
                 Caption(ignoredInWords(ignored), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             }
-            if (thinner > 0) {
-                Caption(thinnerInWords(thinner, session.document.overlapThreshold), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            if (thinner.isNotEmpty()) {
+                Caption(
+                    thinnerInWords(thinner.size, session.document.overlapThreshold),
+                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+                session.thinnerRows().forEach { overlap ->
+                    WarningRow(overlap) {
+                        open = false
+                        overlap.pick?.invoke()
+                    }
+                }
             }
         }
     }

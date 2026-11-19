@@ -47,17 +47,14 @@ class HoldInputsTest {
 
     @Test
     fun aRightClickOnAToolWithAHoldMenuOpensIt() = uiTest {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        val workspace = Workspace(sample)
-        sample.view.select(Selection.Empty)
+        part.newSketch()
         setContent { App(workspace) }
-        val before = sample.part.features.size
-        val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
-        val button = onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id))
-        button.performMouseInput { click(center, MouseButton.Secondary) }
+        val circle = SketchCommands.toolCommand(SketchTool.CIRCLE)
+        onNodeWithContentDescription(SketchTool.CIRCLE.title + keysOf(workspace, circle))
+            .performMouseInput { click(center, MouseButton.Secondary) }
         waitForIdle()
-        assertEquals(HoldTools.PLANE, workspace.holdMenus.open)
-        assertEquals(before, sample.part.features.size, "and nothing is made")
+        assertEquals(SketchWays.of(SketchTool.CIRCLE), workspace.holdMenus.open)
+        assertEquals(SketchTool.SELECT, part.view.sketch.tool, "and no tool is taken")
     }
 
     @Test

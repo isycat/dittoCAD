@@ -2,16 +2,14 @@
 @{
     # A worktree of this repo the script owns: it is checked out detached at each build.
     Worktree   = 'D:\workspace\dittoCAD-exe'
-    # Where the launcher dittoCAD.exe, current.txt and images\<time>\ go.
-    Install    = 'D:\workspace\dittoCAD\dittocad-desktop\build\launch4j'
     # The JDK the app image ships (jlinked from it).
     RuntimeJdk = 'D:/workspace/zz-scratch/exe-jdk28/jdk-28'
-    # State, logs, failed-<time> evidence and the built launcher.
+    # State, logs, failed-<time> evidence and the packed exe before it is installed.
     StateDir   = 'D:\workspace\zz-scratch\exe-deploy'
-    # Optional: where the portable exes go (dittoCAD.exe with Java bundled, dittoCAD-nojre.exe), a folder outside
-    # every checkout and build folder, so a taskbar pin of it keeps working.
+    # The only install: where dittoCAD.exe (the app with its Java runtime, one file) goes, a folder outside every
+    # checkout and build folder, so a taskbar pin of it keeps working. Leave it out to only build and check.
     PortableDir = 'D:\workspace\dittoCAD-dist'
-    # Optional: the launcher's icon.
+    # Optional: the exe's icon.
     Icon       = ''
     # Optional: STEP files the window and UI checks open after the sample, and the AOT cache is trained on. Only read.
     StepFiles  = @()
@@ -29,6 +27,6 @@
     # links, Ctrl on a face adding a part. It opens the file on its own, the engine behind, and waits up to 5 minutes for
     # the clash search's first warnings.
     # @{ File = '<step file>'; Edits = @('ball-cut', 'sketch-bar', 'pattern-parts') }
-    # @{ File = '<assembly step file>'; Edits = @('assembly-reports') }
+    # @{ File = '<assembly step file>'; Edits = @('assembly-reports', 'delete-linked') }
     UiEdits    = @()
 }

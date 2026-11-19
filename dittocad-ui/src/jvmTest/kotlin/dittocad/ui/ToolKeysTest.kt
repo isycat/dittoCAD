@@ -14,13 +14,15 @@ import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §2: a tool tapped is used once and ends, but a line repeats as the setting says; held past the
  * long-press time it is used as often as wanted and ends as its key is let go; a key's repeats while held run nothing
- * again. A tool with a hold menu acts as its key is let go: tapped, as a click does; held, by opening its menu.
+ * again. A sketch tool with ways held and let go unused opens its menu. A construction tool acts as its key is let go
+ * when tapped, as a click does, and opens when held.
  */
 @OptIn(ExperimentalTestApi::class)
 class ToolKeysTest {
@@ -86,19 +88,48 @@ class ToolKeysTest {
     }
 
     @Test
-    fun aHoldMenuToolActsAsItsKeyIsLetGo() {
+    fun aConstructionToolActsAsItsKeyIsLetGoOrOpensWhenHeld() {
         val before = part.part.features.size
         keys.down(workspace, "P", Commands.ADD_PLANE)
-        assertEquals(before, part.part.features.size, "nothing until it is let go")
+        assertNull(part.openTool(), "nothing until it is let go")
         keys.up(workspace, "P")
-        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "tapped with nothing picked: its menu, as a click on the tool opens")
-        workspace.holdMenus.close()
+        assertIs<OpenTool.Construct>(part.openTool(), "tapped with nothing picked: the tool opens, as a click on it does")
+        assertNull(workspace.holdMenus.open)
+        part.cancelTool()
         keys.down(workspace, "P", Commands.ADD_PLANE)
         keys.recognise(workspace, checkNotNull(keys.held))
         assertTrue(keys.holding(Commands.ADD_PLANE), "held: its button lights")
+        assertIs<OpenTool.Construct>(part.openTool(), "and the tool opens")
         keys.up(workspace, "P")
-        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "and its menu opens as it is let go")
+        assertNull(workspace.holdMenus.open, "no menu as it is let go")
         assertEquals(before, part.part.features.size)
+    }
+
+    @Test
+    fun aSketchToolHeldAndLetGoUnusedOpensItsMenuAndUsedDoesNot() {
+        part.newSketch()
+        val circle = SketchCommands.toolCommand(SketchTool.CIRCLE)
+        keys.down(workspace, "C", circle)
+        keys.recognise(workspace, checkNotNull(keys.held))
+        keys.up(workspace, "C")
+        assertEquals(SketchWays.of(SketchTool.CIRCLE), workspace.holdMenus.open, "held and let go unused: its menu, to choose a way")
+        assertEquals(SketchTool.SELECT, part.view.sketch.tool, "and the tool held ends")
+        workspace.holdMenus.keys(workspace, "3")
+        assertEquals(SketchTool.CIRCLE_3_POINTS, part.view.sketch.tool, "a way's letter takes it")
+        part.view.sketch.use(SketchTool.SELECT)
+        keys.down(workspace, "C", circle)
+        keys.recognise(workspace, checkNotNull(keys.held))
+        circle(0.0)
+        circle(20.0)
+        keys.up(workspace, "C")
+        assertEquals(2, curves(), "held: as many circles as wanted")
+        assertNull(workspace.holdMenus.open, "used while held: no menu")
+        keys.down(workspace, "C", circle)
+        keys.recognise(workspace, checkNotNull(keys.held))
+        click(40.0, 0.0)
+        keys.up(workspace, "C")
+        assertNull(workspace.holdMenus.open, "a circle begun counts as used")
+        assertEquals(SketchTool.SELECT, part.view.sketch.tool)
     }
 
     @Test
@@ -114,6 +145,10 @@ class ToolKeysTest {
         waitForIdle()
         assertEquals(SketchTool.SELECT, part.view.sketch.tool, "let go, the tool ends")
         assertNull(keys.held)
+        assertEquals(SketchWays.of(SketchTool.CIRCLE), workspace.holdMenus.open, "held and let go unused: its menu opens")
+        workspace.popups.closeNewest()
+        waitForIdle()
+        assertNull(workspace.holdMenus.open, "Escape closes it")
         window.performKeyInput { pressKey(Key.C) }
         waitForIdle()
         assertEquals(SketchTool.CIRCLE, part.view.sketch.tool)

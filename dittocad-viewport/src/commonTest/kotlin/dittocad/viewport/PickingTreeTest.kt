@@ -2,8 +2,11 @@ package dittocad.viewport
 
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
+import dittocad.kernel.mesh.movedTo
+import dittocad.kernel.topology.transformed
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,6 +45,30 @@ class PickingTreeTest {
             val ray = Ray(origin, (target - origin).normalized())
             val everyFace = picking.hitsAlong(ray).firstOrNull()
             assertEquals(everyFace, picking.hitAt(ray), "the ray from $origin to $target")
+        }
+    }
+
+    // The same bodies moved as a part placed elsewhere is: each mesh its source's moved, as the view draws other parts.
+    private val placed = Transform.rotation(Vec3(0.3, 0.2, 1.0).normalized(), 0.7, Vec3(2.0, 3.0, 0.0)) after
+        Transform.translation(Vec3(1.5, -2.0, 0.5))
+    private val moved = Scene(
+        scene.bodies.map { body ->
+            val to = body.body.transformed(placed)
+            SceneBody(body.id, to, body.mesh.movedTo(to, body.body, placed), grey)
+        },
+    )
+
+    @Test
+    fun aMovedMeshIsBoundedByItsSourcesBoxesMovedAndARayFindsWhatMeasuringEveryFaceFinds() {
+        val picking = Picking(moved)
+        val faces = moved.bodies.sumOf { body -> body.mesh.faces.count { it.positions.isNotEmpty() } }
+        assertEquals(8L * faces, picking.work.count, "eight corners a face, no point of it moved to bound it")
+        val random = Random(363)
+        repeat(400) {
+            val origin = placed.point(Vec3(random.nextDouble(-5.0, 13.0), random.nextDouble(-5.0, 17.0), random.nextDouble(4.0, 12.0)))
+            val target = placed.point(Vec3(random.nextDouble(0.0, 8.0), random.nextDouble(0.0, 12.0), random.nextDouble(0.0, 1.5)))
+            val ray = Ray(origin, (target - origin).normalized())
+            assertEquals(picking.hitsAlong(ray).firstOrNull(), picking.hitAt(ray), "the ray from $origin to $target")
         }
     }
 

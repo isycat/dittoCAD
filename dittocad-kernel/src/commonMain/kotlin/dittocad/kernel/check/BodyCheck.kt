@@ -97,6 +97,7 @@ object BodyCheck {
         tolerance: Tolerance,
         onItsWay: Boolean = false,
         loosened: Map<Vertex, Double> = emptyMap(),
+        carried: Map<Edge, Double> = emptyMap(),
     ): List<Finding> {
         val check = { body: Body -> findings(body, Tasks.ONE_BY_ONE, crossings = !onItsWay) { tolerance } }
         val found = findings(result, Tasks.ONE_BY_ONE, crossings = !onItsWay, before = operands) { tolerance }
@@ -106,11 +107,11 @@ object BodyCheck {
         val loose = operands.flatMap { it.looseness.entries }
         return found.filterNot { finding ->
             val at = finding.at ?: return@filterNot false
-            val carried = before[finding.said.texts.first()].orEmpty().any { old ->
+            val inherited = before[finding.said.texts.first()].orEmpty().any { old ->
                 old.at!!.distanceTo(at) <= near && finding.said.lengths().zip(old.said.lengths()).all { (now, was) -> now <= was + near }
             }
-            carried || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened, tolerance) ||
-                alongAnOperand(finding, at, result, operands, tolerance)
+            inherited || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened, tolerance) ||
+                alongAnOperand(finding, at, result, operands, tolerance) || looseAsBefore(finding, at, carried, tolerance)
         }
     }
 
@@ -125,6 +126,16 @@ object BodyCheck {
         return operands.any { operand ->
             operand.faces.any { face -> face.surface == surface && face.edges.any { it.distanceTo(at) <= tolerance.linear } }
         }
+    }
+
+    /**
+     * Whether [finding], an edge off a face at [at], the edge's middle, is an edge an operation carried whole that lies
+     * no further off than the edge it was ([carried]): a file's loose edge moved with its faces stays as loose.
+     */
+    private fun looseAsBefore(finding: Finding, at: Vec3, carried: Map<Edge, Double>, tolerance: Tolerance): Boolean {
+        if (!finding.said.texts.first().startsWith(EDGE_OFF_A_FACE)) return false
+        val gap = finding.said.lengths().firstOrNull() ?: return false
+        return carried.any { (edge, by) -> edge.midpoint == at && gap <= by * FIT_MARGIN + tolerance.linear }
     }
 
     /**

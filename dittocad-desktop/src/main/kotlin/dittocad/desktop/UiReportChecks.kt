@@ -21,6 +21,7 @@ import dittocad.ui.Session
 import dittocad.ui.WARNINGS
 import dittocad.ui.WARNING_ROW
 import dittocad.ui.change
+import dittocad.ui.question
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
 import dittocad.viewport.Framing
@@ -39,6 +40,7 @@ import kotlin.math.roundToInt
 
 internal const val ASSEMBLY_REPORTS = "assembly-reports"
 internal const val SUPPRESS_SEVERAL = "suppress-several"
+internal const val DELETE_SEVERAL = "delete-several"
 
 /** How long the clash search of an assembly may take to show its first warnings. */
 private const val WARNINGS_SECONDS = 300L
@@ -144,6 +146,35 @@ internal fun UiRun.suppressSeveral(): String {
         if (step != said) fail("$name: the undo step is \"$step\", not \"$said\"")
     }
     return "two boxes picked, Suppress and Suppress again: \"Suppress 2 elements\", \"Unsuppress 2 elements\", each one step"
+}
+
+/**
+ * `delete-several`: two volumes picked together on the model are both deleted by Delete, as one step to undo, and one
+ * undo brings both back (every action takes the whole selection, docs/ux-standards.md section 14).
+ */
+internal fun UiRun.deleteSeveral(): String {
+    val (session, _) = boxDocument()
+    step("a second box") {
+        val (part, _) = session.part.adding("Second box", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "50 mm"))
+        session.change(part)
+    }
+    settled(session, "the second box made").takeIf { it.isNotEmpty() }?.let { fail("$name: the second box: ${it.joinToString("; ")}") }
+    val before = step("the document") { session.document }
+    val bodies = step("picking both volumes on the model") {
+        session.evaluation.bodies.keys.toList().also { session.view.select(Selection.Bodies(it)) }
+    }
+    if (bodies.size < 2) fail("$name: ${bodies.size} volumes to pick, not 2")
+    if (!step("Delete") { workspace.runCommand(Commands.DELETE) }) fail("$name: Delete did not run on two volumes picked")
+    step("deleting what builds on them too, where asked") {
+        session.question()?.answers?.firstOrNull { it.default }?.give()
+    }
+    settled(session, "deleted")
+    val left = step("the volumes left") { session.evaluation.bodies.keys.filter { it in bodies } }
+    if (left.isNotEmpty()) fail("$name: Delete left $left of the volumes picked")
+    step("one undo") { session.undo() }
+    settled(session, "undone")
+    if (step("the document after undo") { session.document } != before) fail("$name: one undo did not bring both volumes back")
+    return "two volumes picked on the model, Delete: both gone as one step, one undo brings both back"
 }
 
 private fun partName(session: Session, part: PartId) = session.document.parts.firstOrNull { it.id == part }?.name ?: part.value

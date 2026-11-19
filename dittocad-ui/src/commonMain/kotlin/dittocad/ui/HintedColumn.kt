@@ -81,7 +81,9 @@ fun HintedColumn(
     val state = rememberScrollState()
     Box {
         Column(
-            Modifier.fadedEnds(state).then(modifier).verticalScroll(state).middleClickAutoScroll(state).padding(bottom = after),
+            Modifier.fadedEnds(
+                state,
+            ).then(modifier).scrollsWhileDragging(state).verticalScroll(state).middleClickAutoScroll(state).padding(bottom = after),
             horizontalAlignment = horizontalAlignment,
             content = content,
         )
@@ -103,7 +105,7 @@ fun HintedLazyColumn(
 ) {
     Box {
         LazyColumn(
-            Modifier.fadedEnds(state).then(modifier).middleClickAutoScroll(state),
+            Modifier.fadedEnds(state).then(modifier).scrollsWhileDragging(state).middleClickAutoScroll(state),
             state,
             contentPadding = PaddingValues(bottom = after),
             content = content,

@@ -136,11 +136,7 @@ object Rounds {
     private fun turnedIn(seen: Seen, face: Face, chain: Set<Face>): Round? {
         val (neighbours, tolerance) = seen.neighbours to seen.tolerance
         val radius = radiusOf(face.surface) ?: return null
-        val railed = face.edges.mapNotNull { edge ->
-            neighbours[edge]?.firstOrNull { it !== face && it !in chain }
-                ?.takeIf { smooth(face, it, edge) && runsAlong(face.surface, edge.curve) }
-                ?.let { edge to it }
-        }
+        val railed = railsOf(seen, face, chain)
         val (near, far) = sidesOf(face, railed) ?: seen.takeIf { it.swept }?.let { outerOf(face, railed) } ?: return null
         val sides = near.map { it.second.name }.toSet() to far.map { it.second.name }.toSet()
         val supports = sides.first + sides.second
@@ -150,6 +146,19 @@ object Rounds {
         // An outside edge's round faces away from the axis its arc turns about: its own surface's normal, unturned.
         return Round(face.name, sides, Arc(radius, sweep, face.forward), railed.map { it.first }.toSet(), chain.names()).takeIf {
             sides.first.none { it in sides.second } && across.none { it.curve is Line && radius > it.length(tolerance) }
+        }
+    }
+
+    /**
+     * The rails of the fillet [face] among [chain], each with the face it runs smoothly into: a fillet a file wrote in
+     * pieces of one surface, parted along a line of it, has its rails among all of them.
+     */
+    private fun railsOf(seen: Seen, face: Face, chain: Set<Face>): List<Pair<Edge, Face>> {
+        val pieces = chain.filter { it === face || (it.surface == face.surface && it.forward == face.forward) }
+        return pieces.flatMap { piece -> piece.edges.map { edge -> piece to edge } }.mapNotNull { (piece, edge) ->
+            seen.neighbours[edge]?.firstOrNull { it !== piece && it !in chain }
+                ?.takeIf { smooth(piece, it, edge) && runsAlong(face.surface, edge.curve) }
+                ?.let { edge to it }
         }
     }
 
@@ -241,6 +250,8 @@ object Rounds {
                             // no rail of either, as the one over a round meets the next where the faces under them
                             // cross: a fillet it runs out on along its side is one it rounds.
                             seen.sweptOf(member) != null || seen.sweptOf(it) != null -> sweptMeets(seen, member, it, edge, found)
+                            // Two pieces of one fillet a file parted along a line of it, each running into one side.
+                            piecesOf(member, it, edge) -> true
                             // Two that touch along a rail of either, as an inside round running out on an outside one,
                             // round different edges.
                             listOf(member, it).any { either -> runsAlong(either.surface, edge.curve) } -> false
@@ -271,6 +282,10 @@ object Rounds {
         val mitre = { !smooth(member, other, edge) && both.none { railOf(seen, it, edge) } && roundIn(seen, other, found + other) != null }
         return both.all { endOf(seen, it, edge) } || mitre()
     }
+
+    /** Whether [a] and [b] are pieces of one cylinder or torus that meet smoothly across [edge], a line or circle of it along its rails. */
+    private fun piecesOf(a: Face, b: Face, edge: Edge): Boolean =
+        a.surface == b.surface && a.forward == b.forward && runsAlong(a.surface, edge.curve) && smooth(a, b, edge)
 
     /** Whether [edge] runs along [face] as a rail of a fillet does: smoothly into the face across it. */
     private fun railOf(seen: Seen, face: Face, edge: Edge): Boolean =

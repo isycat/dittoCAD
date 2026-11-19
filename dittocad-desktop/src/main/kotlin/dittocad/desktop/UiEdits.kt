@@ -65,6 +65,8 @@ private const val MOVE_PAST_CUTTER = "move-past-cutter"
 private const val FACE_SIZES = "face-sizes"
 private const val PART_DRAG = "part-drag"
 private const val FLOWS_WALK = "flows-walk"
+private const val SHOTS = "shots"
+private const val DELETE_LINKED = "delete-linked"
 
 /**
  * The edits `--ui-check <png> --ui-edit <edit> ... <file>` makes on each file, in the window off-screen, each through the
@@ -99,6 +101,8 @@ private const val FLOWS_WALK = "flows-walk"
  *   and 639: the warnings, the inspector's marks, links and shared settings, and Ctrl on a face adding a part ([assemblyReports]).
  * - `suppress-several`: two boxes in a new document suppressed and unsuppressed together, one step each ([suppressSeveral]).
  * - `part-drag`: a part not picked dragged, Escape mid-drag, dragged again and undone ([partDrag]).
+ * - `delete-linked`: linked parts, their sources, held parts and assemblies of them deleted and undone ([deleteLinked]).
+ * - `shots`: pictures of the model framed whole and close up, at twice the density ([shots]).
  * - `flows-walk`: everyday flows on the file opened, each written as ok or a gap, never stopping the check ([flowsWalk]).
  * - `split-circle`: a file whose rim is written as two half circles opened: the rim is one closed circle ([splitCircle]).
  * - `parameter-lock`: a box whose depth is a parameter, thickness, in a new document: a closed lock on thickness and the
@@ -131,18 +135,21 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == FACE_SIZES -> faceSizes()
             edit == ASSEMBLY_REPORTS -> assemblyReports(session)
             edit == SUPPRESS_SEVERAL -> suppressSeveral()
+            edit == DELETE_SEVERAL -> deleteSeveral()
             edit == PART_DRAG -> partDrag(session)
             edit == FLOWS_WALK -> flowsWalk(session)
             edit == SPLIT_CIRCLE -> splitCircle()
             edit == PARAMETER_LOCK_CHECK -> parameterLock()
             edit == ASSEMBLY_PARAMETERS_CHECK -> assemblyParameters()
             edit == INHERITED_MATERIAL_CHECK -> inheritedMaterial()
+            edit == SHOTS -> shots()
+            edit == DELETE_LINKED -> deleteLinked(session)
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
                     "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
                     "$PARALLEL_LINK, $MOVE_FACE, $MOVE_PAST_CUTTER, " +
-                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $PART_DRAG, $SPLIT_CIRCLE, " +
-                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK or $FLOWS_WALK",
+                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $DELETE_SEVERAL, $PART_DRAG, $SPLIT_CIRCLE, " +
+                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK, $SHOTS, $DELETE_LINKED or $FLOWS_WALK",
             )
         }.also { println("UI edit: $name $it") }
     }

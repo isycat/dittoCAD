@@ -176,7 +176,8 @@ private class Offsetting(
      * meet, the meeting nearest where either copy's end would be on its own.
      */
     fun corners(sketch: SketchDefinition): SketchDefinition? {
-        val shared = curves.flatMap(SketchCurve::ends).groupingBy { it }.eachCount().filterValues { it == 2 }.keys
+        // Each curve counted once at a point: one whose two ends are the same point shares that corner with no other.
+        val shared = curves.flatMap { it.ends.distinct() }.groupingBy { it }.eachCount().filterValues { it == 2 }.keys
         return shared.fold(sketch as SketchDefinition?) { next, corner ->
             next ?: return null
             val (first, second) = curves.filter { corner in it.ends }

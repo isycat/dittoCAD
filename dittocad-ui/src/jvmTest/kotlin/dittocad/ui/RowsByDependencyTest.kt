@@ -68,12 +68,16 @@ class RowsByDependencyTest {
         assertEquals("\"boss\" comes after \"profile\", which it builds on", back.why)
     }
 
-    /** A sketch on a face of a block inside a composite is made in the block's element, and listed after the block. */
+    /**
+     * A sketch on a face of a block inside a composite is made in the block's element, and listed after the block; the
+     * other block stands apart, so Combine children leaves the block a volume of its own there.
+     */
     @Test
     fun aSketchOnAFaceStandsWithWhatMadeTheFace() {
         val (one, outer) = Part().addingElement("outer")
         val (two, inner) = one.addingElement("inner", outer)
-        val part = two.adding("block", block, element = inner).first.adding("other", block.copy(distance = "4 mm"), element = inner).first
+        val apart = block.copy(distance = "4 mm", origin = listOf("40 mm", "0 mm", "0 mm"))
+        val part = two.adding("block", block, element = inner).first.adding("other", apart, element = inner).first
         val session = Session(part, "rows")
         session.newSketch(faceLink = FaceLink(BodyId("F1"), "F1.top"))
         val made = session.part.features.last()

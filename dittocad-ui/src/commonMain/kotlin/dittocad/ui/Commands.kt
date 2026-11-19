@@ -17,6 +17,7 @@ import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.CenterFocusWeak
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -49,6 +50,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tab
+import androidx.compose.material.icons.outlined.UnfoldLess
+import androidx.compose.material.icons.outlined.UnfoldMore
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.ViewWeek
 import androidx.compose.material.icons.outlined.Visibility
@@ -62,6 +65,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
@@ -73,7 +77,6 @@ import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
-import dittocad.model.evaluation.partsWithin
 import kotlin.reflect.KClass
 
 /**
@@ -216,6 +219,11 @@ object Commands {
     const val ADD_BOX = "create.box"
     const val ADD_CYLINDER = "create.cylinder"
     const val ADD_SPHERE = "create.sphere"
+    const val ADD_CODE = "create.code"
+    const val FOLD = "element.fold"
+    const val UNFOLD = "element.unfold"
+    const val FOLD_ALL = "element.fold-all"
+    const val UNFOLD_ALL = "element.unfold-all"
     const val CUT_BOX = "create.cut-box"
     const val ADD_TO_BOX = "create.add-box"
     const val ADD_PLANE = "create.plane"
@@ -322,36 +330,23 @@ object Commands {
             EDIT,
             Icons.Outlined.Delete,
             forSelection = true,
+            // What is selected, whole: one thing or many, in the elements panel or on the model ([deletion]).
             available = {
                 it.hasPart { session ->
                     session.sketchPicks().isNotEmpty() ||
-                        (
-                            session.view.sketch.feature == null &&
-                                (
-                                    session.selectedFeature() != null || session.selectedElement() != null ||
-                                        (session.view.selection is Selection.Rows && !session.view.selection.picksOnModel) ||
-                                        session.view.selection is Selection.Faces
-                                    )
-                            ) ||
-                        session.removablePart() != null || session.removableAssembly() != null
+                        (session.view.sketch.feature == null && !session.deletion().isEmpty)
                 }
             },
         ) { workspace ->
             val session = workspace.session
             val sketch = session.view.sketch
             val open = sketch.feature
-            when {
-                open != null -> {
-                    val picked = sketch.picked
-                    session.editSketch(open) { it.without(picked) }
-                    sketch.pick(null, adding = false)
-                }
-                session.removablePart() != null -> session.removePart(checkNotNull(session.removablePart()))
-                session.removableAssembly() != null -> session.removeAssembly(checkNotNull(session.removableAssembly()))
-                session.view.selection is Selection.Rows -> session.deleteMembers(membersOf(session.view.selection))
-                session.selectedElement() != null -> session.deleteElement(checkNotNull(session.selectedElement()))
-                session.selectedFeature() != null -> session.delete(checkNotNull(session.selectedFeature()))
-                else -> session.deleteMakersOf(session.view.selection.picks.faces)
+            if (open != null) {
+                val picked = sketch.picked
+                session.editSketch(open) { it.without(picked) }
+                sketch.pick(null, adding = false)
+            } else {
+                session.delete(session.deletion())
             }
         },
         Command(
@@ -546,10 +541,8 @@ object Commands {
             SELECTION,
             Icons.Outlined.AccountTree,
             forSelection = true,
-            available = {
-                it.onPart { session -> session.view.selection !is Selection.Feature && featureOf(session.view.selection) != null }
-            },
-        ) { it.session.view.select(Selection.Feature(checkNotNull(featureOf(it.session.view.selection)))) },
+            available = { it.onPart { session -> session.makersPicked().let { it.isNotEmpty() && rowsOf(it) != session.view.selection } } },
+        ) { it.session.view.select(rowsOf(it.session.makersPicked())) },
     ) + convertCommand(ELEMENT) + listOf(
         Triple(FILLET, BlendShape.FILLET, Icons.Outlined.RoundedCorner),
         Triple(CHAMFER, BlendShape.CHAMFER, Glyphs.Chamfer),
@@ -709,7 +702,28 @@ object Commands {
             }
         } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }) {
             it.session.add("sphere", sphere(RADIUS))
+        } + Command(ADD_CODE, "Add code element", CREATE, Icons.Outlined.Code, available = { it.hasPart() }) {
+            // A volume written as code, its size a parameter, open to edit: the code beside the model.
+            it.session.add("code", CodeFeature(CODE_START))
         } + listOf(
+            // The elements panel's rows folded and opened by key, as a code editor folds (owner, 2026-11-19).
+            Command(FOLD, "Fold", ELEMENT, Icons.Outlined.UnfoldLess, available = {
+                it.onPart { session -> session.foldRows(open = false, picked = true, apply = false) }
+            }) {
+                it.session.foldRows(open = false, picked = true)
+            },
+            Command(UNFOLD, "Unfold", ELEMENT, Icons.Outlined.UnfoldMore, available = {
+                it.onPart { session -> session.foldRows(open = true, picked = true, apply = false) }
+            }) {
+                it.session.foldRows(open = true, picked = true)
+            },
+            Command(FOLD_ALL, "Fold all", ELEMENT, Icons.Outlined.UnfoldLess, available = {
+                it.hasPart()
+            }) { it.session.foldRows(open = false, picked = false) },
+            Command(UNFOLD_ALL, "Unfold all", ELEMENT, Icons.Outlined.UnfoldMore, available = {
+                it.hasPart()
+            }) { it.session.foldRows(open = true, picked = false) },
+        ) + listOf(
             // A tap runs the one way the selection allows, or else opens its menu, every way of which opens as an operation.
             Command(ADD_PLANE, "Add construction plane", CREATE, iconOf(Datum.Plane()), available = { it.hasPart() }) {
                 it.tapTool(HoldTools.PLANE)
@@ -761,14 +775,17 @@ internal fun Workspace.onPart(test: (Session) -> Boolean) = hasPart { session ->
 /** The document in front, which a command for one is only available with. */
 internal val Workspace.session: Session get() = checkNotNull(front) { "no document is in front" }
 
-private fun Session.selectedFeature() = (view.selection as? Selection.Feature)?.id
+/** The features that made each thing picked, once each, as rows of the elements panel. */
+private fun Session.makersPicked(): List<Selection> = view.selection.items.mapNotNull(::featureOf).distinct().map(Selection::Feature)
 
 /** The feature whose volume is picked, as a body or as the feature itself, where it made or acted with one. */
 private fun Session.pickedVolume(): Repeated? = repeatedOf(view.selection)
 
-// What [picked] repeats: a body whole, as every other feature leaves it, or a feature's volume; null for anything else.
+// What [picked] repeats: a body whole, as every other feature leaves it, an element's one solid, as a composite whose
+// pieces are joined is one, or a feature's volume; null for anything else.
 private fun Session.repeatedOf(picked: Selection): Repeated? = when (picked) {
     is Selection.Body -> Repeated(picked.id.creator, picked.id)
+    is Selection.Element -> evaluation.elementBodies[picked.id]?.keys?.singleOrNull()?.let { Repeated(it.creator, it) }
     is Selection.Feature -> Repeated(picked.id).takeIf { part.featureOrNull(picked.id)?.definition !is ConstructionFeature }
     else -> null
 }?.takeIf { volumesOf(it).isNotEmpty() }
@@ -828,19 +845,9 @@ private fun Session.blendable() = Blended(
     pickedBodies(),
 )
 
-private fun Session.selectedElement() = (view.selection as? Selection.Element)?.id
-
 // What has a name to rename in place: an assembly, a part, an element or a volume.
 private fun Selection.renamable() =
     this is Selection.Element || this is Selection.Feature || this is Selection.Part || this is Selection.Assembly
-
-/** The part selected, where the document has another: a document keeps at least one. */
-private fun Session.removablePart() = (view.selection as? Selection.Part)?.id?.takeIf { document.parts.size > 1 }
-
-/** The assembly selected, where the document has a part outside it: a document keeps at least one. */
-private fun Session.removableAssembly() = (view.selection as? Selection.Assembly)?.id?.takeIf { assembly ->
-    document.partsWithin(assembly).size < document.parts.size
-}
 
 // What Delete takes out of the open sketch: its picked points, curves and constraints. A region is what its curves
 // close, with nothing of its own to take out.
@@ -888,6 +895,9 @@ private fun Session.selectedShown() = view.shownBy(view.selection)
 // What a primitive added from a command is drawn at; each size is an expression the user edits from there.
 private const val SIZE = "20 mm"
 private const val RADIUS = "10 mm"
+
+/** What a code element added starts as: a box sized by a parameter, to change and build on. */
+private const val CODE_START = "val size by param(20.mm)\nval box by volume(box(size, size, size))\n"
 
 /** The bodies and volumes a command adds at the origin, each a profile swept along Z. */
 private enum class Primitive(

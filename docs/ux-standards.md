@@ -220,8 +220,13 @@ the pointer.
   recognised. While the key is held:
   - the tool can be used again and again: a circle, then another circle, without pressing anything;
   - releasing the key ends the tool, as a tapped tool ends after its one use.
-- **Hold, unused, then release**, on a tool with a hold menu ([§3](#3-hold-menus)): the hold menu opens when the key
-  is released. If the tool was used while the key was held, the menu does not open.
+- **Hold, unused, then release**, on a sketch tool with a hold menu ([§3](#3-hold-menus)): the hold menu opens when
+  the key is released, so a way can be chosen. If the tool was used while the key was held (a curve drawn, or one begun),
+  the menu does not open. Held, the tool still repeats; both behaviours stay.
+- **A construction tool's key held** (P, L, O) opens the tool at the hold time, with its way chosen in it or inferred
+  from what is picked in it ([§3](#3-hold-menus)); no menu opens, whatever is picked. While the key is held the tool
+  repeats: each one made (Enter or a click on empty space) opens it again, its way kept and nothing picked. Let go, it
+  stays open for one more and then ends (InferredToolsTest).
 - **No sticky input.** Nothing stays in effect after the input that made it has ended, unless the user turned it on
   where they can see it (a setting, a toggle that shows lit). A held key's effect ends with its release; a modifier is
   read while held, never latched; a tool does not stay armed after its key is released; a text field does not keep
@@ -249,17 +254,26 @@ click on the button's corner round the mark (14 dp; the report of 2026-11-17, th
 - **Each way is a command of its own**, with its name ("Plane from 3 points"), its icon, and its own rebindable key;
   the palette (Ctrl+Space) lists each one. Its tooltip, its palette row and its menu row name the keys that reach it:
   its own, or its tool's key and then its letter in the menu, "P, F" (owner report 627; HoldInputsTest).
-- **Every way can be chosen, whatever is picked.** The menu's rows never move, vanish or grey out (the layout never
-  shifts); the first row the picks place is lit. A way chosen whose picks place it is placed at once. A way chosen
+- **Every way can be chosen, whatever is picked.** An every-way menu's rows never move, vanish or grey out (the
+  layout never shifts); the first row the picks place is lit. Each way of an inferred tool is chosen in the tool. A way chosen whose picks place it is placed at once. A way chosen
   whose picks are not all there opens as an operation ([§11](#11-tools-open-set-up-show-confirm)), what is picked
   already its first picks: the heads-up place and its panel say what it waits for ("Pick 3 points"), each click on the
   model is added to its picks, or taken out where it was there, in any order, what it places shows as soon as they
   place something, and Enter or Apply makes it one edit while Escape, Cancel or a right click takes it all back (owner
   report 607; ConstructionOperationTest).
-- **One valid way runs at once.** A tap (click or key) on the tool:
-  - runs the one way the selection places, if there is exactly one, without opening the menu, and says which it chose
-    ([§5](#5-inferred-actions-say-what-they-did));
-  - otherwise opens the menu, nothing picked included (report 606).
+- **Each tool says how it offers its ways** (`HoldKind`):
+  - **Every way** (the sketch's rectangle, circle, arc and trim): a tap takes its first way; the hold menu lists every
+    way, the first the picks place lit.
+  - **Inferred** (the construction plane, line and point): a tap runs the first way what is picked places, and says
+    which it chose ([§5](#5-inferred-actions-say-what-they-did)); where none does, nothing picked included, the tap opens
+    the tool. The hold menu, and the hold mark, are there only while a tap has such a way to run: the menu lists the
+    ways what is picked places, each with its letter, then "Create line from ..." (plane, point), which opens the tool.
+    Holding the key opens the tool ([§2](#2-keys-tap-hold-and-release)).
+- **The construction tool** opens as an operation ([§11](#11-tools-open-set-up-show-confirm)) with its inspector's
+  **Way** field listing Automatic and every way, each with its underlined letter. Pressed in the tool, a way's letter
+  chooses it (L, R, a click on a circle: a line from the circle). With Automatic, the way is the first the picks place,
+  recomputed as each pick is added or taken out (L, two points, Enter: the line between them; L, a circle, Enter: its
+  axis). Enter or a click on empty space makes it; Escape cancels it (InferredToolsTest).
 - **Keys in the menu.** The arrow keys move between rows, Enter runs the lit row, each row's underlined letter runs
   it ([§4](#4-heads-up-questions-answer-by-key)), and Escape closes the menu. A click elsewhere closes it, and the
   click goes on to what it was on.
@@ -662,7 +676,8 @@ Already built, each held by its test:
   in the colour of a cut, only while its parts are picked) and frames it. A part set to **Ignore overlaps** in its
   inspector, or in an assembly with it on, is warned of no more, and the list's foot counts what it does not say. The
   document's **Overlap warning threshold** (0 mm until set, kept as typed and compared exactly, no tolerance anywhere)
-  leaves out overlaps no thicker than it, counted at the foot too: ClashTest, InterferenceTest. A failure is not a
+  leaves out overlaps no thicker than it: they are counted at the foot and listed there by their two parts, each picked
+  as a warning is: ClashTest, InterferenceTest. A failure is not a
   warning: it is a problem, marked on the model where it is (Failures).
 
 - **Inherited values are a mark, never a sentence** (report 621). A control whose value comes from elsewhere (an
@@ -725,6 +740,14 @@ Already built, each held by its test:
   adds that face's part, or takes it out where it is picked; faces stay faces only where faces are picked. The face
   clicked on each part is remembered: two parts picked by their faces offer the joint those faces suggest, and Join, Add
   stops, Pattern parts and Mirror parts take the two faces as before: SelectionLevelTest, JoinTest, PartPatternUiTest.
+
+**A drag held at a list's end scrolls it** (owner, 2026-11-19). While anything is dragged anywhere in the window (a
+row carried, a handle, a slider, text being selected), holding the pointer over either end of a list that scrolls, over
+its arrow or the faded band it stands in, scrolls that list that way: slowly at first, faster the longer the drag stays,
+stopping as the drag leaves the end, ends, or the list can go no further. One mechanism for every list: the window
+follows every drag (`followsDrags`) and each scrolling container reads it (`scrollsWhileDragging`); `HintedColumn`,
+`HintedLazyColumn`, the action bars and the code editor all use it, and anything new that scrolls uses it too.
+`DragScrollTest` checks it.
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -830,6 +853,16 @@ offer Move, Rotate, Scale and Cut, and two points Move point to point. A volume 
 geometry picked beside it offers what takes both: Mirror in a flat face or plane, Pattern along an edge, a line or an
 axis, Cut with a flat face or plane; Move, Group and Delete, which would leave the pick beside it out, are not offered.
 
+**Every action takes the whole selection** (owner, 2026-11-19). An action that acts on one thing picked acts on several
+picked together, however they were picked: rows of the elements panel, volumes or faces on the model, parts of the
+document; done to each, it is one step to undo (`Session.oneStep`). Actions read the selection one thing at a time
+through one path, `Selection.items`, never by matching a single pick, so none can act on one thing alone by accident.
+Delete takes everything picked at once (`Session.deletion`). `MultiSelectionCommandsTest` runs every selection command
+on two things alone and on both together; a command that acts on each but not on both fails it. The few that act on
+one thing by their nature are listed there, each with why: Edit opens one editor, Rename names one thing, Convert to
+code writes one code element, and Material opens one part's material. Copy, Duplicate and Copy as instance copy each
+thing picked as they copy one alone, as one step, and pick everything they made.
+
 Three places offer commands, each only what applies where it is (owner, 2026-11-18):
 
 - **The action bar** holds what acts on the selection's shape and view. Not on it: what sets what the inspector
@@ -885,11 +918,11 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
 | construction plane and point | Frame selection, Plane parallel through point, Line normal to plane at point |
-| volume | Frame selection, Group into a new element, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
+| volume | Delete, Frame selection, Group into a new element, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
 | extrusion | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
-| volume and flat face | Frame selection, Hide, Isolated view, Cut, Pattern, Mirror |
-| volume and cylindrical face | Frame selection, Hide, Isolated view, Pattern |
-| volume and straight edge | Frame selection, Hide, Isolated view, Pattern |
+| volume and flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Cut, Pattern, Mirror |
+| volume and cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
+| volume and straight edge | Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
 | volume and construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Cut, Mirror |
 | volume and construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Pattern |
 | 2 volumes | Delete, Suppress, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |

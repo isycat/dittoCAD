@@ -23,19 +23,16 @@ class FlightTest {
 
     @Test
     fun theCapMovesTheModelTheWayItIsPushed() {
+        // As the device reports each push (SixAxis), checked on a SpaceMouse by hand (owner, 2026-11-19).
         val origin = camera.pixelOf(camera.target)
-        val right = camera.flown(SixAxis(tx = 0.5), 0.1, pivot).pixelOf(camera.target)
+        val right = camera.flown(SixAxis(tx = -0.5), 0.1, pivot).pixelOf(camera.target)
         assertTrue(right.x > origin.x + 1 && abs(right.y - origin.y) < 1e-6, "right moves the model right")
-        // Lifted, z is negative: the model goes up the screen.
-        val up = camera.flown(SixAxis(tz = -0.5), 0.1, pivot).pixelOf(camera.target)
+        val up = camera.flown(SixAxis(tz = 0.5), 0.1, pivot).pixelOf(camera.target)
         assertTrue(up.y < origin.y - 1 && abs(up.x - origin.x) < 1e-6, "up moves the model up")
-        // Pushed away, y is negative: the model goes further off.
-        assertTrue(camera.flown(SixAxis(ty = -0.5), 0.1, pivot).distance > camera.distance, "away zooms out")
-        assertTrue(camera.flown(SixAxis(ty = 0.5), 0.1, pivot).distance < camera.distance, "towards zooms in")
-        // Twisted clockwise seen from above, about z pointing down: the model turns clockwise seen from above.
-        assertTrue(camera.flown(SixAxis(rz = 0.5), 0.1, pivot).yaw > camera.yaw, "clockwise turns the model clockwise")
-        // Tilted towards the user, about x: the model's top comes round towards the user.
-        assertTrue(camera.flown(SixAxis(rx = 0.5), 0.1, pivot).pitch > camera.pitch, "towards the user tilts the top towards them")
+        assertTrue(camera.flown(SixAxis(ty = 0.5), 0.1, pivot).distance > camera.distance, "away zooms out")
+        assertTrue(camera.flown(SixAxis(ty = -0.5), 0.1, pivot).distance < camera.distance, "towards zooms in")
+        assertTrue(camera.flown(SixAxis(rz = -0.5), 0.1, pivot).yaw > camera.yaw, "clockwise turns the model clockwise")
+        assertTrue(camera.flown(SixAxis(rx = -0.5), 0.1, pivot).pitch > camera.pitch, "towards the user tilts the top towards them")
     }
 
     @Test
@@ -49,14 +46,14 @@ class FlightTest {
     }
 
     @Test
-    fun eachReverseSwitchTurnsItsMotionsAlone() {
+    fun eachAxisTurnsRoundOrOffAlone() {
         val motion = SixAxis(0.3, -0.4, 0.5, 0.2, 0.0, -0.6)
-        val pan = camera.flown(motion, 0.05, pivot, Flight(reversePan = true))
-        assertNear(camera.flown(SixAxis(-0.3, -0.4, -0.5, 0.2, 0.0, -0.6), 0.05, pivot), pan)
-        val zoom = camera.flown(motion, 0.05, pivot, Flight(reverseZoom = true))
-        assertNear(camera.flown(SixAxis(0.3, 0.4, 0.5, 0.2, 0.0, -0.6), 0.05, pivot), zoom)
-        val turn = camera.flown(motion, 0.05, pivot, Flight(reverseTurn = true))
-        assertNear(camera.flown(SixAxis(0.3, -0.4, 0.5, -0.2, 0.0, 0.6), 0.05, pivot), turn)
+        MotionAxis.entries.filter { it != MotionAxis.RY }.forEach { axis ->
+            val reversed = camera.flown(motion, 0.05, pivot, Flight(reversed = setOf(axis)))
+            assertNear(camera.flown(motion.with(axis, -motion[axis]), 0.05, pivot), reversed)
+            val off = camera.flown(motion, 0.05, pivot, Flight(off = setOf(axis)))
+            assertNear(camera.flown(motion.with(axis, 0.0), 0.05, pivot), off)
+        }
     }
 
     @Test

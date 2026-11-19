@@ -12,10 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.viewport.FlightMode
+import dittocad.viewport.MotionAxis
 
 /**
  * Settings, 3D mouse: the device in use, or why none can be, and on the web the button that picks one; what pushing the
- * cap moves, how fast, whether only the axis pushed furthest counts, and which motions go the other way. Shown where
+ * cap moves, how fast, whether only the axis pushed furthest counts, and each motion on or off and which way it goes. Shown where
  * the platform reads six-axis controllers.
  */
 @Composable
@@ -48,14 +49,18 @@ internal fun ColumnScope.ThreeDMouseSettings(workspace: Workspace, input: Motion
     SwitchRow("Strongest axis only", flight.dominantOnly, "$MOTION_SETTING:DOMINANT") { chosen ->
         settings.change { it.copy(dominantOnly = chosen) }
     }
-    SwitchRow("Reverse pan", flight.reversePan, "$MOTION_SETTING:REVERSE_PAN") { chosen ->
-        settings.change { it.copy(reversePan = chosen) }
-    }
-    SwitchRow("Reverse zoom", flight.reverseZoom, "$MOTION_SETTING:REVERSE_ZOOM") { chosen ->
-        settings.change { it.copy(reverseZoom = chosen) }
-    }
-    SwitchRow("Reverse orbit", flight.reverseTurn, "$MOTION_SETTING:REVERSE_ORBIT") { chosen ->
-        settings.change { it.copy(reverseTurn = chosen) }
+    // Each motion the cap makes, on or off, and turned round where it goes the wrong way, applied as they are switched.
+    AXES.forEach { (axis, title) ->
+        val on = axis !in flight.off
+        SwitchesRow(
+            title,
+            RowSwitch(null, on, "$MOTION_SETTING:ON:${axis.name}") { chosen ->
+                settings.change { it.copy(off = if (chosen) it.off - axis else it.off + axis) }
+            },
+            RowSwitch(REVERSED, axis in flight.reversed, "$MOTION_SETTING:REVERSED:${axis.name}", enabled = on) { chosen ->
+                settings.change { it.copy(reversed = if (chosen) it.reversed + axis else it.reversed - axis) }
+            },
+        )
     }
 }
 
@@ -70,5 +75,16 @@ const val MOTION_DEVICE = "settings:motion:device"
 const val MOTION_CONNECT = "settings:motion:connect"
 
 private const val NONE = "None"
+
+private const val REVERSED = "Reversed"
+
+// The motions the cap makes that move the view, as the user names them; tilting it sideways moves nothing.
+private val AXES = listOf(
+    MotionAxis.TX to "Left and right",
+    MotionAxis.TZ to "Up and down",
+    MotionAxis.TY to "Forward and back (zoom)",
+    MotionAxis.RX to "Tilt forward and back",
+    MotionAxis.RZ to "Twist",
+)
 
 private val MODES = listOf(FlightMode.MOVES_MODEL to "The model", FlightMode.MOVES_CAMERA to "The camera")

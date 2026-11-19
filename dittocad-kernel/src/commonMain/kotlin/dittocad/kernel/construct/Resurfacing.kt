@@ -463,7 +463,7 @@ internal class Resurfacing(
         if (!move.closing && !move.onItsWay) crossed()?.let(::refuseCrossed)
         // A step on the way of a move made in steps may pass its faces' edges through each other; its last step may not.
         // What the body held before the move, a file's edge off its vertex, is carried over, not the move's fault.
-        val findings = BodyCheck.newFindings(moved, listOf(body), tolerance, onItsWay = move.onItsWay)
+        val findings = BodyCheck.newFindings(moved, listOf(body), tolerance, onItsWay = move.onItsWay, carried = looseCarried(body, edges))
         // A body turned inside out is one of the check's findings: its volume is not measured to tell.
         if (findings.isNotEmpty()) {
             // Two faces that have run into each other across a face that stays where it is, as one a shell is opened
@@ -1226,7 +1226,8 @@ private fun spanOf(curve: Curve, start: Vec3, end: Vec3, closed: Boolean, tolera
     val from = curve.parameter(start)
     val period = curve.period
     val to = when {
-        closed -> from + (period ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNCLOSED, listOf(start)))
+        closed -> period?.let { from + it } ?: closedSpline(curve, start, tolerance)?.let { return it }
+            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNCLOSED, listOf(start))
         period != null -> from + wrapped(curve.parameter(end) - from, 0.0, period)
         else -> curve.parameter(end)
     }
@@ -1240,6 +1241,13 @@ private fun spanOf(curve: Curve, start: Vec3, end: Vec3, closed: Boolean, tolera
         else -> Triple(curve, from, to)
     }
 }
+
+/** All of [curve], a B-spline that closes on itself at [start], from its start to its end; null where it is none such. */
+private fun closedSpline(curve: Curve, start: Vec3, tolerance: Tolerance): Triple<Curve, Double, Double>? =
+    (curve as? BSplineCurve)?.takeIf { spline ->
+        val (first, last) = spline.point(spline.from) to spline.point(spline.to)
+        first.distanceTo(last) <= tolerance.linear && first.distanceTo(start) <= tolerance.linear
+    }?.let { Triple(it, it.from, it.to) }
 
 private const val UNCLOSED = "a closed edge moved onto a curve that does not close on itself is not built yet"
 
@@ -1690,3 +1698,7 @@ private class Pieces(
     private fun oneSurface(a: Face, b: Face, near: Vec3): Boolean =
         a.surface.coincidesWith(b.surface, tolerance, a.surface.point(a.surface.parameters(near)))
 }
+
+/** A file's loose edges of [body] the move carries, as [edges] holds them now, and how loose each was: they stay as loose. */
+private fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> =
+    body.looseness.entries.mapNotNull { (edge, by) -> edges.getValue(edge).takeIf { it !== edge }?.let { it to by } }.toMap()

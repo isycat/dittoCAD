@@ -42,7 +42,7 @@ class ConstructionOperationTest {
         val before = sample.part.features.size
         val history = sample.historyLength
         workspace.runCommand(Commands.ADD_PLANE)
-        workspace.holdMenus.keys(workspace, "3")
+        sample.wayKey("3")
         val open = assertIs<OpenTool.Construct>(sample.openTool(), "Plane from 3 points opens as an operation")
         assertEquals("Pick 3 points", open.says, "it says what it waits for")
         assertEquals(false, open.applies)

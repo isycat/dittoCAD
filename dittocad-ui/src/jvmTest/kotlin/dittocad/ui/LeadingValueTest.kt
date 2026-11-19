@@ -113,6 +113,20 @@ class LeadingValueTest {
     }
 
     @Test
+    fun enterInTheRadiusAFilletOpensWithKeepsItAndClosesItsTool() = uiTest {
+        Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }
+        setContent { App(workspace) }
+        pickTopEdge()
+        workspace.runCommand(Commands.FILLET)
+        waitForIdle()
+        onModel("Radius").assertIsFocused().performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals(null, session.openTool(), "Enter with nothing typed closes the fillet's tool")
+        assertEquals(0, onAllNodes(hasTestTag(SIZE_EDITOR)).fetchSemanticsNodes().size, "and its radius closes")
+        assertEquals("2 mm", (session.part.features.last().definition as BlendFeature).size, "kept as made")
+    }
+
+    @Test
     fun oneEscapeInTheRadiusTheFilletOpensWithTakesTheFilletBackAndLeavesIt() = uiTest {
         // Escape discards and exits (owner): not the field first and the fillet on a second press.
         Panel.entries.forEach { workspace.panels[it] = workspace.panels[it].copy(collapsed = true) }

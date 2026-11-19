@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
@@ -19,6 +20,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.foldsOffset
+import dittocad.kernel.geometry.followed
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
@@ -143,15 +145,19 @@ internal class OffsetMove(
      * and out from it. Its span is found again between its moved corners, which the faces at its ends may have moved along it.
      */
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve {
-        val normal = a.normalAt(edge.midpoint)
-        val distance = distances(a)
-        if (abs(distance - distances(b)) > tolerance.linear) {
+        if (abs(distances(a) - distances(b)) > tolerance.linear) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "faces that meet smoothly moved by different distances are not built yet",
                 listOf(edge.midpoint),
             )
         }
+        return carriedAlong(edge, a, b, distances(a))
+    }
+
+    /** [edge], along which [a] and [b] meet smoothly, moved [distance] along [a]'s outward normal. */
+    fun carriedAlong(edge: Edge, a: Face, b: Face, distance: Double): Curve {
+        val normal = a.normalAt(edge.midpoint)
         // Faces that stay keep the curve they touch along; beside a flat face the shared normal is the plane's all along.
         val flat = listOf(a, b).any { it.surface is Plane }
         val moved = if (distance == 0.0) {
@@ -174,19 +180,26 @@ internal class OffsetMove(
                         curve.radius + outward * distance,
                     )
                 }
-                else -> if (flat) {
-                    curve.transformed(Transform.translation(normal * distance))
-                } else {
-                    fail(
-                        FailureKind.UNSUPPORTED_GEOMETRY,
-                        "offsetting a smooth edge along a ${curve::class.simpleName} is not built yet",
-                        listOf(edge.midpoint),
-                    )
-                }
+                else -> when {
+                    flat -> curve.transformed(Transform.translation(normal * distance))
+                    curve is BSplineCurve -> carried(curve, a, distance)
+                    else -> null
+                } ?: fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "offsetting a smooth edge along a ${curve::class.simpleName} is not built yet",
+                    listOf(edge.midpoint),
+                )
             }
         }
         return moved
     }
+
+    /**
+     * A file's B-spline [curve] along [face] carried [distance] along the face's outward normal, each point as far as
+     * that goes there, within the tolerance; null where its control points cannot follow so.
+     */
+    private fun carried(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? =
+        curve.followed({ t -> face.normalAt(curve.point(t)) * distance }, tolerance.linear)
 
     /**
      * The seam between two pieces of one surface moved alike, as the halves a file writes a hole's wall in, carried with

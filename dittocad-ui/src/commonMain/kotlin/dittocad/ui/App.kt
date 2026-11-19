@@ -151,8 +151,11 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
     // Made again only when the device or the user's choices change: everything below reads it.
     val flight = workspace.motionSettings.flight
     val motion = remember(workspace.motion, flight) { workspace.motion?.let { Motion(it, flight) } }
+    // Every drag in the window is followed, so a list scrolls while one is held at its end (scrollsWhileDragging).
+    val drag = remember { WindowDrag() }
     DittoTheme {
         CompositionLocalProvider(
+            LocalWindowDrag provides drag,
             LocalTyping provides typing,
             LocalTypingPlace provides typingPlace,
             LocalHome provides home,
@@ -178,7 +181,7 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
             // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab.
             val drops = workspace.files?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
             Surface(
-                Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons).then(drops),
+                Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons).then(drops).followsDrags(drag),
                 color = MaterialTheme.colorScheme.background,
             ) {
                 Box {
@@ -316,7 +319,8 @@ fun handleKey(workspace: Workspace, event: KeyEvent): Boolean {
 
 /**
  * A key pressed: Escape closes the newest popup first (report 328), an open menu takes its rows' letters, then an open
- * hold menu's keys run its rows, a heads-up question's keys answer it, then the keymap runs, as [handleKey] says.
+ * hold menu's keys run its rows, a heads-up question's keys answer it, a construction tool's way letters choose its way,
+ * then the keymap runs, as [handleKey] says.
  */
 private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     if (event.key == Key.Escape && workspace.popups.closeNewest()) return true
@@ -327,12 +331,15 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     val escapes = event.key == Key.Escape && !workspace.typing
     if (workspace.keysOwned && !passesFields(event) && !escapes) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
-    return workspace.front?.let { typedSize(it, event) } == true ||
-        keysOf(event)?.let { keys ->
-            workspace.holdMenus.keys(workspace, keys) || workspace.answerQuestion(keys) || workspace.pressTool(keys, event) ||
-                workspace.runKeys(keys)
-        } == true
+    return workspace.front?.let { typedSize(it, event) } == true || keysOf(event)?.let { workspace.keysTaken(it, event) } == true
 }
+
+/**
+ * [keys], as [event] presses them, taken by the first that takes them: an open hold menu, a question, the open tool's
+ * way, a tool's key, the keymap.
+ */
+private fun Workspace.keysTaken(keys: String, event: KeyEvent): Boolean = holdMenus.keys(this, keys) || answerQuestion(keys) ||
+    front?.wayKey(keys) == true || pressTool(keys, event) || runKeys(keys)
 
 /**
  * A part as it is worked on: the viewport under everything, the selection's actions beside the selection, the panels
@@ -817,6 +824,7 @@ private val VOID_CREATE = listOf(
     Commands.ADD_BOX,
     Commands.ADD_CYLINDER,
     Commands.ADD_SPHERE,
+    Commands.ADD_CODE,
     Commands.ADD_PLANE,
     Commands.ADD_LINE,
     Commands.ADD_POINT,

@@ -36,13 +36,14 @@ internal fun Session.clashes(): List<Clash> = if (gesturing ||
 }
 
 /**
- * Where the two parts of the warning picked clash, as the view draws it from the part being edited: see-through, in the
- * colour of a cut, and only while its two parts are picked whole; no other clash is drawn (owner report 573).
+ * Where the two parts of the overlap picked clash, a warning or one no thicker than the threshold, as the view draws it
+ * from the part being edited: see-through, in the colour of a cut, and only while its two parts are picked whole; no
+ * other clash is drawn (owner report 573).
  */
 internal fun Session.clashBodies(): List<SceneBody> {
     if (gesturing || document.parts.size < 2) return emptyList()
     val clash = pickedClash() ?: return emptyList()
-    val picked = clashing?.clashes.orEmpty().indexOf(clash).takeIf { it >= 0 } ?: return emptyList()
+    val picked = clashing?.let { it.clashes + it.thinner }.orEmpty().indexOf(clash).takeIf { it >= 0 } ?: return emptyList()
     val seen = viewFrame().inverse()
     return clashing?.overlapOf(clash).orEmpty().mapIndexed { piece, drawn ->
         SceneBody("$CLASH$picked.$piece", drawn.body, drawn.mesh, drawn.color)
@@ -82,8 +83,10 @@ internal fun Session.dropClashSearch(): Clashing? = clashSearch.let { search ->
 /** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
 internal fun clashing(body: String): Boolean = body.startsWith(CLASH)
 
-/** The clash between the two parts picked whole, where they clash; null else. */
-internal fun Session.pickedClash(): Clash? = partsToJoin()?.let { (a, b) -> clashes().firstOrNull { setOf(it.a, it.b) == setOf(a, b) } }
+/** The overlap between the two parts picked whole, a warning or one no thicker than the threshold; null where none. */
+internal fun Session.pickedClash(): Clash? = partsToJoin()?.let { (a, b) ->
+    (clashes() + thinnerOverlaps()).firstOrNull { setOf(it.a, it.b) == setOf(a, b) }
+}
 
 /** Picks the two parts of [clash] whole, so its overlap is drawn, and frames them. */
 internal fun Session.showClash(clash: Clash) {
@@ -116,8 +119,9 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
      * [clash]'s overlap meshed, as the search drew it: the very same list while its pair's answer stands, however many
      * searches since, so what the view draws of it is made again only where it changed.
      */
-    fun overlapOf(clash: Clash): List<SceneBody> =
-        kept.values.firstOrNull { (it.answer as? ClashAnswer.Compared)?.clash == clash }?.drawn.orEmpty()
+    fun overlapOf(clash: Clash): List<SceneBody> = kept.values.firstOrNull { kept ->
+        (kept.answer as? ClashAnswer.Compared)?.let { it.clash == clash || it.thinner == clash } == true
+    }?.drawn.orEmpty()
 
     // Whether [pairs] are the very answers kept here, and no other.
     private fun holds(pairs: Map<Pair<PartId, PartId>, Kept>): Boolean =
@@ -225,12 +229,14 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
             }
         }
 
-        private fun drawn(answer: ClashAnswer): List<SceneBody> =
-            (answer as? ClashAnswer.Compared)?.clash?.overlap.orEmpty().mapNotNull { body ->
+        private fun drawn(answer: ClashAnswer): List<SceneBody> {
+            val compared = answer as? ClashAnswer.Compared ?: return emptyList()
+            return listOfNotNull(compared.clash, compared.thinner).flatMap { it.overlap }.mapNotNull { body ->
                 (Tessellator(Session.CHORD_TOLERANCE).mesh(body) as? Outcome.Done)?.value?.let { mesh ->
                     SceneBody(CLASH, body, mesh, CLASH_COLOUR)
                 }
             }
+        }
 
         /** What is found so far, the pairs still to be asked said to be so; [before] itself where nothing it found has changed. */
         fun found(): Clashing = foundOf(answers)

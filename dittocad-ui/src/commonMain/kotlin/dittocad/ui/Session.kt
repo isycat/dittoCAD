@@ -307,6 +307,25 @@ class Session(
         (if (toolStart != null) dragInTool else gestureStart)?.takeIf { it != document }?.let(::show)
     }
 
+    /** What makes several edits one step to undo ([asOneStep]). */
+    val oneStep = OneStep()
+
+    /** Makes the edits a block makes one step to undo. */
+    inner class OneStep {
+        /**
+         * Runs [block], every edit it makes one step to undo: an action on several things picked, done to each in
+         * turn, is undone whole, as it was done.
+         */
+        fun <T> of(block: () -> T): T {
+            val newest = past.lastOrNull()
+            val result = block()
+            val depth = past.indexOfLast { it === newest } + 1
+            if (newest != null && depth == 0) return result
+            if (past.size > depth + 1) past = past.take(depth + 1)
+            return result
+        }
+    }
+
     /** Ends the drag [beginGesture] started: what it changed becomes one edit that can be undone, or part of the open tool. */
     fun endGesture() {
         dragDropped = false

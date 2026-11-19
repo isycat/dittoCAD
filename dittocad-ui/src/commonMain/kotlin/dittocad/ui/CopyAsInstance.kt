@@ -64,6 +64,8 @@ internal fun Session.canInstance(picked: Selection): Boolean = view.sketch.featu
     is Selection.Element -> picked.id in part.elementsById && canInstance(picked.id)
     is Selection.Part -> document.parts.any { it.id == picked.id }
     is Selection.Assembly -> document.partsWithin(picked.id).isNotEmpty()
+    // Several things picked, each placed again as it is alone (docs/ux-standards.md, "Every action takes the whole selection").
+    is Selection.Rows -> picked.items.size > 1 && picked.items.all(::canInstance)
     else -> false
 }
 
@@ -72,6 +74,7 @@ internal fun Session.instanceOf(picked: Selection) = when (picked) {
     is Selection.Element -> instance(picked.id)
     is Selection.Part -> instancePart(picked.id)
     is Selection.Assembly -> instanceAssembly(picked.id)
+    is Selection.Rows -> eachPicking(picked.items, ::instanceOf)
     else -> Unit
 }
 

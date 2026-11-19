@@ -11,16 +11,16 @@ enum class FlightMode { MOVES_MODEL, MOVES_CAMERA }
 
 /**
  * How a six-axis controller moves the view: [mode], how fast it pans and zooms and how fast it turns, as multiples of
- * the usual speed, whether only the axis pushed furthest counts, and which motions go the other way.
+ * the usual speed, whether only the axis pushed furthest counts, which axes go the other way ([reversed]) and which
+ * move nothing ([off]).
  */
 data class Flight(
     val mode: FlightMode = FlightMode.MOVES_MODEL,
     val panZoomSpeed: Double = 1.0,
     val turnSpeed: Double = 1.0,
     val dominantOnly: Boolean = false,
-    val reversePan: Boolean = false,
-    val reverseZoom: Boolean = false,
-    val reverseTurn: Boolean = false,
+    val reversed: Set<MotionAxis> = emptySet(),
+    val off: Set<MotionAxis> = emptySet(),
 ) {
     companion object {
         /** At full push and the usual speed: radians turned, view heights panned and e-folds of distance zoomed a second. */
@@ -38,18 +38,26 @@ data class Flight(
  * above, and towards the user tilts its top towards the user.
  */
 fun Camera.flown(motion: SixAxis, seconds: Double, pivot: Vec3, flight: Flight = Flight()): Camera {
-    val pushed = MotionAxis.entries.fold(SixAxis.STILL) { m, axis -> m.with(axis, beyondDeadZone(motion[axis])) }
+    val pushed = MotionAxis.entries.fold(SixAxis.STILL) { m, axis -> m.with(axis, flight.taken(axis, motion[axis])) }
         .let { if (flight.dominantOnly) dominant(it) else it }
-    val sense = if (flight.mode == FlightMode.MOVES_MODEL) 1.0 else -1.0
-    val turn = sense * (if (flight.reverseTurn) -1.0 else 1.0) * Flight.TURN_RATE * flight.turnSpeed * seconds
-    val pan = sense * (if (flight.reversePan) -1.0 else 1.0) * Flight.PAN_RATE * flight.panZoomSpeed * seconds
-    val zoom = sense * (if (flight.reverseZoom) -1.0 else 1.0) * Flight.ZOOM_RATE * flight.panZoomSpeed * seconds
+    // The device reports each axis the other way from how the camera pans and turns (SixAxis); moving the camera, the same way.
+    val sense = if (flight.mode == FlightMode.MOVES_MODEL) -1.0 else 1.0
+    val turn = sense * Flight.TURN_RATE * flight.turnSpeed * seconds
+    val pan = sense * Flight.PAN_RATE * flight.panZoomSpeed * seconds
+    val zoom = sense * Flight.ZOOM_RATE * flight.panZoomSpeed * seconds
     val turned = if (pushed.rz == 0.0 && pushed.rx == 0.0) this else orbitedAbout(pivot, pushed.rz * turn, pushed.rx * turn)
     // Panned in view heights at the target: as a drag in a view one pixel tall.
     val panned = if (pushed.tx == 0.0 && pushed.tz == 0.0) turned else turned.panned(pushed.tx * pan, pushed.tz * pan, 1)
     if (pushed.ty == 0.0) return panned
     val factor = exp(-pushed.ty * zoom)
     return panned.copy(target = pivot + (panned.target - pivot) * factor, distance = panned.distance * factor)
+}
+
+// How far [axis] counts, pushed to [value]: nothing where it is off, the other way where it is reversed.
+private fun Flight.taken(axis: MotionAxis, value: Double): Double = when (axis) {
+    in off -> 0.0
+    in reversed -> -beyondDeadZone(value)
+    else -> beyondDeadZone(value)
 }
 
 // Past the dead zone, scaled so a push grows from zero at its edge to one at full push.

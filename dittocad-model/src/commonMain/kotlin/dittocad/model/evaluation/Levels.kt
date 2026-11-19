@@ -26,6 +26,8 @@ import dittocad.model.document.TargetMode
  * anything outside it applies, so a feature inside it could not follow one outside it, and it applies after all of them
  * (owner reports 374, 450). A feature that depends on nothing found, or that acts on whatever its volume meets when it
  * applies, is made where it was asked for. For a feature made already, [before], only what applies before it counts.
+ * One that acts on a volume a composite element's Combine children made of several goes after that element, which
+ * is one solid to what follows it.
  */
 fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: Evaluation, before: FeatureId? = null): ElementId? {
     val targets = definition.targets
@@ -48,7 +50,12 @@ fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: 
     }
     val levels = (acting + read)
         .map { it.element }
-    return if (levels.isEmpty()) asked else levels.map(::pathTo).reduce(::sharedStart).lastOrNull()
+    if (levels.isEmpty()) return asked
+    // A volume a composite's Combine children made of several is there only once the composite is made: what acts on
+    // it comes after the composite, as on one normal solid.
+    val path = levels.map(::pathTo).reduce(::sharedStart)
+    val joining = path.indexOfFirst { element -> evaluation.joins[element].orEmpty().any(bodies::contains) }
+    return (if (joining < 0) path else path.take(joining)).lastOrNull()
 }
 
 /** The elements from the part's own level down to [level], outermost first; empty for the part's own level. */

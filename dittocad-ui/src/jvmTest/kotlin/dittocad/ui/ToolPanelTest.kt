@@ -78,7 +78,7 @@ class ToolPanelTest {
     internal val kinds = listOf(
         OpenTool.Move(MoveTool(emptyList(), ToolHandle.MOVE)),
         OpenTool.Cut(CutTool(listOf(plate))),
-        OpenTool.Construct(ConstructTool(HoldTools.PLANE.ways.first(), Selection.Empty)),
+        OpenTool.Construct(ConstructTool(HoldTools.PLANE, HoldTools.PLANE.ways.first(), Selection.Empty)),
         OpenTool.Awaiting(WaitingTool(workspace.commands.first { it.id == Commands.DRAFT }, "", Selection.Empty, { false }) {}),
         OpenTool.Reach,
         OpenTool.PickFace,

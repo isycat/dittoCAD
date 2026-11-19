@@ -7,6 +7,15 @@ import dittocad.model.document.FeatureId
 val Selection.rows: List<Selection> get() = if (this is Selection.Rows) rows else listOf(this)
 
 /**
+ * Each thing [this] picks, one by one, however it was picked: the rows of several picked in the elements panel, each
+ * volume of several picked on the model. What acts on what is selected reads it through this, so it acts on all of it,
+ * never only on what is picked alone (docs/ux-standards.md, "Every action takes the whole selection").
+ */
+val Selection.items: List<Selection> get() = rows.flatMap { row ->
+    if (row is Selection.Bodies) row.ids.map(Selection::Body) else listOf(row)
+}
+
+/**
  * Whether the elements panel shows [row] selected for this selection: one of its [rows], or a sketch whose regions are
  * picked; asked by every row as the selection changes, with nothing made to ask it.
  */

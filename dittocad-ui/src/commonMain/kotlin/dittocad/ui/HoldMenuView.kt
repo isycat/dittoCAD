@@ -40,29 +40,33 @@ const val HOLD_MARK_AREA = "hold-mark-area"
  * A tool's button with a hold menu (docs/ux-standards.md §3): a click taps it ([tapTool]); a right click, or a press
  * held past the long-press time, opens its menu of ways, the first the picks place lit. The hold mark,
  * a small dim triangle on its lower right edge in the border's tone, apart from its icon, says it has one: it indicates,
- * and does not set the button apart (owner, 2026-11-16); a click on that corner opens the menu at once.
+ * and does not set the button apart (owner, 2026-11-16); a click on that corner opens the menu at once. A tool whose
+ * ways are inferred has its menu, and its mark, only while what is picked infers a way.
  */
 @Composable
 fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, description: String, enabled: Boolean, lit: Boolean = false) {
     val menus = workspace.holdMenus
     val open = menus.open == tool
+    val hasMenu = enabled && workspace.hasHoldMenu(tool)
     DisposableEffect(menus, tool) {
         menus.onBar += tool
         onDispose { menus.onBar -= tool }
     }
-    Box(Modifier.pointerInput(tool, enabled) { if (enabled) holdOpens { menus.open(tool, workspace) } }) {
+    Box(Modifier.pointerInput(tool, hasMenu) { if (hasMenu) holdOpens { menus.open(tool, workspace) } }) {
         // Lit while its menu is open, and while its key is held past the long-press time, so the hold is seen to be taken.
         ToolButton(icon, description, lit || open || workspace.heldKeys.holding(tool.tool), enabled) { workspace.runCommand(tool.tool) }
         // The mark is seen at a glance and is easy to hit: a click on its corner opens the menu at once (owner,
         // 2026-11-17).
-        Box(
-            Modifier.align(Alignment.BottomEnd).size(HOLD_MARK_REACH).testTag(HOLD_MARK_AREA)
-                .pointerInput(tool, enabled) { if (enabled) detectTapGestures { menus.open(tool, workspace) } },
-        ) {
+        if (hasMenu) {
             Box(
-                Modifier.align(Alignment.BottomEnd).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK)
-                    .background(MaterialTheme.colorScheme.outlineVariant, CORNER),
-            )
+                Modifier.align(Alignment.BottomEnd).size(HOLD_MARK_REACH).testTag(HOLD_MARK_AREA)
+                    .pointerInput(tool) { detectTapGestures { menus.open(tool, workspace) } },
+            ) {
+                Box(
+                    Modifier.align(Alignment.BottomEnd).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK)
+                        .background(MaterialTheme.colorScheme.outlineVariant, CORNER),
+                )
+            }
         }
         if (open) HoldMenu(workspace, tool)
     }
@@ -93,13 +97,16 @@ fun UnanchoredHoldMenu(workspace: Workspace, modifier: Modifier) {
     Box(modifier) { HoldMenu(workspace, tool) }
 }
 
-/** [tool]'s ways, a row each with its letter underlined, lit where the selection can use it, the lit row Enter's. */
+/**
+ * [tool]'s rows, a row each with its letter underlined, lit where the selection can use it, the lit row Enter's: every
+ * way, or the ways inferred and the tool itself.
+ */
 @Composable
 private fun HoldMenu(workspace: Workspace, tool: HoldTool) {
     val menus = workspace.holdMenus
     DropdownMenu(expanded = true, onDismissRequest = menus::close, modifier = Modifier.testTag(HOLD_MENU)) {
         ClosesOnEscape(menus::close)
-        tool.ways.forEachIndexed { index, way ->
+        workspace.holdRows(tool).forEachIndexed { index, way ->
             val usable = workspace.available(way.id)
             val lit = index == menus.lit && usable
             DropdownMenuItem(

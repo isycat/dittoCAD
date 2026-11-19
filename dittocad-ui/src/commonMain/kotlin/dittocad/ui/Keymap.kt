@@ -269,6 +269,11 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             RowCommands.MOVE_UP to "Alt+Up",
             RowCommands.MOVE_DOWN to "Alt+Down",
             Commands.RENAME to "F2",
+            // As code editors fold: Ctrl+- and Ctrl++ (on the = key) the rows picked, with Shift every row.
+            Commands.FOLD to "Ctrl+-",
+            Commands.UNFOLD to "Ctrl+=",
+            Commands.FOLD_ALL to "Ctrl+Shift+-",
+            Commands.UNFOLD_ALL to "Ctrl+Shift+=",
             Commands.HIDE to "H",
             Commands.ISOLATE to "I",
             Commands.viewCommand(StandardView.FRONT) to "Num 1",

@@ -1,20 +1,22 @@
-# Builds the desktop app image from a worktree at origin/dev, checks it, trains its AOT cache and installs it beside a
-# small launcher, so the installed dittoCAD.exe is always the newest dev that passed every check. Prints a few status
-# lines; the first word says what happened (UNCHANGED, BUILD FAILED, CHECK FAILED, DEPLOYED...).
+# Builds the desktop app image from a worktree at origin/dev, checks it, trains its AOT cache and packs it into one
+# portable dittoCAD.exe (Java runtime included) in PortableDir, the only place it installs, so that exe is always the
+# newest dev that passed every check. Prints a few status lines; the first word says what happened (UNCHANGED,
+# BUILD FAILED, CHECK FAILED, DEPLOYED...).
 #   powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1> [-Force]
-# Without Install in the settings it only checks: it builds the worktree as it stands (no fetch, no checkout), runs every
-# check below and stops, printing CHECKS OK or CHECK FAILED. A new --ui-check or --window-check step lands on dev only
-# after this has passed with it on a PC (see AGENTS.md).
-# The settings file (see deploy.example.psd1) names the build worktree, the install folder, the JDK the image ships, a
-# folder for state and logs, and optional extra files: STEP files to open in the checks and the AOT training, and face
-# moves that once crashed the app. Nothing is installed unless every check passes; a failure keeps the installed app.
+# Without PortableDir in the settings it only checks: it builds the worktree as it stands (no fetch, no checkout), runs
+# every check below and stops, printing CHECKS OK or CHECK FAILED. A new --ui-check or --window-check step lands on dev
+# only after this has passed with it on a PC (see AGENTS.md).
+# The settings file (see deploy.example.psd1) names the build worktree, the install folder (PortableDir), the JDK the
+# image ships, a folder for state and logs, and optional extra files: STEP files to open in the checks and the AOT
+# training, and face moves that once crashed the app. Nothing is installed unless every check passes; a failure keeps
+# the installed exe. It writes nowhere else: no launcher folder, no images, no current.txt.
 # Rules it keeps (owner 2026-11-12): one build at a time, only when dev moved and something the exe ships changed;
 # ~10 minutes between deploys, except after a failure; a moved dev is built within 40 minutes of the last deploy.
 param([Parameter(Mandatory)][string]$Config, [switch]$Force)
 $ErrorActionPreference = 'Continue'
 $cfg = Import-PowerShellDataFile $Config
 $wt = $cfg.Worktree
-$dst = $cfg.Install
+$dst = $cfg.PortableDir
 $jdk = $cfg.RuntimeJdk
 $home_ = $cfg.StateDir
 $stepFiles = @($cfg.StepFiles | Where-Object { $_ -and (Test-Path $_) })
@@ -23,11 +25,12 @@ $uiEdits = @($cfg.UiEdits | Where-Object { $_ -and (Test-Path $_.File) })
 # Edits that build their own model in a new document, run on every deploy whatever the settings name (UiTurnChecks.kt,
 # UiPivotChecks.kt, UiElementChecks.kt, UiReportChecks.kt, UiImportChecks.kt, UiParameterChecks.kt). A deploy runs the script it started with: edits added here
 # run from the deploy after the one that fetched them.
-$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material')
+$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'delete-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material')
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
 $checkOnly = -not $dst
+if ($cfg.Install) { "NOTE Install is no longer used and nothing is written to $($cfg.Install): PortableDir is the only install" }
 if (-not (Test-Path "$wt\.git") -or (git -C $wt rev-parse --show-toplevel 2>$null) -ne ($wt -replace '\\', '/')) { "GUARD worktree missing or wrong: $wt"; exit 2 }
 if ($checkOnly) { $new = (git -C $wt rev-parse HEAD).Trim(); $Force = $true; $state = Join-Path $home_ 'check-only-state.txt'; $failed = Join-Path $home_ 'check-only-failed.txt' }
 else {
@@ -153,87 +156,43 @@ $training = Run-Java 'aot-training' 420 (@("-XX:AOTCacheOutput=`"$aot`"") + $cp 
 if ($training -or -not (Test-Path $aot)) { Set-Content $failed $new; "AOT TRAINING FAILED ${new}: $training. The installed app stays as it was"; exit 1 }
 "AOT CACHE $([int]((Get-Item $aot).Length / 1MB)) MB in $([int]((Get-Date) - $t0).TotalSeconds) s, trained on the sample$(($stepFiles | ForEach-Object { ', ' + (Split-Path $_ -Leaf) }) -join '')"
 (Get-Item $aot).LastWriteTimeUtc = $fixedTime
-# The portable exes (pack-portable.ps1): one file carrying the app, its Java runtime and the AOT cache, and one that
-# finds Java 25 or newer on the machine. The bundled one is checked alone in an empty folder, unpacking into an empty
-# cache, with the AOT cache required.
-$portable = @()
-if ($cfg.PortableDir) {
-    $packed = Join-Path $home_ 'portable'
-    New-Item -ItemType Directory -Force $packed | Out-Null
-    Get-ChildItem $packed -File | Remove-Item -ErrorAction SilentlyContinue
-    & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out "$packed\dittoCAD.exe" -Icon $cfg.Icon | Out-Null
-    & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out "$packed\dittoCAD-nojre.exe" -Icon $cfg.Icon -NoJre | Out-Null
-    $metadata = @("$packed\dittoCAD.exe", "$packed\dittoCAD-nojre.exe" | ForEach-Object { if (Test-Path $_) { Exe-Metadata-Failure $_ } else { "PORTABLE EXE MISSING $_" } } | Where-Object { $_ })
-    if ($metadata) { Set-Content $failed $new; $metadata; 'nothing installed'; exit 1 }
-    $trial = Join-Path $home_ 'portable-trial'
-    Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force "$trial\run", "$trial\cache" | Out-Null
-    Copy-Item "$packed\dittoCAD.exe" "$trial\run\"
-    $env:DITTOCAD_CACHE = "$trial\cache"; $env:JAVA_TOOL_OPTIONS = '-XX:AOTMode=required'
-    $pp = Start-Process "$trial\run\dittoCAD.exe" -ArgumentList '--window-check', "`"$model`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $home_ 'portable-check.log') -RedirectStandardError (Join-Path $home_ 'portable-check.log.err')
-    $env:DITTOCAD_CACHE = $null; $env:JAVA_TOOL_OPTIONS = $null
-    $null = $pp.Handle
-    if (-not $pp.WaitForExit(300000)) { $pp.Kill(); $portableCheck = 'TIMEOUT' } else { $portableCheck = $pp.ExitCode }
-    Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
-    if ($portableCheck -ne 0) { Set-Content $failed $new; "PORTABLE EXE FAILED its window check ($portableCheck): nothing installed"; exit 1 }
-    $portable = @('dittoCAD.exe', 'dittoCAD-nojre.exe')
-}
-# Installed in a folder of its own: a running dittoCAD keeps its files; dittoCAD.exe beside them starts the one
-# current.txt names.
-$name = Get-Date -Format 'yyyyMMdd-HHmmss'
-$imgHome = "$dst\images\$name"
-New-Item -ItemType Directory -Force $imgHome | Out-Null
-robocopy $img $imgHome /E /NFL /NDL /NJH /NJS /NP | Out-Null
-# The installed image itself, through its own launcher, cfg and cache: its window check, off every screen.
-$q = Start-Process "$imgHome\dittoCAD.exe" -ArgumentList '--window-check', "`"$model`"" -PassThru -WindowStyle Hidden
-$null = $q.Handle
-if (-not $q.WaitForExit(180000)) { $q.Kill(); $installedCheck = 'TIMEOUT' } else { $installedCheck = $q.ExitCode }
-if ($installedCheck -ne 0) { Remove-Item -Recurse -Force $imgHome -ErrorAction SilentlyContinue; Set-Content $failed $new; "INSTALLED IMAGE FAILED its window check ($installedCheck): the installed app stays as it was"; exit 1 }
-# The launcher (Launcher.cs, built by build-launcher.ps1 into the state folder), built again when the images' version
-# moves, Launcher.cs changes, or it has no version resource.
-$starter = Join-Path $home_ 'dittoCAD-start.exe'
-$starterSource = "$starter.source"
-$launcherHash = (Get-FileHash (Join-Path $PSScriptRoot 'Launcher.cs')).Hash
-$appVersion = (Get-Content "$img\app\dittoCAD.cfg" | Where-Object { $_ -like 'java-options=-Djpackage.app-version=*' }) -replace '^java-options=-Djpackage.app-version=', ''
-$builtFrom = if (Test-Path $starterSource) { (Get-Content $starterSource -Raw).Trim() } else { '' }
-if (-not (Test-Path $starter) -or (Get-Item $starter).VersionInfo.ProductVersion -ne $appVersion -or $builtFrom -ne $launcherHash) {
-    Remove-Item $starter -ErrorAction SilentlyContinue
-    & (Join-Path $PSScriptRoot 'build-launcher.ps1') -Out $starter -Version $appVersion -Icon $cfg.Icon | Out-Null
-    if (Test-Path $starter) { Set-Content -Encoding ascii $starterSource $launcherHash }
-}
-$metadata = if (Test-Path $starter) { Exe-Metadata-Failure $starter } else { "LAUNCHER MISSING $starter" }
-if ($metadata) { Remove-Item -Recurse -Force $imgHome -ErrorAction SilentlyContinue; Set-Content $failed $new; $metadata; 'the installed app stays as it was'; exit 1 }
-if (-not (Test-Path "$dst\dittoCAD.exe") -or (Get-FileHash "$dst\dittoCAD.exe").Hash -ne (Get-FileHash $starter).Hash) { Copy-Item -Force $starter "$dst\dittoCAD.exe" }
-Set-Content -Encoding ascii "$dst\current.txt" $name
-# What is installed, read back from the installed jar's manifest (Git-Commit).
-$installedJar = Get-ChildItem "$imgHome\app" -Filter *.jar | Sort-Object Length -Descending | Select-Object -First 1
-$zip = [IO.Compression.ZipFile]::OpenRead($installedJar.FullName)
+# The portable exe (pack-portable.ps1): one file carrying the app, its Java runtime and the AOT cache, packed in the
+# state folder and checked alone in an empty folder, unpacking into an empty cache, with the AOT cache required.
+$packed = Join-Path $home_ 'portable'
+New-Item -ItemType Directory -Force $packed | Out-Null
+Get-ChildItem $packed -File | Remove-Item -ErrorAction SilentlyContinue
+$exe = "$packed\dittoCAD.exe"
+& (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out $exe -Icon $cfg.Icon | Out-Null
+$metadata = if (Test-Path $exe) { Exe-Metadata-Failure $exe } else { "PORTABLE EXE MISSING $exe" }
+if ($metadata) { Set-Content $failed $new; $metadata; 'nothing installed'; exit 1 }
+$trial = Join-Path $home_ 'portable-trial'
+Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$trial\run", "$trial\cache" | Out-Null
+Copy-Item $exe "$trial\run\"
+$env:DITTOCAD_CACHE = "$trial\cache"; $env:JAVA_TOOL_OPTIONS = '-XX:AOTMode=required'
+$pp = Start-Process "$trial\run\dittoCAD.exe" -ArgumentList '--window-check', "`"$model`"" -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $home_ 'portable-check.log') -RedirectStandardError (Join-Path $home_ 'portable-check.log.err')
+$env:DITTOCAD_CACHE = $null; $env:JAVA_TOOL_OPTIONS = $null
+$null = $pp.Handle
+if (-not $pp.WaitForExit(300000)) { $pp.Kill(); $portableCheck = 'TIMEOUT' } else { $portableCheck = $pp.ExitCode }
+Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
+if ($portableCheck -ne 0) { Set-Content $failed $new; "PORTABLE EXE FAILED its window check ($portableCheck): nothing installed"; exit 1 }
+# What is installed, read back from the built jar's manifest (Git-Commit), the jar the exe carries.
+$zip = [IO.Compression.ZipFile]::OpenRead($jarFile.FullName)
 $reader = New-Object IO.StreamReader($zip.GetEntry('META-INF/MANIFEST.MF').Open())
 $manifest = $reader.ReadToEnd(); $reader.Dispose(); $zip.Dispose()
 $installed = if ($manifest -match 'Git-Commit:\s*([0-9a-f]{40})') { $Matches[1] } else { 'unrecorded' }
 if ($installed -ne $new) { "INSTALLED MISMATCH: the installed jar says $installed, the build was for $new" }
-# Earlier images go once nothing runs from them: a folder in use cannot be renamed.
-Get-ChildItem "$dst\images" -Directory | Where-Object { $_.Name -ne $name -and $_.Name -notlike 'gone-*' } | ForEach-Object {
-    $gone = Join-Path $_.Parent.FullName "gone-$($_.Name)"
-    $was = $_.Name
-    try { Rename-Item $_.FullName $gone -ErrorAction Stop; Remove-Item -Recurse -Force $gone } catch { "KEPT images\$was (in use)" }
-}
-# The portable exes at their stable path, so a taskbar pin keeps working: a running exe can be renamed but not
-# overwritten, so the old one is renamed aside and removed once free; the new build is unpacked now, so the first
-# start is quick.
-foreach ($exeName in $portable) {
-    New-Item -ItemType Directory -Force $cfg.PortableDir | Out-Null
-    $target = Join-Path $cfg.PortableDir $exeName
-    if (Test-Path $target) { Rename-Item $target "$exeName.old-$name" }
-    Copy-Item (Join-Path $home_ "portable\$exeName") $target
-    Get-ChildItem $cfg.PortableDir -Filter "$exeName.old-*" | ForEach-Object { try { Remove-Item $_.FullName -ErrorAction Stop } catch { } }
-}
-if ($portable) {
-    $u = Start-Process (Join-Path $cfg.PortableDir 'dittoCAD.exe') -ArgumentList '--dittocad-unpack' -PassThru -WindowStyle Hidden
-    $null = $u.Handle; $null = $u.WaitForExit(300000)
-    "PORTABLE $(Join-Path $cfg.PortableDir 'dittoCAD.exe') $([int]((Get-Item (Join-Path $cfg.PortableDir 'dittoCAD.exe')).Length / 1MB)) MB, and dittoCAD-nojre.exe $([int]((Get-Item (Join-Path $cfg.PortableDir 'dittoCAD-nojre.exe')).Length / 1MB)) MB"
-}
+# The exe at its stable path, so a taskbar pin keeps working: a running exe can be renamed but not overwritten, so the
+# old one is renamed aside and removed once free; the new build is unpacked now, so the first start is quick.
+$name = Get-Date -Format 'yyyyMMdd-HHmmss'
+New-Item -ItemType Directory -Force $dst | Out-Null
+$target = Join-Path $dst 'dittoCAD.exe'
+if (Test-Path $target) { Rename-Item $target "dittoCAD.exe.old-$name" }
+Copy-Item $exe $target
+Get-ChildItem $dst -Filter 'dittoCAD.exe.old-*' | ForEach-Object { try { Remove-Item $_.FullName -ErrorAction Stop } catch { } }
+$u = Start-Process $target -ArgumentList '--dittocad-unpack' -PassThru -WindowStyle Hidden
+$null = $u.Handle; $null = $u.WaitForExit(300000)
 Set-Content $state $new; Remove-Item $failed -ErrorAction SilentlyContinue
-"DEPLOYED: installed jar says $installed (images\$name)"
-"built $((Get-Item $log).LastWriteTime.ToString('HH:mm:ss')), installed $((Get-Date).ToString('HH:mm:ss')), jar $($installedJar.Name)"
+"DEPLOYED: $target $([int]((Get-Item $target).Length / 1MB)) MB, its jar says $installed"
+"built $((Get-Item $log).LastWriteTime.ToString('HH:mm:ss')), installed $((Get-Date).ToString('HH:mm:ss')), jar $($jarFile.Name)"
 if ($old) { git -C $wt log --format='%h %s' --no-merges "$old..$new" 2>$null | Select-Object -First 15 }

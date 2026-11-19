@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Clash
 
 /** How many clashes are not warned of because a part of each has its overlaps ignored. */
 internal fun Session.ignoredClashes(): Int =
@@ -32,9 +33,15 @@ internal fun Session.ignoreOverlaps(assembly: AssemblyId, ignored: Boolean) = ch
     document.copy(assemblies = document.assemblies.map { if (it.id == assembly) it.copy(ignoreOverlaps = ignored) else it }),
 )
 
+/** The overlaps not warned of because they are no thicker than the document's overlap warning threshold, largest first. */
+internal fun Session.thinnerOverlaps(): List<Clash> = if (gesturing || document.parts.size < 2) {
+    emptyList()
+} else {
+    clashing?.thinner.orEmpty().filterNot { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }.sortedByDescending { it.volume }
+}
+
 /** How many overlaps are not warned of because they are no thicker than the document's overlap warning threshold. */
-internal fun Session.thinnerClashes(): Int =
-    if (gesturing || document.parts.size < 2) 0 else clashing?.thinner.orEmpty().count { !ignoresOverlaps(it.a) && !ignoresOverlaps(it.b) }
+internal fun Session.thinnerClashes(): Int = thinnerOverlaps().size
 
 /** Sets the document's overlap warning threshold to the length [written], as one step. */
 internal fun Session.setOverlapThreshold(written: String) {

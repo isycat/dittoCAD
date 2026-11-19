@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.Part
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.VertexKey
 import kotlin.test.Test
@@ -24,14 +25,16 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * docs/ux-standards.md §3 and §5: a tap on a tool with a hold menu runs the one way the selection allows and pulses its
- * name, and otherwise opens the menu, nothing picked included; a held press opens the menu, every row open to choose,
- * the first the picks place lit; the menu runs a row by its letter, by Enter on the lit row, and closes on Escape.
+ * docs/ux-standards.md §3 and §5: a tap on a construction tool runs the first way the selection places and pulses its
+ * name; a held press opens the menu, there only while a way is inferred, the first row lit; the menu runs a row by its
+ * letter, by Enter on the lit row, and closes on Escape.
  */
 @OptIn(ExperimentalTestApi::class)
 class HoldToolsTest {
     private val sample = Session(SampleModel.document(), SampleModel.TITLE)
     private val workspace = Workspace(sample)
+    private val sketching = Session(Part(), "bracket")
+    private val drawing = Workspace(sketching)
     private val plate get() = sample.evaluation.bodies.getValue(BodyId("F1"))
     private val corners get() = plate.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinctBy { it.position }
 
@@ -55,21 +58,7 @@ class HoldToolsTest {
     }
 
     @Test
-    fun withNothingPickedATapOpensTheMenuAndMakesNothing() {
-        // Report 606: with nothing selected, L opens the line hold menu.
-        HoldTools.ALL.forEach { tool ->
-            sample.view.select(Selection.Empty)
-            val before = sample.part.features.size
-            workspace.runCommand(tool.tool)
-            assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu opens")
-            assertEquals(before, sample.part.features.size, "${tool.tool}: and nothing is made")
-            assertNull(sample.view.announced)
-            workspace.holdMenus.close()
-        }
-    }
-
-    @Test
-    fun severalWaysOpenTheMenuWhichRunsARowByItsLetterOrEnter() {
+    fun severalWaysInferredATapRunsTheFirstAndTheMenuRunsARowByItsLetterOrEnter() {
         val midpoint = { session: Session -> ConstructionPicks.midpointOf(session)?.let(ConstructionPicks::pointAt) }
         val tool = HoldTool(
             Commands.ADD_POINT,
@@ -77,30 +66,34 @@ class HoldToolsTest {
                 Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", "point", datum = midpoint),
                 Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", "point", datum = midpoint),
             ),
+            HoldKind.INFERRED,
+            "point",
         )
         pick(2)
         val before = sample.part.features.size
         workspace.tapTool(tool)
-        assertEquals(tool, workspace.holdMenus.open, "two ways: the menu opens")
-        assertEquals(before, sample.part.features.size, "and nothing is made yet")
+        assertEquals(before + 1, sample.part.features.size, "two ways: the first runs")
+        assertEquals("Point at midpoint", sample.view.announced?.name, "and says which it took")
+        pick(2)
+        workspace.holdMenus.open(tool, workspace)
+        assertEquals(listOf("Point at midpoint", "Point at centroid", "Create point from ..."), workspace.holdRows(tool).map { it.title })
         assertEquals(false, workspace.holdMenus.keys(workspace, "Q"), "a letter no row has does nothing")
         workspace.holdMenus.keys(workspace, "M")
         assertNull(workspace.holdMenus.open, "a row's letter runs it and closes the menu")
-        assertEquals(before + 1, sample.part.features.size)
-        assertNull(sample.view.announced, "a way chosen by name is not announced")
+        assertEquals(before + 2, sample.part.features.size)
         pick(2)
-        workspace.tapTool(tool)
+        workspace.holdMenus.open(tool, workspace)
         workspace.holdMenus.keys(workspace, "Enter")
-        assertEquals(before + 2, sample.part.features.size, "Enter runs the lit row")
+        assertEquals(before + 3, sample.part.features.size, "Enter runs the lit row")
     }
 
     @Test
     fun theHoldMarkIsASmallDimTriangleOnTheButtonsEdgeApartFromItsIcon() = uiTest {
+        sketching.newSketch()
         val border = DittoColorScheme.outlineVariant
         val icon = DittoColorScheme.onSurface
-        setContent { App(workspace) }
-        val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
-        val button = onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).fetchSemanticsNode().boundsInRoot
+        setContent { App(drawing) }
+        val button = onNodeWithContentDescription(circleButton()).fetchSemanticsNode().boundsInRoot
         val marks = onAllNodesWithTag(HOLD_MARK, useUnmergedTree = true)
         val mark = marks.fetchSemanticsNodes().map { it.boundsInRoot }.single { button.overlaps(it) }
         with(density) {
@@ -116,43 +109,48 @@ class HoldToolsTest {
     }
 
     @Test
-    fun aClickOnTheMarksCornerOpensTheMenuAndMakesNothing() = uiTest {
-        sample.view.select(Selection.Empty)
-        setContent { App(workspace) }
-        val before = sample.part.features.size
-        val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
-        val button = onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).fetchSemanticsNode().boundsInRoot
+    fun aClickOnTheMarksCornerOpensTheMenuAndDrawsNothing() = uiTest {
+        sketching.newSketch()
+        setContent { App(drawing) }
+        val button = onNodeWithContentDescription(circleButton()).fetchSemanticsNode().boundsInRoot
         val corners = onAllNodesWithTag(HOLD_MARK_AREA, useUnmergedTree = true)
         val index = corners.fetchSemanticsNodes().indexOfFirst { button.overlaps(it.boundsInRoot) }
         corners[index].performClick()
         waitForIdle()
-        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "a click on the corner opens the plane's menu")
-        assertEquals(before, sample.part.features.size, "and makes nothing")
+        assertEquals(SketchWays.of(SketchTool.CIRCLE), drawing.holdMenus.open, "a click on the corner opens the circle's menu")
+        assertEquals(SketchTool.SELECT, sketching.view.sketch.tool, "and takes no tool yet")
     }
 
     @Test
-    fun aHeldPressOpensTheMenuWithWhatCannotRunDisabledAndEscapeClosesIt() = uiTest {
+    fun aConstructionToolWithNothingPickedHasNoMarkAndAHeldPressOpensTheTool() = uiTest {
         sample.view.select(Selection.Empty)
         setContent { App(workspace) }
-        assertEquals(HoldTools.ALL.size, onAllNodesWithTag(HOLD_MARK).fetchSemanticsNodes().size, "each construction tool has the mark")
+        onNodeWithTag(HOLD_MARK).assertDoesNotExist()
         val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
         val before = sample.part.features.size
         onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).performTouchInput { longClick() }
         waitForIdle()
-        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "the held press opens it")
+        assertNull(workspace.holdMenus.open, "nothing inferred: no menu")
+        assertIs<OpenTool.Construct>(sample.openTool(), "the press opens the tool, as a click does")
         assertEquals(before, sample.part.features.size, "and makes nothing")
-        // Every way can be chosen with nothing picked: it opens as an operation waiting for its picks (owner report 607).
-        onNodeWithTag("Plane on face").assertIsEnabled()
+    }
+
+    @Test
+    fun theMenuOfAWayInferredListsItAndTheToolAndEscapeClosesIt() = uiTest {
+        setContent { App(workspace) }
+        val bottom = corners.filter { it.position.z == 0.0 }.take(3)
+        sample.view.select(Selection.Vertices(bottom.map { VertexKey("F1", it, emptySet()) }))
+        workspace.holdMenus.open(HoldTools.PLANE, workspace)
+        waitForIdle()
         onNodeWithTag("Plane from 3 points").assertIsEnabled()
+        onNodeWithTag("Create plane from ...").assertIsEnabled()
+        onNodeWithTag("Plane on face").assertDoesNotExist()
+        assertEquals(0, workspace.holdMenus.lit, "the inferred way is lit")
         workspace.popups.closeNewest()
         waitForIdle()
         assertNull(workspace.holdMenus.open, "Escape closes it")
         onNodeWithTag(HOLD_MENU).assertDoesNotExist()
-        // Opened by keys with three corners picked, where the bar shows the selection's actions: at the heads-up place.
-        pick(3)
-        workspace.holdMenus.open(HoldTools.PLANE, workspace)
-        waitForIdle()
-        onNodeWithTag("Plane from 3 points").assertIsEnabled()
-        assertEquals(1, workspace.holdMenus.lit, "the first row the picks place is lit")
     }
+
+    private fun circleButton() = SketchTool.CIRCLE.title + keysOf(drawing, SketchCommands.toolCommand(SketchTool.CIRCLE))
 }

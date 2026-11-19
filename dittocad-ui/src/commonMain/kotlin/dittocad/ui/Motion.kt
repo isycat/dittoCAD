@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Flight
 import dittocad.viewport.FlightMode
+import dittocad.viewport.MotionAxis
 import dittocad.viewport.SixAxis
 import dittocad.viewport.flown
 import kotlinx.coroutines.flow.collectLatest
@@ -98,9 +99,8 @@ class MotionSettings(private val preferences: Preferences) {
             panZoomSpeed = speedOf(PAN_ZOOM_SPEED),
             turnSpeed = speedOf(TURN_SPEED),
             dominantOnly = preferences[DOMINANT] == ON,
-            reversePan = preferences[REVERSE_PAN] == ON,
-            reverseZoom = preferences[REVERSE_ZOOM] == ON,
-            reverseTurn = preferences[REVERSE_TURN] == ON,
+            reversed = preferences[REVERSED]?.let(::axesOf) ?: reversedBefore(),
+            off = preferences[OFF]?.let(::axesOf).orEmpty(),
         ),
     )
         private set
@@ -113,9 +113,18 @@ class MotionSettings(private val preferences: Preferences) {
         preferences[PAN_ZOOM_SPEED] = chosen.panZoomSpeed.toString()
         preferences[TURN_SPEED] = chosen.turnSpeed.toString()
         preferences[DOMINANT] = onOff(chosen.dominantOnly)
-        preferences[REVERSE_PAN] = onOff(chosen.reversePan)
-        preferences[REVERSE_ZOOM] = onOff(chosen.reverseZoom)
-        preferences[REVERSE_TURN] = onOff(chosen.reverseTurn)
+        preferences[REVERSED] = chosen.reversed.joinToString(",") { it.name }
+        preferences[OFF] = chosen.off.joinToString(",") { it.name }
+    }
+
+    private fun axesOf(kept: String): Set<MotionAxis> =
+        kept.split(",").mapNotNullTo(HashSet()) { name -> MotionAxis.entries.firstOrNull { it.name == name } }
+
+    // Kept before each axis turned round alone: pan as left, right, up and down, zoom, and turn as tilt and twist.
+    private fun reversedBefore(): Set<MotionAxis> = buildSet {
+        if (preferences[REVERSE_PAN] == ON) addAll(listOf(MotionAxis.TX, MotionAxis.TZ))
+        if (preferences[REVERSE_ZOOM] == ON) add(MotionAxis.TY)
+        if (preferences[REVERSE_TURN] == ON) addAll(listOf(MotionAxis.RX, MotionAxis.RZ))
     }
 
     private fun speedOf(key: String): Double = preferences[key]?.toDoubleOrNull()?.takeIf { kept -> SPEEDS.any { it.first == kept } } ?: 1.0
@@ -130,6 +139,8 @@ class MotionSettings(private val preferences: Preferences) {
         const val REVERSE_PAN = "motion.reversePan"
         const val REVERSE_ZOOM = "motion.reverseZoom"
         const val REVERSE_TURN = "motion.reverseTurn"
+        const val REVERSED = "motion.reversed"
+        const val OFF = "motion.off"
         const val ON = "on"
     }
 }

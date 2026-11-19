@@ -1379,9 +1379,15 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
     // edits that size, never adding an element where one already defines the face (report 281).
     val alone = !(derived || split)
     // A ball's surface, in however many pieces, is sized by its radius.
+    // A fillet's or a chamfer's face, however a later feature cut or split it, is sized by the blend's own size, the one
+    // its inspector sets, never pressed or pulled on its own: one handle, the one nearest where the face shows.
+    val blend = session.part.featureOrNull(maker)?.definition is BlendFeature
     val sized = session.ballFaceHandles(face, maker, mesh)
-        ?: handlesMoving(face, of(maker), mesh).filter { it.drags }.takeIf { tool || alone }.orEmpty()
-    if (sized.isNotEmpty() || tool) return maker to sized
+        ?: handlesMoving(face, of(maker), mesh).filter { it.drags }.takeIf { tool || alone || blend }.orEmpty().let { found ->
+            val middle = mesh?.let { middleOf(face.face, it) }
+            if (blend && middle != null) listOfNotNull(found.minByOrNull { it.at.distanceTo(middle) }) else found
+        }
+    if (sized.isNotEmpty() || tool || blend) return maker to sized
     val on = BodyId(face.body).takeIf { derived }
     val moving = session.part.faceMoving(face.face.name, on)?.let(session.part::feature)
     return faceMoveOf(session, face, mesh, moving, on)?.let { (moving?.id) to listOf(it) }

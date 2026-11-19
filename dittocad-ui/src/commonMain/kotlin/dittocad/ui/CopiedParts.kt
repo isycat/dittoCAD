@@ -61,8 +61,12 @@ class CopiedPieces(private val from: Part, private val top: Selection, private v
     }
 }
 
-/** What is picked in the part copied, outside a sketch: the part itself, an element with all it holds, or a volume. */
-fun Session.copyPiece(): Copied? = when (val picked = view.selection) {
+/**
+ * What is picked in the part copied, outside a sketch: the part itself, an element with all it holds, or a volume; or
+ * several of them, each copied as it is alone ([CopiedSeveral]).
+ */
+fun Session.copyPiece(picked: Selection = view.selection): Copied? = when (picked) {
+    is Selection.Rows, is Selection.Bodies -> several(picked, ::copyPiece)
     is Selection.Part -> document.parts.firstOrNull { it.id == picked.id }?.let(::CopiedPart)
     is Selection.Element -> part.within(picked.id).let { inside ->
         CopiedPieces(
@@ -119,8 +123,43 @@ class CopiedForInstance(private val from: Session, private val picked: Selection
 
 /** What Copy keeps of what is picked where [this] is: what can be placed again as an instance, as one, else [copyPicked]'s copy. */
 fun Workspace.copyForPaste(): Copied? {
-    val copy = copyPicked()
-    val session = front ?: return copy
+    val session = front ?: return copyPicked()
     val picked = session.view.selection
-    return if (session.canInstance(picked)) CopiedForInstance(session, picked, copy) else copy
+    if (session.view.sketch.feature == null && picked.items.size > 1) return session.several(picked, session::copyForPaste)
+    return session.copyForPaste(picked, copyPicked())
+}
+
+private fun Session.copyForPaste(picked: Selection, copy: Copied? = copyPiece(picked)): Copied? =
+    if (canInstance(picked)) CopiedForInstance(this, picked, copy) else copy
+
+/** Each of the several things [picked] holds copied by [copy], or nothing where any of them cannot be. */
+private fun Session.several(picked: Selection, copy: (Selection) -> Copied?): Copied? =
+    picked.items.takeIf { it.size > 1 }?.map { copy(it) ?: return null }?.let { CopiedSeveral(this, it) }
+
+/**
+ * Several things copied at once, [each] as it is copied alone, from [from] (docs/ux-standards.md, "Every action takes
+ * the whole selection"): pasted each in turn as one step to undo, and all that was pasted picked after.
+ */
+class CopiedSeveral(private val from: Session, private val each: List<Copied>) : Copied {
+    override fun pastesIn(workspace: Workspace) = each.all { it.pastesIn(workspace) }
+
+    override fun pasteIn(workspace: Workspace) {
+        val session = workspace.front ?: from
+        session.eachPicking(each) { it.pasteIn(workspace) }
+    }
+}
+
+/**
+ * Does [act] to each of [things] in turn, as one step to undo, and picks together what each picks: an action that
+ * makes something of each of several things picked, picking what it made, as it does for one alone.
+ */
+internal fun <T> Session.eachPicking(things: List<T>, act: (T) -> Unit) {
+    val made = oneStep.of {
+        things.mapNotNull { thing ->
+            act(thing)
+            view.selection.takeIf { it != Selection.Empty }
+        }
+    }
+    view.renaming = null
+    view.select(made.singleOrNull() ?: Selection.Rows(made.flatMap { it.rows }))
 }

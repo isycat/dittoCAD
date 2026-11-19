@@ -213,8 +213,10 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   thicker than to be warned of: 0 mm, every overlap, until it is set. Never "interference",
   "collision", "clash" in a label.
 - **hold menu**: the menu a long press opens: on the model, over everything that can be picked there; on a tool's
-  button or key, the ways that tool can be done. A button with one carries the **hold mark**. Never "dropdown",
-  "flyout".
+  button or key, the ways that tool can be done (for a construction tool, the ways what is picked places, and "Create
+  line from ..."). A button with one carries the **hold mark**. Never "dropdown", "flyout".
+- **way**: one of the ways a tool can be done ("Line from circle"); a construction tool's **Way** field chooses it, or
+  leaves it **Automatic**, the way what is picked places. Never "variant", "mode", "type".
 - **heads-up question**: a question asked in the heads-up place, each answer with its underlined letter. Never
   "dialog", "popup", "prompt".
 - **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".

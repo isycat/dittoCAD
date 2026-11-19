@@ -40,8 +40,36 @@ class Way(
     val letter: Char = marked[marked.indexOf('&') + 1].uppercaseChar()
 }
 
-/** A tool done more than one way: its own command [tool], placing it where nothing picked places it, and its [ways]. */
-class HoldTool(val tool: String, val ways: List<Way>) {
+/** How a tool done more than one way offers its ways (docs/ux-standards.md §3); each tool says which it is. */
+enum class HoldKind {
+    /** A tap takes its first way; its hold menu lists every way: the sketch's drawing tools. */
+    EVERY_WAY,
+
+    /**
+     * A tap runs the way the selection infers, or opens the tool, its way chosen in it; its hold menu is there only while
+     * a way is inferred, and lists the inferred ways and the tool; holding its key opens the tool: the construction tools.
+     */
+    INFERRED,
+}
+
+/**
+ * A tool done more than one way: its own command [tool], its [ways], and how it offers them, [kind]. A tool whose ways are
+ * inferred names what it makes, [makes] ("line"), for its [opener], the command that opens it with its way to choose.
+ */
+class HoldTool(val tool: String, val ways: List<Way>, val kind: HoldKind = HoldKind.EVERY_WAY, makes: String = "") {
+    /** The tool opened with no way chosen yet, as a row of its hold menu and a command: "Create line from ...". */
+    val opener: Way? = if (kind == HoldKind.INFERRED) {
+        val label = "Create $makes from ..."
+        // Its letter is one no way of the tool has, as in the tool its ways' letters choose them.
+        val at = mnemonicsOf(ways.map { it.letter.toString() } + label).last()
+        Way("$tool$OPENER", markedAt(label, at), ways.first().base, "Pick what to make the $makes from, or press a way's letter") { null }
+    } else {
+        null
+    }
+
+    /** The open tool's name, at the head of its panel: "Construction line". */
+    val title: String = "Construction $makes"
+
     init {
         require(ways.map { it.letter }.toSet().size == ways.size) { "two ways of $tool share a letter" }
     }
@@ -115,6 +143,8 @@ object HoldTools {
             Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent),
             Way(PLANE_OF_CIRCLE, "Plane of &circle", PLANE_BASE, "Pick a circle or an arc edge", SurfaceWays::planeOfCircle),
         ),
+        HoldKind.INFERRED,
+        "plane",
     )
 
     val LINE = HoldTool(
@@ -135,6 +165,8 @@ object HoldTools {
             Way(LINE_PARALLEL, "Line parallel through poin&t", LINE_BASE, "Pick a line and a point", SurfaceWays::lineParallel),
             Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway),
         ),
+        HoldKind.INFERRED,
+        "line",
     )
 
     val POINT = HoldTool(
@@ -160,12 +192,17 @@ object HoldTools {
             },
             Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong),
         ),
+        HoldKind.INFERRED,
+        "point",
     )
 
     val ALL = listOf(PLANE, LINE, POINT)
 
     /** The tool [command] is, where it has a hold menu. */
     fun of(command: String): HoldTool? = ALL.firstOrNull { it.tool == command }
+
+    /** The construction tool [way] is a way of. */
+    fun toolOf(way: Way): HoldTool? = ALL.firstOrNull { way in it.ways }
 
     /** The hold menu, construction's or a sketch's, that has way [command] as a row, and that way. */
     fun menuOf(command: String): Pair<HoldTool, Way>? = (ALL + SketchWays.ALL).firstNotNullOfOrNull { tool ->
@@ -178,7 +215,12 @@ object HoldTools {
      */
     val COMMANDS: List<Command> = ALL.flatMap { tool ->
         val icon = checkNotNull(iconOfTool(tool.tool))
-        tool.ways.map { way ->
+        val opener = checkNotNull(tool.opener)
+        // The tool itself, its way chosen in it or inferred from what is picked.
+        val opens = Command(opener.id, opener.title, CREATE, icon, available = { it.front?.opensConstructTool == true }) {
+            it.front?.openConstruct(tool, null)
+        }
+        listOf(opens) + tool.ways.map { way ->
             Command(
                 way.id,
                 way.title,
@@ -237,15 +279,28 @@ private fun Workspace.places(way: Way): Boolean = way.usable?.invoke(this) ?: (
     front?.let { it.view.sketch.feature == null && (way.offered?.invoke(it) ?: (way.datum(it) != null)) } == true
     )
 
+/** The ways of [tool] what is picked places, in the tool's order: none with nothing picked. */
+fun Workspace.inferredWays(tool: HoldTool): List<Way> =
+    if (front?.view?.selection == Selection.Empty) emptyList() else tool.ways.filter { places(it) }
+
+/** Whether [tool] has a hold menu now: one of every way always; one of inferred ways while what is picked infers one. */
+fun Workspace.hasHoldMenu(tool: HoldTool): Boolean =
+    tool.kind == HoldKind.EVERY_WAY || (front?.view?.selection != Selection.Empty && tool.ways.any { places(it) })
+
+/** The rows of [tool]'s hold menu: every way, or the ways inferred and then the tool itself. */
+fun Workspace.holdRows(tool: HoldTool): List<Way> = when (tool.kind) {
+    HoldKind.EVERY_WAY -> tool.ways
+    HoldKind.INFERRED -> inferredWays(tool) + listOfNotNull(tool.opener)
+}
+
 /**
- * A tap on [tool] (docs/ux-standards.md §3): with something picked, the one way that can use it runs at once and says
- * so at the heads-up place; otherwise, nothing picked included, its hold menu opens, the ways the picks fill first lit
- * (report 606).
+ * A tap on [tool] (docs/ux-standards.md §3): the first way what is picked places runs at once and says so at the
+ * heads-up place; where none does, nothing picked included, the tool opens, its way chosen in it or inferred from the
+ * picks made in it.
  */
 fun Workspace.tapTool(tool: HoldTool) {
     val session = front ?: return
-    val valid = tool.ways.filter { places(it) }.takeIf { session.view.selection != Selection.Empty }.orEmpty()
-    val way = valid.singleOrNull() ?: return holdMenus.open(tool, this)
+    val way = inferredWays(tool).firstOrNull() ?: return session.openConstruct(tool, null)
     runWay(way)?.let { session.view.announce(way.says(way.title, it)) }
 }
 
@@ -256,7 +311,7 @@ fun Workspace.tapTool(tool: HoldTool) {
 fun Workspace.runWay(way: Way): Datum? {
     val session = front ?: return null
     val datum = if (places(way)) way.datum(session) else null
-    if (datum != null) session.add(way.base, ConstructionFeature(datum)) else session.openConstruct(way)
+    if (datum != null) session.add(way.base, ConstructionFeature(datum)) else HoldTools.toolOf(way)?.let { session.openConstruct(it, way) }
     return datum
 }
 
@@ -270,20 +325,20 @@ class HoldMenus {
     /** The tools whose buttons are on a bar now, a menu of theirs opening under the button. */
     val onBar = mutableStateListOf<HoldTool>()
 
-    /** Opens [tool]'s menu, its first way that can run lit. */
-    fun open(tool: HoldTool, workspace: Workspace? = null) {
+    /** Opens [tool]'s menu, where it has one now, its first row that can run lit. */
+    fun open(tool: HoldTool, workspace: Workspace) {
+        if (!workspace.hasHoldMenu(tool)) return
         open = tool
-        lit = workspace?.let { tool.ways.indexOfFirst(it::places).coerceAtLeast(0) } ?: 0
+        lit = workspace.holdRows(tool).indexOfFirst(workspace::places).coerceAtLeast(0)
     }
 
     fun close() {
         open = null
     }
 
-    /** Lights the row [steps] from the one lit, round from the last to the first. */
-    fun step(steps: Int) {
-        val tool = open ?: return
-        lit = (lit + steps).mod(tool.ways.size)
+    /** Lights the row [steps] from the one lit, of [rows] rows, round from the last to the first. */
+    private fun step(steps: Int, rows: Int) {
+        lit = (lit + steps).mod(rows)
     }
 
     /** Runs [way] of the menu open in [workspace], where it can run or open as an operation, and closes the menu. */
@@ -298,12 +353,12 @@ class HoldMenus {
      * returns whether they did anything. Escape is every popup's, closing the newest.
      */
     fun keys(workspace: Workspace, keys: String): Boolean {
-        val tool = open ?: return false
+        val rows = open?.let(workspace::holdRows) ?: return false
         return when (keys) {
-            UP -> true.also { step(-1) }
-            DOWN -> true.also { step(1) }
-            ENTER -> true.also { run(workspace, tool.ways[lit]) }
-            else -> keys.singleOrNull()?.let { key -> tool.ways.firstOrNull { it.letter == key } }?.let { way ->
+            UP -> true.also { step(-1, rows.size) }
+            DOWN -> true.also { step(1, rows.size) }
+            ENTER -> true.also { rows.getOrNull(lit)?.let { run(workspace, it) } }
+            else -> keys.singleOrNull()?.let { key -> rows.firstOrNull { it.letter == key } }?.let { way ->
                 run(workspace, way)
                 true
             } ?: false
@@ -312,6 +367,7 @@ class HoldMenus {
 }
 
 private const val CREATE = "Create"
+private const val OPENER = ".from"
 private const val PLANE_BASE = "plane"
 private const val LINE_BASE = "line"
 private const val POINT_BASE = "point"

@@ -41,8 +41,9 @@ import kotlin.test.assertTrue
 
 /**
  * Every tool made around a value opens that value with the keyboard as it is made, through the one way all tools open
- * ([made]): what is typed next replaces it, and Enter takes it. Each kind [leadingSize] gives a value is made here, on
- * the model where its size is drawn there, in the inspector where not.
+ * ([made]): what is typed next replaces it, and Enter takes it and closes the tool, as Enter with nothing typed does.
+ * Each kind [leadingSize] gives a value is made here, on the model where its size is drawn there, in the inspector
+ * where not.
  */
 @OptIn(ExperimentalTestApi::class)
 class ToolFocusTest {
@@ -122,10 +123,24 @@ class ToolFocusTest {
             waitForIdle()
             val written = leadingValue(session.part.feature(id).definition).orEmpty()
             assertTrue(written.startsWith(typed), "${definition::class.simpleName}: typing $typed and Enter wrote $written")
+            assertEquals(null, session.openTool(), "${definition::class.simpleName}: Enter in its value closes its tool")
             session.undo()
             session.view.select(Selection.Empty)
             waitForIdle()
             assertEquals(before, session.document, "${definition::class.simpleName}: one undo takes it back")
+            // Made again, Enter with nothing typed keeps it as made and closes its tool.
+            session.change(session.part.adding("made", definition).first)
+            val kept = session.part.features.last().id
+            open(kept)
+            waitForIdle()
+            focusedField(field.label).onFirst().performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+            assertEquals(null, session.openTool(), "${definition::class.simpleName}: Enter with nothing typed closes its tool")
+            assertTrue(session.part.featureOrNull(kept) != null, "${definition::class.simpleName}: Enter with nothing typed keeps it")
+            session.undo()
+            session.view.select(Selection.Empty)
+            waitForIdle()
+            assertEquals(before, session.document, "${definition::class.simpleName}: kept as made, one undo takes it back")
             // Made again, one Escape in the value it opens takes the tool back, with nothing left to undo.
             session.change(session.part.adding("made", definition).first)
             open(session.part.features.last().id)

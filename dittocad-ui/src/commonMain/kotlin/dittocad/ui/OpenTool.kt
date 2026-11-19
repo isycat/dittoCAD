@@ -47,10 +47,10 @@ sealed interface OpenTool {
         override val applies: Boolean get() = tool.cut != null
     }
 
-    /** A construction way open as an operation: what it waits for, until its picks place something. */
+    /** A construction tool open as an operation: what it waits for, until its picks place something. */
     data class Construct(val tool: ConstructTool) : OpenTool {
-        override val title: String get() = tool.way.title
-        override val says: String get() = if (tool.made == null) tool.way.needs else CONSTRUCT_SAYS
+        override val title: String get() = tool.tool.title
+        override val says: String get() = if (tool.made == null) tool.needs else CONSTRUCT_SAYS
         override val applies: Boolean get() = tool.made != null
     }
 

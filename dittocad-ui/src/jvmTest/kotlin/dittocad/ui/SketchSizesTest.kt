@@ -49,6 +49,27 @@ class SketchSizesTest {
 
     private fun shown() = sketchSizesShown(definition(), part.evaluation.sketches.getValue(sketch), emptyMap()).map { it.shown }
 
+    /**
+     * Every drawing tool, taken and with the pointer over the sketch before any point is placed, then after each of its
+     * first points, sizes what it would draw without failing: Slot read its first point before one was placed, and the
+     * failure stopped the window (2026-11-19).
+     */
+    @Test
+    fun everyToolSizesWhatItWouldDrawFromItsFirstPointerMoveOn() {
+        part.newSketch()
+        SketchTool.entries.forEach { tool ->
+            part.view.sketch.use(tool)
+            pointer().hover(pixel(5.0, 5.0))
+            liveSizes(part.view.sketch)
+            listOf(pixel(0.0, 0.0), pixel(30.0, 0.0)).forEach { at ->
+                pointer().click(at, adding = false)
+                pointer().hover(pixel(15.0, 12.0))
+                liveSizes(part.view.sketch)
+            }
+            part.view.sketch.use(SketchTool.SELECT)
+        }
+    }
+
     @Test
     fun aCircleShowsItsRadiusLiveWhileItIsDrawn() {
         part.newSketch()

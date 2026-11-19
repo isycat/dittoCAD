@@ -210,7 +210,9 @@ internal object FaceMoves {
                 ShiftMove(whole, way * by, tolerance.over(body), body.bounds.size.length, anew = anew)
             } else {
                 val offset = OffsetMove({ if (it.name in pieces) sign * by else 0.0 }, tolerance, flips = true, merges = true)
-                if (by != 0.0 && rolled.isNotEmpty()) OffsetAnew(offset, rolled, tolerance.over(body)) else offset
+                val inner = if (by != 0.0 && rolled.isNotEmpty()) OffsetAnew(offset, rolled, tolerance.over(body)) else offset
+                // The faces that run smoothly into the pieces are carried along with them where they meet.
+                if (by == 0.0) inner else SmoothNeighbours.around(body, inner, offset, rolled.map { it.face }.toSet(), tolerance.over(body))
             }
         }
     }

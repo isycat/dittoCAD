@@ -312,6 +312,7 @@ fun liveSizes(mode: SketchMode): List<LiveSize> {
         SketchTool.LINE -> listOfNotNull(placed.lastOrNull()?.let { length(it, pointer) })
         // A slot's length from centre to centre, then its width, square across it through the pointer.
         SketchTool.SLOT -> when (placed.size) {
+            0 -> emptyList()
             1 -> listOf(length(placed[0], pointer))
             else -> listOfNotNull(slotAcross(placed[0], placed[1], pointer)?.let { (from, to) -> length(from, to) })
         }

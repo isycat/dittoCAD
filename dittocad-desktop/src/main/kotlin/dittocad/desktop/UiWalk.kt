@@ -67,7 +67,7 @@ internal fun UiRun.flowsWalk(session: Session): String {
         "tree (made for it): a part's row carried up a row reorders it, onto an assembly puts it in" to { treeCarriesBuilt(PART_ROW) },
         "extrude: a sketch picked, one region clicked, E extrudes that region, its distance typed at once" to { regionExtrudes() },
         "sweep: a profile sketch picked, Sweep along a path, open as a tool, Escape takes it back, Enter keeps it" to { sweeps() },
-        "composite: two blocks at an angle are one solid outside its edit context; Chamfer and Fillet on their join" to
+        "composite: two blocks at an angle are one solid outside its edit context; Chamfer, Fillet, Pattern, Mirror" to
             { compositeBlends() },
     )
     val gaps = flows.mapNotNull { (flow, walk) ->

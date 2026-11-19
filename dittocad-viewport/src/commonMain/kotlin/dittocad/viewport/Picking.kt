@@ -58,9 +58,18 @@ class Picking(scene: Scene, previous: Picking? = null) {
         }
     }
 
-    private fun facesOf(body: SceneBody) = body.mesh.faces.filter { it.positions.isNotEmpty() }.map { face ->
-        work.add(face.positions.size)
-        Triple(FaceKey(body.id, face.face), face, boundsOf(face.positions))
+    private fun facesOf(body: SceneBody): List<Triple<FaceKey, FaceMesh, Aabb>> {
+        // A mesh moved from another, as each placed part's is, bounds each face by its source face's box moved: none of
+        // its points is moved to bound it, nor ever, but for the faces a ray comes to (each part placed anew, as an
+        // edit context opened places every other part, moved all their points on the window's thread).
+        val motion = body.mesh.motion
+        return body.mesh.faces.mapIndexedNotNull { index, face ->
+            if (face.positions.isEmpty()) return@mapIndexedNotNull null
+            val source = motion?.source?.faces?.getOrNull(index)?.positions?.takeIf { it.size == face.positions.size }
+            work.add(source?.let { CORNERS_OF_A_BOX } ?: face.positions.size)
+            val bounds = if (source != null) movedBox(boundsOf(source), motion.transform::point) else boundsOf(face.positions)
+            Triple(FaceKey(body.id, face.face), face, bounds)
+        }
     }
 
     /**
@@ -242,6 +251,13 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // Rays parallel to a triangle's plane, to within this, miss it.
         const val PARALLEL = 1e-12
 
+        /** [box] with its eight corners moved by [move], bounded again: what the box's contents moved lie within. */
+        fun movedBox(box: Aabb, move: (Vec3) -> Vec3): Aabb = Aabb.of(
+            listOf(box.min.x, box.max.x).flatMap { x ->
+                listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { z -> move(Vec3(x, y, z)) } }
+            },
+        )
+
         /** The box about [points], found in one pass over them rather than one for each side. */
         fun boundsOf(points: List<Vec3>): Aabb {
             var (lowX, lowY, lowZ) = Triple(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)
@@ -308,3 +324,6 @@ private const val CORNERS = 3
 // Faces of no more triangles than this are tested triangle by triangle: a tree would cost more than it saves.
 private const val FEW = 32
 private const val AXES = 3
+
+// The corners of a box, what bounding a moved face by its source's box moves.
+private const val CORNERS_OF_A_BOX = 8

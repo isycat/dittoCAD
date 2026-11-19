@@ -15,7 +15,7 @@ import dittocad.model.evaluation.unreached
  * The elements and volumes [selection] picks as grouping takes them: an element, a volume, or several rows of the
  * elements panel; a volume picked on the model stands for the feature that made it.
  */
-fun membersOf(selection: Selection): Members = selection.rows.fold(Members()) { members, row ->
+fun membersOf(selection: Selection): Members = selection.items.fold(Members()) { members, row ->
     when (row) {
         is Selection.Element -> members.copy(elements = members.elements + row.id)
         is Selection.Feature -> members.copy(features = members.features + row.id)

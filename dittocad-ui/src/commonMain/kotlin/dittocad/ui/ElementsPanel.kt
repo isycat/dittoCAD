@@ -633,6 +633,27 @@ private fun Session.toggleFold(row: ListRow) {
     }
 }
 
+/**
+ * Opens ([open]) or folds the rows of the elements panel that hold rows: those [picked], or every row, the rows each
+ * lists opening in turn, however deep; nothing else changes. Where not [apply]ing, only says whether any would change.
+ */
+internal fun Session.foldRows(open: Boolean, picked: Boolean, apply: Boolean = true): Boolean {
+    val folds = view.folds
+    var changed = false
+    repeat(if (picked) 1 else DEEPEST) {
+        val rows = listRows(folds.opened, folds.folded, folds.openedIn).filter { row ->
+            row.fold == !open && (!picked || row.stands?.let { view.selection.items.contains(it) } == true)
+        }
+        if (rows.isEmpty() || !apply) return changed || rows.isNotEmpty()
+        rows.forEach(::toggleFold)
+        changed = true
+    }
+    return changed
+}
+
+// How many levels in opening every row goes at most: far deeper than any model nests.
+private const val DEEPEST = 64
+
 /** Which rows of the elements panel are folded or open, and where it is scrolled: the view's, not the panel's (report 586). */
 class TreeFolds {
     /** The elements opened, which stand folded until opened. */

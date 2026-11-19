@@ -47,7 +47,8 @@ fun ActionBar(modifier: Modifier = Modifier, content: @Composable RowScope.() ->
         val along = rememberScrollState()
         Box {
             Row(
-                Modifier.fadedEnds(along, Orientation.Horizontal).horizontalScroll(along).wheelScrollsAlong(along)
+                Modifier.fadedEnds(along, Orientation.Horizontal).scrollsWhileDragging(along, Orientation.Horizontal)
+                    .horizontalScroll(along).wheelScrollsAlong(along)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 content = content,
@@ -89,6 +90,7 @@ private val CREATES =
         Commands.ADD_BOX,
         Commands.ADD_CYLINDER,
         Commands.ADD_SPHERE,
+        Commands.ADD_CODE,
         Commands.ADD_PLANE,
         Commands.ADD_LINE,
         Commands.ADD_POINT,

@@ -24,7 +24,14 @@ import kotlin.math.abs
  * corner's ball, a hole or a pin, with no rail, closes to a point, and a loop or a face left with no edge goes with it.
  * A flat face closes the same way, its rails given by [railOf]: the edges whose ends have not passed each other.
  */
-internal class Collapse(private val body: Body, private val closing: Set<Face>, private val railOf: ((Face, Edge) -> Boolean)? = null) {
+internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((Face, Edge) -> Boolean)? = null) {
+    // Pieces of one closing face a file parted along a line of it close as the one face they are.
+    private val joined: Pair<Body, Set<Face>> = joinedPieces(given, shutting)
+
+    private val body: Body = joined.first
+
+    private val closing: Set<Face> = joined.second
+
     private val facesOf: Map<Edge, List<Face>> =
         body.faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.edge to face } } }
             .groupBy({ it.first }, { it.second })
@@ -329,4 +336,30 @@ private class SidesBetween(
             else -> after
         }
     }
+}
+
+/**
+ * [body] with each two of [closing] that are pieces of one surface, facing one way, each bounded by one loop and
+ * sharing one edge, made one face across it: a fillet a file wrote in two pieces parted along its length closes to the
+ * one edge it rounded, where each piece alone, with one rail, would close its seam to a point and bring its two ends
+ * together. The faces closing, among them those so made.
+ */
+private fun joinedPieces(body: Body, closing: Set<Face>): Pair<Body, Set<Face>> {
+    val pair = closing.firstNotNullOfOrNull { a ->
+        closing.firstNotNullOfOrNull { b ->
+            val shared = a.edges.filter { it in b.edges }
+            val joinable = a !== b && a.surface == b.surface && a.forward == b.forward && a.loops.size == 1 && b.loops.size == 1
+            shared.singleOrNull()?.takeIf { joinable }?.let { Triple(a, b, it) }
+        }
+    } ?: return body to closing
+    val (a, b, seam) = pair
+    // Each loop from just past the seam round to just before it: one runs the seam's way and the other back.
+    val past = { face: Face ->
+        val coedges = face.loops.single().coedges
+        val at = coedges.indexOfFirst { it.edge === seam }
+        coedges.indices.map { coedges[(at + 1 + it) % coedges.size] }.dropLast(1)
+    }
+    val one = Face(a.surface, a.forward, listOf(Loop(past(a) + past(b))), a.name, a.origins + b.origins)
+    val faces = body.faces.filter { it !== a && it !== b } + one
+    return joinedPieces(Body(faces, null), closing - setOf(a, b) + one)
 }

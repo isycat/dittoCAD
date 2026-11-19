@@ -18,6 +18,7 @@ import dittocad.model.document.Placement
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.evaluation.baseOf
 import dittocad.viewport.Scene
 import dittocad.viewport.Work
 import kotlin.math.PI
@@ -100,6 +101,14 @@ private class Making(private val feature: Feature, private val scene: Scene) {
         it.face.name.value ==
             name
     }
+
+    /**
+     * The face a blend's face lies beside, named [name] as it was when the blend was made: that face, or where a later
+     * feature cut or split it, its piece nearest [at].
+     */
+    private fun side(body: String, name: String, at: Vec3) = face(body, name)
+        ?: scene.bodies.firstOrNull { it.id == body }?.mesh?.faces?.filter { baseOf(it.face.name).value == name }
+            ?.minByOrNull { piece -> piece.face.surface.let { it.point(it.parameters(at)) }.distanceTo(at) }
 
     private fun meshes(prefix: String, suffix: String = ""): List<FaceMesh> = scene.bodies.flatMap { body ->
         body.mesh.faces.filter { it.face.name.value.startsWith(prefix) && it.face.name.value.endsWith(suffix) }
@@ -285,7 +294,7 @@ private class Making(private val feature: Feature, private val scene: Scene) {
                 val (at, normal) = arrowOn(made) ?: return@mapNotNull null
                 val (first, second) = sidesOf(made.face.name.value.removePrefix(prefix))
                     ?.map { side ->
-                        face(body, side)?.face?.let { it to it.surface.point(it.surface.parameters(at)) }
+                        side(body, side, at)?.face?.let { it to it.surface.point(it.surface.parameters(at)) }
                             ?: return@mapNotNull null
                     }
                     ?: return@mapNotNull null

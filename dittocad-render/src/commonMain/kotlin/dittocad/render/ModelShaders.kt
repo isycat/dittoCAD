@@ -171,6 +171,21 @@ private const val SHARPNESS = 24f
 private const val LEVELS = 255f
 
 /**
+ * How dark materials are lit: one whose colour's luminance is under [DARK_UNTIL] scatters as if up to [DARK_LIFT] grey
+ * were added to it, the most for black, and mirrors the studio by [DARK_MIRRORS] of a dielectric's reflectance, from
+ * [DARK_GLOSS] seen square on to all of it seen edge on: black parts show their form as dark greys by each face's turn.
+ */
+private const val DARK_UNTIL = 0.25f
+private const val DARK_LIFT = 0.13f
+private const val DARK_GLOSS = 0.04f
+private const val DARK_MIRRORS = 0.6f
+
+// Rec. 709's weights, by which a colour's luminance is worked out.
+private const val LUMA_RED = 0.2126f
+private const val LUMA_GREEN = 0.7152f
+private const val LUMA_BLUE = 0.0722f
+
+/**
  * A highlight's power by the surface's roughness: this over the roughness to the fourth, the painter's 24th at the
  * plain finish's half, sharper as the surface is smoother, and as much brighter as it is smaller. No surface is taken
  * as smoother than [ROUGH_LEAST]: a highlight smaller than a pixel only flickers.
@@ -342,7 +357,17 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
             val shine = shine(sight, normalize(turned.output), place.output, round(rough * LEVELS.const) / ROUGH_LEVELS.toFloat().const)
             // A metal scatters no light: it shows what it mirrors, and its highlight, in its own colour.
             val metal by glow.a
-            val scattered by own.rgb * (diffuse.output * (1f.const - metal) + shine.studio * metal)
+            // A dark material scatters as a dark grey does, however near black it is, so its faces still read as lit
+            // by their turn to the lights; one as light as [DARK_UNTIL] or lighter scatters as its colour says alone.
+            val shade by dot(own.rgb, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE))
+            val dark by 1f.const - min(shade / DARK_UNTIL.const, 1f.const)
+            val lifted by own.rgb + float3Value(DARK_LIFT, DARK_LIFT, DARK_LIFT) * (dark * dark)
+            // And mirrors the studio a little, as a dark plastic's gloss does, more as it is seen edge on.
+            val glancing by 1f.const - max(dot(normalize(turned.output), sight.toEye), 0f.const)
+            val gloss by (dark * dark) * (DARK_GLOSS.const + (1f.const - DARK_GLOSS.const) * pow(glancing, 5f.const)) *
+                DARK_MIRRORS.const * shine.studio
+            val scattered by lifted * (diffuse.output * (1f.const - metal) + shine.studio * metal) +
+                float3Value(1f, 1f, 1f) * (gloss * (1f.const - metal))
             val highlit by mix(float3Value(1f, 1f, 1f), own.rgb, metal) * shine.highlight
             val lit by min(floor((scattered + highlit + glow.rgb) * LEVELS.const), float3Value(LEVELS, LEVELS, LEVELS))
             val marked by floor(lit + (mark.rgb * LEVELS.const - lit) * mark.a) / LEVELS.const

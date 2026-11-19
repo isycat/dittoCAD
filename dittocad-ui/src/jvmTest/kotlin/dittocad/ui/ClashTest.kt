@@ -375,6 +375,27 @@ class ClashTest {
     }
 
     /**
+     * An overlap no thicker than the threshold is listed at the warnings' foot by its two parts, as a warning is, and
+     * picking it picks the two parts, frames them and draws their overlap, though it is no warning.
+     */
+    @Test
+    fun anOverlapNoThickerThanTheThresholdIsListedByItsPartsAndPicked() {
+        session.setOverlapThreshold("2.6 mm")
+        session.searchClashes()
+        val thinner = session.thinnerOverlaps().single()
+        val row = session.thinnerRows().single()
+        assertEquals("Part 1 and Other overlap by ${Units.shown.volume(500.0)}", row.words)
+        assertEquals(emptyList(), session.clashBodies(), "nothing drawn before it is picked")
+        // Panned off the two parts, which the view frames as it opens, so framing them shows.
+        session.view.camera = session.view.camera.panned(400.0, 0.0, 800)
+        val before = session.view.camera
+        assertNotNull(row.pick).invoke()
+        assertEquals(thinner, session.pickedClash())
+        assertTrue(session.view.camera != before, "framed")
+        assertTrue(session.clashBodies().isNotEmpty(), "its overlap drawn")
+    }
+
+    /**
      * An assembly with Ignore overlaps on ignores the overlaps of every part in it, at any depth (owner report 624),
      * one step to undo, and kept through a file.
      */

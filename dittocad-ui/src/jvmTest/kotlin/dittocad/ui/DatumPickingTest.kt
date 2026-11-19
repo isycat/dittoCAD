@@ -140,13 +140,13 @@ class DatumPickingTest {
         setContent { App(workspace) }
         val corner = sample.evaluation.bodies.getValue(dittocad.model.document.BodyId("F1")).edges
             .flatMap { listOf(it.startVertex, it.endVertex) }.first { it.position == Vec3(0.0, 0.0, 20.0) }
-        // Nothing picked: the line tool's menu opens (owner report 606), and Line through point waits for its point.
+        // Nothing picked: the line tool opens, and P in it chooses Line through point, which waits for its point.
         clickAt(pixel(Vec3(55.0, 20.0, 80.0)), MouseButton.Secondary)
         onNodeWithText("Add construction line").performClick()
         waitForIdle()
-        assertEquals(HoldTools.LINE, workspace.holdMenus.open)
-        workspace.holdMenus.keys(workspace, "P")
-        assertIs<OpenTool.Construct>(sample.openTool(), "Line through point waits for its point")
+        assertIs<OpenTool.Construct>(sample.openTool(), "the line tool opens")
+        sample.wayKey("P")
+        assertEquals("Line through point", (sample.openTool() as OpenTool.Construct).tool.chosen?.title)
         sample.view.constructClicked(Pick.OnVertex(VertexKey("F1", corner, emptySet())))
         sample.applyTool()
         waitForIdle()

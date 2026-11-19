@@ -267,6 +267,11 @@ class Evaluation(
     val inOrder: Boolean = true,
     /** Each sketch drawn in space as solved against the model's faces, edges and axes, by the feature it is. */
     val spaceSketches: Map<FeatureId, SolvedSpaceSketch> = emptyMap(),
+    /**
+     * By composite element, the volumes its Combine children made of several: each exists only once the element is
+     * made, so what acts on one comes after the element, as on one normal solid.
+     */
+    val joins: Map<ElementId, Set<BodyId>> = emptyMap(),
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
@@ -274,7 +279,7 @@ class Evaluation(
     } else {
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
-            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches,
+            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches, joins,
         )
     }
 
@@ -297,7 +302,7 @@ class Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
             elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
             datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, frames, reads, materials, givenColours,
-            faceMakers, placed, orders, inOrder, movedInSpace,
+            faceMakers, placed, orders, inOrder, movedInSpace, joins,
         )
     }
 
@@ -309,6 +314,7 @@ class Evaluation(
         order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches + sketched.sketches, scripts, featureBodies,
         datums, scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder = false,
         spaceSketches = spaceSketches + sketched.spaceSketches,
+        joins = joins,
     )
 
     /**

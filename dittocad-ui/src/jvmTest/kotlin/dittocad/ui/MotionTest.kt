@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import dittocad.viewport.Flight
 import dittocad.viewport.FlightMode
+import dittocad.viewport.MotionAxis
 import dittocad.viewport.SixAxis
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -32,7 +33,7 @@ class MotionTest {
         mainClock.advanceTimeBy(FRAMES)
         assertEquals(before, view.camera, "a cap left alone moves nothing")
 
-        input.report(SixAxis(rz = 0.5))
+        input.report(SixAxis(rz = -0.5))
         mainClock.advanceTimeBy(FRAMES)
         val turned = view.camera.yaw - before.yaw
         // Half a push for the frames' time, less a frame or two before the first and give or take the frame step.
@@ -62,12 +63,29 @@ class MotionTest {
         pick("$MOTION_SETTING:PAN_ZOOM:0.5")
         pick("$MOTION_SETTING:ORBIT:2.0")
         pick("$MOTION_SETTING:DOMINANT")
-        pick("$MOTION_SETTING:REVERSE_ZOOM")
+        pick("$MOTION_SETTING:REVERSED:TY")
+        pick("$MOTION_SETTING:ON:RX")
         waitForIdle()
 
-        val chosen = Flight(mode = FlightMode.MOVES_CAMERA, panZoomSpeed = 0.5, turnSpeed = 2.0, dominantOnly = true, reverseZoom = true)
+        val chosen = Flight(
+            mode = FlightMode.MOVES_CAMERA,
+            panZoomSpeed = 0.5,
+            turnSpeed = 2.0,
+            dominantOnly = true,
+            reversed = setOf(MotionAxis.TY),
+            off = setOf(MotionAxis.RX),
+        )
         assertEquals(chosen, workspace.motionSettings.flight)
         assertEquals(chosen, MotionSettings(preferences).flight, "kept between runs")
+    }
+
+    @Test
+    fun reverseSwitchesKeptBeforeTurnTheirAxesRound() {
+        val preferences = RunPreferences()
+        preferences["motion.reversePan"] = "on"
+        preferences["motion.reverseTurn"] = "on"
+        val reversed = setOf(MotionAxis.TX, MotionAxis.TZ, MotionAxis.RX, MotionAxis.RZ)
+        assertEquals(reversed, MotionSettings(preferences).flight.reversed)
     }
 
     // Clicked by its own action: a pointer's click on a row scrolled to the page's bottom edge lands on the scroll hint.

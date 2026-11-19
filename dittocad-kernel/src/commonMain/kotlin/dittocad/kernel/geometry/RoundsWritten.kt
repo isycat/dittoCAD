@@ -37,6 +37,21 @@ internal fun Cylinder.written(near: Vec3, from: Double, to: Double, outward: Boo
     )
 }
 
+/** This cone from [from] to [to] along its axis as a rational B-spline, its seam on the side away from [near], its normal its own. */
+internal fun Cone.written(near: Vec3, from: Double, to: Double): BSplineSurface {
+    val z = frame.z
+    val x = (frame.origin - near).let { it - z * (it dot z) }.normalized()
+    val y = z cross x
+    return BSplineSurface(
+        2,
+        1,
+        QUARTER_KNOTS,
+        listOf(0.0, 0.0, 1.0, 1.0),
+        QUARTERS.map { (a, b) -> listOf(from, to).map { h -> frame.origin + z * h + (x * a + y * b) * (radius + slope * h) } },
+        QUARTER_WEIGHTS.map { w -> listOf(w, w) },
+    )
+}
+
 /** This torus as a rational B-spline, its seams away from [near], round the axis and inside the tube, its normal out of the tube where [outward]. */
 internal fun Torus.written(near: Vec3, outward: Boolean): BSplineSurface {
     val z = frame.z

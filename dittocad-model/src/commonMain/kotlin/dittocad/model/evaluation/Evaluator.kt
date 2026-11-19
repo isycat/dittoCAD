@@ -356,16 +356,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val sketchOutcomes = run.sketches.mapValues { (id, sketch) ->
             sketch.problem?.let { FeatureOutcome.Failed(it.copy(feature = id)) } ?: FeatureOutcome.Done()
         }
-        val datumOutcomes = part.features.filter {
-            it.definition is ConstructionFeature && !it.suppressed
-        }.associate { feature ->
+        val datumOutcomes = part.features.filter { it.definition is ConstructionFeature && !it.suppressed }.associate { feature ->
             feature.id to (parameterProblems.firstOrNull { it.feature == feature.id }?.let(FeatureOutcome::Failed) ?: FeatureOutcome.Done())
         }
         val ledger = Ledger(Lineage(steps))
         ledger.outcomes.putAll(
-            part.features.filter {
-                it.suppressed
-            }.associate { it.id to FeatureOutcome.Suppressed } + sketchOutcomes + datumOutcomes,
+            part.features.filter { it.suppressed }.associate { it.id to FeatureOutcome.Suppressed } + sketchOutcomes + datumOutcomes,
         )
         ledger.problems += parameterProblems + sketchOutcomes.values.mapNotNull { (it as? FeatureOutcome.Failed)?.problem }
         ledger.used += run.sketches.values.map { it.key }
@@ -409,6 +405,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             orders.taken(),
             end.inOrder,
             spaceSketchesOf(part, scope.inScope, end.bodies),
+            end.joins,
         )
     }
 
@@ -2254,15 +2251,16 @@ private fun Ledger.addingAll(element: Element, part: Part, tolerance: Tolerance)
             fix = Message.of("move them apart, or turn Combine children off for the element"),
         )
     }
-    joined(all)
+    joined(all).takeIf { it.isNotEmpty() }?.let { joins[element.id] = it }
 }
 
 /**
  * The volumes as [all] joined them: those taken into another gone, each kept one as joined, known by what all of
- * them were, since any of them changing changes it.
+ * them were, since any of them changing changes it. Returns the kept ones that took others in.
  */
-private fun Ledger.joined(all: JoinedAll) {
-    if (all.absorbed.isEmpty()) return
+private fun Ledger.joined(all: JoinedAll): Set<BodyId> {
+    if (all.absorbed.isEmpty()) return emptySet()
+    val taking = all.kept.filter { (id, body) -> bodies[id] !== body }.keys
     val identity = "joined:" + bodies.keys.sorted().joinToString(",") { identities[it].orEmpty() }
     all.absorbed.forEach {
         bodies.remove(it)?.let(reach::remove)
@@ -2276,6 +2274,7 @@ private fun Ledger.joined(all: JoinedAll) {
             identities[id] = "$identity:$id"
         }
     }
+    return taking
 }
 
 /**
@@ -2512,6 +2511,8 @@ private data class Model(
     /** Whether every step applied in its place in the order: not where a drag under way held cuts back. */
     val inOrder: Boolean,
     val leads: Leads = Leads(),
+    /** By composite element, the volumes its Combine children made of several ([Evaluation.joins]). */
+    val joins: Map<ElementId, Set<BodyId>> = emptyMap(),
 )
 
 /**
@@ -2536,6 +2537,7 @@ private class Ledger(private val lineage: Lineage) {
     private val derived = LinkedHashMap<BodyId, Derivation>()
     val colours = LinkedHashMap<BodyId, BodyColours>()
     val givens = HashMap<FeatureId, String>()
+    val joins = LinkedHashMap<ElementId, Set<BodyId>>()
 
     /** Whether every step so far applied in its place in the order. */
     var inOrder = true
@@ -2636,6 +2638,7 @@ private class Ledger(private val lineage: Lineage) {
         derived.putAll(made.derived)
         colours.putAll(made.colours)
         givens.putAll(made.givens)
+        joins.putAll(made.joins)
         inOrder = inOrder && made.inOrder
     }
 
@@ -2660,6 +2663,7 @@ private class Ledger(private val lineage: Lineage) {
         colours.toMap(),
         givens.toMap(),
         inOrder,
+        joins = joins.toMap(),
     )
 }
 

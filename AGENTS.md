@@ -77,7 +77,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Every check is headless or off-screen: no windows, no mouse or keyboard driving.
 - The exe installs only when every step of `--ui-check` and `--window-check` passes, so a new or changed step lands on
   dev only after it has passed on the PC: `powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1>` with
-  no `Install` in the settings builds your worktree as it stands, runs every check and stops (`CHECKS OK` or
+  no `PortableDir` in the settings builds your worktree as it stands, runs every check and stops (`CHECKS OK` or
   `CHECK FAILED`). Sessions without the PC's GPU write headless tests instead of check steps.
 
 ## Build

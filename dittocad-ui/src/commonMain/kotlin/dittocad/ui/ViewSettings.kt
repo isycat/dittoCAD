@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -79,6 +80,28 @@ internal fun SettingRow(title: String, control: @Composable () -> Unit) {
 internal fun SwitchRow(title: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) = SettingRow(title) {
     Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag))
 }
+
+/** Several on or off settings of one thing in one row: each switch after its own label, where it has one. */
+@Composable
+internal fun SwitchesRow(title: String, vararg switches: RowSwitch) = SettingRow(title) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        switches.forEach { switch ->
+            switch.label?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 16.dp, end = 8.dp))
+            }
+            Switch(switch.checked, switch.onChange, Modifier.testTag(switch.tag), enabled = switch.enabled)
+        }
+    }
+}
+
+/** One switch of a [SwitchesRow]: its label, whether it is on, its tag, whether it can be switched, and what switching does. */
+internal class RowSwitch(
+    val label: String?,
+    val checked: Boolean,
+    val tag: String,
+    val enabled: Boolean = true,
+    val onChange: (Boolean) -> Unit,
+)
 
 /** Marks the view settings' controls: this, a colon and the choice's name. */
 const val VIEW_SETTING = "settings:view"

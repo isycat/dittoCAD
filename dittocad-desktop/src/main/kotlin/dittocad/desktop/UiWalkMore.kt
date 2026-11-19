@@ -202,7 +202,7 @@ internal fun UiRun.sweeps(): String? {
 /**
  * A composite element is one solid outside its edit context: two blocks in it, the second turned 30 degrees about Z
  * across the first; looked at from the part, the edge where they meet is an edge of the one solid, and Chamfer, then
- * Fillet, on it work. In a new document.
+ * Fillet, on it work; its row picked, Pattern and Mirror repeat the whole solid. In a new document.
  */
 internal fun UiRun.compositeBlends(): String? {
     val session = step("a new document with a composite of two blocks at an angle") {
@@ -236,7 +236,24 @@ internal fun UiRun.compositeBlends(): String? {
         settled(session, "$command undone")
         if (outcome is FeatureOutcome.Done) null else "$command on the join: $outcome"
     }
-    return results.filterNotNull().joinToString("; ").ifEmpty { null }
+    val faces = step("the solid's faces") { session.evaluation.bodies.values.single().faces.size }
+    val repeats = listOf(Commands.PATTERN, Commands.MIRROR).map { command ->
+        step("picking the composite's row") { session.view.select(Selection.Element(session.part.elements.single().id)) }
+        if (!step("running $command") { workspace.runCommand(command) }) return@map "$command is not offered on the composite"
+        settled(session, "$command made")
+        val made = session.part.features.last()
+        val copies = step("the copies") { session.evaluation.bodies.values.map { it.faces.size } }
+        key(KeyEvent.VK_ESCAPE, '\u001b', "Escape")
+        settled(session, "$command left")
+        step("undoing $command") { if (session.part.features.any { it.id == made.id }) session.undo() }
+        settled(session, "$command undone")
+        when {
+            session.evaluation.outcomes[made.id].let { it != null && it !is FeatureOutcome.Done } -> "$command of the composite failed"
+            copies.size < 2 || copies.any { it != faces } -> "$command of the composite made solids of $copies faces, not the whole $faces"
+            else -> null
+        }
+    }
+    return (results + repeats).filterNotNull().joinToString("; ").ifEmpty { null }
 }
 
 private const val PATH = 30.0

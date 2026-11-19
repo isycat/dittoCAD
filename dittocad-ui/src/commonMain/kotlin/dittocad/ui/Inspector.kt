@@ -233,6 +233,10 @@ private fun Inspected(session: Session, selection: Selection) {
                 return@HintedColumn
             }
             null -> Unit
+            is OpenTool.Construct -> {
+                ToolHead(session, open)
+                ConstructWayField(session, open.tool)
+            }
             else -> ToolHead(session, open)
         }
         // In an open sketch, how defined it is stays at the top, its list open as its items are picked from it; under it

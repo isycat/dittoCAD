@@ -446,7 +446,7 @@ fun ScriptEditor(
     // stands above the first line: the inset from the sides alone keeps the text clear of the rounded corners.
     BoxWithConstraints(modifier.background(background, MaterialTheme.shapes.small).testTag(SCRIPT_EDITOR)) {
         val tall = maxHeight
-        Row(Modifier.verticalScroll(scroll)) {
+        Row(Modifier.scrollsWhileDragging(scroll).verticalScroll(scroll)) {
             // Line numbers, in the editor's own text, so they stand level with the lines they number; none beside where
             // a long line wraps on.
             Text(
@@ -743,6 +743,7 @@ private fun SuggestionList(items: List<Suggestion>, chosen: Int, theme: CodeThem
         Modifier.widthIn(max = SUGGESTIONS_WIDTH).width(IntrinsicSize.Max).heightIn(max = SUGGESTIONS_HEIGHT)
             .background(palette?.widget ?: colors.surfaceContainerHighest, MaterialTheme.shapes.small)
             .border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)
+            .scrollsWhileDragging(listScroll)
             .verticalScroll(listScroll)
             .padding(vertical = 2.dp)
             .testTag(SCRIPT_SUGGESTIONS),
