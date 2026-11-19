@@ -1,5 +1,6 @@
 package dittocad.kernel.boolean
 
+import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
@@ -147,7 +148,7 @@ private fun joining(a: BSplineSurface, b: BSplineSurface, tolerance: Tolerance):
 private const val WEIGHT_CLOSE = 1e-9
 
 /**
- * This solid with [face] and each B-spline face beside it, or at a corner of it, run on past its borders
+ * This solid with [face] and each B-spline face beside it, or at a corner of it where it meets a face sharply, run on past its borders
  * ([runOnPastBorders]), straight the way it leaves them, as far as [reach]: a file ends a B-spline wall where its face
  * ends, and [face] moved out past there found no wall to meet, or met a wrong one; the corners of [face] moved may slide
  * past where its own surface ends. The faces stay where they are; a solid with no such face is this very solid. A
@@ -158,8 +159,11 @@ fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Doubl
     val moved = faces.firstOrNull { it.name == face } ?: return this
     val edges = moved.edges.toSet()
     // A face that only meets it at a corner, across from it there, as the band below a twisted bar's moved band on its
-    // narrow side, takes the corner when it splits: it runs on too.
-    val corners = edges.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
+    // narrow side, takes the corner when it splits: it runs on too. A corner splits only at the end of an edge where
+    // the face meets one beside it sharply, and slides along there; where all meet it smoothly, it is carried whole.
+    val corners = edges.filter { edge ->
+        faces.any { other -> other !== moved && edge in other.edges && !smoothAlong(edge, moved, other, tolerance) }
+    }.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
     // A file's wall repeats as nearly as the file was written: its rows are held to the solid's own resolution.
     val fit = tolerance.over(this)
     val run = faces.map { other ->

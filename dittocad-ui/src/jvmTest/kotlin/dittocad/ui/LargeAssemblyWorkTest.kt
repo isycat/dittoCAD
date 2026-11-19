@@ -1,0 +1,245 @@
+package dittocad.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performMouseInput
+import dittocad.exchange.fileText
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.exchange.StepDocuments
+import dittocad.viewport.FaceKey
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordedEvent
+import jdk.jfr.consumer.RecordingFile
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import java.io.File
+import java.lang.management.ManagementFactory
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.test.Test
+
+/**
+ * The window's work in each phase of using a large file, as the orbit check runs them on the PC, counted frame by frame
+ * in bytes, never timed: opening, clicking faces as the pointer sweeps the model, and a chamfer's size changed while the
+ * view turns. Run only on a file given it, never in the suite
+ * (`gradlew :dittocad-ui:jvmTest --tests '*LargeAssemblyWorkTest*' -PassemblyFile=<step>`). For each phase,
+ * build/large-assembly-work.md says where its costliest frame's bytes went, as a recording sampled what the window
+ * made, and where the window's thread was found working over the phase, as the recording sampled it every millisecond.
+ */
+@OptIn(ExperimentalTestApi::class)
+class LargeAssemblyWorkTest {
+    @Test
+    fun theWindowsWorkInEachPhaseOfALargeFileCounted() {
+        val path = System.getProperty("dittocad.assemblyFile")
+        assumeTrue(!path.isNullOrBlank(), "no file given")
+        val file = File(path)
+        val document = StepDocuments.read(fileText(file.readBytes()), file.name).document
+        val handed = ConcurrentLinkedQueue<() -> Unit>()
+        val engine = EngineThread(deliver = { handed.add(it) })
+        val report = StringBuilder("# The window's work using ${file.name}, ${document.parts.size} parts\n\n")
+        uiTest {
+            val session = Session(document, file.nameWithoutExtension, null, engine)
+            session.view.enterPart(null)
+            Workspace(session).let { workspace -> setContent { App(workspace) } }.also { waitForIdle() }
+            val counter = Counter(this, handed)
+            val recording = Recording().apply {
+                enable(ALLOCATIONS).with("throttle", "100000/s")
+                enable(SAMPLES).withPeriod(Duration.ofMillis(1))
+                start()
+            }
+            val phases = listOfNotNull(opening(counter, session), clickingFaces(counter), chamferWhileTurning(counter, session))
+            if (phases.size < PHASES) report.appendLine("No chamfer: no part took one on an edge of its first faces.\n")
+            recording.stop()
+            val sampled = Files.createTempFile("large", ".jfr").also { recording.dump(it) }.also { recording.close() }
+            val events = RecordingFile.readAllEvents(sampled)
+            Files.deleteIfExists(sampled)
+            val windows = counter.windowIds.toSet()
+            phases.forEach { report.append(it.reported(events, windows)) }
+            File("build/large-assembly-work.md").writeText(report.toString())
+            println(report)
+        }
+    }
+
+    /** Frames until the file has opened and what it evaluates has settled. */
+    private fun opening(counter: Counter, session: Session) = counter.phase("opening") {
+        var quiet = 0
+        val start = System.nanoTime()
+        while (quiet < QUIET_FRAMES && System.nanoTime() - start < LIMIT_NANOS) {
+            frame()
+            quiet = if (!handing && !session.evaluating && session.scene.faces.isNotEmpty()) quiet + 1 else 0
+        }
+    }
+
+    /** The pointer swept over the model, a click every [CLICK_FRAMES] frames, as the orbit check sweeps it. */
+    private fun clickingFaces(counter: Counter): Phase {
+        val view = counter.test.onNodeWithContentDescription("model view")
+        val size = view.fetchSemanticsNode().size
+        val swept = { frame: Int ->
+            val turn = frame * SWEEP_STEP
+            Offset(size.width * (HALF + SWEEP_REACH * cos(turn)), size.height * (HALF + SWEEP_REACH * sin(turn * SWEEP_RATIO)))
+        }
+        return counter.phase("clicking faces") {
+            repeat(FRAMES) { at ->
+                view.performMouseInput {
+                    moveTo(swept(at))
+                    if (at % CLICK_FRAMES == 0) click(swept(at))
+                }
+                frame()
+            }
+        }
+    }
+
+    /** A chamfer's size changed every other frame as one drag while the view turns, as the orbit check changes it. */
+    private fun chamferWhileTurning(counter: Counter, session: Session): Phase? {
+        val chamfer = chamferInSomePart(session) { counter.frame() } ?: return null
+        return counter.phase("editing a chamfer while turning") {
+            session.beginGesture()
+            repeat(FRAMES) { at ->
+                session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0)
+                if (at % 2 == 0) {
+                    val size = "%.2f mm".format(CHAMFER_SMALLEST + CHAMFER_STEP * (at / 2 % CHAMFER_SIZES))
+                    session.update(chamfer) { feature ->
+                        (feature.definition as? BlendFeature)?.let { feature.copy(definition = it.copy(size = size)) } ?: feature
+                    }
+                }
+                frame()
+            }
+            session.endGesture()
+        }
+    }
+
+    /** The window's frames, each with the engine's results handed over first, as the app's are, its bytes counted. */
+    private inner class Counter(val test: ComposeUiTest, private val handed: ConcurrentLinkedQueue<() -> Unit>) {
+        private val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+
+        // The window's threads, the test's own and AWT's, found once: found by every count, that was counted.
+        val windowIds = (listOf(Thread.currentThread().threadId()) + windowThreads()).toLongArray()
+        private val allocated = { threads.getThreadAllocatedBytes(windowIds).filter { it > 0 }.sum() }
+        private var frames: MutableList<Pair<Long, Pair<Instant, Instant>>>? = null
+
+        /** Whether the engine has handed the window anything it has not taken yet. */
+        val handing: Boolean get() = handed.isNotEmpty()
+
+        fun frame(): Long {
+            val began = Instant.now()
+            val before = allocated()
+            generateSequence { handed.poll() }.forEach { it() }
+            test.mainClock.advanceTimeByFrame()
+            test.waitForIdle()
+            val bytes = allocated() - before
+            frames?.add(bytes to (began to Instant.now()))
+            return bytes
+        }
+
+        fun phase(name: String, run: Counter.() -> Unit): Phase {
+            frames = mutableListOf()
+            val began = Instant.now()
+            run()
+            return Phase(name, checkNotNull(frames), began to Instant.now()).also { frames = null }
+        }
+    }
+
+    /** A phase's frames, each's bytes and when it began and ended, and when the phase did. */
+    private class Phase(val name: String, val frames: List<Pair<Long, Pair<Instant, Instant>>>, val span: Pair<Instant, Instant>) {
+        fun reported(events: List<RecordedEvent>, windows: Set<Long>): String = buildString {
+            val bytes = frames.map { it.first }.sorted()
+            appendLine("## $name")
+            appendLine()
+            if (bytes.isEmpty()) {
+                appendLine("No frames.\n")
+                return@buildString
+            }
+            appendLine(
+                "${frames.size} frames; the window made ${bytes[bytes.size / 2] / KB} KB in the middle frame, " +
+                    "${bytes.last() / KB} KB in the costliest, ${bytes.sum() / KB} KB in all",
+            )
+            appendLine()
+            val costliest = frames.maxBy { it.first }.second
+            // A thread's first sample weighs all it made since it began, the file's read included: it is left out.
+            val windowMade = events.filter {
+                it.eventType.name == ALLOCATIONS && it.thread?.javaThreadId in windows
+            }.sortedBy { it.startTime }
+            val firsts = windowMade.distinctBy { it.thread?.javaThreadId }.toSet()
+            val made = windowMade.filter { it !in firsts && it.within(costliest) }
+            appendLine("### Where the costliest frame's bytes went, sampled: ${made.sumOf { it.getLong("weight") } / KB} KB")
+            append(tally(made) { it.getLong("weight") / KB })
+            val worked = events.filter {
+                it.eventType.name == SAMPLES && it.getThread("sampledThread")?.javaThreadId in windows && it.within(span)
+            }
+            appendLine("### Where the window's thread was found working over the phase: ${worked.size} samples, one a millisecond")
+            append(tally(worked) { 1 })
+        }
+
+        fun RecordedEvent.within(span: Pair<Instant, Instant>) = !startTime.isBefore(span.first) && !startTime.isAfter(span.second)
+
+        /** [events] by each of our methods, with all within it and with what it did itself, the most first. */
+        fun tally(events: List<RecordedEvent>, weight: (RecordedEvent) -> Long): String = buildString {
+            val within = HashMap<String, Long>()
+            val own = HashMap<String, Long>()
+            events.forEach { event ->
+                val ours = event.stackTrace?.frames.orEmpty().map { it.method.type.name to it.method.name }
+                    .filter { (type, _) -> type.startsWith("dittocad.") && !type.startsWith(LargeAssemblyWorkTest::class.java.name) }
+                    .map { (type, method) -> "${type.substringAfterLast('.')}.$method" }
+                ours.distinct().forEach { within.merge(it, weight(event), Long::plus) }
+                ours.firstOrNull()?.let { own.merge(it, weight(event), Long::plus) }
+            }
+            appendLine()
+            appendLine("Ours, with all within each:")
+            within.entries.sortedByDescending { it.value }.take(SHOWN).forEach { appendLine("- ${it.value} ${it.key}") }
+            appendLine()
+            appendLine("Ours, by what each did itself or in what it called outside ours:")
+            own.entries.sortedByDescending { it.value }.take(SHOWN).forEach { appendLine("- ${it.value} ${it.key}") }
+            appendLine()
+        }
+    }
+
+    /** A chamfer made as the orbit check makes one: a part opened, a face picked, the chamfer asked for on its edge. */
+    private fun chamferInSomePart(session: Session, frame: () -> Unit): FeatureId? {
+        for (part in session.document.parts) {
+            session.view.enterPart(part.id)
+            frame()
+            val scene = session.view.shown
+            for (shown in scene.bodies.filter { session.view.drawing.partOf(it.id) == part.id }.take(CHAMFER_BODIES)) {
+                val faces = shown.body.faces
+                val face = faces.firstOrNull { f -> faces.any { o -> o !== f && o.edges.any { it in f.edges } } } ?: continue
+                session.view.select(FaceKey(shown.id, face))
+                session.chamferPickedEdge(CHAMFER_FIRST)?.let { return it.also { frame() } }
+            }
+        }
+        return null
+    }
+
+    private fun windowThreads(): List<Long> = Thread.getAllStackTraces().keys.filter {
+        it.name.startsWith("AWT-EventQueue")
+    }.map { it.threadId() }
+
+    private companion object {
+        const val KB = 1000L
+        const val ALLOCATIONS = "jdk.ObjectAllocationSample"
+        const val SAMPLES = "jdk.ExecutionSample"
+        const val SHOWN = 30
+        const val QUIET_FRAMES = 30
+        const val LIMIT_NANOS = 600_000_000_000L
+        const val FRAMES = 60
+        const val PHASES = 3
+        const val CLICK_FRAMES = 12
+        const val HALF = 0.5f
+        const val SWEEP_REACH = 0.3f
+        const val SWEEP_STEP = 0.02f
+        const val SWEEP_RATIO = 1.7f
+        const val ORBIT_STEP = 0.01
+        const val CHAMFER_BODIES = 5
+        const val CHAMFER_FIRST = "0.2 mm"
+        const val CHAMFER_SMALLEST = 0.2
+        const val CHAMFER_STEP = 0.05
+        const val CHAMFER_SIZES = 20
+    }
+}

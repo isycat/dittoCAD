@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.material3.darkColorScheme
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
@@ -85,6 +86,11 @@ class PartOpenedPlacedBehindTest {
             val placed = session.placedAhead[id]?.bodies.orEmpty()
             assertTrue(placed.any { body -> body.mesh === it.mesh }, "${it.id} placed behind the window")
         }
+        // Nothing picked lists none of the faces drawn: a large file's every face was named for its first drawing so.
+        val shown = session.view.shown
+        assertEquals(emptyList(), highlightedFaces(session, Selection.Empty))
+        marksOf(shown, Highlights(emptyList(), emptyList(), emptySet(), whole = false), session.view.reacher(), darkColorScheme()) { false }
+        assertEquals(0L, shown.work.count, "faces named for nothing picked, or to mark the faces drawn")
         val pixelThere = session.view.camera.project(session.viewFrame().inverse().point(target), WIDTH, HEIGHT)?.pixel
         assertEquals(0.0, checkNotNull(pixelThere).distanceTo(checkNotNull(pixel)), 1e-6, "every point on its pixel")
     }

@@ -71,7 +71,12 @@ internal class VertexTable(private val tolerance: Tolerance) {
  * one solid are one only as nearly as [own] allows, the tolerance the work was asked at: a solid worked on more
  * coarsely, for the accuracy of its file, keeps the two sides of its thinnest face apart.
  */
-internal class EdgeRegistry(private val tolerance: Tolerance, private val own: Tolerance) {
+internal class EdgeRegistry(
+    private val tolerance: Tolerance,
+    private val own: Tolerance,
+    private val strays: Map<Edge, Double> = emptyMap(),
+) {
+    private val loose = HashMap<Edge, Double>()
     private val byEnds = HashMap<Set<Vertex>, MutableList<Edge>>()
     private val solids = HashMap<Edge, Body>()
 
@@ -87,20 +92,24 @@ internal class EdgeRegistry(private val tolerance: Tolerance, private val own: T
         val bucket = byEnds.getOrPut(setOf(start, end)) { ArrayList() }
         val midpoint = candidate.midpoint
         val quarter = curve.point(from + (to - from) * QUARTER)
-        val missed = missed(candidate)
+        val missed = missed(candidate) + (whole?.let(strays::get) ?: 0.0)
         return bucket.firstOrNull { known ->
-            val reach = (if (solid != null && solids[known] === solid) own.linear else tolerance.linear) + missed + missed(known)
+            val beside = missed + missed(known) + (loose[known] ?: 0.0)
+            val reach = (if (solid != null && solids[known] === solid) own.linear else tolerance.linear) + beside
             known.distanceTo(midpoint) <= reach && known.distanceTo(quarter) <= reach
         } ?: candidate.also {
             bucket += it
             if (solid != null) solids[it] = solid
+            whole?.let(strays::get)?.let { by -> loose[it] = by }
         }
     }
 
     /**
      * How far [edge]'s curve ends from its vertices. Vertices are unified within tolerance, and nearer a corner a little
      * further, so the curve of an edge cut between them may run that far beside them: two courses that miss their common
-     * ends by so much may lie that much further apart along the way and still be one.
+     * ends by so much may lie that much further apart along the way and still be one. A piece of a file's loose edge, one
+     * that strays off its faces ([strays]), is met as far off as it strays: a curve where one of those faces meets another
+     * runs that far beside it, as a plane laid on a thread's top edge meets the thread's face half a micron either side.
      */
     private fun missed(edge: Edge) = maxOf(
         edge.curve.point(edge.start).distanceTo(edge.startVertex.position),

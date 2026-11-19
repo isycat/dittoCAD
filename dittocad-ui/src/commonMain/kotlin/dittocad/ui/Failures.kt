@@ -219,9 +219,9 @@ private fun Session.letGoFailure(): Failure? {
 /** What [link] held, as the list names it: the numbers it set, and whose they are. */
 private fun Session.heldBy(link: SnapLink): String {
     val whose = when (val owner = link.handle.of) {
-        is HandleOwner.Feature -> document.parts.firstOrNull { it.id == link.handle.part }?.featureOrNull(owner.feature)?.name
-        is HandleOwner.Element -> document.parts.firstOrNull { it.id == link.handle.part }?.elementsById?.get(owner.element)?.name
-        is HandleOwner.Face -> document.parts.firstOrNull { it.id == link.handle.part }?.let { Names.ofFace(it, owner.face.value) }
+        is HandleOwner.Feature -> document.partsById[link.handle.part]?.featureOrNull(owner.feature)?.name
+        is HandleOwner.Element -> document.partsById[link.handle.part]?.elementsById?.get(owner.element)?.name
+        is HandleOwner.Face -> document.partsById[link.handle.part]?.let { Names.ofFace(it, owner.face.value) }
         HandleOwner.Part -> document.partsById[link.handle.part]?.name
     }.orEmpty()
     return "$whose's ${link.handle.names.joinToString(", ") { it.lowercase() }}"

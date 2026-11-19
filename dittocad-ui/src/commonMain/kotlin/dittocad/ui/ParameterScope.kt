@@ -24,7 +24,7 @@ sealed interface ParameterScope {
 
 /** The parameters [scope] holds. */
 fun Session.parametersOf(scope: ParameterScope): List<Parameter> = when (scope) {
-    is ParameterScope.OfPart -> document.parts.firstOrNull { it.id == scope.part }?.parameters.orEmpty()
+    is ParameterScope.OfPart -> document.partsById[scope.part]?.parameters.orEmpty()
     is ParameterScope.OfAssembly -> document.assemblies.firstOrNull { it.id == scope.assembly }?.parameters.orEmpty()
     ParameterScope.OfDocument -> document.parameters
 }

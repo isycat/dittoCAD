@@ -12,14 +12,13 @@ internal fun Session.ignoredClashes(): Int =
  * Whether [part]'s overlaps with other parts are ignored: its own setting, or its source's where it is an instance, or
  * that of an assembly it is in, at any depth (owner report 624).
  */
-internal fun Session.ignoresOverlaps(part: PartId): Boolean = document.parts.firstOrNull { it.id == part }?.let { shown ->
-    val own = shown.link?.source?.let { source -> document.parts.firstOrNull { it.id == source } }?.ignoreOverlaps ?: shown.ignoreOverlaps
+internal fun Session.ignoresOverlaps(part: PartId): Boolean = document.partsById[part]?.let { shown ->
+    val own = shown.link?.source?.let { source -> document.partsById[source] }?.ignoreOverlaps ?: shown.ignoreOverlaps
     own || ignoringAssemblyOf(part) != null
 } == true
 
 /** The outermost assembly [part] is in, at any depth, whose overlaps are ignored; null where none is. */
-internal fun Session.ignoringAssemblyOf(part: PartId): AssemblyId? =
-    document.parts.firstOrNull { it.id == part }?.assembly?.let { ignoringAssemblyAbove(it) }
+internal fun Session.ignoringAssemblyOf(part: PartId): AssemblyId? = document.partsById[part]?.assembly?.let { ignoringAssemblyAbove(it) }
 
 /** The outermost of [assembly] and the assemblies it is in whose overlaps are ignored; null where none is. */
 internal fun Session.ignoringAssemblyAbove(assembly: AssemblyId): AssemblyId? {

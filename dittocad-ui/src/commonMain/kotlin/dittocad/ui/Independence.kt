@@ -13,7 +13,7 @@ const val MAKE_INDEPENDENT_TITLE = "Make independent"
 internal fun Session.instanceSelected(): Boolean = when (val selection = view.selection) {
     is Selection.Feature -> part.featureOrNull(selection.id)?.link != null
     is Selection.Element -> canUnlinkInstance(selection.id)
-    is Selection.Part -> canUnlinkPart(selection.id) || document.parts.firstOrNull { it.id == selection.id }?.from != null
+    is Selection.Part -> canUnlinkPart(selection.id) || document.partsById[selection.id]?.from != null
     is Selection.Assembly -> canUnlinkAssembly(selection.id) || importsWithin(selection.id).isNotEmpty()
     else -> false
 }

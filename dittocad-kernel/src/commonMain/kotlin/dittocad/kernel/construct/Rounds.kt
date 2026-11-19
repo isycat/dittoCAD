@@ -680,14 +680,18 @@ object Rounds {
      * [body] with each of [chains] put back on the edges between the faces its fillets round, at [radius] or its own,
      * each face under the name it had in [was]: a fillet's by the faces it rounds, a ball's by those its fillets round.
      */
-    private fun rounded(body: Body, was: Body, chains: List<List<Round>>, radius: Double?, tolerance: Tolerance): Body =
-        merged(chains).fold(body) { made, chain ->
+    private fun rounded(body: Body, was: Body, chains: List<List<Round>>, radius: Double?, tolerance: Tolerance): Body {
+        val fillets by lazy { of(was, tolerance.over(was)).flatMap { it.chain }.toSet() }
+        return merged(chains).fold(body) { made, chain ->
             val size = radius ?: chain.first().radius
             // A body read from a file is made as closely as the file says, and what is put back on it is held to no more.
             val worked = tolerance.over(was)
+            // A rail joined on across the chain after it was made stays whole: the chain is cut back round it, not blended.
+            if (Wedges.joinedOver(was, chain) { fillets }) return@fold Wedges.rounded(made, was, chain, size, worked)
             val blended = outcomeOf { blended(made, was, chain, size, worked) }
             blended.orNull() ?: outcomeOf { Wedges.rounded(made, was, chain, size, worked) }.orNull() ?: blended.orFail()
         }
+    }
 
     /**
      * [chains] with those that round edges between the same two faces taken as one: the pieces of a fillet a slot or

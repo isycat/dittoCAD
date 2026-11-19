@@ -18,7 +18,10 @@ fun Session.viewFrame(): Transform = view.frame ?: joined().placements[seenAs] ?
  * and as it is while it stands where the view was put, never moved by the near nothing its place undone and done again
  * comes to (the RC buggy's opened part moved whole so in the frame its result came in, 2026-11-19).
  */
-internal fun Session.ownPlaced(): Transform = ownPlaced(view.frame, joined().placements[seenAs]) ?: Transform.IDENTITY
+internal fun Session.ownPlaced(): Transform = ownPlacedFrom(view.frame, joined().placements[seenAs])
+
+/** How the part opened, standing at [place], is drawn from a view put at [frame] ([ownPlaced]). */
+internal fun ownPlacedFrom(frame: Transform?, place: Transform?): Transform = ownPlaced(frame, place) ?: Transform.IDENTITY
 
 /** Where the part opened, standing at [place], is drawn from a view put at [frame]; null where it is drawn unmoved. */
 private fun ownPlaced(frame: Transform?, place: Transform?): Transform? =
@@ -59,6 +62,8 @@ internal fun placedAhead(
     fun placed(part: PartId, result: Session.PartResult, at: Transform, place: (SceneBody) -> SceneBody): PlacedAhead =
         before?.get(part)?.takeIf { it.scene === result.scene && it.at == at }
             ?: PlacedAhead(result.scene, at, result.scene.bodies.map(place), result.scene.bodies.size)
+    // What the window frames the parts by, and picks their volumes by, found here, off its thread.
+    parts.values.forEach { it.bounds }
     val others = order.filter { it != seenAs }.mapNotNull { part ->
         val result = parts[part] ?: return@mapNotNull null
         val at = from after (placements[part] ?: Transform.IDENTITY)

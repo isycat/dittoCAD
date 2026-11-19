@@ -30,7 +30,7 @@ private data object IgnoreShared : Shared {
     override fun holds(holder: Holder) = true
 
     private fun Session.read(holder: Holder) = when (holder) {
-        is Holder.OfPart -> document.parts.firstOrNull { it.id == holder.id }?.ignoreOverlaps == true
+        is Holder.OfPart -> document.partsById[holder.id]?.ignoreOverlaps == true
         is Holder.OfAssembly -> document.assemblies.firstOrNull { it.id == holder.id }?.ignoreOverlaps == true
     }
 

@@ -14,6 +14,7 @@ import dittocad.drawing.SheetLayout
 import dittocad.exchange.sheet.SheetPicture
 import dittocad.kernel.check.areaMoments
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
@@ -161,7 +162,7 @@ class Session(
         }
 
     /** The part being edited, or the one last edited while the document is looked at as a whole. */
-    val part: Part get() = document.parts.firstOrNull { it.id == active } ?: document.parts.first()
+    val part: Part get() = document.partsById[active] ?: document.parts.first()
 
     /** Whether the document has changed since it was opened or last saved; undoing back to that state counts as unchanged. */
     val dirty: Boolean get() = document != saved || view.groups.changed
@@ -695,29 +696,25 @@ class Session(
     private fun edit(proposed: Document, refreshing: Boolean = false) {
         // What changes nothing is no edit, and nothing to undo; nor is what a drag taken back would still change.
         if (proposed == document || dragDropped) return
+        // Each part changed, with what it was: a part the edit leaves as it was is asked nothing, and each found by its
+        // id at once, not by going through every part for each (a chamfer's size changed in one of the RC buggy's 642
+        // parts went through them all three times a step, 2026-11-19).
+        val changed = proposed.parts.mapNotNull { next -> document.partsById[next.id]?.takeIf { it !== next }?.let { it to next } }
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
-        proposed.parts.firstNotNullOfOrNull { next ->
-            document.parts.firstOrNull { it.id == next.id }?.lockedChanged(next)
-        }?.let { locked ->
+        changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) }?.let { locked ->
             return refuse(Problem("${locked.name} is locked: unlock it to change it"))
         }
         // A part imported from another document is that document's to change, but for its parameters' values (report 516).
-        val imports = proposed.parts.map { next -> document.parts.firstOrNull { it.id == next.id }?.let { it to next } }
         if (!refreshing) {
-            imports.firstNotNullOfOrNull { pair ->
-                pair?.let { (was, next) -> was.importChanged(next) }
-            }?.let { why -> return refuse(Problem(why)) }
+            changed.firstNotNullOfOrNull { (was, next) -> was.importChanged(next) }?.let { why -> return refuse(Problem(why)) }
         }
-        val kept = if (refreshing) {
+        val keptValues = changed.associate { (was, next) -> next.id to was.keepingImportValues(next) }
+        val kept = if (refreshing || keptValues.all { (id, part) -> part === proposed.partsById[id] }) {
             proposed
         } else {
             proposed.copy(
                 parts = proposed.parts.map { next ->
-                    document.parts.firstOrNull {
-                        it.id ==
-                            next.id
-                    }?.keepingImportValues(next)
-                        ?: next
+                    keptValues[next.id]?.takeIf { proposed.partsById[next.id] === next } ?: next
                 },
             )
         }
@@ -1154,6 +1151,16 @@ class Session(
     ) {
         /** Whether this is the part as opening the document shows it: every step in its order, and no mesh a step of a drag patched. */
         internal val atRest: Boolean get() = evaluation.inOrder && meshes.byBody.values.none { it.first.passing }
+
+        /**
+         * About all its volumes where it is made, null for a part of none: found once a result, on the engine's thread
+         * as it places the parts ([placedAhead]), with each mesh's own box, which picking bounds a volume by; the
+         * window found them first, framing a large file as it opened (the RC buggy's 642 parts', 2026-11-19).
+         */
+        internal val bounds: Aabb? by lazy {
+            scene.bodies.forEach { it.mesh.box }
+            scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union)
+        }
         internal val inPlace = HashMap<ElementId, Scene>()
         internal val inOperation = HashMap<FeatureId, Scene>()
         internal val underOperation = HashMap<FeatureId, Scene>()
@@ -1237,6 +1244,8 @@ private fun targetsAfter(
     next: Map<PartId, Session.PartResult>,
 ): Map<PartId, TargetsBefore> = next.mapNotNull { (id, now) ->
     val was = shown[id] ?: return@mapNotNull null
+    // A part evaluated as it was holds what it held: each of a large file's parts was looked over again at each step.
+    if (was === now) return@mapNotNull held[id]?.let { id to it }
     val after = (held[id] ?: TargetsBefore()).after(was.part, was.evaluation, now.part, now.evaluation)
     (id to after).takeUnless { after.isEmpty() }
 }.toMap()

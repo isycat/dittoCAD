@@ -42,7 +42,7 @@ internal fun Session.relinkImports(file: String, moved: String, source: Document
 
 /** The file the part or the assembly picked was imported from, to open it there and change it; null where it was not. */
 internal fun Session.importedFrom(): String? = when (val picked = view.selection) {
-    is Selection.Part -> document.parts.firstOrNull { it.id == picked.id }?.from?.file
+    is Selection.Part -> document.partsById[picked.id]?.from?.file
     is Selection.Assembly -> document.importsWithin(picked.id).firstNotNullOfOrNull { id -> document.part(id).from?.file }
     else -> null
 }

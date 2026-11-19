@@ -86,12 +86,14 @@ import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.ScrollHintDefaults
 import com.isycat.compose.components.inFrameOfItsOwn
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.Assembly
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.Document
 import dittocad.model.document.DocumentLink
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.Drawing
@@ -735,7 +737,7 @@ internal fun Session.listRows(
     val other = { id: PartId, depth: Int ->
         val source = document.sourceOf(id)
         val evaluation = resultOf(source).evaluation
-        document.parts.firstOrNull { it.id == source }?.let { part ->
+        document.partsById[source]?.let { part ->
             val opens = { element: ElementId -> openedIn["in:${id.value}:element:${element.value}"] == true }
             val listed = { scope: ElementId? -> part.rowsAt(scope, part.appliedAt(scope, evaluation.order.map(OrderStep::Apply))) }
             partLevel(part, evaluation, opens, listed, lines = { false })(null, depth).map { ListRow.InPart(it, id) }
@@ -905,12 +907,42 @@ private data class Listing(
     val drawings: List<Drawing>,
 )
 
-private fun Session.listing(): Listing {
+private fun Session.listing(): Listing = Listing(
+    listedMembers(document),
+    active.takeIf { view.inPart },
+    view.assembly,
+    view.editing,
+    document.drawings,
+)
+
+// The members last listed, and the parts and assemblies they were listed from: an edit that changes no part's name,
+// place, level, link or source, as each step of a drag does not, lists them as they were (the RC buggy's 642 listed
+// anew at each step of a chamfer's drag, 2026-11-19).
+private var membersListed: Triple<List<Part>, List<Assembly>, Map<AssemblyId?, List<ListedMember>>>? = null
+
+private fun listedMembers(document: Document): Map<AssemblyId?, List<ListedMember>> {
+    membersListed?.let { (parts, assemblies, members) ->
+        if (assemblies == document.assemblies && parts.size == document.parts.size &&
+            parts.indices.all { listedAlike(parts[it], document.parts[it]) }
+        ) {
+            return members.also { membersListed = Triple(document.parts, document.assemblies, it) }
+        }
+    }
+    return membersOf(document).also { membersListed = Triple(document.parts, document.assemblies, it) }
+}
+
+/** Whether [was] and [now] are listed alike: the same name, level, place, link and source. */
+private fun listedAlike(was: Part, now: Part): Boolean = was === now || (
+    was.id == now.id && was.name == now.name && was.assembly == now.assembly && was.place == now.place &&
+        was.link == now.link && was.from == now.from
+    )
+
+private fun membersOf(document: Document): Map<AssemblyId?, List<ListedMember>> {
     val partNames = document.parts.associate { it.id to it.name }
     val assemblyNames = document.assemblies.associate { it.id to it.name }
     val parts = document.parts.associateBy { it.id }
     val assemblies = document.assemblies.associateBy { it.id }
-    val members = document.levels().mapValues { (_, level) ->
+    return document.levels().mapValues { (_, level) ->
         level.map { member ->
             when (member) {
                 is Member.OfPart -> parts.getValue(member.id).let {
@@ -922,13 +954,6 @@ private fun Session.listing(): Listing {
             }
         }
     }
-    return Listing(
-        members,
-        active.takeIf { view.inPart },
-        view.assembly,
-        view.editing,
-        document.drawings,
-    )
 }
 
 /** Rows folded, by key, which stand open until folded, and those of parts not edited opened, which stand folded until opened. */
@@ -1215,7 +1240,7 @@ private fun PiecesRow(session: Session, row: ListRow.OfPieces) {
 @Composable
 private fun OtherPartRow(session: Session, row: ListRow.InPart) {
     val toggle = { session.toggleFold(row) }
-    val part = session.document.parts.firstOrNull { it.id == session.document.sourceOf(row.part) } ?: return
+    val part = session.document.partsById[session.document.sourceOf(row.part)] ?: return
     val colors = MaterialTheme.colorScheme
     val shown = row.row
     val feature = (shown as? ListRow.OfVolume)?.let { part.featureOrNull(it.id) }

@@ -105,8 +105,9 @@ fun highlightedFaces(session: Session, selection: Selection): List<FaceKey> =
     session.view.highlighted.of(session.view.shown, session.part, selection) { highlightedFacesOf(session, selection) }
 
 private fun highlightedFacesOf(session: Session, selection: Selection): List<FaceKey> {
+    // Every face drawn is listed only for a feature that changes faces in place: a scene's faces listed for any other
+    // selection, nothing picked included, named every face of a large file's 642 parts as each new result was drawn.
     val shown = session.view.shown
-    val faces = shown.faces
     return when (selection) {
         Selection.Empty, is Selection.Edges, is Selection.Vertices, is Selection.Regions -> emptyList()
         is Selection.Faces -> selection.faces
@@ -121,7 +122,10 @@ private fun highlightedFacesOf(session: Session, selection: Selection): List<Fac
                 MadeFaces.of(session.view.shown).of(selection.id).map { it.key }
             } else {
                 // Another part's faces share this one's names and makers' ids: none of them is this feature's.
-                faces.filter { face -> !ofAnotherPart(face.body) }.filter { face ->
+                // Only the part's own bodies' faces named, never the other parts' (all a large file's, at each step of a drag).
+                shown.bodies.filter {
+                    !ofAnotherPart(it.id)
+                }.flatMap { body -> body.mesh.faces.map { FaceKey(body.id, it.face) } }.filter { face ->
                     makerOf(face) == selection.id || face.face.name.value in changed ||
                         face.face.origins.any { it.value in changed }
                 }
@@ -215,7 +219,7 @@ fun describe(session: Session, selection: Selection): String? = when (selection)
     is Selection.Bodies -> "Volumes ${namesOf(session, selection)}"
     is Selection.Feature -> session.part.featureOrNull(selection.id)?.let { "Element ${it.name}" }
     is Selection.Element -> session.part.elements.firstOrNull { it.id == selection.id }?.let { "Element ${it.name}" }
-    is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name
+    is Selection.Part -> session.document.partsById[selection.id]?.name
     is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.let { "Assembly ${it.name}" }
     is Selection.Rows -> rowsInWords(selection)
     is Selection.Regions -> regionsInWords(session, selection)

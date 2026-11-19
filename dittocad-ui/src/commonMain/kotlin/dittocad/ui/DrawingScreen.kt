@@ -184,7 +184,7 @@ private fun SheetSection(workspace: Workspace, tab: Tab.Drawing, drawing: Drawin
     val session = tab.session
     val change = { next: (Drawing) -> Drawing -> session.changeDrawing(drawing.id, next) }
     NameField(drawing.name) { name -> change { it.copy(name = name) } }
-    session.document.parts.firstOrNull { it.id == drawing.part }?.let { Caption("Of ${it.name}", Modifier.padding(bottom = 4.dp)) }
+    session.document.partsById[drawing.part]?.let { Caption("Of ${it.name}", Modifier.padding(bottom = 4.dp)) }
     Choice("Sheet", SheetSize.entries, drawing.size, { it.name }) { size -> change { it.copy(size = size) } }
     Choice("Turned", listOf(true, false), drawing.landscape, { if (it) "Landscape" else "Upright" }) { landscape ->
         change { it.copy(landscape = landscape) }

@@ -61,8 +61,12 @@ class PickingTreeTest {
     @Test
     fun aMovedMeshIsSearchedAsItsSourceAndARayFindsWhatMeasuringEveryFaceFinds() {
         val picking = Picking(moved)
+        assertEquals(0L, picking.work.count, "nothing bounded as the picking is made: warming bounds it, or a ray")
         val points = scene.bodies.sumOf { body -> body.mesh.faces.sumOf { it.positions.size } }.toLong()
-        assertEquals(points, picking.work.count, "the sources' points bounded, none of them moved to be")
+        // Warmed as far as bounding each mesh's faces, and no further.
+        var asked = 0
+        picking.warm { asked++ < scene.bodies.size }
+        assertEquals(points, picking.work.count, "warmed, the sources' points bounded, none of them moved to be")
         // Placed elsewhere again, as every other part is when a part is opened from the whole: nothing bounded anew.
         val again = Scene(
             scene.bodies.map { body ->

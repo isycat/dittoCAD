@@ -213,7 +213,7 @@ private fun FormRow(form: ExportForm, note: String, selected: Boolean, possible:
 /** What the export dialog says it exports: the one part picked, how many parts are, or the document. */
 private fun exportedName(session: Session, exporting: Exporting): String {
     val parts = exporting.parts ?: return session.title
-    return parts.singleOrNull()?.let { id -> session.document.parts.firstOrNull { it.id == id }?.name } ?: "${parts.size} parts"
+    return parts.singleOrNull()?.let { id -> session.document.partsById[id]?.name } ?: "${parts.size} parts"
 }
 
 /** Marks the mesh settings in the export dialog. */

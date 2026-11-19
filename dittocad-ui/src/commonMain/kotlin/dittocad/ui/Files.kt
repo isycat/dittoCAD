@@ -419,7 +419,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     /** What a mesh of [parts] of [session]'s document is called: the one part's name, or else the document's title. */
     private fun titleOf(session: Session, parts: Set<PartId>?): String =
-        parts?.singleOrNull()?.let { id -> session.document.parts.firstOrNull { it.id == id }?.name } ?: session.title
+        parts?.singleOrNull()?.let { id -> session.document.partsById[id]?.name } ?: session.title
 
     private suspend fun importSketch(session: Session, sketch: FeatureId) {
         val current = sketchOf(session, sketch) ?: return

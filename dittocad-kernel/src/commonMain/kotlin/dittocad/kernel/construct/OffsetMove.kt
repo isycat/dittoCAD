@@ -201,23 +201,10 @@ internal class OffsetMove(
      * A file's B-spline [curve] along [face] carried [distance] along the face's outward normal, each point as far as
      * that goes there, within the tolerance; null where its control points cannot follow so.
      */
-    private fun carried(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? {
-        val follow = { piece: BSplineCurve -> piece.followed({ t -> face.normalAt(piece.point(t)) * distance }, tolerance.linear) }
-        val along = follow(curve) ?: return null
-        if (curve.weights != null) return along
-        // Its corners may slide past its ends, along it, where a face beside crosses it at a slant: its run-on past each
-        // end is carried too, apart, as the face's surface there is known only so far, and joined on where it ends.
-        // Where it does not follow so far, as past where the face's own surface runs on, it is run on less.
-        val runOn = { end: Double, way: Double ->
-            curve.derivative(end).length.takeIf { it > 0.0 }?.let { speed ->
-                generateSequence(abs(distance) * CARRIED_RUN_ON) { it / 2 }.take(RUN_ON_TRIES).firstNotNullOfOrNull { reach ->
-                    val past = end + way * reach / speed
-                    follow(curve.extendedTo(past).let { if (way < 0.0) it.between(past, end) else it.between(end, past) })
-                }
-            }
+    private fun carried(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? =
+        curve.carriedRunOn(distance, tolerance) { piece ->
+            piece.followed({ t -> face.normalAt(piece.point(t)) * distance }, tolerance.linear)
         }
-        return joinedEnds(runOn(curve.from, -1.0), along, runOn(curve.to, 1.0))
-    }
 
     /**
      * The seam between two pieces of one surface moved alike, as the halves a file writes a hole's wall in, carried with
@@ -233,9 +220,6 @@ internal class OffsetMove(
         const val EDGE_SAMPLES = 8
         const val REACH = 0.1
 
-        /** How many times a carried edge's run-on is halved before it is run on not at all. */
-        const val RUN_ON_TRIES = 4
-
         const val FITTED = 0.01
         const val ACROSS = 1.0
         const val CORNER = 3
@@ -248,11 +232,38 @@ internal class OffsetMove(
 internal const val CARRIED_RUN_ON = 8.0
 
 /**
+ * This curve carried by [follow], a move of [distance], and run on past each end, its run-on carried too: its corners
+ * may slide past its ends, along it, where a face beside crosses it at a slant. Each run-on is carried apart, as the
+ * face's surface there is known only so far, and joined on where the curve ends; where it does not follow so far, as
+ * past where the face's own surface runs on, it is run on less. A closed curve has no ends and is carried whole, as is
+ * a rational one, which is joined to nothing. Null where the curve itself cannot be carried.
+ */
+internal fun BSplineCurve.carriedRunOn(distance: Double, tolerance: Tolerance, follow: (BSplineCurve) -> BSplineCurve?): BSplineCurve? {
+    val along = follow(this) ?: return null
+    if (weights != null || closes(tolerance)) return along
+    val runOn = { end: Double, way: Double ->
+        derivative(end).length.takeIf { it > 0.0 }?.let { speed ->
+            generateSequence(abs(distance) * CARRIED_RUN_ON) { it / 2 }.take(RUN_ON_TRIES).firstNotNullOfOrNull { reach ->
+                val past = end + way * reach / speed
+                follow(extendedTo(past).let { if (way < 0.0) it.between(past, end) else it.between(end, past) })
+            }
+        }
+    }
+    return joinedEnds(runOn(from, -1.0), along, runOn(to, 1.0))
+}
+
+/** How many times a carried edge's run-on is halved before it is run on not at all. */
+private const val RUN_ON_TRIES = 4
+
+/** Whether this curve ends where it starts, as a seam round a bottle's wall: it has no ends to run on past. */
+private fun BSplineCurve.closes(tolerance: Tolerance): Boolean = point(from).distanceTo(point(to)) <= tolerance.linear
+
+/**
  * Points of [curve] run on past each of its ends, [count] each way, as far as an edge on it carried [distance] along a
  * face is run on ([CARRIED_RUN_ON]); none where it is no B-spline, which runs on so.
  */
 internal fun runOnPoints(curve: Curve, distance: Double, count: Int): List<Vec3> {
-    if (curve !is BSplineCurve || curve.weights != null) return emptyList()
+    if (curve !is BSplineCurve || curve.weights != null || curve.closes(Tolerance.DEFAULT)) return emptyList()
     return listOf(curve.from to -1.0, curve.to to 1.0).flatMap { (end, way) ->
         val speed = curve.derivative(end).length
         if (speed <= 0.0) return@flatMap emptyList()

@@ -152,7 +152,7 @@ import kotlinx.coroutines.launch
  */
 fun inspectorTitle(session: Session, selection: Selection): String = when (selection) {
     Selection.Empty -> if (session.view.inPart) session.part.name else DOCUMENT
-    is Selection.Part -> session.document.parts.firstOrNull { it.id == selection.id }?.name ?: PART
+    is Selection.Part -> session.document.partsById[selection.id]?.name ?: PART
     is Selection.Assembly -> session.document.assemblies.firstOrNull { it.id == selection.id }?.name ?: ASSEMBLY
     is Selection.Feature -> session.part.featureOrNull(selection.id)?.name ?: PART
     is Selection.Body -> bodyName(session, selection.id.value)
@@ -302,7 +302,7 @@ private fun Selected(session: Session, selection: Selection) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     PickLink(session, row, inspectorTitle(session, row))
                     // An instance is marked, its settings its source's (owner report 623).
-                    (row as? Selection.Part)?.let { part -> session.document.parts.firstOrNull { it.id == part.id }?.link?.source }
+                    (row as? Selection.Part)?.let { part -> session.document.partsById[part.id]?.link?.source }
                         ?.let { source ->
                             InheritedMark(
                                 session,
@@ -324,10 +324,10 @@ private fun Selected(session: Session, selection: Selection) {
 /** A part: its name, its own parameters, its document's, and what failed in it. */
 @Composable
 private fun PartInspector(session: Session, part: PartId) {
-    val shown = session.document.parts.firstOrNull { it.id == part } ?: return
+    val shown = session.document.partsById[part] ?: return
     // An instance is made as its source is made, its origin and parameters the source's: marked by the link beside its
     // name, whose tooltip names the source and whose click selects it (report 621).
-    val source = shown.link?.source?.let { linked -> session.document.parts.firstOrNull { it.id == linked } }
+    val source = shown.link?.source?.let { linked -> session.document.partsById[linked] }
     // How it can move is a mark beside its name, never a row of the document's (owner report 622).
     NameField(shown.name, {
         Row(verticalAlignment = Alignment.CenterVertically) {

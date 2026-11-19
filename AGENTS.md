@@ -106,6 +106,14 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   files are the cut bench's (CC-BY-3.0), the door stop is the owner's
   (`/mnt/project-files/magnet-door-unstop-ajarifier.step` in cloud sessions). A ceiling moves only with a measurement
   that says why.
+- Before every push that changes how faces move (`dittocad-kernel`), check that no face move is lost and push only on
+  `FACE RECOUNT OK`: `tools/face-recount.sh` (in cloud sessions it finds the cloud files itself: cut bench, door stop,
+  nozzle case; elsewhere name the STEP files). It makes again every move the kept counts (`tools/face-recount/`) say is
+  made, each face moved 0.05 mm out and in, shared out among one JVM a core, and fails naming each move the change
+  refuses. About three minutes; no count of the start commit is needed. A change that makes faces move that did not runs
+  `tools/face-recount.sh --all` (about twenty minutes on four cores), which counts every move and writes the kept
+  counts anew when none is lost: commit them with the change. Where a rebase brings other kept counts, take theirs
+  and run the check again.
 - Before every push to `dev`, run `tools/check-submodules.sh`: each submodule commit `dev` points at must be on its
   remote (kool's and compose-lib's on their `dittocad` branches), and never behind what `origin/dev` points at.
   A compose-lib change dittoCAD needs goes on compose-lib's long-lived `dittocad` branch, with a PR to its `main`

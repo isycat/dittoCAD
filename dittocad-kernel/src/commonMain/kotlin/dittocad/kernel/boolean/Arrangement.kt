@@ -50,7 +50,7 @@ internal class Arrangement(
     private val going: () -> Boolean = { true },
 ) {
     private val vertices = VertexTable(tolerance)
-    private val registry = EdgeRegistry(tolerance, own)
+    private val registry by lazy { EdgeRegistry(tolerance, own, strays) }
     private val canonical: Map<Vertex, Vertex> = run {
         val ofTarget = target.vertices.associateWith { vertices.unify(it, own.linear) }
         val ofTool = VertexTable(own).let { apart -> tool.vertices.associateWith(apart::unify) }
@@ -268,7 +268,7 @@ internal class Arrangement(
             val point = edge.curve.point(t)
             val where = face.locate(point, tolerance)
             if (where == Containment.OUTSIDE) return@flatMap emptyList()
-            val vertex = vertices.find(point) ?: cornerAt(point) ?: vertices.at(point)
+            val vertex = endAt(edge, t) ?: vertices.find(point) ?: cornerAt(point) ?: vertices.at(point)
             strays[edge]?.let { stray ->
                 val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
                 val along = if (sine > 0.0) minOf(stray / sine, edge.bounds.size.length) else edge.bounds.size.length
@@ -277,6 +277,21 @@ internal class Arrangement(
             val met = if (where == Containment.BOUNDARY) face.edges.filter { it.distanceTo(point) <= tolerance.linear } else emptyList()
             (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
         }
+
+    /**
+     * The vertex [edge] ends at, where [t] is the parameter its curve ends at: a crossing there is the edge's end, however
+     * far a file's vertex stands off where the curve ends. The side of a thread written to end a third of a micron short
+     * of its corner was otherwise split there at a vertex of its own, which the cut along the top edge stopped at instead.
+     */
+    private fun endAt(edge: Edge, t: Double): Vertex? {
+        val at = { end: Double -> abs(t - end) * edge.curve.derivative(end).length <= tolerance.linear }
+        return when {
+            edge.isClosed -> null
+            at(edge.start) -> canonical.getValue(edge.startVertex)
+            at(edge.end) -> canonical.getValue(edge.endVertex)
+            else -> null
+        }
+    }
 
     private fun cutIntoPieces(edge: Edge, solid: Body): List<Coedge> {
         val stops = listOf(edge.start to canonical.getValue(edge.startVertex)) +

@@ -150,8 +150,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val inPart = session.view.inPart
         // While a sketch is open the part is its backdrop: faded, and out of the pointer's reach; so are the other parts
         // while one is edited.
-        val reacher = session.view.reacher()
-        val reach = { face: FaceKey -> sketching == null && reacher(face) }
+        val reach = if (sketching == null) session.view.reacher() else PicksReach.ofBodies { false }
         val failed = session.failedFaces()
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id

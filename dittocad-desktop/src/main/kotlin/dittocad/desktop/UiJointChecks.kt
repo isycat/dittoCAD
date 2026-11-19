@@ -143,7 +143,7 @@ internal fun UiRun.pinStops(): String {
  * Where the last node tagged [tag] is in the inspector once the inspector is scrolled down to show it, as the user
  * scrolls it; null where scrolling never shows it.
  */
-private fun UiRun.shownInInspector(tag: String): androidx.compose.ui.geometry.Rect? {
+internal fun UiRun.shownInInspector(tag: String): androidx.compose.ui.geometry.Rect? {
     fun box() = step("finding $tag") {
         nodesTagged(tag).lastOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }?.boundsInRoot
     }

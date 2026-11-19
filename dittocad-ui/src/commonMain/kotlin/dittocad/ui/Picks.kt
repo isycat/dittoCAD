@@ -40,48 +40,47 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
      * finds none of them on it.
      */
     private class BodyPicks(val body: SceneBody, find: () -> Pair<List<Drawn>, Map<VertexKey, List<FaceKey>>>) {
-        private val found by lazy(find)
-        val edges: List<Drawn> get() = found.first
-        val vertices: Map<VertexKey, List<FaceKey>> get() = found.second
-        val byEdge: Map<EdgeKey, Drawn> by lazy { edges.associateBy { it.key } }
-
-        // Its corners and the pieces of its edges in trees that hold for every view, made when the pointer first asks.
-        val corners: List<Map.Entry<VertexKey, List<FaceKey>>> by lazy { vertices.entries.toList() }
-        val cornerTree by lazy { SightTree.ofPoints(corners.map { it.key.vertex.position }) }
-        private val pieceEdges by lazy { edges.flatMapIndexed { index, drawn -> List(drawn.points.size - 1) { index } }.toIntArray() }
-        val pieceTree by lazy { SightTree.ofPieces(edges.flatMap { it.points.zipWithNext() }) }
-
-        private val firstPieces by lazy {
-            val first = IntArray(edges.size)
-            var at = 0
-            edges.forEachIndexed { index, drawn ->
-                first[index] = at
-                at += maxOf(0, drawn.points.size - 1)
-            }
-            first
-        }
-
-        /** The index in [edges] of the edge piece [piece] is of. */
-        fun edgeOf(piece: Int): Int = pieceEdges[piece]
-
-        /** The index in its edge's points of the point piece [piece] starts at. */
-        fun startOf(piece: Int): Int = piece - firstPieces[edgeOf(piece)]
+        // All it finds hangs off this one lazy: each of a large file's bodies made eight of its own as each new result
+        // was drawn, for bodies the pointer never came near (the RC buggy's, 2026-11-19).
+        private val found by lazy { Found(find()) }
+        val edges: List<Drawn> get() = found.edges
+        val vertices: Map<VertexKey, List<FaceKey>> get() = found.vertices
+        val byEdge: Map<EdgeKey, Drawn> get() = found.byEdge
+        val corners: List<Map.Entry<VertexKey, List<FaceKey>>> get() = found.corners
+        val cornerTree: SightTree get() = found.cornerTree
+        val pieceTree: SightTree get() = found.pieceTree
 
         /** The box about its edges as drawn, which holds its corners too: lowest x, y, z, then highest; null without edges. */
-        val box: DoubleArray? by lazy {
-            if (edges.none { it.points.isNotEmpty() }) return@lazy null
-            val box = DoubleArray(2 * AXES) { if (it < AXES) Double.POSITIVE_INFINITY else Double.NEGATIVE_INFINITY }
-            for (drawn in edges) {
-                for (point in drawn.points) {
-                    box[0] = minOf(box[0], point.x)
-                    box[1] = minOf(box[1], point.y)
-                    box[2] = minOf(box[2], point.z)
-                    box[AXES] = maxOf(box[AXES], point.x)
-                    box[AXES + 1] = maxOf(box[AXES + 1], point.y)
-                    box[AXES + 2] = maxOf(box[AXES + 2], point.z)
+        val box: DoubleArray? get() = found.box
+
+        /** The index in [edges] of the edge piece [piece] is of. */
+        fun edgeOf(piece: Int): Int = found.pieceEdges[piece]
+
+        /** The index in its edge's points of the point piece [piece] starts at. */
+        fun startOf(piece: Int): Int = piece - found.firstPieces[edgeOf(piece)]
+
+        private class Found(edgesAndVertices: Pair<List<Drawn>, Map<VertexKey, List<FaceKey>>>) {
+            val edges = edgesAndVertices.first
+            val vertices = edgesAndVertices.second
+            val byEdge: Map<EdgeKey, Drawn> by lazy { edges.associateBy { it.key } }
+
+            // Its corners and the pieces of its edges in trees that hold for every view, made when the pointer first asks.
+            val corners: List<Map.Entry<VertexKey, List<FaceKey>>> by lazy { vertices.entries.toList() }
+            val cornerTree by lazy { SightTree.ofPoints(corners.map { it.key.vertex.position }) }
+            val pieceEdges by lazy { edges.flatMapIndexed { index, drawn -> List(drawn.points.size - 1) { index } }.toIntArray() }
+            val pieceTree by lazy { SightTree.ofPieces(edges.flatMap { it.points.zipWithNext() }) }
+
+            val firstPieces by lazy {
+                val first = IntArray(edges.size)
+                var at = 0
+                edges.forEachIndexed { index, drawn ->
+                    first[index] = at
+                    at += maxOf(0, drawn.points.size - 1)
                 }
+                first
             }
-            box
+
+            val box: DoubleArray? = boxOf(edges)
         }
     }
 
@@ -516,3 +515,20 @@ private class Gathered : SightTree.Found {
 
 /** Axes of space. */
 private const val AXES = 3
+
+/** The box about [edges] as drawn: lowest x, y, z, then highest; null where they have no points. */
+private fun boxOf(edges: List<Pickables.Drawn>): DoubleArray? {
+    if (edges.none { it.points.isNotEmpty() }) return null
+    val box = DoubleArray(2 * AXES) { if (it < AXES) Double.POSITIVE_INFINITY else Double.NEGATIVE_INFINITY }
+    for (drawn in edges) {
+        for (point in drawn.points) {
+            box[0] = minOf(box[0], point.x)
+            box[1] = minOf(box[1], point.y)
+            box[2] = minOf(box[2], point.z)
+            box[AXES] = maxOf(box[AXES], point.x)
+            box[AXES + 1] = maxOf(box[AXES + 1], point.y)
+            box[AXES + 2] = maxOf(box[AXES + 2], point.z)
+        }
+    }
+    return box
+}

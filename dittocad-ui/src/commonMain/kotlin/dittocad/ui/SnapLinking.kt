@@ -189,7 +189,7 @@ private fun moverOf(handle: SnappedHandle): Mover? = when (val owner = handle.of
 private const val AXES = 3
 
 private fun Session.ownerThere(link: SnapLink): Boolean {
-    val part = document.parts.firstOrNull { it.id == link.handle.part } ?: return false
+    val part = document.partsById[link.handle.part] ?: return false
     return when (val owner = link.handle.of) {
         is HandleOwner.Feature -> part.features.any { it.id == owner.feature }
         is HandleOwner.Element -> part.elements.any { it.id == owner.element }
@@ -228,7 +228,7 @@ private fun Session.snappedHandleOf(feature: FeatureId?, handles: List<Handle>):
 private fun Session.wouldCycle(handle: SnappedHandle, part: PartId, reads: Set<FeatureId>): Boolean {
     if (reads.isEmpty()) return false
     if (part != handle.part) return false
-    val holding = document.parts.firstOrNull { it.id == part } ?: return true
+    val holding = document.partsById[part] ?: return true
     val links = document.linkReads(part)
     // A place made by what cuts or adds to what the handle moves would have to come first: what moves would no longer be
     // cut by it, a link silently taking a volume out of a cut (smoke-model, 2026-11-18).

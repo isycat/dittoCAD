@@ -67,7 +67,7 @@ class CopiedPieces(private val from: Part, private val top: Selection, private v
  */
 fun Session.copyPiece(picked: Selection = view.selection): Copied? = when (picked) {
     is Selection.Rows, is Selection.Bodies -> several(picked, ::copyPiece)
-    is Selection.Part -> document.parts.firstOrNull { it.id == picked.id }?.let(::CopiedPart)
+    is Selection.Part -> document.partsById[picked.id]?.let(::CopiedPart)
     is Selection.Element -> part.within(picked.id).let { inside ->
         CopiedPieces(
             part,

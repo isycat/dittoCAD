@@ -14,7 +14,7 @@ import dittocad.model.document.PartId
  * on the features that make them, so a volume set apart afterwards keeps its own. No new kind of thing: a part's material
  * is its volumes'. An instance's is its source's, which it is made as.
  */
-internal fun Session.materialOwner(part: PartId): PartId = document.parts.firstOrNull { it.id == part }?.link?.source ?: part
+internal fun Session.materialOwner(part: PartId): PartId = document.partsById[part]?.link?.source ?: part
 
 /** The features of [part] that make its volumes. */
 private fun Session.volumeMakers(part: PartId): Set<FeatureId> = resultOf(part).evaluation.bodies.keys.mapTo(LinkedHashSet()) { it.creator }
@@ -23,14 +23,14 @@ private fun Session.volumeMakers(part: PartId): Set<FeatureId> = resultOf(part).
 internal fun Session.partMaterial(part: PartId): Material? {
     val owner = materialOwner(part)
     val makers = volumeMakers(owner)
-    val of = document.parts.firstOrNull { it.id == owner } ?: return null
+    val of = document.partsById[owner] ?: return null
     return makers.map { of.featureOrNull(it)?.material }.distinct().singleOrNull()
 }
 
 /** Whether [part]'s volumes are set apart in more than one material. */
 internal fun Session.partMaterialsMixed(part: PartId): Boolean {
     val owner = materialOwner(part)
-    val of = document.parts.firstOrNull { it.id == owner } ?: return false
+    val of = document.partsById[owner] ?: return false
     return volumeMakers(owner).map { of.featureOrNull(it)?.material }.distinct().size > 1
 }
 

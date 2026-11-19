@@ -44,6 +44,7 @@ import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
 import dittocad.viewport.reframed
+import kotlin.math.abs
 
 /**
  * How [session]'s document is looked at and what in it is picked: whether a part is being edited, and the element of it
@@ -317,12 +318,12 @@ class PartView(internal val session: Session) {
      * [PartView.reaches] for the view as it is now, read once: asking it of every face of a scene reads nothing more of
      * the session or the view per face.
      */
-    fun reacher(): (FaceKey) -> Boolean {
+    internal fun reacher(): PicksReach {
         // Where parts clash is drawn to be seen, not picked; in an assembly, only its own parts are.
         if (!inPart) {
             val within = assembly?.let { id -> session.document.partsWithin(id).mapTo(HashSet()) { it.id } }
             val drawing = drawing
-            return { face -> !clashing(face.body) && (within == null || drawing.partOf(face.body) in within) }
+            return PicksReach.ofBodies { body -> !clashing(body) && (within == null || drawing.partOf(body) in within) }
         }
         val (drawing, part, editing) = Triple(drawing, session.part, editing)
         // A context reaches every body its feature could take where it is, for a click to add it or take it away
@@ -332,13 +333,14 @@ class PartView(internal val session: Session) {
             val takes = session.definitionOf(open)?.let(::takesBodies) == true
             { face: FaceKey -> BodyId(face.body) in bodies || (takes && part.reaches(face, editing)) }
         }
-        return { face ->
+        val ofBody = { body: String ->
             when {
-                drawing.ofAnother(face.body) -> false
-                toolOf(face.body) != null -> true
-                else -> inOperation?.invoke(face) ?: part.reaches(face, editing)
+                drawing.ofAnother(body) -> false
+                toolOf(body) != null -> true
+                else -> null
             }
         }
+        return PicksReach(ofBody) { face -> inOperation?.invoke(face) ?: part.reaches(face, editing) }
     }
 
     /** Whether the tool open is being ended by [Session.leaveTool], so what ending it does does not end it again. */
@@ -1104,11 +1106,42 @@ internal fun PartView.framedOnce() {
  * What every part of the document takes up, each placed as it is seen from the active one: what the view draws, so an
  * assembly opened is framed whole, not by one of its parts (Wabeco, 2026-11-16).
  */
-internal fun Session.everyPartsBounds(): Aabb? = document.parts.mapNotNull { part ->
-    val bounds = resultOf(part.id).scene.bodies.map { it.body.bounds }.reduceOrNull(Aabb::union) ?: return@mapNotNull null
-    val placed = if (part.id == active) ownPlaced() else seenFromActive(part.id)
-    if (placed == Transform.IDENTITY) bounds else Aabb.of(bounds.corners.map(placed::point))
-}.reduceOrNull(Aabb::union)
+internal fun Session.everyPartsBounds(): Aabb? = seenNow().let { seen ->
+    // As the engine found them with the parts' placing, where the view stands as it placed them; else found here.
+    evaluated.framing?.takeIf { it.first == seen }?.let { return it.second }
+    boundsSeen(document.parts.associate { it.id to resultOf(it.id) }, joined().placements, seen)
+}
+
+/**
+ * What [parts] take up, each where [placements] put it, seen as [seen] sees them: where the view stands found once, not
+ * once a part, and each part's box moved by its middle and half-widths, no corner of it made (the RC buggy's 642
+ * parts', 2.5 MB on the window's thread as it opened, 2026-11-19).
+ */
+internal fun boundsSeen(parts: Map<PartId, Session.PartResult>, placements: Map<PartId, Transform>, seen: SeenFrom): Aabb? {
+    val (frame, seenAs, active) = seen
+    val from = (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse()
+    val own = ownPlacedFrom(frame, placements[seenAs])
+    var all: Aabb? = null
+    for ((part, result) in parts) {
+        val bounds = result.bounds ?: continue
+        val placed = if (part == active) own else from after (placements[part] ?: Transform.IDENTITY)
+        val moved = if (placed == Transform.IDENTITY) bounds else bounds.movedBy(placed)
+        all = all?.union(moved) ?: moved
+    }
+    return all
+}
+
+/** [this] box's contents moved by [move], bounded again: about the moved middle, as far as its half-widths reach. */
+private fun Aabb.movedBy(move: Transform): Aabb {
+    val centre = move.point((min + max) * HALF)
+    val half = (max - min) * HALF
+    val reach = { row: Vec3 -> abs(row.x) * half.x + abs(row.y) * half.y + abs(row.z) * half.z }
+    val out = Vec3(reach(move.row0), reach(move.row1), reach(move.row2))
+    return Aabb(centre - out, centre + out)
+}
+
+// Half a box's width, from its middle.
+private const val HALF = 0.5
 
 /**
  * The feature that made [face], as [makerOf] finds it from the face's name, among the features of the part being edited;

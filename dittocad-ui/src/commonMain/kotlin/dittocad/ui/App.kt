@@ -125,9 +125,6 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
     val typingPlace = remember { TypingPlace() }
     // Where the keyboard rests when no field has it, so keys reach the keymap from the start and after any field.
     val home = remember { FocusRequester() }
-    // Whatever held the keyboard and went, as a closed palette or menu does, leaves it home, never with nothing.
-    var held by remember { mutableStateOf(false) }
-    LaunchedEffect(held) { if (!held) home.requestFocus() }
     workspace.files?.let { files ->
         LaunchedEffect(files) {
             launch { files.watchImports() }
@@ -176,9 +173,11 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
             LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
             LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
         ) {
+            // Whatever held the keyboard and went, as a closed palette or menu or a value box on a tab left does, leaves it
+            // home at once, never with nothing: a key pressed before the next frame reaches the keymap all the same.
             val keys = Modifier.onFocusChanged {
-                held = it.hasFocus
                 workspace.keysAway = it.hasFocus && !it.isFocused
+                if (!it.hasFocus) home.requestFocus()
             }.focusRequester(home).focusable()
                 .onPreviewKeyEvent { shortcut(workspace, it) }
                 .onKeyEvent { handleKey(workspace, it) }

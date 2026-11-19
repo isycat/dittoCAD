@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.orFail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
@@ -59,6 +60,8 @@ internal object Wedges {
         val chain = rounds.flatMap { it.chain }.toSet()
         val byName = sharp.faces.flatMap { face -> face.origins.map { it to face } }.toMap()
         val holes = if (convex) emptyList() else crossingHoles(was, rounds, radius, tolerance)
+        // Run on past the whole wedge, whose sides stand a radius from the edge, so no end of them lies on one of its faces.
+        val bosses = if (convex) crossingBosses(was, rounds, radius * BOSS_REACH, tolerance) else emptyList()
         val wasByName = was.faces.associateBy { it.name }
         // Pieces of one fillet that holes part it in round one edge: one wedge fills it.
         val pieces =
@@ -70,7 +73,8 @@ internal object Wedges {
                 }
         val made = pieces.fold(sharp) { made, piece ->
             if (convex) {
-                Booleans.subtract(made, piece.second, tolerance).orFail()
+                val kept = bosses.fold(piece.second) { cut, boss -> Booleans.subtract(cut, boss, tolerance).orFail() }
+                Booleans.subtract(made, kept, tolerance).orFail()
             } else {
                 val joined = Booleans.union(made, piece.second, tolerance).orFail()
                 holes.fold(joined) { cut, hole ->
@@ -355,34 +359,67 @@ internal object Wedges {
         normals.indices.all { i -> normals.indices.all { j -> i == j || abs(normals[i] dot normals[j]) <= PARALLEL } }
 
     /**
-     * The holes crossing [chain]: a cylinder facing its axis that meets a fillet of it at a sharp edge, run long. A flat
-     * face there ends the fillet, as its prism ends.
+     * The round holes that cross [rounds], each as a cylinder [past] its ends either way (the body's size where null): the
+     * wedge that fills an outside fillet is cut through by them again, and the material put back in an inside corner. A
+     * flat face there ends the fillet, as its prism ends.
      */
-    private fun crossingHoles(body: Body, rounds: List<Round>, past: Double?, tolerance: Tolerance): List<Body> {
+    private fun crossingHoles(body: Body, rounds: List<Round>, past: Double?, tolerance: Tolerance): List<Body> =
+        crossing(body, rounds).filter { (_, hole) -> hole }.map { (face, _) ->
+            cylinderAlong(face, past ?: (body.bounds.let { (it.max - it.min).length } * 2), HOLE, tolerance)
+        }
+
+    /**
+     * The round rails or pins joined on across [rounds] after they were made, each as a cylinder run on [past] its own
+     * ends into the fillet's corner: rounding the edge again takes nothing of them away, as the solid's maker joined them
+     * on over whatever the fillet left.
+     */
+    private fun crossingBosses(body: Body, rounds: List<Round>, past: Double, tolerance: Tolerance): List<Body> =
+        crossing(body, rounds).filter { (_, hole) -> !hole }.map { (face, _) -> cylinderAlong(face, past, BOSS, tolerance) }
+
+    /**
+     * Whether a round rail or pin was joined on across [rounds] of [body] after they were made: blending their edges again
+     * would round it off with them, where [rounded] leaves it whole. A fillet of the body's own crossing them, [fillets],
+     * is none: a block's upright round under the rim's, its end laid over it, is blended again with the rim.
+     */
+    fun joinedOver(body: Body, rounds: List<Round>, fillets: () -> Set<FaceName>): Boolean {
+        val bosses = outcomeOf { crossing(body, rounds) }.orNull()?.filter { (_, hole) -> !hole }.orEmpty()
+        return bosses.isNotEmpty() && bosses.any { (face, _) -> face.name !in fillets() }
+    }
+
+    /**
+     * The faces that cross [rounds] where they are no rails of them, each with whether it is a round hole's wall or else a
+     * round boss's: a face that is neither is refused.
+     */
+    private fun crossing(body: Body, rounds: List<Round>): List<Pair<Face, Boolean>> {
         val chain = rounds.flatMap { it.chain }.toSet()
         val rails = rounds.flatMap(Round::rails).toSet()
         val neighbours = facesOfEdges(body)
         return body.faces.filter { it.name in chain }.flatMap { face ->
             face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty() }
-        }.filter { it.name !in chain && it.surface !is Plane }.distinct().map { hole ->
-            val cylinder = hole.surface as? Cylinder
-            val point = hole.edges.first().midpoint
+        }.filter { it.name !in chain && it.surface !is Plane }.distinct().map { face ->
+            val cylinder = face.surface as? Cylinder
+            val point = face.edges.first().midpoint
             val axial = cylinder?.let { (point - it.frame.origin) - it.frame.z * ((point - it.frame.origin) dot it.frame.z) }
-            if (cylinder == null || axial == null || (hole.normalAt(point) dot axial) >= 0) {
-                unsupported(rounds, "a face crossing the fillet, ${hole.name.value}, that is not a round hole")
+            if (cylinder == null || axial == null) {
+                unsupported(rounds, "a face crossing the fillet, ${face.name.value}, that is not a round hole or rail")
             }
-            val axis = cylinder.frame
-            val along = hole.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
-            val reach = past ?: (body.bounds.let { (it.max - it.min).length } * 2)
-            val from = along.min() - reach
-            Solids.cylinder(
-                cylinder.radius,
-                along.max() + reach - from,
-                "$HOLE${hole.name.value}",
-                Frame(axis.origin + axis.z * from, axis.x, axis.y),
-                tolerance,
-            ).orFail()
+            face to ((face.normalAt(point) dot axial) < 0)
         }
+    }
+
+    /** The whole cylinder [face] lies on, run on [past] the ends of the face along its axis, named after it with [prefix]. */
+    private fun cylinderAlong(face: Face, past: Double, prefix: String, tolerance: Tolerance): Body {
+        val cylinder = face.surface as Cylinder
+        val axis = cylinder.frame
+        val along = face.edges.flatMap(::samples).map { (it - axis.origin) dot axis.z }
+        val from = along.min() - past
+        return Solids.cylinder(
+            cylinder.radius,
+            along.max() + past - from,
+            "$prefix${face.name.value}",
+            Frame(axis.origin + axis.z * from, axis.x, axis.y),
+            tolerance,
+        ).orFail()
     }
 
     private fun samples(edge: Edge): List<Vec3> = (0..SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / SAMPLES) }
@@ -396,6 +433,10 @@ internal object Wedges {
     private const val PREFIX = "wedge:"
     private const val ROUND = "round:"
     private const val HOLE = "hole:"
+    private const val BOSS = "boss:"
+
+    /** How many radii a rail joined on across a fillet is run on past its own end, through the fillet's wedge. */
+    private const val BOSS_REACH = 2.0
     private const val SAMPLES = 8
     private const val PARALLEL = 1e-9
     private const val SAME = 1e-6

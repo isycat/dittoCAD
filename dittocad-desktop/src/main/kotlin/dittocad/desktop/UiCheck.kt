@@ -633,7 +633,7 @@ internal class UiRun(
      * A click at [at] on [what]; or, given [dragTo], a press there dragged to it in [DRAG_STEPS] steps, a frame each, the
      * primary button held, [each] done after each step's frame and [held] before it is let go, as a part is grabbed and
      * moved; or, given [wheel], the mouse wheel turned that many notches down over [at] instead of a press; [over] is
-     * done with the pointer over [at], before it is pressed.
+     * done with the pointer over [at], before it is pressed; [clicks] clicks a frame apart, two a double click.
      */
     fun clickAt(
         at: Offset,
@@ -643,6 +643,7 @@ internal class UiRun(
         over: () -> Unit = {},
         each: () -> Unit = {},
         wheel: Float? = null,
+        clicks: Int = 1,
         held: () -> Unit = {},
     ) {
         step("moving to $what") { move(at, pressed = false) }
@@ -653,9 +654,12 @@ internal class UiRun(
                 scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, wheel), timeMillis = time / NANOS_PER_MILLI)
             }
         } else if (dragTo == null) {
-            step("a click on $what") {
-                press(at, button)
-                release(at, button)
+            repeat(clicks) { click ->
+                if (click > 0) frame("the frame between the clicks on $what")
+                step("a click on $what") {
+                    press(at, button)
+                    release(at, button)
+                }
             }
         } else {
             step("pressing on $what") { press(at, button) }

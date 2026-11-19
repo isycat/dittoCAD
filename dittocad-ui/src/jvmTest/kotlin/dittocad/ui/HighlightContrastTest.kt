@@ -71,7 +71,7 @@ class HighlightContrastTest {
         val scene = Scene(bodies)
         val faces = { body: SceneBody -> body.body.faces.map { FaceKey(body.id, it) } }
         val highlights = Highlights(picked = faces(bodies[2]), pointed = faces(bodies[1]), failed = emptySet(), whole = false)
-        val marks = marksOf(scene, highlights, { true }, DittoColorScheme, { false })
+        val marks = marksOf(scene, highlights, PicksReach.ALL, DittoColorScheme, { false })
         val camera = Camera.framing(bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) }, projection = Projection.ORTHOGRAPHIC)
             .turnedTo(Vec3.Z, Vec3.X)
         val background = Rgb(0x11, 0x11, 0x18)
