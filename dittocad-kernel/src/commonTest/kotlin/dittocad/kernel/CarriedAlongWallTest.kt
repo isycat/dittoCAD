@@ -25,11 +25,13 @@ import kotlin.test.assertTrue
  */
 class CarriedAlongWallTest {
     /** A block 40 by 30 by 20 with one edge of its top rounded at 5, the round's surface a B-spline. */
-    private fun block(): Body {
+    private fun block(): Body = Body(rounded().faces.map { face -> if (face.surface is Cylinder) splined(face) else face })
+
+    /** The block with the kernel's own round, a cylinder. */
+    private fun rounded(): Body {
         val box = Solids.box(Vec3(40.0, 30.0, 20.0), "block").orThrow()
         val top = box.faces.single { it.name == FaceName("block.top") }
-        val rounded = Blends.fillet(box, listOf(top.edges.first()), RADIUS, "round").orThrow()
-        return Body(rounded.faces.map { face -> if (face.surface is Cylinder) splined(face) else face })
+        return Blends.fillet(box, listOf(top.edges.first()), RADIUS, "round").orThrow()
     }
 
     /** [face], a quarter of a cylinder between two straight rails, on the same quarter written as a rational B-spline. */
@@ -65,7 +67,9 @@ class CarriedAlongWallTest {
         val before = TracingWork.cells
         val range = Shells.moveRange(body, FaceName("block.top"))
         assertTrue(TracingWork.cells - before <= CELLS, "${TracingWork.cells - before} cells looked at for its reach")
-        assertTrue(abs(range.start + (20.0 - RADIUS)) <= 1e-3, "in until the round reaches the bottom: ${range.start}")
+        // The round is a fillet like the kernel's own: it comes off for the face to go further in and is laid again.
+        val own = Shells.moveRange(rounded(), FaceName("block.top")).start
+        assertTrue(abs(range.start - own) <= 1e-3, "in as far as with the kernel's own round, ${range.start} beside $own")
         assertEquals(Double.POSITIVE_INFINITY, range.endInclusive, "out without end")
     }
 

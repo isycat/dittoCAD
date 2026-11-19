@@ -37,7 +37,7 @@ internal class MoveRange(
 
     private val passings: List<Double> by lazy { body.faceNamed(face)?.let { FaceMoves.passingsOf(body, it) }.orEmpty() }
 
-    private val rounds: List<Round> by lazy { Rounds.of(body, tolerance.over(body)) }
+    private val rounds: List<Round> by lazy { Rounds.withSwept(body, tolerance.over(body)) }
 
     /** How far out the face goes as a stretch of a chamfer that turns round corners, which then closes; null where it is none. */
     private val closes: Double? by lazy { if (chamfer == null) ChamferChains.closesAt(body, face, tolerance) else null }

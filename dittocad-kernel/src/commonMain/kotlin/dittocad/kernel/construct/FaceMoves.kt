@@ -80,7 +80,8 @@ internal object FaceMoves {
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
         // A fillet moved is the fillet whose middle lies where the move takes its middle.
-        Rounds.roundOf(body, face, tolerance.over(body))?.let { round ->
+        // A pipe read with no arc has no sweep to say how far its middle lies from its edges: it is moved as a face.
+        Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
             return Rounds.resize(body, face, round.radiusMovedBy(distance), tolerance).orFail()
         }
         // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it
@@ -160,7 +161,7 @@ internal object FaceMoves {
 
     /** Whether a fillet of [body] lies beside [face], to come off for a move of it and go back. */
     fun besideRounds(body: Body, face: FaceName, tolerance: Tolerance): Boolean =
-        Rounds.of(body, tolerance.over(body)).any { face in it.sides.first || face in it.sides.second }
+        Rounds.withSwept(body, tolerance.over(body)).any { face in it.sides.first || face in it.sides.second }
 
     /**
      * [body] with [face] moved [distance] as its faces lie, fillets and all: in one move, or where that is refused,

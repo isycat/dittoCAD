@@ -82,9 +82,9 @@ object Rounds {
     fun withSwept(body: Body, tolerance: Tolerance = Tolerance.DEFAULT): List<Round> =
         facesOfEdges(body).let { neighbours -> body.faces.mapNotNull { roundOf(Seen(neighbours, tolerance, swept = true), it) } }
 
-    /** [face] of [body] as a fillet, or null where it is not one. */
+    /** [face] of [body] as a fillet, one along a curved edge among them ([withSwept]), or null where it is not one. */
     fun roundOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): Round? =
-        body.faces.firstOrNull { it.name == face }?.let { roundOf(Seen(facesOfEdges(body), tolerance, swept = false), it) }
+        body.faces.firstOrNull { it.name == face }?.let { roundOf(Seen(facesOfEdges(body), tolerance, swept = true), it) }
 
     /**
      * How a body is looked at for its fillets: the faces either side of each edge, how closely it is made, and
@@ -459,7 +459,8 @@ object Rounds {
      */
     fun resize(body: Body, face: FaceName, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
         resizedUnder(body, face, radius, tolerance) ?: run {
-            val chains = piecesOf(body, chainsOf(of(body, tolerance), setOf(face)).single(), tolerance)
+            val all = withSwept(body, tolerance)
+            val chains = piecesOf(body, chainsOf(all, setOf(face)).single(), all, tolerance)
             rounded(removed(body, chains.flatten(), tolerance), body, chains, radius, tolerance)
         }
     }
@@ -514,11 +515,11 @@ object Rounds {
      * one of [chain]'s, between the same two surfaces, as either side of a slot cut through a fillet. They are one fillet
      * and are resized as one, whichever piece is asked for.
      */
-    private fun piecesOf(body: Body, chain: List<Round>, tolerance: Tolerance): List<List<Round>> {
+    private fun piecesOf(body: Body, chain: List<Round>, all: List<Round>, tolerance: Tolerance): List<List<Round>> {
         val byName = body.faces.associateBy { it.name }
         val worked = tolerance.over(body)
         val same = { a: Round, b: Round -> abs(a.radius - b.radius) <= worked.linear }
-        val others = of(body, tolerance).filter { it.face !in chain.first().chain }
+        val others = all.filter { it.face !in chain.first().chain }
         val pieces = others.filter { other ->
             chain.any { round -> same(round, other) && coincident(byName.getValue(round.face), byName.getValue(other.face), worked) }
         }.map { it.chain }.distinct().map { names -> others.filter { it.face in names } }

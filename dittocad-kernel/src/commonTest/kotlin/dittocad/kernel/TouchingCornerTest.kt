@@ -8,8 +8,6 @@ import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
-import dittocad.kernel.diagnostics.FailureKind
-import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Plane
@@ -25,7 +23,6 @@ import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlin.test.Test
-import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 private const val BOTTOM = 10.0
@@ -42,11 +39,8 @@ private const val IN = 1.5
 /** The most the fillet is asked to move the flat face in, a quarter above what it takes. */
 private const val MOVE_ASKS = 63_000L
 
-/**
- * The most the fillet is asked by a move that is refused where the top leaves it, a quarter above what it takes, and
- * by the two looks at whether a part of the way could be gone.
- */
-private const val REFUSAL_ASKS = 1_500L
+/** How far out the cone is moved. */
+private const val OUT = 0.5
 
 /**
  * A corner where two faces meet smoothly and a third crosses them lies on the line the two touch along. A file's
@@ -69,15 +63,7 @@ class TouchingCornerTest {
      * like across the rim and half a turn round it, where the kernel's own fillet is a torus.
      */
     private fun roundedHalfFrustum(): Body {
-        val path = listOf(Vec2(BOTTOM, 0.0), Vec2(TOP, HEIGHT), Vec2(0.0, HEIGHT), Vec2(0.0, 0.0)).map(Segment::LineTo)
-        val whole = Solids.revolve(
-            Profile(ProfileLoop.Path(Vec2(0.0, 0.0), path)),
-            Frame(Vec3.ZERO, Vec3.X, Vec3.Z),
-            Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)),
-            2 * PI,
-            "f",
-        ).orThrow()
-        val half = Booleans.subtract(whole, box(40.0, 20.0, 20.0, Vec3(-20.0, -20.0, -5.0), "cut")).orThrow()
+        val half = halfFrustum(BOTTOM, TOP)
         val rim = Blends.edgesBetween(half, half.faces.first { it.surface is Cone }.name, top(half).name)
         val rounded = Blends.fillet(half, rim, FILLET, "fillet").orThrow()
         val fillet = rounded.faces.single { it.surface is Torus }
@@ -98,6 +84,19 @@ class TouchingCornerTest {
             round.map { (_, about) -> across.map { (_, over) -> about * over } },
         )
         return Body(rounded.faces.map { if (it === fillet) Face(surface, true, it.loops, it.name) else it })
+    }
+
+    /** Half a cone's frustum of [bottom] and [top] radii, cut along y = 0. */
+    private fun halfFrustum(bottom: Double, top: Double): Body {
+        val path = listOf(Vec2(bottom, 0.0), Vec2(top, HEIGHT), Vec2(0.0, HEIGHT), Vec2(0.0, 0.0)).map(Segment::LineTo)
+        val whole = Solids.revolve(
+            Profile(ProfileLoop.Path(Vec2(0.0, 0.0), path)),
+            Frame(Vec3.ZERO, Vec3.X, Vec3.Z),
+            Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)),
+            2 * PI,
+            "f",
+        ).orThrow()
+        return Booleans.subtract(whole, box(40.0, 20.0, 20.0, Vec3(-20.0, -20.0, -5.0), "cut")).orThrow()
     }
 
     /** The flat face of [body] that faces along [out]. */
@@ -131,15 +130,18 @@ class TouchingCornerTest {
         assertTrue(asked <= MOVE_ASKS, "the move asked $asked evaluations of the fillet")
     }
 
-    /** The cone moved out leaves the fillet, near it and touching it nowhere: no corner is made up, and little is asked. */
+    /**
+     * The cone moved out beside the file's fillet takes the fillet off, moves and lays it again at its radius: the body
+     * is the half frustum that much wider with its rim rounded by the kernel's own fillet.
+     */
     @Test
-    fun aFaceMovedOffAFilesFilletIsRefusedAtOnce() {
+    fun aFaceMovedOffAFilesFilletTakesTheFilletWithIt() {
         val body = roundedHalfFrustum()
-        val before = fillet(body).evaluations
-        val refused = assertIs<Outcome.Failed>(Shells.moveFace(body, body.faces.single { it.surface is Cone }.name, 0.5))
-        val asked = fillet(body).evaluations - before
-        assertTrue(refused.failure.kind == FailureKind.UNSUPPORTED_GEOMETRY, refused.failure.message)
-        assertTrue("do not meet at one point" in refused.failure.message, refused.failure.message)
-        assertTrue(asked <= REFUSAL_ASKS, "the refusal asked $asked evaluations of the fillet")
+        val moved = Shells.moveFace(body, body.faces.single { it.surface is Cone }.name, OUT).orThrow()
+        val wider = OUT * long
+        val built = halfFrustum(BOTTOM + wider, TOP + wider)
+        val rim = Blends.edgesBetween(built, built.faces.first { it.surface is Cone }.name, top(built).name)
+        val afresh = Blends.fillet(built, rim, FILLET, "fillet").orThrow()
+        assertNear(checkedProperties(afresh).volume, checkedProperties(moved).volume, 1e-9, "beside the body built so:")
     }
 }

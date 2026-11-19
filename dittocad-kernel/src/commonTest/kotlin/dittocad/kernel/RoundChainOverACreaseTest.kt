@@ -27,6 +27,7 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 /**
  * A rib, a sector of a thick ring about x with the edge between its curved wall and one flat side rounded, standing on
@@ -102,6 +103,27 @@ class RoundChainOverACreaseTest {
         }
     }
 
+    /**
+     * Each of the small fillets moved is the whole fillet at the radius whose arc's middle lies where the move takes it,
+     * the pipes along the cone too: their chain is one fillet with the rounds over the big round, taken off and put back
+     * whole, and none of its faces is offset on its own.
+     */
+    @Test
+    fun eachSmallFilletMovedIsTheFilletAtAnotherRadius() {
+        val body = ribbed(small = true)
+        for (face in body.faces.filter { it.name.value.startsWith("small") }) {
+            val round = assertNotNull(Rounds.roundOf(body, face.name), "${face.name} as a fillet")
+            for (distance in listOf(SHIFT, -SHIFT)) {
+                val what = "${face.name} moved $distance"
+                val moved = Shells.moveFace(body, face.name, distance).orThrow()
+                assertEquals(emptyList(), BodyCheck.findings(moved).map { it.message }, "$what: the check")
+                assertEquals(body.faces.map { it.name }.toSet(), moved.faces.map { it.name }.toSet(), "$what: its faces")
+                val afresh = ribbed(small = true, radius = round.radiusMovedBy(distance)).properties.volume
+                assertNear(afresh, moved.properties.volume, 1e-9, "$what, beside one made so:")
+            }
+        }
+    }
+
     /** The line edge between the wall of radius [wall] and the side at [TO]. */
     private fun bigEdge(body: Body, wall: Double = WALL): Edge = body.edges.single { edge ->
         edge.curve is Line && ends(edge).all { abs(hypot(it.y, it.z) - wall) < 1e-9 && abs(atan2(it.z, it.y) - TO) < 1e-9 }
@@ -109,9 +131,9 @@ class RoundChainOverACreaseTest {
 
     /**
      * The rib, its wall of radius [wall] and its wall's edge with the side at [TO] rounded [BIG] if [big], on the shoulder and web, its foot rounded
-     * [SMALL] if [small].
+     * [radius] if [small].
      */
-    private fun ribbed(small: Boolean, big: Boolean = true, wall: Double = WALL): Body {
+    private fun ribbed(small: Boolean, big: Boolean = true, wall: Double = WALL, radius: Double = SMALL): Body {
         val bare = sector(INNER..wall, 0.0..LONG, FROM..TO, "a")
         val rib = if (big) Blends.fillet(bare, listOf(bigEdge(bare, wall)), BIG, "big").orThrow() else bare
         val shoulder = sector(INNER - STEP..WALL + STEP, LONG..LONG + STEP, FROM - WIDER..TO + WIDER, "b")
@@ -120,7 +142,7 @@ class RoundChainOverACreaseTest {
         val floor = body.faces.filter { it.name.value.startsWith("b.bottom") || it.surface is Cone }
         val ribFaces = body.faces.filter { it.name.value.startsWith("a.") || it.name.value.startsWith("big") }
         val foot = floor.flatMap { it.edges }.distinct().filter { edge -> ribFaces.any { edge in it.edges } }
-        return Blends.fillet(body, foot, SMALL, "small").orThrow()
+        return Blends.fillet(body, foot, radius, "small").orThrow()
     }
 
     /** Under the shoulder's face, through the angles [turn], a cone from [CREASE] inside the wall's radius down past the rib's inside. */
@@ -167,6 +189,9 @@ class RoundChainOverACreaseTest {
         const val STEP = 5.0
         const val BIG = 2.0
         const val SMALL = 0.5
+
+        // How far a small fillet is moved.
+        const val SHIFT = 0.05
 
         // How far the web rises from the shoulder's face, and how far inside the wall it starts.
         const val RISE = 2.0
