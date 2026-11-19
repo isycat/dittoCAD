@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.outerShadow
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -77,8 +78,9 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = floatingColour(),
-            shadowElevation = 8.dp,
-            modifier = Modifier.widthIn(max = WIDTH).padding(24.dp).testTag(BUG_REPORT_DIALOG),
+            modifier = Modifier.widthIn(
+                max = WIDTH,
+            ).padding(24.dp).testTag(BUG_REPORT_DIALOG).outerShadow(8.dp, MaterialTheme.shapes.medium),
         ) {
             Column {
                 Row(

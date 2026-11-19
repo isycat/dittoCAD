@@ -4,7 +4,7 @@ import dittocad.model.document.lockedIn
 import dittocad.model.document.withAssemblyParameterDrivable
 import dittocad.model.document.withParameterDrivable
 
-/** Makes [scope]'s parameter [name] [drivable], so a drag of a size it gives changes it, or locks it. */
+/** Makes [scope]'s parameter [name] [drivable], so dragging changes it, or locks it. */
 fun Session.setParameterDrivable(scope: ParameterScope, name: String, drivable: Boolean) = changeDocument(
     when (scope) {
         is ParameterScope.OfPart -> document.updatingPart(scope.part) { it.withParameterDrivable(name, drivable) }

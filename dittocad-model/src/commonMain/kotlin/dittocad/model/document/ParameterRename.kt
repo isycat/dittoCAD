@@ -161,7 +161,7 @@ private class Rename(private val from: String, private val to: String, private v
         is SweepFeature -> definition.copy(profile = profile(definition.profile))
         is ShellFeature -> definition.copy(thickness = maths(definition.thickness))
         is DraftFeature -> definition.copy(angle = maths(definition.angle), origin = all(definition.origin))
-        is BlendFeature -> definition.copy(size = maths(definition.size))
+        is BlendFeature -> definition.copy(size = maths(definition.size), forks = definition.forks.map { it.copy(size = maths(it.size)) })
         is PlaneCutFeature -> definition.copy(plane = plane(definition.plane))
         is ConstructionFeature -> definition.copy(datum = datum(definition.datum))
         is SketchFeature -> definition.copy(sketch = sketch(definition.sketch))

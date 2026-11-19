@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.isycat.compose.components.outerShadow
 import dittocad.exchange.step.Colour
 import dittocad.model.document.Material
 import kotlin.math.abs
@@ -66,6 +67,9 @@ import kotlin.math.roundToInt
 
 /** Marks the popup a material is chosen in. */
 const val MATERIAL_POPUP = "material-popup"
+
+/** Marks the popup's value boxes: this, a colon and the row's label. */
+const val MATERIAL_VALUE = "material-popup:value"
 
 /**
  * A material to choose, labelled [label]: a swatch of its base colour, its code written on it, that opens a popup
@@ -148,9 +152,9 @@ private fun MaterialPopup(material: Material, begin: () -> Unit, end: () -> Unit
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 8.dp,
             modifier = Modifier.width(POPUP_WIDTH).border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.medium)
-                .testTag(MATERIAL_POPUP).then(escapes).focusRequester(keyboard).focusable(),
+                .testTag(MATERIAL_POPUP).then(escapes).focusRequester(keyboard).focusable()
+                .outerShadow(8.dp, MaterialTheme.shapes.medium),
         ) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 var tint by remember { mutableStateOf(Tint.BASE) }
@@ -169,6 +173,10 @@ private fun MaterialPopup(material: Material, begin: () -> Unit, end: () -> Unit
                 LevelRow("Metallic", material.metallic, begin, end) { onChange(material.copy(metallic = it)) }
                 LevelRow("Roughness", material.roughness, begin, end) { onChange(material.copy(roughness = it)) }
                 LevelRow("Opacity", material.opacity, begin, end) { onChange(material.copy(opacity = it)) }
+                // How strongly it glows: its emissive colour up to ten times over, past which any colour is white.
+                LevelRow(GLOW, material.emissiveIntensity, begin, end, Material.MOST_GLOW) {
+                    onChange(material.copy(emissiveIntensity = it))
+                }
             }
         }
     }
@@ -214,9 +222,10 @@ private fun TintTab(tint: Tint, colour: Colour, chosen: Boolean, modifier: Modif
  * along it, one edit from [begin] to [end], or typed as a percentage after it.
  */
 @Composable
-private fun LevelRow(label: String, value: Double, begin: () -> Unit, end: () -> Unit, onChange: (Double) -> Unit) {
-    val level = value.coerceIn(0.0, 1.0)
+private fun LevelRow(label: String, value: Double, begin: () -> Unit, end: () -> Unit, most: Double = 1.0, onChange: (Double) -> Unit) {
+    val level = value.coerceIn(0.0, most)
     val percent = (level * PERCENT).roundToInt()
+    val read = { typed: String -> percentOf(typed, most * PERCENT) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LEVEL_LABEL))
         var bar by remember { mutableStateOf(1) }
@@ -226,17 +235,33 @@ private fun LevelRow(label: String, value: Double, begin: () -> Unit, end: () ->
                     contentDescription = label
                     stateDescription = "$percent%"
                 }
-                .pressAndDrag(begin, end) { onChange(((it.x / bar).coerceIn(0f, 1f) * PERCENT).roundToInt() / PERCENT) },
+                .pressAndDrag(begin, end) { onChange(((it.x / bar).coerceIn(0f, 1f) * most * PERCENT).roundToInt() / PERCENT) },
         ) {
-            Box(Modifier.fillMaxHeight().fillMaxWidth(level.toFloat()).background(MaterialTheme.colorScheme.primary))
+            Box(Modifier.fillMaxHeight().fillMaxWidth((level / most).toFloat()).background(MaterialTheme.colorScheme.primary))
         }
-        Field(
-            "$percent%",
-            { text -> text.trim().removeSuffix("%").trim().toDoubleOrNull()?.let { onChange((it / PERCENT).coerceIn(0.0, 1.0)) } },
-            Modifier.width(LEVEL_FIELD),
-        )
+        TypedValue("$percent%", read, Modifier.width(LEVEL_FIELD).testTag("$MATERIAL_VALUE:$label")) { typed ->
+            read(typed)?.let { onChange(it.removeSuffix("%").toDouble() / PERCENT) }
+        }
     }
 }
+
+/**
+ * A value of the popup typed in the box every value is typed in ([ValueBox]): focused, its value is selected and its
+ * unit left out, what is typed is taken as typing pauses where [read] reads it, Enter takes it and Escape puts it back.
+ * [read] gives what is typed as [shown] would write it, or null where it is no value yet.
+ */
+@Composable
+private fun TypedValue(shown: String, read: (String) -> String?, modifier: Modifier, take: (String) -> Unit) {
+    val edit = rememberValueEdit(shown, shown, { typed -> read(typed)?.let { FieldCheck.Valid(null, it) } ?: FieldCheck.Invalid("") }, take)
+    ValueBox(edit, modifier, FieldLook(invalid = edit.result is FieldCheck.Invalid))
+}
+
+/** [typed] as a level written as a whole percentage from 0 to [most], its percent sign optional; null where it is none. */
+internal fun percentOf(typed: String, most: Double = PERCENT): String? =
+    typed.trim().removeSuffix("%").trim().toDoubleOrNull()?.takeIf { it.isFinite() }?.let { "${it.coerceIn(0.0, most).roundToInt()}%" }
+
+/** [typed] as a colour's code, its hash optional; null where it is none. */
+internal fun hexOf(typed: String): String? = typed.trim().let { if (it.startsWith("#")) it else "#$it" }.let(Colour::of)?.hex
 
 /** Picks a colour in sRGB by saturation and value in a square, hue along a bar, or its hex code. */
 @Composable
@@ -285,7 +310,9 @@ private fun ColourPicker(colour: Colour, begin: () -> Unit, end: () -> Unit, onC
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Hex", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LEVEL_LABEL))
-            Field(colour.hex, { text -> Colour.of(text.trim())?.let { picked -> emit(hsvOf(picked)) } }, Modifier.weight(1f))
+            TypedValue(colour.hex, ::hexOf, Modifier.weight(1f).testTag("$MATERIAL_VALUE:Hex")) { typed ->
+                Colour.of(typed)?.let { picked -> emit(hsvOf(picked)) }
+            }
         }
     }
 }
@@ -370,6 +397,9 @@ private const val LIGHT = 0.55f
 private const val DARK_INK = 0xCC000000
 private const val LIGHT_INK = 0xDDFFFFFF
 private const val PERCENT = 100.0
+
+/** The popup's row of how strongly the material glows. */
+internal const val GLOW = "Glow"
 private val SWATCH_HEIGHT = 28.dp
 private val SQUARE_HEIGHT = 120.dp
 private val GLOW_DOT = 12.dp

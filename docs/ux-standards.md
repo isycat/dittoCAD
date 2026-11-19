@@ -220,13 +220,12 @@ the pointer.
   recognised. While the key is held:
   - the tool can be used again and again: a circle, then another circle, without pressing anything;
   - releasing the key ends the tool, as a tapped tool ends after its one use.
-- **Hold, unused, then release**, on a sketch tool with a hold menu ([§3](#3-hold-menus)): the hold menu opens when
-  the key is released, so a way can be chosen. If the tool was used while the key was held (a curve drawn, or one begun),
-  the menu does not open. Held, the tool still repeats; both behaviours stay.
-- **A construction tool's key held** (P, L, O) opens the tool at the hold time, with its way chosen in it or inferred
-  from what is picked in it ([§3](#3-hold-menus)); no menu opens, whatever is picked. While the key is held the tool
-  repeats: each one made (Enter or a click on empty space) opens it again, its way kept and nothing picked. Let go, it
-  stays open for one more and then ends (InferredToolsTest).
+- **Hold, unused, then release**, on any tool with a hold menu ([§3](#3-hold-menus)), every tool alike, by one path
+  (`HeldKeys`): the hold menu opens when the key is released, so a method can be chosen. If the tool was used while the
+  key was held (a curve drawn or begun, a construction made, shown or picked for), the menu does not open. Held, the
+  tool repeats: a held sketch tool draws again, and a held construction tool (P, L, O) opens at once and opens again
+  after each one made (Enter or a click on empty space), its method kept and nothing picked; let go after use, it stays
+  open for one more (InferredToolsTest, ToolKeysTest).
 - **No sticky input.** Nothing stays in effect after the input that made it has ended, unless the user turned it on
   where they can see it (a setting, a toggle that shows lit). A held key's effect ends with its release; a modifier is
   read while held, never latched; a tool does not stay armed after its key is released; a text field does not keep
@@ -255,25 +254,25 @@ click on the button's corner round the mark (14 dp; the report of 2026-11-17, th
   the palette (Ctrl+Space) lists each one. Its tooltip, its palette row and its menu row name the keys that reach it:
   its own, or its tool's key and then its letter in the menu, "P, F" (owner report 627; HoldInputsTest).
 - **Every way can be chosen, whatever is picked.** An every-way menu's rows never move, vanish or grey out (the
-  layout never shifts); the first row the picks place is lit. Each way of an inferred tool is chosen in the tool. A way chosen whose picks place it is placed at once. A way chosen
+  layout never shifts); the first row the picks place is lit. Each method of an inferred tool is chosen in the tool. A way chosen whose picks place it is placed at once. A way chosen
   whose picks are not all there opens as an operation ([§11](#11-tools-open-set-up-show-confirm)), what is picked
   already its first picks: the heads-up place and its panel say what it waits for ("Pick 3 points"), each click on the
   model is added to its picks, or taken out where it was there, in any order, what it places shows as soon as they
   place something, and Enter or Apply makes it one edit while Escape, Cancel or a right click takes it all back (owner
   report 607; ConstructionOperationTest).
-- **Each tool says how it offers its ways** (`HoldKind`):
-  - **Every way** (the sketch's rectangle, circle, arc and trim): a tap takes its first way; the hold menu lists every
-    way, the first the picks place lit.
-  - **Inferred** (the construction plane, line and point): a tap runs the first way what is picked places, and says
-    which it chose ([§5](#5-inferred-actions-say-what-they-did)); where none does, nothing picked included, the tap opens
-    the tool. The hold menu, and the hold mark, are there only while a tap has such a way to run: the menu lists the
-    ways what is picked places, each with its letter, then "Create line from ..." (plane, point), which opens the tool.
-    Holding the key opens the tool ([§2](#2-keys-tap-hold-and-release)).
+- **Each tool says how it offers its methods** (`HoldKind`):
+  - **Every method** (the sketch's rectangle, circle, arc and trim): a tap takes its first method; the hold menu lists
+    every method, the first the picks place lit.
+  - **Inferred** (the construction plane, line and point): a tap runs the one method what is picked places, and says
+    which it chose ([§5](#5-inferred-actions-say-what-they-did)); where several do, or none, nothing picked included,
+    the tap opens the tool. The hold menu lists the methods what is picked places, each with its letter, then "Create
+    line from ..." (plane, point), which is lit and opens the tool. With no method inferred that row would be alone, so
+    the hold opens the tool at once, and the button shows no hold mark.
 - **The construction tool** opens as an operation ([§11](#11-tools-open-set-up-show-confirm)) with its inspector's
-  **Way** field listing Automatic and every way, each with its underlined letter. Pressed in the tool, a way's letter
-  chooses it (L, R, a click on a circle: a line from the circle). With Automatic, the way is the first the picks place,
-  recomputed as each pick is added or taken out (L, two points, Enter: the line between them; L, a circle, Enter: its
-  axis). Enter or a click on empty space makes it; Escape cancels it (InferredToolsTest).
+  **Method** field listing Automatic and every method, each with its underlined letter. Pressed in the tool, a method's
+  letter chooses it (L, R, a click on a circle: a line from the circle). With Automatic, the method is the first the
+  picks place, recomputed as each pick is added or taken out (L, two points, Enter: the line between them; L, a
+  circle, Enter: its axis). Enter or a click on empty space makes it; Escape cancels it (InferredToolsTest).
 - **Keys in the menu.** The arrow keys move between rows, Enter runs the lit row, each row's underlined letter runs
   it ([§4](#4-heads-up-questions-answer-by-key)), and Escape closes the menu. A click elsewhere closes it, and the
   click goes on to what it was on.
@@ -660,10 +659,10 @@ Already built, each held by its test:
   its element's own coordinates, so it goes wherever the element goes (report 653): FaceTurnsFollowTheirElementTest.
   Inside a composite element's own edit context its children are pieces of their own; everywhere else the one solid
   they combine into: CombinedElementTest.
-- The view menu (the eye at the status line's end) holds only how the view looks now: the projection, ortho when
-  face-on, the grid and Reset view. A preference kept between runs (which sizes a face shows, what the view orbits
-  about, when handles show, edge smoothing, selection through objects) is in Settings, View, and not in the menu
-  (report 499): WindowContentTest, ViewSettingsTest.
+- The view menu (the eye at the status line's end) holds how the view looks now: the projection, ortho when face-on,
+  what the view orbits about (also in Settings, View: the owner wants it at hand, 2026-11-19), the grid and Reset view.
+  Every other preference kept between runs (which sizes a face shows, when handles show, edge smoothing, selection
+  through objects) is in Settings, View, and not in the menu (report 499): WindowContentTest, ViewSettingsTest.
 - F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
   it to crop by a drag (a click keeps all of it) with the description field already taking the keys; Ctrl+Enter saves,
   Escape closes. The report goes in a numbered folder where Settings, Bug reports, says, and a notice names it:
@@ -699,13 +698,20 @@ Already built, each held by its test:
   is a lock beside its name with its tooltip; nothing of a part's stands under the "Document parameters" heading, which
   comes last: WarningSurfaceTest.
 
+- **A cut forks a fillet, never splits it** (owner, 2026-11-19). Where a cut divides a volume a fillet or chamfer
+  rounds, a row for each half stands under the fillet's row, with the fillet's icon and a link button at its end:
+  linked, the half's handle and size set the fillet's own; unlinked (one click, one undo step), they set the half's own,
+  which starts at the fillet's. Linking it again keeps the half's size stored; with the cut gone the halves go and their
+  sizes stay. Clicking a half's row picks its faces. BlendHalvesTest, BlendForkTest.
+
 - **A parameter is locked until made drivable.** Each parameter's field shows a lock, always: closed where it is
   locked, open where it is drivable, a click turning one into the other in one undo step, its tooltip saying which and
-  what a click does. The lock is coloured, the closed one in the warning accent and the open one in the main accent,
-  larger than the field's other icons without making the field taller. A size a parameter gives always shows its arrow;
+  what a click does. The open lock is in the main accent and the closed one in the standard text colour (no
+  colour of its own, never yellow; owner 2026-11-19), larger than the field's other icons without making the field taller. A size a parameter gives always shows its arrow;
   dragged, the heads-up place says "name = value". Locked, the size stays as it is however far it is dragged, the
   heads-up place showing the closed lock, and on letting go it asks "name is locked" with Unlock (Enter) and Keep locked
-  (Escape); a sketch being solved never moves it. Drivable, the value follows the drag live. Editing the parameter itself
+  (Escape), one line under it saying "Unlock it so dragging changes name", the card spaced as every floating
+  card is (room round it, its lines and answers apart); a sketch being solved never moves it. Drivable, the value follows the drag live. Editing the parameter itself
   always changes it. A lock is an attribute of the parameter (Model: attributes), never a row: ParameterLockTest.
 - **The Parameters button.** Beside the plus at the top of the elements panel, a Parameters button (icon and tooltip)
   shows in the inspector the parameters of where the work is: the part or assembly picked, else the part being edited,
@@ -748,6 +754,12 @@ stopping as the drag leaves the end, ends, or the list can go no further. One me
 follows every drag (`followsDrags`) and each scrolling container reads it (`scrollsWhileDragging`); `HintedColumn`,
 `HintedLazyColumn`, the action bars and the code editor all use it, and anything new that scrolls uses it too.
 `DragScrollTest` checks it.
+
+**A raised surface is one colour to its edge** (owner, 2026-11-19). A panel, dialog, card, menu, popup or tooltip
+that stands over what is behind it casts its shadow only outside its own shape (`Modifier.outerShadow`, compose-lib),
+never under it: a see-through panel otherwise shows its own shadow through itself, a lighter rim round a darker
+middle, so its edge and its background never match. No surface sets `shadowElevation` or `Modifier.shadow` of its own;
+`RaisedSurfacesTest` checks the sources and that a floating panel's fill is the same at its edge as in its middle.
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -928,7 +940,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 volumes | Delete, Suppress, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
 | flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane |
 | sketch | Delete, Suppress, Frame selection, Edit, Group into a new element, Extrude, Cut, Revolve |
-| element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin |
+| element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
 | fillet across elements | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
 | part | Frame selection, Hide, Isolated view, Move, Rotate, Cut, Scale |
 | assembly | Frame selection, Edit, Hide, Isolated view |

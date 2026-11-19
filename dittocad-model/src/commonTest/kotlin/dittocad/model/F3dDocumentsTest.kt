@@ -48,7 +48,8 @@ class F3dDocumentsTest {
         assertTrue(parts.all { it.elements.isEmpty() }, "no composite element stands for a component")
         parts.forEach { assertEquals(emptyList(), Evaluator().evaluate(opened.document, it.id).problems) }
         val second = Evaluator().evaluate(opened.document, parts[1].id).bodies.values.single()
-        assertEquals(50.0, second.bounds.min.x, 1e-9, "placed where the design puts it")
+        val placed = Joining.placementOf(opened.document, parts[1].id)
+        assertEquals(50.0, second.bounds.corners.minOf { placed.point(it).x }, 1e-9, "placed where the design puts it")
         val notice = opened.notice.orEmpty()
         assertTrue("2 volumes" in notice && "surface body" in notice && "design data was not read" in notice, notice)
     }

@@ -105,6 +105,15 @@ class FinishPictureTest {
     }
 
     @Test
+    fun aGlowsIntensityMultipliesItsColour() {
+        val unlit = drawn("matt", body(GREY, Finish(roughness = 1.0)))
+        val strong = drawn("glow-strong", body(GREY, Finish(emissive = Rgb(30, 0, 0), roughness = 1.0, glowIntensity = 3.0)))
+        face.forEach { at -> assertEquals(unlit.channels(at)[0] + 90, strong.channels(at)[0], "three times the glow's colour is added") }
+        val off = drawn("glow-off", body(GREY, Finish(emissive = Rgb(30, 0, 0), roughness = 1.0, glowIntensity = 0.0)))
+        face.forEach { at -> assertEquals(unlit.channels(at)[0], off.channels(at)[0], "none at all, nothing") }
+    }
+
+    @Test
     fun aMetalMirrorsInItsOwnColourAndAPlainFaceHighlightsInWhite() {
         val plain = drawn("green", body(GREEN))
         val metal = drawn("green-metal", body(GREEN, Finish(metallic = 1.0, roughness = 0.3)))

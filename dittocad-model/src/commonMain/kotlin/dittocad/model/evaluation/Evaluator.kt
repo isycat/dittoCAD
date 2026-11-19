@@ -1293,7 +1293,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         /** Rounds or bevels the edges the feature names, those round the faces it names and those of its volumes. */
         private fun blend(definition: BlendFeature): Computed {
-            val size = length(definition.size, if (definition.shape == BlendShape.FILLET) "radius" else "distance")
+            val size = length(definition.size, definition.shape.sizeWord)
             val blending = bodies.blending(definition)
             if (blending.isEmpty()) {
                 throw FeatureFailure(
@@ -1303,14 +1303,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     ),
                 )
             }
-            val results = blending.mapValues { (id, edges) ->
-                val body = bodies.getValue(id)
-                kernel(
-                    when (definition.shape) {
-                        BlendShape.FILLET -> Blends.fillet(body, edges, size, named, tolerance, definition.chain)
-                        BlendShape.CHAMFER -> Blends.chamfer(body, edges, size, named, tolerance, definition.chain)
-                    },
-                )
+            val sizeAt = { at: FaceReference? -> if (at == null) size else length(definition.sizeAt(at), definition.shape.sizeWord) }
+            val results = blending.keys.associateWith { id ->
+                forkedBlend(definition, id, bodies.getValue(id), sizeAt) { body, its, by ->
+                    kernel(definition.blendOf(body, its, by, named, tolerance))
+                }
             }
             return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
         }
@@ -2771,6 +2768,41 @@ private fun handlesOf(feature: FeatureId, script: Script, made: Map<BodyId, Body
 
 /** [this] body, built at its own origin, moved [by] to where it stands. */
 private fun Body.placedAt(by: Transform): Body = if (by == Transform.IDENTITY) this else transformed(by)
+
+/**
+ * Volume [id], [body], with the edges [definition] blends blended, as wide as [sizeAt] says, by [blend], but on each half a cut divided it
+ * into that the blend has unlinked: those are blended after the rest, each its own size, its edges
+ * found again on what the rest left, which they never touched (owner, 2026-11-19: the blend forks at the cut, never
+ * split or rewritten).
+ */
+private fun forkedBlend(
+    definition: BlendFeature,
+    id: BodyId,
+    body: Body,
+    sizeAt: (FaceReference?) -> Double,
+    blend: (Body, List<Edge>, Double) -> Body,
+): Body {
+    val own = definition.forks.filter { !it.linked }.mapNotNull { fork -> body.shellAt(fork.at)?.let { fork to it } }
+        .distinctBy { it.second }
+    val apart = own.flatMap { (_, shell) -> shell.flatMap { it.edges } }.toHashSet()
+    val rest = blendedEdges(definition, id, body).filter { it !in apart }
+    var result = if (rest.isEmpty()) body else blend(body, rest, sizeAt(null))
+    for ((fork, _) in own) {
+        val shell = result.shellAt(fork.at)?.flatMap { it.edges }?.toHashSet() ?: continue
+        val its = blendedEdges(definition, id, result).filter { it in shell }
+        if (its.isNotEmpty()) result = blend(result, its, sizeAt(fork.at))
+    }
+    return result
+}
+
+/** [body] with [edges] rounded or bevelled as this blend does, [size] wide, its faces named after [name]. */
+private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: Double, name: String, tolerance: Tolerance): Outcome<Body> =
+    when (shape) {
+        BlendShape.FILLET -> Blends.fillet(body, edges, size, name, tolerance, chain)
+        BlendShape.CHAMFER -> Blends.chamfer(body, edges, size, name, tolerance, chain)
+    }
+
+private val BlendShape.sizeWord: String get() = if (this == BlendShape.FILLET) "radius" else "distance"
 
 /** The bodies of these that have edges [definition] blends, each with those edges. */
 private fun Map<BodyId, Body>.blending(definition: BlendFeature): Map<BodyId, List<Edge>> =

@@ -66,8 +66,8 @@ class InferredToolsTest {
         val before = sample.part.features.size
         workspace.holdMenus.open(HoldTools.LINE, workspace)
         assertEquals(HoldTools.LINE, workspace.holdMenus.open)
-        assertEquals(0, workspace.holdMenus.lit, "the inferred way is lit")
-        workspace.holdMenus.keys(workspace, "L")
+        assertEquals(1, workspace.holdMenus.lit, "Create line from ... is lit")
+        workspace.holdMenus.keys(workspace, "Enter")
         assertNull(workspace.holdMenus.open)
         val tool = construct()
         assertNull(tool.chosen, "no way chosen yet")
@@ -82,9 +82,11 @@ class InferredToolsTest {
         HoldTools.ALL.forEach { tool ->
             view.select(Selection.Empty)
             val before = sample.part.features.size
-            assertFalse(workspace.hasHoldMenu(tool), "${tool.tool}: no way inferred, no menu")
+            assertFalse(workspace.hasHoldMenu(tool), "${tool.tool}: no method inferred, no hold mark")
             workspace.holdMenus.open(tool, workspace)
-            assertNull(workspace.holdMenus.open, "${tool.tool}: the menu does not open")
+            assertNull(workspace.holdMenus.open, "${tool.tool}: Create ... from ... alone: no menu")
+            assertEquals(tool, construct().tool, "${tool.tool}: the tool opens at once")
+            sample.cancelTool()
             workspace.runCommand(tool.tool)
             assertNull(workspace.holdMenus.open)
             assertEquals(tool, construct().tool, "${tool.tool}: the tap opens the tool")
@@ -95,18 +97,54 @@ class InferredToolsTest {
     }
 
     @Test
-    fun theKeyHeldOpensTheToolEvenWithAWayInferred() {
+    fun theKeyHeldOpensTheToolAndLetGoUnusedOpensTheMenuWithCreateFromLit() {
         val keys = workspace.heldKeys
-        view.select(Selection.Vertices(listOf(corner(0), corner(1))))
+        val picked = Selection.Vertices(listOf(corner(0), corner(1)))
+        view.select(picked)
         val before = sample.part.features.size
         keys.down(workspace, "L", Commands.ADD_LINE)
         keys.recognise(workspace, checkNotNull(keys.held))
         assertTrue(keys.holding(Commands.ADD_LINE), "held: its button lights")
-        assertEquals(HoldTools.LINE, construct().tool, "held: the tool opens")
+        assertEquals(HoldTools.LINE, construct().tool, "held: the tool opens, to repeat")
         keys.up(workspace, "L")
-        assertNull(workspace.holdMenus.open, "let go: no menu")
-        assertEquals(HoldTools.LINE, construct().tool, "and the tool stays open")
-        assertEquals(before + 1, sample.part.features.size, "showing what the picks place")
+        assertNull(sample.openTool(), "let go unused: the tool ends")
+        assertEquals(HoldTools.LINE, workspace.holdMenus.open, "and its hold menu opens")
+        assertEquals("Create line from ...", workspace.holdRows(HoldTools.LINE)[workspace.holdMenus.lit].title, "lit")
+        assertEquals(picked, view.selection, "what was picked is picked still")
+        assertEquals(before, sample.part.features.size, "nothing made")
+    }
+
+    @Test
+    fun theKeyHeldAndLetGoUnusedWithNothingPickedLeavesTheToolOpen() {
+        val keys = workspace.heldKeys
+        view.select(Selection.Empty)
+        keys.down(workspace, "O", Commands.ADD_POINT)
+        keys.recognise(workspace, checkNotNull(keys.held))
+        keys.up(workspace, "O")
+        assertNull(workspace.holdMenus.open, "Create point from ... alone: no menu")
+        assertEquals(HoldTools.POINT, construct().tool, "the tool is open")
+        assertFalse(construct().repeats, "for one")
+    }
+
+    @Test
+    fun everyConstructionToolHeldAndLetGoUnusedOffersItsMenuOrItsTool() {
+        val keys = workspace.heldKeys
+        val opened = HoldTools.ALL.map { tool ->
+            view.select(Selection.Vertices(listOf(corner(0), corner(1))))
+            val rows = workspace.holdRows(tool).size
+            keys.down(workspace, "K", tool.tool)
+            keys.recognise(workspace, checkNotNull(keys.held))
+            keys.up(workspace, "K")
+            if (rows > 1) {
+                assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu")
+                workspace.holdMenus.close()
+            } else {
+                assertEquals(tool, construct().tool, "${tool.tool}: its tool")
+                sample.cancelTool()
+            }
+            rows > 1
+        }
+        assertTrue(opened.any { it }, "two points infer some tool's method")
     }
 
     @Test

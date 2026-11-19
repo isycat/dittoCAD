@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import dittocad.exchange.step.Colour
 import dittocad.exchange.step.StepExport
@@ -122,6 +124,35 @@ class MaterialFieldTest {
         // Each press was one edit.
         repeat(4) { session.undo() }
         assertNull(chosen())
+    }
+
+    @Test
+    fun eachValueIsTypedAsEveryValueIsItsUnitLeftAlone() = uiTest {
+        session.view.select(Selection.Body(body))
+        setContent { App(workspace) }
+        waitForIdle()
+        onNodeWithContentDescription("Material ${red.hex}").performClick()
+        waitForIdle()
+
+        fun type(label: String, typed: String) {
+            val box = onNodeWithTag("$MATERIAL_VALUE:$label")
+            box.performClick()
+            waitForIdle()
+            typed.forEach { box.performTextInput(it.toString()) }
+            box.performKeyInput { pressKey(Key.Enter) }
+            waitForIdle()
+        }
+        // Focused, the number alone is selected: what is typed replaces it, a key at a time, and the % stays.
+        type("Metallic", "65")
+        assertEquals(0.65, chosen()?.metallic)
+        onNodeWithTag("$MATERIAL_VALUE:Metallic").assertTextEquals("65%")
+        // The hash is the code's unit: the code alone is typed.
+        type("Hex", "7673c6")
+        assertEquals(Colour(0x76, 0x73, 0xc6), chosen()?.base)
+        onNodeWithTag("$MATERIAL_VALUE:Hex").assertTextEquals("#7673c6")
+        // How strongly it glows, up to ten times its colour.
+        type(GLOW, "350")
+        assertEquals(3.5, chosen()?.emissiveIntensity)
     }
 
     @Test

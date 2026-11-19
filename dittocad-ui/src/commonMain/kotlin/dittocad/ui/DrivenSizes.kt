@@ -16,6 +16,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceConstraintFeature
 import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -39,17 +40,17 @@ import dittocad.viewport.Scene
 import kotlin.concurrent.Volatile
 import kotlin.math.abs
 
-/** The numbers of a volume's definition that are sizes on the model. */
-enum class SizeField(val label: String) {
+/** The numbers of a volume's definition that are sizes on the model, each of its [dimension]. */
+enum class SizeField(val label: String, val dimension: Dimension = Dimension.LENGTH) {
     WIDTH("Width"),
     HEIGHT("Height"),
     RADIUS("Radius"),
     DISTANCE("Distance"),
-    ANGLE("Angle"),
+    ANGLE("Angle", Dimension.ANGLE),
     SPACING("Spacing"),
-    COUNT("Count"),
+    COUNT("Count", Dimension.NONE),
     THICKNESS("Thickness"),
-    PORTION("Portion"),
+    PORTION("Portion", Dimension.NONE),
     DIAMETER("Diameter"),
 }
 
@@ -75,6 +76,8 @@ class DrivenSize(
      * is then its magnitude, as the size reads and is typed, and the sign is kept when it is set (no "-50" on the model).
      */
     val negated: Boolean = false,
+    /** The half of a blend a cut divided whose own size it is, by the wall of the cut that bounds it; null for the blend's. */
+    val half: FaceReference? = null,
 )
 
 /** These sizes drawn where [motion] carries them; as they are without one. */
@@ -83,7 +86,7 @@ internal fun List<DrivenSize>.carried(motion: Transform?): List<DrivenSize> =
 
 /** This size drawn as [annotation]. */
 internal fun DrivenSize.drawnAs(annotation: Annotation) =
-    DrivenSize(label, expression, annotation, measured, move, dimension, drive, key, stands, negated)
+    DrivenSize(label, expression, annotation, measured, move, dimension, drive, key, stands, negated, half)
 
 /** [this] carried by [motion]: its points moved, its ways turned. */
 internal fun Annotation.carried(motion: Transform): Annotation {
@@ -118,7 +121,7 @@ internal fun keyedApart(sizes: List<DrivenSize>): List<DrivenSize> {
         if (count == 1) {
             size
         } else {
-            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, "$key $count", stands, negated) }
+            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, "$key $count", stands, negated, half) }
         }
     }
 }

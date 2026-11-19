@@ -148,15 +148,17 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
     private fun pulledApart(item: Selection, pointer: Offset): Boolean = when {
         memberOf(item) != null -> true.also { pullMember(item, pointer) }
         item is Selection.Body || item is Selection.Bodies -> true.also { pullPiece(item, pointer) }
+        // A half of a blend stands under its blend, as a piece under its cut.
+        item is Selection.Faces -> true.also { pullPiece(item, pointer, HALF_HELD) }
         else -> false
     }
 
     // A piece goes nowhere, and says why wherever it is held over another row.
-    private fun pullPiece(item: Selection, pointer: Offset) {
+    private fun pullPiece(item: Selection, pointer: Offset, why: String = PIECE_HELD) {
         val near = rows.entries.firstOrNull { (row, bounds) -> row != item && pointer in bounds }
         over = null
         line = null
-        held = PIECE_HELD.takeIf { near != null }
+        held = why.takeIf { near != null }
         heldAt = near?.value?.bottomLeft
     }
 

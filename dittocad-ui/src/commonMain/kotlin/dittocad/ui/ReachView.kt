@@ -67,7 +67,7 @@ fun ReachOverlay(reaching: Reaching, camera: () -> Camera, width: Int, height: I
             snapMark(toward.on, toward.pixel, colour)
             toward.plane?.let { plane ->
                 val name = measurer.measure(plane.name, label.copy(color = plane.colour, shadow = halo(colors.background)))
-                drawText(name, topLeft = toward.pixel + Offset(ring + NAME_GAP.toPx(), -ring - name.size.height))
+                drawOutlinedText(name, toward.pixel + Offset(ring + NAME_GAP.toPx(), -ring - name.size.height))
             }
         }
     }

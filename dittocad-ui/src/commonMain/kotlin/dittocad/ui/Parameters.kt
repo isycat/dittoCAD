@@ -236,7 +236,7 @@ private fun nameFrom(typed: String): String =
 
 /**
  * Whether [parameter] is locked, always shown in its field: a closed lock, where only editing it changes it, or an open
- * one, where dragging a size it gives changes it too. A click turns one into the other, one undo step.
+ * one, which dragging changes too. A click turns one into the other, one undo step.
  */
 @Composable
 private fun ParameterLock(session: Session, scope: ParameterScope, parameter: Parameter) {
@@ -256,7 +256,7 @@ private fun ParameterLock(session: Session, scope: ParameterScope, parameter: Pa
                 if (drivable) Icons.Outlined.LockOpen else Icons.Outlined.Lock,
                 null,
                 Modifier.size(LOCK_ICON),
-                tint = if (drivable) colors.primary else WarningColour,
+                tint = if (drivable) colors.primary else colors.onSurface,
             )
         }
     }
@@ -266,7 +266,7 @@ private fun ParameterLock(session: Session, scope: ParameterScope, parameter: Pa
 internal fun lockedTip(name: String): String = "Locked: dragging never changes $name. Click to let drags change it"
 
 /** What a drivable parameter's open lock says. */
-internal fun unlockedTip(name: String): String = "Drivable: dragging a size $name gives changes it. Click to lock it"
+internal fun unlockedTip(name: String): String = "Drivable: dragging changes $name. Click to lock it"
 
 /** Tags each parameter's lock, by the parameter's name after a colon. */
 const val PARAMETER_LOCK = "parameter-lock"

@@ -15,44 +15,16 @@ class WaitingTool(
 )
 
 /**
- * What each tool that works on picks waits for when chosen with nothing it can work on picked. Every one is offered
- * whatever is picked, nothing included, and none is greyed out for want of a pick.
+ * Each tool that declares the picks it works on ([ToolInput.Picks]) waits for them when chosen with nothing it can work
+ * on picked. Every one is offered whatever is picked, nothing included, and none is greyed out for want of a pick.
  */
 internal object WaitingTools {
-    val NEEDS: Map<String, String> = mapOf(
-        Commands.FILLET to "Pick edges, faces or volumes to round",
-        Commands.CHAMFER to "Pick edges, faces or volumes to chamfer",
-        Commands.SHELL to "Pick the faces to open, or a volume to hollow",
-        Commands.DRAFT to "Pick the faces to draft",
-        Commands.CUT to "Pick the volumes to cut",
-        Commands.CUT_WITH_FACE to "Pick a flat face to cut with",
-        Commands.PRESS_PULL to "Pick the faces to move",
-        Commands.TURN_FACE to "Pick a flat face, and an edge or a line to rotate it about",
-        Commands.MAKE_PARALLEL to "Pick two flat faces",
-        Commands.LINK_DISTANCE to "Pick two parallel faces",
-        Commands.MAKE_COINCIDENT to "Pick two parallel faces",
-        Commands.MAKE_CONCENTRIC to "Pick two round faces",
-        Commands.MAKE_TANGENT to "Pick a round face and another face",
-        Commands.JOIN to "Pick a face on each of two parts",
-        Commands.ADD_STOPS to "Pick a face on each of two parts",
-        Commands.PATTERN to "Pick a volume and a construction line",
-        Commands.MIRROR to "Pick a volume and a construction plane",
-        SketchCommands.EXTRUDE to "Pick a sketch or a flat face",
-        SketchCommands.CUT to "Pick a sketch",
-        SketchCommands.REVOLVE to "Pick a sketch",
-        SketchCommands.SWEEP to "Pick a sketch",
-        MoveCommands.MOVE to "Pick what to move",
-        MoveCommands.ROTATE to "Pick what to rotate",
-        MoveCommands.SCALE to "Pick what to scale",
-        MoveCommands.SET_ORIGIN to "Pick what to set the origin of",
-    )
-
     /**
      * [command] made to open and wait for its picks where what is picked is not enough: available in any part with no
      * sketch or tool open, offered beside the selection only where the selection is enough for it.
      */
     fun waiting(command: Command): Command {
-        val needs = NEEDS[command.id] ?: return command
+        val needs = command.picks?.takeIf { it.waits }?.about ?: return command
         return Command(
             command.id,
             command.title,
@@ -65,6 +37,8 @@ internal object WaitingTools {
             offeredFor = { command.available(it) && command.offeredFor(it) },
             onPicks = command.available,
             needs = command.needs,
+            inputs = command.inputs,
+            makes = command.makes,
         ) { workspace ->
             if (command.available(workspace)) {
                 command.run(workspace)

@@ -211,6 +211,9 @@ sealed interface Target {
      * by the first step of a drag and changed by every step after.
      */
     data class FaceMove(val face: FaceName, val body: BodyId? = null) : Target
+
+    /** The size of the half of a blend that a cut divided, the half wall [at] of the cut bounds, unlinked from the blend's. */
+    data class Half(val at: dittocad.model.document.FaceReference) : Target
 }
 
 /** Whether [this] number is where a sketch's point is or how big its free circle is, kept as a number, not written. */

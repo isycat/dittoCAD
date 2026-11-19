@@ -1,7 +1,10 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
@@ -18,6 +21,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 
 /**
  * One answer to a heads-up question (docs/ux-standards.md §4): [marked] is its label with the letter that answers it
@@ -122,10 +126,15 @@ fun Workspace.answerQuestion(keys: String): Boolean = front?.let { part ->
 fun HeadsUpQuestion(question: Question, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     FloatingSurface(modifier.testTag(question.tag)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // Room round it and between its lines, the answers spaced apart, as every floating card has (owner, 2026-11-19).
+        Column(
+            Modifier.padding(horizontal = QUESTION_PADDING_X, vertical = QUESTION_PADDING_Y),
+            verticalArrangement = Arrangement.spacedBy(QUESTION_GAP),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(question.text, style = MaterialTheme.typography.headlineMedium, color = colors.primary)
             question.detail?.invoke()
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(ANSWER_GAP), verticalAlignment = Alignment.CenterVertically) {
                 question.answers.forEach { answer ->
                     val tagged = Modifier.testTag(answer.label).pointerTarget()
                     if (answer.default) {
@@ -147,14 +156,10 @@ const val KEEP_LOCKED_MARKED = "&Keep locked"
 /** Under the unlock question: the closed lock, and what unlocking does. */
 @Composable
 private fun LockedDetail(name: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(
-            Icons.Outlined.Lock,
-            null,
-            tint = WarningColour,
-        )
+    Row(horizontalArrangement = Arrangement.spacedBy(DETAIL_GAP), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Lock, null, Modifier.size(DETAIL_ICON), tint = MaterialTheme.colorScheme.onSurface)
         Text(
-            "Unlocked, dragging a size $name gives changes $name",
+            "Unlock it so dragging changes $name",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -170,6 +175,12 @@ const val NOT_NOW = "Not now"
 private const val MAKE_JOINT_MARKED = "&Make joint"
 private const val NOT_NOW_MARKED = "&Not now"
 private const val CREATE_LINK = "Create link?"
+private val QUESTION_PADDING_X = 24.dp
+private val QUESTION_PADDING_Y = 16.dp
+private val QUESTION_GAP = 12.dp
+private val ANSWER_GAP = 8.dp
+private val DETAIL_GAP = 8.dp
+private val DETAIL_ICON = 18.dp
 private const val MARK = "&"
 private const val ESCAPE = "Escape"
 private const val ENTER = "Enter"

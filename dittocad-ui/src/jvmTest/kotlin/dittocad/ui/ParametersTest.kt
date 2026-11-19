@@ -134,6 +134,8 @@ class ParametersTest {
         assertEquals(androidx.compose.ui.text.TextRange(0, 2), valueRange("18 mm"))
         assertEquals(androidx.compose.ui.text.TextRange(0, 13), valueRange("thickness + 2 mm"))
         assertEquals(androidx.compose.ui.text.TextRange(0, 4), valueRange("hole"))
+        assertEquals(androidx.compose.ui.text.TextRange(0, 2), valueRange("60%"), "a percent sign is a unit")
+        assertEquals(androidx.compose.ui.text.TextRange(1, 7), valueRange("#7673c6"), "and a colour's hash")
         setContent { App(Workspace(session)) }
         onNodeWithTag("$NUMBER_FIELD:thickness").performClick()
         waitForIdle()

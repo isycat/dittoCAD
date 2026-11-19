@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.components.outerShadow
 import dittocad.code.Checked
 import dittocad.code.ExactQuantity
 import dittocad.code.exactly
@@ -342,12 +343,21 @@ fun NumberField(
     }
 }
 
-/** What focusing a value selects in [text]: all of it but a trailing space and unit, as "18" of "18 mm". */
-internal fun valueRange(text: String): TextRange =
-    TRAILING_UNIT.matchEntire(text)?.groups?.get(1)?.range?.let { TextRange(it.first, it.last + 1) } ?: TextRange(0, text.length)
+/**
+ * What focusing a value selects in [text]: all of it but its unit, as "18" of "18 mm", "60" of "60%" and "e1e2ea" of
+ * "#e1e2ea", so what is typed replaces the value and the unit stays.
+ */
+internal fun valueRange(text: String): TextRange {
+    val start = if (text.startsWith(LEADING_UNIT)) LEADING_UNIT.length else 0
+    val end = TRAILING_UNIT.matchEntire(text)?.groups?.get(1)?.range?.let { it.last + 1 } ?: text.length
+    return TextRange(start, end.coerceAtLeast(start))
+}
 
-// A value with a unit after a space, the value first.
-private val TRAILING_UNIT = Regex("""(.*\S)\s+[A-Za-z°µ]+""")
+// A value with a unit after a space, or a percent sign after it, the value first.
+private val TRAILING_UNIT = Regex("""(.*\S)(?:\s+[A-Za-z°µ]+|\s*%)""")
+
+// A colour's code stands after its hash, as a value after its unit.
+private const val LEADING_UNIT = "#"
 
 // How long after a field takes the keyboard the click that focused it may still be putting its caret down.
 internal val SELECTING = 500.milliseconds
@@ -357,7 +367,11 @@ internal val SELECTING = 500.milliseconds
 private fun GoTo(name: String, go: () -> Unit) {
     Box(Modifier.fillMaxWidth()) {
         Popup(alignment = Alignment.TopEnd, offset = IntOffset(0, GO_LIFT), properties = PopupProperties(focusable = false)) {
-            Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primary, shadowElevation = 4.dp) {
+            Surface(
+                Modifier.outerShadow(4.dp, MaterialTheme.shapes.small),
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primary,
+            ) {
                 Text(
                     "Go to $name",
                     style = MaterialTheme.typography.labelMedium,

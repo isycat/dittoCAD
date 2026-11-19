@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.outerShadow
 
 /**
  * What an empty part offers to start with, in the middle of its viewport: a sketch, a box, a cylinder or an element,
@@ -32,8 +33,7 @@ fun StartList(workspace: Workspace, session: Session, modifier: Modifier = Modif
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainer,
-        shadowElevation = 6.dp,
-        modifier = modifier.width(START_WIDTH).testTag(START_LIST),
+        modifier = modifier.width(START_WIDTH).testTag(START_LIST).outerShadow(6.dp, MaterialTheme.shapes.medium),
     ) {
         Column(Modifier.padding(bottom = 6.dp)) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {

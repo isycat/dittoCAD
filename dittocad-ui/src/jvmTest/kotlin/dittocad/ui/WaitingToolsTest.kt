@@ -27,7 +27,9 @@ class WaitingToolsTest {
     fun everyToolCanBeChosenWithNothingPickedAndNoneIsOfferedBesideNothing() {
         view.select(Selection.Empty)
         val listed = paletteCommands(workspace).map { it.id }
-        WaitingTools.NEEDS.keys.forEach { id ->
+        val waiting = workspace.commands.filter { it.picks?.waits == true }.map { it.id }.toSet()
+        assertEquals(WAITING, waiting, "each tool that works on picks declares them")
+        waiting.forEach { id ->
             val command = workspace.commands.first { it.id == id }
             assertTrue(command.available(workspace), "$id can be chosen")
             assertTrue(id in listed, "$id is in the palette")
@@ -82,5 +84,15 @@ class WaitingToolsTest {
         val made = bracket.part.features.last()
         assertIs<ShellFeature>(made.definition)
         assertIs<FeatureOutcome.Done>(bracket.evaluation.outcomes[made.id], "${bracket.evaluation.outcomes[made.id]}")
+    }
+
+    private companion object {
+        val WAITING = setOf(
+            Commands.FILLET, Commands.CHAMFER, Commands.SHELL, Commands.DRAFT, Commands.CUT, Commands.CUT_WITH_FACE,
+            Commands.TURN_FACE, Commands.MAKE_PARALLEL, Commands.LINK_DISTANCE, Commands.MAKE_COINCIDENT,
+            Commands.MAKE_CONCENTRIC, Commands.MAKE_TANGENT, Commands.JOIN, Commands.ADD_STOPS, Commands.PATTERN,
+            Commands.MIRROR, SketchCommands.EXTRUDE, SketchCommands.CUT, SketchCommands.REVOLVE, SketchCommands.SWEEP,
+            MoveCommands.MOVE, MoveCommands.ROTATE, MoveCommands.SCALE, MoveCommands.SET_ORIGIN,
+        )
     }
 }

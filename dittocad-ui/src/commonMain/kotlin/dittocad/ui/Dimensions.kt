@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,7 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -54,6 +57,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -150,12 +155,18 @@ fun Dimensions(
     Canvas(Modifier.fillMaxSize()) {
         // No line is ever drawn through text, a size's own or another's: every line stops at every text's box.
         val boxes = Path().apply { places.forEachIndexed { index, place -> place?.let { textBox(it, sizes[index], GAP_PAD.toPx()) } } }
-        clipPath(boxes, ClipOp.Difference) {
-            all.forEachIndexed { index, annotation ->
-                drawAnnotation(annotation, project, styles[index], Shown(places[index], labelled = false), clear, sizes[index])
+        // Every line, arrow and text drawn twice: in black, an outline a pixel wider all round, then in its own colour
+        // over it, so a size reads on a light face, a dark one or one picked.
+        val outline = OVERLAY_OUTLINE.toPx()
+        listOf(true, false).forEach { outlining ->
+            fun styleOf(index: Int) = if (outlining) styles[index].outlined(outline) else styles[index]
+            clipPath(boxes, ClipOp.Difference) {
+                all.forEachIndexed { index, annotation ->
+                    drawAnnotation(annotation, project, styleOf(index), Shown(places[index], labelled = false), clear, sizes[index])
+                }
             }
+            annotations.forEachIndexed { index, annotation -> places[index]?.let { drawLabel(annotation.text, it, styleOf(index)) } }
         }
-        annotations.forEachIndexed { index, annotation -> places[index]?.let { drawLabel(annotation.text, it, styles[index]) } }
     }
     driven.forEachIndexed { index, size ->
         val place = places[annotations.size + index] ?: return@forEachIndexed
@@ -213,7 +224,25 @@ private fun SizeText(text: String, style: Style, linked: Boolean, modifier: Modi
             )
             Spacer(Modifier.width(LINK_SPACE))
         }
-        Text(text, style = style.text)
+        OutlinedText(text, style.text)
+    }
+}
+
+/**
+ * [text] in [style] with a black outline [OVERLAY_OUTLINE] wide round each letter, under its shadow, so it reads on any face:
+ * the letters stroked in black first, then drawn over that in their own colour.
+ */
+@Composable
+internal fun OutlinedText(text: String, style: TextStyle, modifier: Modifier = Modifier) {
+    val width = with(LocalDensity.current) { OVERLAY_OUTLINE.toPx() * 2 }
+    Box(modifier) {
+        // The outline is no text of its own: the words are read once.
+        Text(
+            text,
+            Modifier.clearAndSetSemantics {},
+            style = style.copy(color = Color.Black, drawStyle = Stroke(width, join = StrokeJoin.Round)),
+        )
+        Text(text, style = style.copy(shadow = Shadow.None))
     }
 }
 
@@ -381,12 +410,27 @@ internal fun Centred(at: Offset, content: @Composable () -> Unit) {
     }
 }
 
+/**
+ * [layout] drawn at [topLeft] as every text on the model is: stroked in black a pixel wide round each letter, with its
+ * shadow, then in its own colour over that, so it reads on a light face, a dark one or one picked.
+ */
+internal fun DrawScope.drawOutlinedText(layout: TextLayoutResult, topLeft: Offset) {
+    drawText(layout, Color.Black, topLeft, drawStyle = Stroke(OVERLAY_OUTLINE.toPx() * 2, join = StrokeJoin.Round))
+    drawText(layout, topLeft = topLeft, shadow = Shadow.None)
+}
+
 /** A soft glow in [colour] round text, so it reads over the model without a chip behind it. */
 fun halo(colour: Color): Shadow = Shadow(colour, Offset.Zero, HALO)
 
 /** How sizes are drawn: the colour of their lines and arrows, and their text, in the same colour, measured by [measurer]. */
-private class Style(val line: Color, val text: TextStyle, val measurer: TextMeasurer) {
+private class Style(val line: Color, val text: TextStyle, val measurer: TextMeasurer, val outline: Float = 0f) {
     fun size(label: String): IntSize = measurer.measure(label, text).size
+
+    /** How much wider a line is drawn: by the outline on each side, where this is the outline's pass. */
+    val grow: Float get() = outline * 2
+
+    /** This style's outline: everything it draws in black, [width] pixels wider on every side, drawn first under it. */
+    fun outlined(width: Float) = Style(Color.Black, text, measurer, width)
 }
 
 /**
@@ -750,11 +794,19 @@ private fun DrawScope.drawAnnotation(
 private fun DrawScope.drawLabel(text: String, place: LabelPlace, style: Style) {
     val layout = style.measurer.measure(text, style.text)
     val printed = place.printed
+    // The outline's pass strokes the letters in black, as wide each side as the outline; the shadow is drawn with it.
+    val drawn = { at: Offset ->
+        if (style.outline > 0f) {
+            drawText(layout, Color.Black, at, drawStyle = Stroke(style.grow, join = StrokeJoin.Round))
+        } else {
+            drawText(layout, topLeft = at, shadow = Shadow.None)
+        }
+    }
     if (printed != null) {
-        withTransform({ transform(printed) }) { drawText(layout, topLeft = Offset(-layout.size.width / 2f, -layout.size.height / 2f)) }
+        withTransform({ transform(printed) }) { drawn(Offset(-layout.size.width / 2f, -layout.size.height / 2f)) }
     } else {
         rotate(place.angle, pivot = place.centre) {
-            drawText(layout, topLeft = place.centre - Offset(layout.size.width / 2f, layout.size.height / 2f))
+            drawn(place.centre - Offset(layout.size.width / 2f, layout.size.height / 2f))
         }
     }
 }
@@ -785,23 +837,23 @@ private class Gap(val at: Offset, val half: Float)
 
 /** A length: on its geometry with arrows at both ends, or set off beside it with extension lines back to it; open at [gap] for its text. */
 private fun DrawScope.span(line: SpanLine, gap: Gap?, style: Style) {
-    line.witness?.forEach { (near, past) -> drawLine(style.line, near, past, THIN.toPx()) } ?: line.side?.let { side ->
+    line.witness?.forEach { (near, past) -> drawLine(style.line, near, past, THIN.toPx() + style.grow) } ?: line.side?.let { side ->
         val overshoot = side * EXTENSION_OVERSHOOT.toPx()
         val start = side * EXTENSION_START.toPx()
-        drawLine(style.line, line.from + start, line.start + overshoot, THIN.toPx())
-        drawLine(style.line, line.to + start, line.end + overshoot, THIN.toPx())
+        drawLine(style.line, line.from + start, line.start + overshoot, THIN.toPx() + style.grow)
+        drawLine(style.line, line.to + start, line.end + overshoot, THIN.toPx() + style.grow)
     }
     if (arrowsInside((line.end - line.start).getDistance(), this)) {
-        gapped(line.start, line.end, gap, style.line)
-        arrow(line.end, line.end - line.start, style.line)
-        arrow(line.start, line.start - line.end, style.line)
+        gapped(line.start, line.end, gap, style)
+        arrow(line.end, line.end - line.start, style)
+        arrow(line.start, line.start - line.end, style)
     } else {
         // Too short to hold its arrows: they point in from outside, on its line drawn on past both ends.
         val out = (line.end - line.start) / (line.end - line.start).getDistance()
         val tail = out * (ARROW_LENGTH + OUTSIDE_TAIL).toPx()
-        drawLine(style.line, line.start - tail, line.end + tail, LINE.toPx())
-        arrow(line.end, -out, style.line)
-        arrow(line.start, out, style.line)
+        drawLine(style.line, line.start - tail, line.end + tail, LINE.toPx() + style.grow)
+        arrow(line.end, -out, style)
+        arrow(line.start, out, style)
     }
 }
 
@@ -809,10 +861,10 @@ private fun DrawScope.span(line: SpanLine, gap: Gap?, style: Style) {
 private fun arrowsInside(length: Float, density: Density): Boolean = with(density) { length >= (ARROW_LENGTH * 2 + ARROWS_APART).toPx() }
 
 /** An arrow from outside a short line from [other] to [tip], its tip at [tip], the line drawn on past it for its tail. */
-private fun DrawScope.pointingIn(tip: Offset, other: Offset, colour: Color) {
+private fun DrawScope.pointingIn(tip: Offset, other: Offset, style: Style) {
     val out = (tip - other) / (tip - other).getDistance()
-    drawLine(colour, other, tip + out * (ARROW_LENGTH + OUTSIDE_TAIL).toPx(), LINE.toPx())
-    arrow(tip, -out, colour)
+    drawLine(style.line, other, tip + out * (ARROW_LENGTH + OUTSIDE_TAIL).toPx(), LINE.toPx() + style.grow)
+    arrow(tip, -out, style)
 }
 
 /** An angle's arc, from one arm round to the other, with an arrow at each end pointing along the arc. */
@@ -823,11 +875,11 @@ private fun DrawScope.angle(angle: Annotation.Angle, project: (Vec3) -> Offset?,
     val vertex = project(angle.vertex)
     listOf(angle.from, angle.to).forEach { arm ->
         val reach = project(angle.vertex + arm * (angle.radius * ARM))
-        if (vertex != null && reach != null) drawLine(style.line, vertex, reach, LINE.toPx())
+        if (vertex != null && reach != null) drawLine(style.line, vertex, reach, LINE.toPx() + style.grow)
     }
-    points.zipWithNext().forEach { (a, b) -> drawLine(style.line, a, b, LINE.toPx()) }
-    arrow(points.first(), points.first() - points[1], style.line)
-    arrow(points.last(), points.last() - points[points.size - 2], style.line)
+    points.zipWithNext().forEach { (a, b) -> drawLine(style.line, a, b, LINE.toPx() + style.grow) }
+    arrow(points.first(), points.first() - points[1], style)
+    arrow(points.last(), points.last() - points[points.size - 2], style)
 }
 
 /**
@@ -838,19 +890,19 @@ private fun DrawScope.radius(radius: Annotation.Radius, project: (Vec3) -> Offse
     val centre = project(radius.centre) ?: return
     val to = project(radius.to) ?: return
     if ((to - centre).getDistance() < MIN_SPAN.toPx()) return
-    drawCircle(style.line, CENTRE_DOT.toPx(), centre)
+    drawCircle(style.line, CENTRE_DOT.toPx() + style.outline, centre)
     if (beyond == null && !arrowsInside((to - centre).getDistance(), this)) {
-        pointingIn(to, centre, style.line)
+        pointingIn(to, centre, style)
         return
     }
     val half = beyond?.half ?: 0f
     val out = beyond?.let { it.at - centre }?.takeIf { it.getDistance() > (to - centre).getDistance() + half }
     if (out == null) {
-        gapped(centre, to, gap, style.line)
+        gapped(centre, to, gap, style)
     } else {
-        drawLine(style.line, centre, centre + out * (1 - half / out.getDistance()), LINE.toPx())
+        drawLine(style.line, centre, centre + out * (1 - half / out.getDistance()), LINE.toPx() + style.grow)
     }
-    arrow(to, to - centre, style.line)
+    arrow(to, to - centre, style)
 }
 
 /** A line on from [line]'s nearer end to text [size] pixels at [at] dragged past it, stopping short of the text. */
@@ -859,24 +911,24 @@ private fun DrawScope.beyond(line: SpanLine, at: Offset, size: IntSize, style: S
     val way = at - end
     val length = way.getDistance()
     val short = size.width / 2f + GAP_PAD.toPx()
-    if (length > short) drawLine(style.line, end, end + way * ((length - short) / length), LINE.toPx())
+    if (length > short) drawLine(style.line, end, end + way * ((length - short) / length), LINE.toPx() + style.grow)
 }
 
 /** A line from [from] to [to], open where there is a [gap]. */
-private fun DrawScope.gapped(from: Offset, to: Offset, gap: Gap?, colour: Color) {
+private fun DrawScope.gapped(from: Offset, to: Offset, gap: Gap?, style: Style) {
     if (gap == null) {
-        drawLine(colour, from, to, LINE.toPx())
+        drawLine(style.line, from, to, LINE.toPx() + style.grow)
         return
     }
     val unit = (to - from) / (to - from).getDistance()
     // The gap's place along the line: the text's, which may have slid off the middle.
     val at = from + unit * ((gap.at.x - from.x) * unit.x + (gap.at.y - from.y) * unit.y)
-    drawLine(colour, from, at - unit * gap.half, LINE.toPx())
-    drawLine(colour, at + unit * gap.half, to, LINE.toPx())
+    drawLine(style.line, from, at - unit * gap.half, LINE.toPx() + style.grow)
+    drawLine(style.line, at + unit * gap.half, to, LINE.toPx() + style.grow)
 }
 
 /** An arrowhead with its tip at [tip], pointing along [direction]. */
-private fun DrawScope.arrow(tip: Offset, direction: Offset, color: Color) {
+private fun DrawScope.arrow(tip: Offset, direction: Offset, style: Style) {
     val unit = direction / direction.getDistance()
     val base = tip - unit * ARROW_LENGTH.toPx()
     val square = Offset(-unit.y, unit.x) * ARROW_HALF_WIDTH.toPx()
@@ -886,10 +938,14 @@ private fun DrawScope.arrow(tip: Offset, direction: Offset, color: Color) {
         lineTo(base.x - square.x, base.y - square.y)
         close()
     }
-    drawPath(head, color)
+    drawPath(head, style.line)
+    if (style.outline > 0f) drawPath(head, style.line, style = Stroke(style.grow, join = StrokeJoin.Miter))
 }
 
 private const val HALO = 4f
+
+/** How wide the black outline round a size's lines, arrows and text is, each side. */
+internal val OVERLAY_OUTLINE = 1.dp
 private const val HALF = 0.5
 private const val DEGREES_PER_RADIAN = 180.0
 private const val QUARTER = 90f

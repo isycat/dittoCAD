@@ -54,6 +54,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BodyId
@@ -1359,6 +1360,13 @@ internal fun handlesOf(session: Session, part: PartId, owner: HandleOwner): List
 }.filter { it.drags }
 
 /**
+ * Of a [blend]'s [handles], those on [face]: another face of it can lie on the same surface, as the halves a cut divided
+ * a fillet into do, each with a size of its own once unlinked; all of them where none is on it, or it is no blend.
+ */
+private fun ownHandlesOn(face: FaceKey, handles: List<Handle>, blend: Boolean): List<Handle> =
+    if (!blend) handles else handles.filter { Located.on(face.face, it.at) != Containment.OUTSIDE }.ifEmpty { handles }
+
+/**
  * The handle of [face], picked on its own: what already defines the face edits it first (report 281), its maker's size,
  * [of] gives its handles, where that size moves this face, but not on a piece a cutting plane left or one piece of a
  * face a cut split, or that a tool volume's face sizes; else the face move of it, an extension or a cut, which moves it
@@ -1382,8 +1390,9 @@ private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List
     // A fillet's or a chamfer's face, however a later feature cut or split it, is sized by the blend's own size, the one
     // its inspector sets, never pressed or pulled on its own: one handle, the one nearest where the face shows.
     val blend = session.part.featureOrNull(maker)?.definition is BlendFeature
+    val made = ownHandlesOn(face, of(maker), blend)
     val sized = session.ballFaceHandles(face, maker, mesh)
-        ?: handlesMoving(face, of(maker), mesh).filter { it.drags }.takeIf { tool || alone || blend }.orEmpty().let { found ->
+        ?: handlesMoving(face, made, mesh).filter { it.drags }.takeIf { tool || alone || blend }.orEmpty().let { found ->
             val middle = mesh?.let { middleOf(face.face, it) }
             if (blend && middle != null) listOfNotNull(found.minByOrNull { it.at.distanceTo(middle) }) else found
         }

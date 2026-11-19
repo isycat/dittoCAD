@@ -70,14 +70,14 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
 
     /** [body], made with [id], as the view draws it with [mesh]. */
     fun sceneBody(id: BodyId, body: Body, mesh: BodyMesh): SceneBody {
-        val chosen = chosenFor(id) ?: return SceneBody(id.value, body, mesh, partColour)
+        val chosen = chosenFor(id) ?: return SceneBody(id.value, body, mesh, partColour, finish = INHERITED_FINISH)
         return SceneBody(
             id.value,
             body,
             mesh,
             chosen.body?.let { rgbOf(it.base) } ?: partColour,
             chosen.faces.mapValues { rgbOf(it.value.base) },
-            chosen.body?.finish() ?: Finish.PLAIN,
+            chosen.body?.finish() ?: INHERITED_FINISH,
             chosen.faces.mapValues { it.value.finish() },
         )
     }
@@ -88,6 +88,22 @@ internal class Painting(part: Part, private val evaluation: Evaluation, private 
     private fun Material.finish(): Finish = if (this == Material(base)) {
         Finish.PLAIN
     } else {
-        Finish(metallic.coerceIn(0.0, 1.0), roughness.coerceIn(0.0, 1.0), rgbOf(emissive), opacity.coerceIn(0.0, 1.0))
+        Finish(
+            metallic.coerceIn(0.0, 1.0),
+            roughness.coerceIn(0.0, 1.0),
+            rgbOf(emissive),
+            opacity.coerceIn(0.0, 1.0),
+            emissiveIntensity.coerceIn(0.0, Material.MOST_GLOW),
+        )
     }
 }
+
+/**
+ * How a volume with no material of its own answers light: the default material's finish, 60% metallic and 30% rough,
+ * in its part's colour (owner, 2026-11-19).
+ */
+internal val INHERITED_FINISH = Finish(metallic = 0.6, roughness = 0.3)
+
+/** The material a volume with no material of its own is drawn as, in [colour]: what the popup opens on for it. */
+internal fun inheritedMaterial(colour: Rgb): Material =
+    Material(Colour(colour.red, colour.green, colour.blue), INHERITED_FINISH.metallic, INHERITED_FINISH.roughness)

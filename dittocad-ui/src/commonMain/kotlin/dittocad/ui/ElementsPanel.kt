@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
@@ -160,6 +161,9 @@ fun importCaption(from: String) = "Imported from $from: open its document to cha
 const val ELEMENT_ROW = "element-row"
 const val VOLUME_ROW = "volume-row"
 const val PIECE_ROW = "piece-row"
+const val HALF_ROW = "half-row"
+const val HALF_LINKED = "half-linked"
+const val HALF_UNLINKED = "half-unlinked"
 const val DRAWING_ROW = "drawing-row"
 
 /** A volume shaping a body: the feature whose volume it is, and whether it adds to the body or takes from it. */
@@ -309,6 +313,7 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
                         }
                         is ListRow.OfPieces -> PiecesRow(session, row)
                         is ListRow.OfPiece -> PieceRow(session, row)
+                        is ListRow.OfHalf -> HalfRow(session, row)
                     }
                 }
             }
@@ -582,6 +587,22 @@ private sealed interface ListRow {
         override fun folding(open: Boolean) = copy(fold = open)
     }
 
+    /**
+     * A half of blend [blend] that a cut divided, named [name], the half wall [at] of the cut bounds: picked, its faces
+     * are, which [stands] holds; [linked] while it takes the blend's size.
+     */
+    data class OfHalf(
+        val blend: FeatureId,
+        val at: FaceReference,
+        val name: String,
+        val linked: Boolean,
+        override val stands: Selection.Faces,
+        override val depth: Int,
+    ) : ListRow {
+        override val key get() = "half:${blend.value}:${at.value}"
+        override val fold: Boolean? get() = null
+    }
+
     /** A derived volume, one piece of a split, named [name]. */
     data class OfPiece(val piece: BodyId, val name: String, override val depth: Int, override val fold: Boolean? = null) : ListRow {
         override val key get() = "piece:${piece.value}"
@@ -680,7 +701,7 @@ private fun Session.listRows(
 ): List<ListRow> {
     PanelWork.seen(LISTED)
     val listing = listing()
-    val edited = partLevel(part, evaluation, { opened[it] == true }, listed = ::listed, lines = ::listsLines)
+    val edited = partLevel(part, evaluation, { opened[it] == true }, listed = ::listed, lines = ::listsLines, halves = ::halfRows)
     // A part not being edited lists its rows as they are, in its own order, read only.
     val other = { id: PartId, depth: Int ->
         val source = document.sourceOf(id)
@@ -716,6 +737,8 @@ private fun partLevel(
     isOpen: (ElementId) -> Boolean,
     listed: (ElementId?) -> List<Selection>,
     lines: (FeatureId) -> Boolean,
+    // The rows of the halves a cut divided a blend into, under its row, at a depth.
+    halves: (FeatureId, Int) -> List<ListRow> = { _, _ -> emptyList() },
 ): (ElementId?, Int) -> List<ListRow> {
     val pieces = evaluation.derived.entries.groupBy { it.value.by }
     // Which elements hold anything, so only those fold.
@@ -734,11 +757,23 @@ private fun partLevel(
             }
             // A cutting plane's pieces fork after it: they stand under it, and can never be listed before it.
             is ScopeRow.Volume ->
-                listOf(ListRow.OfVolume(row.id, depth + row.inset, lines(row.id))) +
+                listOf(ListRow.OfVolume(row.id, depth + row.inset, lines(row.id))) + halves(row.id, depth + row.inset + 1) +
                     piecesOf(PartAt(part, evaluation), pieces[row.id].orEmpty(), row.id, depth + row.inset + 1, row.pieceEdits)
         }
     }
     return ::level
+}
+
+/**
+ * The rows of the halves a cut divided blend [id] into, [depth] deep, each named after the blend and counted from 1
+ * (owner, 2026-11-19: the blend forks at the cut, never split).
+ */
+private fun Session.halfRows(id: FeatureId, depth: Int): List<ListRow> {
+    if (part.featureOrNull(id)?.definition !is BlendFeature) return emptyList()
+    val name = part.feature(id).name
+    return blendHalvesOf(id).mapIndexed { index, half ->
+        ListRow.OfHalf(id, half.at, "$name.${index + 1}", half.linked, facesOf(half), depth)
+    }
 }
 
 /** Whether [id] is the sketch open and holds something to list under it. */
@@ -1186,6 +1221,33 @@ private fun OtherPartRow(session: Session, row: ListRow.InPart) {
         RowText(name, Modifier.weight(1f), dim = feature?.suppressed == true)
         feature?.let { Caption(kindOf(it)) }
         RowEnd {}
+    }
+}
+
+/**
+ * A half of a blend a cut divided: the blend's own icon, as it is a blend, and at its end the link to the blend's size,
+ * which unlinks it to a size of its own, or links it back, the size it had kept.
+ */
+@Composable
+private fun HalfRow(session: Session, row: ListRow.OfHalf) {
+    val feature = session.part.featureOrNull(row.blend) ?: return
+    val blend = feature.name
+    TreeRow(session, row, HALF_ROW, iconOf(feature), tintOf(feature), toggle = {}) {
+        RowText(row.name, Modifier.weight(1f), dim = feature.suppressed)
+        RowEnd {
+            val said = if (row.linked) "Linked to $blend: unlink to give it its own size" else "Its own size: link it to $blend"
+            HoverTooltip(tooltip = { Tip(said) }) {
+                PanelButton(
+                    if (row.linked) Icons.Outlined.Link else Icons.Outlined.LinkOff,
+                    said,
+                    modifier = Modifier.testTag(if (row.linked) HALF_LINKED else HALF_UNLINKED),
+                ) {
+                    session.blendHalvesOf(row.blend).firstOrNull { it.at == row.at }?.let { half ->
+                        if (half.linked) session.unlinkHalf(half) else session.relinkHalf(half)
+                    }
+                }
+            }
+        }
     }
 }
 

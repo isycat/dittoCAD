@@ -3,20 +3,21 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import dittocad.model.document.BodyId
+import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.model.document.DocumentFormat
-import dittocad.model.document.ElementId
-import dittocad.model.document.FeatureId
-import dittocad.model.document.PartId
+import dittocad.model.document.Feature
+import dittocad.model.document.SavedPick
+import dittocad.model.evaluation.FeatureOutcome
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -117,20 +118,105 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
         )
     }
 
-    /** The tools: the document's own, then every command of the window. */
+    /** The tools: the document's own, then every command of the window, each described by its own inputs. */
     internal fun tools(): List<McpTool> = documentTools() + workspace().commands.map { command ->
-        McpTool("run_${command.id.replace('.', '_').replace('-', '_')}", "${command.title} (${command.category})", emptyMap()) {
-            val workspace = workspace()
-            if (workspace.runCommand(command.id)) Done("ran ${command.title}") else Done("${command.title} cannot run now", failed = true)
+        McpTool(toolName(command), describe(command), command.allInputs) { arguments -> run(command, arguments) }
+    }
+
+    private fun describe(command: Command): String =
+        listOfNotNull("${command.title} (${command.category})", command.picks?.about ?: command.needs?.let { "Acts on $it" })
+            .joinToString(". ")
+
+    /**
+     * Runs [command] as a click on it runs, on the picks given, the values given of what it makes then set as their
+     * fields set them; a tool that makes something with values is applied, as Enter applies it. What stops it is thrown, said to the client.
+     */
+    private fun run(command: Command, arguments: JsonObject): Done {
+        val workspace = workspace()
+        val session = front()
+        arguments[ToolInput.PICKS]?.let { given -> pick(checkNotNull(session) { NONE_OPEN.text }, given) }
+        check(workspace.available(command.id)) { "${command.title} cannot run now" }
+        command.picks?.takeIf { it.waits }?.let { check(command.onPicks(workspace)) { "${command.title}: ${it.about}" } }
+        val given = command.values.mapNotNull { input -> arguments[input.name]?.let { input to it } }
+        val parameters = session?.evaluation?.parameters?.inScope.orEmpty()
+        given.forEach { (input, value) -> checked(input, value, parameters) }
+        val before = session?.part?.features?.map { it.id }?.toSet().orEmpty()
+        check(workspace.runCommand(command.id)) { "${command.title} cannot run now" }
+        val made = session?.part?.features?.filter { it.id !in before }.orEmpty()
+        if (session != null &&
+            command.values.isNotEmpty()
+        ) {
+            given(session, command, made, given.map { (input, value) -> input.name to value })
+        }
+        val failed = made.firstNotNullOfOrNull { (session?.evaluation?.outcomes?.get(it.id) as? FeatureOutcome.Failed)?.problem }
+        return failed?.let { Done("${ran(command, made)}, but it failed: ${Units.written(it.said)}", failed = true) }
+            ?: Done(ran(command, made))
+    }
+
+    /** What [given] comes to for [input], as its field takes it; what it cannot be is thrown, said. */
+    private fun checked(input: ToolInput, given: JsonElement, parameters: Map<String, Quantity>): JsonElement {
+        fun expression(text: String, dimension: Dimension): String = when (val checked = expressionCheck(parameters, dimension)(text)) {
+            is FieldCheck.Valid -> checked.definition
+            is FieldCheck.Invalid -> error("${input.about}: ${checked.reason}")
+        }
+        return when (input) {
+            is ToolInput.Size -> JsonPrimitive(expression(given.jsonPrimitive.content, input.dimension))
+            is ToolInput.Choice -> given.also {
+                check(it.jsonPrimitive.content in input.options) { "${input.about} is one of ${input.options.joinToString()}" }
+            }
+            is ToolInput.Point -> given.jsonArray.also { check(it.size == AXES) { "${input.about} is three lengths, x, y and z" } }
+                .let { coordinates -> JsonArray(coordinates.map { JsonPrimitive(expression(it.jsonPrimitive.content, Dimension.LENGTH)) }) }
+            is ToolInput.Picks, is ToolInput.Text -> given
         }
     }
 
+    /** What [command] [made] set to the values [given], each as its field sets it, and the tool it opened applied. */
+    private fun given(session: Session, command: Command, made: List<Feature>, given: List<Pair<String, JsonElement>>) {
+        val parameters = session.evaluation.parameters.inScope
+        given.forEach { (name, value) ->
+            val feature = checkNotNull(made.singleOrNull()) { "${command.title} made nothing to set" }.id
+            // Each read from the feature as it is now, so each sets what the one before left.
+            val definition = checkNotNull(session.part.featureOrNull(feature)).definition
+            val input = (definition.values() ?: command.values).first { it.name == name }
+            val written = checked(input, value, parameters)
+            when (input) {
+                is ToolInput.Size -> session.setSize(feature, input, written.jsonPrimitive.content)
+                is ToolInput.Choice -> session.setDefinition(feature, input.choose(written.jsonPrimitive.content))
+                is ToolInput.Point -> session.setDefinition(feature, input.place(written.jsonArray.map { it.jsonPrimitive.content }))
+                is ToolInput.Picks, is ToolInput.Text -> Unit
+            }
+        }
+        if (session.toolOpen) session.applyTool()
+    }
+
+    private fun ran(command: Command, made: List<Feature>): String = "ran ${command.title}" +
+        made.takeIf { it.isNotEmpty() }?.joinToString(prefix = ", made ") { "${it.name} (${it.id.value})" }.orEmpty()
+
+    /** Selects [given] picks in [session]; any not there are thrown, said. */
+    private fun pick(session: Session, given: JsonElement) {
+        val picks = ToolSchemas.picksOf(given)
+        val scene = session.view.shown
+        val pickables = { session.view.picks.pickablesOf(scene) }
+        val missing = picks.filterNot { pick ->
+            when (pick) {
+                is SavedPick.Feature -> session.part.featureOrNull(pick.id) != null
+                is SavedPick.Element -> pick.id in session.part.elementsById
+                is SavedPick.Volume -> pick.id in session.evaluation.bodies
+                is SavedPick.Whole -> session.document.parts.any { it.id == pick.id }
+                is SavedPick.WholeAssembly -> session.document.assemblies.any { it.id == pick.id }
+                is SavedPick.Face, is SavedPick.Edge, is SavedPick.Vertex -> selectionOf(listOf(pick), scene, pickables) != Selection.Empty
+            }
+        }
+        check(missing.isEmpty()) { "the part in front has no " + missing.joinToString(transform = ToolSchemas::written) }
+        session.view.select(selectionOf(picks, scene, pickables))
+    }
+
     private fun documentTools(): List<McpTool> = listOf(
-        McpTool("read_document", "The document in front, as dittoCAD saves it: its parts, elements, features and parameters", emptyMap()) {
+        McpTool("read_document", "The document in front, as dittoCAD saves it: its parts, elements, features and parameters", emptyList()) {
             val session = front() ?: return@McpTool NONE_OPEN
             Done(DocumentFormat.encode(session.document))
         },
-        McpTool("read_problems", "What failed in the part in front, and why", emptyMap()) {
+        McpTool("read_problems", "What failed in the part in front, and why", emptyList()) {
             val session = front() ?: return@McpTool NONE_OPEN
             Done(
                 session.evaluation.problems.joinToString("\n") {
@@ -140,38 +226,26 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
         },
         McpTool(
             "select",
-            "Selects what commands act on, by kind and id as read_document and list_faces name them: a part (P1), an " +
-                "element (E1), a feature (F1), a volume (F1) or a face (F1.top on volume F1); empty kind selects nothing",
-            mapOf(
-                "kind" to "part, element, feature, volume or face; empty for nothing",
-                "id" to "The id, or for a face its name",
-                "volume" to "For a face, the volume it is on; else empty",
-            ),
+            "Selects what commands act on; no picks selects nothing",
+            listOf(ToolInput.Picks(PickKind.entries.toSet(), "What to select", waits = false)),
         ) { arguments ->
             val session = front() ?: return@McpTool NONE_OPEN
-            val text = { key: String -> arguments[key]?.jsonPrimitive?.contentOrNull.orEmpty() }
-            val id = text("id")
-            val selection = when (text("kind")) {
-                "" -> Selection.Empty
-                "part" -> PartId(id).takeIf { part -> session.document.parts.any { it.id == part } }?.let(Selection::Part)
-                "element" -> ElementId(id).takeIf { it in session.part.elementsById }?.let(Selection::Element)
-                "feature" -> FeatureId(id).takeIf { session.part.featureOrNull(it) != null }?.let(Selection::Feature)
-                "volume" -> BodyId(id).takeIf { it in session.evaluation.bodies }?.let(Selection::Body)
-                "face" -> session.view.shown.faces.firstOrNull { it.body == text("volume") && it.face.name.value == id }
-                    ?.let { Selection.Faces(listOf(it)) }
-                else -> return@McpTool Done("kind is part, element, feature, volume or face", failed = true)
-            } ?: return@McpTool Done("the part in front has no ${text("kind")} $id", failed = true)
-            session.view.select(selection)
-            Done("selected ${text("kind")} ${id.ifEmpty { "nothing" }}")
+            pick(session, arguments[ToolInput.PICKS] ?: JsonArray(emptyList()))
+            Done("selected ${describe(session, session.view.selection) ?: "nothing"}")
         },
-        McpTool("list_faces", "Every face of the part in front: its volume, then its name, one a line", emptyMap()) {
+        McpTool("list_faces", "Every face of the part in front, one pick a line, as tools take them", emptyList()) {
             val session = front() ?: return@McpTool NONE_OPEN
-            Done(session.view.shown.faces.joinToString("\n") { "${it.body} ${it.face.name.value}" })
+            Done(Selection.Faces(session.view.shown.faces).savedPicks().joinToString("\n", transform = ToolSchemas::written))
+        },
+        McpTool("list_edges", "Every edge of the part in front, one pick a line, as tools take them", emptyList()) {
+            val session = front() ?: return@McpTool NONE_OPEN
+            val edges = session.view.picks.pickablesOf(session.view.shown).edges.map { it.key }
+            Done(Selection.Edges(edges).savedPicks().joinToString("\n", transform = ToolSchemas::written))
         },
         McpTool(
             "write_document",
             "Replaces the document in front with one written as read_document reads it: one undo step",
-            mapOf("document" to "The whole document, as read_document gives it"),
+            listOf(ToolInput.Text("document", "The whole document, as read_document gives it")),
         ) { arguments ->
             val session = front() ?: return@McpTool NONE_OPEN
             val text = arguments["document"]?.jsonPrimitive?.contentOrNull ?: return@McpTool Done("no document given", failed = true)
@@ -207,6 +281,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
     }.toString()
 
     private companion object {
+        const val AXES = 3
         const val MCP_SERVER = "mcp.server"
         const val ON = "on"
         const val PROTOCOL = "2025-06-18"
@@ -220,22 +295,14 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
 /** What a tool did: its text for the client, and whether it failed. */
 class Done(val text: String, val failed: Boolean = false)
 
-/** One tool: its [name], what it does, its text [arguments] each with what it is, and what calling it does. */
-class McpTool(val name: String, val description: String, val arguments: Map<String, String>, val call: (JsonObject) -> Done) {
+/** A command's name as a tool: `run_` and its id, `feature.fillet` as `run_feature_fillet`. */
+fun toolName(command: Command): String = "run_" + command.id.replace('.', '_').replace('-', '_')
+
+/** One tool: its [name], what it does, what it takes, described from [inputs] alone, and what calling it does. */
+class McpTool(val name: String, val description: String, val inputs: List<ToolInput>, val call: (JsonObject) -> Done) {
     fun described(): JsonObject = buildJsonObject {
         put("name", name)
         put("description", description)
-        putJsonObject("inputSchema") {
-            put("type", "object")
-            putJsonObject("properties") {
-                arguments.forEach { (argument, about) ->
-                    putJsonObject(argument) {
-                        put("type", "string")
-                        put("description", about)
-                    }
-                }
-            }
-            put("required", buildJsonArray { arguments.keys.forEach { add(JsonPrimitive(it)) } })
-        }
+        put("inputSchema", ToolSchemas.of(inputs))
     }
 }

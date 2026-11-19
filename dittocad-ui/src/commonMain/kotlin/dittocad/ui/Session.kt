@@ -1185,7 +1185,9 @@ class Session(
 
         // How many steps the lists under undo and redo show.
         private const val STEPS_LISTED = 20
-        internal val PALETTE = listOf(Rgb(122, 162, 210), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
+
+        // The first part's colour is the default material's, #7673c6 (owner, 2026-11-19).
+        internal val PALETTE = listOf(Rgb(118, 115, 198), Rgb(196, 150, 110), Rgb(140, 190, 140), Rgb(180, 140, 190))
 
         /** The first of "Part 1", "Part 2" and on that no part of [document] is called. */
         fun firstPartName(document: Document): String =

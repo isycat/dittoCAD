@@ -108,7 +108,8 @@ internal class FaceStates {
     private fun writeFinish(id: Int, finish: Finish, edgeWeight: Int) {
         val glow = finish.emissive
         put(id * TEXELS_PER_FACE + GLOW, glow.red, glow.green, glow.blue, (finish.metallic.coerceIn(0.0, 1.0) * LEVELS).roundToInt())
-        put(id * TEXELS_PER_FACE + ROUGH, (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(), edgeWeight, 0, 0)
+        val strength = (finish.glowIntensity.coerceIn(0.0, Finish.MOST_GLOW) * GLOW_STEPS).roundToInt().coerceAtMost(LEVELS)
+        put(id * TEXELS_PER_FACE + ROUGH, (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(), edgeWeight, strength, 0)
     }
 
     /** Makes room for [needed] rows of faces; true where that took a new, larger texture. */

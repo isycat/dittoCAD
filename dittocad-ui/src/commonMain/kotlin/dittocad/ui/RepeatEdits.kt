@@ -105,7 +105,7 @@ private fun Session.operationOf(repeated: Repeated): Operation =
     repeated.body?.let { Operation.NewBody } ?: part.feature(repeated.feature).definition.operation ?: Operation.NewBody
 
 /** How many a new pattern holds with its source. */
-private const val PATTERN_COUNT = "3"
+internal const val PATTERN_COUNT = "3"
 
 /** How far apart a new pattern's copies stand, for the width of what they repeat. */
 private const val PATTERN_SPREAD = 1.5

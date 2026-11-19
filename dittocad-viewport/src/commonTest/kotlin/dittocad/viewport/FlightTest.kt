@@ -27,8 +27,11 @@ class FlightTest {
         val origin = camera.pixelOf(camera.target)
         val right = camera.flown(SixAxis(tx = -0.5), 0.1, pivot).pixelOf(camera.target)
         assertTrue(right.x > origin.x + 1 && abs(right.y - origin.y) < 1e-6, "right moves the model right")
-        val up = camera.flown(SixAxis(tz = 0.5), 0.1, pivot).pixelOf(camera.target)
+        val lifted = camera.flown(SixAxis(tz = 0.5), 0.1, pivot)
+        val up = lifted.pixelOf(camera.target)
         assertTrue(up.y < origin.y - 1 && abs(up.x - origin.x) < 1e-6, "up moves the model up")
+        val along = camera.target - lifted.target
+        assertTrue(abs(along.x) < 1e-9 && abs(along.y) < 1e-9 && along.z > 0, "along the model's Z, however the view tilts: $along")
         assertTrue(camera.flown(SixAxis(ty = 0.5), 0.1, pivot).distance > camera.distance, "away zooms out")
         assertTrue(camera.flown(SixAxis(ty = -0.5), 0.1, pivot).distance < camera.distance, "towards zooms in")
         assertTrue(camera.flown(SixAxis(rz = -0.5), 0.1, pivot).yaw > camera.yaw, "clockwise turns the model clockwise")

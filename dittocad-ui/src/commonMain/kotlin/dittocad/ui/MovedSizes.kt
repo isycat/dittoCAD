@@ -21,7 +21,7 @@ internal fun Session.movable(feature: Feature, size: DrivenSize, aim: Aim): Driv
             update(feature.id) { it.copy(sizesAt = it.sizesAt + (size.key to SizeAt(off.x, off.y, off.z))) }
         }
     })
-    return with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, key) }
+    return with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, key, stands, negated, half) }
 }
 
 /** The point a size's place is kept from: the middle of what a span measures, a radius's centre, an angle's vertex. */

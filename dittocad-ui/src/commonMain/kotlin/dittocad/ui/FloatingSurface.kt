@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.outerShadow
 
 /**
  * The one surface everything floating over the model stands on: panels, the action bar, the path at the top, the status
@@ -15,7 +16,7 @@ import androidx.compose.ui.unit.dp
  */
 @Composable
 fun FloatingSurface(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.medium, content: @Composable () -> Unit) =
-    Surface(shape = shape, color = floatingColour(), shadowElevation = FLOATING_SHADOW, modifier = modifier, content = content)
+    Surface(shape = shape, color = floatingColour(), modifier = modifier.outerShadow(FLOATING_SHADOW, shape), content = content)
 
 /** The colour of [FloatingSurface], for what draws its own. */
 @Composable

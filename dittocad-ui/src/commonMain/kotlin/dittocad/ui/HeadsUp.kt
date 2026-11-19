@@ -142,7 +142,14 @@ private fun Readout(value: String, note: String?, modifier: Modifier, locked: Bo
     val shadow = halo(colors.background)
     Column(modifier.testTag(HEADS_UP), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (locked) Icon(Icons.Outlined.Lock, null, Modifier.padding(end = 6.dp).size(28.dp), tint = WarningColour)
+            if (locked) {
+                Icon(
+                    Icons.Outlined.Lock,
+                    null,
+                    Modifier.padding(end = 6.dp).size(28.dp),
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
             Text(value, style = MaterialTheme.typography.headlineMedium.copy(shadow = shadow), color = colors.primary)
         }
         note?.let { Text(it, style = MaterialTheme.typography.labelMedium.copy(shadow = shadow), color = colors.onSurfaceVariant) }

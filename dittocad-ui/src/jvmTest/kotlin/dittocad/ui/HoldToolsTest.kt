@@ -25,9 +25,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * docs/ux-standards.md §3 and §5: a tap on a construction tool runs the first way the selection places and pulses its
- * name; a held press opens the menu, there only while a way is inferred, the first row lit; the menu runs a row by its
- * letter, by Enter on the lit row, and closes on Escape.
+ * docs/ux-standards.md §3 and §5: a tap on a construction tool runs the one method the selection places and pulses its
+ * name, and opens the tool where several or none do; a held press opens the menu, there only while a method is
+ * inferred, Create ... from ... lit; the menu runs a row by its letter and closes on Escape.
  */
 @OptIn(ExperimentalTestApi::class)
 class HoldToolsTest {
@@ -58,7 +58,7 @@ class HoldToolsTest {
     }
 
     @Test
-    fun severalWaysInferredATapRunsTheFirstAndTheMenuRunsARowByItsLetterOrEnter() {
+    fun severalMethodsInferredATapOpensTheToolAndTheMenuRunsARowByItsLetter() {
         val midpoint = { session: Session -> ConstructionPicks.midpointOf(session)?.let(ConstructionPicks::pointAt) }
         val tool = HoldTool(
             Commands.ADD_POINT,
@@ -72,19 +72,17 @@ class HoldToolsTest {
         pick(2)
         val before = sample.part.features.size
         workspace.tapTool(tool)
-        assertEquals(before + 1, sample.part.features.size, "two ways: the first runs")
-        assertEquals("Point at midpoint", sample.view.announced?.name, "and says which it took")
+        assertIs<OpenTool.Construct>(sample.openTool(), "two methods: the tool opens to choose")
+        sample.cancelTool()
+        assertEquals(before, sample.part.features.size, "and nothing is made")
         pick(2)
         workspace.holdMenus.open(tool, workspace)
+        assertEquals(2, workspace.holdMenus.lit, "Create point from ... is lit")
         assertEquals(listOf("Point at midpoint", "Point at centroid", "Create point from ..."), workspace.holdRows(tool).map { it.title })
         assertEquals(false, workspace.holdMenus.keys(workspace, "Q"), "a letter no row has does nothing")
         workspace.holdMenus.keys(workspace, "M")
         assertNull(workspace.holdMenus.open, "a row's letter runs it and closes the menu")
-        assertEquals(before + 2, sample.part.features.size)
-        pick(2)
-        workspace.holdMenus.open(tool, workspace)
-        workspace.holdMenus.keys(workspace, "Enter")
-        assertEquals(before + 3, sample.part.features.size, "Enter runs the lit row")
+        assertEquals(before + 1, sample.part.features.size)
     }
 
     @Test
@@ -145,7 +143,7 @@ class HoldToolsTest {
         onNodeWithTag("Plane from 3 points").assertIsEnabled()
         onNodeWithTag("Create plane from ...").assertIsEnabled()
         onNodeWithTag("Plane on face").assertDoesNotExist()
-        assertEquals(0, workspace.holdMenus.lit, "the inferred way is lit")
+        assertEquals(1, workspace.holdMenus.lit, "Create plane from ... is lit")
         workspace.popups.closeNewest()
         waitForIdle()
         assertNull(workspace.holdMenus.open, "Escape closes it")

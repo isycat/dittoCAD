@@ -109,9 +109,13 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   nearest the part decides.
 - **locked** / **drivable** (of a parameter): a parameter is locked until made drivable. Locked, only editing the
   parameter itself changes it: no drag of a size it gives, and no sketch being solved, changes it or leaves its link.
-  Drivable, a drag of a size it gives changes the parameter. Its field shows a closed lock or an open one, which a click
+  Drivable, dragging changes the parameter. Its field shows a closed lock or an open one, which a click
   turns into the other; a locked size's arrow still shows, and letting it go offers **Unlock**. Never "fixed", "frozen", "driven" or "held" for it.
 - **link**: a lasting connection that keeps one thing following another (a sketch on a face, a face snapped to a face).
+- **half** (of a fillet or chamfer): where a cut divides a volume a fillet or chamfer rounds, its row forks: one row
+  per half under it, named after it (Fillet.1, Fillet.2), linked to its size until unlinked by the link button at the
+  row's end. The fillet itself is never split or rewritten; a half's own size is kept on it, through relinking and
+  while the cut is gone. Never "split fillet" or "copy" for it.
 
 ## What making and changing does
 
@@ -215,8 +219,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **hold menu**: the menu a long press opens: on the model, over everything that can be picked there; on a tool's
   button or key, the ways that tool can be done (for a construction tool, the ways what is picked places, and "Create
   line from ..."). A button with one carries the **hold mark**. Never "dropdown", "flyout".
-- **way**: one of the ways a tool can be done ("Line from circle"); a construction tool's **Way** field chooses it, or
-  leaves it **Automatic**, the way what is picked places. Never "variant", "mode", "type".
+- **method**: one of the ways a tool can be done ("Line from circle"); a construction tool's **Method** field chooses
+  it, or leaves it **Automatic**, the method what is picked places. Never "way", "variant", "mode", "type" in a label.
 - **heads-up question**: a question asked in the heads-up place, each answer with its underlined letter. Never
   "dialog", "popup", "prompt".
 - **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".

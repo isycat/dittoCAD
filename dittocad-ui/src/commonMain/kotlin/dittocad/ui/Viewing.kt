@@ -275,8 +275,16 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                     open = false
                 }
             }
-            // The preferences kept between runs (which sizes a face shows, what the view turns about, the handles, the
-            // smoothing, the selection through objects) are in Settings, View, not here (owner report 499).
+            // What the view orbits about, here as in Settings, View: report 499 took it out and the owner wants it back
+            // (2026-11-19). The other preferences kept between runs are in Settings alone.
+            HorizontalDivider(Modifier.padding(vertical = 4.dp))
+            Caption(ORBIT_TITLE, Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            ORBITS.forEach { (about, title) ->
+                Choice(title, workspace.viewing.orbitAbout == about, "$ORBIT_CHOICE:${about.name}") {
+                    workspace.viewing.choose(about, workspace.documents)
+                    open = false
+                }
+            }
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
             Choice("Grid", workspace.viewing.grid, GRID_CHOICE) {
                 workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
@@ -341,6 +349,9 @@ internal val PROJECTIONS = listOf(
 
 // What the view turns about, each with its title, in the order the menu offers them; and the toggle's and reset's names.
 internal const val ORBIT_TITLE = "Orbit around"
+
+/** Marks the view menu's choices of what the view orbits about: this, a colon and the choice. */
+const val ORBIT_CHOICE = "ORBIT"
 internal const val HANDLES_TITLE = "Handles"
 
 // When a selected volume's or element's handles show, each with its title.

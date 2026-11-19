@@ -11,6 +11,8 @@ import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
 import dittocad.exchange.step.numbers
 import dittocad.kernel.Tasks
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
@@ -21,6 +23,7 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.Joining
 
 /**
  * A document written as a STEP file: its [text], and what of the document the file does not hold, each said plainly,
@@ -63,6 +66,8 @@ object StepDocuments {
                     val materials = evaluation.materials[id]
                     StepSolid(nameOf(part, id), body, materials?.body?.exported, materials?.faces.orEmpty().mapValues { it.value.exported })
                 },
+                // Each part used where it stands in the document, its solids in its own coordinates.
+                listOf(Joining.placementOf(document, part.id).let { Frame(it.translation, it.direction(Vec3.X), it.direction(Vec3.Y)) }),
             )
         }.filter { it.solids.isNotEmpty() }
         if (parts.isEmpty()) throw StepException("$title has no volume to write")

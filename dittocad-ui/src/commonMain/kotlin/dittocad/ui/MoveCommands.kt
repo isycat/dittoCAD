@@ -36,6 +36,9 @@ object MoveCommands {
 
     private fun Workspace.inMoveTool() = front?.view?.tool != null
 
+    /** What the move tool moves, rotates and scales: faces, volumes, elements and parts. */
+    private val MOVED = setOf(PickKind.FACE, PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT, PickKind.PART)
+
     val ALL: List<Command> = listOf(
         Command(
             MOVE,
@@ -55,6 +58,7 @@ object MoveCommands {
                 }
             },
             needs = "a volume, a face or two points",
+            inputs = listOf(ToolInput.Picks(MOVED + PickKind.VERTEX, "Pick what to move")),
         ) { workspace ->
             // One Move for whatever is picked (owner report 649): one face in the move tool, its own location and rotation;
             // several faces along their normals; volumes in the move tool.
@@ -65,20 +69,38 @@ object MoveCommands {
                 else -> session.openMove(ToolHandle.MOVE)
             }
         },
-        Command(ROTATE, ToolHandle.ROTATE.title, EDIT, Icons.Outlined.Rotate90DegreesCcw, forSelection = true, available = {
-            it.front?.canRotate() == true
-        }) {
+        Command(
+            ROTATE,
+            ToolHandle.ROTATE.title,
+            EDIT,
+            Icons.Outlined.Rotate90DegreesCcw,
+            forSelection = true,
+            available = { it.front?.canRotate() == true },
+            inputs = listOf(ToolInput.Picks(MOVED, "Pick what to rotate")),
+        ) {
             it.front?.openMove(ToolHandle.ROTATE)
         },
-        Command(SCALE, ToolHandle.SCALE.title, EDIT, Icons.Outlined.OpenInFull, forSelection = true, available = {
-            it.front?.canScale() == true
-        }) {
+        Command(
+            SCALE,
+            ToolHandle.SCALE.title,
+            EDIT,
+            Icons.Outlined.OpenInFull,
+            forSelection = true,
+            available = { it.front?.canScale() == true },
+            inputs = listOf(ToolInput.Picks(MOVED, "Pick what to scale")),
+        ) {
             it.front?.openMove(ToolHandle.SCALE)
         },
         // Its own origin, which it rotates and scales about, set on the model, nothing moved (owner, 2026-11-18).
-        Command(SET_ORIGIN, SET_ORIGIN_TITLE, EDIT, Icons.Outlined.MyLocation, forSelection = true, available = {
-            it.front?.canSetOrigin() == true
-        }) {
+        Command(
+            SET_ORIGIN,
+            SET_ORIGIN_TITLE,
+            EDIT,
+            Icons.Outlined.MyLocation,
+            forSelection = true,
+            available = { it.front?.canSetOrigin() == true },
+            inputs = listOf(ToolInput.Picks(MOVED, "Pick what to set the origin of")),
+        ) {
             it.front?.openSetOrigin()
         },
         Command(TOOL_APPLY, APPLY, EDIT, Icons.Outlined.CheckCircle, available = { it.inTool() }) { it.front?.applyTool() },

@@ -240,7 +240,7 @@ private fun nearestAxis(direction: Vec3): Vec3 {
 }
 
 /** [direction], one of the world's, in the frame [turn] takes the world's directions into. */
-private fun turned(turn: Transform, direction: Vec3): Vec3 = if (turn == Transform.IDENTITY) direction else turn.direction(direction)
+internal fun turned(turn: Transform, direction: Vec3): Vec3 = if (turn == Transform.IDENTITY) direction else turn.direction(direction)
 
 /**
  * The same view, every point on the same pixel, of the model drawn in another frame: [shift] takes the frame it is

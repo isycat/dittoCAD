@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeChain
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
@@ -20,6 +21,7 @@ import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.Part
 import dittocad.model.document.RotationAxis
+import dittocad.model.document.ShellFeature
 import dittocad.model.document.SnapLink
 import dittocad.model.document.UNSCALED
 import dittocad.model.document.UNTURNED
@@ -34,7 +36,8 @@ object Upgrades {
     /** [part], written by format version [from], with each of its turns about lines and loops picked written as now. */
     fun of(part: Part, evaluation: Evaluation, from: Int): Part {
         val turned = if (from < LINES_IN_ELEMENTS) Lines(part, evaluation).upgraded() else part
-        return if (from < CHAINS) Loops(turned, evaluation).upgraded() else turned
+        val looped = if (from < CHAINS) Loops(turned, evaluation).upgraded() else turned
+        return if (from < AFTER_COMPOSITES) afterComposites(looped, evaluation) else looped
     }
 
     /**
@@ -44,9 +47,11 @@ object Upgrades {
     fun linkingConstraints(part: Part, evaluation: Evaluation, from: Int): Pair<Part, List<SnapLink>> =
         if (from < CONSTRAINTS_LINKED) ConstraintsLinked(part, evaluation, from).linked() else part to emptyList()
 
-    // Before 126 a face constrained to another was an element; before 121 a turn's line in numbers was read in the
+    // Before 128 a feature acting on a composite's joined solid could be made inside the composite; before 126 a face
+    // constrained to another was an element; before 121 a turn's line in numbers was read in the
     // part's coordinates; before 119 a loop picked was kept as edges.
     private const val CONSTRAINTS_LINKED = 126
+    private const val AFTER_COMPOSITES = 128
     private const val LINES_IN_ELEMENTS = 121
     private const val CHAINS = 119
 }
@@ -176,3 +181,39 @@ private fun Vec3.list() = listOf(x, y, z)
 
 // How far a line may lie off a plane, in millimetres, and still be in it.
 private const val ON = 1e-6
+
+/**
+ * [part] with each feature that failed inside a composite element because it acts on the solid the composite's Combine
+ * children join only once the composite is made, as a fillet of an edge where its pieces meet, made after the composite
+ * instead, where that solid is and the feature applies ([levelFor]). Only kinds placed by the faces and edges they name,
+ * with no place of their own, are moved, so each stays exactly what it was.
+ */
+private fun afterComposites(part: Part, evaluation: Evaluation): Part {
+    if (evaluation.joins.isEmpty()) return part
+    val moved = part.features.mapNotNull { feature ->
+        val element = feature.element
+        val placedByFaces = feature.definition is BlendFeature || feature.definition is ShellFeature ||
+            feature.definition is DraftFeature || feature.definition is FaceMoveFeature
+        val failed = !feature.suppressed && evaluation.outcomes[feature.id] is FeatureOutcome.Failed
+        if (element == null || !placedByFaces || !failed) return@mapNotNull null
+        val level = part.levelFor(feature.definition, element, evaluation, feature.id)
+        val outward = level == null || level in part.ancestors(element)
+        val left = (listOf(element) + part.ancestors(element)).takeWhile { it != level }
+        (feature.id to level).takeIf { outward && left.any { evaluation.joins[it] != null } }
+    }.toMap()
+    return if (moved.isEmpty()) {
+        part
+    } else {
+        part.copy(
+            features = part.features.map {
+                if (it.id in
+                    moved
+                ) {
+                    it.copy(element = moved[it.id])
+                } else {
+                    it
+                }
+            },
+        )
+    }
+}

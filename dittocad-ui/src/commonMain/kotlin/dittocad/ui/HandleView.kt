@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -134,7 +135,10 @@ fun DragHandles(
                 }
             }
             val colour = if (handle.key == lit) HANDLE_LIT else base
-            draw(handle, colour.copy(alpha = colour.alpha * fade * handle.endOn), handle.key == lit)
+            val shown = colour.copy(alpha = colour.alpha * fade * handle.endOn)
+            // A black outline a pixel wide round it first, as sizes have, so it reads on any face, a picked one too.
+            outline(handle, Color.Black.copy(alpha = shown.alpha), handle.key == lit, OVERLAY_OUTLINE.toPx() * 2)
+            draw(handle, shown, handle.key == lit)
         }
         // The origin the move handle stands on.
         // The origin the move handle stands on, where its point does not show.
@@ -722,6 +726,40 @@ private fun DrawScope.draw(handle: DrawnHandle, colour: Color, lit: Boolean) {
     } else {
         drawPath(foot, colour.copy(alpha = colour.alpha * if (lit) FOOT_LIT_FILL else FOOT_FILL))
         drawPath(foot, colour, style = Stroke(SHAFT.toPx() / 2))
+    }
+}
+
+/**
+ * The outline drawn under [handle], in [colour]: every line of it [grow] wider and every shape filled, so it shows as a
+ * rim round the handle drawn over it.
+ */
+private fun DrawScope.outline(handle: DrawnHandle, colour: Color, lit: Boolean, grow: Float) {
+    val grab = handle.grab
+    val rim = Stroke(grow, join = StrokeJoin.Round)
+    when {
+        grab is Grab.Ring -> drawPath(pathOf(handle.ring), colour, style = Stroke((GIZMO_SHAFT * if (lit) LIT_WIDER else 1f).toPx() + grow))
+        grab is Grab.Across || grab is Grab.Centre ->
+            handle.outlines.forEach { drawPath(pathOf(it), colour, style = Stroke(SQUARE_EDGE.toPx() + grow)) }
+        else -> {
+            val gizmo = (grab as Grab.Along).handle.gizmoAxis != null
+            val head = handle.outlines.last()
+            val wide = (if (gizmo) GIZMO_SHAFT else SHAFT).toPx() * (if (lit) LIT_WIDER else 1f) + grow
+            handle.shaft?.let { (from, _) -> drawLine(colour, from, (head[1] + head[2]) / 2f, wide) }
+            pathOf(head).let {
+                drawPath(it, colour)
+                drawPath(it, colour, style = rim)
+            }
+            if (!gizmo) {
+                val foot = handle.outlines.dropLast(1).firstOrNull()?.let(::pathOf)
+                if (foot ==
+                    null
+                ) {
+                    drawCircle(colour, FOOT.toPx() + grow / 2, handle.origin)
+                } else {
+                    drawPath(foot, colour, style = Stroke(SHAFT.toPx() / 2 + grow))
+                }
+            }
+        }
     }
 }
 

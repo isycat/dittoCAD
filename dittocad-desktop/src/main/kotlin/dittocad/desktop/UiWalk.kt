@@ -69,6 +69,8 @@ internal fun UiRun.flowsWalk(session: Session): String {
         "sweep: a profile sketch picked, Sweep along a path, open as a tool, Escape takes it back, Enter keeps it" to { sweeps() },
         "composite: two blocks at an angle are one solid outside its edit context; Chamfer, Fillet, Pattern, Mirror" to
             { compositeBlends() },
+        "composite (old file): blends saved inside a composite on edges of its one solid open after it and apply" to
+            { compositeOldFile() },
     )
     val gaps = flows.mapNotNull { (flow, walk) ->
         val why = runCatching(walk).getOrElse { "failed: ${it.message}" }

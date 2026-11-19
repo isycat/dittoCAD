@@ -62,7 +62,8 @@ class HoldTool(val tool: String, val ways: List<Way>, val kind: HoldKind = HoldK
         val label = "Create $makes from ..."
         // Its letter is one no way of the tool has, as in the tool its ways' letters choose them.
         val at = mnemonicsOf(ways.map { it.letter.toString() } + label).last()
-        Way("$tool$OPENER", markedAt(label, at), ways.first().base, "Pick what to make the $makes from, or press a way's letter") { null }
+        val needs = "Pick what to make the $makes from, or press a method's letter"
+        Way("$tool$OPENER", markedAt(label, at), ways.first().base, needs) { null }
     } else {
         null
     }
@@ -201,6 +202,9 @@ object HoldTools {
     /** The tool [command] is, where it has a hold menu. */
     fun of(command: String): HoldTool? = ALL.firstOrNull { it.tool == command }
 
+    /** The hold menu of tool [command], construction's or a sketch's, where it has one. */
+    fun menuFor(command: String): HoldTool? = (ALL + SketchWays.ALL).firstOrNull { it.tool == command }
+
     /** The construction tool [way] is a way of. */
     fun toolOf(way: Way): HoldTool? = ALL.firstOrNull { way in it.ways }
 
@@ -294,13 +298,13 @@ fun Workspace.holdRows(tool: HoldTool): List<Way> = when (tool.kind) {
 }
 
 /**
- * A tap on [tool] (docs/ux-standards.md §3): the first way what is picked places runs at once and says so at the
- * heads-up place; where none does, nothing picked included, the tool opens, its way chosen in it or inferred from the
- * picks made in it.
+ * A tap on [tool] (docs/ux-standards.md §3): the one method what is picked places runs at once and says so at the
+ * heads-up place; where several do, or none, nothing picked included, the tool opens, its method chosen in it or
+ * inferred from the picks made in it.
  */
 fun Workspace.tapTool(tool: HoldTool) {
     val session = front ?: return
-    val way = inferredWays(tool).firstOrNull() ?: return session.openConstruct(tool, null)
+    val way = inferredWays(tool).singleOrNull() ?: return session.openConstruct(tool, null)
     runWay(way)?.let { session.view.announce(way.says(way.title, it)) }
 }
 
@@ -325,11 +329,19 @@ class HoldMenus {
     /** The tools whose buttons are on a bar now, a menu of theirs opening under the button. */
     val onBar = mutableStateListOf<HoldTool>()
 
-    /** Opens [tool]'s menu, where it has one now, its first row that can run lit. */
+    /**
+     * Opens [tool]'s menu: every method's, its first row that can run lit; or the inferred methods' with "Create ... from
+     * ..." lit, which, where no method is inferred and it is the only row, opens at once.
+     */
     fun open(tool: HoldTool, workspace: Workspace) {
-        if (!workspace.hasHoldMenu(tool)) return
+        val rows = workspace.holdRows(tool)
+        if (tool.kind == HoldKind.INFERRED && rows.size == 1) {
+            close()
+            workspace.runCommand(rows.single().id)
+            return
+        }
         open = tool
-        lit = workspace.holdRows(tool).indexOfFirst(workspace::places).coerceAtLeast(0)
+        lit = if (tool.kind == HoldKind.INFERRED) rows.lastIndex else rows.indexOfFirst(workspace::places).coerceAtLeast(0)
     }
 
     fun close() {

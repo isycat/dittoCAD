@@ -226,6 +226,10 @@ internal fun FeatureDefinition.withNumber(target: Target, expression: String): F
         is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius -> (this as? SketchFeature)?.let { sketch ->
             copy(sketch = sketch.sketch.withNumber(target, expression))
         } ?: this
+        // A half of a blend a cut divided has a size of its own once unlinked, kept on the blend (owner, 2026-11-19).
+        is Target.Half -> (this as? BlendFeature)?.let { blend ->
+            blend.copy(forks = blend.forks.map { if (it.at == target.at) it.copy(size = expression) else it })
+        } ?: this
         is Target.Along, is Target.Spin, is Target.Location, is Target.Rotation, is Target.Grow, is Target.FaceSpin,
         is Target.Parameter, is Target.Control, is Target.Of, is Target.FaceMove,
         -> this
@@ -287,8 +291,8 @@ private const val SHELL = "Shell"
 private const val DRAFT = "Draft"
 
 /** The walls a new shell starts with, and the angle a new draft tilts its faces by. */
-private const val SHELL_THICKNESS = "2 mm"
-private const val DRAFT_ANGLE = "3 deg"
+internal const val SHELL_THICKNESS = "2 mm"
+internal const val DRAFT_ANGLE = "3 deg"
 
 /**
  * Removes [feature] from the part with the edits made in place to its volumes (report 652); its bodies go with it, and

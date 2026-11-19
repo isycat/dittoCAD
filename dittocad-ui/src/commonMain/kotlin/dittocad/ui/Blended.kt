@@ -65,4 +65,4 @@ internal fun edgeReferenceOf(key: EdgeKey): EdgeReference? = key.faces.map {
 }.sortedBy { it.value }.takeIf { it.size == 2 }?.let { (first, second) -> EdgeReference(first, second) }
 
 /** The size a new blend starts at: a radius, or a distance along each face. */
-private const val BLEND_SIZE = "2 mm"
+internal const val BLEND_SIZE = "2 mm"

@@ -155,12 +155,15 @@ internal const val STATE_ROW = 4096
 
 /**
  * Texels each face has there: its own colour and opacity, its mark's colour and weight, the colour it glows in and how
- * metallic it is, then how rough and how much its mark tints its edges.
+ * metallic it is, then how rough, how much its mark tints its edges and how strong its glow is.
  */
 internal const val TEXELS_PER_FACE = 4
 
 /** The steps a face's roughness is written in: an even count, so the plain finish's half is one of them exactly. */
 internal const val ROUGH_LEVELS = 254
+
+/** The steps a face's glow intensity is written in for each time its colour: so its colour alone, 1, is one of them exactly. */
+internal const val GLOW_STEPS = 25f
 
 /** The painter's lighting (View.lit): ambient, a key light, a light at the eye, and a highlight raised to the 24th power. */
 private const val AMBIENT = 0.24f
@@ -295,6 +298,22 @@ internal fun KslScopeBuilder.slotPlacement(slots: KslExpression<KslColorSampler2
     return Placement(model, own.x.toInt1(), own.y)
 }
 
+/**
+ * A face's glow: [glow]'s colour as strong as its intensity, the third channel of its roughness texel [strength], says,
+ * past its colour towards white, as a light too bright to see.
+ */
+private fun KslScopeBuilder.glowing(glow: KslExprFloat4, strength: KslExprFloat4): KslExprFloat3 =
+    glow.rgb * (strength.z * (LEVELS / GLOW_STEPS).const)
+
+/** How faces are drawn: back faces left out; opaque ones writing depth, [seeThrough] ones blended over what is behind. */
+private fun facePipeline(seeThrough: Boolean) = PipelineConfig(
+    blendMode = if (seeThrough) BlendMode.BLEND_PREMULTIPLIED_ALPHA else BlendMode.DISABLED,
+    cullMethod = CullMethod.CULL_BACK_FACES,
+    isWriteDepth = !seeThrough,
+    depthBias = FACE_OFFSET,
+    depthBiasSlope = FACE_OFFSET_SLOPE,
+)
+
 /** The placement of a batch's body from its slot ([slot]) where [slots] is given, else of a body drawn [alone]. */
 private fun KslScopeBuilder.placement(
     slots: KslExpression<KslColorSampler2d>?,
@@ -308,16 +327,7 @@ private fun KslScopeBuilder.placement(
  * mirrors a studio in its colour where a plain face scatters the lights, and a glow is added whatever the light.
  * Opaque faces write depth; [seeThrough] faces are blended over what is behind, by their opacity.
  */
-internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShader(
-    "dittoCAD faces",
-    PipelineConfig(
-        blendMode = if (seeThrough) BlendMode.BLEND_PREMULTIPLIED_ALPHA else BlendMode.DISABLED,
-        cullMethod = CullMethod.CULL_BACK_FACES,
-        isWriteDepth = !seeThrough,
-        depthBias = FACE_OFFSET,
-        depthBiasSlope = FACE_OFFSET_SLOPE,
-    ),
-) {
+internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShader("dittoCAD faces", facePipeline(seeThrough)) {
     val key = uniformFloat3(KEY_LIGHT)
     val toEye = uniformFloat3(TO_EYE)
     val halfway = uniformFloat3(HALFWAY)
@@ -353,8 +363,8 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
             val own = float4Var(states.load(int2Value(x, y), 0.const))
             val mark = float4Var(states.load(int2Value(x + 1.const, y), 0.const))
             val glow = float4Var(states.load(int2Value(x + 2.const, y), 0.const))
-            val rough = float1Var(states.load(int2Value(x + 3.const, y), 0.const).r)
-            val shine = shine(sight, normalize(turned.output), place.output, round(rough * LEVELS.const) / ROUGH_LEVELS.toFloat().const)
+            val rough = float4Var(states.load(int2Value(x + 3.const, y), 0.const))
+            val shine = shine(sight, normalize(turned.output), place.output, round(rough.r * LEVELS.const) / ROUGH_LEVELS.toFloat().const)
             // A metal scatters no light: it shows what it mirrors, and its highlight, in its own colour.
             val metal by glow.a
             // A dark material scatters as a dark grey does, however near black it is, so its faces still read as lit
@@ -369,7 +379,7 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
             val scattered by lifted * (diffuse.output * (1f.const - metal) + shine.studio * metal) +
                 float3Value(1f, 1f, 1f) * (gloss * (1f.const - metal))
             val highlit by mix(float3Value(1f, 1f, 1f), own.rgb, metal) * shine.highlight
-            val lit by min(floor((scattered + highlit + glow.rgb) * LEVELS.const), float3Value(LEVELS, LEVELS, LEVELS))
+            val lit by min(floor((scattered + highlit + glowing(glow, rough)) * LEVELS.const), float3Value(LEVELS, LEVELS, LEVELS))
             val marked by floor(lit + (mark.rgb * LEVELS.const - lit) * mark.a) / LEVELS.const
             colorOutput(marked * own.a, own.a)
         }

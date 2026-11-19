@@ -63,7 +63,7 @@ internal fun PartMaterialRow(session: Session, part: PartId) {
     MaterialRow(
         MATERIAL,
         session.partMaterial(part),
-        Material(Colour(colour.red, colour.green, colour.blue)),
+        inheritedMaterial(colour),
         if (session.partMaterialsMixed(part)) "its volumes' own" else "the part's colour",
         session::beginGesture,
         session::endGesture,

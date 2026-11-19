@@ -50,6 +50,7 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.BodyId
 import dittocad.model.document.EquationCurve
+import dittocad.model.document.FULL_TURN
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -207,11 +208,20 @@ object SketchCommands {
 
     private fun Workspace.placingAllowed() = front?.let { it.view.sketch.feature == null } == true
 
-    private fun sweep(sweep: Sweep, icon: ImageVector, id: String) =
-        Command(id, sweep.title, CREATE, icon, forSelection = true, available = { it.sketchToSweep() != null }) {
-            val (part, sketch) = checkNotNull(it.sketchToSweep())
-            part.sweepSketch(sketch, sweep)
-        }
+    private fun sweep(sweep: Sweep, icon: ImageVector, id: String, sizes: List<ToolInput.Size> = emptyList()) = Command(
+        id,
+        sweep.title,
+        CREATE,
+        icon,
+        forSelection = true,
+        available = { it.sketchToSweep() != null },
+        inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE), PICK_SKETCH)) + sizes,
+    ) {
+        val (part, sketch) = checkNotNull(it.sketchToSweep())
+        part.sweepSketch(sketch, sweep)
+    }
+
+    private const val PICK_SKETCH = "Pick a sketch"
 
     val ALL: List<Command> = listOf(
         // A sketch goes where the selection says, else on the plane or face picked next in the view.
@@ -227,18 +237,33 @@ object SketchCommands {
             it.placingAllowed() && it.front?.sketchPlaceOfSelection() != null
         }) { checkNotNull(checkNotNull(it.front).sketchPlaceOfSelection()).invoke() },
         // The sketch open or selected, else the flat face picked, its new volume following the face.
-        Command(EXTRUDE, Sweep.EXTRUDE.title, CREATE, Icons.Outlined.Upload, forSelection = true, available = {
-            it.sketchToSweep() != null || it.faceToExtrude() != null
-        }) { workspace ->
+        Command(
+            EXTRUDE,
+            Sweep.EXTRUDE.title,
+            CREATE,
+            Icons.Outlined.Upload,
+            forSelection = true,
+            available = { it.sketchToSweep() != null || it.faceToExtrude() != null },
+            inputs = listOf(
+                ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), "Pick a sketch or a flat face"),
+                ToolInput.Size(SizeField.DISTANCE, DEPTH),
+            ),
+        ) { workspace ->
             workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.EXTRUDE) }
                 ?: checkNotNull(workspace.faceToExtrude()).let { (part, face) -> part.extrudeFrom(face) }
         },
         sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
-        sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE),
+        sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE, listOf(ToolInput.Size(SizeField.ANGLE, FULL_TURN))),
         // Along the path of another sketch's curves, offered where there is one.
-        Command(SWEEP, Sweep.SWEEP.title, CREATE, Icons.Outlined.Timeline, forSelection = true, available = { workspace ->
-            workspace.sketchToSweep()?.let { (part, sketch) -> part.pathFor(sketch) } != null
-        }) {
+        Command(
+            SWEEP,
+            Sweep.SWEEP.title,
+            CREATE,
+            Icons.Outlined.Timeline,
+            forSelection = true,
+            available = { workspace -> workspace.sketchToSweep()?.let { (part, sketch) -> part.pathFor(sketch) } != null },
+            inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE), PICK_SKETCH)),
+        ) {
             val (part, sketch) = checkNotNull(it.sketchToSweep())
             part.sweepSketch(sketch, Sweep.SWEEP)
         },

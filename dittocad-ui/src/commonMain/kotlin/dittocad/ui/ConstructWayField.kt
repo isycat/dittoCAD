@@ -34,9 +34,9 @@ const val CONSTRUCT_WAY = "construct-way"
 const val AUTOMATIC_WAY = "Automatic"
 
 /**
- * The way of the construction tool open (docs/ux-standards.md §3): a field that lists every way of its tool, each with its
- * letter underlined, the letter pressed in the tool choosing it as a click on the row does, and Automatic first, the way
- * inferred from what is picked, named beside it once the picks place something.
+ * The method of the construction tool open (docs/ux-standards.md §3): a field that lists every method of its tool, each
+ * with its letter underlined, the letter pressed in the tool choosing it as a click on the row does, and Automatic first,
+ * the method inferred from what is picked, named beside it once the picks place something.
  */
 @Composable
 fun ConstructWayField(session: Session, tool: ConstructTool) {
@@ -92,5 +92,5 @@ private fun WayRow(marked: String, chosen: Boolean, onClick: () -> Unit) = Dropd
     },
 )
 
-private const val WAY_LABEL = "Way"
+private const val WAY_LABEL = "Method"
 private val ARROW = 20.dp

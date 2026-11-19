@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.SquareButton
+import com.isycat.compose.components.outerShadow
 
 /** Which edge of the viewport a panel docks at. */
 enum class Side { LEFT, RIGHT }
@@ -504,7 +505,7 @@ fun PanelButton(
 fun Tip(text: String) = Surface(
     shape = MaterialTheme.shapes.small,
     color = MaterialTheme.colorScheme.surfaceContainerHighest,
-    shadowElevation = 4.dp,
+    modifier = Modifier.outerShadow(4.dp, MaterialTheme.shapes.small),
 ) {
     Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
 }

@@ -1168,8 +1168,11 @@ data class Document(
         // link. Version 125 a parameter drivable or locked, locked where
         // it does not say. Version 126 a face's location an attribute beside its rotation; a face
         // parallel, concentric or tangent to another a link, never an element; no radius or diameter of a face kept apart.
-        // Version 127 parameters of an assembly, read by every part in it.
-        const val VERSION = 127
+        // Version 127 parameters of an assembly, read by every part in it. Version 128 a feature acting on a composite's
+        // joined solid made after the composite. Version 129 a blend's halves a cut
+        // divided, each linked to its size or unlinked with its own. Version 130 a material's emissive intensity, its glow
+        // that many times its colour, 1 where it does not say.
+        const val VERSION = 130
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

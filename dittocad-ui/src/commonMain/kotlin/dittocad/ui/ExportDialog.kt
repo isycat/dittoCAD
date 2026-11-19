@@ -45,6 +45,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
+import com.isycat.compose.components.outerShadow
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
@@ -93,8 +94,9 @@ fun ExportDialog(workspace: Workspace, session: Session) {
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = floatingColour(),
-            shadowElevation = 8.dp,
-            modifier = Modifier.widthIn(max = WIDTH).testTag(EXPORT_DIALOG).pointerInput(Unit) { detectTapGestures { } },
+            modifier = Modifier.widthIn(max = WIDTH).testTag(EXPORT_DIALOG).pointerInput(Unit) {
+                detectTapGestures { }
+            }.outerShadow(8.dp, MaterialTheme.shapes.medium),
         ) {
             Column {
                 Row(

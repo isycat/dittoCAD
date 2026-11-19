@@ -15,6 +15,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.locate
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
@@ -36,40 +37,49 @@ import kotlin.math.abs
 internal fun blendSizes(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): List<DrivenSize> {
     val camera = view.camera
     val blend = feature.definition as? BlendFeature ?: return emptyList()
-    val value = evaluateExpression(blend.size, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH } ?: return emptyList()
-    val label = sizeLabel(blend.size, value)
     // Where it could go, found once for the scene and the blend as they are; only which way a chamfer's arrows read is
     // the view's, so a turn of the view ranks the places again and finds none.
-    val key = PlacesKey(scene, feature.id, blend, label, value.value)
-    val places = lastPlaces?.takeIf { it.first == key }?.second ?: placesOf(feature, blend, scene, label, value.value).also {
+    val key = PlacesKey(scene, feature.id, blend, parameters)
+    val places = lastPlaces?.takeIf { it.first == key }?.second ?: placesOf(feature, blend, scene, parameters).also {
         lastPlaces = key to it
     }
     val field = if (blend.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
-    return places.filter { view.onFace?.invoke(it.at) != false }.maxByOrNull { place ->
+    return places.filter { view.onFace?.invoke(it.place.at) != false }.maxByOrNull { (place) ->
         view.over(place.beyond).rank * OVER_WEIGHT + (if (view.visible(place.at)) SEEN else 0.0) + (place.out dot -camera.facing) +
             (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE
-    }?.let { listOf(DrivenSize(field.label, blend.size, it.seenBy(camera))) }.orEmpty()
+    }?.let { listOf(DrivenSize(field.label, blend.sizeAt(it.half), it.place.seenBy(camera), half = it.half)) }.orEmpty()
 }
 
-/** What the places of a blend's size were found for: the scene, the blend, and its size as written and as a length. */
-private data class PlacesKey(val scene: Scene, val feature: FeatureId, val blend: BlendFeature, val label: String, val length: Double)
+/** What the places of a blend's size were found for: the scene, the blend, and the parameters its sizes read. */
+private data class PlacesKey(val scene: Scene, val feature: FeatureId, val blend: BlendFeature, val parameters: Map<String, Quantity>)
+
+/** A place a blend's size could go, on the half [half] of it a cut divided and the user unlinked, where it is on one. */
+private data class BlendPlace(val place: Place, val half: FaceReference?)
 
 // The places found last, with what they were found for: asked on every frame of a turn while the blend is selected.
-private var lastPlaces: Pair<PlacesKey, List<Place>>? = null
+private var lastPlaces: Pair<PlacesKey, List<BlendPlace>>? = null
 
 /** How many times a blend's places were found, since the start: once a scene and blend, however the view turns. */
 internal val blendPlacesFound = Work()
 
-/** Where the size of [blend], [feature]'s, could go on what it made in [scene], written [label], [length] long. */
-private fun placesOf(feature: Feature, blend: BlendFeature, scene: Scene, label: String, length: Double): List<Place> {
+/**
+ * Where the size of [blend], [feature]'s, could go on what it made in [scene], each written as its size reads with
+ * [parameters]: the blend's own, or on a half of it unlinked, that half's. None on a face whose size is not a length.
+ */
+private fun placesOf(feature: Feature, blend: BlendFeature, scene: Scene, parameters: Map<String, Quantity>): List<BlendPlace> {
     blendPlacesFound.add()
     val made = MadeFaces.of(scene).of(feature.id).map { Made(it.body.body, it.mesh.face, it.mesh.positions) }
-    return when (blend.shape) {
-        BlendShape.FILLET -> made.flatMap { filletPlaces(it, "R $label") }
-        BlendShape.CHAMFER -> {
-            val sides = (blend.edgesNamed.flatMap { listOf(it.first.value, it.second.value) } + blend.chains.map { it.along.value }).toSet()
-            made.flatMap { chamferPlaces(it, sides, length, label) }
-        }
+    val sides = (blend.edgesNamed.flatMap { listOf(it.first.value, it.second.value) } + blend.chains.map { it.along.value }).toSet()
+    return made.flatMap { face ->
+        val half = halfOf(blend, face.body, face.face)
+        val written = blend.sizeAt(half)
+        val value = evaluateExpression(written, parameters).valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }
+            ?: return@flatMap emptyList()
+        val label = sizeLabel(written, value)
+        when (blend.shape) {
+            BlendShape.FILLET -> filletPlaces(face, "R $label")
+            BlendShape.CHAMFER -> chamferPlaces(face, sides, value.value, label)
+        }.map { BlendPlace(it, half) }
     }
 }
 

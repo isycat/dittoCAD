@@ -142,14 +142,16 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == PARAMETER_LOCK_CHECK -> parameterLock()
             edit == ASSEMBLY_PARAMETERS_CHECK -> assemblyParameters()
             edit == INHERITED_MATERIAL_CHECK -> inheritedMaterial()
+            edit == DEFAULT_MATERIAL_CHECK -> defaultMaterial()
             edit == SHOTS -> shots()
             edit == DELETE_LINKED -> deleteLinked(session)
+            edit == FILLET_HALVES_CHECK -> filletHalves()
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
                     "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
                     "$PARALLEL_LINK, $MOVE_FACE, $MOVE_PAST_CUTTER, " +
                     "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $DELETE_SEVERAL, $PART_DRAG, $SPLIT_CIRCLE, " +
-                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK, $SHOTS, $DELETE_LINKED or $FLOWS_WALK",
+                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK, $DEFAULT_MATERIAL_CHECK, $SHOTS, $DELETE_LINKED, $FILLET_HALVES_CHECK or $FLOWS_WALK",
             )
         }.also { println("UI edit: $name $it") }
     }

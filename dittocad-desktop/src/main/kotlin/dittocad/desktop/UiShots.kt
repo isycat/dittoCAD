@@ -9,7 +9,8 @@ import org.jetbrains.skia.Image
 import java.io.File
 
 /**
- * `shots`: pictures of the model as opened, framed whole and [CLOSE_UP] times as far off, at twice the window's density,
+ * `shots`: pictures of the model as opened, framed whole and [CLOSE_UP] times as far off, the latter again with the
+ * face in its middle picked, at twice the window's density,
  * as a screen at 200% shows them, to compare a change before and after: in the folder `DITTOCAD_SHOTS` names, or the
  * temporary folder. Each waits [SHOT_FRAMES] frames for the model's picture, drawn off the window's thread.
  */
@@ -19,11 +20,36 @@ internal fun UiRun.shots(): String {
         ImageComposeScene(SHOT_WIDTH, SHOT_HEIGHT, Density(2f)) { App(workspace, PictureWindow, rememberAppIcon()) }
     }
     var time = 0L
-    val taken = listOf("whole" to 1.0, "close" to CLOSE_UP).map { (what, factor) ->
+    val shots = listOf(
+        Shot("whole", 1.0),
+        Shot("close", CLOSE_UP),
+        Shot("picked", CLOSE_UP, picks = true),
+        Shot("volume", CLOSE_UP, picks = true, whole = true),
+    )
+    val taken = shots.map { shot ->
+        val (what, factor) = shot.name to shot.factor
         step("framing the model, $factor times as far off") {
             val view = workspace.front?.view ?: fail("$name: no part shown")
+            view.select(dittocad.ui.Selection.Empty)
             view.frame()
             view.camera = view.camera.copy(distance = view.camera.distance * factor)
+            // The face in the middle of the view picked, its sizes drawn on it.
+            if (shot.picks) {
+                val camera = view.camera
+                val ray = camera.ray(SHOT_WIDTH / 4.0, SHOT_HEIGHT / 4.0, SHOT_WIDTH / 2, SHOT_HEIGHT / 2)
+                val face = dittocad.viewport.Picking(view.drawing.scene).hitAt(ray)?.first
+                face?.let {
+                    view.select(
+                        if (shot.whole) {
+                            dittocad.ui.Selection.Body(
+                                dittocad.model.document.BodyId(it.body),
+                            )
+                        } else {
+                            dittocad.ui.Selection.Faces(listOf(it))
+                        },
+                    )
+                }
+            }
         }
         var image: Image? = null
         repeat(SHOT_FRAMES) {
@@ -38,6 +64,12 @@ internal fun UiRun.shots(): String {
     step("closing the scene at twice the density") { big.close() }
     return "pictured: ${taken.joinToString { it.path }}"
 }
+
+/**
+ * A picture [shots] takes: [factor] times as far off as framed whole, with the face in the middle picked where it
+ * [picks], or its volume where [whole].
+ */
+private data class Shot(val name: String, val factor: Double, val picks: Boolean = false, val whole: Boolean = false)
 
 // The pictures' size, twice the check's window, and how near a close-up is, as a share of framed whole.
 private const val SHOT_WIDTH = 2886

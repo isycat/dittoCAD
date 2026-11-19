@@ -586,28 +586,31 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
     }
     FeatureButtons(session, id, feature.suppressed)
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
-    when (val definition = feature.definition) {
-        is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition, face)
-        is CodeFeature -> CodeEditor(session, feature.id, definition)
-        is SketchFeature -> SketchEditor(session, feature.id, definition.sketch)
-        is FaceMoveFeature -> FaceMoveEditor(session, feature.id, definition)
-        is BlendFeature -> BlendEditor(session, feature.id, definition)
-        is RevolveFeature -> RevolveEditor(session, feature.id, definition)
-        is SweepFeature -> SweepEditor(session, feature.id, definition)
-        is PatternFeature -> PatternEditor(session, feature.id, definition)
-        is MirrorFeature -> MirrorEditor(session, feature.id, definition)
-        is PlaneCutFeature -> PlaneCutEditor(session, feature.id, definition)
-        is ShellFeature -> ShellEditor(session, feature.id, definition)
-        is DraftFeature -> DraftEditor(session, feature.id, definition)
-        is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
-        is ImportedFeature -> if (definition.fromFile) {
-            ImportedEditor(session, feature.id, definition)
-        } else {
-            SphereEditor(session, feature.id, definition)
+    val declared = feature.definition.values()
+    if (declared != null) DeclaredFields(session, feature.id, declared)
+    if (declared == null) {
+        when (val definition = feature.definition) {
+            is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition, face)
+            is CodeFeature -> CodeEditor(session, feature.id, definition)
+            is SketchFeature -> SketchEditor(session, feature.id, definition.sketch)
+            is FaceMoveFeature -> FaceMoveEditor(session, feature.id, definition)
+            is RevolveFeature -> RevolveEditor(session, feature.id, definition)
+            is SweepFeature -> SweepEditor(session, feature.id, definition)
+            is PatternFeature -> PatternEditor(session, feature.id, definition)
+            is MirrorFeature -> MirrorEditor(session, feature.id, definition)
+            is PlaneCutFeature -> PlaneCutEditor(session, feature.id, definition)
+            is ConstructionFeature -> ConstructionEditor(session, feature.id, definition)
+            is ImportedFeature -> if (definition.fromFile) {
+                ImportedEditor(session, feature.id, definition)
+            } else {
+                SphereEditor(session, feature.id, definition)
+            }
+            is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
+            // Only read from an older file, and made a link as it opens: nothing to edit.
+            is FaceConstraintFeature -> Unit
+            // Drawn from their declared values above.
+            is BlendFeature, is ShellFeature, is DraftFeature -> Unit
         }
-        is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
-        // Only read from an older file, and made a link as it opens: nothing to edit.
-        is FaceConstraintFeature -> Unit
     }
     // Why it failed under the values that make it, so the one typed first stays at the top; its edit, suppress and
     // delete are the buttons above already.
@@ -767,11 +770,10 @@ private fun VolumeMaterialRow(session: Session, feature: FeatureId, material: Ma
     val group = session.painting.groupOf(body)
     val given = if (group == null) watched(session, body) { session.evaluation.givenColours[body]?.body } else null
     // Where the user chose one, what shows without it matters only to say where it would come from.
-    val shown = given ?: session.painting.partColour.let { Colour(it.red, it.green, it.blue) }
     MaterialRow(
         MATERIAL,
         material,
-        Material(shown),
+        given?.let(::Material) ?: inheritedMaterial(session.painting.partColour),
         if (given != null) "from the file" else "the part's",
         session::beginGesture,
         session::endGesture,
@@ -786,7 +788,9 @@ private fun FaceMaterialRow(session: Session, face: FaceKey) {
     val name = face.face.name
     val fromFile = if (session.painting.groupOf(body) == null) session.evaluation.givenColours[body]?.faces?.get(name) else null
     val volume = session.painting.materialOf(body)
-        ?: session.scene.body(face.body)?.color?.let { Material(Colour(it.red, it.green, it.blue)) }
+        ?: session.scene.body(face.body)?.let {
+            Material(Colour(it.color.red, it.color.green, it.color.blue), it.finish.metallic, it.finish.roughness)
+        }
         ?: return
     MaterialRow(
         MATERIAL,
@@ -1124,16 +1128,6 @@ internal fun keepLabel(keep: Keep): String = when (keep) {
     Keep.IN_FRONT -> "In front"
 }
 
-/** A shell: how thick its walls are, and how many faces it opens. */
-@Composable
-private fun ShellEditor(session: Session, feature: FeatureId, definition: ShellFeature) {
-    NumberField("Thickness", definition.thickness, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH), { written ->
-        session.writeSize(definition.thickness, written) { thickness ->
-            session.update(feature) { it.copy(definition = definition.copy(thickness = thickness)) }
-        }
-    })
-}
-
 /** A solid read from a file: the file it came from, where it was moved, and what the check found wrong with it. */
 @Composable
 private fun ImportedEditor(session: Session, feature: FeatureId, definition: ImportedFeature) {
@@ -1150,23 +1144,6 @@ private fun ImportedEditor(session: Session, feature: FeatureId, definition: Imp
         watched(session, feature) {
             session.evaluation.problems.filter { it.feature == feature }
         }.forEach { FailureCard(session.failureOf(it), inline = true) }
-    }
-}
-
-/** A draft: its angle, the neutral plane it turns faces about, which way the pull runs, and how many faces it tilts. */
-@Composable
-private fun DraftEditor(session: Session, feature: FeatureId, definition: DraftFeature) {
-    val scope = session.evaluation.parameters.inScope
-    val set = { changed: DraftFeature -> session.update(feature) { it.copy(definition = changed) } }
-    NumberField("Angle", definition.angle, expressionCheck(scope, Dimension.ANGLE), { written ->
-        session.writeSize(definition.angle, written) { set(definition.copy(angle = it)) }
-    })
-    Choice("Neutral plane", SketchPlane.entries, definition.plane, SketchPlane::name) { set(definition.copy(plane = it)) }
-    XyzField("Through", definition.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
-        set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
-    }
-    Choice("Pull", listOf(false, true), definition.flipped, { if (it) "Against the normal" else "Along the normal" }) {
-        set(definition.copy(flipped = it))
     }
 }
 
@@ -1555,28 +1532,6 @@ private fun axisName(axis: RevolveAxis): String = when (axis) {
     is RevolveAxis.Line -> "Line"
     is RevolveAxis.Fixed -> "Fixed"
     is RevolveAxis.About -> ROUND_AXIS
-}
-
-/**
- * A blend: rounded or flat, its size, a fillet's radius or a chamfer's distance along each face, and whether it takes
- * in the edges its edges run on into smoothly.
- */
-@Composable
-private fun BlendEditor(session: Session, feature: FeatureId, definition: BlendFeature) {
-    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-    Choice("Shape", BlendShape.entries, definition.shape, { it.word.replaceFirstChar(Char::uppercase) }) { chosen ->
-        session.update(feature) { it.copy(definition = definition.copy(shape = chosen)) }
-    }
-    NumberField(if (definition.shape == BlendShape.FILLET) "Radius" else "Distance", definition.size, length, { written ->
-        session.writeSize(definition.size, written) { size ->
-            session.update(feature) { it.copy(definition = definition.copy(size = size)) }
-        }
-    })
-    // Edges are blended as picked, a double click on an edge picking its chain (report 501); the edges they run on into
-    // smoothly can be included here at any time, as a fillet that fails on one edge alone may need (report 637).
-    Choice("Tangent edges", listOf(true, false), definition.chain, { if (it) "Included" else "Left out" }) { chosen ->
-        session.update(feature) { it.copy(definition = definition.copy(chain = chosen)) }
-    }
 }
 
 /** What [feature] makes with its volume, an extrusion's or a script's, the choice keeping the targets it had. */

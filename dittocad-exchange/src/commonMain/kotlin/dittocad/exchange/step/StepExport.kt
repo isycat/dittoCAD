@@ -129,20 +129,29 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
     /** Whether any surface was written as an approximation. */
     private var approximated = false
 
+    /** How far the edges written stray from their faces, and the vertices from their edges: a file's own, carried on. */
+    private var fit = 0.0
+
     fun point(p: Vec3) = w.add("CARTESIAN_POINT", "''", list(listOf(real(p.x), real(p.y), real(p.z))))
 
     fun direction(v: Vec3) = w.add("DIRECTION", "''", list(listOf(real(v.x), real(v.y), real(v.z))))
 
     fun placement(frame: Frame) = w.add("AXIS2_PLACEMENT_3D", "''", point(frame.origin), direction(frame.z), direction(frame.x))
 
-    /** The units, millimetres and radians, and the tolerance edges and vertices are written to. */
+    /**
+     * The units, millimetres and radians, and the tolerance edges and vertices are written to: the model's, or the error
+     * of any surface approximated, or as loosely as a solid read from a file holds its edges, whose writer's stated
+     * accuracy a reader would otherwise take its edges to break.
+     */
     fun context(): String {
         val length = w.complex("LENGTH_UNIT()", "NAMED_UNIT(*)", "SI_UNIT(.MILLI.,.METRE.)")
         val angle = w.complex("NAMED_UNIT(*)", "PLANE_ANGLE_UNIT()", "SI_UNIT($,.RADIAN.)")
         val solidAngle = w.complex("NAMED_UNIT(*)", "SI_UNIT($,.STERADIAN.)", "SOLID_ANGLE_UNIT()")
         val uncertainty = w.add(
             "UNCERTAINTY_MEASURE_WITH_UNIT",
-            "LENGTH_MEASURE(${real(if (approximated) maxOf(tolerance.linear, StepExport.APPROXIMATION) else tolerance.linear)})",
+            "LENGTH_MEASURE(${real(
+                maxOf(if (approximated) maxOf(tolerance.linear, StepExport.APPROXIMATION) else tolerance.linear, fit),
+            )})",
             length,
             "'distance_accuracy_value'",
             "'confusion accuracy'",
@@ -211,6 +220,7 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
      * material; STEP writes a void as the closed shell around it, turned round.
      */
     fun solids(solid: StepSolid): List<String> {
+        fit = maxOf(fit, solid.body.fit)
         // Each shell's faces in the body's own order, so a reader builds the same body, face for face.
         val order = solid.body.faces.withIndex().associate { (index, face) -> face to index }
         val shells = solid.body.shells.map { shell -> shell.sortedBy(order::getValue) }

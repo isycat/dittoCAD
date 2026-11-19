@@ -265,7 +265,7 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
         view.announce("${size.label} no longer follows $parameter")
     }
     update(feature) {
-        val target = HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
+        val target = size.half?.let(Target::Half) ?: HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
             ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })
         it.copy(definition = it.definition.withNumber(target, if (size.negated) negating(expression) else expression))
     }

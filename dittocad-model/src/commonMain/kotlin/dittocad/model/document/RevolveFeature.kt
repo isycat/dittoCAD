@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
 data class RevolveFeature(
     val profile: ProfileDefinition,
     val axis: RevolveAxis = RevolveAxis.OfSketch(SketchDirection.Y),
-    val angle: String = "360 deg",
+    val angle: String = FULL_TURN,
     override val operation: Operation = Operation.NewBody,
 ) : FeatureDefinition {
 
@@ -24,3 +24,6 @@ data class RevolveFeature(
 
     override val sketchesRead: List<FeatureId> get() = listOfNotNull((profile as? ProfileDefinition.Sketched)?.sketch)
 }
+
+/** How far a revolve made turns its profile: all the way round. */
+const val FULL_TURN = "360 deg"

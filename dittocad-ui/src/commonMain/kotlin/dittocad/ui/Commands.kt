@@ -63,18 +63,21 @@ import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.DraftFeature
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.ShellFeature
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
 import kotlin.reflect.KClass
@@ -101,6 +104,10 @@ class Command(
     val onPicks: (Workspace) -> Boolean = available,
     /** What it acts on, said where its key is pressed with nothing of it picked: "a volume, a face or two points". */
     val needs: String? = null,
+    /** What it takes, as the window opens it with and an MCP client calls it with ([ToolInput]). */
+    val inputs: List<ToolInput> = emptyList(),
+    /** What it makes, as it starts: its values ([values]) are the tool's too, each starting where this has it. */
+    val makes: FeatureDefinition? = null,
     val run: (Workspace) -> Unit,
 )
 
@@ -555,6 +562,8 @@ object Commands {
             forSelection = true,
             available = { it.onPart { session -> session.blendable().isNotEmpty() && session.onlyPicked(faces = true, edges = true) } },
             offeredFor = ::onEdgesOrFaces,
+            inputs = blendInputs(shape),
+            makes = BlendFeature(emptyList(), BLEND_SIZE, shape),
         ) { it.session.blend(it.session.blendable(), shape) }
     } + listOf(
         // Faces picked are the openings of the volumes they lie on; a volume or body picked is hollowed closed all round.
@@ -569,6 +578,8 @@ object Commands {
                     (session.pickedFaces().isNotEmpty() || session.pickedBodies().isNotEmpty()) && session.onlyPicked(faces = true)
                 }
             },
+            inputs = SHELL_INPUTS,
+            makes = ShellFeature(SHELL_THICKNESS),
         ) { it.session.shell(it.session.pickedFaces(), it.session.pickedBodies()) },
         Command(
             DRAFT,
@@ -577,6 +588,8 @@ object Commands {
             Icons.Outlined.Details,
             forSelection = true,
             available = { it.onPart { session -> session.pickedFaces().isNotEmpty() && session.onlyPicked(faces = true) } },
+            inputs = DRAFT_INPUTS,
+            makes = DraftFeature(emptyList(), DRAFT_ANGLE),
         ) { it.session.draft(it.session.pickedFaces()) },
     ) + listOf(
         // Volumes picked are cut with a plane, a flat face or a profile, picked with them or next (docs/ux-standards.md §11).
@@ -587,6 +600,7 @@ object Commands {
             Icons.Outlined.ContentCut,
             forSelection = true,
             available = { it.hasPart { session -> session.canCut() } },
+            inputs = CUT_INPUTS,
         ) { it.session.openCut() },
     ) + planeCutCommands(CREATE, SELECTION) + listOf(
         Command(
@@ -596,6 +610,7 @@ object Commands {
             Icons.Outlined.ContentCut,
             forSelection = true,
             available = { it.onPart { session -> session.flatFacePicked() != null } },
+            inputs = CUT_WITH_FACE_INPUTS,
         ) { it.session.cutWith(checkNotNull(it.session.flatFacePicked())) },
         Command(
             TURN_FACE,
@@ -604,6 +619,7 @@ object Commands {
             Icons.Outlined.Rotate90DegreesCcw,
             forSelection = true,
             available = { it.onPart { session -> session.view.sketch.feature == null && session.turnPicked() != null } },
+            inputs = TURN_FACE_INPUTS,
         ) { workspace ->
             checkNotNull(workspace.session.turnPicked()).let { (face, axis) -> workspace.session.turnFace(face, axis) }
         },
@@ -627,6 +643,7 @@ object Commands {
                     } == true
                 }
             },
+            inputs = linkInputs(way),
         ) { workspace -> checkNotNull(workspace.session.facesToLink()).let { (to, moved) -> workspace.session.linkFaces(to, moved, way) } }
     } + listOf(
         // The second face picked, one of two at least one of which is round, on the first's axis or touching it.
@@ -647,6 +664,7 @@ object Commands {
                     } == true
                 }
             },
+            inputs = linkInputs(way),
         ) { workspace -> checkNotNull(workspace.session.roundToLink()).let { (to, moved) -> workspace.session.linkFaces(to, moved, way) } }
     } + listOf(
         // Two faces of two parts picked, the document looked at whole: the parts joined as the faces suggest.
@@ -657,6 +675,7 @@ object Commands {
             Icons.Outlined.Link,
             forSelection = true,
             available = { it.onPart { session -> session.facesToJoin() != null || session.partsToJoin() != null } },
+            inputs = JOIN_INPUTS,
         ) { it.session.join() },
         // The same two faces kept between stops as the parts are dragged: how far one slides or turns from the other.
         Command(
@@ -666,6 +685,7 @@ object Commands {
             Icons.Outlined.Link,
             forSelection = true,
             available = { it.onPart { session -> session.facesToJoin() != null } },
+            inputs = STOPS_INPUTS,
         ) { it.session.addStops() },
         // A part dragged stops where it runs into another, or, with this, passes through.
         Command(
@@ -680,14 +700,14 @@ object Commands {
         ) { it.session.view.dragThrough = !it.session.view.dragThrough },
     ) + listOf(
         // A volume, or its row with a construction line's (a pattern) or plane's (a mirror) picked with it.
-        Command(PATTERN, "Pattern", CREATE, Icons.Outlined.ViewWeek, forSelection = true, available = {
+        Command(PATTERN, "Pattern", CREATE, Icons.Outlined.ViewWeek, forSelection = true, inputs = PATTERN_INPUTS, available = {
             it.onPart { session -> session.repeatPicks(DatumGeometry.Line::class) != null }
         }) { workspace ->
             checkNotNull(workspace.session.repeatPicks(DatumGeometry.Line::class)).let { (repeated, along) ->
                 workspace.session.pattern(repeated, along)
             }
         },
-        Command(MIRROR, "Mirror", CREATE, Icons.Outlined.Flip, forSelection = true, available = {
+        Command(MIRROR, "Mirror", CREATE, Icons.Outlined.Flip, forSelection = true, inputs = MIRROR_INPUTS, available = {
             it.onPart { session -> session.repeatPicks(DatumGeometry.Plane::class) != null }
         }) { workspace ->
             checkNotNull(workspace.session.repeatPicks(DatumGeometry.Plane::class)).let { (repeated, plane) ->
@@ -697,10 +717,10 @@ object Commands {
     ) + copyAsInstanceCommand(CREATE) + suppressCommands(EDIT) + partMaterialCommand(CREATE) + patternPartsCommand(CREATE) +
         mirrorPartsCommand(CREATE) +
         Primitive.entries.map { primitive ->
-            Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }) {
+            Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }, inputs = primitive.sizes) {
                 it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
             }
-        } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }) {
+        } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }, inputs = SPHERE_INPUTS) {
             it.session.add("sphere", sphere(RADIUS))
         } + Command(ADD_CODE, "Add code element", CREATE, Icons.Outlined.Code, available = { it.hasPart() }) {
             // A volume written as code, its size a parameter, open to edit: the code beside the model.
@@ -896,6 +916,53 @@ private fun Session.selectedShown() = view.shownBy(view.selection)
 private const val SIZE = "20 mm"
 private const val RADIUS = "10 mm"
 
+/** What a fillet or a chamfer acts on. */
+private fun blendInputs(shape: BlendShape) = listOf(
+    ToolInput.Picks(
+        setOf(PickKind.EDGE, PickKind.FACE, PickKind.VOLUME),
+        "Pick edges, faces or volumes to ${if (shape == BlendShape.FILLET) "round" else "chamfer"}",
+    ),
+)
+
+/** What linking two faces [way] takes. */
+private fun linkInputs(way: FaceLinkWay) = listOf(
+    ToolInput.Picks(
+        setOf(PickKind.FACE),
+        when (way) {
+            FaceLinkWay.PARALLEL -> "Pick two flat faces"
+            FaceLinkWay.CONCENTRIC -> "Pick two round faces"
+            FaceLinkWay.TANGENT -> "Pick a round face and another face"
+            FaceLinkWay.DISTANCE, FaceLinkWay.COINCIDENT -> "Pick two parallel faces"
+        },
+    ),
+)
+
+private val SHELL_INPUTS = listOf(
+    ToolInput.Picks(setOf(PickKind.FACE, PickKind.VOLUME), "Pick the faces to open, or a volume to hollow"),
+    ToolInput.Size(SizeField.THICKNESS, SHELL_THICKNESS),
+)
+private val DRAFT_INPUTS =
+    listOf(ToolInput.Picks(setOf(PickKind.FACE), "Pick the faces to draft"), ToolInput.Size(SizeField.ANGLE, DRAFT_ANGLE))
+private val CUT_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT), "Pick the volumes to cut"))
+private val CUT_WITH_FACE_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), "Pick a flat face to cut with"))
+private val TURN_FACE_INPUTS = listOf(
+    ToolInput.Picks(setOf(PickKind.FACE, PickKind.EDGE, PickKind.FEATURE), "Pick a flat face, and an edge or a line to rotate it about"),
+)
+
+/** What a joint and its stops are made between. */
+private const val ON_TWO_PARTS = "Pick a face on each of two parts"
+private val JOIN_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE, PickKind.PART), ON_TWO_PARTS))
+private val STOPS_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), ON_TWO_PARTS))
+
+/** What a pattern or a mirror repeats, and what along or in. */
+private val REPEATED = setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT)
+private val PATTERN_INPUTS = listOf(
+    ToolInput.Picks(REPEATED, "Pick a volume and a construction line"),
+    ToolInput.Size(SizeField.COUNT, PATTERN_COUNT),
+)
+private val MIRROR_INPUTS = listOf(ToolInput.Picks(REPEATED, "Pick a volume and a construction plane"))
+private val SPHERE_INPUTS = listOf(ToolInput.Size(SizeField.RADIUS, RADIUS))
+
 /** What a code element added starts as: a box sized by a parameter, to change and build on. */
 private const val CODE_START = "val size by param(20.mm)\nval box by volume(box(size, size, size))\n"
 
@@ -926,6 +993,17 @@ private enum class Primitive(
         Operation.Cut(),
     ),
     BOSS(Commands.ADD_TO_BOX, "Add a box onto it", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.Add()),
+    ;
+
+    /** The sizes of what it adds, as its profile and its extent start. */
+    val sizes: List<ToolInput.Size> get() = when (profile) {
+        is ProfileDefinition.Rectangle -> listOf(
+            ToolInput.Size(SizeField.WIDTH, profile.width),
+            ToolInput.Size(SizeField.HEIGHT, profile.height),
+        )
+        is ProfileDefinition.Circle -> listOf(ToolInput.Size(SizeField.RADIUS, profile.radius))
+        else -> emptyList()
+    } + ToolInput.Size(SizeField.DISTANCE, SIZE)
 }
 
 /** The views a command or the view cube turns to, each by the direction it looks from. */

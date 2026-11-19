@@ -64,18 +64,24 @@ private fun product(
     return occurrences.drop(1).fold(made) { next, occurrence ->
         val motion = occurrence.first().let { use -> use.placing after first.first { it.solid == use.solid }.placing.inverse() }
         val name = unique(productName(occurrence), names)
-        if (motion.reflects) {
+        if (motion.reflects || first.first().placing.reflects) {
             imported(next, occurrence, file, name, holder(occurrence)).first
         } else {
             val (added, id) = next.addingPart(name, holder(occurrence))
             added.updatingPart(id) { it.copy(link = PartLink(source)) }.let { linked ->
-                linked.copy(places = linked.places + Joining.placeOf(id, motion))
+                // The instance stands where the file puts its product, as the part it links to does.
+                linked.copy(places = linked.places + Joining.placeOf(id, occurrence.first().placing))
             }
         }
     }
 }
 
-/** [document] with a part named [name] in [assembly], of each of [occurrence]'s solids imported from [file]; and its id. */
+/**
+ * [document] with a part named [name] in [assembly], of each of [occurrence]'s solids imported from [file]; and its id.
+ * The part stands where the file places its product, its solids in the product's own coordinates, so its origin is the
+ * product's as the file writes it. A product the file mirrors into place, which a part's place cannot hold, stands at the
+ * assembly's origin, its solids carried where the file puts them.
+ */
 private fun imported(
     document: Document,
     occurrence: List<SolidUse>,
@@ -84,9 +90,15 @@ private fun imported(
     assembly: AssemblyId?,
 ): Pair<Document, PartId> {
     val (added, id) = document.addingPart(name, assembly)
-    return added.updatingPart(id) { part ->
-        occurrence.fold(part) { into, use -> into.adding(use.name, ImportedFeature(file, use.step, use.placing.numbers())).first }
-    } to id
+    val place = occurrence.first().placing.takeUnless { it.reflects } ?: Transform.IDENTITY
+    val within = place.inverse()
+    val made = added.updatingPart(id) { part ->
+        occurrence.fold(part) { into, use ->
+            val own = if (place == Transform.IDENTITY) use.placing else within after use.placing
+            into.adding(use.name, ImportedFeature(file, use.step, own.numbers())).first
+        }
+    }
+    return (if (place == Transform.IDENTITY) made else made.copy(places = made.places + Joining.placeOf(id, place))) to id
 }
 
 /** The name of the product used in [occurrence]: its solid's, where it holds one, or else the use's. */

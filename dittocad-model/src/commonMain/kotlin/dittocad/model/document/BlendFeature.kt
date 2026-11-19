@@ -14,6 +14,7 @@ import kotlinx.serialization.Serializable
  * only their edges are blended (format 114). Each of [chains] is a chain of linked edges picked whole, as a double click
  * picks a loop: blended as the chain is on the volume the features before the blend leave, so a feature put before it,
  * as a corner round, adds the edges it makes to the chain, as picking the chain then would have (report 642, format 119).
+ * Each of [forks] is one half of it a cut divided (format 129): linked, it takes [size]; unlinked, a size of its own.
  */
 @Serializable
 @SerialName("blend")
@@ -26,7 +27,18 @@ data class BlendFeature(
     val chain: Boolean = false,
     val on: List<BodyId> = emptyList(),
     val chains: List<EdgeChain> = emptyList(),
+    val forks: List<BlendFork> = emptyList(),
 ) : FeatureDefinition {
+
+    /** Its size on the half of it [at] bounds: that half's own, where it is unlinked, else its own [size]. */
+    fun sizeAt(at: FaceReference?): String = forks.firstOrNull { it.at == at && !it.linked }?.size ?: size
+
+    /** It with the half [at] bounds given [size] of its own, unlinked; any other half is left as it was. */
+    fun unlinking(at: FaceReference, size: String = sizeAt(at)): BlendFeature =
+        copy(forks = forks.filter { it.at != at } + BlendFork(at, size, linked = false))
+
+    /** It with the half [at] bounds linked again to its own size: the size that half had is kept, not lost. */
+    fun relinking(at: FaceReference): BlendFeature = copy(forks = forks.map { if (it.at == at) it.copy(linked = true) else it })
 
     /** Every edge it names: those picked alone and those of its chains as they were picked. */
     val edgesNamed: List<EdgeReference> get() = edges + chains.flatMap { it.edges }
@@ -38,7 +50,7 @@ data class BlendFeature(
 
     override val heldTo: List<BodyId>? get() = on.takeIf { it.isNotEmpty() }
 
-    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(size)
+    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(size) + forks.flatMap { namesIn(it.size) }
 
     // A chain without the face it keeps to is no chain: its edges are kept, each alone.
     override fun without(reference: FeatureReference): BlendFeature? = when (reference) {
@@ -61,6 +73,7 @@ data class BlendFeature(
     override fun repointing(from: FaceReference, to: FaceReference) = copy(
         edges = edges.map { it.repointed(from, to) },
         faces = faces.map { it.repointed(from, to) },
+        forks = forks.map { it.copy(at = it.at.repointed(from, to)) },
         chains = chains.map { chain -> EdgeChain(chain.edges.map { it.repointed(from, to) }, chain.along.repointed(from, to)) },
     )
 
@@ -76,3 +89,12 @@ data class BlendFeature(
  */
 @Serializable
 data class EdgeChain(val edges: List<EdgeReference>, val along: FaceReference)
+
+/**
+ * One half of a blend that a cut divided the volume it rounds into (owner, 2026-11-19): the piece of that volume the
+ * cut's wall [at] bounds, and no other half does. The blend is never split or rewritten for it: [linked], the half takes
+ * the blend's own size, as before the cut; unlinked, its own [size], which is kept while it is linked again, so nothing
+ * is lost. Where no such piece is there, as when the cut is gone, it does nothing and stays, holding its size.
+ */
+@Serializable
+data class BlendFork(val at: FaceReference, val size: String, val linked: Boolean = true)

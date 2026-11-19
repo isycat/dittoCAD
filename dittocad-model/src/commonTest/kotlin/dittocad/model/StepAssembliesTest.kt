@@ -70,6 +70,33 @@ class StepAssembliesTest {
         assertTrue(copied.bounds.max.distanceTo(max) < 1e-6, "${copied.bounds} against $max")
     }
 
+    /**
+     * A product the file places away from the assembly's origin opens as a part standing there: its origin, where the
+     * move handle of the part stands, is the product's origin as the file writes it, its solids in the product's own
+     * coordinates. Before, the part stood at the assembly's origin and its solid carried the whole placing, so the handle
+     * of a car's tyre stood under the car's floor, two hundred millimetres from the tyre.
+     */
+    @Test
+    fun aPartStandsWhereTheFilePlacesItsProduct() {
+        val placed = listOf(
+            SolidUse("Plate", solids[0].step, Transform.IDENTITY, solid = 1, occurrence = "1"),
+            SolidUse("Peg", solids[1].step, turned, solid = 2, occurrence = "2"),
+        )
+        val document = assertNotNull(assemblyOf(placed, "Kit.step"))
+        val peg = document.parts.single { it.name == "Peg" }
+        val at = Joining.placementOf(document, peg.id)
+        assertTrue(
+            at.translation.distanceTo(turned.translation) < 1e-9,
+            "the peg's origin ${at.translation}, the file's ${turned.translation}",
+        )
+        assertTrue(at.direction(Vec3.X).distanceTo(turned.direction(Vec3.X)) < 1e-9, "the peg's x axis ${at.direction(Vec3.X)}")
+        // Its solid in the product's own coordinates, and where the file puts it once placed.
+        val own = evaluator.evaluate(document, peg.id).bodies.values.single().bounds
+        val unplaced = evaluator.evaluate(Part(name = "Kit").adding("Peg", ImportedFeature("Kit.step", solids[1].step)).first)
+            .bodies.values.single().bounds
+        assertTrue(own.min.distanceTo(unplaced.min) < 1e-6 && own.max.distanceTo(unplaced.max) < 1e-6, "$own against $unplaced")
+    }
+
     /** Owner report 460: sub-assemblies open as assemblies, nested as the file nests them, never as composite elements. */
     @Test
     fun subAssembliesAreAssembliesNestedAsTheFileNestsThem() {
@@ -103,7 +130,13 @@ class StepAssembliesTest {
             assertEquals(count, document.parts.size)
             val joined = Joining.placed(document, { emptyList() }, emptyMap())
             assertEquals(emptyMap(), joined.problems)
-            assertTrue(joined.placements.values.all { it == Transform.IDENTITY }, "$count parts, each where the file put it")
+            val unmoved = joined.placements.all { (part, at) -> at == Joining.placementOf(document, part) }
+            assertTrue(unmoved, "$count parts, each where the file put it")
+            assertEquals(
+                (1..count).map { 20.0 * it },
+                document.parts.map { Joining.placementOf(document, it.id).translation.x },
+                "each part's origin where the file places its product",
+            )
             assertEquals(Transform.IDENTITY, Transform.IDENTITY.inverse(), "seen from one another, none moved")
         }
     }

@@ -32,10 +32,20 @@ data class Rgb(val red: Int, val green: Int, val blue: Int) {
 /**
  * How a surface answers light besides its colour, each from 0 to 1: how [metallic] it is, a metal mirroring what is
  * round it in its own colour; its [roughness], from polished to matt; the colour it glows in whatever the light
- * ([emissive], black for none); and its [opacity], how much of what is behind it it hides. [PLAIN] is a colour's alone.
+ * ([emissive], black for none) and how strongly, [glowIntensity] times that colour, up to [MOST_GLOW]; and its
+ * [opacity], how much of what is behind it it hides. [PLAIN] is a colour's alone.
  */
-data class Finish(val metallic: Double = 0.0, val roughness: Double = ROUGHNESS, val emissive: Rgb = NO_GLOW, val opacity: Double = 1.0) {
+data class Finish(
+    val metallic: Double = 0.0,
+    val roughness: Double = ROUGHNESS,
+    val emissive: Rgb = NO_GLOW,
+    val opacity: Double = 1.0,
+    val glowIntensity: Double = 1.0,
+) {
     companion object {
+        /** The most a glow's intensity goes to: ten times its colour, past which it is white whatever the colour. */
+        const val MOST_GLOW = 10.0
+
         /** How rough a surface is where nothing says: as the view has always lit volumes. */
         const val ROUGHNESS = 0.5
         val NO_GLOW = Rgb(0, 0, 0)

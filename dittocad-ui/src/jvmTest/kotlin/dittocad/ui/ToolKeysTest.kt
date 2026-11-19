@@ -106,6 +106,19 @@ class ToolKeysTest {
     }
 
     @Test
+    fun everySketchToolWithAHoldMenuHeldAndLetGoUnusedOpensIt() {
+        part.newSketch()
+        SketchWays.ALL.forEach { menu ->
+            keys.down(workspace, "K", menu.tool)
+            keys.recognise(workspace, checkNotNull(keys.held))
+            keys.up(workspace, "K")
+            assertEquals(menu, workspace.holdMenus.open, "${menu.tool}: held and let go unused, its menu opens")
+            workspace.holdMenus.close()
+            part.view.sketch.use(SketchTool.SELECT)
+        }
+    }
+
+    @Test
     fun aSketchToolHeldAndLetGoUnusedOpensItsMenuAndUsedDoesNot() {
         part.newSketch()
         val circle = SketchCommands.toolCommand(SketchTool.CIRCLE)

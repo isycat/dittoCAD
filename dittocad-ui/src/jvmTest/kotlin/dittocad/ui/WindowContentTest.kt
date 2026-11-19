@@ -429,10 +429,16 @@ class WindowContentTest {
         assertEquals(Projection.ORTHOGRAPHIC, session.view.camera.projection, "framing keeps the choice")
         workspace.newDocument()
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(workspace.front).view.camera.projection, "a new part takes the choice")
-        // The lasting preferences are in Settings, View, not in the eye's menu (owner report 499).
+        // The lasting preferences are in Settings, View, not in the eye's menu (owner report 499), but for what the
+        // view orbits about, which the menu keeps too (owner, 2026-11-19).
         onNodeWithTag(VIEW_MENU).performClick()
-        listOf("Show only significant sizes", "Orbit around", "Handles", "Smooth edges", "Selection through objects")
+        listOf("Show only significant sizes", "Handles", "Smooth edges", "Selection through objects")
             .forEach { onNodeWithText(it).assertDoesNotExist() }
+        onNodeWithText(ORBIT_TITLE).assertExists()
+        ORBITS.forEach { (about, _) -> onNodeWithTag("$VIEW_MENU:$ORBIT_CHOICE:${about.name}").assertExists() }
+        onNodeWithTag("$VIEW_MENU:$ORBIT_CHOICE:${OrbitAbout.CURSOR.name}").performClick()
+        assertEquals(OrbitAbout.CURSOR, session.view.orbitAbout, "the menu sets what the view orbits about")
+        onNodeWithTag(VIEW_MENU).performClick()
         onNodeWithTag("$VIEW_MENU:GRID").assertExists()
         val next = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences)
         assertEquals(Projection.ORTHOGRAPHIC, checkNotNull(next.front).view.camera.projection, "the choice is kept between runs")

@@ -283,14 +283,18 @@ private class Making(private val feature: Feature, private val scene: Scene) {
      * the edge and 1/sin(α/2) − 1 of a fillet's radius, so each millimetre it is dragged sets the size by the inverse.
      */
     fun blendsOf(definition: BlendFeature, parameters: Map<String, Quantity>): List<Handle> {
-        val size = quantityOf(definition.size, parameters, Dimension.LENGTH)?.value ?: return emptyList()
         val (name, field) = when (definition.shape) {
             BlendShape.FILLET -> HandleName.RADIUS to SizeField.RADIUS
             BlendShape.CHAMFER -> HandleName.DISTANCE to SizeField.DISTANCE
         }
         val prefix = "${feature.id.value}["
-        return MadeFaces.of(scene).of(feature.id).filter { it.mesh.face.name.value.startsWith(prefix) }.map { it.body.id to it.mesh }
-            .mapNotNull { (body, made) ->
+        return MadeFaces.of(scene).of(feature.id).filter { it.mesh.face.name.value.startsWith(prefix) }
+            .mapNotNull { found ->
+                val (body, made) = found.body.id to found.mesh
+                // On a half a cut divided and the user unlinked, the half's own size (owner, 2026-11-19).
+                val forked = halfOf(definition, found.body.body, made.face)
+                val written = definition.sizeAt(forked)
+                val size = quantityOf(written, parameters, Dimension.LENGTH)?.value ?: return@mapNotNull null
                 val (at, normal) = arrowOn(made) ?: return@mapNotNull null
                 val (first, second) = sidesOf(made.face.name.value.removePrefix(prefix))
                     ?.map { side ->
@@ -307,7 +311,8 @@ private class Making(private val feature: Feature, private val scene: Scene) {
                 // Below the plane of a face it meets, the edge stood out: the face goes in as the size grows.
                 val out = normal * sign((at - first.second) dot n1).let { if (it == 0.0) -1.0 else it }
                 val term =
-                    numberTermOf(Target.Size(field), definition.size, parameters, 1 / share, Dimension.LENGTH) ?: return@mapNotNull null
+                    numberTermOf(forked?.let(Target::Half) ?: Target.Size(field), written, parameters, 1 / share, Dimension.LENGTH)
+                        ?: return@mapNotNull null
                 Handle(
                     name,
                     at,
