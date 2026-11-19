@@ -299,23 +299,53 @@ private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base =
 
 private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
-    val curve = coedge.edge.curve
     var before: Vec2? = null
-    return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
-        sum + along(curve, a, b, areaAlone) { passing ->
-            val uv = surface.parametersBeside(passing.point, before).also { before = it }
-            val foot = surface.footRate(uv, passing.point, passing.rate)
-            val du = foot?.x ?: surface.uRate(uv, passing.rate)
-            val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
-            when {
-                // At the point a patch closes to, where `H` is summed from, u is anything and `H` nothing.
-                du == 0.0 || (uv.y == base && !du.isFinite()) -> Integrals.ZERO
-                area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
-                else -> across(base, uv, crossing?.patch) * du
-            } + if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
-        }
+    val at = { passing: Passing ->
+        val uv = surface.parametersBeside(passing.point, before).also { before = it }
+        val foot = surface.footRate(uv, passing.point, passing.rate)
+        val du = foot?.x ?: surface.uRate(uv, passing.rate)
+        val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
+        when {
+            // At the point a patch closes to, where `H` is summed from, u is anything and `H` nothing; along a side of a
+            // patch drawn to a point its parameters have no rate.
+            du == 0.0 || du.isNaN() || (uv.y == base && !du.isFinite()) -> Integrals.ZERO
+            area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
+            else -> across(base, uv, crossing?.patch) * du
+        } + if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
     }
+    return bridged(coedge, pieces(coedge), areaAlone, at)
 }
+
+/** [coedge] summed by [at] along its curve's [pieces], and across from its vertices to where its curve ends ([bridge]). */
+private fun Face.bridged(coedge: Coedge, pieces: List<Double>, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals {
+    val curve = coedge.edge.curve
+    val own = pieces.zipWithNext().fold(Integrals.ZERO) { sum, (a, b) -> sum + along(curve, a, b, areaAlone, at) }
+    if (coedge.edge.endGap <= BRIDGED) return own
+    val (from, to) = coedge.startParameter to coedge.endParameter
+    // A bridge is summed as at its curve's end: on a surface closed along u its curve's parameter says on which turn.
+    val reaching = bridge(coedge.startVertex.position, curve.point(from), areaAlone) { at(Passing(from, it.point, it.rate)) }
+    return reaching + own + bridge(curve.point(to), coedge.endVertex.position, areaAlone) { at(Passing(to, it.point, it.rate)) }
+}
+
+/**
+ * What the straight way between [from] and [to] adds, where an edge's curve stops short of its vertex or runs past it:
+ * a file, or a cut through a file's loose edges, leaves a vertex off its edges' curves, up to as far as they stray (a
+ * face grazing a block's edge written 1.5 µm off its faces crosses it at a third of a degree, and the cut's vertex lay
+ * 0.12 mm off each curve that met there). Summed only to the curves' ends, each face's boundary was open by that gap
+ * and the solid's volume came out less than nothing. Every face that meets the edge sums the same way, the other face
+ * the other way round, so the solid closes as its vertices do.
+ */
+private fun Face.bridge(from: Vec3, to: Vec3, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals {
+    val gap = to - from
+    val length = gap.length
+    if (length <= BRIDGED) return Integrals.ZERO
+    return along(Line(from, gap / length), 0.0, length, areaAlone, at)
+}
+
+// How far a curve's end may lie from its vertex for the gap to add nothing worth summing: as near as an edge lies on its
+// surface for its strip to be nothing. A bridge of half a nanometre along a patch's collapsed side, where its parameters
+// have no rate, summed to no number at all.
+private const val BRIDGED = ON_SURFACE
 
 /**
  * The parameters of [p], searched for first from [before], those of the point the edge was last summed at, where the
@@ -513,25 +543,23 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
         if (inRuns(curve)) listOf(from, to) else breaks(curve, from, to)
     }
     var before: Vec2? = null
-    return pieces.zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
-        sum + along(curve, a, b, areaAlone = false) { passing ->
-            // On the patch itself a point's parameters are stepped to in fewer evaluations from its spread than from a
-            // point of the rule half an edge away; set off from it, each asks its whole search twice over.
-            val uv = (if (surface is OffsetSurface) surface.parametersBeside(passing.point, before) else surface.parameters(passing.point))
-                .also { before = it }
-            val (du, dv) = surface.derivatives(uv)
-            val normal = du cross dv
-            val foot = surface.footRate(uv, passing.point, passing.rate)
-            val vRate = foot?.y ?: (((du cross passing.rate) dot normal) / (normal dot normal))
-            val strip = surface.stripAt(uv, passing, foot)
-            strip + if (vRate == 0.0) {
-                Integrals.ZERO
-            } else {
-                between(patch.breaksU, crossing.base, drawn(passing.t, uv.x), patch.periodU).zipWithNext()
-                    .fold(Integrals.ZERO) { inner, (low, high) ->
-                        inner + acrossPiece(exactAlongU(patch), low, high) { u -> Vec2(u, uv.y) }
-                    } * -vRate
-            }
+    return bridged(coedge, pieces, areaAlone = false) { passing ->
+        // On the patch itself a point's parameters are stepped to in fewer evaluations from its spread than from a
+        // point of the rule half an edge away; set off from it, each asks its whole search twice over.
+        val uv = (if (surface is OffsetSurface) surface.parametersBeside(passing.point, before) else surface.parameters(passing.point))
+            .also { before = it }
+        val (du, dv) = surface.derivatives(uv)
+        val normal = du cross dv
+        val foot = surface.footRate(uv, passing.point, passing.rate)
+        val vRate = foot?.y ?: (((du cross passing.rate) dot normal) / (normal dot normal))
+        val strip = surface.stripAt(uv, passing, foot)
+        strip + if (vRate == 0.0) {
+            Integrals.ZERO
+        } else {
+            between(patch.breaksU, crossing.base, drawn(passing.t, uv.x), patch.periodU).zipWithNext()
+                .fold(Integrals.ZERO) { inner, (low, high) ->
+                    inner + acrossPiece(exactAlongU(patch), low, high) { u -> Vec2(u, uv.y) }
+                } * -vRate
         }
     }
 }
@@ -592,24 +620,21 @@ internal fun emptiestGap(loops: List<List<Vec2>>, turn: Double, forward: Boolean
  */
 private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean): Integrals {
     val torus = surface as Torus
-    val curve = coedge.edge.curve
-    return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
-        sum + along(curve, a, b, areaAlone) { passing ->
-            val uv = torus.parameters(passing.point)
-            val (du, dv) = torus.derivatives(uv)
-            val normal = du cross dv
-            val foot = surface.footRate(uv, passing.point, passing.rate)
-            val vRate = foot?.y ?: (((du cross passing.rate) dot normal) / (normal dot normal))
-            val strip = if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
-            val u = wrapped(uv.x, from, TWO_PI)
-            strip + when {
-                vRate == 0.0 -> Integrals.ZERO
-                areaAlone -> {
-                    val width = torus.minor * (torus.major + torus.minor * cos(uv.y)) * (u - from)
-                    Integrals(0.0, (if (forward) width else -width) * -vRate, Vec3.ZERO)
-                }
-                else -> acrossFrom(from, u, EIGHT_POINT) { s -> integrands(Vec2(s, uv.y)) } * -vRate
+    return bridged(coedge, pieces(coedge), areaAlone) { passing ->
+        val uv = torus.parameters(passing.point)
+        val (du, dv) = torus.derivatives(uv)
+        val normal = du cross dv
+        val foot = surface.footRate(uv, passing.point, passing.rate)
+        val vRate = foot?.y ?: (((du cross passing.rate) dot normal) / (normal dot normal))
+        val strip = if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
+        val u = wrapped(uv.x, from, TWO_PI)
+        strip + when {
+            vRate == 0.0 -> Integrals.ZERO
+            areaAlone -> {
+                val width = torus.minor * (torus.major + torus.minor * cos(uv.y)) * (u - from)
+                Integrals(0.0, (if (forward) width else -width) * -vRate, Vec3.ZERO)
             }
+            else -> acrossFrom(from, u, EIGHT_POINT) { s -> integrands(Vec2(s, uv.y)) } * -vRate
         }
     }
 }

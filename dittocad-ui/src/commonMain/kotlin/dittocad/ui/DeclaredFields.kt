@@ -17,6 +17,8 @@ import dittocad.code.units.Dimension
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.Placement
 import dittocad.model.evaluation.made
 import dittocad.viewport.FaceKey
 
@@ -33,10 +35,14 @@ internal fun Session.setNumber(feature: FeatureId, input: ToolInput.Number, writ
  * Makes [feature] [definition], as choosing an option or placing a point does. Turned to an operation that splits from
  * one that does not, or back, its pieces go apart or together with it: apart where it cuts, never where it adds.
  */
-internal fun Session.setDefinition(feature: FeatureId, definition: FeatureDefinition) = update(feature) {
-    val splits = definition.operation?.splits == true
-    // A face move is named anew for what it now is, an extension or a cut, where it kept the name it was given.
-    it.made(definition).copy(apart = if (splits != (it.definition.operation?.splits == true)) splits else it.apart)
+internal fun Session.setDefinition(feature: FeatureId, definition: FeatureDefinition) {
+    update(feature) {
+        val splits = definition.operation?.splits == true
+        // A face move is named anew for what it now is, an extension or a cut, where it kept the name it was given.
+        it.made(definition).copy(apart = if (splits != (it.definition.operation?.splits == true)) splits else it.apart)
+    }
+    // A pattern set along a path is placed by its curves: a face or edge clicked has nothing left to give it.
+    if (view.pickingFace == feature && (definition as? PatternFeature)?.placement is Placement.Path) view.pickingFace = null
 }
 
 /**

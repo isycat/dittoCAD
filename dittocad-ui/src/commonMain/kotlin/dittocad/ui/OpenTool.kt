@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.Feature
+import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.FeatureOutcome
 
 /**
@@ -93,12 +94,16 @@ sealed interface OpenTool {
     }
 }
 
-/** The tool open in the part, where one is: the move tool first, then whatever waits for a pick on the model. */
+/**
+ * The tool open in the part, where one is: the move tool first, then whatever waits for a pick on the model. A feature
+ * open in its context that waits for a pick of its own, as a pattern made without its line does, is that feature's tool:
+ * the pick is one more input to it, and Enter applies it as it stands.
+ */
 internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: view.cut?.let(OpenTool::Cut)
     ?: view.construct?.let(OpenTool::Construct) ?: view.waiting?.let(OpenTool::Awaiting) ?: when {
     view.reaching != null -> OpenTool.Reach
-    view.pickingFace != null -> OpenTool.PickFace
-    view.pickingCurves != null -> OpenTool.PickCurves
+    view.pickingFace != null && view.pickingFace != view.inContext?.feature -> OpenTool.PickFace
+    view.pickingCurves != null && view.pickingCurves?.feature != view.inContext?.feature -> OpenTool.PickCurves
     view.sketch.feature == null -> view.inContext?.let { part.featureOrNull(it.feature) }?.let(OpenTool::Operation)
     else -> null
 }
@@ -173,6 +178,7 @@ private fun Session.applyOperation() {
     // What cannot be made is not applied: the tool stays open, its values there to change and its picks to make, the
     // reason said (report 637).
     (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let { return view.announce(Units.written(it.problem.said)) }
+    endOwnWait(feature)
     view.enter(view.editing)
     view.select(Selection.Feature(feature))
 }
@@ -180,6 +186,7 @@ private fun Session.applyOperation() {
 /** Takes back all done in the feature open in its own context, its making too where it opened as made, and leaves it. */
 internal fun Session.cancelOperation() {
     val from = operationFrom ?: return
+    view.operation?.let(::endOwnWait)
     // What it was made from is picked again, as if it had never been made.
     val picked = making?.takeIf { view.operation in it.features }?.from
     view.opening = null
@@ -188,6 +195,12 @@ internal fun Session.cancelOperation() {
     making = null
     view.enter(view.editing)
     picked?.let(view::select)
+}
+
+/** Ends a wait for a pick that [feature], open in its context, has of its own, as its tool ends. */
+private fun Session.endOwnWait(feature: FeatureId) {
+    if (view.pickingFace == feature) view.pickingFace = null
+    if (view.pickingCurves?.feature == feature) view.pickingCurves = null
 }
 
 /** The keys a command is bound to, as the keymap writes them, for buttons to name; null for a command without. */

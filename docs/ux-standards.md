@@ -602,7 +602,7 @@ Already built, each held by its test:
 - F2 renames what is selected, Enter opens it, Delete deletes it: StandardKeysTest;
 - while a text field, the palette or anything else has the keyboard, every key it types or edits with is its own, AltGr (Ctrl+Alt) too; only Ctrl+Space, Ctrl+Tab and Ctrl+Shift+Tab reach the keymap past it (report 640): TypedKeysTest;
 - turning, moving or zooming the view never takes the keyboard from a field, the picks or the tool: only a click does (report 644): ConfirmToolTest;
-- whatever a command makes opens as a tool, however the command was started: Enter applies it, Escape takes it back; a tool still waiting for picks says what it waits for (report 658): EveryToolEndsTest;
+- whatever a command makes opens as a tool, however the command was started: Enter applies it, Escape takes it back; a tool still waiting for picks says what it waits for (report 658): EveryToolEndsTest. What is made waiting for a pick of its own it can do without, as a pattern made without its line waits for one, is open as its tool all the while: Enter applies it as it stands, Escape takes it back (RepeatCommandTest);
 - a key for the selection that cannot act on what is picked says why and what to pick, never nothing; M moves whatever is picked: one face in the move tool, its own location and rotation; several faces as Move face (report 649): SelectionKeysTest;
 - a double click on a face, a vertex or a construction item selects what it belongs to whole, and a second one opens
   that, one edit context at a time: ClimbingTest (report 292);

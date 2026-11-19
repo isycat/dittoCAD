@@ -18,9 +18,10 @@ import java.awt.event.MouseEvent
 
 internal const val FILLET_ENTER = "fillet-enter"
 internal const val MENU_ESCAPE = "menu-escape"
+internal const val BUG_REPORT = "bug-report"
 
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
-internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE)
+internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT)
 
 /**
  * The component of [window] the interface hears keys on, as the system hands them over where the window has the
@@ -145,6 +146,41 @@ internal fun menuEscape(
     if (!palette) stop("after the menu closed, Ctrl+Space opened no palette: the window lost the keys")
     press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
     println("Window check: $MENU_ESCAPE: after it, Ctrl+Space opened the palette")
+}
+
+/**
+ * `bug-report` (docs/ux-standards.md §10, F12): in a new document's box, F12 handed over as the system hands keys over
+ * takes the window's picture and opens the bug report's dialog, its description taking the keys; Escape closes it,
+ * no report left being written.
+ */
+internal fun bugReport(
+    workspace: Workspace,
+    target: Component,
+    onWindow: (() -> Unit) -> Unit,
+    waitUntil: (String, () -> Boolean) -> Unit,
+    stop: (String) -> Nothing,
+) {
+    val reporting = workspace.reporting ?: stop("the window keeps no bug reports")
+    var session: Session? = null
+    onWindow {
+        workspace.newDocument()
+        val made = checkNotNull(workspace.front)
+        made.change(made.part.adding(BOX, ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first)
+        session = made
+    }
+    val box = checkNotNull(session)
+    waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
+    onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
+    press(target, onWindow, KeyEvent.VK_F12, KeyEvent.CHAR_UNDEFINED)
+    waitUntil("the bug report's dialog open") { reporting.draft != null }
+    waitUntil("its description taking the keys") { workspace.keysOwned }
+    println("Window check: $BUG_REPORT: F12 opened the dialog with the description taking the keys")
+    press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
+    var closed = false
+    repeat(CLOSE_TRIES) { if (!closed) onWindow { closed = reporting.draft == null }.also { Thread.sleep(TRY_MILLIS) } }
+    if (!closed) stop("Escape left the bug report's dialog open")
+    if (reporting.busy) stop("Escape left a report being written")
+    println("Window check: $BUG_REPORT: Escape closed it")
 }
 
 /** [code] pressed, typed where it types [char], and let go, with [modifiers], as the system hands a key to [target]. */

@@ -80,6 +80,43 @@ class RepeatCommandTest {
     }
 
     @Test
+    fun aPatternMadeWithoutItsLineOpensAsItsToolWhichEnterAppliesAndEscapeTakesBack() {
+        session.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(workspace.runCommand(Commands.PATTERN))
+        val pattern = session.part.features.last().id
+        assertEquals(pattern, session.view.pickingFace, "waiting for a line or face to place it")
+        assertEquals(pattern, session.view.inContext?.feature, "open as its tool")
+        assertTrue(session.toolOpen, "Enter and Escape are the tool's")
+        session.applyTool()
+        assertEquals(pattern, session.part.features.last().id, "applied, kept")
+        assertNull(session.view.pickingFace, "no wait left once applied")
+        assertNull(session.view.inContext, "closed")
+        session.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(workspace.runCommand(Commands.PATTERN))
+        val count = session.part.features.size
+        session.cancelTool()
+        assertEquals(count - 1, session.part.features.size, "cancelled, its making taken back")
+        assertNull(session.view.pickingFace, "no wait left once cancelled")
+    }
+
+    @Test
+    fun aPatternSetAlongAPathNoLongerWaitsForALine() {
+        var path = SketchDefinition()
+        val (start, end) = listOf(0.0 to 0.0, 0.0 to 40.0).map { (x, y) -> path.addingPoint(x, y).also { path = it.first }.second }
+        val line = path.addingCurve { SketchCurve.Line(it, start, end) }.also { path = it.first }.second
+        val sketched = Session(Part().adding("block", block).first.adding("path", SketchFeature(path)).first, "path")
+        sketched.view.select(Selection.Body(BodyId("F1")))
+        assertTrue(Workspace(sketched).runCommand(Commands.PATTERN))
+        val pattern = sketched.part.features.last()
+        assertEquals(pattern.id, sketched.view.pickingFace, "waiting for a line")
+        sketched.setDefinition(
+            pattern.id,
+            (pattern.definition as PatternFeature).copy(placement = Placement.Path(FeatureId("F2"), listOf(line))),
+        )
+        assertNull(sketched.view.pickingFace, "placed by the path, nothing left for a click to give it")
+    }
+
+    @Test
     fun aPatternIsPlacedAlongASketchedPathInTheInspector() = uiTest {
         var path = SketchDefinition()
         val (start, end) = listOf(0.0 to 0.0, 0.0 to 40.0).map { (x, y) -> path.addingPoint(x, y).also { path = it.first }.second }

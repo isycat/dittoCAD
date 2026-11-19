@@ -272,6 +272,9 @@ internal class UiRun(
     /** Whether keys are pressed with Shift held, as [ctrlHeld] is for Ctrl. */
     var shiftHeld = false
 
+    /** Whether keys are pressed with Alt held, as [shiftHeld] is for Shift. */
+    var altHeld = false
+
     @OptIn(InternalComposeUiApi::class)
     private fun sendCtrl(down: Boolean) {
         val id = if (down) KeyEvent.KEY_PRESSED else KeyEvent.KEY_RELEASED
@@ -708,11 +711,20 @@ internal class UiRun(
         step(what) {
             val now = time / NANOS_PER_MILLI
             fun send(id: Int, type: KeyEventType, keyCode: Int = code) {
-                val modifiers = (if (ctrlHeld) KeyEvent.CTRL_DOWN_MASK else 0) or (if (shiftHeld) KeyEvent.SHIFT_DOWN_MASK else 0)
+                val modifiers = (if (ctrlHeld) KeyEvent.CTRL_DOWN_MASK else 0) or (if (shiftHeld) KeyEvent.SHIFT_DOWN_MASK else 0) or
+                    (if (altHeld) KeyEvent.ALT_DOWN_MASK else 0)
                 val awt = KeyEvent(keySource, id, now, modifiers, keyCode, char)
                 val point = if (char == KeyEvent.CHAR_UNDEFINED) 0 else char.code
                 val event =
-                    ComposeKeyEvent(Key(keyCode), type, point, isCtrlPressed = ctrlHeld, isShiftPressed = shiftHeld, nativeEvent = awt)
+                    ComposeKeyEvent(
+                        Key(keyCode),
+                        type,
+                        point,
+                        isCtrlPressed = ctrlHeld,
+                        isShiftPressed = shiftHeld,
+                        isAltPressed = altHeld,
+                        nativeEvent = awt,
+                    )
                 scene.sendKeyEvent(event)
             }
             send(KeyEvent.KEY_PRESSED, KeyEventType.KeyDown)

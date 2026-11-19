@@ -22,6 +22,7 @@ import dittocad.ui.EngineThread
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
+import dittocad.ui.ModelDrawing
 import dittocad.ui.ModelSurface
 import dittocad.ui.Selection
 import dittocad.ui.Session
@@ -36,6 +37,7 @@ import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.imageio.ImageIO
@@ -119,8 +121,7 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     val pace = PointerPace.install()
     val surface = surfaceDrawing({ awtWindow }, java.awt.Color(DittoColorScheme.background.toArgb()))
     val kept = Files.createTempDirectory("dittocad-window-check")
-    val workspace =
-        Workspace(null, FilePreferences(kept.resolve("preferences.properties")), DesktopFiles { null }, EngineThread(), null, surface)
+    val workspace = checkWorkspace(kept, surface) { awtWindow }
     var layer: SkiaLayer? = null
     // Anything that fails anywhere while the check runs fails it: in the app it would be said and take back what the
     // user was doing.
@@ -220,6 +221,17 @@ private fun recovered(
     println("Window check: a failure in the window's composition wrote ${titles.size} documents and reopened them: $again")
 }
 
+/** The check's workspace, its preferences and bug reports kept in this run's own folder [kept], as the app keeps them. */
+private fun checkWorkspace(kept: Path, surface: ModelDrawing, window: () -> java.awt.Window?) = Workspace(
+    null,
+    FilePreferences(kept.resolve("preferences.properties")),
+    DesktopFiles { null },
+    EngineThread(),
+    null,
+    surface,
+    bugReports = reportsIn(kept, surface, window),
+)
+
 /** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */
 private fun windowEdits(workspace: Workspace, edits: List<String>, window: java.awt.Window) {
     edits.firstOrNull { it !in WINDOW_EDITS }?.let { stop("unknown --ui-edit $it") }
@@ -237,6 +249,7 @@ private fun windowEdits(workspace: Workspace, edits: List<String>, window: java.
         when (edit) {
             FILLET_ENTER -> filletEnter(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
             MENU_ESCAPE -> menuEscape(workspace, window, onWindow, waitUntil) { stop("$edit: $it") }
+            BUG_REPORT -> bugReport(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
         }
     }
 }

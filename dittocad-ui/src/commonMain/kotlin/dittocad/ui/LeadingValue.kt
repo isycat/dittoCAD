@@ -82,9 +82,17 @@ internal fun Session.made(id: FeatureId) {
 internal fun Session.openMadeAsTool() {
     val id = view.lastMade?.takeIf { part.featureOrNull(it) != null } ?: return
     view.lastMade = null
-    // Anything open already, a tool, a wait for a pick or a sketch, stays as it is.
-    if ((openTool() != null && view.operation != id) || view.sketch.feature != null) return
+    // Anything open already, a tool, a wait for a pick or a sketch, stays as it is; a wait for a pick of its own, as a
+    // pattern made without its line waits for one, is part of its tool, which Enter applies once the wait ends.
+    val ownWait = view.pickingFace == id || view.pickingCurves?.feature == id
+    val otherOpen = openTool() != null && view.operation != id
+    if ((otherOpen && !ownWait) || view.sketch.feature != null) return
+    val (face, curves) = view.pickingFace to view.pickingCurves
     if (view.operation != id) view.enter(view.editing, id)
+    if (ownWait) {
+        view.pickingFace = face
+        view.pickingCurves = curves
+    }
     operationFrom = view.madeFrom
 }
 

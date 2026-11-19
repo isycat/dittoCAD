@@ -163,7 +163,7 @@ class DrawingEditor(val session: Session, val drawing: DrawingId) : SheetHand {
         }
         if (!measuring) return
         views.forEach { view ->
-            view.shown.picks.corners.forEach { corner ->
+            view.shown.picks.corners.filter { pending?.first == view.view.id || it.anchor.point != EdgePoint.MIDDLE }.forEach { corner ->
                 val chosen = pending?.let { it.first == view.view.id && it.second == corner } == true
                 drawCircle(accent, if (chosen) DOT * 2 else DOT, map.screen(view.onSheet(corner.at)))
             }
@@ -178,17 +178,21 @@ class DrawingEditor(val session: Session, val drawing: DrawingId) : SheetHand {
         at.x in low.x - MARGIN.x..high.x + MARGIN.x && at.y in low.y - MARGIN.y..high.y + MARGIN.y
     }.minByOrNull { view -> view.extent.let { (low, high) -> (high.x - low.x) * (high.y - low.y) } }
 
-    /** Puts a dimension on what is at [at]: a point the first or second of a distance, else an edge's length or size. */
+    /**
+     * Puts a dimension on what is at [at]: a corner the first or second point of a distance, else an edge's length or
+     * size wherever along it the click is. An edge's middle is a point only as the second of a distance, so a click on an
+     * edge always gives its length.
+     */
     private fun dimensionAt(at: Vec2) {
         val view = viewAt(at) ?: return run { pending = null }
         val reach = REACH / scale
         val picks = view.shown.picks
-        val corner = picks.corners.minByOrNull {
+        val first = pending?.takeIf { it.first == view.view.id }
+        val corner = picks.corners.filter { first != null || it.anchor.point != EdgePoint.MIDDLE }.minByOrNull {
             view.onSheet(it.at).distanceTo(at)
         }?.takeIf { view.onSheet(it.at).distanceTo(at) <= reach }
         val round = picks.rounds.firstOrNull { abs(view.onSheet(it.centre).distanceTo(at) - it.radius * view.scale) <= reach }
         val straight = picks.straights.firstOrNull { distanceToSegment(at, view.onSheet(it.from), view.onSheet(it.to)) <= reach }
-        val first = pending?.takeIf { it.first == view.view.id }
         val id = view.view.id
         when {
             corner != null && first != null -> {

@@ -1,10 +1,19 @@
 package dittocad.desktop
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.IntSize
+import dittocad.kernel.math.Vec2
+import dittocad.model.document.ViewId
 import dittocad.model.document.ViewKind
 import dittocad.ui.DRAWING_INSPECTOR
+import dittocad.ui.DRAWING_SHEET
 import dittocad.ui.DrawingCommands
 import dittocad.ui.SHOW_HIDDEN_EDGES
 import dittocad.ui.SWITCH_FIELD
+import dittocad.ui.Session
+import dittocad.ui.SheetToScreen
 import dittocad.ui.Tab
 import dittocad.ui.VIEW_ROW
 import dittocad.ui.drawn
@@ -12,6 +21,7 @@ import java.awt.event.KeyEvent
 
 internal const val DRAWING_VIEWS_CHECK = "drawing-views"
 internal const val DRAWING_SECTION_CHECK = "drawing-section"
+internal const val DRAWING_DETAIL_CHECK = "drawing-detail"
 
 /**
  * `drawing-views` (drawings, early post-MVP): a new document's box, New drawing: the drawing opens in its own tab with
@@ -86,5 +96,92 @@ internal fun UiRun.drawingSection(): String {
         "from $was to ${!was}"
 }
 
+/**
+ * `drawing-detail` (drawings, early post-MVP): a new document's box, New drawing. Its first view's row clicked, then
+ * Detail in the drawing's inspector and a click on the middle of the view on the sheet: a detail of it is added and
+ * drawn, nothing wrong. Picking switched to Dimensions and a straight edge of the first view clicked on the sheet at
+ * its middle: a dimension of its length is added and drawn, nothing wrong.
+ */
+internal fun UiRun.drawingDetail(): String {
+    val (session, _) = boxDocument()
+    if (!step("New drawing") { workspace.runCommand(DrawingCommands.NEW_DRAWING) }) fail("$name: New drawing is not offered")
+    val id = step("the drawing") { session.document.drawings.lastOrNull()?.id } ?: fail("$name: New drawing made no drawing")
+    if (!settles("the views made") { session.drawn(id)?.drawn?.views?.size == VIEWS }) fail("$name: the drawing made no views")
+    val tab = Tab.Drawing(session, id)
+    val first = step("the first view") { session.document.drawings.single { it.id == id }.views.first().id }
+    val row = step("the first view's row") { nodesTagged("$VIEW_ROW:$first").firstOrNull()?.boundsInRoot }
+        ?: fail("$name: the drawing's panel lists no row for its first view")
+    clickAt(row.center, "the first view's row")
+    val detail = step(DETAIL) { boundsOfText(DRAWING_INSPECTOR, DETAIL) } ?: fail("$name: a view picked offers no $DETAIL")
+    clickAt(detail.center, DETAIL)
+    if (!step("placing a detail") { workspace.drawingEditors.of(tab).placingDetail }) fail("$name: $DETAIL clicked is not placing a detail")
+    val middle = step("the middle of the first view") {
+        val view = session.drawn(id)?.drawn?.views?.firstOrNull { it.view.id == first } ?: fail("$name: the first view is not drawn")
+        val (low, high) = view.extent
+        onScreen(session, tab, (low + high) * HALF)
+    }
+    clickAt(middle, "the middle of the first view")
+    if (!settles("the detail drawn") {
+            session.drawn(id)?.drawn?.views?.size == VIEWS + 1 &&
+                session.document.drawings.single { it.id == id }.views.last().kind is ViewKind.Detail
+        }
+    ) {
+        fail("$name: the click on the view added ${session.document.drawings.single { it.id == id }.views.last().kind}")
+    }
+    session.drawn(id)?.drawn?.problems.orEmpty().takeIf { it.isNotEmpty() }?.let { fail("$name: with its detail the drawing says $it") }
+    dimensionOfEdge(session, tab, first)
+    step("the box's tab in front") { workspace.show(Tab.Part(session)) }
+    return "a box's drawing took a detail of its first view where the view was clicked, and a dimension of an edge clicked " +
+        "at its middle with Picking on $DIMENSIONS, each drawn with nothing wrong"
+}
+
+/** Picking switched to Dimensions in drawing [tab], then a straight edge of view [first] clicked: one dimension drawn. */
+private fun UiRun.dimensionOfEdge(session: Session, tab: Tab.Drawing, first: ViewId) {
+    val id = tab.drawing
+    val pill = step(DIMENSIONS) {
+        nodesTagged(DRAWING_INSPECTOR).lastOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == DIMENSIONS }
+        }?.boundsInRoot
+    } ?: fail("$name: the drawing's inspector offers no $DIMENSIONS picking")
+    clickAt(pill.center, "Picking: $DIMENSIONS")
+    if (!step("picking dimensions") {
+            workspace.drawingEditors.of(tab).measuring
+        }
+    ) {
+        fail("$name: Picking: $DIMENSIONS clicked left it picking views")
+    }
+    val edge = step("a straight edge of the first view") {
+        val view = session.drawn(id)?.drawn?.views?.firstOrNull { it.view.id == first } ?: fail("$name: the first view is not drawn")
+        val straight = view.shown.picks.straights.maxByOrNull { it.from.distanceTo(it.to) }
+            ?: fail("$name: the first view has no straight edge to pick")
+        onScreen(session, tab, view.onSheet((straight.from + straight.to) * HALF))
+    }
+    clickAt(edge, "a straight edge of the first view")
+    if (!settles("the dimension drawn") {
+            session.document.drawings.single { it.id == id }.dimensions.size == 1 && session.drawn(id)?.drawn?.dimensions?.size == 1
+        }
+    ) {
+        fail("$name: the click on an edge made ${session.document.drawings.single { it.id == id }.dimensions.size} dimensions")
+    }
+    session.drawn(id)?.drawn?.problems.orEmpty().takeIf { it.isNotEmpty() }?.let { fail("$name: with its dimension the drawing says $it") }
+}
+
+/** Where [at], a point on drawing [tab]'s sheet in millimetres, is in the window, as the sheet is framed now. */
+private fun UiRun.onScreen(session: Session, tab: Tab.Drawing, at: Vec2): Offset {
+    val canvas = nodesTagged(DRAWING_SHEET).firstOrNull()?.boundsInRoot ?: fail("$name: the drawing's sheet is not shown")
+    val picture = session.drawn(tab.drawing)?.picture ?: fail("$name: the drawing's sheet is not made")
+    val map =
+        SheetToScreen(
+            picture.width,
+            picture.height,
+            IntSize(canvas.width.toInt(), canvas.height.toInt()),
+            workspace.drawingEditors.of(tab).framing,
+        )
+    return canvas.topLeft + map.screen(at)
+}
+
 private const val VIEWS = 4
 private const val SECTION = "Section"
+private const val DETAIL = "Detail"
+private const val DIMENSIONS = "Dimensions"
+private const val HALF = 0.5

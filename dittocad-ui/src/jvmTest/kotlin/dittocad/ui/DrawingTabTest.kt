@@ -53,6 +53,20 @@ class DrawingTabTest {
     }
 
     @Test
+    fun aDrawingTabKeepsItsFramingAndPickingWhileBehindAnotherTab() {
+        val tab = Tab.Drawing(session, newDrawing())
+        val editor = workspace.drawingEditors.of(tab)
+        editor.framing.zoom = 2f
+        editor.measure(true)
+        workspace.show(Tab.Part(session))
+        workspace.show(tab)
+        assertEquals(2f, workspace.drawingEditors.of(tab).framing.zoom, "the zoom it was left at")
+        assertTrue(workspace.drawingEditors.of(tab).measuring, "still picking dimensions")
+        workspace.close(tab)
+        assertEquals(1f, workspace.drawingEditors.of(tab).framing.zoom, "closed, it opens fitted again")
+    }
+
+    @Test
     fun aNewDrawingHasTheStandardViewsAndOpensInItsTab() {
         val id = newDrawing()
         assertEquals(Tab.Drawing(session, id), workspace.shown)
@@ -105,13 +119,37 @@ class DrawingTabTest {
         val id = newDrawing()
         val editor = DrawingEditor(session, id).apply { drawn = session.drawn(id)?.drawn }
         val front = assertNotNull(editor.drawn).views.first()
-        val corners = front.shown.picks.corners.map { front.onSheet(it.at) }.distinctBy { it.x.toInt() to it.y.toInt() }
+        val corners = front.shown.picks.corners.filter { it.anchor.point != EdgePoint.MIDDLE }.map { front.onSheet(it.at) }
+            .distinctBy { it.x.toInt() to it.y.toInt() }
         editor.measure(true)
         editor.click(corners[0])
         editor.click(corners.drop(1).first { it.distanceTo(corners[0]) > 2 * REACH_MM })
         val dimension = session.document.drawing(id).dimensions.single()
         assertTrue(dimension.kind is DimensionKind.Distance)
         assertTrue(assertNotNull(session.drawn(id)).drawn.dimensions.single().value > 0.0)
+    }
+
+    @Test
+    fun anEdgeClickedAtItsMiddleGivesItsLengthAndTheMiddleIsASecondPoint() {
+        val id = newDrawing()
+        val editor = DrawingEditor(session, id).apply { drawn = session.drawn(id)?.drawn }
+        val front = assertNotNull(editor.drawn).views.first()
+        val straight = front.shown.picks.straights.maxBy { it.from.distanceTo(it.to) }
+        val middle = front.onSheet((straight.from + straight.to) * 0.5)
+        editor.measure(true)
+        editor.click(middle)
+        assertNull(editor.pending, "no distance started")
+        val length = session.document.drawing(id).dimensions.single().kind as DimensionKind.Distance
+        assertEquals(listOf(EdgePoint.FIRST, EdgePoint.LAST), listOf(length.from.point, length.to.point), "the edge's length")
+        val end = front.shown.picks.corners.first {
+            it.anchor.point != EdgePoint.MIDDLE &&
+                front.onSheet(it.at).distanceTo(middle) > 2 * REACH_MM
+        }
+        editor.click(front.onSheet(end.at))
+        assertNotNull(editor.pending, "a corner starts a distance")
+        editor.click(middle)
+        val distance = session.document.drawing(id).dimensions.last().kind as DimensionKind.Distance
+        assertEquals(EdgePoint.MIDDLE, distance.to.point, "the middle as its second point")
     }
 
     @Test

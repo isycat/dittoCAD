@@ -298,13 +298,13 @@ private fun desktopWorkspace(
 ).also { it.mcp.resume() }
 
 /** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */
-private fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =
+internal fun reportsIn(kept: Path, drawing: ModelDrawing, window: () -> java.awt.Window?) =
     ReportFolders(kept.resolve(REPORTS).toString(), runningBuild(), kept.resolve(LOG)) {
         pictureOf(window()) { (drawing as? ModelSurface)?.picture() }
     }
 
 /** The folder, beside the error log, bug reports go in unless the user chose another. */
-private const val REPORTS = "reports"
+internal const val REPORTS = "reports"
 
 /** The manifest's entry for the commit the jar was built from. */
 private const val GIT_COMMIT = "Git-Commit"

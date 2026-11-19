@@ -28,8 +28,10 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.acos
@@ -108,8 +110,31 @@ object Rounds {
      * a curved edge or a ball or neither, is the face's own, worked out once whichever bodies hold it.
      */
     private class Seen(val neighbours: Map<Edge, List<Face>>, val tolerance: Tolerance, val swept: Boolean) {
-        /** [face] as a fillet along a curved edge, if such are looked for and it is one: worked out once for the face ([Face.swept]). */
-        fun sweptOf(face: Face): Swept? = if (swept) face.swept else null
+        private val loosely = HashMap<Face, Swept?>()
+
+        /**
+         * [face] as a fillet along a curved edge, if such are looked for and it is one: worked out once for the face
+         * ([Face.swept]), or, where a file left an edge of it looser than that reads, once here with its ends read as
+         * nearly as the file laid them ([looseness]).
+         */
+        fun sweptOf(face: Face): Swept? = when {
+            !swept -> null
+            face.edges.none { looseness(it) > Tolerance.DEFAULT.linear } -> face.swept
+            else -> loosely.getOrPut(face) { Swept.of(face, ::looseness) }
+        }
+
+        /**
+         * How far off its circle a spline [edge] may lie and still be read as its arc: as far as the file left it off the
+         * faces it bounds, a few points of it gauged ([FIT_MARGIN]). An edge further off them than a file is held to
+         * ([LOOSEST_FIT]) is not loose but wrong, as [over] holds a solid: it is read as nearly as any other.
+         */
+        fun looseness(edge: Edge): Double {
+            val stray = neighbours[edge].orEmpty().maxOfOrNull { it.strays[edge] ?: 0.0 } ?: 0.0
+            return if (stray <= LOOSEST_FIT) stray * FIT_MARGIN else 0.0
+        }
+
+        /** [edge]'s circle, a file's spline read as nearly as the file laid it ([looseness]). */
+        fun arcOf(edge: Edge): Circle? = Swept.arcOf(edge, looseness(edge))
 
         /**
          * [face] as the ball where fillets meet: a sphere, or, where fillets along curved edges are looked for, a file's
@@ -314,7 +339,7 @@ object Rounds {
 
     /** Whether [edge] is an end of the fillet [face], a section across it, and no rail along it. */
     private fun endOf(seen: Seen, face: Face, edge: Edge): Boolean =
-        seen.sweptOf(face)?.let { edge in it.ends } ?: (Swept.arcOf(edge) != null && !runsAlong(face.surface, edge.curve))
+        seen.sweptOf(face)?.let { edge in it.ends } ?: (seen.arcOf(edge) != null && !runsAlong(face.surface, edge.curve))
 
     private fun radiusOf(surface: Surface): Double? = when (surface) {
         is Cylinder -> surface.radius
@@ -844,13 +869,14 @@ internal class Swept(val radius: Double, val ends: Set<Edge>, val sweep: Double,
          * [face] as one: a single loop on a surface of no closed form, its arcs all of one radius, each a section of the
          * ball rolled, the face's normal along it pointing to or from its centre; or a pipe of one radius, as our own
          * fillets make along a curved edge, whose ball is its own, though it end in mitres with no arc. Null for any other
-         * face. A pipe with no arc has no [sweep] of its own here: it is read from its rails ([NO_SWEEP]).
+         * face. A pipe with no arc has no [sweep] of its own here: it is read from its rails ([NO_SWEEP]). A spline edge is
+         * read as an arc as nearly as [within] says the file laid it.
          */
-        fun of(face: Face): Swept? {
+        fun of(face: Face, within: (Edge) -> Double = { 0.0 }): Swept? {
             val pipe = (face.surface as? Pipe)?.takeUnless { it.varies }
             val loop = face.loops.singleOrNull()?.takeIf { face.surface.splineBase != null || pipe != null } ?: return null
             val arcs = loop.coedges.map { it.edge }.mapNotNull { edge ->
-                val circle = arcOf(edge) ?: return@mapNotNull null
+                val circle = arcOf(edge, within(edge)) ?: return@mapNotNull null
                 val out = (edge.midpoint - circle.frame.origin).normalized()
                 (edge to circle).takeIf { (face.normalAt(edge.midpoint) cross out).length <= SQUARE }
             }
@@ -859,22 +885,50 @@ internal class Swept(val radius: Double, val ends: Set<Edge>, val sweep: Double,
                 ?: return pipe?.let { piped(face, it, loop.coedges.first().edge.midpoint) }
             val convex = ((first.midpoint - circle.frame.origin) dot face.normalAt(first.midpoint)) > 0.0
             return Swept(circle.radius, arcs.map { it.first }.toSet(), sweepOf(first, circle), convex)
-                .takeIf { arcs.all { abs(it.second.radius - circle.radius) <= RADII * circle.radius } }
+                .takeIf { arcs.all { (edge, arc) -> ofRadius(edge, arc, circle.radius, within(edge)) } }
         }
+
+        /**
+         * Whether [edge], lying on [arc], is an arc of [radius]: its own radius that one, or, for a spline a file laid
+         * no nearer than [within], its points within that of the circle of [radius] through its ends in its plane.
+         */
+        private fun ofRadius(edge: Edge, arc: Circle, radius: Double, within: Double): Boolean {
+            if (abs(arc.radius - radius) <= RADII * radius) return true
+            if (edge.curve is Circle || within <= 0.0) return false
+            val points = pointsOf(edge)
+            val (from, to) = points.first() to points.last()
+            val middle = (from + to) / 2.0
+            val half = from.distanceTo(to) / 2.0
+            if (half >= radius) return false
+            // The centre stands off the chord's middle, in the arc's plane, on the side away from the arc's own middle.
+            val across = (arc.frame.z cross (to - from)).normalized()
+            val side = if (((points[ARC_SAMPLES / 2] - middle) dot across) > 0.0) -1.0 else 1.0
+            val centre = middle + across * (side * sqrt(radius * radius - half * half))
+            return points.all { abs(it.distanceTo(centre) - radius) <= within }
+        }
+
+        /** The points a spline [edge] is looked at in. */
+        private fun pointsOf(edge: Edge): List<Vec3> =
+            (0..ARC_SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / ARC_SAMPLES) }
 
         /**
          * [edge]'s circle: its own, or the one a file's spline lies on, as nearly as the file wrote the circle's points;
          * null where it lies on none.
          */
-        fun arcOf(edge: Edge): Circle? = edge.curve as? Circle ?: edge.takeIf { it.curve is BSplineCurve }?.let(::splineArc)
+        fun arcOf(edge: Edge, within: Double = 0.0): Circle? =
+            edge.curve as? Circle ?: edge.takeIf { it.curve is BSplineCurve }?.let { splineArc(it, within) }
 
-        /** The circle the spline [edge] lies on, as nearly as a file writes one; null where it lies on none, as a straight one. */
-        private fun splineArc(edge: Edge): Circle? {
-            val points = (0..ARC_SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / ARC_SAMPLES) }
+        /**
+         * The circle the spline [edge] lies on, as nearly as a file writes one, or within [within] where it laid the
+         * spline no nearer; null where it lies on none, as a straight one.
+         */
+        private fun splineArc(edge: Edge, within: Double): Circle? {
+            val points = pointsOf(edge)
             val (a, b, c) = Triple(points.first(), points[ARC_SAMPLES / 2], points.last())
             if (((b - a) cross (c - a)).length <= ON_ARC * a.distanceTo(c) * a.distanceTo(c)) return null
             val circle = circleThrough(a, b, c)
-            return circle.takeIf { points.all { abs(it.distanceTo(circle.frame.origin) - circle.radius) <= ON_ARC * circle.radius } }
+            val off = maxOf(ON_ARC * circle.radius, within)
+            return circle.takeIf { points.all { abs(it.distanceTo(circle.frame.origin) - circle.radius) <= off } }
         }
 
         /** The angle [edge], an arc of [circle], turns through. */

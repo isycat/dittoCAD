@@ -46,6 +46,9 @@ private const val ASKEW = 10.0 * PI / 180
 private const val WIDE_STRAY = 2.5e-3
 private const val SPLIT = LONG / 2 + 4e-3
 
+/** How nearly what a face grazing the loose edge takes measures as what it takes of the true one: the gap is its own. */
+private const val TAKEN_ALIKE = 1e-3
+
 /** A file's edge straying further than a micron, the finest size a fit is taken within. */
 private const val LOOSER_STRAY = 1.5e-3
 
@@ -114,6 +117,24 @@ class LooseEdgeCrossingTest {
         val where = { body: Body -> listOf(above, below).map { body.locate(it, Tolerance.DEFAULT) } }
         assertEquals(listOf(Containment.OUTSIDE, Containment.INSIDE), where(left), "what is left")
         assertEquals(listOf(Containment.INSIDE, Containment.OUTSIDE), where(taken), "what is taken")
+    }
+
+    /**
+     * What the face grazing the loose edge takes measures as what it takes of the true block: the cut's vertex where the
+     * face crosses the edge lies 0.12 mm off each curve that meets there, and each face summed only to its curves' ends
+     * was left open by that gap, the whole measuring less than nothing.
+     */
+    @Test
+    fun whatAFaceGrazingALooseEdgeTakesMeasuresAsItDoesOfTheTrueEdge() {
+        val corner = Vec3(LONG / 2, 0.0, HIGH)
+        val normal = Vec3(ALONG, ACROSS, 1.0).normalized()
+        val tool = box(LONG + 2 * TOOL, TOOL, TOOL, corner - Vec3(LONG / 2 + TOOL, TOOL / 2, 0.0))
+            .transformed(Transform.rotation((Vec3.Z cross normal).normalized(), acos(normal.z), corner))
+        val truly = MassProperties.of(Booleans.intersect(box(LONG, DEEP, HIGH), tool).orThrow()).volume
+        listOf(STRAY, LOOSER_STRAY).forEach { stray ->
+            val loosely = MassProperties.of(Booleans.intersect(loosened(box(LONG, DEEP, HIGH), stray = stray), tool).orThrow()).volume
+            assertTrue(abs(truly - loosely) <= TAKEN_ALIKE * truly, "with the edge $stray off, $loosely is taken, of the true one $truly")
+        }
     }
 
     /**

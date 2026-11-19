@@ -128,6 +128,9 @@ class Workspace(
     /** Whether a .step carrying a document opens as the document or as STEP, as the user is asked. */
     val stepOpenings = StepOpenings()
 
+    /** Each drawing tab's view picked, picking mode and framing, kept while it is behind another tab. */
+    val drawingEditors = DrawingEditors()
+
     /** What the export dialog is open for, until it exports or closes. */
     var exporting: Exporting? by mutableStateOf(null)
 
@@ -282,7 +285,10 @@ class Workspace(
         val rest = tabs - going
         if (closing == tab) closing = null
         going.forEach(notices::dismiss)
-        going.filterIsInstance<Tab.Drawing>().forEach { it.session.showDrawing(it.drawing, false) }
+        going.filterIsInstance<Tab.Drawing>().forEach {
+            it.session.showDrawing(it.drawing, false)
+            drawingEditors.forget(it)
+        }
         tabs = rest
         if (shown in going) shown = rest[index.coerceAtMost(rest.lastIndex)]
     }
@@ -337,3 +343,14 @@ fun Workspace.open(session: Session) = open(Tab.Part(session))
 
 /** How many of the commands run [Workspace.commandsRun] keeps. */
 private const val RUN_KEPT = 64
+
+/** What the user is doing in each open drawing tab, kept from when it was last in front till it closes. */
+class DrawingEditors {
+    private val editors = mutableMapOf<Tab.Drawing, DrawingEditor>()
+
+    fun of(tab: Tab.Drawing): DrawingEditor = editors.getOrPut(tab) { DrawingEditor(tab.session, tab.drawing) }
+
+    internal fun forget(tab: Tab.Drawing) {
+        editors.remove(tab)
+    }
+}

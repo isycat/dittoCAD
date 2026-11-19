@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.isycat.compose.components.HoverTooltip
 import dittocad.code.units.Dimension
 import dittocad.drawing.DrawingEvaluator
 import dittocad.drawing.DrawingProblem
@@ -58,6 +59,10 @@ const val DRAWING_PANEL = "drawing-panel"
 /** Marks the drawing's inspector: the view picked and the dimensions. */
 const val DRAWING_INSPECTOR = "drawing-inspector"
 
+private const val DETAIL_TIP = "A detail of this view: click on the view where it is to be centred"
+private const val DIMENSIONS_TIP =
+    "Dimensions: click an edge for its length, a round edge for its size, or two points of a view for the distance between them"
+
 /**
  * A drawing in its tab: its sheet, with the views as its part makes them now, beside a panel that sets the sheet, adds
  * and changes views, puts dimensions on them, and exports the drawing. Every change is an edit of the document, undone
@@ -71,7 +76,7 @@ fun DrawingScreen(workspace: Workspace, tab: Tab.Drawing, modifier: Modifier = M
     LaunchedEffect(drawing == null) { if (drawing == null) workspace.close(tab) }
     drawing ?: return
     SideEffect { Units.decimals = session.document.decimals }
-    val editor = remember(tab) { DrawingEditor(session, tab.drawing) }
+    val editor = workspace.drawingEditors.of(tab)
     val made = session.drawn(tab.drawing)
     editor.drawn = made?.drawn
     editor.accent = MaterialTheme.colorScheme.primary
@@ -238,7 +243,6 @@ private fun ColumnScope.ViewsSection(editor: DrawingEditor, drawing: Drawing) {
             Text(nameOf(view), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp))
         }
     }
-    if (drawing.views.isEmpty()) Caption("Add a view of the part from one of its sides.")
     Caption("Add a view from", Modifier.padding(top = 8.dp))
     FlowRow {
         ViewDirection.entries.forEach { direction ->
@@ -281,12 +285,13 @@ private fun ViewSettings(editor: DrawingEditor, drawing: Drawing, view: DrawingV
             }
             TextButton(onClick = { editor.addFrom(view.id, sectionOf(drawing, view.id)) }) { Text("Section") }
         }
-        TextButton(onClick = {
-            editor.placingDetail = !editor.placingDetail
-        }) { Text(if (editor.placingDetail) "Placing detail…" else "Detail") }
+        HoverTooltip(tooltip = { Tip(DETAIL_TIP) }) {
+            TextButton(onClick = {
+                editor.placingDetail = !editor.placingDetail
+            }) { Text(if (editor.placingDetail) "Placing detail…" else "Detail") }
+        }
         TextButton(onClick = { editor.removeSelected() }) { Text("Remove view") }
     }
-    if (editor.placingDetail) Caption("Click on the view where the detail is to be centred.")
 }
 
 private fun labelCheck(text: String): FieldCheck =
@@ -296,14 +301,8 @@ private fun labelCheck(text: String): FieldCheck =
 private fun DimensionsSection(editor: DrawingEditor, drawing: Drawing) {
     // Titled by the panel where no view is picked.
     if (drawing.views.any { it.id == editor.selected }) Heading("Dimensions")
-    Choice("Picking", listOf(false, true), editor.measuring, { if (it) "Dimensions" else "Views" }) { editor.measure(it) }
-    if (editor.measuring) {
-        val asks = if (editor.pending == null) {
-            "Click two points of a view for the distance between them, an edge for its length, or a round edge for its size."
-        } else {
-            "Click the second point."
-        }
-        Caption(asks, Modifier.padding(bottom = 4.dp))
+    HoverTooltip(tooltip = { Tip(DIMENSIONS_TIP) }) {
+        Choice("Picking", listOf(false, true), editor.measuring, { if (it) "Dimensions" else "Views" }) { editor.measure(it) }
     }
     val drawn = editor.drawn?.dimensions.orEmpty().associateBy { it.dimension.id }
     drawing.dimensions.forEach { dimension -> DimensionRow(editor, drawing, dimension, drawn[dimension.id]) }

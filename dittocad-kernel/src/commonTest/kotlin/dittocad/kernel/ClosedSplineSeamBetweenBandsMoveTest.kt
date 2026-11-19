@@ -11,7 +11,7 @@ import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.geometry.asCubic
+import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -56,7 +56,8 @@ class ClosedSplineSeamBetweenBandsMoveTest {
 
     /**
      * A body turned from a profile whose side is two cubic bands meeting smoothly, the edge where they meet written
-     * again as a cubic B-spline that runs a quarter turn on past both its ends, as a key ring's file writes it.
+     * again as a B-spline that runs a quarter turn on past both its ends, as a key ring's file writes it: in few pieces,
+     * as a file writes a seam, here the circle's quarters exactly.
      */
     private fun bands(): Body {
         val (foot, middle, top) = listOf(Vec2(RADIUS, 0.0), Vec2(RADIUS + BULGE, HEIGHT / 2), Vec2(RADIUS, HEIGHT))
@@ -79,7 +80,7 @@ class ClosedSplineSeamBetweenBandsMoveTest {
             "bands",
         ).orThrow()
         val seam = seamOf(turned)
-        val spline = seam.curve.asCubic(seam.start - PAST, seam.end + PAST, FIT)
+        val spline = seam.curve.asSpline(seam.start - PAST, seam.end + PAST, FIT)
         val written = Edge(spline, seam.start, seam.end, seam.startVertex, seam.endVertex)
         return Body(
             turned.faces.map { face ->

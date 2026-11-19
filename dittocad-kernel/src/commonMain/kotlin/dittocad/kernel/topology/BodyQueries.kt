@@ -181,15 +181,20 @@ private fun Body.searches(p: Vec3, direction: Vec3, tolerance: Tolerance): Boole
 private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): Int? =
     facesCrossed(p, direction, tolerance)?.sumOf { it.second }
 
-/** Each face near the ray from [p] with how many times the ray passes through it, or null when it grazes an edge or a surface. */
+/**
+ * Each face near the ray from [p] with how many times the ray passes through it, or null when it grazes an edge or a
+ * surface, or where its crossings do not alternate between leaving and entering the solid ([alternate]).
+ */
 private fun Body.facesCrossed(p: Vec3, direction: Vec3, tolerance: Tolerance): List<Pair<Face, Int>>? {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     val ray = Line(p, direction)
-    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).map { face ->
-        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@map face to 0
-        if (!face.mayMeet(p, direction, from to to, tolerance)) return@map face to 0
+    val crossed = faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).map { face ->
+        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@map face to emptyList()
+        if (!face.mayMeet(p, direction, from to to, tolerance)) return@map face to emptyList()
         face to (face.rayHits(ray, curveSurfaceContact(ray, from, to, face.surface, tolerance), tolerance) ?: return null)
     }
+    if (!alternate(crossed.flatMap { it.second })) return null
+    return crossed.map { (face, hits) -> face to hits.size }
 }
 
 /**
@@ -200,21 +205,38 @@ internal fun Body.crossedFrom(p: Vec3, tolerance: Tolerance): List<Pair<Face, In
     RAY_DIRECTIONS.firstNotNullOfOrNull { facesCrossed(p, it, tolerance) }.orEmpty().filter { it.second > 0 }
 
 /**
- * How many faces the ray from [p], a point of [start], passes through after leaving it, or null when it grazes, or meets
- * another face where it leaves.
+ * How many faces the ray from [p], a point of [start], passes through after leaving it, or null when it grazes, meets
+ * another face where it leaves, or its crossings do not alternate ([alternate]).
  */
 private fun Body.leavingCrossings(start: Face, p: Vec3, direction: Vec3, tolerance: Tolerance): Int? {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
     val ray = Line(p, direction)
-    return faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).sumOf { face ->
-        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@sumOf 0
-        if (!face.mayMeet(p, direction, from to to, tolerance)) return@sumOf 0
+    val hits = faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).flatMap { face ->
+        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@flatMap emptyList()
+        if (!face.mayMeet(p, direction, from to to, tolerance)) return@flatMap emptyList()
         val contact = curveSurfaceContact(ray, from, to, face.surface, tolerance)
         val (leaving, beyond) = contact.parameters.partition { it <= tolerance.linear }
         if (leaving.isNotEmpty() && face !== start) return null
         face.rayHits(ray, CurveContact(beyond, contact.liesOnSurface), tolerance) ?: return null
     }
+    return hits.size.takeIf { alternate(hits) }
 }
+
+/**
+ * Whether [hits] along a ray, each where it passes through a face with whether it leaves the solid there, alternate
+ * between entering and leaving: a ray passes into a solid's every shell as often as out of it, one after the other,
+ * whichever way the shell faces. A file's faces meet along their edges only as nearly as it fits them, and a ray
+ * through the crack where two of them part passes through neither: one through a coupler's thread left its core at a
+ * thread's root and left again through the next flank, having passed into the tooth between them through no face, and
+ * a point of the core was taken to lie outside it. Such a ray proves nothing and another is tried.
+ */
+private fun alternate(hits: List<RayHit>): Boolean {
+    val inOrder = hits.sortedBy { it.t }
+    return inOrder.zipWithNext().all { (one, next) -> one.leaving != next.leaving }
+}
+
+/** Where a ray passes through a face: at its parameter [t], [leaving] the solid there or entering it. */
+private class RayHit(val t: Double, val leaving: Boolean)
 
 /**
  * Whether the ray from [origin] along [direction] may meet this face's surface within [span] of it: false where the
@@ -257,15 +279,19 @@ private fun spanWithin(box: Aabb, origin: Vec3, direction: Vec3, reach: Double, 
     return (near to far).takeIf { near <= far }
 }
 
-/** How many times [ray] passes through this face's interior at [contact], or null when it touches the boundary or grazes. */
-private fun Face.rayHits(ray: Line, contact: CurveContact, tolerance: Tolerance): Int? {
+/** Where [ray] passes through this face's interior at [contact], or null when it touches the boundary or grazes. */
+private fun Face.rayHits(ray: Line, contact: CurveContact, tolerance: Tolerance): List<RayHit>? {
     if (contact.liesOnSurface) return null
-    val hits = contact.parameters.map(ray::point)
-        .filter { extent.contains(it, tolerance.linear) }
-        .map { it to locate(it, tolerance) }
-        .filter { it.second != Containment.OUTSIDE }
-    val grazing = hits.any { (hit, _) -> abs(surface.normal(surface.parameters(hit)) dot ray.direction) <= GRAZING }
-    return if (grazing || hits.any { it.second == Containment.BOUNDARY }) null else hits.size
+    val hits = contact.parameters.map { it to ray.point(it) }
+        .filter { (_, hit) -> extent.contains(hit, tolerance.linear) }
+        .map { (t, hit) -> Triple(t, hit, locate(hit, tolerance)) }
+        .filter { it.third != Containment.OUTSIDE }
+    if (hits.any { it.third == Containment.BOUNDARY }) return null
+    return hits.map { (t, hit, _) ->
+        val across = normalAt(hit) dot ray.direction
+        if (abs(across) <= GRAZING) return null
+        RayHit(t, across > 0.0)
+    }
 }
 
 private const val GRAZING = 1e-9

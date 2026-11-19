@@ -390,7 +390,11 @@ private const val LEAST_HANDOVER = 1e-3
 internal fun touchingBranches(meeting: Meeting, touches: List<Touch>, region: Aabb): List<TouchingBranch> {
     val ways = touches.flatMap { touch -> touch.directions.map { touch to it } }
     val caps = ways.associateWith { (touch, direction) -> capOf(meeting, touch, direction, region) }
-    val reach = touches.associateWith { touch -> caps.filterKeys { it.first === touch }.values.maxOf { it.length } * REACH_IN_CAPS }
+    // A point where the surfaces touch with no way out, as a round touching a flat from beside it, has no branch.
+    val reach = touches.associateWith { touch ->
+        val longest = caps.filterKeys { it.first === touch }.values.maxOfOrNull { it.length } ?: 0.0
+        longest * REACH_IN_CAPS
+    }
     val marcher = Marcher(meeting, region)
     return ways.fold(emptyList<TouchingBranch>() to emptySet<Pair<Touch, Vec3>>()) { (found, used), way ->
         if (way in used) {

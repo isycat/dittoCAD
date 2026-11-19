@@ -6,9 +6,12 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.ANNOUNCED
 import dittocad.ui.Commands
+import dittocad.ui.DrawingCommands
+import dittocad.ui.ELEMENTS_LIST
 import dittocad.ui.HEADS_UP
 import dittocad.ui.Selection
 import dittocad.ui.Session
+import dittocad.ui.Tab
 import dittocad.ui.change
 import dittocad.ui.groupOf
 import dittocad.viewport.FaceKey
@@ -104,6 +107,47 @@ private fun UiRun.withCtrl(act: () -> Unit) {
     } finally {
         ctrlHeld = false
     }
+}
+
+internal const val BACK_AND_TABS_CHECK = "back-and-tabs"
+
+/**
+ * `back-and-tabs` (docs/ux-standards.md §10, back and forward as JetBrains' IDEs go): a new document of two boxes, the
+ * first's row clicked, then the second's. Ctrl+Alt+Left picks the first again, Ctrl+Alt+Right the second. New drawing
+ * brings its tab to front; Ctrl+Tab brings back the part's tab, used before it, and Ctrl+Tab again the drawing's.
+ */
+internal fun UiRun.backAndTabs(): String {
+    val (session, _) = boxDocument()
+    secondBox(session)
+    val (first, second) = step("the boxes") { session.part.features.map { it.id } }.let { it[0] to it[1] }
+    listOf(BOX, SECOND).forEach { box ->
+        val row = step("$box's row") { boundsOfText(ELEMENTS_LIST, box) } ?: fail("$name: the elements panel lists no row $box")
+        clickAt(row.center, "$box's row")
+    }
+    fun picked() = step("the selection") { session.view.selection }
+    if (picked() != Selection.Feature(second)) fail("$name: the second box's row clicked picked ${picked()}")
+    ctrlHeld = true
+    altHeld = true
+    key(KeyEvent.VK_LEFT, what = "Ctrl+Alt+Left")
+    val back = picked()
+    key(KeyEvent.VK_RIGHT, what = "Ctrl+Alt+Right")
+    val forward = picked()
+    altHeld = false
+    ctrlHeld = false
+    if (back != Selection.Feature(first)) fail("$name: Ctrl+Alt+Left picked $back, not the first box")
+    if (forward != Selection.Feature(second)) fail("$name: Ctrl+Alt+Right picked $forward, not the second box")
+    if (!step("New drawing") { workspace.runCommand(DrawingCommands.NEW_DRAWING) }) fail("$name: New drawing is not offered")
+    val drawing =
+        step("the drawing's tab") { workspace.shown } as? Tab.Drawing ?: fail("$name: New drawing left ${workspace.shown} in front")
+    withCtrl { key(KeyEvent.VK_TAB, '\t', "Ctrl+Tab") }
+    val before = step("the tab in front") { workspace.shown }
+    withCtrl { key(KeyEvent.VK_TAB, '\t', "Ctrl+Tab again") }
+    val again = step("the tab in front") { workspace.shown }
+    if (before != Tab.Part(session)) fail("$name: Ctrl+Tab from the drawing brought $before to front, not the part")
+    if (again != drawing) fail("$name: Ctrl+Tab again brought $again to front, not the drawing")
+    step("the box's tab in front") { workspace.show(Tab.Part(session)) }
+    return "Ctrl+Alt+Left and Right stepped back to the first box picked and on to the second; Ctrl+Tab went from a new " +
+        "drawing to the part and back"
 }
 
 private const val SECOND = "Second box"

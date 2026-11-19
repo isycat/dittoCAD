@@ -484,8 +484,11 @@ class BSplineWorkTest {
         /** How much wider a cone grows with each unit along its axis: its apex is half a million units off. */
         const val TAPER = 1.0 / (1 shl 18)
 
-        /** Evaluations of a piece at most where its two rules, of 8 points and of 16, agree on each of its halves, and its two ends. */
-        const val HALVED_ONCE = 74L
+        /**
+         * Evaluations of a piece at most where its two rules, of 8 points and of 16, agree on each of its halves, its two
+         * ends, and its curve's two ends looked at once against its vertices, for any gap between them to be summed.
+         */
+        const val HALVED_ONCE = 76L
 
         /** Evaluations of a piece at most where its two rules agree on each of its quarters, its two ends, and a search for the apex along it. */
         const val HALVED_TWICE = 176L

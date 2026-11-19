@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -75,25 +76,24 @@ private const val IN_LINE = 1e-3
  */
 private fun moves(controls: List<Vec3>, targets: List<Pair<List<Pair<Int, Double>>, Vec3>>, guess: (Vec3) -> Vec3): Array<Vec3> {
     val count = controls.size
-    val normal = DoubleArray(count * count)
+    // A point is drawn by a few controls next to each other in the net, so the system is banded: it is held and solved
+    // within its band, in time and room growing with the count of controls, not its cube and square, as a file's long
+    // curve of thousands of them asks.
+    val band = targets.maxOfOrNull { (shares, _) -> shares.maxOf { it.first } - shares.minOf { it.first } } ?: 0
+    val normal = Banded(count, band)
     val right = Array(count) { Vec3.ZERO }
-    targets.forEach { (shares, by) ->
-        shares.forEach { (k, a) ->
-            right[k] = right[k] + by * a
-            shares.forEach { (l, b) -> normal[k * count + l] += a * b }
-        }
-    }
-    val scale = (0 until count).maxOf { normal[it * count + it] }.takeIf { it > 0.0 }
+    targets.forEach { (shares, by) -> normal.addTarget(right, shares, by) }
+    val scale = (0 until count).maxOf { normal[it, it] }.takeIf { it > 0.0 }
         ?: fail(FailureKind.INVALID_INPUT, "a B-spline is displaced by no point of it")
     val held = HELD * scale
-    for (k in 0 until count) normal[k * count + k] += held
-    val lower = cholesky(normal, count)
+    for (k in 0 until count) normal.add(k, k, held)
+    val lower = cholesky(normal)
     // Held to the guess, the points asked for are missed by as much as the hold pulls them off: each pass holds the
     // controls to where the last put them instead, until the points are met as nearly as the net allows, the
     // controls no point pulls on still where the guess has them.
     var at = Array(count) { k -> guess(controls[k]) }
     repeat(PASSES) {
-        val next = solved(lower, Array(count) { k -> right[k] + at[k] * held }, count)
+        val next = solved(lower, Array(count) { k -> right[k] + at[k] * held })
         val change = (0 until count).maxOf { next[it].distanceTo(at[it]) }
         at = next
         if (change <= SETTLED) return at
@@ -121,17 +121,54 @@ private fun BSplineSurface.shares(basisU: Basis, basisV: Basis, uv: Vec2): List<
     return terms.map { (k, share) -> k to share / total }
 }
 
-/** The lower factor L of [a], symmetric and positive definite, [size] square and read row by row: `A = L Lᵀ`. */
-private fun cholesky(a: DoubleArray, size: Int): DoubleArray {
-    val lower = DoubleArray(size * size)
-    for (i in 0 until size) {
-        for (j in 0..i) {
-            var sum = a[i * size + j]
-            for (k in 0 until j) sum -= lower[i * size + k] * lower[j * size + k]
-            lower[i * size + j] = if (i == j) {
+/** The steps taken factoring the systems that displace B-splines ([moves]): work, counted and never timed. */
+internal object DisplacingWork {
+    @Volatile
+    var steps = 0L
+}
+
+/**
+ * The lower half of a symmetric [size] square matrix nothing of which lies further than [band] off its diagonal, held
+ * row by row, each row the [band] places before the diagonal and the diagonal.
+ */
+private class Banded(val size: Int, val band: Int) {
+    private val values = DoubleArray(size * (band + 1))
+
+    /** The entry at row [i], column [j], with [j] no further than [band] before [i]. */
+    operator fun get(i: Int, j: Int): Double = values[i * (band + 1) + j - i + band]
+
+    operator fun set(i: Int, j: Int, value: Double) {
+        values[i * (band + 1) + j - i + band] = value
+    }
+
+    fun add(i: Int, j: Int, value: Double) {
+        values[i * (band + 1) + j - i + band] += value
+    }
+
+    /** The terms of the normal equations, this lower half and [right], of a point the controls of [shares] draw, to go [by]. */
+    fun addTarget(right: Array<Vec3>, shares: List<Pair<Int, Double>>, by: Vec3) {
+        for ((k, a) in shares) {
+            right[k] = right[k] + by * a
+            for ((l, b) in shares) if (l <= k) add(k, l, a * b)
+        }
+    }
+
+    /** The first column of row [i] within the band. */
+    fun from(i: Int): Int = maxOf(0, i - band)
+}
+
+/** The lower factor L of [a], positive definite: `A = L Lᵀ`, within [a]'s band as nothing of L lies outside it. */
+private fun cholesky(a: Banded): Banded {
+    val lower = Banded(a.size, a.band)
+    for (i in 0 until a.size) {
+        for (j in a.from(i)..i) {
+            var sum = a[i, j]
+            DisplacingWork.steps += j - a.from(i) + 1
+            for (k in a.from(i) until j) sum -= lower[i, k] * lower[j, k]
+            lower[i, j] = if (i == j) {
                 sqrt(sum.takeIf { it > 0.0 } ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "a patch's net cannot be moved to fit its rims"))
             } else {
-                sum / lower[j * size + j]
+                sum / lower[j, j]
             }
         }
     }
@@ -139,14 +176,16 @@ private fun cholesky(a: DoubleArray, size: Int): DoubleArray {
 }
 
 /** The solution of `L Lᵀ x = b`, [lower] the factor [cholesky] gives. */
-private fun solved(lower: DoubleArray, b: Array<Vec3>, size: Int): Array<Vec3> {
+private fun solved(lower: Banded, b: Array<Vec3>): Array<Vec3> {
+    val size = lower.size
     val forward = Array(size) { Vec3.ZERO }
     for (i in 0 until size) {
-        forward[i] = (b[i] - (0 until i).fold(Vec3.ZERO) { s, k -> s + forward[k] * lower[i * size + k] }) / lower[i * size + i]
+        forward[i] = (b[i] - (lower.from(i) until i).fold(Vec3.ZERO) { s, k -> s + forward[k] * lower[i, k] }) / lower[i, i]
     }
     val x = Array(size) { Vec3.ZERO }
     for (i in size - 1 downTo 0) {
-        x[i] = (forward[i] - (i + 1 until size).fold(Vec3.ZERO) { s, k -> s + x[k] * lower[k * size + i] }) / lower[i * size + i]
+        val to = minOf(size, i + lower.band + 1)
+        x[i] = (forward[i] - (i + 1 until to).fold(Vec3.ZERO) { s, k -> s + x[k] * lower[k, i] }) / lower[i, i]
     }
     return x
 }

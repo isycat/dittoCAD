@@ -140,6 +140,14 @@ internal class Turns(discriminant: Harmonic, radius: Double, tolerance: Toleranc
         i != j && discriminant(simple[i] + width / 2) < 0.0 && sin(width / QUARTER).let { 2 * radius * it * it } <= tolerance.linear
     }
 
+    // Two crossings with a loop between them that passes no deeper than the tolerance are one touching point too: a
+    // collet's round written to reach exactly to a hex's flat passed two hundredths of a picometre through it, and the
+    // loop between, too slight for any piece of it to be proven to bend little, was traced and refused.
+    private val lenses = simple.indices.map { it to (it + 1) % simple.size }.filter { (i, j) ->
+        val width = wrapped(simple[j] - simple[i], 0.0, TWO_PI)
+        i != j && discriminant(simple[i] + width / 2) > 0.0 && shallow(wrapped(simple[i] + width / 2, 0.0, TWO_PI))
+    }
+
     // A touch is where D is least. A double zero, and a sliver's two ends, are found only to about the square root of
     // D's rounding; the minimum beside it is a plain root of D's rate, found as closely as a crossing is.
     private val minima = discriminant.minima()
@@ -155,10 +163,10 @@ internal class Turns(discriminant: Harmonic, radius: Double, tolerance: Toleranc
             slivers.map { (i, j) ->
                 val half = wrapped(simple[j] - simple[i], 0.0, TWO_PI) / 2
                 least(wrapped(simple[i] + half, 0.0, TWO_PI), half)
-            }
+            } + lenses.map { (i, j) -> wrapped(simple[i] + wrapped(simple[j] - simple[i], 0.0, TWO_PI) / 2, 0.0, TWO_PI) }
         ).fold(emptyList()) { kept, angle -> if (kept.any { abs(wrapped(it - angle, -PI, TWO_PI)) <= SAME_ANGLE }) kept else kept + angle }
 
-    val crossings: List<Double> = simple.filterIndexed { index, _ -> slivers.none { (i, j) -> index == i || index == j } }
+    val crossings: List<Double> = simple.filterIndexed { index, _ -> (slivers + lenses).none { (i, j) -> index == i || index == j } }
 }
 
 private const val REGION_SAMPLES = 64
