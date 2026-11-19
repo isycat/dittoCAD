@@ -1,31 +1,46 @@
 package dittocad.exchange.mesh
 
+import dittocad.exchange.step.Colour
 import dittocad.exchange.step.StepException
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
 import dittocad.numbers.Message
 
-/** A volume to print, under the name it is known by. */
-class MeshSolid(val name: String, val body: Body)
+/**
+ * A volume to print, under the name it is known by, in the [group] it is printed with (its part's name, where a file
+ * holds whole parts) and its [colour], where it was given one.
+ */
+class MeshSolid(val name: String, val body: Body, val group: String? = null, val colour: Colour? = null)
 
 /**
- * A volume's triangles for a printer: its faces meshed within [chord] millimetres of the exact surfaces, each point where
- * faces meet kept once, so the mesh is closed: every edge of it is shared by two triangles, run opposite ways. Triangles
- * wind counterclockwise about the outward normal.
+ * A volume's triangles for a printer: its faces meshed as finely as asked ([MeshFineness]), each point where faces meet
+ * kept once, so the mesh is closed: every edge of it is shared by two triangles, run opposite ways. Triangles wind
+ * counterclockwise about the outward normal. Its [group] and [colour] are its volume's ([MeshSolid]).
  */
-class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArray) {
+class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArray, val group: String? = null, val colour: Colour? = null) {
     /** The volume the triangles enclose, by the divergence theorem: what a printer will fill. */
     val volume: Double get() = (triangles.indices step 3).sumOf { t ->
         val (a, b, c) = (0..2).map { points[triangles[t + it]] }
         (a dot (b cross c)) / SIX
     }
 
+    /** The mesh moved rigidly by [placement], as its part stands in the document. */
+    fun placed(placement: Transform): SolidMesh =
+        if (placement == Transform.IDENTITY) this else SolidMesh(name, points.map(placement::point), triangles, group, colour)
+
     companion object {
-        /** [solid]'s mesh within [chord] millimetres, or why it cannot be meshed. */
-        fun of(solid: MeshSolid, chord: Double): SolidMesh {
-            val mesh = when (val outcome = Tessellator(chord).mesh(solid.body)) {
+        /** [solid]'s mesh as fine as [fineness], or why it cannot be meshed. */
+        fun of(solid: MeshSolid, fineness: MeshFineness): SolidMesh {
+            val tessellator = Tessellator(
+                fineness.deviation,
+                fineness.turn,
+                longestSide = fineness.longestSide,
+                normalTurn = fineness.turn,
+            )
+            val mesh = when (val outcome = tessellator.mesh(solid.body)) {
                 is Outcome.Done -> outcome.value
                 is Outcome.Failed -> throw StepException(Message.of("${solid.name} cannot be meshed: ") + outcome.failure.said)
             }
@@ -33,7 +48,7 @@ class SolidMesh(val name: String, val points: List<Vec3>, val triangles: IntArra
             // surface, so the same point can differ in its last bits: points this close are one.
             val welding = Welding()
             val triangles = mesh.faces.flatMap { face -> face.triangles.map { corner -> welding.index(face.positions[corner]) } }
-            return SolidMesh(solid.name, welding.points, triangles.toIntArray())
+            return SolidMesh(solid.name, welding.points, triangles.toIntArray(), solid.group, solid.colour)
         }
 
         private const val SIX = 6.0

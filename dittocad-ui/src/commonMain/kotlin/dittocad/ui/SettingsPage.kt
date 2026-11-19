@@ -159,6 +159,12 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
             workspace.fileTypes::offering,
         )
     }
+    Heading("Mesh export", Modifier.padding(top = 24.dp))
+    MeshSettingsFields(workspace.meshExporting, files = false)
+    if (workspace.slicers.possible) {
+        Heading("Slicers", Modifier.padding(top = 24.dp))
+        SlicerSettings(workspace.slicers)
+    }
     workspace.reporting?.let { reporting ->
         Heading("Bug reports", Modifier.padding(top = 24.dp))
         ReportsFolderRow(reporting)

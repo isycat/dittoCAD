@@ -36,7 +36,7 @@ internal fun SketchInputs(session: Session, feature: FeatureId, definition: Code
     inputs.forEach { input ->
         var open by remember(input) { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().testTag("$SKETCH_INPUT:$input"), verticalAlignment = Alignment.CenterVertically) {
-            Text(input, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+            FieldLabel(input)
             val bound = definition.sketches[input]?.let { id -> sketches.firstOrNull { it.id == id }?.name }
             Caption(bound ?: "No sketch is picked", Modifier.weight(1f))
             Box {

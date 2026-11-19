@@ -763,13 +763,13 @@ class PartView(internal val session: Session) {
 
     /**
      * Makes [change] to the part opened or to whether the document is looked at whole, the view going with it so every
-     * point stays on its pixel (report 655): a part opened is drawn from where it stands, the document looked at whole
-     * from the world, as its file stands it, whatever the place of the part opened before (Support Wabeco, 2026-11-19).
+     * point stays on its pixel and the world's vertical stays up (report 655): the model is drawn from where the part
+     * opened stands, as the document looked at whole is, from where the part last opened stands.
      */
     private fun reframing(change: () -> Unit) {
         val was = session.viewFrame()
         change()
-        frame = if (inPart) null else Transform.IDENTITY
+        frame = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
         val shift = session.viewFrame().inverse() after was
         if (camera == openedOn) openedOn = openedOn.reframed(shift)
         camera = camera.reframed(shift)

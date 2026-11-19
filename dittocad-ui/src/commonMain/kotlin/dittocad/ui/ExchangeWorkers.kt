@@ -1,7 +1,10 @@
 package dittocad.ui
 
 import dittocad.model.document.Document
+import dittocad.model.document.PartId
+import dittocad.model.exchange.MeshFile
 import dittocad.model.exchange.MeshForm
+import dittocad.model.exchange.MeshSettings
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.WrittenStep
 
@@ -20,5 +23,8 @@ internal expect suspend fun readF3d(bytes: ByteArray, file: String): OpenedStep
 /** The STEP file [text], read as [file]. */
 internal expect suspend fun readStep(text: String, file: String, asDocument: Boolean = true): OpenedStep
 
-/** [document]'s volumes meshed for printing in [form], titled [title], stamped [timestamp]. */
-internal expect suspend fun writeMesh(document: Document, title: String, form: MeshForm, timestamp: String): ByteArray
+/** A mesh asked of a document: its [form], how finely and in what files, [settings], and of which [parts], every part where null. */
+internal class MeshWanted(val form: MeshForm, val settings: MeshSettings = MeshSettings(), val parts: Set<PartId>? = null)
+
+/** [document]'s volumes meshed for printing as [wanted] asks, titled [title], stamped [timestamp]. */
+internal expect suspend fun writeMesh(document: Document, title: String, timestamp: String, wanted: MeshWanted): List<MeshFile>

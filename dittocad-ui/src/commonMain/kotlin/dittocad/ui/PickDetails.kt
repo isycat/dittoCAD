@@ -53,7 +53,7 @@ private fun FaceLinks(session: Session, body: String, names: Set<FaceName>) {
     val faces = session.scene.facesOf(body).filter { it.face.name in names }
     if (faces.isEmpty()) return
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Text(FACES, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(FACES)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             faces.forEach { face -> FaceLink(session, face) }
         }

@@ -10,7 +10,7 @@ import dittocad.viewport.SceneBody
 internal fun Session.seenFromActive(part: PartId): Transform = viewFrame().inverse() after (joined().placements[part] ?: Transform.IDENTITY)
 
 /** Where the view stands: the part opened, where it stands, or as the document is looked at whole, [PartView.frame]. */
-internal fun Session.viewFrame(): Transform = view.frame ?: joined().placements[seenAs] ?: Transform.IDENTITY
+fun Session.viewFrame(): Transform = view.frame ?: joined().placements[seenAs] ?: Transform.IDENTITY
 
 /** How the part opened is drawn from where the view stands: as it is in a part; moved as it was moved, looked at whole. */
 internal fun Session.ownPlaced(): Transform = view.frame?.let { seenFromActive(seenAs) } ?: Transform.IDENTITY

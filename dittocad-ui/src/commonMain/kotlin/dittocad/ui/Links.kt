@@ -9,17 +9,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import dittocad.code.units.Dimension
@@ -74,7 +73,7 @@ fun LinksSection(session: Session, feature: FeatureId) {
         Row(Modifier.fillMaxWidth().testTag(LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
             LinkName(session, link, Modifier.weight(1f))
             val unlinked = part.unlinking(feature, link, session.evaluation)
-            TextButton(onClick = { unlinked?.let(session::change) }, enabled = unlinked != null) { Text("Unlink") }
+            UnlinkButton(enabled = unlinked != null) { unlinked?.let(session::change) }
         }
     }
     frozen.forEach { link ->
@@ -82,7 +81,7 @@ fun LinksSection(session: Session, feature: FeatureId) {
             Caption("Frozen from", Modifier)
             LinkName(session, link, Modifier.weight(1f))
             val relinked = part.relinking(feature, link)
-            TextButton(onClick = { relinked?.let(session::change) }, enabled = relinked != null) { Text("Link again") }
+            PanelButton(Icons.Outlined.Link, RELINK_TITLE, enabled = relinked != null) { relinked?.let(session::change) }
         }
     }
 }
@@ -92,14 +91,8 @@ fun LinksSection(session: Session, feature: FeatureId) {
 fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link ->
     Row(Modifier.fillMaxWidth().testTag(SNAP_LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
         Caption("Snapped to", Modifier)
-        Text(
-            session.describe(link),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 6.dp),
-        )
-        TextButton(onClick = { session.unlinkSnap(link) }) { Text("Unlink") }
+        Text(session.describe(link), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        UnlinkButton { session.unlinkSnap(link) }
     }
     // A link at a distance, as a face held off another, keeps that distance, typed here.
     if (link.offset.isNotBlank()) {
@@ -130,24 +123,31 @@ const val SNAP_LINK_ROW = "snap-link-row"
 fun SketchRow(label: String, session: Session, sketch: FeatureId) {
     val found = session.part.featureOrNull(sketch)?.takeIf { it.definition is SketchFeature }
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(label)
         Box(Modifier.weight(1f).height(CHOICE_HEIGHT), contentAlignment = Alignment.CenterStart) {
-            Text(
-                found?.name ?: session.nameOf(sketch),
-                style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
-                color = if (found != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag(SKETCH_LINK).pointerTarget().clickable(enabled = found != null) {
-                    found?.let { session.openSketch(it.id) }
-                },
-            )
+            SketchLink(found?.name ?: session.nameOf(sketch), found?.let { { session.openSketch(it.id) } })
         }
     }
 }
 
 /** Marks the link to a sketch in an inspector's row. */
 const val SKETCH_LINK = "sketch-link"
+
+/** Marks the link to a sketch a feature follows, in its Links. */
+const val LINKED_SKETCH = "linked-sketch"
+
+/** A sketch's [name] as a text link that [opens] it, in the link colour and underlined; plain where it is gone. */
+@Composable
+private fun SketchLink(name: String, opens: (() -> Unit)?, tag: String = SKETCH_LINK) = Text(
+    name,
+    style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
+    color = if (opens != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.testTag(tag).pointerTarget().clickable(enabled = opens != null) { opens?.invoke() },
+)
+
+/** Cuts a link: an x, named Unlink under the pointer, as every link's row has at its end. */
+@Composable
+fun UnlinkButton(enabled: Boolean = true, onClick: () -> Unit) = PanelButton(Icons.Outlined.Close, UNLINK_TITLE, enabled, onClick = onClick)
 
 /** [feature]'s name, or its id where it is gone. */
 fun Session.nameOf(feature: FeatureId): String = part.featureOrNull(feature)?.name ?: feature.value
@@ -160,9 +160,7 @@ private fun LinkName(session: Session, link: Link, modifier: Modifier) {
     when (link) {
         is Link.Sketch -> {
             val sketch = part.featureOrNull(link.sketch)?.takeIf { it.definition is SketchFeature }
-            TextButton(onClick = { sketch?.let { session.openSketch(it.id) } }, enabled = sketch != null, modifier = modifier) {
-                Text(sketch?.name ?: named(link.sketch), maxLines = 1)
-            }
+            Box(modifier) { SketchLink(sketch?.name ?: named(link.sketch), sketch?.let { { session.openSketch(it.id) } }, LINKED_SKETCH) }
         }
         is Link.Face -> Text(
             session.describe(link.face).replaceFirstChar(Char::uppercase),

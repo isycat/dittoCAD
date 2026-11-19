@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
@@ -48,6 +49,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -59,8 +62,8 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -165,6 +168,7 @@ fun Field(
     look: FieldLook = FieldLook(),
     transformation: VisualTransformation = VisualTransformation.None,
     onTextLayout: (TextLayoutResult) -> Unit = {},
+    onTextPlaced: (LayoutCoordinates) -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
     BasicTextField(
@@ -177,28 +181,42 @@ fun Field(
         visualTransformation = transformation,
         onTextLayout = onTextLayout,
         modifier = modifier.hoverable(interaction).typingField(),
-        decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner) },
+        decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner, onTextPlaced) },
     )
 }
 
-/** How a field looks besides its text: monospaced for [code], outlined when [invalid], and what shows at its end. */
+/**
+ * How a field looks besides its text: monospaced for [code], outlined when [invalid], and what shows at its end. A value
+ * [atEnd] is as wide as it needs and stands at its end, its text against its right side, as numbers line up.
+ */
 class FieldLook(
     val code: Boolean = false,
     val invalid: Boolean = false,
     val trailing: String? = null,
     val placeholder: String? = null,
     val end: (@Composable () -> Unit)? = null,
+    val atEnd: Boolean = false,
 ) {
     @Composable
     fun style(): TextStyle = MaterialTheme.typography.bodyMedium.copy(
         color = MaterialTheme.colorScheme.onSurface,
         fontFamily = if (code) FontFamily.Monospace else null,
+        textAlign = if (atEnd) TextAlign.End else TextAlign.Start,
     )
+
+    /** This look for a value: see [atEnd]. */
+    fun ofValue(): FieldLook = FieldLook(code, invalid, trailing, placeholder, end, atEnd = true)
 }
 
 /** A field's frame round its text: filled, outlined under the pointer, in the accent while focused, in the error colour while invalid. */
 @Composable
-private fun FieldFrame(look: FieldLook, interaction: MutableInteractionSource, empty: Boolean, inner: @Composable () -> Unit) {
+private fun FieldFrame(
+    look: FieldLook,
+    interaction: MutableInteractionSource,
+    empty: Boolean,
+    inner: @Composable () -> Unit,
+    onTextPlaced: (LayoutCoordinates) -> Unit = {},
+) {
     val colors = MaterialTheme.colorScheme
     val pointed by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
@@ -213,9 +231,10 @@ private fun FieldFrame(look: FieldLook, interaction: MutableInteractionSource, e
             .border(1.dp, outline, MaterialTheme.shapes.small)
             .heightIn(min = FIELD_HEIGHT)
             .padding(horizontal = FIELD_INSET, vertical = 4.dp),
+        horizontalArrangement = if (look.atEnd) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f, fill = !look.atEnd).onGloballyPositioned(onTextPlaced)) {
             if (empty && look.placeholder != null) Text(look.placeholder, style = look.style().copy(color = colors.onSurfaceVariant))
             inner()
         }
@@ -312,19 +331,14 @@ fun NumberField(
     }
     Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            val place = Modifier.width(LABEL_WIDTH).padding(end = 8.dp)
+            // The label takes the room the value leaves, wrapping where it must, never cut short; the value stands at the end.
+            val place = Modifier.weight(1f).padding(end = 8.dp)
             // What stands for the label where it is more than words, as a parameter's name is, with its menu.
-            name?.invoke(place) ?: Text(
-                label,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = place,
-            )
+            name?.invoke(place) ?: Text(label, style = MaterialTheme.typography.bodyMedium, modifier = place)
             val evaluated = (result as? FieldCheck.Valid)?.shown?.let { "= $it" }
             ValueBox(
                 edit,
-                Modifier.weight(1f).focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
+                Modifier.widthIn(max = VALUE_MOST).focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
                 FieldLook(invalid = result is FieldCheck.Invalid, trailing = evaluated, placeholder = placeholder, end = action),
             )
         }
@@ -450,7 +464,7 @@ fun <T> Choice(
 ) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(label)
         // Each option keeps its whole name on one line: options share the row, and wrap onto the next when their names
         // will not fit side by side, never clipped (owner report 646).
         SharedRows(Modifier.weight(1f).border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)) {
@@ -532,8 +546,8 @@ private fun SharedRows(modifier: Modifier, content: @Composable () -> Unit) = La
     }
 }
 
-/** The width of the labels before fields and choices, so they line up down a panel. */
-val LABEL_WIDTH = 84.dp
+/** The widest a value's box goes: past that, what is typed scrolls in it. */
+val VALUE_MOST = 200.dp
 
 // As tall as a field, so a row of choices and a row with a field take the same room down a panel (owner report 472).
 internal val CHOICE_HEIGHT = FIELD_HEIGHT

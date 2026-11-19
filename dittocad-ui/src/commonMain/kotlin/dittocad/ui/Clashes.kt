@@ -81,7 +81,7 @@ internal fun Session.dropClashSearch(): Clashing? = clashSearch.let { search ->
 }
 
 /** Whether the body [body] of the scene is where parts clash, drawn and never picked. */
-internal fun clashing(body: String): Boolean = body.startsWith(CLASH)
+fun clashing(body: String): Boolean = body.startsWith(CLASH)
 
 /** The overlap between the two parts picked whole, a warning or one no thicker than the threshold; null where none. */
 internal fun Session.pickedClash(): Clash? = partsToJoin()?.let { (a, b) ->

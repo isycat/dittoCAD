@@ -49,7 +49,7 @@ private fun TextLine(label: String, text: String, onTake: (String) -> Unit) {
     val keys = Modifier.valueKeys(LocalHome.current, take = { take() }, putBack = { typed = text })
     var focused by remember { mutableStateOf(false) }
     Row(Modifier.padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(label)
         Field(
             typed,
             { typed = it },

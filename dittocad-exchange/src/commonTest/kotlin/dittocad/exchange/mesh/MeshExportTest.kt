@@ -13,6 +13,7 @@ import kotlin.test.assertTrue
 /** Volumes meshed for printing: closed meshes, as close to the exact volume as their tolerance allows, in files that read back. */
 class MeshExportTest {
     private val chord = 0.01
+    private val fine = MeshFineness(chord)
 
     private val plate = Booleans.subtract(
         Solids.box(Vec3(60.0, 40.0, 20.0), "plate", Frame.WORLD).orThrow(),
@@ -23,7 +24,7 @@ class MeshExportTest {
 
     @Test
     fun aMeshIsClosedEveryEdgeSharedByTwoTrianglesRunOppositeWays() {
-        val mesh = SolidMesh.of(MeshSolid("plate", plate), chord)
+        val mesh = SolidMesh.of(MeshSolid("plate", plate), fine)
         val directed = (mesh.triangles.indices step 3).flatMap { t ->
             (0..2).map { mesh.triangles[t + it] to mesh.triangles[t + (it + 1) % 3] }
         }
@@ -34,7 +35,7 @@ class MeshExportTest {
     @Test
     fun aMeshEnclosesTheVolumeWithinItsTolerance() {
         val exact = MassProperties.of(plate)
-        val mesh = SolidMesh.of(MeshSolid("plate", plate), chord)
+        val mesh = SolidMesh.of(MeshSolid("plate", plate), fine)
         // A chord within [chord] of the surface moves the boundary by at most that, so the volume by at most area · chord.
         assertTrue(abs(mesh.volume - exact.volume) <= exact.area * chord, "${mesh.volume} mm³ against ${exact.volume} mm³")
         assertTrue(mesh.volume > 0.0, "triangles wind about the outward normal")
@@ -42,8 +43,8 @@ class MeshExportTest {
 
     @Test
     fun anStlReadsBackAsItsTriangles() {
-        val mesh = SolidMesh.of(MeshSolid("block", block), chord)
-        val bytes = StlExport.write("block", listOf(mesh), chord)
+        val mesh = SolidMesh.of(MeshSolid("block", block), fine)
+        val bytes = StlExport.write("block", listOf(mesh), fine)
         val header = bytes.copyOf(80).decodeToString().trimEnd('\u0000')
         assertTrue(header.startsWith("dittoCAD block: millimetres, within 0.01 mm"), header)
         val count = int(bytes, 80)
@@ -64,8 +65,8 @@ class MeshExportTest {
 
     @Test
     fun a3mfIsAZipOfTheModelInMillimetres() {
-        val meshes = listOf(SolidMesh.of(MeshSolid("plate", plate), chord), SolidMesh.of(MeshSolid("block", block), chord))
-        val entries = unzipped(ThreeMfExport.write("kit", meshes, chord, "2026-11-10T00:00:00Z"))
+        val meshes = listOf(SolidMesh.of(MeshSolid("plate", plate), fine), SolidMesh.of(MeshSolid("block", block), fine))
+        val entries = unzipped(ThreeMfExport.write("kit", meshes, fine, "2026-11-10T00:00:00Z"))
         assertEquals(listOf("[Content_Types].xml", "_rels/.rels", "3D/3dmodel.model"), entries.keys.toList())
         val model = entries.getValue("3D/3dmodel.model").decodeToString()
         assertTrue("""unit="millimeter"""" in model)
@@ -73,6 +74,62 @@ class MeshExportTest {
         assertEquals(2, Regex("<object ").findAll(model).count())
         assertEquals(meshes.sumOf { it.points.size }, Regex("<vertex ").findAll(model).count())
         assertEquals(meshes.sumOf { it.triangles.size / 3 }, Regex("<triangle ").findAll(model).count())
+    }
+
+    @Test
+    fun noTriangleSideIsLongerThanTheLongestSideAsked() {
+        val longest = 5.0
+        val mesh = SolidMesh.of(MeshSolid("plate", plate), MeshFineness(chord, longestSide = longest))
+        val sides = (mesh.triangles.indices step 3).flatMap { t ->
+            (0..2).map { mesh.points[mesh.triangles[t + it]].distanceTo(mesh.points[mesh.triangles[t + (it + 1) % 3]]) }
+        }
+        assertTrue(sides.max() <= longest + 1e-9, "longest side ${sides.max()} mm")
+        val unbound = SolidMesh.of(MeshSolid("plate", plate), fine)
+        assertTrue(mesh.triangles.size > unbound.triangles.size, "the flat faces are divided where unbound they were not")
+        assertTrue(abs(mesh.volume - unbound.volume) <= MassProperties.of(plate).area * chord, "the same volume, finer")
+    }
+
+    @Test
+    fun noTriangleTurnsFromTheSurfaceByMoreThanTheAngleAsked() {
+        val rod = Solids.cylinder(40.0, 10.0, "rod", Frame.WORLD).orThrow()
+        val turn = 5.0 * kotlin.math.PI / 180.0
+        val coarse = SolidMesh.of(MeshSolid("rod", rod), MeshFineness(1.0, turn))
+        // Every point of the side lies on the cylinder: a triangle's normal turns from the radial way at each corner.
+        val worst = (coarse.triangles.indices step 3).maxOf { t ->
+            val (a, b, c) = (0..2).map { coarse.points[coarse.triangles[t + it]] }
+            val normal = ((b - a) cross (c - a)).normalized()
+            if (abs(normal.z) > 0.999) {
+                0.0
+            } else {
+                listOf(a, b, c).maxOf { p -> kotlin.math.acos((normal dot Vec3(p.x, p.y, 0.0).normalized()).coerceIn(-1.0, 1.0)) }
+            }
+        }
+        assertTrue(worst <= turn + 1e-9, "worst turn ${worst * 180.0 / kotlin.math.PI}°")
+    }
+
+    @Test
+    fun aMeshInInchesCountsItsNumbersInInches() {
+        val mesh = SolidMesh.of(MeshSolid("block", block), fine)
+        val stl = StlExport.write("block", listOf(mesh), fine, MeshUnit.INCH)
+        assertTrue(stl.copyOf(80).decodeToString().startsWith("dittoCAD block: inches"))
+        val xs = (0 until int(stl, 80)).flatMap { t -> (1..3).map { float(stl, 84 + t * 50 + it * 12) } }
+        assertEquals(70.0 / 25.4, xs.max(), 1e-6)
+        val model = unzipped(ThreeMfExport.write("block", listOf(mesh), fine, "2026-11-19T00:00:00Z", MeshUnit.INCH))
+            .getValue("3D/3dmodel.model").decodeToString()
+        assertTrue("""unit="inch"""" in model)
+        assertEquals(70.0 / 25.4, Regex("""x="([^"]+)"""").findAll(model).maxOf { it.groupValues[1].toDouble() }, 1e-12)
+    }
+
+    @Test
+    fun anObjHoldsEachVolumeAsAnObjectCountedFromOne() {
+        val meshes = listOf(SolidMesh.of(MeshSolid("plate", plate), fine), SolidMesh.of(MeshSolid("block", block), fine))
+        val lines = ObjExport.write("kit", meshes, fine).decodeToString().lines()
+        assertEquals(listOf("o plate", "o block"), lines.filter { it.startsWith("o ") })
+        assertEquals(meshes.sumOf { it.points.size }, lines.count { it.startsWith("v ") })
+        val corners = lines.filter { it.startsWith("f ") }.flatMap { it.drop(2).split(' ').map(String::toInt) }
+        assertEquals(meshes.sumOf { it.triangles.size }, corners.size)
+        assertEquals(1, corners.min())
+        assertEquals(meshes.sumOf { it.points.size }, corners.max())
     }
 
     /** The entries of a stored zip, read by their local headers, each checked against its CRC. */

@@ -43,7 +43,7 @@ fun ConstructWayField(session: Session, tool: ConstructTool) {
     var listing by remember { mutableStateOf(false) }
     val shown = tool.chosen?.title ?: tool.shown?.let { "$AUTOMATIC_WAY: ${it.title}" } ?: AUTOMATIC_WAY
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(WAY_LABEL, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(WAY_LABEL)
         Box(Modifier.weight(1f)) {
             Surface(
                 onClick = { listing = true },

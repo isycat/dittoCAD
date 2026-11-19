@@ -299,7 +299,10 @@ private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>
     return order.fold(emptyMap<Int, LabelPlace>() to covered) { (placed, taken), index ->
         val placing = placings[index]
         val place = placing.place ?: return@fold placed to taken
-        val chosen = if (placing.fixed || place.printed != null) {
+        // Text lying in its plane stays there, unless it would stand over what covers the view there, as the move
+        // handle: then it moves off it, upright, as other text does.
+        val printedClear = place.printed != null && covered.none { it.overlaps(boxOf(place, placing.size)) }
+        val chosen = if (placing.fixed || printedClear) {
             place
         } else {
             val radians = place.angle * PI.toFloat() / HALF_TURN
@@ -309,7 +312,15 @@ private fun apart(placings: List<LabelPlacing>, step: Float, covered: List<Rect>
             val tries = covered.filter { it.overlaps(box) }.maxOfOrNull { ceil(max(it.width, it.height) / unit).toInt() + 1 }
                 ?.coerceAtLeast(TRIES) ?: TRIES
             (listOf(0) + (1..tries).flatMap { listOf(it, -it) }).asSequence()
-                .map { if (it == 0) place else LabelPlace(place.centre + square * it.toFloat(), place.angle, gap = false) }
+                .map {
+                    if (it == 0 &&
+                        place.printed == null
+                    ) {
+                        place
+                    } else {
+                        LabelPlace(place.centre + square * it.toFloat(), place.angle, gap = false)
+                    }
+                }
                 .firstOrNull { tried -> taken.none { it.overlaps(boxOf(tried, placing.size)) } } ?: place
         }
         (placed + (index to chosen)) to (taken + boxOf(chosen, placing.size))

@@ -5,7 +5,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.ExtrudeFeature
@@ -77,11 +77,11 @@ class SketchHierarchyTest {
         assertTrue(part.part.linksOf(extrusion).isNotEmpty(), "it follows its sketch")
         setContent { Column { LinksSection(part, extrusion) } }
         assertEquals(1, onAllNodesWithTag(LINK_ROW).fetchSemanticsNodes().size)
-        onNodeWithText("Unlink").performClick()
+        onNodeWithContentDescription(UNLINK_TITLE).performClick()
         waitForIdle()
         assertTrue(part.part.linksOf(extrusion).isEmpty(), "it no longer follows the sketch")
         assertTrue(part.part.frozenOf(extrusion).isNotEmpty(), "it keeps the outline, frozen from the sketch")
-        onNodeWithText("Link again").performClick()
+        onNodeWithContentDescription(RELINK_TITLE).performClick()
         waitForIdle()
         assertTrue(part.part.linksOf(extrusion).isNotEmpty(), "and follows it again")
     }

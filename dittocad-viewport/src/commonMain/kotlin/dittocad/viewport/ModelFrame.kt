@@ -30,7 +30,8 @@ enum class Smoothing(val title: String, val samples: Int, val scale: Int, val fa
 
 /**
  * What one frame of the model view shows: [scene] and its [sheets] as [framing] has them, with [look], over [backdrop],
- * with the [hidden] layers over all of it, its picture smoothed as [smoothing] says.
+ * with the [hidden] layers over all of it, its picture smoothed as [smoothing] says, and the move handle, the [gizmo],
+ * in front of it all where it is open.
  *
  * [owner] is what the frame is a view of, as one document's view of its part: frames of one owner follow one another,
  * and the last of them may stand in for the next while that is drawn; a frame of another owner is another picture
@@ -45,4 +46,5 @@ class ModelFrame(
     val hidden: List<HiddenLayer>,
     val smoothing: Smoothing = Smoothing.OFF,
     val owner: Any? = null,
+    val gizmo: Gizmo? = null,
 )

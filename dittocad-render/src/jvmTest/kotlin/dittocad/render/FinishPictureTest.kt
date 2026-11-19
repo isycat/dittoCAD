@@ -91,10 +91,17 @@ class FinishPictureTest {
     fun aGlowShowsWhateverTheLightAndIsAddedToWhatTheLightShows() {
         val dark = drawn("dark", body(BLACK))
         val lamp = drawn("glow", body(BLACK, Finish(emissive = Rgb(0, 200, 255), roughness = 1.0)))
-        assertTrue(dark.brightness() < 40, "a black face shows only its highlight: ${dark.brightness()}")
+        // A black face is lit as a dark grey, so its form shows, and no more (f407ce4f).
+        assertTrue(dark.brightness() in 10..90, "a black face shows as a dark grey: ${dark.brightness()}")
+        // The same black, as rough, without its glow: the glow is added to it.
+        val matt = drawn("dark-matt", body(BLACK, Finish(roughness = 1.0)))
         face.forEach { at ->
             val (red, green, blue) = lamp.channels(at)
-            assertTrue(red <= 6 && green in 200..206 && blue == 255, "a glowing black face is its glow: $red $green $blue")
+            val (mattRed, mattGreen) = matt.channels(at)
+            assertTrue(
+                red <= mattRed + 2 && green >= minOf(255, mattGreen + 197) && blue == 255,
+                "a glowing black face is its glow over its dark grey: $red $green $blue over $mattRed $mattGreen",
+            )
         }
         val lit = drawn("glow-lit", body(GREY, Finish(emissive = Rgb(60, 0, 0), roughness = 1.0)))
         val unlit = drawn("matt", body(GREY, Finish(roughness = 1.0)))

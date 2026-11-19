@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
+import dittocad.viewport.Gizmo
+import dittocad.viewport.GizmoPart
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -122,7 +124,10 @@ fun DragHandles(
         }
         // As things in the model are: the farther from the eye drawn first, so the nearer covers it, from any side.
         val eye = camera().eye
-        shown.sortedByDescending { (handle, _) -> depthOf(handle, eye) }.forEach { (handle, fade) ->
+        // The move handle is drawn by the model view, in the model ([gizmoOf]); here only the rest of the handles.
+        shown.filterNot { (handle, _) ->
+            inGizmo(handle)
+        }.sortedByDescending { (handle, _) -> depthOf(handle, eye) }.forEach { (handle, fade) ->
             val base = when (val grab = handle.grab) {
                 is Grab.Across -> GIZMO_COLOURS[grab.normal]
                 is Grab.Ring -> GIZMO_COLOURS.getOrElse(checkNotNull(grab.handle.gizmoAxis)) { colors.tertiary }
@@ -156,6 +161,13 @@ fun DragHandles(
         }
         Box(Modifier.offset { place() }.size(GRIP).testTag("$DRAG_HANDLE:$key").semantics { contentDescription = key })
     }
+}
+
+/** Whether [handle] is a part of the move handle, which the model view draws: an arrow, a square or its cube. */
+internal fun inGizmo(handle: DrawnHandle): Boolean = when (val grab = handle.grab) {
+    is Grab.Along -> grab.handle.gizmoAxis != null
+    is Grab.Across, is Grab.Centre -> true
+    is Grab.Ring -> false
 }
 
 /**
@@ -501,7 +513,7 @@ private class PlaneSeen(val origin: Vec3, val normal: Vec3, val seen: Seen) {
 }
 
 /** The key of what [drag] holds: its arrow's name, or for two arrows held together, their square's. */
-private fun keyOf(drag: LiveDrag): String {
+internal fun keyOf(drag: LiveDrag): String {
     if (drag.all.size == AXES_COUNT) return HandleName.ORIGIN_POINT
     val across = drag.across ?: return drag.handle.name
     return HandleName.MOVE_IN[AXES_COUNT - checkNotNull(drag.handle.gizmoAxis) - checkNotNull(across.handle.gizmoAxis)]
@@ -857,19 +869,19 @@ private const val LIT_WIDER = 1.3f
 
 // The arrows in the model's axes' colours, as the view cube draws them; faded where one points at the viewer within
 // this cosine, as moonshine fades its own.
-private val GIZMO_COLOURS = listOf(X_AXIS, Y_AXIS, Z_AXIS)
+internal val GIZMO_COLOURS = listOf(X_AXIS, Y_AXIS, Z_AXIS)
 
 /** The model's axes, X, Y and Z, as unit directions. */
 internal val AXIS_DIRECTIONS = listOf(Vec3.X, Vec3.Y, Vec3.Z)
-private const val AXES_COUNT = 3
-private const val END_ON_FACING = 0.97f
-private const val END_ON_ALPHA = 0.25f
+internal const val AXES_COUNT = 3
+internal const val END_ON_FACING = 0.97f
+internal const val END_ON_ALPHA = 0.25f
 
 // Each arrow's shaft from this share of its length to its head, which starts at that share; how wide and thick.
-private const val GIZMO_SHAFT_FROM = 0.15f
-private const val GIZMO_HEAD_FROM = 0.8f
-private val GIZMO_HEAD_HALF_WIDTH = 6.dp
-private val GIZMO_SHAFT = 3.dp
+internal const val GIZMO_SHAFT_FROM = 0.15f
+internal const val GIZMO_HEAD_FROM = 0.8f
+internal val GIZMO_HEAD_HALF_WIDTH = 6.dp
+internal val GIZMO_SHAFT = 3.dp
 
 // Where on an arrow a press surely takes it, as a share of its length; an arrow shorter than a share of its full
 // length, or than so many pixels, is seen too nearly end on to hold or draw.
@@ -880,18 +892,18 @@ private val PIVOT = 3.dp
 
 // The move handle's origin point: a cube this far each way from the origin on the screen, each face it shows filled this
 // much more than the one before.
-private val CENTRE_HALF = 6.dp
+internal val CENTRE_HALF = 6.dp
 private const val CUBE_SHADING = 0.5f
 
 // The move handle's squares, as moonshine's: from this share of an arrow's length out to this one along each of its
 // two arrows; put away within about 10° of edge on and faded in over the next few; filled this strongly, more lit.
-private const val SQUARE_FROM = 0.2
-private const val SQUARE_TO = 0.45
-private const val PLANE_EDGE_ON = 0.17
-private const val PLANE_FADED_IN = 0.3
-private const val SQUARE_FILL = 0.3f
-private const val SQUARE_LIT_FILL = 0.55f
-private val SQUARE_EDGE = 1.5.dp
+internal const val SQUARE_FROM = 0.2
+internal const val SQUARE_TO = 0.45
+internal const val PLANE_EDGE_ON = 0.17
+internal const val PLANE_FADED_IN = 0.3
+internal const val SQUARE_FILL = 0.3f
+internal const val SQUARE_LIT_FILL = 0.55f
+internal val SQUARE_EDGE = 1.5.dp
 
 // A ray this nearly along a square's plane meets it nowhere a drag can use.
 private const val GRAZING = 1e-6

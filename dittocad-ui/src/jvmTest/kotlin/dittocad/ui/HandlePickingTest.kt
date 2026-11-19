@@ -88,26 +88,32 @@ class HandlePickingTest {
 
     private fun faceHandles() = assertNotNull(handlesShown(sample)).second.filter { it.gizmoAxis == null }
 
+    /** The move handle each frame gives the model view to draw, as the GPU draws it in the model ([gizmoOf]). */
+    private class Frames {
+        var last: dittocad.viewport.ModelFrame? = null
+        val drawing = ModelDrawing { _, frame, _ -> last = frame }
+        val gizmo get() = last?.gizmo
+    }
+
+    /** The colour the move handle's arrow along X is given, or null where it is not drawn. */
+    private fun Frames.xArrow(): Color? = gizmo?.parts?.filterIsInstance<dittocad.viewport.GizmoPart.Arrow>()
+        ?.firstOrNull { it.axis.normalized().x > ALONG }?.colour?.let { Color(it.red, it.green, it.blue) }
+
     @Test
     fun theMoveHandleShowsWhateverTheHandleSettingFarFromThePointerToo() = uiTest {
         // The view menu's handle setting is for sizes; the move handle is not one of them (owner report 305).
+        val frames = Frames()
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
-        val onX = onArrow(0, 0.6)
+        setContent { App(Workspace(sample, modelDrawing = frames.drawing)) }
         view().performMouseInput { moveTo(Offset(5f, 5f)) }
-        sample.view.handleShow = HandleShow.ALWAYS
-        waitForIdle()
-        val drawn = colourAt(onX)
-        sample.view.select(Selection.Empty)
-        waitForIdle()
-        val bare = colourAt(onX)
-        assertTrue(!alike(bare, drawn), "the arrow is drawn ($drawn) over what is there without it ($bare)")
-        sample.view.select(Selection.Feature(hole))
-        listOf(HandleShow.NEAR, HandleShow.OFF).forEach { show ->
+        listOf(HandleShow.ALWAYS, HandleShow.NEAR, HandleShow.OFF).forEach { show ->
             sample.view.handleShow = show
             waitForIdle()
-            assertTrue(alike(drawn, colourAt(onX)), "$show: drawn, far from the pointer: ${colourAt(onX)}")
+            assertNotNull(frames.xArrow(), "$show: the move handle is drawn, far from the pointer")
         }
+        sample.view.select(Selection.Empty)
+        waitForIdle()
+        assertEquals(null, frames.gizmo, "with nothing to move, none")
     }
 
     @Test
@@ -141,17 +147,17 @@ class HandlePickingTest {
 
     @Test
     fun theHandleUnderThePointerLightsWholeTheMoveHandlesAndAFacesAlike() = uiTest {
+        val frames = Frames()
         sample.view.select(Selection.Feature(hole))
-        setContent { App(Workspace(sample)) }
-        val head = onArrow(0, HEAD)
+        setContent { App(Workspace(sample, modelDrawing = frames.drawing)) }
         // Near the pointer, as the view menu has it by default (report 138).
         view().performMouseInput { moveTo(onArrow(1, 0.1)) }
         waitForIdle()
-        assertTrue(alike(colourAt(head), X_AXIS), "drawn in its axis's colour: ${colourAt(head)}")
+        assertTrue(alike(assertNotNull(frames.xArrow()), X_AXIS), "drawn in its axis's colour: ${frames.xArrow()}")
         view().performMouseInput { moveTo(onArrow(0, SHAFT.toDouble())) }
         waitForIdle()
-        assertTrue(alike(colourAt(head), HANDLE_LIT), "pointed at by its shaft, its head lights too: ${colourAt(head)}")
-        // A picked face's handle, the same.
+        assertTrue(alike(assertNotNull(frames.xArrow()), HANDLE_LIT), "pointed at by its shaft, it lights whole: ${frames.xArrow()}")
+        // A picked face's handle, drawn over the model, the same.
         sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
         waitForIdle()
         val distance = faceHandles().single()
@@ -232,6 +238,7 @@ class HandlePickingTest {
         const val HEAD = 0.9
         const val FACE_HEAD = 0.88f
         const val SHAFT = 0.4f
+        const val ALONG = 0.9
         const val ALIKE = 0.15f
     }
 }

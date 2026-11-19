@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.HoverTooltip
 import dittocad.code.ExactQuantity
@@ -363,7 +362,7 @@ private fun ParameterName(session: Session, scope: ParameterScope, parameter: Pa
         }
     }
     Box(modifier.then(opens).testTag("$PARAMETER_NAME:${parameter.name}")) {
-        Text(parameter.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(parameter.name, style = MaterialTheme.typography.bodyMedium)
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             ClosesOnEscape { menu = false }
             MenuRow("Rename", {

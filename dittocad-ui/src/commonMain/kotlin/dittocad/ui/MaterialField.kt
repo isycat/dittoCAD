@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -100,7 +101,7 @@ fun MaterialRow(
     }
     val material = chosen ?: shown
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(label)
         Swatch(material, if (chosen == null) given else null, open, Modifier.weight(1f)) { open = !open }
         if (chosen != null) PanelButton(Icons.Outlined.Close, "Back to $given") { onChange(null) }
         // Beside the row, never in it: nothing in the panel moves as it opens (UX standards, 11.9).
@@ -309,8 +310,8 @@ private fun ColourPicker(colour: Colour, begin: () -> Unit, end: () -> Unit, onC
             Box(Modifier.offset { IntOffset((hsv.hue * bar).roundToInt() - 3, 0) }.width(6.dp).fillMaxHeight().border(2.dp, Color.White))
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Hex", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LEVEL_LABEL))
-            TypedValue(colour.hex, ::hexOf, Modifier.weight(1f).testTag("$MATERIAL_VALUE:Hex")) { typed ->
+            Text("Hex", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TypedValue(colour.hex, ::hexOf, Modifier.widthIn(max = VALUE_MOST).testTag("$MATERIAL_VALUE:Hex")) { typed ->
                 Colour.of(typed)?.let { picked -> emit(hsvOf(picked)) }
             }
         }

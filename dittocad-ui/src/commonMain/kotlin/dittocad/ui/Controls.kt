@@ -108,7 +108,7 @@ fun ControlRow(control: Control, set: (ControlValue) -> Unit) {
                 }
             } else {
                 Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(control.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+                    FieldLabel(control.label)
                     Dropdown(
                         type.entries.map { DropdownOption(it, entryName(it)) },
                         chosen,

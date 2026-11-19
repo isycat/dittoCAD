@@ -1,33 +1,54 @@
 package dittocad.exchange.mesh
 
 /**
- * 3MF (3MF Consortium core specification): a package of the model's XML in millimetres, each volume an object of its own
- * with its points and triangles, built once at its place. Its metadata say what wrote it, when, and how close the
- * triangles come to the exact surfaces.
+ * 3MF (3MF Consortium core specification): a package of the model's XML in the [MeshUnit] asked for, each volume an
+ * object of its own with its points and triangles, named for it and in its colour where it has one (a base material
+ * of its own, the colour a slicer shows it in). Volumes of one group, a part, are the components of one object named for
+ * the part, as slicers take one object of several volumes; that object, or a volume of no group, is built once at its
+ * place. Its metadata say what wrote it, when, and how finely the triangles were made.
  */
 object ThreeMfExport {
-    /** The package for [meshes] of the part [name], meshed within [chord] millimetres, stamped [timestamp] (ISO 8601). */
-    fun write(name: String, meshes: List<SolidMesh>, chord: Double, timestamp: String): ByteArray = Zip.stored(
+    /** The package for [meshes] of the part [name], meshed as fine as [fineness], in [unit], stamped [timestamp] (ISO 8601). */
+    fun write(
+        name: String,
+        meshes: List<SolidMesh>,
+        fineness: MeshFineness,
+        timestamp: String,
+        unit: MeshUnit = MeshUnit.MILLIMETRE,
+    ): ByteArray = Zip.stored(
         listOf(
             "[Content_Types].xml" to CONTENT_TYPES,
             "_rels/.rels" to RELATIONSHIPS,
-            "3D/3dmodel.model" to model(name, meshes, chord, timestamp),
+            "3D/3dmodel.model" to model(name, meshes, fineness, timestamp, unit),
         ).map { (path, text) -> path to text.encodeToByteArray() },
     )
 
-    private fun model(name: String, meshes: List<SolidMesh>, chord: Double, timestamp: String) = buildString {
+    private fun model(name: String, meshes: List<SolidMesh>, fineness: MeshFineness, timestamp: String, unit: MeshUnit) = buildString {
+        val scale = 1.0 / unit.millimetres
         appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-        appendLine("""<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">""")
+        appendLine("""<model unit="${unit.threeMf}" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">""")
         appendLine("""  <metadata name="Title">${escaped(name)}</metadata>""")
         appendLine("""  <metadata name="Application">dittoCAD</metadata>""")
         appendLine("""  <metadata name="CreationDate">${escaped(timestamp)}</metadata>""")
-        appendLine("""  <metadata name="Description">Meshed within $chord mm of the exact surfaces</metadata>""")
+        appendLine("""  <metadata name="Description">Meshed ${fineness.said}</metadata>""")
         appendLine("""  <resources>""")
+        val colours = meshes.mapNotNull { it.colour }.distinct()
+        if (colours.isNotEmpty()) {
+            appendLine("""    <basematerials id="$MATERIALS">""")
+            colours.forEach { appendLine("""      <base name="${it.hex}" displaycolor="${it.hex.uppercase()}FF"/>""") }
+            appendLine("""    </basematerials>""")
+        }
+        // The volumes are objects first, numbered after the materials; then each group's object, of its volumes.
+        val idOf = meshes.indices.associateWith { it + MATERIALS + 1 }
         meshes.forEachIndexed { index, mesh ->
-            appendLine("""    <object id="${index + 1}" type="model" name="${escaped(mesh.name)}">""")
+            val painted = mesh.colour?.let { """ pid="$MATERIALS" pindex="${colours.indexOf(it)}"""" }.orEmpty()
+            appendLine("""    <object id="${idOf.getValue(index)}" type="model" name="${escaped(mesh.name)}"$painted>""")
             appendLine("""      <mesh>""")
             appendLine("""        <vertices>""")
-            mesh.points.forEach { appendLine("""          <vertex x="${it.x}" y="${it.y}" z="${it.z}"/>""") }
+            mesh.points.forEach { point ->
+                val (x, y, z) = Triple(point.x * scale, point.y * scale, point.z * scale)
+                appendLine("""          <vertex x="$x" y="$y" z="$z"/>""")
+            }
             appendLine("""        </vertices>""")
             appendLine("""        <triangles>""")
             for (t in mesh.triangles.indices step CORNERS) {
@@ -38,9 +59,20 @@ object ThreeMfExport {
             appendLine("""      </mesh>""")
             appendLine("""    </object>""")
         }
+        var next = meshes.size + MATERIALS + 1
+        val built = meshes.indices.groupBy { meshes[it].group }.flatMap { (group, members) ->
+            if (group == null) return@flatMap members.map(idOf::getValue)
+            val id = next++
+            appendLine("""    <object id="$id" type="model" name="${escaped(group)}">""")
+            appendLine("""      <components>""")
+            members.forEach { appendLine("""        <component objectid="${idOf.getValue(it)}"/>""") }
+            appendLine("""      </components>""")
+            appendLine("""    </object>""")
+            listOf(id)
+        }
         appendLine("""  </resources>""")
         appendLine("""  <build>""")
-        meshes.indices.forEach { appendLine("""    <item objectid="${it + 1}"/>""") }
+        built.forEach { appendLine("""    <item objectid="$it"/>""") }
         appendLine("""  </build>""")
         appendLine("""</model>""")
     }
@@ -48,6 +80,9 @@ object ThreeMfExport {
     private fun escaped(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
     private const val CORNERS = 3
+
+    // The id of the base materials the volumes' colours are drawn from.
+    private const val MATERIALS = 1
 
     private const val CONTENT_TYPES = """<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">

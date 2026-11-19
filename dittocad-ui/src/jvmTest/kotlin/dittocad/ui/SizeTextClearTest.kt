@@ -31,7 +31,10 @@ class SizeTextClearTest {
         val to = Vec3(70.0, 0.0, 20.0)
         val middle = (from + to) * 0.5
         val blank = "            "
-        val annotations = listOf(Annotation.Span(from, to, null, "70"), Annotation.Note(middle, blank, fixed = true))
+        // The size's own text is dragged along its line, off the note, so the gap there is the note's alone: its text in
+        // the middle, outlined since 6d824a9, filled the space between its letters at the note's middle.
+        val label = from + (to - from) * 0.8
+        val annotations = listOf(Annotation.Span(from, to, null, "70", label = label), Annotation.Note(middle, blank, fixed = true))
         setContent {
             MaterialTheme {
                 Box(Modifier.size(width.dp, height.dp).testTag("sizes")) { Dimensions(annotations, camera, width, height) }

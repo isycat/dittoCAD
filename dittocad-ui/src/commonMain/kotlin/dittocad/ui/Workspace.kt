@@ -68,6 +68,8 @@ class Workspace(
     mcpHost: McpHost? = null,
     /** Where the platform takes the window's pixels and keeps bug reports, where it can. */
     bugReports: BugReportPlace? = null,
+    /** How the platform starts slicers with a mesh, where it can. */
+    slicerLauncher: SlicerLauncher? = null,
 ) {
     var tabs: List<Tab> by mutableStateOf(listOfNotNull(Tab.Start, first?.let(Tab::Part)))
         private set
@@ -126,8 +128,8 @@ class Workspace(
     /** Whether a .step carrying a document opens as the document or as STEP, as the user is asked. */
     val stepOpenings = StepOpenings()
 
-    /** The part the export dialog is open for, until it exports or closes. */
-    var exporting: Session? by mutableStateOf(null)
+    /** What the export dialog is open for, until it exports or closes. */
+    var exporting: Exporting? by mutableStateOf(null)
 
     /** What was exported last, chosen first when the export dialog opens again. */
     var lastExport: ExportForm by mutableStateOf(ExportForm.STEP)
@@ -162,6 +164,12 @@ class Workspace(
 
     /** The offer to open dittoCAD's files on a double click, made as the window opens. */
     val fileTypes = FileTypesOffer(preferences, fileOpeners)
+
+    /** How volumes are meshed for export and for slicers, as set in the export dialog and in Settings. */
+    val meshExporting = MeshExporting(preferences)
+
+    /** The slicers meshes are sent to, as listed in Settings. */
+    val slicers = Slicers(preferences, slicerLauncher)
 
     /** dittoCAD served to MCP clients, off unless turned on in Settings. */
     val mcp = Mcp(preferences, mcpHost) { this }

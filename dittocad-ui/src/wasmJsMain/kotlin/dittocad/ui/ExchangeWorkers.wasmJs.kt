@@ -6,11 +6,14 @@ import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.step.StepException
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.PartId
 import dittocad.model.exchange.ExchangeAnswer
 import dittocad.model.exchange.ExchangeFailure
 import dittocad.model.exchange.ExchangeRequest
 import dittocad.model.exchange.ExchangeWork
+import dittocad.model.exchange.MeshFile
 import dittocad.model.exchange.MeshForm
+import dittocad.model.exchange.MeshSettings
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.WrittenStep
 import kotlinx.coroutines.CompletableDeferred
@@ -61,10 +64,10 @@ internal actual suspend fun writeStep(document: Document, title: String, timesta
         WrittenStep(checkNotNull(it.text), it.losses)
     }
 
-internal actual suspend fun writeMesh(document: Document, title: String, form: MeshForm, timestamp: String): ByteArray =
-    ExchangeWorker.ask { ExchangeRequest.Mesh(it, DocumentFormat.encode(document), title, timestamp, form) }.let {
-        Base64.decode(checkNotNull(it.text))
-    }
+internal actual suspend fun writeMesh(document: Document, title: String, timestamp: String, wanted: MeshWanted): List<MeshFile> =
+    ExchangeWorker.ask {
+        ExchangeRequest.Mesh(it, DocumentFormat.encode(document), title, timestamp, wanted.form, wanted.settings, wanted.parts)
+    }.files.map { MeshFile(it.name, Base64.decode(it.base64)) }
 
 internal actual suspend fun readF3d(bytes: ByteArray, file: String): OpenedStep =
     ExchangeWorker.ask { ExchangeRequest.ReadF3d(it, Base64.encode(bytes), file) }.let { answer ->

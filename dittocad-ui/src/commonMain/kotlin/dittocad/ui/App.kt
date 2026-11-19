@@ -206,7 +206,7 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
                     val shown = workspace.shown
                     if (shown !is Tab.Part) NoticeBanner(workspace, shown, Modifier.align(Alignment.BottomCenter).padding(NOTICE_MARGIN))
                     if (workspace.paletteOpen) Palette(workspace)
-                    workspace.exporting?.let { session -> ExportDialog(workspace, session) }
+                    workspace.exporting?.let { exporting -> ExportDialog(workspace, exporting) }
                     workspace.reporting?.let { reporting -> reporting.draft?.let { BugReportDialog(reporting, it) } }
                     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
                     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
@@ -639,7 +639,7 @@ private fun AddMenu(session: Session) {
     var open by remember { mutableStateOf(false) }
     val files = LocalPartFiles.current
     Box {
-        PanelButton(Icons.Outlined.Add, ADD) { open = true }
+        PanelButton(Icons.Outlined.Add, ADD, modifier = Modifier.testTag(ADD_BUTTON)) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.testTag(ADD_MENU)) {
             ClosesOnEscape { open = false }
             MenuRow(ADD_PART_TITLE, onClick = {
@@ -674,6 +674,7 @@ fun Session.showParameters() {
 /** The plus at the top of the elements panel, its menu, and what it adds. */
 const val ADD = "Add"
 const val ADD_MENU = "add-menu"
+const val ADD_BUTTON = "add-button"
 const val ADD_PART_TITLE = "Add part"
 const val ADD_ASSEMBLY_TITLE = "Add assembly"
 

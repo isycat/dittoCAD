@@ -17,10 +17,13 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.delay
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -155,7 +158,9 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var lit by remember { mutableStateOf<IntRange?>(null) }
     val names = LocalParameterNames.current
-    val inset = with(LocalDensity.current) { FIELD_INSET.toPx() }
+    // Where the text begins across the box: it stands at the box's end, as a value does.
+    var box by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var text by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val ctrlClicks = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
@@ -165,7 +170,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
                 if (event.type == PointerEventType.Release && selectingSince != null) selectingSince = TimeSource.Monotonic.markNow()
                 val at = event.changes.first().position
                 lit = layout?.takeIf { event.keyboardModifiers.isCtrlPressed && event.type != PointerEventType.Exit }?.let { laid ->
-                    val offset = laid.getOffsetForPosition(Offset(at.x - inset, laid.size.height / 2f))
+                    val offset = laid.getOffsetForPosition(Offset(at.x - textLeft(box, text), laid.size.height / 2f))
                     NAME.findAll(edit.value.text).firstOrNull { it.value in names && offset in it.range.first..it.range.last + 1 }?.range
                 }
             }
@@ -200,7 +205,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
                 nameAt(next.text, next.selection.start)?.let(goTo)
             }
         },
-        modifier.then(keys).then(ctrlClicks).onFocusChanged { state ->
+        modifier.onGloballyPositioned { box = it }.then(keys).then(ctrlClicks).onFocusChanged { state ->
             if (edit.focused && !state.isFocused) {
                 if (edit.result is FieldCheck.Valid) edit.commit(entered = false) else edit.putBack()
                 // Let go, it keeps no selection.
@@ -212,11 +217,16 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
             }
             edit.focused = state.isFocused
         },
-        look,
+        look.ofValue(),
         ParameterLinks(names, MaterialTheme.colorScheme.primary, lit),
         onTextLayout = { layout = it },
+        onTextPlaced = { text = it },
     )
 }
+
+// How far into the box [box] its text [text] begins.
+private fun textLeft(box: LayoutCoordinates?, text: LayoutCoordinates?): Float =
+    if (box?.isAttached == true && text?.isAttached == true) box.localPositionOf(text, Offset.Zero).x else 0f
 
 /** How long typing pauses before what is typed is taken live. */
 private const val LIVE_MILLIS = 400L

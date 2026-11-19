@@ -4,6 +4,7 @@ import dittocad.code.Frontend
 import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.step.StepException
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.PartId
 import dittocad.model.evaluation.Evaluator
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -31,24 +32,39 @@ sealed interface ExchangeRequest {
     @SerialName("readF3d")
     data class ReadF3d(override val id: Int, val archive: String, val file: String) : ExchangeRequest
 
-    /** [document]'s volumes meshed for printing in [form], titled [title], stamped [timestamp]: answered as base64 [ExchangeAnswer.text]. */
+    /**
+     * [document]'s volumes meshed for printing in [form] as [settings] say, those of [parts] or of every part where null,
+     * titled [title], stamped [timestamp]: answered as [ExchangeAnswer.files].
+     */
     @Serializable
     @SerialName("mesh")
-    data class Mesh(override val id: Int, val document: String, val title: String, val timestamp: String, val form: MeshForm) :
-        ExchangeRequest
+    data class Mesh(
+        override val id: Int,
+        val document: String,
+        val title: String,
+        val timestamp: String,
+        val form: MeshForm,
+        val settings: MeshSettings = MeshSettings(),
+        val parts: Set<PartId>? = null,
+    ) : ExchangeRequest
 }
 
 /** Why exchange work failed: the STEP itself, a dittoCAD document in it that cannot be read, or an archive that cannot be. */
 enum class ExchangeFailure { STEP, DOCUMENT, ARCHIVE }
 
+/** A mesh file written for an answer: its [name] without the extension, and its bytes in [base64]. */
+@Serializable
+data class ExchangeFile(val name: String, val base64: String)
+
 /**
- * The answer to request [id]: a written file's [text] (a mesh's bytes in base64); or a read file's [document] (as DocumentFormat writes it), what
+ * The answer to request [id]: a written STEP file's [text], or mesh [files]; or a read file's [document] (as DocumentFormat writes it), what
  * the user should know of how it was read, [notice], and whether it was the embedded document; or why it [failed].
  */
 @Serializable
 data class ExchangeAnswer(
     val id: Int,
     val text: String? = null,
+    val files: List<ExchangeFile> = emptyList(),
     val document: String? = null,
     val notice: String? = null,
     val losses: List<String> = emptyList(),
@@ -82,15 +98,15 @@ object ExchangeWork {
                 ).let { ExchangeAnswer(request.id, text = it.text, losses = it.losses) }
                 is ExchangeRequest.Mesh -> ExchangeAnswer(
                     request.id,
-                    text = Base64.encode(
-                        MeshDocuments.write(
-                            DocumentFormat.decode(request.document),
-                            request.title,
-                            Evaluator(scripts = scripts),
-                            request.form,
-                            request.timestamp,
-                        ),
-                    ),
+                    files = MeshDocuments.write(
+                        DocumentFormat.decode(request.document),
+                        request.title,
+                        Evaluator(scripts = scripts),
+                        request.form,
+                        request.timestamp,
+                        request.settings,
+                        request.parts,
+                    ).map { ExchangeFile(it.name, Base64.encode(it.bytes)) },
                 )
                 is ExchangeRequest.ReadF3d -> F3dDocuments.read(Base64.decode(request.archive), request.file).let { opened ->
                     ExchangeAnswer(request.id, document = DocumentFormat.encode(opened.document), notice = opened.notice)

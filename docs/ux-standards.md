@@ -776,6 +776,21 @@ for an answer is a bar across the window under the title bar (`NoticeBar`), its 
 window's chrome with a hairline under it. Every bar of that kind is a `NoticeBar` (the file types offer is one);
 FileTypesOfferTest checks the bar stays one line high.
 
+**A label is never cut short** (owner, 2026-11-19). No label of a row, in the settings, an inspector, a tool or a popup,
+ends in "…" or runs under what stands beside it. A row's label (`FieldLabel`, and a value row's label) takes the room its
+value leaves and wraps onto another line where it must. `LabelsWholeTest` checks every text of the settings and of the
+part's and document's inspectors.
+
+**A value stands at its row's end** (owner, 2026-11-19). A value's box (`ValueBox`, which every typed value uses) is as
+wide as its value needs, up to `VALUE_MOST`, past which what is typed scrolls in it; it stands at the right end of its
+row, and its number is set against the box's right side, so the values of a panel line up as numbers do. A count with
+buttons, as Decimals, stands at the end the same way. `LabelsWholeTest` checks the document's overlap threshold and
+decimals.
+
+**A link is text** (owner, 2026-11-19). What something links to (a sketch it follows, a face, a part) is named as a text
+link, in the link colour and underlined, never as a button. Cutting a link is an x icon at the row's end, named Unlink
+under the pointer (`UnlinkButton`); Link again is the link icon, named so.
+
 ## 11. Tools: open, set up, show, confirm
 
 A tool that makes or changes something from inputs (the cut, the move tool) has one life, the same for every tool:
@@ -908,7 +923,8 @@ Three places offer commands, each only what applies where it is (owner, 2026-11-
 - **The action bar** holds what acts on the selection's shape and view. Not on it: what sets what the inspector
   already sets (Rename, its Name; Material; Make cutting plane or plain plane, its Kind), copies and instances
   (Duplicate, Copy as instance), and one-off conversions (Convert to code, Unlink, Separate by element, Clone for each
-  interaction, Keep pieces together, Open its document) (owner, 2026-11-18).
+  interaction, Keep pieces together, Open its document) (owner, 2026-11-18), and files written of what is picked
+  (Send to slicer, Export mesh…, for parts and assemblies, one or several, or the document with nothing picked).
 - **The right-click menu** holds the bar's actions and all of those, for what was clicked.
 - **The palette** (`Ctrl+Space`) lists every command that can run now and no other: nothing greyed out. On the home tab
   that is the window's own commands (New tab, New document, Open, Settings), never Add part, Undo, Save or

@@ -22,7 +22,8 @@ import dittocad.model.document.Document
 internal fun DecimalsRow(session: Session) {
     val places = session.document.decimals
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Decimals", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        // The count and its buttons stand at the row's end, as every value does.
+        FieldLabel("Decimals", Modifier.weight(1f))
         PanelButton(Icons.Outlined.Remove, "Fewer decimals", enabled = places > Document.DECIMALS) { session.showDecimals(places - 1) }
         Text("$places", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp))
         PanelButton(Icons.Outlined.Add, "More decimals", enabled = places < Document.MOST_DECIMALS) { session.showDecimals(places + 1) }

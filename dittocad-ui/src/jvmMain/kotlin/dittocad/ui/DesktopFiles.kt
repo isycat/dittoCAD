@@ -66,6 +66,10 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         )?.path
     }
 
+    override suspend fun chooseFolder(title: String): String? = NativeFileDialogs.pickFolder(owner(), title)?.path
+
+    override fun placeIn(folder: String, name: String, form: FileForm): String = File(folder, "$name.${form.extension}").path
+
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
             ?: NativeFileDialogs.saveFile(

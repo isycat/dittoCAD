@@ -222,13 +222,27 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         (gpu as? ModelSurface)?.Host(Modifier.fillMaxSize())
         // Counts the frames the GPU has made off the window's thread.
         var made by remember { mutableIntStateOf(0) }
+        // The move handle, drawn in the model by the GPU: its handles found once for each edit, laid out for each frame.
+        val moving = remember(session) { derivedStateOf { handlesShown(session)?.second?.filter { it.gizmoAxis != null && !it.ring } } }
+        val centreColour = colors.onSurface
         Canvas(Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics { contentDescription = "model view" }) {
             val drawing = gpu ?: return@Canvas
             val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
             val framing = Framing(session.view.camera, w, h)
             val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
-            val frame =
-                ModelFrame(painted, sheets, look, framing, Backdrop(background, grid), hiddenLayers, session.view.smoothing, session.view)
+            val lit = session.view.dragging?.let(::keyOf) ?: session.view.overHandle
+            val gizmo = moving.value?.takeIf { it.isNotEmpty() }?.let { gizmoOf(it, Seen(framing.camera, w, h), lit, centreColour) }
+            val frame = ModelFrame(
+                painted,
+                sheets,
+                look,
+                framing,
+                Backdrop(background, grid),
+                hiddenLayers,
+                session.view.smoothing,
+                session.view,
+                gizmo,
+            )
             // Read here, so a frame made has the canvas draw again.
             if (made >= 0) {
                 drawIntoCanvas {
@@ -325,7 +339,11 @@ private fun SizesAndHandles(
         Rect(-OUTSIDE, -OUTSIDE, w + OUTSIDE, 0f),
         Rect(-OUTSIDE, h, w + OUTSIDE, h + OUTSIDE),
     )
-    val covered = panels.over.values.map { it.translate(-panels.origin) } + outside
+    // A handle wins over a label: no size or note stands over the move handle, its arrows' reach round its origin.
+    val gizmoArea = shownHandles?.second.orEmpty().firstOrNull { it.gizmoAxis != null && !it.ring }
+        ?.let { camera.project(it.at, width, height)?.pixel }
+        ?.let { at -> with(density) { GIZMO_LENGTH.toPx() }.let { reach -> Rect(Offset(at.x.toFloat(), at.y.toFloat()), reach) } }
+    val covered = panels.over.values.map { it.translate(-panels.origin) } + outside + listOfNotNull(gizmoArea)
     // Sizes keep clear of the handles, foot to tip.
     // The move handle's arrows stand on an origin, never where a size goes.
     val handleSpots = shownHandles?.second.orEmpty().filter { it.gizmoAxis == null }.mapNotNull { onScreen(it, camera, width, height) }

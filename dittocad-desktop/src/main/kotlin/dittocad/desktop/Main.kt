@@ -290,6 +290,7 @@ private fun desktopWorkspace(
     HidMotion.started(),
     McpServer(),
     reports,
+    DesktopSlicers(),
 ).also { it.mcp.resume() }
 
 /** Bug reports kept in [kept], beside the error log, unless the user chose elsewhere, of what [window] shows. */

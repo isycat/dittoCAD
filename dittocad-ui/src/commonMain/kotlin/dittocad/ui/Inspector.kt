@@ -616,17 +616,12 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
             is CodeFeature -> CodeEditor(session, feature.id, definition)
             is SketchFeature -> SketchEditor(session, feature.id, definition.sketch)
             is FaceMoveFeature -> FaceMoveEditor(session, feature.id, definition)
-            is ImportedFeature -> if (definition.fromFile) {
-                ImportedEditor(session, feature.id, definition)
-            } else {
-                SphereEditor(session, feature.id, definition)
-            }
             is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
             // Only read from an older file, and made a link as it opens: nothing to edit.
             is FaceConstraintFeature -> Unit
             // Drawn from their declared values above.
             is BlendFeature, is ShellFeature, is DraftFeature, is ExtrudeFeature, is RevolveFeature, is SweepFeature, is PatternFeature,
-            is MirrorFeature, is PlaneCutFeature, is ConstructionFeature,
+            is MirrorFeature, is PlaneCutFeature, is ConstructionFeature, is ImportedFeature,
             -> Unit
         }
     }
@@ -661,7 +656,10 @@ private fun FileReadings(session: Session, feature: FeatureId, definition: Impor
 private fun FeatureReadings(session: Session, feature: Feature) {
     when (val definition = feature.definition) {
         is ShellFeature -> ReadOnlyRow("Open faces", "${definition.open.size}")
-        is ImportedFeature -> if (definition.fromFile) FileReadings(session, feature.id, definition)
+        is ImportedFeature -> if (definition.fromFile) {
+            FileReadings(session, feature.id, definition)
+            ImportProblems(session, feature.id)
+        }
         is FaceDeleteFeature -> ReadOnlyRow("Faces", "${definition.faces.size}")
         is FaceConstraintFeature -> ReadOnlyRow("Linked to", Names.ofFace(session.part, definition.held.value))
         is PatternFeature -> ReadOnlyRow("Repeats", session.repeatedName(definition.source, definition.body))
@@ -828,7 +826,7 @@ internal fun NameField(name: String, mark: (@Composable () -> Unit)? = null, onR
     val enter = Modifier.valueKeys(LocalHome.current, take = { commit() }, putBack = { text = name })
     var focused by remember { mutableStateOf(false) }
     Row(Modifier.padding(top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Name", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel("Name")
         Field(
             text,
             { text = it },
@@ -841,39 +839,14 @@ internal fun NameField(name: String, mark: (@Composable () -> Unit)? = null, onR
     }
 }
 
-/** A solid made as a sphere: what it does, its radius, where its centre stands, and the volumes it acts on. */
+/** What the check found wrong with a solid read from a file, where it was made. */
 @Composable
-private fun SphereEditor(session: Session, feature: FeatureId, definition: ImportedFeature) {
-    val ball = definition.sphere ?: return
-    val operation = definition.operation ?: Operation.NewBody
-    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-    fun set(changed: ImportedFeature) = session.update(feature) { it.copy(definition = changed) }
-    Heading("Sphere")
-    OperationChoice(session, feature, operation)
-    NumberField("Radius", ball.radius, length, { set(definition.copy(shape = SolidShape.Sphere(it))) })
-    XyzField("Centre", definition.origin, length) { index, written ->
-        set(definition.copy(origin = definition.origin.mapIndexed { at, old -> if (at == index) written else old }))
-    }
-    Targets(session, feature, operation.targets)
-}
-
-/** A solid read from a file: the file it came from, where it was moved, and what the check found wrong with it. */
-@Composable
-private fun ImportedEditor(session: Session, feature: FeatureId, definition: ImportedFeature) {
+private fun ImportProblems(session: Session, feature: FeatureId) {
     val outcome = watched(session, feature) { session.evaluation.outcomes[feature] }
-    // A placed solid of a file moves by its origin from where the file puts it; a whole file's solids stand as it puts them.
-    if (definition.placing != null) {
-        val inScope = watched(session) { session.evaluation.parameters.inScope }
-        val check = remember(inScope) { expressionCheck(inScope, Dimension.LENGTH) }
-        XyzField("Moved by", definition.origin, check) { index, written ->
-            session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
-        }
-    }
-    if (outcome !is FeatureOutcome.Failed) {
-        watched(session, feature) {
-            session.evaluation.problems.filter { it.feature == feature }
-        }.forEach { FailureCard(session.failureOf(it), inline = true) }
-    }
+    if (outcome is FeatureOutcome.Failed) return
+    watched(session, feature) {
+        session.evaluation.problems.filter { it.feature == feature }
+    }.forEach { FailureCard(session.failureOf(it), inline = true) }
 }
 
 /**
@@ -1104,7 +1077,7 @@ private fun FaceInputs(session: Session, feature: FeatureId, definition: CodeFea
     inputs.forEach { input ->
         val picking = session.view.pickingFace == feature && session.view.pickingInput == input
         Row(Modifier.fillMaxWidth().testTag("$FACE_INPUT:$input"), verticalAlignment = Alignment.CenterVertically) {
-            Text(input, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+            FieldLabel(input)
             Caption(definition.inputs[input]?.let(session::describe) ?: "No face is picked", Modifier.weight(1f))
             TextButton(onClick = {
                 session.view.pickingInput = input.takeIf { !picking }
@@ -1347,7 +1320,7 @@ private fun MixedInspector(selection: Selection.Mixed) {
 @Composable
 internal fun ReadOnlyRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp).testTag(READING), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(label)
         Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

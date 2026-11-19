@@ -36,6 +36,10 @@ class DocumentImportUiTest {
 
         override suspend fun choose(name: String, forms: List<FileForm>): String? = null
 
+        override suspend fun chooseFolder(title: String): String? = null
+
+        override fun placeIn(folder: String, name: String, form: FileForm): String = "$folder/$name.${form.extension}"
+
         override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? = null
 
         val written = MutableSharedFlow<String>(extraBufferCapacity = WRITES)
@@ -200,6 +204,39 @@ class DocumentImportUiTest {
         val opened = workspace.documents.single { it.place == "assembly.dittocad" }
         until { opened.resultOf(id).evaluation.bodies.values.singleOrNull()?.bounds?.let { it.max.z - it.min.z } == 40.0 }
         serving.cancel()
+    }
+
+    /** Files as the browser has them: picked, never read again by a place. */
+    private class BrowserFiles : DocumentFiles {
+        var picked: OpenedFile? = null
+
+        override suspend fun pick(): OpenedFile? = picked
+
+        override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? = null
+    }
+
+    @Test
+    fun inTheBrowserAnImportIsRefreshedByPickingItsFileAgain() = runBlocking {
+        val browser = BrowserFiles()
+        val here = Session(Document(), "assembly")
+        val web = Workspace(here, RunPreferences(), browser)
+        val webFiles = checkNotNull(web.files)
+        browser.picked = OpenedFile("bracket", bracket("10 mm"), place = null)
+        webFiles.perform(FileRequest.ImportDocument(here))
+        val id = here.document.parts.last().id
+        assertEquals("bracket.dittocad", here.document.part(id).from?.file, "linked by its name, the browser keeping no place")
+
+        // Opened again, it cannot be read by itself: its card asks for the file.
+        webFiles.perform(FileRequest.RefreshImports(here))
+        assertEquals("bracket.dittocad $PICK_AGAIN", webFiles.unreadable["bracket.dittocad"])
+        assertNotNull(here.importFailureOf(here.document.part(id), webFiles.unreadable) {})
+
+        // Refresh imports asks for it, and reads it.
+        browser.picked = OpenedFile("bracket", bracket("20 mm"), place = null)
+        assertTrue(web.runCommand(Commands.REFRESH_IMPORTS))
+        webFiles.perform(FileRequest.RefreshImports(here, asked = true))
+        assertTrue(webFiles.unreadable.isEmpty())
+        assertEquals(20.0, here.resultOf(id).evaluation.bodies.values.single().bounds.let { it.max.z - it.min.z }, 1e-9)
     }
 
     private companion object {

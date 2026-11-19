@@ -170,6 +170,8 @@ object Commands {
     const val SAVE = "document.save"
     const val SAVE_AS = "document.save-as"
     const val EXPORT = "document.export"
+    const val SEND_TO_SLICER = "document.send-to-slicer"
+    const val EXPORT_MESH = "document.export-mesh"
     const val SETTINGS = "app.settings"
     const val UNDO = "edit.undo"
     const val REDO = "edit.redo"
@@ -286,7 +288,7 @@ object Commands {
             FILE,
             Icons.Outlined.Refresh,
             available = { it.files != null && it.front?.importedFiles()?.isNotEmpty() == true },
-        ) { checkNotNull(it.files).request(FileRequest.RefreshImports(it.session)) },
+        ) { checkNotNull(it.files).request(FileRequest.RefreshImports(it.session, asked = true)) },
         Command(
             OPEN_IMPORTED,
             "Open its document",
@@ -300,7 +302,7 @@ object Commands {
         Command(SAVE_AS, "Save as…", FILE, Icons.Outlined.SaveAs, available = { it.canSave() }) { it.save(ask = true) },
         // Every other program's form is written through one dialog (report 296).
         Command(EXPORT, "Export…", FILE, Icons.Outlined.IosShare, available = { it.files != null && it.hasPart() }) {
-            it.exporting = it.session
+            it.exporting = Exporting(it.session)
         },
         Command(SETTINGS, "Settings", FILE, Icons.Outlined.Settings) { it.openSettings() },
         Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.document?.canUndo == true }) { it.document?.undo() },
@@ -731,7 +733,8 @@ object Commands {
                 workspace.session.mirror(repeated, plane)
             }
         },
-    ) + copyAsInstanceCommand(CREATE) + suppressCommands(EDIT) + partMaterialCommand(CREATE) + patternPartsCommand(CREATE) +
+    ) + slicerCommands(FILE) + copyAsInstanceCommand(CREATE) + suppressCommands(EDIT) + partMaterialCommand(CREATE) +
+        patternPartsCommand(CREATE) +
         mirrorPartsCommand(CREATE) +
         Primitive.entries.map { primitive ->
             Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }, makes = primitive.makes) {
@@ -787,7 +790,7 @@ object Commands {
      * that model are on the toolbar, in their hold menus, beside the selection and in the palette (report 657).
      */
     val MENU: List<List<String>> = listOf(
-        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, CLOSE_TAB),
+        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, SEND_TO_SLICER, CLOSE_TAB),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO),
         listOf(ADD_PART, DrawingCommands.NEW_DRAWING),

@@ -16,6 +16,7 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Keep
 import dittocad.model.document.Link
 import dittocad.model.document.MirrorFeature
@@ -35,6 +36,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetScope
+import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.baseOf
@@ -82,7 +84,24 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
         choice("Keeps", listOf(false, true), flipped, { if (it) IN_FRONT else BEHIND }) { copy(flipped = it) } +
         listOfNotNull(targetsValue())
     is ConstructionFeature -> constructionValues(session)
+    is ImportedFeature -> importedValues()
     else -> null
+}
+
+/**
+ * A solid's values: one made as a sphere, what it does, its radius, its centre and the volumes it acts on; one placed
+ * from a file, how far it is moved from where the file puts it; a whole file's solids, none, standing as it puts them.
+ */
+private fun ImportedFeature.importedValues(): List<ToolInput> = when {
+    sphere != null -> listOfNotNull(
+        // An older file's sphere says no operation: it makes a new volume.
+        ToolInput.Operation(operation ?: Operation.NewBody, ::withOperation),
+        ToolInput.Size(SizeField.RADIUS, checkNotNull(sphere).radius),
+        ToolInput.Point("centre", "Centre", origin) { copy(origin = it) },
+        targetsValue(),
+    )
+    placing != null -> listOf(ToolInput.Point("moved_by", "Moved by", origin) { copy(origin = it) })
+    else -> emptyList()
 }
 
 /** One value of [this] kind, with when it applies: null where it always does, else the choices that bring it, said. */

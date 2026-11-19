@@ -1,0 +1,112 @@
+package dittocad.model
+
+import dittocad.exchange.mesh.MeshUnit
+import dittocad.exchange.step.Colour
+import dittocad.exchange.step.StepException
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Document
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Material
+import dittocad.model.document.PartId
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.Joining
+import dittocad.model.exchange.MeshDetail
+import dittocad.model.exchange.MeshDocuments
+import dittocad.model.exchange.MeshFiles
+import dittocad.model.exchange.MeshForm
+import dittocad.model.exchange.MeshSettings
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/** A document's parts written as meshes: each where it stands, the parts asked for alone, in one file or one per volume. */
+class MeshDocumentsTest {
+    private val p1 = PartId("P1")
+
+    // Two 10 mm cubes, the second placed 30 mm along x.
+    private val document = Document().updatingPart(p1) {
+        it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+    }.addingPart("Other").let { (two, other) ->
+        val built = two.updatingPart(other) {
+            it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+        }
+        Joining.placing(built, mapOf(other to Transform.translation(Vec3(30.0, 0.0, 0.0))))
+    }
+    private val other = document.parts.last().id
+    private val stamp = "2026-11-19T00:00:00Z"
+
+    private fun objLines(settings: MeshSettings = MeshSettings(), parts: Set<PartId>? = null) =
+        MeshDocuments.write(document, "Kit", Evaluator(), MeshForm.OBJ, stamp, settings, parts).map {
+            it.name to
+                it.bytes.decodeToString().lines()
+        }
+
+    private fun xs(lines: List<String>) = lines.filter { it.startsWith("v ") }.map { it.split(' ')[1].toDouble() }
+
+    @Test
+    fun eachPartIsWrittenWhereItStands() {
+        val (name, lines) = objLines().single()
+        assertEquals("Kit", name)
+        assertEquals(2, lines.count { it.startsWith("o ") })
+        val xs = xs(lines)
+        assertEquals(0.0, xs.min(), 1e-9)
+        assertEquals(40.0, xs.max(), 1e-9, "the second cube stands 30 mm along")
+    }
+
+    @Test
+    fun onlyThePartsAskedForAreWritten() {
+        val (_, lines) = objLines(parts = setOf(other)).single()
+        assertEquals(1, lines.count { it.startsWith("o ") })
+        assertTrue(xs(lines).all { it >= 30.0 - 1e-9 }, "the second cube alone, where it stands")
+    }
+
+    @Test
+    fun aFilePerVolumeIsNamedForItsVolume() {
+        val files = objLines(MeshSettings(files = MeshFiles.PER_VOLUME))
+        assertEquals(2, files.size)
+        assertEquals(files.map { it.first }.distinct().size, 2, "each named for its own volume")
+        assertTrue(files.all { (_, lines) -> lines.count { it.startsWith("o ") } == 1 })
+    }
+
+    @Test
+    fun aCustomDetailIsTheUsersOwnValuesAndAUnitScalesTheNumbers() {
+        val custom =
+            MeshSettings(MeshDetail.CUSTOM, deviation = "0.1 mm", angle = "20 deg", longestSide = "2 mm", unit = MeshUnit.CENTIMETRE)
+        val (_, lines) = objLines(custom, setOf(p1)).single()
+        assertTrue(lines[1].startsWith("# centimetres, within 0.1 mm"), lines[1])
+        assertTrue("sides no longer than 2.0 mm" in lines[1], lines[1])
+        assertEquals(1.0, xs(lines).max(), 1e-9, "10 mm is 1 cm")
+        assertTrue(lines.count { it.startsWith("f ") } > 12, "faces divided to sides of 2 mm, where a plain cube has 12 triangles")
+    }
+
+    @Test
+    fun settingsThatCannotMeshSayWhy() {
+        val failure = assertFailsWith<StepException> { objLines(MeshSettings(MeshDetail.CUSTOM, deviation = "0 mm")) }
+        assertEquals("The surface deviation must be more than 0 mm", failure.message)
+        assertEquals("The normal angle must be an angle", MeshSettings(MeshDetail.CUSTOM, angle = "3 mm").problem)
+        assertEquals(null, MeshSettings(MeshDetail.CUSTOM, deviation = "0.5 * 0.02 mm").problem, "a definition is evaluated")
+        assertEquals(null, MeshSettings(MeshDetail.HIGH, deviation = "nonsense").problem, "a preset uses its own values")
+    }
+
+    @Test
+    fun a3mfHoldsEachPartAsAnObjectNamedForItItsVolumesInTheirColours() {
+        val red = Colour(200, 30, 20)
+        val painted = document.updatingPart(p1) { part ->
+            part.copy(features = part.features.map { it.copy(material = Material(red)) })
+        }
+        val file = MeshDocuments.write(painted, "Kit", Evaluator(), MeshForm.THREE_MF, stamp).single()
+        // The package is stored, not compressed: its model reads as it is written.
+        val model = file.bytes.decodeToString()
+        assertTrue("""<base name="#c81e14" displaycolor="#C81E14FF"/>""" in model, "the painted volume's colour is a base material")
+        val parts = document.parts.map { it.name }
+        parts.forEach { name ->
+            assertTrue(Regex("""<object id="\d+" type="model" name="$name">\s*<components>""").containsMatchIn(model), name)
+        }
+        assertEquals(1, Regex(""" pid="1" pindex="0"""").findAll(model).count(), "the one painted volume points at its colour")
+        assertEquals(2, Regex("<item ").findAll(model).count(), "each part built once")
+        assertEquals(2, Regex("<component ").findAll(model).count(), "each volume a component of its part")
+    }
+}

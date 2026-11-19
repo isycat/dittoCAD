@@ -210,7 +210,7 @@ internal fun fail(message: String): Nothing = throw UiCheckFailed(message)
 internal class UiRun(
     private val worker: java.util.concurrent.ExecutorService,
     drawing: ModelDrawing,
-    private val file: String,
+    val file: String,
     behind: Boolean = false,
 ) {
     val name = File(file).name

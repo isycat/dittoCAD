@@ -104,6 +104,8 @@ private const val DELETE_LINKED = "delete-linked"
  * - `delete-linked`: linked parts, their sources, held parts and assemblies of them deleted and undone ([deleteLinked]).
  * - `hold-menus`: L opens the line tool and R chooses its method; L on two corners makes the line; the line's hold menu
  *   lists the method and Create line from ..., lit; C held and let go unused shows the circle's menu ([holdMenus]).
+ * - `stands-as-filed`: an assembly file opened looked at whole: each solid drawn where the file places it, within a
+ *   millionth of a millimetre, and the view upright ([standsAsFiled]).
  * - `shots`: pictures of the model framed whole and close up, at twice the density ([shots]).
  * - `flows-walk`: everyday flows on the file opened, each written as ok or a gap, never stopping the check ([flowsWalk]).
  * - `split-circle`: a file whose rim is written as two half circles opened: the rim is one closed circle ([splitCircle]).
@@ -145,18 +147,21 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == ASSEMBLY_PARAMETERS_CHECK -> assemblyParameters()
             edit == INHERITED_MATERIAL_CHECK -> inheritedMaterial()
             edit == DEFAULT_MATERIAL_CHECK -> defaultMaterial()
+            edit == LABELS_WHOLE_CHECK -> labelsWhole()
             edit == SHOTS -> shots()
             edit == DELETE_LINKED -> deleteLinked(session)
             edit == FILLET_HALVES_CHECK -> filletHalves()
             edit == FACE_ARROW_CHECK -> faceArrowForeshortened()
             edit == HOLD_MENUS -> holdMenus()
+            edit == STANDS_AS_FILED -> standsAsFiled(session)
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
                     "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
                     "$PARALLEL_LINK, $MOVE_FACE, $MOVE_PAST_CUTTER, " +
                     "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $DELETE_SEVERAL, $PART_DRAG, $SPLIT_CIRCLE, " +
-                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK, $DEFAULT_MATERIAL_CHECK, $SHOTS, " +
-                    "$DELETE_LINKED, $FILLET_HALVES_CHECK, $FACE_ARROW_CHECK, $HOLD_MENUS or $FLOWS_WALK",
+                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK, $DEFAULT_MATERIAL_CHECK, " +
+                    "$LABELS_WHOLE_CHECK, " +
+                    "$SHOTS, $DELETE_LINKED, $FILLET_HALVES_CHECK, $FACE_ARROW_CHECK, $HOLD_MENUS, $STANDS_AS_FILED or $FLOWS_WALK",
             )
         }.also { println("UI edit: $name $it") }
     }

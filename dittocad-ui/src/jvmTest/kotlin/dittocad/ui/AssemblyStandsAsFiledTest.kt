@@ -13,13 +13,12 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.exchange.assemblyOf
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
  * An assembly looked at whole is drawn standing as its file stands it, whatever the place of the part first in it: Support
- * Wabeco opened upside down, and an RC buggy's front suspension tilted, once each part took its product's placement and
- * the whole was drawn from where the first part stood.
+ * Wabeco opened upside down, and an RC buggy's front suspension tilted, once each part took its product's placement: the
+ * whole is drawn from where the first part stands, and the view opened knowing nothing of how that part is turned.
  */
 class AssemblyStandsAsFiledTest {
     private val tall = StepProduct("tall", listOf(StepSolid("tall", Solids.box(Vec3(10.0, 20.0, 40.0), "tall").orThrow())))
@@ -49,7 +48,7 @@ class AssemblyStandsAsFiledTest {
     fun anAssemblyLookedAtWholeStandsAsItsFileStandsIt() {
         val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "kit"), "kit.step")), "kit")
         assertTrue(!session.view.inPart, "an assembly opens looked at whole")
-        assertEquals(Transform.IDENTITY, session.view.camera.turn, "the view stands upright as the world does")
+        assertTrue(session.view.camera.turn.isNear(upright(session)), "the view stands upright as the world does")
         standsAsFiled(session)
     }
 
@@ -57,18 +56,23 @@ class AssemblyStandsAsFiledTest {
     @Test
     fun anAssemblyLeftAgainStandsAsItsFileStandsIt() {
         val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "kit"), "kit.step")), "kit")
-        val eye = session.view.camera.eye
+        val eye = session.viewFrame().point(session.view.camera.eye)
         val stand = session.document.parts.first { it.name == "stand" }.id
         session.view.enterPart(stand)
         assertTrue(session.view.inPart, "the stand is opened")
         session.view.enterPart(null)
-        assertTrue(session.view.camera.turn.isNear(Transform.IDENTITY), "upright again: ${session.view.camera.turn}")
-        assertTrue(session.view.camera.eye.distanceTo(eye) <= NEAR, "the eye stands where it stood: ${session.view.camera.eye}")
+        assertTrue(session.view.camera.turn.isNear(upright(session)), "upright again: ${session.view.camera.turn}")
+        val seen = session.viewFrame().point(session.view.camera.eye)
+        assertTrue(seen.distanceTo(eye) <= NEAR, "the eye stands where it stood: $seen")
         standsAsFiled(session)
     }
 
     private fun standsAsFiled(session: Session) {
-        val drawn = session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { it.body.bounds }
+        // Drawn from where the view stands: in the world, as the file stands it, once carried by where that is.
+        val frame = session.viewFrame()
+        val drawn = session.view.drawing.scene.bodies.filterNot { clashing(it.id) }.map { body ->
+            Aabb.of(body.body.bounds.corners.map(frame::point))
+        }
         assertTrue(drawn.size == filed.size, "${drawn.size} bodies drawn of the file's ${filed.size}")
         filed.forEach { box ->
             assertTrue(drawn.any { it.near(box) }, "the file's solid at $box is drawn there; drawn are $drawn")
@@ -76,6 +80,9 @@ class AssemblyStandsAsFiledTest {
         val whole = drawn.reduce(Aabb::union)
         assertTrue(whole.near(filed.reduce(Aabb::union)), "the whole is drawn at $whole")
     }
+
+    /** The camera's turn that keeps the world's vertical up, the model drawn from where [session]'s view stands. */
+    private fun upright(session: Session) = session.viewFrame().inverse().copy(translation = Vec3.ZERO)
 
     private fun Transform.isNear(other: Transform) = listOf(Vec3.X, Vec3.Y, Vec3.Z).all { point(it).distanceTo(other.point(it)) <= NEAR }
 

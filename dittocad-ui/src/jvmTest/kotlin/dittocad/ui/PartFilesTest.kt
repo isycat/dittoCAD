@@ -7,6 +7,9 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.exchange.MeshFiles
+import dittocad.model.exchange.MeshForm
+import dittocad.model.exchange.MeshSettings
 import dittocad.model.exchange.SketchDxf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,6 +47,13 @@ class PartFilesTest {
             offered = forms
             return chosen
         }
+
+        /** The folder the folder dialog hands back. */
+        var folder: String? = null
+
+        override suspend fun chooseFolder(title: String): String? = folder
+
+        override fun placeIn(folder: String, name: String, form: FileForm): String = "$folder/$name.${form.extension}"
 
         override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
             val at = place ?: chosen ?: return null
@@ -292,19 +302,35 @@ class PartFilesTest {
     }
 
     @Test
-    fun aPartSavedAsAMeshIsStillToBeSavedAndAMeshDoesNotOpen() = runBlocking {
+    fun aPartExportedAsAMeshIsStillToBeSavedAndAMeshDoesNotOpen() = runBlocking {
         files.chosen = "bracket.stl"
-        partFiles.perform(FileRequest.Save(sample, ask = true, form = FileForm.STL))
+        partFiles.perform(FileRequest.ExportMesh(sample, MeshForm.STL))
         assertEquals(null, partFiles.failure)
         assertTrue(checkNotNull(files.bytes["bracket.stl"]).size > 84, "a binary STL of the bracket's triangles")
         files.chosen = "bracket.3mf"
-        partFiles.perform(FileRequest.Save(sample, ask = true, form = FileForm.THREE_MF))
+        partFiles.perform(FileRequest.ExportMesh(sample, MeshForm.THREE_MF))
         assertEquals("PK", checkNotNull(files.bytes["bracket.3mf"]).copyOf(2).decodeToString())
+        files.chosen = "bracket.obj"
+        partFiles.perform(FileRequest.ExportMesh(sample, MeshForm.OBJ))
+        assertTrue(checkNotNull(files.stored["bracket.obj"]).startsWith("# dittoCAD"))
         assertEquals(null, sample.place, "a mesh cannot hold the part: it is still to be saved")
-        assertFalse("stl" in FileForm.OPENED || "3mf" in FileForm.OPENED, "the picker offers only what opens")
+        assertFalse(listOf("stl", "3mf", "obj").any { it in FileForm.OPENED }, "the picker offers only what opens")
         files.picked = "bracket.stl"
         partFiles.perform(FileRequest.Open)
         assertEquals("bracket is a mesh, which dittoCAD writes for printing", partFiles.failure)
+    }
+
+    @Test
+    fun aFilePerVolumeGoesInTheFolderChosenEachNamedForItsVolume() = runBlocking {
+        workspace.meshExporting.change(MeshSettings(files = MeshFiles.PER_VOLUME))
+        files.folder = "prints"
+        partFiles.perform(FileRequest.ExportMesh(sample, MeshForm.THREE_MF))
+        assertEquals(null, partFiles.failure)
+        val written = files.bytes.keys.filter { it.startsWith("prints/") }
+        val volumes = sample.evaluation.bodies.size
+        assertEquals(volumes, written.size, written.toString())
+        assertTrue(written.all { it.endsWith(".3mf") })
+        assertEquals(MeshSettings(files = MeshFiles.PER_VOLUME), MeshExporting(preferences).settings, "kept between runs")
     }
 
     @Test

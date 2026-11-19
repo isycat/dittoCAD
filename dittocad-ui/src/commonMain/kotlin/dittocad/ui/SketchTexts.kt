@@ -55,7 +55,7 @@ fun TextSection(session: Session, feature: FeatureId, text: SketchText) {
     }
     Heading("Text")
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Says", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel("Says")
         Field(text.text, { said -> edit { it.copy(text = said) } }, Modifier.weight(1f).testTag(TEXT_FIELD), singleLine = false)
     }
     NumberField("Height", text.height, expressionCheck(parameters, Dimension.LENGTH), { height -> edit { it.copy(height = height) } })

@@ -16,9 +16,13 @@ import dittocad.model.document.DrawingId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.exchange.MeshFile
+import dittocad.model.exchange.MeshFiles
 import dittocad.model.exchange.MeshForm
+import dittocad.model.exchange.MeshSettings
 import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.ReadSketch
 import dittocad.model.exchange.SketchDxf
@@ -36,7 +40,7 @@ const val PART_EXTENSION = "dittocad"
 /**
  * The forms a part's file takes: dittoCAD's own document; a plain STEP file, geometry and names, which any CAD system
  * opens; a STEP file with the document embedded, which dittoCAD opens as the document and any other system as STEP;
- * for printing, the volumes meshed as STL or 3MF, which dittoCAD writes and does not open; or a sketch as a DXF drawing,
+ * for printing, the volumes meshed as STL, 3MF or OBJ, which dittoCAD writes and does not open; or a sketch as a DXF drawing,
  * which opens as a part of that one sketch. Each has its [media] type.
  */
 enum class FileForm(val extension: String, val kind: String, val media: String, val opens: Boolean = true, val binary: Boolean = false) {
@@ -45,6 +49,7 @@ enum class FileForm(val extension: String, val kind: String, val media: String, 
     STEPX("stepx", "STEP files with the dittoCAD document", "model/step"),
     STL("stl", "STL meshes", "model/stl", opens = false),
     THREE_MF("3mf", "3MF packages", "model/3mf", opens = false),
+    OBJ("obj", "OBJ meshes", "model/obj", opens = false),
     DXF("dxf", "DXF drawings", "image/vnd.dxf"),
     F3D("f3d", "Fusion 360 archives", "application/octet-stream", binary = true),
     PDF("pdf", "PDF documents", "application/pdf", opens = false),
@@ -124,7 +129,19 @@ interface PlacedFiles : DocumentFiles {
      * "Save as type" does; the place chosen, its form read from its extension, or null when the user cancels.
      */
     suspend fun choose(name: String, forms: List<FileForm>): String?
+
+    /** Asks, under [title], for a folder to write several files in; its place, or null when the user cancels. */
+    suspend fun chooseFolder(title: String): String?
+
+    /** The place of a file named [name], in [form], in the folder at [folder]. */
+    fun placeIn(folder: String, name: String, form: FileForm): String
 }
+
+/** [name] as a file may be called on any system: what Windows, macOS and Linux refuse in a name made a dash. */
+fun fileNameOf(name: String): String = name.replace(UNNAMEABLE, "-").trim().trimEnd('.').ifEmpty { "-" }
+
+// What no file's name may hold on one system or another.
+private val UNNAMEABLE = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
 
 /** What a command asked of the files, done when the window gets to it. */
 sealed interface FileRequest {
@@ -158,24 +175,43 @@ sealed interface FileRequest {
     /** A DXF drawing the user picks, its curves added to [session]'s sketch [sketch]. */
     data class ImportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 
-    /** A dittoCAD document or STEP file the user picks, its parts imported into [session] kept linked to it (report 516). */
-    data class ImportDocument(val session: Session) : FileRequest
+    /**
+     * A dittoCAD document or STEP file, the one at [at] or else one the user picks, its parts imported into [session] kept
+     * linked to it (report 516).
+     */
+    data class ImportDocument(val session: Session, val at: String? = null) : FileRequest
 
     /**
      * [session]'s parts imported from other files made again as those files now make them, from [file] alone where it is
-     * given (report 516).
+     * given (report 516). Where the platform cannot read a file again by itself, as the browser cannot, each is picked
+     * again by the user where [asked], as Refresh imports asks, and otherwise said to need it.
      */
-    data class RefreshImports(val session: Session, val file: String? = null) : FileRequest
+    data class RefreshImports(val session: Session, val file: String? = null, val asked: Boolean = false) : FileRequest
 
-    /** The file [session]'s parts imported from [file] came from, picked by the user where it is now, and linked there. */
-    data class FindImport(val session: Session, val file: String) : FileRequest
+    /**
+     * The file [session]'s parts imported from [file] came from, found where it is now, at [at] or else where the user
+     * picks it, and linked there.
+     */
+    data class FindImport(val session: Session, val file: String, val at: String? = null) : FileRequest
 
     /** [session]'s sketch [sketch], as solved, saved as a DXF drawing where the user chooses. */
     data class ExportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 
     /** [session]'s drawing [drawing], as last made, written as [form], PDF, DXF or SVG, where the user chooses. */
     data class ExportDrawing(val session: Session, val drawing: DrawingId, val form: FileForm) : FileRequest
+
+    /**
+     * [session]'s volumes, those of [parts] or of every part where null, meshed in [form] as the mesh export settings
+     * say: one file where the user chooses, or a file each in the folder they choose.
+     */
+    data class ExportMesh(val session: Session, val form: MeshForm, val parts: Set<PartId>? = null) : FileRequest
+
+    /** [session]'s volumes, those of [parts] or of every part where null, meshed in one file and opened in [slicer]. */
+    data class SendToSlicer(val session: Session, val slicer: Slicer, val parts: Set<PartId>? = null) : FileRequest
 }
+
+/** What a file a document imports from needs where the platform cannot read it again by itself, as the browser cannot. */
+const val PICK_AGAIN = "is read here only when it is picked: find the file to refresh from it"
 
 /** The forms of the files a document imports parts from kept linked: dittoCAD documents and STEP files. */
 private val IMPORTED = setOf(FileForm.PART, FileForm.STEP, FileForm.STEPX)
@@ -261,11 +297,13 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                     workspace.close(Tab.Part(request.session))
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
-                is FileRequest.ImportDocument -> importDocument(request.session)
-                is FileRequest.RefreshImports -> refreshImports(request.session, request.file)
-                is FileRequest.FindImport -> findImport(request.session, request.file)
+                is FileRequest.ImportDocument -> importDocument(request.session, request.at)
+                is FileRequest.RefreshImports -> refreshImports(request.session, request.file, request.asked)
+                is FileRequest.FindImport -> findImport(request.session, request.file, request.at)
                 is FileRequest.ExportSketch -> exportSketch(request.session, request.sketch)
                 is FileRequest.ExportDrawing -> exportDrawing(request)
+                is FileRequest.ExportMesh -> exportMesh(request)
+                is FileRequest.SendToSlicer -> sendToSlicer(request)
             }
         } catch (failed: FileFailure) {
             workspace.notices.notify(workspace.shown, Notice(failed.message.orEmpty(), failed = true))
@@ -319,8 +357,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         FileForm.PART -> DocumentFormat.encode(session.saving()).encodeToByteArray()
         FileForm.STEP, FileForm.STEPX ->
             stepOf(session.saving(), session.title, embed = form == FileForm.STEPX || withDocument).encodeToByteArray()
-        FileForm.STL -> meshOf(session.document, session.title, MeshForm.STL)
-        FileForm.THREE_MF -> meshOf(session.document, session.title, MeshForm.THREE_MF)
+        // A mesh is exported, never saved: it holds the volumes alone, as the mesh export settings make them.
+        FileForm.STL, FileForm.THREE_MF, FileForm.OBJ -> error("a mesh is exported, not saved")
         // A part is never saved as a drawing: a DXF file opens as a part with no place, and holds one sketch.
         FileForm.DXF -> error("a sketch, not a part, is saved as DXF")
         // F3D archives are read, never written: a part opened from one is saved where the user says.
@@ -342,12 +380,46 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         throw FileFailure("$title could not be written as STEP: ${unwritable.message}", unwritable)
     }
 
-    /** [document]'s volumes meshed for printing in [form], evaluated afresh away from the window. */
-    private suspend fun meshOf(document: Document, title: String, form: MeshForm): ByteArray = try {
-        writeMesh(document, title, form, Clock.System.now().toString())
+    /** [document]'s volumes, of [parts] or of every part, meshed in [form] as [settings] say, evaluated afresh away from the window. */
+    private suspend fun meshOf(
+        document: Document,
+        title: String,
+        form: MeshForm,
+        settings: MeshSettings,
+        parts: Set<PartId>?,
+    ): List<MeshFile> = try {
+        writeMesh(document, title, Clock.System.now().toString(), MeshWanted(form, settings, parts))
     } catch (unwritable: StepException) {
         throw FileFailure("$title could not be meshed: ${unwritable.message}", unwritable)
     }
+
+    private suspend fun exportMesh(request: FileRequest.ExportMesh) {
+        val session = request.session
+        val form = FileForm.entries.single { it.extension == request.form.extension }
+        val settings = workspace.meshExporting.settings
+        val meshes = meshOf(session.document, titleOf(session, request.parts), request.form, settings, request.parts)
+        val single = meshes.singleOrNull()
+        when {
+            single != null -> files.write(single.bytes, fileNameOf(single.name), place = null, form)
+            files is PlacedFiles -> {
+                val folder = files.chooseFolder("Export ${meshes.size} ${form.kind} to") ?: return
+                meshes.forEach { files.write(it.bytes, fileNameOf(it.name), files.placeIn(folder, fileNameOf(it.name), form), form) }
+            }
+            else -> meshes.forEach { files.write(it.bytes, fileNameOf(it.name), place = null, form) }
+        }
+    }
+
+    private suspend fun sendToSlicer(request: FileRequest.SendToSlicer) {
+        val title = titleOf(request.session, request.parts)
+        val settings = workspace.meshExporting.settings.copy(files = MeshFiles.ONE)
+        val mesh = meshOf(request.session.document, fileNameOf(title), request.slicer.form, settings, request.parts).single()
+        workspace.slicers.send(mesh, request.slicer)
+        workspace.notices.notify(workspace.shown, Notice("$title sent to ${request.slicer.name}", failed = false))
+    }
+
+    /** What a mesh of [parts] of [session]'s document is called: the one part's name, or else the document's title. */
+    private fun titleOf(session: Session, parts: Set<PartId>?): String =
+        parts?.singleOrNull()?.let { id -> session.document.parts.firstOrNull { it.id == id }?.name } ?: session.title
 
     private suspend fun importSketch(session: Session, sketch: FeatureId) {
         val current = sketchOf(session, sketch) ?: return
@@ -357,22 +429,32 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         read.notice?.let { workspace.notices.notify(workspace.shown, Notice("${picked.name}: $it", failed = false)) }
     }
 
-    private suspend fun importDocument(session: Session) {
-        val picked = files.pick() ?: return
+    private suspend fun importDocument(session: Session, at: String?) {
+        val picked = pickedOr(at) ?: return
         val place = linkable(picked, session)
         session.importDocument(place, picked.name, sourceOf(picked))
     }
 
-    /** The place of [picked], a file [session] may import kept linked to it; fails saying why where it may not. */
+    /** The file at [at], read again by its place, or else the one the user picks; null when they cancel. */
+    private suspend fun pickedOr(at: String?): OpenedFile? = when {
+        at == null -> files.pick()
+        files is PlacedFiles -> files.read(at)
+        else -> throw FileFailure("$at cannot be read here by its place: pick it")
+    }
+
+    /**
+     * The place [picked], a file [session] may import kept linked to it, is linked by: its place, or in the browser, which
+     * keeps no place, its name; fails saying why where it may not be imported.
+     */
     private fun linkable(picked: OpenedFile, session: Session): String {
+        val place = picked.place ?: "${picked.name}.${picked.form.extension}"
         val why = when {
-            picked.place == null -> "has no place this dittoCAD can find again, to stay linked to"
             picked.form !in IMPORTED -> "is neither a dittoCAD document nor a STEP file, which alone are imported kept linked"
-            picked.place == session.place -> "is this document: a document cannot import itself"
+            picked.place != null && picked.place == session.place -> "is this document: a document cannot import itself"
             else -> null
         }
         why?.let { throw FileFailure("${picked.name} $it") }
-        return checkNotNull(picked.place)
+        return place
     }
 
     /** What [file], a dittoCAD document or a STEP file, holds, as a document: the document itself, or the STEP file's parts. */
@@ -389,9 +471,12 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      * [session]'s imported parts made again as their files now make them, from [only] where given: a file that cannot be
      * read is said on each part from it, which stays as it was.
      */
-    private suspend fun refreshImports(session: Session, only: String? = null) {
-        val placed = files as? PlacedFiles ?: return
-        val gone = session.importedFiles().filter { only == null || it == only }.flatMap { file ->
+    private suspend fun refreshImports(session: Session, only: String?, asked: Boolean) {
+        val refreshed = session.importedFiles().filter { only == null || it == only }
+        val placed = files as? PlacedFiles ?: return refreshed.forEach { file ->
+            if (asked) findImport(session, file, at = null) else unreadable += file to "$file $PICK_AGAIN"
+        }
+        val gone = refreshed.flatMap { file ->
             try {
                 session.refreshImportsFrom(file, sourceOf(placed.read(file))).also { unreadable -= file }
             } catch (failed: FileFailure) {
@@ -403,8 +488,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
     }
 
     /** The file [session]'s parts imported from [file] came from, picked where it is now, linked there and read again. */
-    private suspend fun findImport(session: Session, file: String) {
-        val picked = files.pick() ?: return
+    private suspend fun findImport(session: Session, file: String, at: String?) {
+        val picked = pickedOr(at) ?: return
         val place = linkable(picked, session)
         noticeGone(session.relinkImports(file, place, sourceOf(picked)))
         unreadable -= file
@@ -470,7 +555,7 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 // A drawing is a sketch of a new part, saved where the user says.
                 Document.of(Part(name = file.name).adding(file.name, SketchFeature(read.sketch)).first) to null
             }
-            FileForm.STL, FileForm.THREE_MF -> throw FileFailure("${file.name} is a mesh, which dittoCAD writes for printing")
+            FileForm.STL, FileForm.THREE_MF, FileForm.OBJ -> throw FileFailure("${file.name} is a mesh, which dittoCAD writes for printing")
             FileForm.F3D -> {
                 val opened = readF3d(file)
                 notice = opened.notice

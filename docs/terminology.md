@@ -213,7 +213,14 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   **dimension**.
 - **handle**: something on the model that is dragged to change it: an arrow, a ring, the move handle.
 - **notice**: a message banner, neutral; a **problem**: what failed and why, in the error colour. Never "error" in a
-  label.
+  label. A **notice bar** is a notice across the window under the title bar that waits for an answer, its actions small
+  links on its line.
+- **mesh export**: STL, 3MF or OBJ, the volumes written as triangles; its **detail** is Low, Medium, High or Custom:
+  **surface deviation** (how far a triangle may stray from the exact surface), **normal angle** (how far the surface may
+  turn across one triangle) and **longest side**. Never "tessellation", "resolution", "quality" in a label.
+- **slicer**: the printing program a mesh is sent to; **Send to slicer** writes one mesh of what is picked, or of the
+  document, and opens it there. Each slicer in Settings has a name, a form and how it starts: a program and its
+  arguments, or an address; `$file` is the mesh's path and `$uri` its `file:` address.
 - **warning**: something worth knowing where nothing failed, such as two parts that **overlap**, listed behind the
   warning sign at the view's foot, in the warning colour; never written on the model. Parts **overlap** where they take up
   the same space ("A and B overlap by 12 mm³"); a screw in its tapped hole is its **thread engaged**, not an overlap.

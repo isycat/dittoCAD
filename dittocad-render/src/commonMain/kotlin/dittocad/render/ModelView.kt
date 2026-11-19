@@ -67,6 +67,9 @@ private const val LAST = Int.MAX_VALUE
 /** The hidden layers, after the model and before the frame is made opaque, in the order given. */
 private const val HIDDEN = LAST - 1
 
+/** The move handle, after the model and every hidden layer. */
+private const val GIZMO = LAST - 1
+
 /** The corners of the square covering the whole image, in clip space, in order round it. */
 private val WHOLE_IMAGE = listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)
 
@@ -131,6 +134,15 @@ class ModelView(cullLines: Boolean = true) {
     private var aloneUploads = 0
     private var sheets: Pair<List<Sheet>, List<SheetNode>> = emptyList<Sheet>() to emptyList()
     private val grid = GridNode().also { model.addNode(it, 0) }
+
+    // The move handle, in front of the model and before the frame is made opaque.
+    private val gizmo = GizmoNode().also {
+        it.drawGroupId = GIZMO
+        model.addNode(it)
+    }
+
+    /** How many times the move handle's mesh has been made: once for each change of its parts. */
+    val gizmoBuilds: Int get() = gizmo.builds
     private var hidden: List<HiddenNode> = emptyList()
     private val seen = SeenFaces(model) { mesh -> if (mesh in batches.faces) shaders.batchSeen else null }.also {
         it.isEnabled = false
@@ -235,6 +247,7 @@ class ModelView(cullLines: Boolean = true) {
         val nodes = sync(frame.scene)
         val rebind = states.show(frame.scene, frame.look)
         syncSheets(frame.sheets)
+        gizmo.show(frame.gizmo)
         grid.show(frame.backdrop.grid, frame.smoothing.scale, pictureSize(frame))
         syncHidden(frame.scene, frame.hidden)
         smooth(frame.smoothing)

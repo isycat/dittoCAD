@@ -59,24 +59,37 @@ fun exportedSketch(session: Session): FeatureId? = session.view.sketch.feature
 
 /**
  * The one way to write a part in another program's form (owner report 296): a dialog over the window listing STEP,
- * STL, 3MF and DXF, the one chosen written where the user then says. DXF holds a sketch, so it is offered only where one
- * is open or selected, and says so otherwise. Enter exports; Escape, the close button or a click outside closes it.
+ * STL, 3MF, OBJ and DXF, the one chosen written where the user then says. DXF holds a sketch, so it is offered only where
+ * one is open or selected, and says so otherwise. A mesh form shows how the volumes are meshed ([MeshSettingsFields]);
+ * opened for parts picked ([Exporting.parts]), it offers the mesh forms alone. Enter exports; Escape, the close button
+ * or a click outside closes it.
  */
 @Composable
-fun ExportDialog(workspace: Workspace, session: Session) {
-    var chosen by remember { mutableStateOf(workspace.lastExport) }
+fun ExportDialog(workspace: Workspace, exporting: Exporting) {
+    val session = exporting.session
+    val forms = exporting.forms
+    var chosen by remember { mutableStateOf(workspace.lastExport.takeIf { it in forms } ?: forms.first()) }
     val sketch = exportedSketch(session)
     val close = { workspace.exporting = null }
+    val possible = (chosen != ExportForm.DXF || sketch != null) && (chosen.mesh == null || workspace.meshExporting.settings.problem == null)
     fun export() {
-        val form = chosen.takeIf { it != ExportForm.DXF || sketch != null } ?: return
+        if (!possible) return
+        val form = chosen
         val files = workspace.files ?: return
         workspace.lastExport = form
         close()
+        val mesh = form.mesh
         files.request(
-            if (form == ExportForm.DXF) {
-                FileRequest.ExportSketch(session, checkNotNull(sketch))
-            } else {
-                FileRequest.Save(session, ask = true, form = form.form, withDocument = form == ExportForm.STEP && workspace.exportsDocument)
+            when {
+                form == ExportForm.DXF -> FileRequest.ExportSketch(session, checkNotNull(sketch))
+                mesh != null -> FileRequest.ExportMesh(session, mesh, exporting.parts)
+                else -> FileRequest.Save(
+                    session,
+                    ask = true,
+                    form = form.form,
+                    withDocument =
+                    form == ExportForm.STEP && workspace.exportsDocument,
+                )
             },
         )
     }
@@ -112,18 +125,27 @@ fun ExportDialog(workspace: Workspace, session: Session) {
                     PanelButton(Icons.Outlined.Close, "Close", onClick = close)
                 }
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)) {
-                    Text("Export ${session.title} as", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                    ExportForm.entries.forEach { form ->
-                        val possible = form != ExportForm.DXF || sketch != null
-                        val note = if (possible) form.holds else "${form.holds}: open or select the sketch to export"
-                        FormRow(form, note, chosen == form, possible) { chosen = form }
+                    Text(
+                        "Export ${exportedName(session, exporting)} as",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    forms.forEach { form ->
+                        val offered = form != ExportForm.DXF || sketch != null
+                        val note = if (offered) form.holds else "${form.holds}: open or select the sketch to export"
+                        FormRow(form, note, chosen == form, offered) { chosen = form }
                         if (form == ExportForm.STEP && chosen == ExportForm.STEP) DocumentChoice(workspace)
+                    }
+                    if (chosen.mesh != null) {
+                        Column(Modifier.padding(top = 8.dp).testTag(EXPORT_MESH_SETTINGS)) {
+                            MeshSettingsFields(workspace.meshExporting, files = true)
+                        }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                         OutlinedButton(onClick = close, modifier = Modifier.pointerTarget()) { Text("Cancel") }
                         Button(
                             onClick = ::export,
-                            enabled = chosen != ExportForm.DXF || sketch != null,
+                            enabled = possible,
                             modifier = Modifier.pointerTarget(),
                         ) { Text("Export…") }
                     }
@@ -187,6 +209,15 @@ private fun FormRow(form: ExportForm, note: String, selected: Boolean, possible:
         }
     }
 }
+
+/** What the export dialog says it exports: the one part picked, how many parts are, or the document. */
+private fun exportedName(session: Session, exporting: Exporting): String {
+    val parts = exporting.parts ?: return session.title
+    return parts.singleOrNull()?.let { id -> session.document.parts.firstOrNull { it.id == id }?.name } ?: "${parts.size} parts"
+}
+
+/** Marks the mesh settings in the export dialog. */
+const val EXPORT_MESH_SETTINGS = "export-mesh-settings"
 
 /** Marks the export dialog. */
 const val EXPORT_DIALOG = "export-dialog"

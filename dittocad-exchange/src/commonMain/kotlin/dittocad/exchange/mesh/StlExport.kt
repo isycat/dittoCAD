@@ -4,19 +4,20 @@ import dittocad.kernel.math.Vec3
 
 /**
  * Binary STL (the de facto format, 3D Systems): one triangle soup of every volume. STL has no units and keeps 32-bit
- * floats; its 80-byte header says the file is in millimetres and how close the triangles come to the exact surfaces.
+ * floats; its 80-byte header says the unit the numbers count in and how finely the triangles were made.
  */
 object StlExport {
-    /** The file for [meshes] of the part [name], meshed within [chord] millimetres. */
-    fun write(name: String, meshes: List<SolidMesh>, chord: Double): ByteArray {
+    /** The file for [meshes] of the part [name], meshed as fine as [fineness], its numbers in [unit]. */
+    fun write(name: String, meshes: List<SolidMesh>, fineness: MeshFineness, unit: MeshUnit = MeshUnit.MILLIMETRE): ByteArray {
         val count = meshes.sumOf { it.triangles.size / CORNERS }
         val out = ByteWriter(HEADER + Int.SIZE_BYTES + count * TRIANGLE)
         // A header must not start with "solid", which marks the ASCII form.
-        val header = "dittoCAD $name: millimetres, within $chord mm of the exact surfaces".encodeToByteArray()
+        val header = "dittoCAD $name: ${unit.plural}, ${fineness.said}".encodeToByteArray()
         out.put(header.copyOf(HEADER))
         out.int(count)
+        val scale = 1.0 / unit.millimetres
         for (mesh in meshes) {
-            val corner = { at: Int -> mesh.points[mesh.triangles[at]] }
+            val corner = { at: Int -> mesh.points[mesh.triangles[at]] * scale }
             for (t in mesh.triangles.indices step CORNERS) facet(out, corner(t), corner(t + 1), corner(t + 2))
         }
         return out.bytes
