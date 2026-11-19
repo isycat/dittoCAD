@@ -111,7 +111,9 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val mot
      */
     val box: Aabb? by lazy {
         motion?.let { moved -> moved.source.box?.let { box -> Aabb.of(box.corners.map(moved.transform::point)) } }
-            ?: faces.flatMap { it.positions }.takeIf { it.isNotEmpty() }?.let(Aabb::of)
+            // Each face's bounded and the boxes joined: all the points put in one list first was the most a part's first
+            // placing among the others made.
+            ?: faces.mapNotNull { face -> face.positions.takeIf { it.isNotEmpty() }?.let(Aabb::of) }.reduceOrNull(Aabb::union)
     }
 
     /** Whether any face's mesh here is one made while a drag went on ([FaceMesh.passing]). */

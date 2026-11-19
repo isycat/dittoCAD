@@ -6,6 +6,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.PartId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -24,22 +25,53 @@ import kotlinx.serialization.json.jsonPrimitive
  * undo and to redo, what was hidden at each, and where the user was, the part, the element and the feature open, and what
  * was picked, so undo and redo walk the same steps as before and the view picks up where it was. Written as text.
  */
-fun Session.recoveryState(): String = buildJsonObject {
-    val (past, future) = history
-    put(KEPT_PAST, JsonArray(past.map(::stepOf)))
-    put(KEPT_FUTURE, JsonArray(future.map(::stepOf)))
-    put(KEPT_HIDING, hidingOf(view.hiding))
-    put(KEPT_IN_PART, JsonPrimitive(view.inPart))
-    put(KEPT_SEEN_AS, JsonPrimitive(seenAs.value))
-    view.editing?.let { put(KEPT_EDITING, JsonPrimitive(it.value)) }
-    view.operation?.let { put(KEPT_OPERATION, JsonPrimitive(it.value)) }
-    put(KEPT_PICKED, selectionOf(view.selection))
-}.toString()
+fun Session.recoveryState(): String = recoveryKept().text()
+
+/**
+ * What [recoveryState] writes, as the session holds it now: taken on the window's thread, where nothing is written, and
+ * written by [RecoveryKept.text] on any thread. A failure report wrote it as the edit's result came in, on the window's
+ * thread, and on the RC buggy each step held the whole file read again: the window ran out of memory (2026-11-19).
+ */
+fun Session.recoveryKept(): RecoveryKept =
+    RecoveryKept(history, view.hiding, view.inPart, seenAs, view.editing to view.operation, view.selection)
+
+/** A session's history, view and picks as they stood, to be written as text on any thread: nothing in it changes. */
+class RecoveryKept internal constructor(
+    /** The steps to undo, oldest first, and to redo, next first, as [Session.history] holds them. */
+    private val history: Pair<List<Pair<Document, Hiding>>, List<Pair<Document, Hiding>>>,
+    private val hiding: Hiding,
+    private val inPart: Boolean,
+    private val seenAs: PartId,
+    /** The element and the feature open. */
+    private val open: Pair<ElementId?, FeatureId?>,
+    private val picked: Selection,
+) {
+    /**
+     * Written as text: each file's text a step's solid was read from written once, however many steps hold it, where
+     * each step wrote the whole file again.
+     */
+    fun text(): String {
+        val texts = LinkedHashMap<String, Int>()
+        val steps = { list: List<Pair<Document, Hiding>> -> JsonArray(list.map { stepOf(it, texts) }) }
+        return buildJsonObject {
+            put(KEPT_PAST, steps(history.first))
+            put(KEPT_FUTURE, steps(history.second))
+            put(KEPT_TEXTS, JsonArray(texts.keys.map(::JsonPrimitive)))
+            put(KEPT_HIDING, hidingOf(hiding))
+            put(KEPT_IN_PART, JsonPrimitive(inPart))
+            put(KEPT_SEEN_AS, JsonPrimitive(seenAs.value))
+            open.first?.let { put(KEPT_EDITING, JsonPrimitive(it.value)) }
+            open.second?.let { put(KEPT_OPERATION, JsonPrimitive(it.value)) }
+            put(KEPT_PICKED, selectionOf(picked))
+        }.toString()
+    }
+}
 
 /** Gives [this] session back the history, the view and the picks [state] holds, as [recoveryState] wrote them. */
 fun Session.restoreRecovery(state: String) {
     val kept = Json.parseToJsonElement(state).jsonObject
-    fun steps(key: String) = kept[key]?.jsonArray.orEmpty().map(::stepFrom)
+    val texts = kept[KEPT_TEXTS]?.jsonArray.orEmpty().map { checkNotNull(it.jsonPrimitive.contentOrNull) }
+    fun steps(key: String) = kept[key]?.jsonArray.orEmpty().map { stepFrom(it, texts) }
     history = steps(KEPT_PAST) to steps(KEPT_FUTURE)
     kept[KEPT_HIDING]?.let { view.hiding = hidingFrom(it) }
     val inPart = kept[KEPT_IN_PART]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: true
@@ -51,14 +83,52 @@ fun Session.restoreRecovery(state: String) {
     kept[KEPT_PICKED]?.let { selectionFrom(this, it) }?.let(view::select)
 }
 
-private fun stepOf(step: Pair<Document, Hiding>): JsonElement = buildJsonObject {
-    put(KEPT_DOCUMENT, JsonPrimitive(DocumentFormat.encode(step.first)))
+/**
+ * A step written as text, each file's text its solids were read from left out and said by its number in [texts], where
+ * it is written once: a step of the RC buggy wrote the whole file.
+ */
+private fun stepOf(step: Pair<Document, Hiding>, texts: MutableMap<String, Int>): JsonElement = buildJsonObject {
+    val at = LinkedHashMap<String, JsonElement>()
+    val document = step.first.copy(
+        parts = step.first.parts.map { part ->
+            part.copy(
+                features = part.features.map { feature ->
+                    val imported = feature.definition as? ImportedFeature
+                    if (imported == null || imported.step.isEmpty()) {
+                        feature
+                    } else {
+                        at["${part.id.value}$TEXT_OF${feature.id.value}"] = JsonPrimitive(texts.getOrPut(imported.step) { texts.size })
+                        feature.copy(definition = imported.copy(step = ""))
+                    }
+                },
+            )
+        },
+    )
+    put(KEPT_DOCUMENT, JsonPrimitive(DocumentFormat.encode(document)))
     put(KEPT_HIDING, hidingOf(step.second))
+    if (at.isNotEmpty()) put(KEPT_TEXTS, JsonObject(at))
 }
 
-private fun stepFrom(step: JsonElement): Pair<Document, Hiding> {
+/** A step as [stepOf] wrote it, each file's text put back from [texts]; one written whole, as before, read as it is. */
+private fun stepFrom(step: JsonElement, texts: List<String>): Pair<Document, Hiding> {
     val kept = step.jsonObject
-    val document = DocumentFormat.decode(checkNotNull(kept[KEPT_DOCUMENT]?.jsonPrimitive?.contentOrNull) { "a step with no document" })
+    val written = DocumentFormat.decode(checkNotNull(kept[KEPT_DOCUMENT]?.jsonPrimitive?.contentOrNull) { "a step with no document" })
+    val at = kept[KEPT_TEXTS]?.jsonObject.orEmpty()
+    val document = if (at.isEmpty()) {
+        written
+    } else {
+        written.copy(
+            parts = written.parts.map { part ->
+                part.copy(
+                    features = part.features.map { feature ->
+                        val text = at["${part.id.value}$TEXT_OF${feature.id.value}"]?.jsonPrimitive?.contentOrNull?.toInt()?.let(texts::get)
+                        val imported = feature.definition as? ImportedFeature
+                        if (text == null || imported == null) feature else feature.copy(definition = imported.copy(step = text))
+                    },
+                )
+            },
+        )
+    }
     return document to (kept[KEPT_HIDING]?.let(::hidingFrom) ?: Hiding())
 }
 
@@ -145,6 +215,8 @@ private fun picksFrom(session: Session, kept: JsonObject): Selection {
 }
 
 private const val KEPT_PAST = "past"
+private const val KEPT_TEXTS = "texts"
+private const val TEXT_OF = "/"
 private const val KEPT_FUTURE = "future"
 private const val KEPT_DOCUMENT = "document"
 private const val KEPT_HIDING = "hiding"

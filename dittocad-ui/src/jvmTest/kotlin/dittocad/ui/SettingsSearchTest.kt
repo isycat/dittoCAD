@@ -60,6 +60,19 @@ class SettingsSearchTest {
         onAllNodesWithText(SMOOTHING_TITLE).assertCountEquals(0)
     }
 
+    /** Found by its page's name, the quick actions show in the one column of what is found, not a second scrolling one. */
+    @Test
+    fun theQuickActionsFoundShowAmongTheOtherSettings() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        setContent { DittoTheme { SettingsPage(workspace) } }
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("a")
+        waitForIdle()
+        onNodeWithTag(QUICK_ACTION_ADD).assertExists()
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("dd box")
+        waitForIdle()
+        assertTrue(onAllNodesWithTag(KEY_ROW).fetchSemanticsNodes().isNotEmpty(), "Add box's keys are found")
+    }
+
     @Test
     fun aSearchFindsEveryWordItIsGivenInAnyCase() {
         assertTrue(finds("ORBIT sp", "Orbit speed", "3D mouse"))

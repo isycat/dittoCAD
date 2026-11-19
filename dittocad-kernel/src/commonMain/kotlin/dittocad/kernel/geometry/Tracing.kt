@@ -228,7 +228,12 @@ object TracingWork {
         internal set
 }
 
-private class Cover(private val meeting: Meeting, private val region: Aabb, private val going: () -> Boolean, private val levels: LevelCurves) {
+private class Cover(
+    private val meeting: Meeting,
+    private val region: Aabb,
+    private val going: () -> Boolean,
+    private val levels: LevelCurves,
+) {
     private val a = meeting.first
     private val b = meeting.second
     private val smallest = region.size.length * SMALLEST_CELL
@@ -425,7 +430,7 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val gap = abs(formed.signedDistance(centre))
         val change = sin(angle) * radius + turn * radius * radius
         val level = gap + change <= smallest * LEVEL_WITH
-        val seek = level && sheet.seed != null && reach * LEVEL_RETRY <= sought
+        val levelDrawn = drawn(level, sheet)
         return when {
             gap > change -> emptyList()
             radius * turn <= FLAT && angle > spread && angle < PI - spread ->
@@ -433,10 +438,10 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
             sheet.seed != null && aboutClosing(surface, centre, reach) -> emptyList()
             level && alongBorder(surface, sheet, low, high) -> emptyList()
             // Level with the other all over and along a curve they touch along: it holds that curve and no crossing.
-            level && sheet.seed != null && (levels.passes(centre, reach) || seek && levels.found(centre, reach)) -> emptyList()
+            touchingOnly(levelDrawn, centre, reach, sought, middle) -> emptyList()
             reach <= smallest -> unresolved(sheet, centre)
             else -> halved(sheet, low, high, at, middle to centre).takeIf { halves -> halves.none { it.first == corners } }
-                ?.flatMap { (half, its) -> patch(formed, surface, sheet, half, its, if (seek) reach else sought) }
+                ?.flatMap { (half, its) -> patch(formed, surface, sheet, half, its, soughtBelow(levelDrawn, reach, sought)) }
                 ?: unresolved(sheet, centre)
         }
     }
@@ -599,18 +604,34 @@ private class Cover(private val meeting: Meeting, private val region: Aabb, priv
         val angle = acos((normalA dot normalB).coerceIn(-1.0, 1.0))
         val crossing = flat && angle > spread && angle < PI - spread
         val level = flat && level(toA to toB, normalA to normalB, ka + kb, radius)
-        val seek = level && radius * LEVEL_RETRY <= sought
         return when {
             crossing -> listOf(Found.Crossing(box))
             flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
             radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)
             // Level with each other all over and along where they touch: it holds no crossing.
-            level && (levels.passes(centre, radius) || seek && levels.found(centre, radius)) -> emptyList()
+            touchingOnly(level, centre, radius, sought) -> emptyList()
             // Past a border the surfaces touch nowhere: a point of either within the cell would leave its centre nearer the border.
             radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
-            else -> halves(box).flatMap { cell(it, if (seek) radius else sought) }
+            else -> halves(box).flatMap { cell(it, soughtBelow(level, radius, sought)) }
         }
     }
+
+    /**
+     * Whether a patch or cell about [centre] of [reach], [level] with the other surface all over, holds nothing but a
+     * curve the two touch along: one followed already, or one followed now from it, sought only where [sought], the
+     * reach of the last level one about it that held none, is [LEVEL_RETRY] times its own or more. A patch drawn over
+     * the other surface's parameters gives its centre's, [near].
+     */
+    private fun touchingOnly(level: Boolean, centre: Vec3, reach: Double, sought: Double, near: Vec2? = null): Boolean =
+        level && (levels.passes(centre, reach) || (seeks(level, reach, sought) && levels.found(centre, reach, near)))
+
+    /** The reach below which a level patch or cell's halves are sought again: its own where it was sought, else [sought]. */
+    private fun soughtBelow(level: Boolean, reach: Double, sought: Double): Double = if (seeks(level, reach, sought)) reach else sought
+
+    /** Whether a patch of [sheet] is [level] and drawn over the other surface's parameters, as a curve they touch along is followed from. */
+    private fun drawn(level: Boolean, sheet: Sheet): Boolean = level && sheet.seed != null
+
+    private fun seeks(level: Boolean, reach: Double, sought: Double): Boolean = level && reach * LEVEL_RETRY <= sought
 
     /**
      * Whether surfaces that run side by side through a flat cell of [radius], their [distances] from its centre and

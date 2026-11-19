@@ -30,7 +30,7 @@ import kotlin.math.PI
 
 /**
  * What a blend along [edge] between [first] and [second] offers its ends: its contact on each face, its surface and its
- * size, and whether it is [flat], a chamfer, or round.
+ * size, whether it is [flat], a chamfer, or round, and a rolled ball's [centre] beside the edge's middle.
  */
 internal class Ending(
     val edge: Edge,
@@ -40,6 +40,8 @@ internal class Ending(
     val surface: Surface,
     val size: Double,
     val flat: Boolean = false,
+    /** Where a rolled ball's centre is beside the edge's middle, where it is one. */
+    val centre: Vec3? = null,
 )
 
 internal val Rim.ending: Ending get() = Ending(edge, plane, wall, {
@@ -52,7 +54,7 @@ internal val Rim.ending: Ending get() = Ending(edge, plane, wall, {
     }
 }, surface, size, section is Section.Flat)
 
-internal val RollingBall.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, size)
+internal val RollingBall.ending: Ending get() = Ending(edge, first, second, ::contactOn, surface, size, centre = nearCentre)
 
 internal val Sweep.ending: Ending get() = Ending(edge, forward, backward, ::contact, surface, section.size, section is Section.Flat)
 
@@ -70,12 +72,35 @@ internal val VaryingRim.ending: Ending get() = Ending(edge, plane, wall, ::conta
  * the two touch along, and the other where the third face crosses it past the edge's end; where the third face does
  * not cross it there, as a round wall running on from a corner's round along an edge not blended, it stops ([stoppedEnd]).
  */
-internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint =
-    if (faces.size > CORNER_FACES && turns.size == faces.size) {
+internal fun Corners.cutEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint = closedUp(vertex, ending)
+    ?: if (faces.size > CORNER_FACES && turns.size == faces.size) {
         fannedEnd(vertex, ending, turns, tolerance)
     } else {
         thirdFaceEnd(vertex, ending, turns, faces)
     }
+
+/**
+ * A blend whose edge ends at [vertex] where its two faces come to touch, running on into each other there without a
+ * crease, as a fillet between a wall's rounded top and an upright round both tangent to the wall's side: the ball
+ * touches both faces at the vertex itself, so the blend narrows to nothing there and its contacts both end on the vertex.
+ * Nothing cuts it off and no face beside it changes. Null where either contact passes the vertex by.
+ */
+private fun Corners.closedUp(vertex: Vertex, ending: Ending): Joint? {
+    val at = vertex.position
+    val near = maxOf(ending.size * SMOOTH, fit.linear)
+    val touch = (ending.first.normalAt(at) - ending.second.normalAt(at)).length <= maxOf(SMOOTH, fit.linear / ending.size)
+    val reached = listOf(ending.first, ending.second).all { face ->
+        ending.contactOn(face).let { it.point(it.parameter(at)).distanceTo(at) <= near }
+    }
+    return if (!ending.flat && touch && reached) {
+        Joint(
+            contacts = mapOf((ending.edge to ending.first) to vertex, (ending.edge to ending.second) to vertex),
+            blendEnds = mapOf(ending.edge to emptyList()),
+        )
+    } else {
+        null
+    }
+}
 
 /** [cutEnd] where one face meets the blend's two. */
 private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Turn>, faces: List<Face>): Joint {

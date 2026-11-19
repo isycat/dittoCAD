@@ -106,7 +106,9 @@ internal class SmoothNeighbours private constructor(
         val start = p + moved.normalAt(p) * distanceOf(moved)
         return when {
             faces.size == 2 -> curve.point(curve.parameter(start))
-            faces.size == CORNER -> other?.let { crossingOn(curve, surfaceOf(it), start, CROSSING_STEPS) }
+            // From the curve's point nearest the corner: a corner a split has placed already lies on it, and is not
+            // carried along the moved face's normal again.
+            faces.size == CORNER -> other?.let { crossingOn(curve, surfaceOf(it), curve.point(curve.parameter(p)), CROSSING_STEPS) }
             else -> null
         }
     }
@@ -213,20 +215,33 @@ internal class SmoothNeighbours private constructor(
                     val staying = face.edges.filter { it !== edge }.flatMap { samples(it).drop(1).dropLast(1) }.map(laid.paramsOf)
                         .filter { onSide(surface, side, it) }.map { side.along(it) to Vec3.ZERO }
                     val strip = strip(laid, face, edge, surface, side)
-                    // A finer net along the side is fitted to as many more of the edge's points, so it follows them and no more.
-                    (0..FINER).firstNotNullOfOrNull { finer ->
-                        val points = samples(edge, SAMPLES shl finer)
-                        val sides = points.map { surface.onSide(side, laid.paramsOf(it)) }
-                        // The side's own points go as the edge's do: a file's edge that lies off its faces stays as near.
-                        val gaps = sides.zip(points) { uv, p ->
-                            laid.surfaceOf(surface).point(uv).distanceTo(p) + tolerance.linear + (loose[edge] ?: 0.0)
-                        }
-                        val goes = points.map { p -> moved.normalAt(p) * offset.distanceOf(moved) }
-                        val moves = sides.zip(goes) { uv, by -> side.along(uv) to by } + staying
-                        surface.carriedAt(side, moves, strip, finer)?.takeIf { made ->
-                            sides.indices.all { laid.surfaceOf(made).point(sides[it]).distanceTo(points[it] + goes[it]) <= gaps[it] }
-                        }
+                    // The side is fitted to the edge's points, and its net made finer along it where it misses them, until
+                    // it follows them as near as the edge lay to its faces.
+                    // The edge's curve run on past its ends, as far as the face's surface runs on with it, goes too, as the
+                    // edge carried does there ([runOnPoints]): a corner that slides along it past its end lies on both.
+                    val within = samples(edge, SAMPLES shl DENSER)
+                    val past = runOnPoints(edge.curve, offset.distanceOf(moved), SAMPLES).filter { p ->
+                        laid.surfaceOf(surface).let { it.point(it.parameters(p)).distanceTo(p) <= tolerance.linear }
                     }
+                    val points = within + past
+                    val sides = points.map { surface.onSide(side, laid.paramsOf(it)) }
+                    // The side's own points go as the edge's do: a file's edge that lies off its faces stays as near.
+                    val gaps = sides.zip(points) { uv, p ->
+                        laid.surfaceOf(surface).point(uv).distanceTo(p) + tolerance.linear + (loose[edge] ?: 0.0)
+                    }
+                    val goes = points.map { p -> moved.normalAt(p) * offset.distanceOf(moved) }
+                    val moves = sides.zip(goes) { uv, by -> side.along(uv) to by } + staying
+                    val misses = { made: BSplineSurface ->
+                        sides.indices.filter { laid.surfaceOf(made).point(sides[it]).distanceTo(points[it] + goes[it]) > gaps[it] }
+                    }
+                    generateSequence(emptyList<Double>() to surface.carriedAt(side, moves, strip, knots = emptyList())) { (knots, made) ->
+                        val missed = made?.let(misses)?.takeIf { it.isNotEmpty() } ?: return@generateSequence null
+                        val pieces = alongKnots(made, side).distinct().zipWithNext()
+                        val more = missed.map { side.along(sides[it]) }
+                            .mapNotNull { t -> pieces.firstOrNull { (a, b) -> t >= a && t <= b } }
+                            .distinct().map { (a, b) -> (a + b) / 2 }
+                        (knots + more).let { all -> all to surface.carriedAt(side, moves, strip, knots = all) }
+                    }.take(FINER + 1).last().second?.takeIf { misses(it).isEmpty() }
                 }
             }
 
@@ -253,8 +268,15 @@ internal class SmoothNeighbours private constructor(
             /** How much of the way to the face's nearest edge it does not meet a carried side's bend fades over. */
             const val STRIP = 0.5
 
-            /** How many times a carried side's net is made finer along it before it is given up. */
-            const val FINER = 3
+            /** How many times a carried side's net is made finer along it, where it misses the edge, before it is given up. */
+            const val FINER = 8
+
+            /** How many times as many points as [SAMPLES] an edge's carried side is fitted to and checked at, as a power of two. */
+            const val DENSER = 3
+
+            /** The knots of [surface] along [side]. */
+            fun alongKnots(surface: BSplineSurface, side: Side): List<Double> =
+                if (side == Side.START_U || side == Side.END_U) surface.knotsV else surface.knotsU
         }
     }
 }

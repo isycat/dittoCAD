@@ -51,7 +51,7 @@ class ReportFolders(
         }
         draft.context.document?.let { place.resolve(DOCUMENT).writeText(DocumentFormat.encode(it)) }
         draft.context.before?.let { place.resolve(BEFORE).writeText(DocumentFormat.encode(it)) }
-        draft.context.history?.let { place.resolve(HISTORY).writeText(it) }
+        draft.context.history?.let { place.resolve(HISTORY).writeText(it.text()) }
         val logged = errors?.takeIf(Files::exists)?.let(::thisRun)?.also { lines ->
             place.resolve(ERRORS).writeText(lines.joinToString("\n", postfix = "\n"))
         }

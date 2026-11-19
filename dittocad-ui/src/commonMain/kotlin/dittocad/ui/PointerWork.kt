@@ -13,3 +13,12 @@ fun Session.pointerWork(): Map<String, Long> = mapOf(
     "camera changes" to view.cameraChanges,
     "model draws" to view.modelDraws,
 )
+
+/** The interface's compositions so far, by what was composed: where the "compositions" of [pointerWork] went. */
+fun composedSoFar(): Map<String, Int> = HashMap(PanelWork.by)
+
+/**
+ * What came to the session from behind the window and is shown, by identity: each part's last result and the clashes found.
+ * Where it differs after a motion, what the motion counted includes what that recomposed, not only the pointer's work.
+ */
+fun Session.shownFromBehind(): List<Any?> = document.parts.map { resultOf(it.id) } + clashing

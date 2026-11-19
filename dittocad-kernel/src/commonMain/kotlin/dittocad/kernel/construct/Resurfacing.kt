@@ -650,10 +650,8 @@ internal class Resurfacing(
         return lines.takeIf { it.size >= 2 }?.let { crossingOf(it[0], it[1], near, tolerance) }
     }
 
-    /** Gauss–Newton steps from [start] towards where [moved] all meet. */
-    private fun settled(moved: List<Surface>, start: Vec3): Vec3 = (0 until MEETING_STEPS).fold(start) { q, _ ->
-        q - leastSquares(moved.map { it.gradient(q) }, moved.map { it.signedDistance(q) })
-    }
+    /** Gauss–Newton steps from [start] towards where [moved] all meet ([meetingSteps]). */
+    private fun settled(moved: List<Surface>, start: Vec3): Vec3 = meetingSteps(moved, start, MEETING_STEPS)
 
     /** Whether [edge]'s moved corners have passed each other: it now runs the other way, or has no length left. */
     private fun turned(edge: Edge): Boolean {
@@ -984,9 +982,7 @@ internal class Resurfacing(
 
     private fun searched(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double> {
         val (first, second) = surfaces.getValue(a) to surfaces.getValue(b)
-        val middle = (0 until MEETING_STEPS).fold(edge.midpoint) { q, _ ->
-            q - leastSquares(listOf(first.gradient(q), second.gradient(q)), listOf(first.signedDistance(q), second.signedDistance(q)))
-        }
+        val middle = meetingSteps(listOf(first, second), edge.midpoint, MEETING_STEPS)
         val reach = edge.bounds.size.length + start.distanceTo(edge.startVertex.position) + end.distanceTo(edge.endVertex.position) +
             tolerance.linear
         val region = Aabb.of(listOf(start, end, middle)).let {
@@ -1184,9 +1180,15 @@ internal fun smoothAlong(edge: Edge, a: Face, b: Face, tolerance: Tolerance): Bo
 
 /**
  * The least-squares δ with each `rows[i] · δ = values[i]`, the smallest where they leave a choice: by the normal
- * equations, a whisker of the identity added so a direction no row fixes stays where it was.
+ * equations, a whisker of the identity added so a direction no row fixes stays where it was. Each row is taken at unit
+ * length, its value with it, which leaves the equations as they were: a row far longer than the others, as a distance's
+ * gradient where the nearest point leaps along a surface's border, would else swamp them in the sums and leave nothing
+ * of them past rounding.
  */
-internal fun leastSquares(rows: List<Vec3>, values: List<Double>): Vec3 {
+internal fun leastSquares(given: List<Vec3>, said: List<Double>): Vec3 {
+    val scales = given.map { row -> row.length.takeIf { it > 0.0 } ?: 1.0 }
+    val rows = given.zip(scales) { row, scale -> row / scale }
+    val values = said.zip(scales) { value, scale -> value / scale }
     val normal = rows.fold(Matrix3(Vec3(WHISKER, 0.0, 0.0), Vec3(0.0, WHISKER, 0.0), Vec3(0.0, 0.0, WHISKER))) { sum, row ->
         sum + Matrix3.outer(row, row)
     }
@@ -1197,6 +1199,16 @@ internal fun leastSquares(rows: List<Vec3>, values: List<Double>): Vec3 {
 }
 
 private const val WHISKER = 1e-12
+
+/**
+ * At most [steps] Gauss–Newton steps from [start] towards where [surfaces] all meet. Where their normals there lie in
+ * one plane, as where two faces run on smoothly into each other, a step may run off to no point at all: the steps end
+ * where they stood, and whoever asked finds the point off the surfaces.
+ */
+internal fun meetingSteps(surfaces: List<Surface>, start: Vec3, steps: Int): Vec3 = (0 until steps).fold(start) { q, _ ->
+    if (!q.isFinite) return q
+    (q - leastSquares(surfaces.map { it.gradient(q) }, surfaces.map { it.signedDistance(q) })).takeIf { it.isFinite } ?: return q
+}
 
 /** How far apart two unit normals may be for their faces to meet smoothly. */
 internal const val SMOOTH_NORMALS = 1e-6
@@ -1556,7 +1568,8 @@ private fun pastEnd(kept: Edge, vertex: Vertex, surfaces: List<Surface>, moving:
     val round = ComingRound(vertex.position)
     while (crossed == null && gone < most) {
         val length = maxOf(step, abs(off) * PAST_SHARE)
-        // A point that falls off either surface ends the curve there.
+        // A point that falls off either surface ends the curve there, as one does where they run on into each other
+        // and say no way on.
         val next = onBoth(at + way * length) ?: break
         val nextOff = moving.signedDistance(next)
         if (nextOff * side <= 0.0) crossed = at to next
@@ -1570,12 +1583,9 @@ private fun pastEnd(kept: Edge, vertex: Vertex, surfaces: List<Surface>, moving:
     return crossed?.let { (from, to) -> crossingBetween(from, to, onBoth) { moving.signedDistance(it) * side > 0.0 } }
 }
 
-/** A point taken onto all of [surfaces] by steps from it, null where it does not settle on them within [tolerance]. */
+/** A point taken onto all of [surfaces] by steps from it, null where it does not settle on them within [tolerance], or is none. */
 private fun onBoth(surfaces: List<Surface>, tolerance: Tolerance): (Vec3) -> Vec3? = { q ->
-    (0 until PAST_SETTLE).fold(q) { at, _ ->
-        at - leastSquares(surfaces.map { it.gradient(at) }, surfaces.map { it.signedDistance(at) })
-    }
-        .takeIf { at -> surfaces.all { abs(it.signedDistance(at)) <= tolerance.linear } }
+    meetingSteps(surfaces, q, PAST_SETTLE).takeIf { at -> at.isFinite && surfaces.all { abs(it.signedDistance(at)) <= tolerance.linear } }
 }
 
 /** A walk along a curve from [start]: whether it has come round to it again, having been more than two steps away. */

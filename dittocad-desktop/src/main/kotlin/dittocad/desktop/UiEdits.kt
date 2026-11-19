@@ -311,7 +311,8 @@ internal fun UiRun.bodyOf(session: Session, body: BodyId): Body =
 
 /** Frames until the latest edit is evaluated; what the part's problems say then. */
 internal fun UiRun.settled(session: Session, what: String): Set<String> {
-    if (!settles(what, EDIT_SECONDS) { !session.evaluating }) fail("$name: $what was not evaluated within ${EDIT_SECONDS}s")
+    val done = settles(what, EDIT_SECONDS) { !session.evaluating && !session.view.placing }
+    if (!done) fail("$name: $what was not evaluated within ${EDIT_SECONDS}s")
     return step("reading the part's problems") { session.evaluation.problems.map { it.said.toString() }.toSet() }
 }
 
@@ -374,4 +375,21 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     SEND_TO_SLICER_CHECK to UiRun::sendToSlicer,
     LIVE_IMPORTS to UiRun::liveImports,
     SHADING_CHECK to UiRun::shading,
+    INSPECTOR_ORDER_CHECK to UiRun::inspectorOrder,
+    TWO_CODE_BLOCKS_CHECK to UiRun::twoCodeBlocks,
+    TYPED_LIVE_CHECK to UiRun::typedLive,
+    LINK_QUESTION_CHECK to UiRun::linkQuestion,
+    SKETCH_TEXT_CHECK to UiRun::sketchText,
+    COMPOSITE_ONE_SOLID_CHECK to UiRun::compositeOneSolid,
+    FILLET_FACE_INSPECTOR_CHECK to UiRun::filletFaceInspector,
+    ADD_PART_PLUS_CHECK to UiRun::addPartPlus,
+    CONSTRUCTION_POINT_CHECK to UiRun::constructionPointClick,
+    SIDE_FACE_DRAG_CHECK to UiRun::sideFaceDrag,
+    FACE_DRAG_UNDO_CHECK to UiRun::faceDragUndo,
+    PIN_JOINT_CHECK to UiRun::pinJoint,
+    PIN_STOPS_CHECK to UiRun::pinStops,
+    JOINT_OFFER_CHECK to UiRun::jointOffer,
+    PART_INSTANCE_CHECK to UiRun::partInstance,
+    ASSEMBLY_INSTANCE_CHECK to UiRun::assemblyInstance,
+    REBIND_KEY_CHECK to UiRun::rebindKey,
 )

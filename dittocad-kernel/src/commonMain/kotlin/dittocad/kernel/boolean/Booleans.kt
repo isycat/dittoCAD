@@ -7,6 +7,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.diagnostics.unlessDropped
+import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -53,13 +54,18 @@ object Booleans {
      * [intersect] for as long as [going] says the result is still wanted, asked before each pair of faces is met and
      * through each trace of two surfaces: null where it was dropped on the way, as a search nobody waits on is. A fault
      * of the kernel's own on the way is a failure said of the pair, never one that stops whatever asks pair after pair, as
-     * the clash search of an assembly does.
+     * the clash search of an assembly does. [going] is asked too by every deep search on the way that asks whether it
+     * is still wanted, as a nearest point's on a spline, so what it counts is the work done: the clash
+     * search's budget for a pair stopped a pair seconds late where the work went on such searches, and none asked.
      */
     fun intersect(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT, going: () -> Boolean): Outcome<Body>? =
         unlessDropped {
-            outcomeOf {
-                refusingFaults(emptyList(), INTERSECTION_STOPPED) {
-                    BooleanOperation(BooleanKind.INTERSECTION, target, tool, tolerance.over(target, tool), tolerance, going = going).run()
+            wanting(going) {
+                outcomeOf {
+                    refusingFaults(emptyList(), INTERSECTION_STOPPED) {
+                        val within = tolerance.over(target, tool)
+                        BooleanOperation(BooleanKind.INTERSECTION, target, tool, within, tolerance, going = going).run()
+                    }
                 }
             }
         }

@@ -95,16 +95,20 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
          * neighbours lie. Where that is wider than the radius of the sharpest bend found, as across a long piece of high
          * degree with one tight corner, the corner would stand for the surface a long way round it, and every search
          * there would work as finely as the corner asks: the bends are then read in more steps, up to [FINER] times as
-         * many each way, no wider than that radius.
+         * many each way, no wider than that radius. Where it bends at all, a way read far more coarsely than the other
+         * is read as finely as that too: each stands for as far about it as its furthest neighbour, and a band read
+         * across in one step stood for the whole band's width along it, its bent ends for its flat middle.
          */
         fun read(us: List<Double>, vs: List<Double>, bend: (Vec2) -> Bend, bendAt: (Vec3) -> Double): SurfaceBends {
             val bendsOver = { alongU: List<Double>, alongV: List<Double> -> alongU.map { u -> alongV.map { v -> bend(Vec2(u, v)) } } }
             val coarse = bendsOver(us, vs)
             val (gapU, gapV) = gaps(coarse)
             val sharpest = coarse.flatten().maxOfOrNull { if (it.bend.isNaN()) 0.0 else it.bend } ?: 0.0
-            val steps = { gap: Double -> ceil(gap * sharpest).toInt().coerceIn(1, FINER) }
-            if (steps(gapU) == 1 && steps(gapV) == 1) return SurfaceBends(coarse.flatten(), maxOf(gapU, gapV), bendAt)
-            val fine = bendsOver(finer(us, steps(gapU)), finer(vs, steps(gapV)))
+            val even = { gap: Double, other: Double -> if (sharpest > 0.0 && other > 0.0) ceil(gap / other) else 1.0 }
+            val steps = { gap: Double, other: Double -> maxOf(ceil(gap * sharpest), even(gap, other)).toInt().coerceIn(1, FINER) }
+            val (stepsU, stepsV) = steps(gapU, gapV) to steps(gapV, gapU)
+            if (stepsU == 1 && stepsV == 1) return SurfaceBends(coarse.flatten(), maxOf(gapU, gapV), bendAt)
+            val fine = bendsOver(finer(us, stepsU), finer(vs, stepsV))
             return SurfaceBends(fine.flatten(), gaps(fine).let { maxOf(it.first, it.second) }, bendAt)
         }
 

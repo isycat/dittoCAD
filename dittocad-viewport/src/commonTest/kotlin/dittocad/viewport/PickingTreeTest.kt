@@ -59,16 +59,29 @@ class PickingTreeTest {
     )
 
     @Test
-    fun aMovedMeshIsBoundedByItsSourcesBoxesMovedAndARayFindsWhatMeasuringEveryFaceFinds() {
+    fun aMovedMeshIsSearchedAsItsSourceAndARayFindsWhatMeasuringEveryFaceFinds() {
         val picking = Picking(moved)
-        val faces = moved.bodies.sumOf { body -> body.mesh.faces.count { it.positions.isNotEmpty() } }
-        assertEquals(8L * faces, picking.work.count, "eight corners a face, no point of it moved to bound it")
+        val points = scene.bodies.sumOf { body -> body.mesh.faces.sumOf { it.positions.size } }.toLong()
+        assertEquals(points, picking.work.count, "the sources' points bounded, none of them moved to be")
+        // Placed elsewhere again, as every other part is when a part is opened from the whole: nothing bounded anew.
+        val again = Scene(
+            scene.bodies.map { body ->
+                val to = body.body.transformed(placed.inverse())
+                SceneBody(body.id, to, body.mesh.movedTo(to, body.body, placed.inverse()), grey)
+            },
+        )
+        assertEquals(0L, Picking(again, picking).work.count, "placed again, the sources' faces bounded as they were")
+        val source = Picking(scene)
         val random = Random(363)
         repeat(400) {
             val origin = placed.point(Vec3(random.nextDouble(-5.0, 13.0), random.nextDouble(-5.0, 17.0), random.nextDouble(4.0, 12.0)))
             val target = placed.point(Vec3(random.nextDouble(0.0, 8.0), random.nextDouble(0.0, 12.0), random.nextDouble(0.0, 1.5)))
             val ray = Ray(origin, (target - origin).normalized())
-            assertEquals(picking.hitsAlong(ray).firstOrNull(), picking.hitAt(ray), "the ray from $origin to $target")
+            val hit = picking.hitAt(ray)
+            assertEquals(picking.hitsAlong(ray).firstOrNull(), hit, "the ray from $origin to $target")
+            val unmoved = placed.inverse().let { back -> source.hitAt(Ray(back.point(origin), back.direction(ray.direction))) }
+            assertEquals(unmoved?.first?.body, hit?.first?.body, "the same body met as unmoved")
+            assertEquals(unmoved?.second ?: 0.0, hit?.second ?: 0.0, 1e-9, "as far along the ray as unmoved")
         }
     }
 

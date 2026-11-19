@@ -40,21 +40,32 @@ class LargerRimTest {
     @Test
     fun aTrianglesLargerRimHoldsItsVolume() = holds(swept("triangle", listOf(1.6, 2.6), SHARE))
 
-    /** The smaller radius of each shape, its fillet and chamfer shelled closed, opened at the top and through a side. */
+    /** The smaller radius of each shape, its fillet and chamfer shelled closed and opened at the top. */
     @Test
-    fun aHexagonsLargerRimShellsClosedAndOpen() = shells("hexagon", 0.8)
+    fun aHexagonsLargerRimShellsClosedAndOpenAtTheTop() = shells("hexagon", 0.8, true)
 
     @Test
-    fun aParallelogramsLargerRimShellsClosedAndOpen() = shells("parallelogram", 1.0)
+    fun aParallelogramsLargerRimShellsClosedAndOpenAtTheTop() = shells("parallelogram", 1.0, true)
 
     @Test
-    fun aTrianglesLargerRimShellsClosedAndOpen() = shells("triangle", 1.6)
+    fun aTrianglesLargerRimShellsClosedAndOpenAtTheTop() = shells("triangle", 1.6, true)
 
-    private fun shells(shape: String, radius: Double) {
+    /** The same opened through a side, apart: each run on its own is held to the time any one test may take. */
+    @Test
+    fun aHexagonsLargerRimShellsOpenThroughASide() = shells("hexagon", 0.8, false)
+
+    @Test
+    fun aParallelogramsLargerRimShellsOpenThroughASide() = shells("parallelogram", 1.0, false)
+
+    @Test
+    fun aTrianglesLargerRimShellsOpenThroughASide() = shells("triangle", 1.6, false)
+
+    private fun shells(shape: String, radius: Double, closedAndTop: Boolean) {
         val sweep = MatrixSweep(shape, MatrixSweep.SHAPES.getValue(shape))
-        sweep.run(listOf(radius), listOf(SHARE), { _, size -> listOf(size * THIN) })
+        val side = if (closedAndTop) null else "p.side1"
+        sweep.run(listOf(radius), listOf(SHARE), { _, size -> listOf(size * THIN) }, side, closedAndTop)
         assertEquals(emptyList(), sweep.table(), shape)
-        assertEquals(SHELLED, sweep.tried, "$shape: the cases tried")
+        assertEquals(if (closedAndTop) CLOSED_AND_TOP else THROUGH_A_SIDE, sweep.tried, "$shape: the cases tried")
     }
 
     private companion object {
@@ -66,7 +77,10 @@ class LargerRimTest {
         /** Walls this share of the blend's size leave a blend in the hollow, still larger than what is left of the uprights. */
         const val THIN = 0.4
 
-        /** One radius: its uprights, a fillet and a chamfer, each shelled closed, opened at the top and through a side. */
-        const val SHELLED = 9
+        /** One radius: its uprights, a fillet and a chamfer, each blend's body shelled closed and opened at the top. */
+        const val CLOSED_AND_TOP = 7
+
+        /** The same bodies, each blend's shelled open through a side. */
+        const val THROUGH_A_SIDE = 5
     }
 }

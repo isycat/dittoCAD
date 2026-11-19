@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -54,6 +55,11 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     // Whether what is typed was taken live: the edit of the definition it made keeps the text as it is typed.
     private var live = false
 
+    // The session whose document what is typed live changes, and where its document and history stood as the first
+    // value was taken live: Escape puts both back, so nothing of the edit is left to undo (report 489).
+    var session: Session? = null
+    private var mark: List<Session.Step>? = null
+
     /**
      * Takes what is typed live, once typing pauses, where it checks and differs (report 489); the box stays open and
      * focused, only Enter closing it. A measured size, [takesUnchanged], is taken on Enter alone.
@@ -63,6 +69,7 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
         if (takesUnchanged) return
         val now = (check(value.text) as? FieldCheck.Valid)?.takeIf { focused } ?: return
         if (now.definition == definition || now.definition == taken) return
+        if (before == null) mark = session?.past
         before = before ?: definition
         live = true
         taken = now.definition
@@ -81,6 +88,7 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
         if (live && now.definition == definition) value = value.copy(text = shown, selection = TextRange(shown.length))
         live = false
         before = null
+        mark = null
         // Taken once: leaving the field after Enter, before the new definition comes back, takes nothing again.
         val changed = now.definition != definition && now.definition != taken
         val again = entered && takesUnchanged && taken == null
@@ -96,10 +104,11 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
 
     /** Puts back the definition as it stood before typing began, taken live or not. */
     fun putBack() {
-        val was = before
+        val (was, at) = before to mark
         live = false
         before = null
-        if (was != null && was != definition) onCommit(was)
+        mark = null
+        was?.takeIf { it != definition }?.let { if (at == null || session?.takeBackTo(at) != true) onCommit(it) }
         value = TextFieldValue(shown)
     }
 
@@ -113,6 +122,7 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
         if (before.live) {
             value = before.value
             this.before = before.before
+            mark = before.mark
             live = true
             return
         }
@@ -172,6 +182,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
             }
         }
     }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = true)
+    edit.session = LocalValueSession.current
     // What is typed is taken live once typing pauses.
     LaunchedEffect(edit, edit.value.text, edit.focused) {
         if (edit.focused) {
@@ -222,6 +233,23 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
 // How far into the box [box] its text [text] begins.
 private fun textLeft(box: LayoutCoordinates?, text: LayoutCoordinates?): Float =
     if (box?.isAttached == true && text?.isAttached == true) box.localPositionOf(text, Offset.Zero).x else 0f
+
+/**
+ * Puts the document and its undo history back as they stood when the history was [at], as Escape takes back a value
+ * typed live, leaving no step of it to undo (report 489); whether it could: not in a tool or a drag, whose edits are not
+ * steps, nor once a step from before has gone from the history.
+ */
+private fun Session.takeBackTo(at: List<Session.Step>): Boolean {
+    val steps = past.size - at.size
+    // A tool's or a drag's edits are its own until it ends, no step of the history.
+    if (inTool || gesturing) return false
+    if (steps <= 0 || at.indices.any { past[it] !== at[it] }) return false
+    undo(steps, forget = true)
+    return true
+}
+
+/** The session whose document the value boxes within change: Escape takes a value typed live back out of its history. */
+val LocalValueSession = staticCompositionLocalOf<Session?> { null }
 
 /** How long typing pauses before what is typed is taken live. */
 private const val LIVE_MILLIS = 400L

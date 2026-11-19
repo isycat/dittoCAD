@@ -174,7 +174,7 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is ConicalSpiral -> bending(derivative(t), secondDerivative(t))
     is EasedSpine -> bending(derivative(t), secondDerivative(t))
     is SectionAcross -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's end is not built yet")
-    is TouchingBranch -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a curve through a touching point is not built yet")
+    is TouchingBranch -> bend(t)
     is IntersectionCurve -> bendingBetween(first, second, point(t), derivative(t).normalized())
     is ContactCurve -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along another ball's contact is not built yet")
 }

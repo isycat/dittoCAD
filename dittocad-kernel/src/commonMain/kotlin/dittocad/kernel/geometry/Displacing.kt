@@ -198,6 +198,64 @@ private const val KNOT_ROUNDING = 1e-12
 internal fun BSplineCurve.halved(): BSplineCurve =
     knots.distinct().zipWithNext().map { (a, b) -> (a + b) / 2 }.fold(this) { curve, t -> curve.withKnot(t) }
 
+/**
+ * This curve, clamped, one degree higher: the same points over the same parameters. Its pieces are parted first where
+ * they join, each knot inside written as often as the degree ([withKnot]); each piece is then raised alone, a point more,
+ * each between two of the old in their weights' space (The NURBS Book, equation 5.36), and the pieces joined again at a
+ * knot written once more.
+ */
+internal fun BSplineCurve.raised(): BSplineCurve {
+    val p = degree
+    check(knots.take(p + 1).distinct().size == 1 && knots.takeLast(p + 1).distinct().size == 1) { "only a clamped curve is raised" }
+    val inner = knots.distinct().drop(1).dropLast(1)
+    val parted = inner.fold(this) { curve, t -> (curve.knots.count { it == t } until p).fold(curve) { c, _ -> c.withKnot(t) } }
+    val lifted = parted.points.indices.map { i -> (parted.weights?.get(i) ?: 1.0).let { w -> parted.points[i] * w to w } }
+    val raised = (0..inner.size).flatMap { piece ->
+        val bezier = lifted.subList(piece * p, piece * p + p + 1)
+        val points = (0..p + 1).map { i ->
+            val share = i.toDouble() / (p + 1)
+            val before = bezier.getOrNull(i - 1)
+            val here = bezier.getOrNull(i)
+            when {
+                before == null -> checkNotNull(here)
+                here == null -> before
+                else -> before.first * share + here.first * (1 - share) to before.second * share + here.second * (1 - share)
+            }
+        }
+        if (piece == 0) points else points.drop(1)
+    }
+    return BSplineCurve(
+        p + 1,
+        List(p + 2) { knots.first() } + inner.flatMap { t -> List(p + 1) { t } } + List(p + 2) { knots.last() },
+        raised.map { (q, w) -> q / w },
+        weights?.let { raised.map { it.second } },
+    )
+}
+
+/**
+ * [middle] with [before] put on ahead of its start and [after] past its end, where given: clamped curves whose
+ * parameters run on from each other's, joined where they meet, where the joined curve may turn. Each is raised to the
+ * highest degree of them first, and a joint lies where [middle]'s end does. Null where one is rational or not clamped.
+ */
+internal fun joinedEnds(before: BSplineCurve?, middle: BSplineCurve, after: BSplineCurve?): BSplineCurve? {
+    val pieces = listOfNotNull(before, middle, after)
+    if (pieces.any { it.weights != null || !it.clamped }) return null
+    val degree = pieces.maxOf { it.degree }
+    val raised = pieces.map { piece -> generateSequence(piece) { c -> c.takeIf { it.degree < degree }?.raised() }.last() }
+    return raised.drop(1).fold(raised.first()) { joined, next ->
+        val at = joined.knots.last()
+        BSplineCurve(
+            degree,
+            joined.knots.dropLast(1) + next.knots.drop(degree + 1).map { it - next.knots.first() + at },
+            joined.points + next.points.drop(1),
+        )
+    }
+}
+
+/** Whether this curve's knots are each end's written once more than the degree, as it ends on its control points. */
+internal val BSplineCurve.clamped: Boolean
+    get() = knots.take(degree + 1).distinct().size == 1 && knots.takeLast(degree + 1).distinct().size == 1
+
 /** This curve with one knot more at [t], inside a piece of it (Boehm), its control points remade in their weights' space. */
 private fun BSplineCurve.withKnot(t: Double): BSplineCurve {
     val lifted = points.indices.map { i -> (weights?.get(i) ?: 1.0).let { points[i] * it to it } }
@@ -225,6 +283,13 @@ internal fun BSplineCurve.followed(
     ends: Pair<Vec3, Vec3>? = null,
     endsWithin: Double = within,
 ): BSplineCurve? {
+    // A curve of a low degree, as a ruled face's straight line, follows a move that bends along it only roughly however
+    // fine its pieces: where it does not as it is, it is raised and tried again.
+    val raised = generateSequence(this) { c -> c.takeIf { it.degree < FOLLOWING_DEGREE && it.clamped }?.raised() }.last()
+    return followedAsIs(move, within, ends, endsWithin) ?: raised.takeIf { it !== this }?.followedAsIs(move, within, ends, endsWithin)
+}
+
+private fun BSplineCurve.followedAsIs(move: (Double) -> Vec3, within: Double, ends: Pair<Vec3, Vec3>?, endsWithin: Double): BSplineCurve? {
     // A curve that closes on itself still does: its two ends go to where they go on average.
     val closes = point(from).distanceTo(point(to)) <= Tolerance.DEFAULT.linear
     return generateSequence(this) { it.halved() }.take(HALVINGS).firstNotNullOfOrNull { finer ->
@@ -242,6 +307,9 @@ internal fun BSplineCurve.followed(
     }
 }
 
+/** The degree a curve of a lower one is raised to where it does not follow a move as it is ([followed]). */
+private const val FOLLOWING_DEGREE = 3
+
 /** The fewest points [followed] fits a curve to. */
 private const val SAMPLES = 48
 
@@ -257,4 +325,4 @@ private fun BSplineCurve.endingAt(ends: Pair<Vec3, Vec3>): BSplineCurve? {
 }
 
 /** How many times [followed] halves a curve's pieces, the first try with none. */
-private const val HALVINGS = 7
+private const val HALVINGS = 9

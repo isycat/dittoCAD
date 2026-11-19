@@ -6,13 +6,13 @@ import kotlin.math.abs
 /**
  * The body moved by [transform], with the same topology and face names. Each surface keeps its normal on the side it
  * was, so a reflection, which turns the way round each face's boundary runs, runs every loop the other way. Moved
- * rigidly, it remembers what it was moved from ([Body.motion]).
+ * rigidly, it remembers what it was moved from ([Body.motion]). Its surfaces and curves are moved as each is first read.
  */
 fun Body.transformed(transform: Transform): Body {
     val movedVertices = vertices.associateWith { Vertex(transform.point(it.position)) }
     val movedEdges = edges.associateWith { edge ->
         val (start, end) = movedVertices.getValue(edge.startVertex) to movedVertices.getValue(edge.endVertex)
-        Edge(edge.curve.transformed(transform), edge.start, edge.end, start, end)
+        Edge(moving { edge.curve.transformed(transform) }, edge.start, edge.end, start, end)
     }
     return Body(
         faces.map { face ->
@@ -20,13 +20,16 @@ fun Body.transformed(transform: Transform): Body {
                 val coedges = loop.coedges.map { Coedge(movedEdges.getValue(it.edge), it.forward) }
                 Loop(if (transform.reflects) coedges.reversed().map { Coedge(it.edge, !it.forward) } else coedges)
             }
-            Face(face.surface.transformed(transform), face.forward, loops, face.name, face.origins)
+            Face(moving { face.surface.transformed(transform) }, face.forward, loops, face.name, face.origins)
         },
         if (transform.isRigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
         // Unreflected, the same edges and vertices in the same order, moved: never found again from the moved faces.
         Body.Known(edges.map(movedEdges::getValue), vertices.map(movedVertices::getValue)).takeUnless { transform.reflects },
     )
 }
+
+/** A surface or curve moved as it is first read, by whichever thread reads it first. */
+private fun <T> moving(move: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLICATION, move)
 
 /** The body with every face renamed by [rename], as when a feature takes ownership of a body another made. */
 fun Body.renamed(rename: (FaceName) -> FaceName): Body = Body(

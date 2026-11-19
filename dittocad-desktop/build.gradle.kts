@@ -188,7 +188,8 @@ val fatJar by tasks.registering(MergeJars::class) {
 }
 
 // The Java the exe runs on, made with jlink from the build's own JDK and shipped beside it, so nothing is installed. Its
-// modules are those jdeps finds the app's jar using (java.base, java.desktop, java.logging, jdk.httpserver for the MCP server) and jdk.unsupported, which
+// modules are those jdeps finds the app's jar using (java.base, java.desktop, java.logging, java.management for the freeze
+// watch, which ran without it and wrote no freeze, jdk.httpserver for the MCP server) and jdk.unsupported, which
 // the native libraries (Skia, LWJGL, kool) reach by reflection; user scripts run in kotl, on java.base alone. Its folder
 // is named for the JDK's version and how it is made: it is made again only when either changes, never under a running
 // app. It holds the archive of the JDK's own classes that the app's archive (below) is made on. `-PruntimeJdk=<folder>`
@@ -198,10 +199,11 @@ val runtimeJdk: Provider<Directory> = providers.gradleProperty("runtimeJdk").map
 val runtimeVersion = runtimeJdk.map { home ->
     home.file("release").asFile.readLines().first { it.startsWith("JAVA_RUNTIME_VERSION=") }.substringAfter('=').trim('"')
 }
-val runtimeFolder = runtimeVersion.map { "runtime/$it-cds" }
+// Named for its modules too, so a runtime made with others is made beside it, never over one a running app is using.
+val runtimeFolder = runtimeVersion.map { "runtime/$it-cds-management" }
 val bundledRuntime by tasks.registering(Exec::class) {
     description = "Makes the Java runtime the exe ships with, from the build's JDK or -PruntimeJdk"
-    val modules = "java.base,java.desktop,java.logging,jdk.httpserver,jdk.unsupported"
+    val modules = "java.base,java.desktop,java.logging,java.management,jdk.httpserver,jdk.unsupported"
     val target = layout.buildDirectory.dir(runtimeFolder.map { "launch4j/$it" })
     inputs.property("modules", modules)
     inputs.property("jdk", runtimeVersion)

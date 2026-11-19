@@ -31,6 +31,8 @@ import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
 import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.sin
 
 /**
  * Imprints two solids on each other: every edge split where the other solid's boundary crosses it, and every face given
@@ -49,13 +51,25 @@ internal class Arrangement(
 ) {
     private val vertices = VertexTable(tolerance)
     private val registry = EdgeRegistry(tolerance, own)
-    private val canonical = target.vertices.associateWith { vertices.unify(it, own.linear) } +
-        VertexTable(own).let { apart -> tool.vertices.associateWith(apart::unify) }.let { ofTool ->
-            // Each of the tool's is looked for among the target's before any is added: none is taken for another of the tool's.
-            val met = ofTool.values.distinct().associateWith { vertices.find(it.position) ?: it }
-            met.values.forEach { vertices.unify(it, own.linear) }
-            ofTool.mapValues { (_, stood) -> met.getValue(stood) }
-        }
+    private val canonical: Map<Vertex, Vertex> = run {
+        val ofTarget = target.vertices.associateWith { vertices.unify(it, own.linear) }
+        val ofTool = VertexTable(own).let { apart -> tool.vertices.associateWith(apart::unify) }
+        val corners = corners(ofTool, edgesAt(target, ofTarget), edgesAt(tool, ofTool))
+        // Each of the tool's is looked for among the target's before any is added: none is taken for another of the tool's.
+        val met = ofTool.values.distinct().associateWith { vertices.find(it.position) ?: corners[it] ?: it }
+        met.values.forEach { vertices.unify(it, own.linear) }
+        ofTarget + ofTool.mapValues { (_, stood) -> met.getValue(stood) }
+    }
+
+    /** Both solids' corners, each with the edges leaving it, looked up as far as a point may lie off one and stand at it. */
+    private val cornerTable = VertexTable(tolerance.copy(linear = tolerance.linear * CORNER_REACH)).also { table ->
+        canonical.values.distinct().forEach { table.unify(it, 0.0) }
+    }
+    private val leavingCorners: Map<Vertex, List<Way>> = (edgesAt(target, canonical).entries + edgesAt(tool, canonical).entries)
+        .groupBy({ it.key }, { it.value }).mapValues { (_, edges) -> edges.flatten() }
+
+    /** The corner of either solid [p] cannot be told from ([atCorner]), where it lies further off it than the tolerance. */
+    private fun cornerAt(p: Vec3): Vertex? = cornerTable.find(p)?.takeIf { atCorner(p, it, leavingCorners[it].orEmpty()) }
     private val met = overlapping(target.faces, tool.faces, tolerance.linear, Face::extent, Face::extent)
 
     /**
@@ -141,6 +155,59 @@ internal class Arrangement(
         }
     }
 
+    /**
+     * The target's corner each of the tool's vertices [ofTool] stands at where it lies further off it than the tolerance
+     * but cannot be told from it: within the tolerance of two edges leaving the corner, of the target's at the target's
+     * corner or of the tool's at its own, where those edges' tubes of that radius overlap about the corner. Two parts made
+     * to fit and written each on its own, a logo in its pocket, hold their corners 0.12 nm apart: taken as two, the two
+     * edges of one were each split by the other's corner, and their pieces between, one short edge, a spike in the face.
+     * A corner claimed by more than one of the tool's is left to none.
+     */
+    private fun corners(
+        ofTool: Map<Vertex, Vertex>,
+        targetAt: Map<Vertex, List<Way>>,
+        toolAt: Map<Vertex, List<Way>>,
+    ): Map<Vertex, Vertex> {
+        val tools = ofTool.values.distinct()
+        val claims = overlapping(tools, targetAt.keys.toList(), tolerance.linear * CORNER_REACH, ::pointBox, ::pointBox)
+            .filter { (mine, theirs) ->
+                mine.position.distanceTo(theirs.position) > tolerance.linear &&
+                    (atCorner(mine.position, theirs, targetAt[theirs].orEmpty()) || atCorner(theirs.position, mine, toolAt[mine].orEmpty()))
+            }
+        val once = claims.groupBy({ it.second }, { it.first }).filterValues { it.size == 1 }.keys
+        return claims.filter {
+            it.second in once
+        }.groupBy({ it.first }, { it.second }).filterValues { it.size == 1 }.mapValues { it.value.single() }
+    }
+
+    /** The edges of [body] that leave each of its vertices, by the vertex [standing] takes it for. */
+    private fun edgesAt(body: Body, standing: Map<Vertex, Vertex>): Map<Vertex, List<Way>> = body.edges
+        .flatMap { edge ->
+            listOf(
+                standing.getValue(edge.startVertex) to Way(edge, edge.curve.derivative(edge.start).normalized()),
+                standing.getValue(edge.endVertex) to Way(edge, -edge.curve.derivative(edge.end).normalized()),
+            )
+        }
+        .groupBy({ it.first }, { it.second })
+
+    /**
+     * Whether [p] lies within the tolerance of two of [ways] out of [corner], where their tubes overlap about it. A closed
+     * edge leaves its one vertex both ways, as a ring's equator leaves its seam: each end of it is a way of its own.
+     */
+    private fun atCorner(p: Vec3, corner: Vertex, ways: List<Way>): Boolean {
+        val through = ways.filter { it.edge.distanceTo(p) <= tolerance.linear }.map(Way::direction)
+        val away = p.distanceTo(corner.position)
+        return through.indices.any { i ->
+            (i + 1 until through.size).any { j ->
+                val half = acos((through[i] dot through[j]).coerceIn(-1.0, 1.0)) / 2
+                away * sin(half) <= tolerance.linear
+            }
+        }
+    }
+
+    /** A way out of a corner: [edge], leaving it in [direction]. */
+    private class Way(val edge: Edge, val direction: Vec3)
+
     /** A point where an edge is to be split, at parameter [at]. */
     private class Split(val edge: Edge, val vertex: Vertex, val at: Double)
 
@@ -201,7 +268,7 @@ internal class Arrangement(
             val point = edge.curve.point(t)
             val where = face.locate(point, tolerance)
             if (where == Containment.OUTSIDE) return@flatMap emptyList()
-            val vertex = vertices.at(point)
+            val vertex = vertices.find(point) ?: cornerAt(point) ?: vertices.at(point)
             strays[edge]?.let { stray ->
                 val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
                 val along = if (sine > 0.0) minOf(stray / sine, edge.bounds.size.length) else edge.bounds.size.length
@@ -530,3 +597,11 @@ private fun disambiguated(faces: List<Face>): List<Face> = faces.groupBy { it.na
 
 /** How many times as far as a file's edge lies off its faces a curve where they meet another passes its crossing. */
 private const val TANGENT_REACH = 4.0
+
+/**
+ * How many tolerances off a corner a vertex of the other solid is looked for as standing at it ([Arrangement]): where
+ * the corner's edges leave it at no less than two degrees apart, the tubes about them overlap no further out.
+ */
+private const val CORNER_REACH = 64.0
+
+private fun pointBox(vertex: Vertex): Aabb = Aabb(vertex.position, vertex.position)

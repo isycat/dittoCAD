@@ -71,7 +71,7 @@ internal class Sharpening(private val body: Body, private val strip: Strip, priv
         // From where the planes touching each side at the end's own corners meet the end's plane.
         val rows = listOf(near.surface.gradient(a), far.surface.gradient(b), end.on.frame.z)
         val start = leastSquares(rows, listOf(rows[0] dot a, rows[1] dot b, rows[2] dot end.on.frame.origin))
-        val found = (0 until STEPS).fold(start) { q, _ -> q - leastSquares(on.map { it.gradient(q) }, on.map { it.signedDistance(q) }) }
+        val found = meetingSteps(on, start, STEPS)
         val close = found.isFinite && found.distanceTo(start) <= start.distanceTo((a + b) / 2.0) + a.distanceTo(b)
         val apart = listOf(a, b).all { found.distanceTo(it) > tolerance.linear }
         found.takeIf { close && apart && on.all { abs(it.signedDistance(found)) <= tolerance.linear } } ?: return null

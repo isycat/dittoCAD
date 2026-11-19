@@ -158,6 +158,16 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
         return touch.space(plane) + touch.normal * (touch.slope(touch.first, at) dot plane)
     }
 
+    /**
+     * The branch's curvature vector at [s]: from its velocity's change over a step a ten-thousandth of the cap, kept
+     * within the cap. The branch is smooth through the touching point, where the surfaces' crossing gives no bend.
+     */
+    fun bend(s: Double): Vec3 {
+        val step = length * BEND_STEP
+        val (low, high) = (s - step).coerceIn(0.0, length - 2 * step) to (s + step).coerceIn(2 * step, length)
+        return bending(derivative(s), (derivative(high) - derivative(low)) / (high - low))
+    }
+
     fun parameter(p: Vec3): Double {
         val start = (touch.plane(p - touch.point) dot ahead).coerceIn(0.0, length)
         return (0 until NEAREST_STEPS).fold(start) { s, _ ->
@@ -199,6 +209,7 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
         const val FAR = 2.0
         const val LEAN_STEPS = 6
         const val NEAREST_STEPS = 8
+        const val BEND_STEP = 1e-4
     }
 }
 
@@ -257,6 +268,17 @@ class TouchingBranch internal constructor(
         return head + middle + tip
     }
 
+    /** A bound on its bend over the parameters from [from] to [to]: its traced pieces' there, each cap's the traced piece's beside it, as [chords] counts them. */
+    internal fun curvatureOver(from: Double, to: Double): Double {
+        val (low, high) = minOf(from, to) to maxOf(from, to)
+        val pieces = tail.trace.pieces
+        val head = if (low <= start.length) pieces.first().curvature else 0.0
+        val tip = if (end != null && high >= start.length + tailLength) pieces.last().curvature else 0.0
+        val (inLow, inHigh) = (low - start.length).coerceIn(0.0, tailLength) to (high - start.length).coerceIn(0.0, tailLength)
+        val middle = if (high >= start.length && low <= start.length + tailLength) tail.trace.curvatureOver(inLow, inHigh) else 0.0
+        return maxOf(head, middle, tip)
+    }
+
     /** Where the parts join, for integrating piece by piece. */
     val joins: List<Double> get() = listOf(start.length) + tail.knots.drop(1).map { start.length + it } +
         listOfNotNull(end?.let { start.length + tailLength })
@@ -265,6 +287,13 @@ class TouchingBranch internal constructor(
         t <= start.length -> start.point(maxOf(t, 0.0))
         end != null && t >= start.length + tailLength -> end.point(minOf(total - t, end.length))
         else -> tail.point(t - start.length)
+    }
+
+    /** The curvature vector at [t]: over the traced part as its surfaces bend it, over a cap as the cap bends. */
+    internal fun bend(t: Double): Vec3 = when {
+        t <= start.length -> start.bend(maxOf(t, 0.0))
+        end != null && t >= start.length + tailLength -> end.bend(minOf(total - t, end.length))
+        else -> bendingBetween(first, second, point(t), derivative(t).normalized())
     }
 
     override fun derivative(t: Double): Vec3 = when {
@@ -331,19 +360,27 @@ private const val FIRST_CAP = 1e-6
  */
 private const val LONGEST_CAP = 0.125
 
-/** The cap leaving [touch] in [direction], out to where the surfaces cross at [HANDOVER]. */
+/**
+ * The cap leaving [touch] in [direction], out to where the surfaces cross at [HANDOVER]. Surfaces that cross only gently
+ * there, as two blends of one radius on one face whose edges meet at a shallow angle, may not come to cross that steeply
+ * as far out as the cap is exact: the cap then goes out as far as it is exact, and the walk takes over there wherever
+ * they cross clear of touching ([LEAST_HANDOVER]). Only where they do not even that is it osculating.
+ */
 internal fun capOf(meeting: Meeting, touch: Touch, direction: Vec3, region: Aabb): Cap {
     val size = region.size.length
     val longest = maxOf(size * LONGEST_CAP, minOf(size, touch.reach))
-    return generateSequence(size * FIRST_CAP) { it * 2 }.takeWhile { it <= longest }
-        .map { Cap(touch, direction, it) }
-        .firstOrNull { meeting.crossingSine(it.point(it.length)) >= HANDOVER }
+    val caps = generateSequence(size * FIRST_CAP) { it * 2 }.takeWhile { it <= longest }.map { Cap(touch, direction, it) }
+    return caps.firstOrNull { meeting.crossingSine(it.point(it.length)) >= HANDOVER }
+        ?: caps.lastOrNull { it.length <= touch.reach }?.takeIf { meeting.crossingSine(it.point(it.length)) >= LEAST_HANDOVER }
         ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
             "curves where two surfaces osculate rather than cross are not built yet",
             listOf(touch.point),
         )
 }
+
+/** The least sine at which the walk takes over from a cap gone out as far as it is exact: well clear of the surfaces touching. */
+private const val LEAST_HANDOVER = 1e-3
 
 /**
  * The branches through the touching points [touches]: from each way out of each point a cap, then the traced branch

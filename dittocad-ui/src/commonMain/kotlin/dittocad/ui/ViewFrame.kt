@@ -13,13 +13,27 @@ internal fun Session.seenFromActive(part: PartId): Transform = viewFrame().inver
 /** Where the view stands: the part opened, where it stands, or as the document is looked at whole, [PartView.frame]. */
 fun Session.viewFrame(): Transform = view.frame ?: joined().placements[seenAs] ?: Transform.IDENTITY
 
-/** How the part opened is drawn from where the view stands: as it is in a part; moved as it was moved, looked at whole. */
-internal fun Session.ownPlaced(): Transform = view.frame?.let { seenFromActive(seenAs) } ?: Transform.IDENTITY
+/**
+ * How the part opened is drawn from where the view stands: as it is in a part; moved as it was moved, looked at whole,
+ * and as it is while it stands where the view was put, never moved by the near nothing its place undone and done again
+ * comes to (the RC buggy's opened part moved whole so in the frame its result came in, 2026-11-19).
+ */
+internal fun Session.ownPlaced(): Transform = ownPlaced(view.frame, joined().placements[seenAs]) ?: Transform.IDENTITY
+
+/** Where the part opened, standing at [place], is drawn from a view put at [frame]; null where it is drawn unmoved. */
+private fun ownPlaced(frame: Transform?, place: Transform?): Transform? =
+    frame?.takeIf { it != (place ?: Transform.IDENTITY) }?.let { it.inverse() after (place ?: Transform.IDENTITY) }
 
 /** [this] drawn moved by [placed]: its volume and its mesh carried there. */
 internal fun SceneBody.movedBy(placed: Transform): SceneBody = body.transformed(placed).let { moved ->
     SceneBody(id, moved, mesh.movedTo(moved, body, placed), color, faceColors, finish, faceFinishes)
 }
+
+/** Where the view stands ([PartView.frame]), the part it is seen from, and the part edited, as an evaluation is asked. */
+internal data class SeenFrom(val frame: Transform?, val seenAs: PartId, val active: PartId)
+
+/** Where the view stands now, as the engine places the parts for it ([placedAhead]). */
+internal fun Session.seenNow() = SeenFrom(view.frame, seenAs, active)
 
 /**
  * A part's volumes made as [scene], placed where [at] puts them among the other parts ([placedAmongOthers]), [moved] of
@@ -28,32 +42,57 @@ internal fun SceneBody.movedBy(placed: Transform): SceneBody = body.transformed(
 internal class PlacedAhead(val scene: Scene, val at: Transform, val bodies: List<SceneBody>, val moved: Int)
 
 /**
- * The parts of [order] other than the one [seen] from, each's volumes in [parts] placed as the window draws them from
- * where the view stood ([seenFromActive], [placedAmongOthers]) by [placements], on the engine's thread: those placed so
- * [before] and standing so still kept. The window, taking a large file's result in, placed every part's in one frame.
+ * The parts of [order], each's volumes in [parts] placed as the window draws them from where the view stood
+ * ([seenFromActive], [placedAmongOthers]) by [placements], on the engine's thread: those placed so [before] and
+ * standing so still kept. The window, taking a large file's result in, placed every part's in one frame. The part [seen]
+ * from, looked at whole from where the view was put ([ownPlaced]), is placed too, as the part edited's volumes.
  */
 internal fun placedAhead(
     order: List<PartId>,
     parts: Map<PartId, Session.PartResult>,
     placements: Map<PartId, Transform>,
-    seen: Pair<Transform?, PartId>,
+    seen: SeenFrom,
     before: Map<PartId, PlacedAhead>?,
 ): Map<PartId, PlacedAhead> {
-    val (frame, seenAs) = seen
+    val (frame, seenAs, active) = seen
     val from = (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse()
-    return order.filter { it != seenAs }.mapNotNull { part ->
+    fun placed(part: PartId, result: Session.PartResult, at: Transform, place: (SceneBody) -> SceneBody): PlacedAhead =
+        before?.get(part)?.takeIf { it.scene === result.scene && it.at == at }
+            ?: PlacedAhead(result.scene, at, result.scene.bodies.map(place), result.scene.bodies.size)
+    val others = order.filter { it != seenAs }.mapNotNull { part ->
         val result = parts[part] ?: return@mapNotNull null
         val at = from after (placements[part] ?: Transform.IDENTITY)
-        val kept = before?.get(part)?.takeIf { it.scene === result.scene && it.at == at }
         part to (
-            kept ?: run {
+            before?.get(part)?.takeIf { it.scene === result.scene && it.at == at } ?: run {
                 var moved = 0
                 PlacedAhead(result.scene, at, placedAmongOthers(part, result, at) { moved++ }, moved)
             }
             )
-    }.toMap()
+    }
+    // Looked at in its part, or whole from where it stands, the part opened is drawn where it is made.
+    val own = parts[active]?.let { result ->
+        val at = ownPlaced(frame, placements[seenAs]) ?: return@let null
+        seenAs to placed(seenAs, result, at) { result.painting.outsideContext(it).movedBy(at) }
+    }
+    return (others + listOfNotNull(own)).toMap()
 }
 
 /** Part [part]'s volumes placed by the last evaluation of [scene] where [at] puts them, if it placed them so; null else. */
 internal fun Session.placedAhead(part: PartId, scene: Scene, at: Transform): PlacedAhead? =
     placedAhead[part]?.takeIf { it.scene === scene && it.at == at }
+
+/**
+ * Places the other parts' volumes as the view [seen] from draws them, behind the window, and calls [done] on the
+ * window once they are, with the evaluation that is the latest then; false where nothing runs beside the engine, and
+ * the window places them as it draws them.
+ */
+internal fun Session.placeAside(seen: SeenFrom, done: () -> Unit): Boolean {
+    if (!evaluations.hasBesides) return false
+    val from = evaluated
+    evaluations.runAside({ from.placedFrom(seen, from) }) { placed ->
+        if (evaluated === from) evaluated = placed
+        // A later evaluation came meanwhile, placed from where the view stood: placed again from it.
+        if (evaluated === placed || !placeAside(seen, done)) done()
+    }
+    return true
+}

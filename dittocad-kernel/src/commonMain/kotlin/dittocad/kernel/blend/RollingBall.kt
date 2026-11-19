@@ -73,7 +73,7 @@ internal class RollingBall(
      * it poorly: a hole that only just breaks through a face, its wall 25° off it, has its 0.4 mm ball touch both over a
      * millimetre from the lip. Where the steps do not settle, the planes' place stands.
      */
-    private val nearCentre: Vec3 = run {
+    val nearCentre: Vec3 = run {
         val bisector = (intoFirst + intoSecond).normalized()
         val half = (intoFirst dot bisector).coerceIn(-1.0, 1.0)
         settled(middle + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE))))

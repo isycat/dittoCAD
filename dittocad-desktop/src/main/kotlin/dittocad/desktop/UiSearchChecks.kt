@@ -61,9 +61,9 @@ internal fun UiRun.searchAndQuickActions(): String {
     return "Ctrl+F searched the elements, \"box\" finding its row alone; the settings' search found Grid; 1 ran the quick action"
 }
 
-private fun UiRun.typed(text: String) = text.forEach { char -> key(KeyEvent.getExtendedKeyCodeForChar(char.code), char, "typing $char") }
+internal fun UiRun.typed(text: String) = text.forEach { char -> key(KeyEvent.getExtendedKeyCodeForChar(char.code), char, "typing $char") }
 
-private fun UiRun.focused(tag: String): Boolean = nodesTagged(tag).any { it.config.getOrNull(SemanticsProperties.Focused) == true }
+internal fun UiRun.focused(tag: String): Boolean = nodesTagged(tag).any { it.config.getOrNull(SemanticsProperties.Focused) == true }
 
 // Every text the settings show: the search's box and what it finds.
 private fun UiRun.allTexts(): List<String> = textsUnder(SETTINGS_PAGE)

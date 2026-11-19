@@ -23,6 +23,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
+import dittocad.numbers.Message
 import kotlin.math.abs
 
 /** One face of a body moved along its outward normal ([Shells.moveFace]): how it is moved, and what a search for how far it goes asks. */
@@ -78,11 +79,23 @@ internal object FaceMoves {
     /** What [work] gives, a fault of the kernel's own in it said as a move of [face] refused. */
     inline fun <T> refusingFaults(face: FaceName, work: () -> T): T = refusingFaults(listOf(face), FAULT, work)
 
+    /** A fillet moved [distance] past its sharp edge refused: how far it goes before it has no radius left. */
+    private fun closes(round: Round, distance: Double): Nothing {
+        val way = if (distance > 0.0) "pulled out" else "pushed in"
+        fail(
+            FailureKind.INVALID_INPUT,
+            Message.say("the fillet closes to a sharp edge once $way {}, and goes no further", Message.Size.Length(round.closesAt)),
+            faces = listOf(round.face),
+            fix = Message.say("move it {} at most", Message.Size.Length(round.closesAt)),
+        )
+    }
+
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
         // A fillet moved is the fillet whose middle lies where the move takes its middle.
         // A pipe read with no arc has no sweep to say how far its middle lies from its edges: it is moved as a face.
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
+            if (round.radiusMovedBy(distance) <= tolerance.linear) closes(round, distance)
             return Rounds.resize(body, face, round.radiusMovedBy(distance), tolerance).orFail()
         }
         // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it

@@ -393,6 +393,7 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
         LocalPanelArea provides area,
         LocalParameterNames provides names,
         LocalRowMenu provides rowMenu,
+        LocalValueSession provides session,
     ) {
         PartArea(workspace, session, menuAt) { menuAt = it }
     }

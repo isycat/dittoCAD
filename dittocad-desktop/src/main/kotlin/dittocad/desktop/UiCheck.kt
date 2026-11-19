@@ -109,8 +109,9 @@ private const val BRIGHT = 70
 
 private const val HOVERS = 24
 
-// How long a large model's picture may take to show a sketch selected.
-private const val SKETCH_DRAWN_SECONDS = 5L
+// How many frames a model's picture may take to show a sketch selected: the frame after the pick, and one more, as the
+// picture is drawn off the window's thread. Counted in frames, not time: once 5 frames on a large model, 1 in the exe now.
+private const val SKETCH_DRAWN_FRAMES = 3
 
 /** Where a hover starts and ends, as shares of the window across and down. */
 private const val HOVER_FROM = 0.3f
@@ -225,7 +226,7 @@ internal class UiRun(
     private var time = 0L
 
     /**
-     * Frames until the selected sketch shows in more than [none] picked-colour pixels, within [SKETCH_DRAWN_SECONDS]:
+     * Frames until the selected sketch shows in more than [none] picked-colour pixels, at most [SKETCH_DRAWN_FRAMES]:
      * the picked-colour pixels then. Says how many frames and how long that took, and how the view stood meanwhile.
      */
     private fun sketchSelectedShown(session: Session, none: Int): Int {
@@ -234,7 +235,7 @@ internal class UiRun(
         var frames = 1
         // How the view stood at each frame the selection was not yet seen in: turning, its part evaluating.
         val waited = mutableListOf<String>()
-        while (selected < none + DRAWN_PIXELS && System.nanoTime() < asked + TimeUnit.SECONDS.toNanos(SKETCH_DRAWN_SECONDS)) {
+        while (selected < none + DRAWN_PIXELS && frames < SKETCH_DRAWN_FRAMES) {
             waited += step("the view as the frame waits") { "turning ${session.view.turning != null}, evaluating ${session.evaluating}" }
             Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
             selected = pickedPixels(frame("a later frame with the sketch selected"))
@@ -284,10 +285,18 @@ internal class UiRun(
         scene.sendKeyEvent(ComposeKeyEvent(Key.CtrlLeft, type, 0, isCtrlPressed = down, nativeEvent = awt))
     }
 
-    /** Every node the window shows under the node tagged [tag], that one first, to be read within a [step]. */
-    fun nodesTagged(tag: String): List<SemanticsNode> = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
-        .filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
-        .flatMap { nodesUnder(it) }
+    /**
+     * Every node the window shows under the node tagged [tag], that one first, to be read within a [step]; with [prefix],
+     * every node whose tag begins [tag], each alone.
+     */
+    fun nodesTagged(tag: String, prefix: Boolean = false): List<SemanticsNode> =
+        scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }.let { all ->
+            if (prefix) {
+                all.filter { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(tag) == true }
+            } else {
+                all.filter { it.config.getOrNull(SemanticsProperties.TestTag) == tag }.flatMap { nodesUnder(it) }
+            }
+        }
 
     /** Closes the window's scene. */
     fun close() = step("closing") { scene.close() }
@@ -519,7 +528,8 @@ internal class UiRun(
             val drawn = selectedSketchCurves(session).map { it.points.first() to it.points.last() }
             val camera = session.view.camera
             fail(
-                "$name: a selected sketch is not drawn ($selected picked-colour pixels, $none before): its curves $drawn, " +
+                "$name: a selected sketch is not drawn within $SKETCH_DRAWN_FRAMES frames ($selected picked-colour pixels, $none " +
+                    "before): its curves $drawn, " +
                     "the camera at ${camera.target} from ${camera.eye} turned ${camera.turn}, in the part ${session.view.inPart}",
             )
         }
@@ -621,8 +631,9 @@ internal class UiRun(
 
     /**
      * A click at [at] on [what]; or, given [dragTo], a press there dragged to it in [DRAG_STEPS] steps, a frame each, the
-     * primary button held, [held] done before it is let go, as a part is grabbed and moved; [over] is done with the pointer
-     * over [at], before it is pressed.
+     * primary button held, [each] done after each step's frame and [held] before it is let go, as a part is grabbed and
+     * moved; or, given [wheel], the mouse wheel turned that many notches down over [at] instead of a press; [over] is
+     * done with the pointer over [at], before it is pressed.
      */
     fun clickAt(
         at: Offset,
@@ -630,12 +641,18 @@ internal class UiRun(
         button: PointerButton = PointerButton.Primary,
         dragTo: Offset? = null,
         over: () -> Unit = {},
+        each: () -> Unit = {},
+        wheel: Float? = null,
         held: () -> Unit = {},
     ) {
         step("moving to $what") { move(at, pressed = false) }
         frame("the frame over $what")
         over()
-        if (dragTo == null) {
+        if (wheel != null) {
+            step("turning the wheel over $what") {
+                scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(0f, wheel), timeMillis = time / NANOS_PER_MILLI)
+            }
+        } else if (dragTo == null) {
             step("a click on $what") {
                 press(at, button)
                 release(at, button)
@@ -645,6 +662,7 @@ internal class UiRun(
             for (i in 1..DRAG_STEPS) {
                 step("dragging $what") { move(at + (dragTo - at) * (i.toFloat() / DRAG_STEPS), pressed = true) }
                 frame("the frame of $what dragged")
+                each()
             }
             held()
             step("letting go of $what") { release(dragTo, button) }

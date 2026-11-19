@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import dittocad.kernel.math.Transform
 import dittocad.model.document.DrawingId
 import dittocad.model.document.PartId
 import kotlin.time.Duration
@@ -19,7 +18,7 @@ internal class Evaluated(
     fun withParts(parts: Map<PartId, Session.PartResult>) = Evaluated(parts, time, drawings, making, placing, placedAhead)
 
     /** [this] with its parts placed as the view [seen] from draws them, those [before] placed so kept ([placedAhead]). */
-    fun placedFrom(seen: Pair<Transform?, PartId>, before: Evaluated? = null) = Evaluated(
+    fun placedFrom(seen: SeenFrom, before: Evaluated? = null) = Evaluated(
         parts,
         time,
         drawings,

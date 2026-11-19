@@ -136,6 +136,8 @@ class FollowedThroughTest {
             face.surface !is BSplineSurface &&
                 abs(face.normalAt(face.edges.first().midpoint) dot axis) > 0.99
         }
+        // Moved once first: what the surface keeps of its first reading, as its bends, is read once and counted then.
+        assertNotNull(Shells.moveFaceWhile(body, end.name, -MOVE) { true })
         var asks = 0
         assertNotNull(Shells.moveFaceWhile(body, end.name, -MOVE) { asks++ >= 0 })
         assertTrue(asks >= WALK_ASKS, "asked $asks times")

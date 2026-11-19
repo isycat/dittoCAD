@@ -122,7 +122,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
      */
     private fun sortedCounterclockwise(leaving: List<Coedge>): List<Coedge> {
         // A file's vertex may stand off where its edges' curves end, as far as the file's accuracy: the points the uses are
-        // told apart by lie well past that, or two uses leaving opposite ways point the same way from the vertex (RC buggy).
+        // told apart by lie well past that, so they are told apart where their curves part, not where their ends scatter.
         val loose = leaving.maxOf { use ->
             use.startVertex.position.distanceTo(use.edge.curve.point(if (use.forward) use.edge.start else use.edge.end))
         }
@@ -135,11 +135,14 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
     }
 
     /**
-     * The angle about the outward normal of the direction from [vertex] to [near], a point of the surface beside it. On
-     * a crease of a B-spline surface there are two tangent planes and no one normal: the direction is taken between the
-     * two points' parameters, which run through a crease in the same order as the surface does.
+     * The angle about the outward normal at [vertex] of the direction from [from], where a use's own curve leaves it, to
+     * [near], a point of the curve beside it. Taken from the curve's own end, not the vertex, the direction is the
+     * curve's own however far the vertex stands off it: a cut nearly along a file's edge, the edge laid off the face by
+     * the file's accuracy, otherwise leaves the vertex on the wrong side of it (a plane across a threaded hole's face).
+     * On a crease of a B-spline surface there are two tangent planes and no one normal: the direction is taken between
+     * the two points' parameters, which run through a crease in the same order as the surface does.
      */
-    private fun planeAngle(vertex: Vertex, near: Vec3): Double {
+    private fun planeAngle(vertex: Vertex, from: Vec3, near: Vec3): Double {
         val at = surface.parameters(vertex.position)
         val closing = closings.firstOrNull { it.point.distanceTo(vertex.position) <= tolerance.linear }
         val angle = if (closing != null) {
@@ -148,12 +151,12 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
             // looks down the axis from the end the point is (report 405: a drill point halved and cut through its apex).
             surface.parameters(near).x.let { if (closing.highest == true) it else -it }
         } else if (surface.splineBase?.mayTurnAt(at) == true) {
-            val step = surface.parameters(near) - at
+            val step = surface.parameters(near) - surface.parameters(from)
             val period = surface.periodU
             atan2(step.y, if (period == null) step.x else wrapped(step.x, -period / 2, period))
         } else {
             val (u, v) = surface.derivatives(at)
-            val direction = near - vertex.position
+            val direction = near - from
             atan2(direction dot v, direction dot u)
         }
         return if (forward) angle else -angle
@@ -167,7 +170,7 @@ internal class RegionTracer(private val surface: Surface, private val forward: B
         val from = if (use.forward) edge.start else edge.end
         val step = minOf(reach / edge.curve.derivative(from).length, (edge.end - edge.start) * HALF)
         val near = edge.curve.point(if (use.forward) edge.start + step else edge.end - step)
-        return planeAngle(use.startVertex, near)
+        return planeAngle(use.startVertex, edge.curve.point(from), near)
     }
 
     /**

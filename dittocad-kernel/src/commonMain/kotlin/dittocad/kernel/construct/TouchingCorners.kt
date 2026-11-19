@@ -37,13 +37,18 @@ internal class TouchingCorners(
      * Where the one face of [three] round [vertex] that moves crosses the edge there between the two that stay: their
      * surfaces have not moved, so the corner stays on the curve they meet along ([crossingAlong]). Asked before any
      * search from the corner, which may settle on the far side of a round that runs out tangent there, off its face.
-     * Null where not exactly one of them moves, or no edge at the corner lies between the other two.
+     * Two that stay and meet smoothly, as two bands of one twisted side, run on along the edge's curve past the corner,
+     * where the third may cross it once moved: the edge has no other way on, the two only touching there. Null where not
+     * exactly one of them moves, or no edge at the corner lies between the other two.
      */
     fun onStayingEdge(vertex: Vertex, three: List<Face>): Vec3? {
         val (staying, moving) = three.partition(stays)
         val moved = moving.singleOrNull()?.let(surfaces::getValue)?.takeIf { staying.size == 2 } ?: return null
         val edge = edgesAt.getValue(vertex).singleOrNull { facesOf.getValue(it).containsAll(staying) } ?: return null
+        val holds = { at: Vec3 -> three.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         return crossingAlong(edge, moved, vertex.position)
+            ?: crossingOn(edge.curve, moved, vertex.position, STEPS)
+                ?.takeIf { at -> holds(at) && smoothAlong(edge, staying[0], staying[1], tolerance) }
     }
 
     /**

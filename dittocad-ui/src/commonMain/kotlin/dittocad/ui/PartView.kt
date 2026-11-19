@@ -227,6 +227,9 @@ class PartView(internal val session: Session) {
     // Each other part's volumes as last drawn: the scene they were drawn from, where they stood, and them as drawn there.
     private val theirsDrawn = HashMap<PartId, Triple<Scene, Transform, List<SceneBody>>>()
 
+    // The part opened, placed so for its scene, looked at whole: drawn again unmoved until either changes.
+    private var ownDrawn: Triple<Scene, Transform, List<SceneBody>>? = null
+
     /**
      * Meshes of other parts moved to where they stand for the view, over its life, here or with the evaluation that
      * made them: what a drag costs in drawing, counted.
@@ -235,23 +238,17 @@ class PartView(internal val session: Session) {
         private set
 
     private fun drawingOf(toolShown: FeatureId?): Drawing {
-        val (tools, ownBodies) = session.sceneFor(
-            editing.takeIf {
-                inPart
-            },
-            operation.takeIf { inPart },
-            toolShown,
-            under = peeksUnder,
-        ).bodies.partition {
-            toolOf(it.id) != null
-        }
+        val drawnOwn = session.sceneFor(editing.takeIf { inPart }, operation.takeIf { inPart }, toolShown, under = peeksUnder)
+        val (tools, ownBodies) = drawnOwn.bodies.partition { toolOf(it.id) != null }
         // Outside a part's editing context its volumes take the part's own colour (owner report 511), and stand where
-        // the part does, moved from where the view stands.
+        // the part does, moved from where the view stands: as the engine placed them with the evaluation where it
+        // placed them so, else here, once for the scene and the place, as the other parts are.
         val placedOwn = session.ownPlaced()
-        val own = if (inPart) {
-            ownBodies
-        } else {
-            ownBodies.map(session.painting::outsideContext).map { if (placedOwn == Transform.IDENTITY) it else it.movedBy(placedOwn) }
+        val own = when {
+            !inPart -> ownPlacedAt(drawnOwn, ownBodies, placedOwn)
+            // Opened, while the others are placed for it the view stands where it stood: the part opened is drawn there.
+            placedOwn != Transform.IDENTITY -> ownBodies.map { it.movedBy(placedOwn).also { meshesMoved++ } }
+            else -> ownBodies
         }
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
         val theirs = session.document.parts.filter { it.id != session.seenAs }.flatMap { part ->
@@ -284,6 +281,17 @@ class PartView(internal val session: Session) {
             session.seenAs,
             shownTools,
         )
+    }
+
+    // The part opened's volumes, [bodies] of [drawn], looked at whole and placed at [placed].
+    private fun ownPlacedAt(drawn: Scene, bodies: List<SceneBody>, placed: Transform): List<SceneBody> = when {
+        placed == Transform.IDENTITY -> bodies.map(session.painting::outsideContext)
+        drawn === session.scene -> ownDrawn?.takeIf { (scene, at, _) -> scene === drawn && at == placed }?.third
+            ?: (
+                session.placedAhead(session.seenAs, drawn, placed)?.also { meshesMoved += it.moved }?.bodies
+                    ?: bodies.map { session.painting.outsideContext(it).movedBy(placed).also { meshesMoved++ } }
+                ).also { ownDrawn = Triple(drawn, placed, it) }
+        else -> bodies.map { session.painting.outsideContext(it).movedBy(placed) }
     }
 
     /** The scene as the viewport draws it: every part, the element being edited in its place, and every body not hidden. */
@@ -791,11 +799,36 @@ class PartView(internal val session: Session) {
     private fun reframing(change: () -> Unit) {
         val was = session.viewFrame()
         change()
-        frame = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
+        val to = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
+        val seen = SeenFrom(to, session.seenAs, session.active)
+        reframeTo = null
+        // Where the view is to stand moves the other parts: they are placed there behind the window, the view standing
+        // where it stood till they are, the part opened drawn where it stands from there. A part of the RC buggy opened
+        // moved the 643 others' meshes on the window's thread, 106 MB (2026-11-19).
+        if ((to ?: session.joined().placements[session.seenAs] ?: Transform.IDENTITY) != was &&
+            session.placeAside(seen) { if (reframeTo == seen) reframedTo(seen.frame) }
+        ) {
+            frame = was
+            reframeTo = seen
+        } else {
+            reframedTo(to, was)
+        }
+    }
+
+    /** The view put at [to], from [was] where it stood, every point kept on its pixel. */
+    private fun reframedTo(to: Transform?, was: Transform = session.viewFrame()) {
+        reframeTo = null
+        frame = to
         val shift = session.viewFrame().inverse() after was
         if (camera == openedOn) openedOn = openedOn.reframed(shift)
         camera = camera.reframed(shift)
     }
+
+    // Where the view is to stand once the other parts are placed for it behind the window; null where it stands there.
+    private var reframeTo: SeenFrom? by mutableStateOf(null)
+
+    /** Whether the other parts are being placed behind the window for where the view is to stand ([reframing]). */
+    val placing: Boolean get() = reframeTo != null
 
     /** Opens [part] for editing, or with null goes to the document as a whole; nothing stays picked, and no sketch open. */
     fun enterPart(part: PartId?) = steps.taking {

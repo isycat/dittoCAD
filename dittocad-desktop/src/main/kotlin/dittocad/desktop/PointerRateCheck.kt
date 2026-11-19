@@ -1,7 +1,9 @@
 package dittocad.desktop
 
 import dittocad.ui.Session
+import dittocad.ui.composedSoFar
 import dittocad.ui.pointerWork
+import dittocad.ui.shownFromBehind
 import org.jetbrains.skiko.SkiaLayer
 import java.awt.EventQueue
 import java.awt.Toolkit
@@ -21,8 +23,16 @@ internal fun pointerRateCheck(layer: SkiaLayer, session: Session, middle: Pair<I
     val camera = onWindow { session.view.camera }
     // Once first, uncounted, so neither is the first the app makes cold.
     motion(layer, session, middle, BASE_RATE, pace)
-    val slow = motion(layer, session, middle, BASE_RATE, pace)
-    val fast = motion(layer, session, middle, BASE_RATE * FASTER, pace)
+    // Both made while nothing came from behind: a clash found, or an evaluation done, during one motion and not the other
+    // recomposed the interface for it, and Support Wabeco's faster motion counted 13% more compositions than its slower
+    // as the clash search went on (2026-11-19). Made again where something came, as the search may run for minutes.
+    val (slow, fast) = (1..QUIET_TRIES).firstNotNullOfOrNull {
+        val shown = onWindow { session.shownFromBehind() }
+        val slow = motion(layer, session, middle, BASE_RATE, pace)
+        val fast = motion(layer, session, middle, BASE_RATE * FASTER, pace)
+        val quiet = onWindow { session.shownFromBehind() }.zip(shown).all { (now, was) -> now === was }
+        (slow to fast).takeIf { quiet }
+    } ?: return "something came from behind the window during each of $QUIET_TRIES pairs of motions"
     // The view as it was, for the steps after.
     onWindow { session.view.camera = camera }
     println("Window check: pointer rate, $BASE_RATE Hz: ${slow.work}, ${slow.handed} of ${slow.came} pointer events handed on")
@@ -33,15 +43,19 @@ internal fun pointerRateCheck(layer: SkiaLayer, session: Session, middle: Pair<I
     }
     return grew.takeIf { it.isNotEmpty() }?.let { more ->
         "with $FASTER times the pointer events the same motion did more work: " +
-            more.entries.joinToString { (kind, count) -> "$kind ${slow.work[kind]} → $count" }
+            more.entries.joinToString { (kind, count) -> "$kind ${slow.work[kind]} → $count" } +
+            "; composed: " + (slow.composed.keys + fast.composed.keys).sorted().joinToString { name ->
+                "$name ${slow.composed[name] ?: 0} → ${fast.composed[name] ?: 0}"
+            }
     }
 }
 
-private class Motion(val work: Map<String, Long>, val came: Long, val handed: Long)
+private class Motion(val work: Map<String, Long>, val came: Long, val handed: Long, val composed: Map<String, Int>)
 
 /** The motion, [rate] events a second: what work it did, and how many pointer events [pace] handed on of those that came. */
 private fun motion(layer: SkiaLayer, session: Session, middle: Pair<Int, Int>, rate: Int, pace: PointerPace): Motion {
     val before = onWindow { session.pointerWork() }
+    val composedBefore = onWindow { composedSoFar() }
     val (came, handed) = pace.came to pace.handed
     val queue = Toolkit.getDefaultToolkit().systemEventQueue
     fun send(event: MouseEvent) = queue.postEvent(event)
@@ -78,7 +92,8 @@ private fun motion(layer: SkiaLayer, session: Session, middle: Pair<Int, Int>, r
     // Every frame asked for drawn before counting.
     Thread.sleep(SETTLE_MILLIS)
     val after = onWindow { session.pointerWork() }
-    return Motion(after.mapValues { (kind, count) -> count - (before[kind] ?: 0L) }, pace.came - came, pace.handed - handed)
+    val composed = onWindow { composedSoFar() }.mapValues { (name, count) -> count - (composedBefore[name] ?: 0) }.filterValues { it > 0 }
+    return Motion(after.mapValues { (kind, count) -> count - (before[kind] ?: 0L) }, pace.came - came, pace.handed - handed, composed)
 }
 
 /** Calls [step] [rate] times evenly over a second, with how far through it is, from 0 to 1. */
@@ -103,6 +118,7 @@ private const val FASTER = 8
 private const val NOTCHES = 4.0
 private const val SWEEP = 150
 private const val SETTLE_MILLIS = 300L
+private const val QUIET_TRIES = 6
 
 // The faster motion may land a frame or two differently; more than that is work that grew with the events.
 private const val SLACK = 1.1

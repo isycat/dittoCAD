@@ -19,8 +19,11 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.asSpline
+import dittocad.kernel.geometry.between
+import dittocad.kernel.geometry.extendedTo
 import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.followed
+import dittocad.kernel.geometry.joinedEnds
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
@@ -198,8 +201,23 @@ internal class OffsetMove(
      * A file's B-spline [curve] along [face] carried [distance] along the face's outward normal, each point as far as
      * that goes there, within the tolerance; null where its control points cannot follow so.
      */
-    private fun carried(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? =
-        curve.followed({ t -> face.normalAt(curve.point(t)) * distance }, tolerance.linear)
+    private fun carried(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? {
+        val follow = { piece: BSplineCurve -> piece.followed({ t -> face.normalAt(piece.point(t)) * distance }, tolerance.linear) }
+        val along = follow(curve) ?: return null
+        if (curve.weights != null) return along
+        // Its corners may slide past its ends, along it, where a face beside crosses it at a slant: its run-on past each
+        // end is carried too, apart, as the face's surface there is known only so far, and joined on where it ends.
+        // Where it does not follow so far, as past where the face's own surface runs on, it is run on less.
+        val runOn = { end: Double, way: Double ->
+            curve.derivative(end).length.takeIf { it > 0.0 }?.let { speed ->
+                generateSequence(abs(distance) * CARRIED_RUN_ON) { it / 2 }.take(RUN_ON_TRIES).firstNotNullOfOrNull { reach ->
+                    val past = end + way * reach / speed
+                    follow(curve.extendedTo(past).let { if (way < 0.0) it.between(past, end) else it.between(end, past) })
+                }
+            }
+        }
+        return joinedEnds(runOn(curve.from, -1.0), along, runOn(curve.to, 1.0))
+    }
 
     /**
      * The seam between two pieces of one surface moved alike, as the halves a file writes a hole's wall in, carried with
@@ -214,10 +232,32 @@ internal class OffsetMove(
     private companion object {
         const val EDGE_SAMPLES = 8
         const val REACH = 0.1
+
+        /** How many times a carried edge's run-on is halved before it is run on not at all. */
+        const val RUN_ON_TRIES = 4
+
         const val FITTED = 0.01
         const val ACROSS = 1.0
         const val CORNER = 3
         const val HALF = 0.5
         const val CROSSING_STEPS = 12
+    }
+}
+
+/** How far past its ends, in the distance moved, an edge carried along a face is run on ([OffsetMove.carriedAlong]). */
+internal const val CARRIED_RUN_ON = 8.0
+
+/**
+ * Points of [curve] run on past each of its ends, [count] each way, as far as an edge on it carried [distance] along a
+ * face is run on ([CARRIED_RUN_ON]); none where it is no B-spline, which runs on so.
+ */
+internal fun runOnPoints(curve: Curve, distance: Double, count: Int): List<Vec3> {
+    if (curve !is BSplineCurve || curve.weights != null) return emptyList()
+    return listOf(curve.from to -1.0, curve.to to 1.0).flatMap { (end, way) ->
+        val speed = curve.derivative(end).length
+        if (speed <= 0.0) return@flatMap emptyList()
+        val past = end + way * abs(distance) * CARRIED_RUN_ON / speed
+        val longer = curve.extendedTo(past)
+        (1..count).map { longer.point(end + (past - end) * it / count) }
     }
 }

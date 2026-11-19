@@ -174,7 +174,8 @@ class Session(
 
     // Nothing is known until the first evaluation comes, which, as every other, runs where [evaluations] runs it: a large
     // file opens in a tab at once, its model coming when it is meshed, the window never waiting for it.
-    private var evaluated: Evaluated by mutableStateOf(Evaluated(emptyMap(), Duration.ZERO))
+    // Taken by the window only: in from the engine, or placed anew for where the view is to stand ([placeAside]).
+    internal var evaluated: Evaluated by mutableStateOf(Evaluated(emptyMap(), Duration.ZERO))
 
     // Each part's last result in which nothing failed, kept with the result each evaluation brings.
     private var lastGood: Map<PartId, PartResult> by mutableStateOf(emptyMap())
@@ -400,7 +401,9 @@ class Session(
 
     val view = PartView(this).also { it.groups.load(document.groups) }
 
-    private var past: List<Step> by mutableStateOf(emptyList())
+    // Read by a value typed live, which Escape takes back out of the history (ValueEdit.kt).
+    internal var past: List<Step> by mutableStateOf(emptyList())
+        private set
     private var future: List<Step> by mutableStateOf(emptyList())
 
     /** The history to undo, oldest first, and to redo, next first: each step a document and what was hidden in it. */
@@ -456,7 +459,7 @@ class Session(
         evaluating = true
         loading = Loading(meshed = 0, of = null)
         val notation = Units.onModel
-        val seen = view.frame to seenAs
+        val seen = seenNow()
         evaluations.run({ evaluate(opened, previous = null, emptySet(), notation, dragging = false).placedFrom(seen) }) { ended ->
             if (asked != revision) return@run
             val result = ended.getOrElse { return@run stopped(it) }
@@ -771,7 +774,7 @@ class Session(
         if (sketched != null) evaluated = sketched
         val made = next.apartIn(editedPart, shownApart)
         // The other parts placed with it as the window will draw them, from where the view stands ([placedAhead]).
-        val seen = view.frame to seenAs
+        val seen = seenNow()
         val evaluating = { evaluate(made, before, drawn, notation, dragging).placedFrom(seen, before) }
         running({ evaluating().also { measurePicked(it.parts.values, picked) } }) { ended ->
             evaluated(next, asked, ended, dragging, sketchDrag = sketched != null)
@@ -1164,7 +1167,7 @@ class Session(
     internal class Meshes(val byBody: Map<Body, Pair<BodyMesh, List<Problem>>>, val sources: Map<Body, BodyMesh>)
 
     /** A state undo and redo go to: [document], and what was [hiding] in it. */
-    private class Step(val document: Document, val hiding: Hiding) {
+    internal class Step(val document: Document, val hiding: Hiding) {
         fun sameAs(other: Step): Boolean = document === other.document && hiding == other.hiding
 
         // What going from here to the step last asked about did: a history words each of its steps once, however long it

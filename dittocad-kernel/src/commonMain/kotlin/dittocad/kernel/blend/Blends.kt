@@ -293,7 +293,7 @@ private class BlendBuild(
             listOf(ending.first, ending.second).map { face ->
                 val from = joints.getValue(ending.edge.startVertex).contacts.getValue(ending.edge to face)
                 val to = joints.getValue(ending.edge.endVertex).contacts.getValue(ending.edge to face)
-                (ending.edge to face) to Stretch(along(ending.contactOn(face), from, to, ending.edge.midpoint))
+                (ending.edge to face) to Stretch(along(ending.contactOn(face), from, to, ending.edge.midpoint, ending.centre))
             }
         }.toMap() + varying.values.flatMap { cone ->
             listOf(cone.forward, cone.backward).map { face ->

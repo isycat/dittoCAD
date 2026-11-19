@@ -87,14 +87,25 @@ internal class EdgeRegistry(private val tolerance: Tolerance, private val own: T
         val bucket = byEnds.getOrPut(setOf(start, end)) { ArrayList() }
         val midpoint = candidate.midpoint
         val quarter = curve.point(from + (to - from) * QUARTER)
+        val missed = missed(candidate)
         return bucket.firstOrNull { known ->
-            val reach = if (solid != null && solids[known] === solid) own.linear else tolerance.linear
+            val reach = (if (solid != null && solids[known] === solid) own.linear else tolerance.linear) + missed + missed(known)
             known.distanceTo(midpoint) <= reach && known.distanceTo(quarter) <= reach
         } ?: candidate.also {
             bucket += it
             if (solid != null) solids[it] = solid
         }
     }
+
+    /**
+     * How far [edge]'s curve ends from its vertices. Vertices are unified within tolerance, and nearer a corner a little
+     * further, so the curve of an edge cut between them may run that far beside them: two courses that miss their common
+     * ends by so much may lie that much further apart along the way and still be one.
+     */
+    private fun missed(edge: Edge) = maxOf(
+        edge.curve.point(edge.start).distanceTo(edge.startVertex.position),
+        edge.curve.point(edge.end).distanceTo(edge.endVertex.position),
+    )
 
     private companion object {
         const val QUARTER = 0.25

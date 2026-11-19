@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.stillWanted
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.acos
@@ -33,6 +34,9 @@ internal class LevelCurves(
 ) {
     private val a = meeting.first
     private val b = meeting.second
+
+    /** The surface drawn over its own parameters, where one is: a patch of it gives its centre's ([found]). */
+    private val drawn = meeting.drawn?.second
     private val size = region.size.length
     private val bounds = Aabb(region.min - Vec3(size, size, size) * MARGIN, region.max + Vec3(size, size, size) * MARGIN)
     private val traces = ArrayList<Trace>()
@@ -49,19 +53,41 @@ internal class LevelCurves(
      * apart across it by less than [levelWithin] over the cell, so no crossing is told apart there; or the point
      * Newton's steps from its centre come to is one of a curve followed already, or lies in the cell on a curve
      * followed now from it. A cell where they bend apart every way, about a point they touch at alone, is left to the
-     * search, which finds that point ([touchesAmong]).
+     * search, which finds that point ([touchesAmong]). A patch of the drawn surface gives its centre's parameters,
+     * [near]: the points beside it on that surface are found from there and not searched for over the whole surface.
      */
-    fun found(centre: Vec3, reach: Double): Boolean {
+    fun found(centre: Vec3, reach: Double, near: Vec2? = null): Boolean {
+        near?.let { located(centre, it) }
         val foot = a.point(a.parameters(centre))
+        near?.let { located(foot, it) }
         val there = Level(foot)
-        if (there.lying) return true
-        if (!there.osculating) return false
-        if (abs(there.bend) * reach * reach <= levelWithin) return true
-        val point = settled(foot) ?: return false
-        if (passes(point, reach)) return true
+        return when {
+            there.lying -> true
+            !there.osculating -> false
+            abs(there.bend) * reach * reach <= levelWithin -> true
+            else -> settled(foot)?.let { point -> passes(point, reach) || followedFrom(point, centre, reach) } == true
+        }
+    }
+
+    /**
+     * Finds the parameters of [p], which lies level with the drawn surface, on it from [near], so asked for next they are
+     * not searched for: as many as a patch's every point are asked thousands of times along the surfaces where they lie level.
+     */
+    private fun located(p: Vec3, near: Vec2) {
+        when (val surface = drawn) {
+            is OffsetSurface -> surface.parametersNear(p, near, levelWithin)
+            is BSplineSurface -> surface.parametersNear(p, near, levelWithin)
+            else -> Unit
+        }
+    }
+
+    /** Whether the curve through [point], come to from a cell about [centre] of [reach], lies in the cell and is followed now. */
+    private fun followedFrom(point: Vec3, centre: Vec3, reach: Double): Boolean {
         val level = Level(point)
-        if (point.distanceTo(centre) > reach * NEAR_CELL || !level.osculating) return false
-        return follow(point, level.way)?.also { traces += it } != null
+        val near = point.distanceTo(centre) <= reach * NEAR_CELL && level.osculating
+        val trace = if (near) follow(point, level.way) else null
+        trace?.let { traces += it }
+        return trace != null
     }
 
     /** The point of the curve Newton's steps across it come to from [start], a point of the first surface; null where none settles. */
@@ -88,23 +114,34 @@ internal class LevelCurves(
     private fun walk(start: Vec3, way: Vec3): Walk {
         val points = arrayListOf(start)
         val tangents = arrayListOf(way)
-        repeat(MAX_STEPS) {
+        var end: Walk? = null
+        var steps = 0
+        while (end == null && steps < MAX_STEPS) {
             stillWanted()
-            val here = points.last()
-            val heading = tangents.last()
-            val length = minOf(Level(here).reach * STEP_SHARE, size * LONGEST_STEP)
-            closings.firstOrNull { (it - here).let { off -> off.length <= length && (off dot heading) > 0.0 } }?.let { end ->
-                return Walk(points + end, tangents + (end - here).normalized(), false)
-            }
-            if (points.size >= MIN_LOOP_STEPS && start.distanceTo(here) <= length && ((start - here) dot heading) > 0.0) {
-                return Walk(points, tangents, true)
-            }
-            val next = stepped(here, heading, length) ?: return Walk(points, tangents, false)
-            points += next
-            tangents += Level(next).way.let { if ((it dot heading) < 0.0) -it else it }
-            if (!bounds.contains(next)) return Walk(points, tangents, false)
+            end = stride(start, points, tangents)
+            steps++
         }
-        return Walk(points, tangents, false)
+        return end ?: Walk(points, tangents, false)
+    }
+
+    /** One step of a walk from [start] on along its [points] and [tangents], added to them; the walk, where it ends there. */
+    private fun stride(start: Vec3, points: ArrayList<Vec3>, tangents: ArrayList<Vec3>): Walk? {
+        val here = points.last()
+        val heading = tangents.last()
+        val length = minOf(Level(here).reach * STEP_SHARE, size * LONGEST_STEP)
+        val end = closings.firstOrNull { (it - here).let { off -> off.length <= length && (off dot heading) > 0.0 } }
+        val back = points.size >= MIN_LOOP_STEPS && start.distanceTo(here) <= length && ((start - here) dot heading) > 0.0
+        val next = if (end == null && !back) stepped(here, heading, length) else null
+        next?.let {
+            points += it
+            tangents += Level(it).way.let { way -> if ((way dot heading) < 0.0) -way else way }
+        }
+        return when {
+            end != null -> Walk(points + end, tangents + (end - here).normalized(), false)
+            back -> Walk(points, tangents, true)
+            next == null || !bounds.contains(next) -> Walk(points, tangents, false)
+            else -> null
+        }
     }
 
     /**

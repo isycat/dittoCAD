@@ -68,7 +68,7 @@ internal class Corners(
     val name: String,
     val tolerance: Tolerance,
     /** The resolution the body was made at: a file's faces that run on into each other meet only as nearly as it fits. */
-    private val fit: Tolerance = tolerance,
+    internal val fit: Tolerance = tolerance,
     /** The faces' turns at any vertex of the body. */
     internal val turnsAt: (Vertex) -> List<Turn> = { emptyList() },
 ) {

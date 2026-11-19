@@ -41,12 +41,13 @@ class PartClickWhileOpeningTest {
         val engine = EngineThread(deliver = { handed.add(it) })
         val report = StringBuilder()
         uiTest {
-            // The window's work: the thread the test drives it from, which takes the engine's results, and the AWT thread.
-            val window = { listOf(Thread.currentThread().threadId()) + windowThreads() }
-            val allocated = { threads.getThreadAllocatedBytes(window().toLongArray()).filter { it > 0 }.sum() }
             val session = Session(document, file.nameWithoutExtension, null, engine)
             session.view.enterPart(null)
-            setContent { App(Workspace(session)) }
+            // Made once, outside the composition: made within it, each composition of the whole app made it again.
+            Workspace(session).let { workspace -> setContent { App(workspace) } }.also { waitForIdle() }
+            // The window's threads, the test's own and AWT's, found once: found by every stack at each count, that was counted.
+            val windowIds = (listOf(Thread.currentThread().threadId()) + windowThreads()).toLongArray()
+            val allocated = { threads.getThreadAllocatedBytes(windowIds).filter { it > 0 }.sum() }
             // Every part's and assembly's name, written out whole, so the one asked for can be found by its name as the file has it.
             val names = session.document.parts.map { "part ${it.name}" } + session.document.assemblies.map { "assembly ${it.name}" }
             File("build/part-click-names.txt").writeText(names.joinToString("\n"))
@@ -93,9 +94,9 @@ class PartClickWhileOpeningTest {
             val beforeClick = allocated()
             face?.let { session.view.select(it) }
             val clicked = allocated() - beforeClick + List(AFTER_FRAMES) { frame() }.sum()
-            val counted = Counted(pickedWhileOpening, opening, face != null, clicked)
+            val counted = Counted(pickedWhileOpening, opening, face != null, clicked, entered(session, parts.first(), allocated, ::frame))
             report.append(reportOf(file.name, "${document.parts.size} parts; $selection, asked for as $name", counted))
-            report.appendLine(whereItWent(sampled, costliest, window().toSet()))
+            report.appendLine(whereItWent(sampled, costliest, windowIds.toSet()))
             Files.deleteIfExists(sampled)
             File("build/part-click-cost.md").writeText(report.toString())
             println(report)
@@ -105,7 +106,27 @@ class PartClickWhileOpeningTest {
     }
 
     /** What the window's work came to, in bytes: picked while opening, each frame while opening, and picked on the model. */
-    private class Counted(val whileOpening: Long, val opening: List<Long>, val drawn: Boolean, val clicked: Long)
+    private class Counted(
+        val whileOpening: Long,
+        val opening: List<Long>,
+        val drawn: Boolean,
+        val clicked: Long,
+        val entered: Pair<Long, Int>,
+    )
+
+    /**
+     * Part [part] opened from the whole, as a double-click on it opens it: the window's work in bytes over its frames, and
+     * how many of the other parts' meshes were moved to stand where they do from it.
+     */
+    private fun entered(session: Session, part: PartId, allocated: () -> Long, frame: () -> Long): Pair<Long, Int> {
+        val (before, moved) = allocated() to session.view.meshesMoved
+        // One standing where the view was put moves nothing: one standing elsewhere is opened, as the others move from it.
+        val at = session.joined().placements
+        val elsewhere = { id: PartId -> at[id] != at[session.seenAs] }
+        session.view.enterPart(part.takeIf(elsewhere) ?: session.document.parts.map { it.id }.first(elsewhere))
+        val work = allocated() - before + List(AFTER_FRAMES) { frame() }.sum()
+        return work to session.view.meshesMoved - moved
+    }
 
     private fun reportOf(file: String, what: String, counted: Counted): String = buildString {
         appendLine("# A part picked while $file opens")
@@ -117,6 +138,8 @@ class PartClickWhileOpeningTest {
         appendLine("- Frames while opening: ${opening.size}, most in one frame ${opening.max() / KB} KB, all ${opening.sum() / KB} KB")
         val drawn = if (counted.drawn) "" else " (no face of it drawn)"
         appendLine("- Picked on the model once open$drawn: ${counted.clicked / KB} KB with $AFTER_FRAMES frames")
+        val (entered, moved) = counted.entered
+        appendLine("- Opened from the whole: ${entered / KB} KB with $AFTER_FRAMES frames, $moved meshes of other parts moved")
         appendLine()
     }
 
@@ -157,9 +180,14 @@ class PartClickWhileOpeningTest {
         val within = HashMap<String, Long>()
         val own = HashMap<String, Long>()
         var all = 0L
-        RecordingFile.readAllEvents(file).filter { event ->
-            event.eventType.name == ALLOCATIONS && event.thread?.javaThreadId in threads &&
-                !event.startTime.isBefore(span.first) && !event.startTime.isAfter(span.second) &&
+        val windows = RecordingFile.readAllEvents(file).filter { event ->
+            event.eventType.name == ALLOCATIONS && event.thread?.javaThreadId in threads
+        }.sortedBy { it.startTime }
+        // A thread's first sample weighs all it made since it began, the file read before the recording started included:
+        // the test's thread's first weighed a gigabyte, its read, and was shown as the clash search's work (2026-11-19).
+        val firsts = windows.distinctBy { it.thread?.javaThreadId }.toSet()
+        windows.filter { event ->
+            event !in firsts && !event.startTime.isBefore(span.first) && !event.startTime.isAfter(span.second) &&
                 // The recording's own setting up, which it does as it is first used, is no work of the window's.
                 event.stackTrace?.frames.orEmpty().none { it.method.type.name.startsWith("jdk.jfr.") }
         }.forEach { event ->

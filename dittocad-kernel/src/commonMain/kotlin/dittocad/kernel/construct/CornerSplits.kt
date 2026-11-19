@@ -117,8 +117,10 @@ internal class CornerSplits(
         if (round.size > SPLIT) return peel(corner, round)
         val tries = listOf(0, 1).map { i -> placings(listOf(i, i + 1, i + 2, i + 3).map { round[it % round.size] }) }
         val ways = tries.mapNotNull { wayAcross(corner, it) }
-        // Where both ways meet, the way whose corners the fourth faces keep.
-        val way = ways.maxByOrNull { if (it.one.second && it.other.second) 1 else 0 } ?: halfWay(corner, tries) ?: refuse(corner)
+        // Where both ways meet, the way whose corners lie each on its own faces' side of the smooth seams there, then
+        // the way whose corners the fourth faces keep.
+        val way = ways.maxByOrNull { (if (sided(corner, it)) 2 else 0) + (if (it.one.second && it.other.second) 1 else 0) }
+            ?: halfWay(corner, tries) ?: refuse(corner)
         val (a, b, c, d) = way.across
         val (one, other) = Vertex(way.one.first) to Vertex(way.other.first)
         // Each edge at the corner lies between two faces next to each other round it: those beside B go to the first
@@ -154,6 +156,37 @@ internal class CornerSplits(
             !coincident(a, c, tolerance) -> placed
             middle != null && abs(a.surface.signedDistance(middle)) <= tolerance.linear -> placed
             else -> parted(corner, across)
+        }
+    }
+
+    /**
+     * Whether [way]'s new corners each lie on their own faces' side of the seams at [corner] between faces that meet
+     * smoothly: where one corner has both faces of such a seam and the other only one of them, the other lies on that
+     * one's side. Two pieces of one smooth surface, as two bands of a twisted bar's side, lie on each other's run-on
+     * past their seam, and both ways may place their corners on the surfaces there; only one of them places the corner
+     * on the piece that is there.
+     */
+    private fun sided(corner: Vertex, way: Way): Boolean {
+        val (a, b, c, d) = way.across
+        val (one, other) = way.one.first to way.other.first
+        val ofOne = setOf(a, b, c)
+        return listOf(a to b, b to c, c to d, d to a).all { (x, y) ->
+            val seam = edgesAt(corner).singleOrNull { facesOf.getValue(it).containsAll(listOf(x, y)) }
+            if (seam == null || !smoothAlong(seam, x, y, tolerance)) return@all true
+            // The corner with both faces lies on the seam; the other has one of them, whose other edge at the corner
+            // leaves into its side.
+            val (onSeam, off, alone) = if (x in ofOne &&
+                y in ofOne
+            ) {
+                Triple(one, other, if (x in setOf(c, d, a)) x else y)
+            } else {
+                Triple(other, one, if (x in ofOne) x else y)
+            }
+            val beside = edgesAt(corner).singleOrNull { it !== seam && alone in facesOf.getValue(it) } ?: return@all true
+            val along = leavingAt(seam, corner)
+            val normal = alone.normalAt(corner.position)
+            val across = (normal cross along).let { if ((it dot leavingAt(beside, corner)) < 0.0) -it else it }
+            ((off - onSeam) dot across) >= -tolerance.linear
         }
     }
 

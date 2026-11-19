@@ -129,7 +129,26 @@ internal fun Edge.outlineWithin(surface: Surface, forward: Boolean, uses: List<C
  * A bounded piece of [curve] from parameter [start] to [end], with [start] below [end]. A closed edge has one vertex,
  * so its two ends are the same object.
  */
-class Edge(val curve: Curve, val start: Double, val end: Double, val startVertex: Vertex, val endVertex: Vertex) {
+class Edge internal constructor(
+    private val made: Lazy<Curve>,
+    val start: Double,
+    val end: Double,
+    val startVertex: Vertex,
+    val endVertex: Vertex,
+) {
+    constructor(curve: Curve, start: Double, end: Double, startVertex: Vertex, endVertex: Vertex) :
+        this(lazyOf(curve), start, end, startVertex, endVertex)
+
+    /**
+     * Its curve: given, or for an edge of a moved body ([transformed]) worked out the first time it is read. A large
+     * assembly's part opened places every other part's volumes where they stand from it, and only what is then asked of
+     * an edge moves its curve.
+     */
+    val curve: Curve get() = made.value
+
+    /** Whether its curve is worked out: given, or read since its body was moved. */
+    internal val curveKnown: Boolean get() = made.isInitialized()
+
     val isClosed: Boolean get() = startVertex === endVertex
 
     val midpoint: Vec3 get() = curve.point((start + end) / 2)
@@ -313,7 +332,26 @@ internal class FaceWork(face: Face) {
  * A bounded region of [surface]. The outward normal is the surface's natural normal when [forward], else its opposite.
  * [origins] holds every name this face answers to, [name] among them: merged faces keep all of theirs.
  */
-class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, val name: FaceName, origins: Set<FaceName> = emptySet()) {
+class Face internal constructor(
+    private val made: Lazy<Surface>,
+    val forward: Boolean,
+    val loops: List<Loop>,
+    val name: FaceName,
+    origins: Set<FaceName>,
+) {
+    constructor(surface: Surface, forward: Boolean, loops: List<Loop>, name: FaceName, origins: Set<FaceName> = emptySet()) :
+        this(lazyOf(surface), forward, loops, name, origins)
+
+    /**
+     * Its surface: given, or for a face of a moved body ([transformed]) worked out the first time it is read. A large
+     * assembly's part opened places every other part's volumes where they stand from it: the RC buggy's moved every
+     * surface and curve of 641 parts on the window's thread, where drawing and picking them reads none (2026-11-19).
+     */
+    val surface: Surface get() = made.value
+
+    /** Whether its surface is worked out: given, or read since its body was moved. */
+    internal val surfaceKnown: Boolean get() = made.isInitialized()
+
     /** Every name this face answers to: those it is given, and its own, whoever made it. */
     val origins: Set<FaceName> = if (name in origins) origins else origins + name
 

@@ -145,7 +145,7 @@ private fun SettingsFound(workspace: Workspace, query: String) = SettingsColumn 
     }
     if (finds(query, listOf(SettingsSection.QUICK_ACTIONS.title) + actions)) {
         SettingsGroup(SettingsSection.QUICK_ACTIONS.title) {
-            CompositionLocalProvider(LocalSettingsQuery provides "") { QuickActionSettings(workspace) }
+            CompositionLocalProvider(LocalSettingsQuery provides "") { QuickActionsContent(workspace) }
         }
     }
 }

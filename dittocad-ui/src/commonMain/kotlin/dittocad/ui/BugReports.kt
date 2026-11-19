@@ -53,8 +53,11 @@ class ReportContext(
     val state: List<String>,
     /** For a failure the app reported itself: the document before the edit that made it fail; [document] is after it. */
     val before: Document? = null,
-    /** Every step undo and redo walk, and where the user was, as a recovery keeps them; for a replay of the edit. */
-    val history: String? = null,
+    /**
+     * Every step undo and redo walk, and where the user was, as a recovery keeps them; for a replay of the edit. Written
+     * as text where the report is written, never on the window's thread.
+     */
+    val history: RecoveryKept? = null,
 ) {
     companion object {
         /** What [workspace] shows and holds now. */
@@ -79,7 +82,7 @@ class ReportContext(
             document = after,
             state = stateOf(session),
             before = before,
-            history = session.recoveryState(),
+            history = session.recoveryKept(),
         )
 
         private fun tabName(tab: Tab): String = when (tab) {

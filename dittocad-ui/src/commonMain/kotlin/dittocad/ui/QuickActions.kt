@@ -47,7 +47,11 @@ class QuickActions(private val preferences: Preferences) {
 
 /** The settings' page of quick actions: each moved, taken out, or added from a search of every command and quick list. */
 @Composable
-internal fun QuickActionSettings(workspace: Workspace) = SettingsColumn {
+internal fun QuickActionSettings(workspace: Workspace) = SettingsColumn { QuickActionsContent(workspace) }
+
+/** The quick actions to change, in whatever column holds them: their page, or the settings found by a search. */
+@Composable
+internal fun QuickActionsContent(workspace: Workspace) {
     val actions = workspace.quickActions
     Caption(
         "Quick actions stand at the top of the command palette while nothing is typed in it, the first ten numbered: " +

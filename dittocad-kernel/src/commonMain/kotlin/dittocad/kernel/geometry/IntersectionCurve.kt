@@ -336,13 +336,11 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
 
     val period: Double? = lengths.last().takeIf { closed }
 
-    val pieces: List<TracePiece> = (0 until pieceCount).map { index ->
-        TracePiece(
-            lengths[index]..lengths[index + 1],
-            Knot(points[index], tangents[index]),
-            Knot(points[next(index)], tangents[next(index)]),
-            curvatures[index],
-        )
+    // Each knot made once, shared by the pieces either side of it.
+    val pieces: List<TracePiece> = points.indices.map { Knot(points[it], tangents[it]) }.let { knots ->
+        (0 until pieceCount).map { index ->
+            TracePiece(lengths[index]..lengths[index + 1], knots[index], knots[next(index)], curvatures[index])
+        }
     }
 
     /** The largest distance from a chord to its arc: the sagitta of a circle of the bounding curvature over the chord. */
@@ -352,6 +350,17 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
 
     /** The most the pieces bend whose chords pass within [within] of [p] and as far again as the curve keeps to them: nothing where none. */
     fun curvatureNear(p: Vec3, within: Double): Double = chords.holding(p, within + errorBound).maxOfOrNull { pieces[it].curvature } ?: 0.0
+
+    /** The most the pieces bend that the parameters from [from] to [to] run over, wrapped on a closed trace; all of it where that wraps round. */
+    fun curvatureOver(from: Double, to: Double): Double {
+        val (low, high) = within(minOf(from, to)) to within(maxOf(from, to))
+        val wraps = period != null && (high < low || maxOf(from, to) - minOf(from, to) >= checkNotNull(period))
+        return if (wraps) {
+            curvatures.max()
+        } else {
+            pieces.filter { it.to >= low && it.from <= high }.maxOfOrNull { it.curvature } ?: pieceAt(low).curvature
+        }
+    }
 
     /** The piece holding parameter [t], wrapped on a closed trace, with [t] itself; outside an open trace, its end piece. */
     fun locate(t: Double): Pair<Double, TracePiece> = within(t).let { it to pieceAt(it) }
@@ -409,19 +418,46 @@ internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Kno
     /** How far the tangent turns over the piece, at most. */
     val bend: Double = curvature * length * ARC_PER_CHORD
 
-    private val controls =
-        listOf(start.point, start.point + start.tangent * (length / CUBIC), end.point - end.tangent * (length / CUBIC), end.point)
+    // Its cubic's control points [index], a coordinate at a time, and their differences, worked out as they are read and
+    // never kept: a branch where threads touch has millions of pieces, and the points and differences each kept, nine
+    // vectors in three lists, held more than half of the RC buggy's 6.9 GB heap (2026-11-19). The same sums as were kept.
+    private inline fun control(index: Int, of: (Vec3) -> Double): Double = when (index) {
+        0 -> of(start.point)
+        1 -> of(start.point) + of(start.tangent) * (length / CUBIC)
+        2 -> of(end.point) - of(end.tangent) * (length / CUBIC)
+        else -> of(end.point)
+    }
 
-    private val firstDifferences = differences(controls)
-    private val secondDifferences = differences(firstDifferences)
+    private inline fun firstDifference(index: Int, of: (Vec3) -> Double): Double = control(index + 1, of) - control(index, of)
+
+    private inline fun secondDifference(index: Int, of: (Vec3) -> Double): Double =
+        firstDifference(index + 1, of) - firstDifference(index, of)
 
     private fun fraction(t: Double) = (t - from) / length
 
-    fun position(t: Double): Vec3 = casteljau(controls, fraction(t))
+    fun position(t: Double): Vec3 = fraction(t).let { s ->
+        Vec3(
+            casteljau(CONTROLS, s) { control(it, Vec3::x) },
+            casteljau(CONTROLS, s) { control(it, Vec3::y) },
+            casteljau(CONTROLS, s) { control(it, Vec3::z) },
+        )
+    }
 
-    fun velocity(t: Double): Vec3 = casteljau(firstDifferences, fraction(t)) * (CUBIC / length)
+    fun velocity(t: Double): Vec3 = fraction(t).let { s ->
+        Vec3(
+            casteljau(CONTROLS - 1, s) { firstDifference(it, Vec3::x) },
+            casteljau(CONTROLS - 1, s) { firstDifference(it, Vec3::y) },
+            casteljau(CONTROLS - 1, s) { firstDifference(it, Vec3::z) },
+        ) * (CUBIC / length)
+    }
 
-    fun acceleration(t: Double): Vec3 = casteljau(secondDifferences, fraction(t)) * (CUBIC * (CUBIC - 1) / (length * length))
+    fun acceleration(t: Double): Vec3 = fraction(t).let { s ->
+        Vec3(
+            casteljau(CONTROLS - 2, s) { secondDifference(it, Vec3::x) },
+            casteljau(CONTROLS - 2, s) { secondDifference(it, Vec3::y) },
+            casteljau(CONTROLS - 2, s) { secondDifference(it, Vec3::z) },
+        ) * (CUBIC * (CUBIC - 1) / (length * length))
+    }
 
     fun chordParameter(p: Vec3): Double = from + (((p - start.point) dot chord) / (length * length)).coerceIn(0.0, 1.0) * length
 
@@ -438,22 +474,16 @@ internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Kno
 }
 
 /**
- * The point at [s] of the Bézier curve with these control points, four at most, each coordinate worked alone: a curve
- * where surfaces meet is asked its guide's point and rates for every point of it, and an array of vectors for each was
- * most of what finding an edge's box left behind.
+ * The point at [s] of the Bézier curve of [size] control points, four at most, a coordinate of each given by [of] from
+ * its index: each coordinate worked alone, as a curve where surfaces meet is asked its guide's point and rates for every
+ * point of it, and an array of vectors for each was most of what finding an edge's box left behind.
  */
-private fun casteljau(controls: List<Vec3>, s: Double): Vec3 = Vec3(
-    casteljau(controls, s) { it.x },
-    casteljau(controls, s) { it.y },
-    casteljau(controls, s) { it.z },
-)
-
-private inline fun casteljau(controls: List<Vec3>, s: Double, of: (Vec3) -> Double): Double {
-    var a = of(controls[0])
-    var b = if (controls.size > 1) of(controls[1]) else a
-    var c = if (controls.size > 2) of(controls[2]) else b
-    val d = if (controls.size > BEZIER_CUBIC) of(controls[BEZIER_CUBIC]) else c
-    for (count in controls.lastIndex downTo 1) {
+private inline fun casteljau(size: Int, s: Double, of: (Int) -> Double): Double {
+    var a = of(0)
+    var b = if (size > 1) of(1) else a
+    var c = if (size > 2) of(2) else b
+    val d = if (size > BEZIER_CUBIC) of(BEZIER_CUBIC) else c
+    for (count in size - 1 downTo 1) {
         a += (b - a) * s
         if (count > 1) b += (c - b) * s
         if (count > 2) c += (d - c) * s
@@ -464,7 +494,8 @@ private inline fun casteljau(controls: List<Vec3>, s: Double, of: (Vec3) -> Doub
 /** The last of a cubic's four control points. */
 private const val BEZIER_CUBIC = 3
 
-private fun differences(controls: List<Vec3>): List<Vec3> = controls.zipWithNext { a, b -> b - a }
+/** A cubic's control points. */
+private const val CONTROLS = 4
 
 /**
  * How many chords divide the curve from [from] to [to], each piece of its trace taking what [perPiece] gives for its

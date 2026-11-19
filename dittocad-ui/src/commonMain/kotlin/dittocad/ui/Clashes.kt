@@ -291,8 +291,9 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
     }
 
     private companion object {
-        // The asks of the kernel's work a pair is given before the pairs after it: tens of thousands of cells, well under
-        // a second, where the parts that touch along a thread's spline faces walk millions.
+        // The asks of the kernel's work a pair is given before the pairs after it: pairs of faces met, cells of a trace and
+        // nearest points searched for, a few microseconds each, under a second in all, where the parts that touch along a
+        // thread's spline faces ask millions.
         const val PAIR_BUDGET = 50_000L
     }
 }

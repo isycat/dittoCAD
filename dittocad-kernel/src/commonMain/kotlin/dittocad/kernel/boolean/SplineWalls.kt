@@ -147,20 +147,25 @@ private fun joining(a: BSplineSurface, b: BSplineSurface, tolerance: Tolerance):
 private const val WEIGHT_CLOSE = 1e-9
 
 /**
- * This solid with each B-spline face beside [face] run on past its borders ([runOnPastBorders]), straight the way it
- * leaves them, as far as [reach]: a file ends a B-spline wall where its face ends, and [face] moved out past there
- * found no wall to meet, or met a wrong one. The faces stay where they are; a solid with no such face is this very
- * solid. A file's own surfaces are run on only when a face beside them moves, so a solid read and written again is
+ * This solid with [face] and each B-spline face beside it, or at a corner of it, run on past its borders
+ * ([runOnPastBorders]), straight the way it leaves them, as far as [reach]: a file ends a B-spline wall where its face
+ * ends, and [face] moved out past there found no wall to meet, or met a wrong one; the corners of [face] moved may slide
+ * past where its own surface ends. The faces stay where they are; a solid with no such face is this very solid. A
+ * file's own surfaces are run on only when a face beside them moves, or they do, so a solid read and written again is
  * written as it was read.
  */
 fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double = runOnReach(Double.POSITIVE_INFINITY)): Body {
     val moved = faces.firstOrNull { it.name == face } ?: return this
     val edges = moved.edges.toSet()
+    // A face that only meets it at a corner, across from it there, as the band below a twisted bar's moved band on its
+    // narrow side, takes the corner when it splits: it runs on too.
+    val corners = edges.flatMap { listOf(it.startVertex, it.endVertex) }.toSet()
     // A file's wall repeats as nearly as the file was written: its rows are held to the solid's own resolution.
     val fit = tolerance.over(this)
     val run = faces.map { other ->
         val surface = other.surface as? BSplineSurface
-        val on = surface?.takeIf { other !== moved && other.edges.any { it in edges } }?.let { wall ->
+        val beside = other.edges.any { it in edges || it.startVertex in corners || it.endVertex in corners }
+        val on = surface?.takeIf { other === moved || beside }?.let { wall ->
             wall.screwedOnPast(reach, fit)?.takeIf { other.liesAlike(wall, it, fit) } ?: wall.runOnPastBorders(reach, tolerance)
         }
         if (on == null || on === surface) other else Face(on, other.forward, other.loops, other.name, other.origins)
@@ -184,8 +189,12 @@ fun Body.runOnReach(distance: Double): Double {
 /** How many times a solid's size a B-spline wall runs on past where its file ends it, at most. */
 private const val RUN_ON = 4.0
 
-/** How many times a move's length a B-spline wall runs on past where its file ends it, at least: a wall met at 75 degrees still reaches. */
-private const val RUN_PAST = 4.0
+/**
+ * How many times a move's length a B-spline wall runs on past where its file ends it, at least: a wall met at 83
+ * degrees still reaches, and a corner that slides along it eight times as far as the move, as at a twisted bar's
+ * slanted edge.
+ */
+private const val RUN_PAST = 8.0
 
 /** How many times shorter than the most a B-spline wall may run on. */
 private const val RUN_LEAST = 256.0

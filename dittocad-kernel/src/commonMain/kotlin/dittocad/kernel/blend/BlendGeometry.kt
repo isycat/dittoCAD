@@ -2,6 +2,7 @@ package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
@@ -63,29 +64,36 @@ internal fun section(surface: Surface, plane: Plane, tolerance: Tolerance): Curv
  * The edge along [curve] between two of its points; on a closed curve, the arc whose middle lies nearer the corner [near].
  * A branch that leaves a touching point and comes back to it is closed too, though its parameter does not wrap: a point
  * at the touching point is at both its ends, and the edge runs from the end that keeps its middle nearer the corner.
+ * A ball's contact, where its [centre] beside the edge's middle is given, is measured by the centre's path, whose
+ * parameter it shares, against that centre: on a closed path round two crossed rounds, the contact on a round bent
+ * much more sharply than the ball swings round it, and the long way round may pass nearer the corner than the short.
  */
-internal fun along(curve: Curve, from: Vertex, to: Vertex, near: Vec3): Edge {
+internal fun along(curve: Curve, from: Vertex, to: Vertex, near: Vec3, centre: Vec3? = null): Edge {
     val a = curve.parameter(from.position)
     val b = curve.parameter(to.position)
+    val path = centre?.let { (curve as? ContactCurve)?.spine }
+    val farFrom = { start: Double, end: Double ->
+        path?.point((start + end) / 2)?.distanceTo(checkNotNull(centre)) ?: curve.point((start + end) / 2).distanceTo(near)
+    }
     val period = curve.period ?: return loopEnds(curve, from, to)?.let { (ends, fromThere) ->
-        val (start, end) = ends.map { at -> if (fromThere) at to b else a to at }
-            .minBy { (start, end) -> curve.point((start + end) / 2).distanceTo(near) }
+        val (start, end) = ends.map { at -> if (fromThere) at to b else a to at }.minBy { (start, end) -> farFrom(start, end) }
         if (start < end) Edge(curve, start, end, from, to) else Edge(curve, end, start, to, from)
     } ?: if (a < b) Edge(curve, a, b, from, to) else Edge(curve, b, a, to, from)
     val ahead = a + wrapped(b - a, 0.0, period)
     val back = b + wrapped(a - b, 0.0, period)
-    val aheadIsNear = curve.point((a + ahead) / 2).distanceTo(near) <= curve.point((b + back) / 2).distanceTo(near)
+    val aheadIsNear = farFrom(a, ahead) <= farFrom(b, back)
     return if (aheadIsNear) Edge(curve, a, ahead, from, to) else Edge(curve, b, back, to, from)
 }
 
 /**
  * Both ends of [curve]'s parameter, and whether [from] rather than [to] lies there, where the curve is a branch that
- * comes back to the touching point it left and one of the two lies at that point; null otherwise.
+ * comes back to the touching point it left, or a ball's contact along one, and one of the two lies at that point; null
+ * otherwise. A ball rolled between faces that touch at its edge's end has its centre on such a branch of their offsets.
  */
 private fun loopEnds(curve: Curve, from: Vertex, to: Vertex): Pair<List<Double>, Boolean>? {
-    val branch = curve as? TouchingBranch ?: return null
-    val node = branch.point(0.0)
-    val closes = node.distanceTo(branch.point(branch.span)) <= Tolerance.DEFAULT.linear
+    val branch = curve as? TouchingBranch ?: (curve as? ContactCurve)?.spine as? TouchingBranch ?: return null
+    val node = curve.point(0.0)
+    val closes = node.distanceTo(curve.point(branch.span)) <= Tolerance.DEFAULT.linear
     val there = listOf(from, to).map { it.position.distanceTo(node) <= Tolerance.DEFAULT.linear }
     return (listOf(0.0, branch.span) to there.first()).takeIf { closes && there.count { it } == 1 }
 }

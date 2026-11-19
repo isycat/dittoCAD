@@ -72,8 +72,8 @@ class RunOnWallTest {
         assertEquals(most / 256, box.runOnReach(0.0))
         for (distance in listOf(0.1, 1.0, 3.0, -7.5, 20.0)) {
             val reach = box.runOnReach(distance)
-            val halving = reach >= 4 * abs(distance) && reach < 8 * abs(distance)
-            assertTrue(halving || reach == most / 256, "$distance: $reach")
+            val halving = reach >= 8 * abs(distance) && reach < 16 * abs(distance)
+            assertTrue(halving || reach == most || reach == most / 256, "$distance: $reach")
         }
     }
 

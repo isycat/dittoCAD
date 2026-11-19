@@ -416,14 +416,17 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     override fun extremes(axis: Vec3): List<Double> = extremesOver(axis, pieces())
 
     /**
-     * Over a stretch of a traced centre path, only its pieces between [from] and [to] are bounded: past the edge on it
+     * Over a stretch of a traced centre path, or one through a point where the faces' offsets touch, only its pieces between [from] and [to] are bounded: past the edge on it
      * the path may run on where a ball as large as the surface is sharp would not fit, and its turn there has no bound.
      */
-    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> = if (spine is IntersectionCurve && from < to) {
-        extremesOver(axis, pieces(from to to)).filter { it > from && it < to }
-    } else {
-        super.extremes(axis, from, to)
-    }
+    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
+        if ((spine is IntersectionCurve || spine is TouchingBranch) &&
+            from < to
+        ) {
+            extremesOver(axis, pieces(from to to)).filter { it > from && it < to }
+        } else {
+            super.extremes(axis, from, to)
+        }
 
     private fun extremesOver(axis: Vec3, pieces: List<Triple<Double, Double, Double>>): List<Double> = pieces.flatMap { (from, to, bend) ->
         val rate = { t: Double -> derivative(t).normalized() dot axis }
@@ -444,18 +447,34 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         val (low, high) = over ?: spine.period?.let { 0.0 to it } ?: (spine as? ConicalSpiral)?.span?.let { it.start to it.endInclusive }
             ?: (spine as? EasedSpine)?.span?.let { it.start to it.endInclusive }
             ?: (spine as? IntersectionCurve)?.let { 0.0 to it.trace.lengths.last() }
+            ?: (spine as? TouchingBranch)?.let { 0.0 to it.span }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "contacts along open centre paths are not built yet")
         return (0 until PIECES).map { index ->
             val (from, to) = low + (high - low) * index / PIECES to low + (high - low) * (index + 1) / PIECES
             val (p, q) = point(from) to point(to)
             val bending = surface.curvatureBound((p + q) / 2.0, p.distanceTo(q))
             val ends = listOf(from, to).map(::leaning)
-            val shrink = ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * HESSIAN_MARGIN
-            val stretch = ends.maxOf { -it.start }.coerceAtLeast(0.0) * HESSIAN_MARGIN
-            val curvature = ((1 + stretch) * spine.curvatureBound() + bending * (1 + THIRD_ORDER * maxOf(stretch, shrink))) /
+            val margin = if (evenlyAt(from, to)) 1.0 else HESSIAN_MARGIN
+            val shrink = ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * margin
+            val stretch = ends.maxOf { -it.start }.coerceAtLeast(0.0) * margin
+            val curvature = ((1 + stretch) * spine.curvatureOver(from, to) + bending * (1 + THIRD_ORDER * maxOf(stretch, shrink))) /
                 ((1 - shrink) * (1 - shrink))
             Triple(from, to, if (shrink < 1.0) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
         }
+    }
+
+    /**
+     * Whether the map onto the surface scales the spine's motion alike all over the piece from [from] to [to]: on a
+     * plane, a cylinder or a sphere it scales by the distance alone, and a ball of one size keeps its centre at one
+     * distance, as at the piece's ends and middle. The margin for its Hessian turning over the piece is then nothing:
+     * a ball as large as a round it rolls over is shrunk onto it all along by as much as at either end. That is taken
+     * from the three distances, not proven.
+     */
+    private fun evenlyAt(from: Double, to: Double): Boolean {
+        if (surface !is Plane && surface !is Cylinder && surface !is Sphere) return false
+        val (start, middle, end) = listOf(from, (from + to) / 2, to).map(::offset)
+        val near = EVEN_OFFSET * (1.0 + abs(start))
+        return abs(middle - start) <= near && abs(end - start) <= near
     }
 
     /**
@@ -473,21 +492,40 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
 
         /** The spine moves a 64th of a turn over a piece, so its Hessian there is taken as at most this much above its ends'. */
         const val HESSIAN_MARGIN = 1.25
+
+        /** Distances of a ball's centre from the surface that agree this nearly, against their size, are one. */
+        const val EVEN_OFFSET = 1e-9
         const val THIRD_ORDER = 3.0
     }
 }
 
-/** A bound on the curve's curvature everywhere; infinite where none is known. */
+/**
+ * A bound on the curve's curvature everywhere; infinite where none is known. A branch through a point where its
+ * surfaces touch bends over its caps as its traced part does beside them, as [TouchingBranch.chords] counts them.
+ */
 internal fun Curve.curvatureBound(): Double = when (this) {
     is Line -> 0.0
     is Circle -> 1.0 / radius
     is Ellipse -> maxOf(major / (minor * minor), minor / (major * major))
-    is TorusSection, is MitreSeam, is NormalFoot, is TouchingBranch, is SectionAcross, is BSplineCurve -> Double.POSITIVE_INFINITY
+    is TorusSection, is MitreSeam, is NormalFoot, is SectionAcross, is BSplineCurve -> Double.POSITIVE_INFINITY
     is ConicalSpiral -> curvatureBound
     is EasedSpine -> curvatureBound
     is Parabola -> curvatureBound
     is IntersectionCurve -> 1.0 / leastRadius
+    is TouchingBranch -> 1.0 / leastRadius
     is ContactCurve -> pieces().maxOf { (from, to, bend) -> bend / (point(from).distanceTo(point(to)) * ARC_PER_CHORD) }
+}
+
+/**
+ * A bound on the curve's curvature over its parameters from [from] to [to]: a traced curve's is that of its pieces
+ * there, a branch through a touching point's its traced pieces' there and, over a cap, the traced piece beside it;
+ * any other's its bound everywhere. A trace bends most where its surfaces cross most gently, near a touching point,
+ * and a bound taken from there alone would hold a contact on the rest of it to that.
+ */
+internal fun Curve.curvatureOver(from: Double, to: Double): Double = when (this) {
+    is IntersectionCurve -> trace.curvatureOver(from, to)
+    is TouchingBranch -> curvatureOver(from, to)
+    else -> curvatureBound()
 }
 
 /**

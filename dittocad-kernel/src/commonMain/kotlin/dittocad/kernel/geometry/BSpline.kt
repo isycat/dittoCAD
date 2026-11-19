@@ -1028,6 +1028,8 @@ data class BSplineSurface(
     /** How sharply the surface bends at each of a spread of its points, and near the points its net closes to ([SurfaceBends.read]). */
     internal val bends: SurfaceBends by lazy {
         val bend = { uv: Vec2 ->
+            // Up to thousands of points read on a large spline, the most of a search's first meeting with it: work counted.
+            stillWanted()
             val at = evaluated(uv, beforeU = false, beforeV = false)
             val closing = (at.du cross at.dv).length <= crossFloor
             SurfaceBends.Bend(at.point, if (closing) Double.NaN else curvature(uv), closing)

@@ -90,18 +90,32 @@ internal fun BSplineSurface.onSide(side: Side, uv: Vec2): Vec2 = when (side) {
  * near as the net allows by the move given with it, the rest of the side as the nearest of them; the first two rows of
  * control points across the side moved alike, the rows past them by less and less across [strip], a width of the
  * parameters across, and past it not at all. A net one piece across is raised in degree first, and the strip is made
- * finer until it holds rows enough to fade over. [finer] knots more along the side, at the middle of each piece, let
- * the side follow a move that bends more along it. Null where the strip cannot be given rows enough.
+ * finer until it holds rows enough to fade over; a net of a low degree along the side is raised too, as a ruled face's
+ * straight lines, which no move that bends along them could otherwise follow. [finer] knots more along the side, at the
+ * middle of each piece, and [knots] more where they are given, let the side follow a move that bends more along it.
+ * Null where the strip cannot be given rows enough.
  */
-internal fun BSplineSurface.carriedAt(side: Side, moves: List<Pair<Double, Vec3>>, strip: Double, finer: Int = 0): BSplineSurface? {
+internal fun BSplineSurface.carriedAt(
+    side: Side,
+    moves: List<Pair<Double, Vec3>>,
+    strip: Double,
+    finer: Int = 0,
+    knots: List<Double> = emptyList(),
+): BSplineSurface? {
     val (laid, back) = laidAt(side)
     val raised = generateSequence(laid) { s ->
         s.takeIf { it.knotsU.distinct().size == 2 && it.degreeU < LEAST_DEGREE }?.raisedAcross()
-    }.last()
+    }.last().let { across ->
+        // A side one piece of a low degree along, as a ruled face's straight line, cannot bend as a moved face's edge
+        // does: raised along it first, its pieces made finer then follow the edge as near as they need.
+        generateSequence(across) { s ->
+            s.transposed().takeIf { it.degreeU < LEAST_DEGREE && it.clampedU }?.raisedAcross()?.transposed()
+        }.last()
+    }
     val ends = minOf(raised.spanU.start + strip, raised.spanU.endInclusive)
     val rows = generateSequence(raised) { s -> s.refined(listOf(s.widestPieceU(ends)), emptyList()) }.take(MOST_KNOTS + 1)
         .firstOrNull { it.fading(ends).count { share -> share > 0.0 && share < 1.0 } >= FADING_ROWS } ?: return null
-    val fine = (0 until finer).fold(rows) { s, _ -> s.refined(emptyList(), s.middlesV()) }
+    val fine = (0 until finer).fold(rows) { s, _ -> s.refined(emptyList(), s.middlesV()) }.refined(emptyList(), knots)
     val along = BSplineCurve(fine.degreeV, fine.knotsV, fine.net.first(), fine.weights?.first())
     // A side that closes on itself keeps its ends together: a move asked at one end is asked at the other.
     val closes = along.points.first().distanceTo(along.points.last()) <= Tolerance.DEFAULT.linear
@@ -180,32 +194,22 @@ private fun BSplineSurface.widestPieceU(ends: Double): Double = knotsU.distinct(
 /** The middle of each piece along v. */
 private fun BSplineSurface.middlesV(): List<Double> = knotsV.distinct().zipWithNext().map { (a, b) -> (a + b) * HALF }
 
-/**
- * This surface, one piece along u, one degree higher along u: the same points over the same parameters, a row more,
- * each row between two of the old in their weights' space (The NURBS Book, equation 5.36).
- */
+/** Whether this surface's knots along u are each end's written once more than the degree, as it ends on its net. */
+private val BSplineSurface.clampedU: Boolean
+    get() = knotsU.take(degreeU + 1).distinct().size == 1 && knotsU.takeLast(degreeU + 1).distinct().size == 1
+
+/** This surface one degree higher along u, each column of its net raised as a curve is ([BSplineCurve.raised]). */
 private fun BSplineSurface.raisedAcross(): BSplineSurface {
-    val p = degreeU
-    val lifted = net.indices.map { i -> net[i].indices.map { j -> (weights?.get(i)?.get(j) ?: 1.0).let { w -> net[i][j] * w to w } } }
-    val rows = (0..p + 1).map { i ->
-        val share = i.toDouble() / (p + 1)
-        lifted.first().indices.map { j ->
-            val before = lifted.getOrNull(i - 1)?.get(j)
-            val here = lifted.getOrNull(i)?.get(j)
-            when {
-                before == null -> checkNotNull(here)
-                here == null -> before
-                else -> before.first * share + here.first * (1 - share) to before.second * share + here.second * (1 - share)
-            }
-        }
+    val columns = net.first().indices.map { j ->
+        BSplineCurve(degreeU, knotsU, net.map { it[j] }, weights?.map { it[j] }).raised()
     }
-    val (from, to) = spanU.start to spanU.endInclusive
+    val first = columns.first()
     return BSplineSurface(
-        p + 1,
+        first.degree,
         degreeV,
-        List(p + 2) { from } + List(p + 2) { to },
+        first.knots,
         knotsV,
-        rows.map { row -> row.map { (q, w) -> q / w } },
-        weights?.let { rows.map { row -> row.map { it.second } } },
+        first.points.indices.map { i -> columns.map { it.points[i] } },
+        weights?.let { first.points.indices.map { i -> columns.map { checkNotNull(it.weights)[i] } } },
     )
 }
