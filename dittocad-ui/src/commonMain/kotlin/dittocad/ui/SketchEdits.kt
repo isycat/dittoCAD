@@ -142,7 +142,11 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
  * start from the shape on screen.
  */
 fun Session.editSketch(feature: FeatureId, change: (SketchDefinition) -> SketchDefinition) = update(feature) { current ->
-    val definition = (current.definition as SketchFeature).sketch
+    current.copy(definition = SketchFeature(change(settledSketch(feature, (current.definition as SketchFeature).sketch))))
+}
+
+/** Sketch [feature]'s [definition] where it is solved now: its points and radii as on screen, what an edit starts from. */
+internal fun Session.settledSketch(feature: FeatureId, definition: SketchDefinition): SketchDefinition {
     val geometry = evaluation.sketches[feature]?.geometry
     val settled = if (geometry == null) {
         definition
@@ -152,7 +156,7 @@ fun Session.editSketch(feature: FeatureId, change: (SketchDefinition) -> SketchD
             curves = definition.curves.map { curve -> geometry.radii[curve.id]?.let { curve.withRadius(it) } ?: curve },
         )
     }
-    current.copy(definition = SketchFeature(change(settled.spaceSettled(evaluation.spaceSketches[feature]?.points))))
+    return settled.spaceSettled(evaluation.spaceSketches[feature]?.points)
 }
 
 /**

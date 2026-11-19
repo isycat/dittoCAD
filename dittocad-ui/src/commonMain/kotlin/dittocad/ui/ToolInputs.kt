@@ -7,8 +7,10 @@ import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.code.units.Dimension
+import dittocad.code.units.Quantity
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.TargetScope
+import dittocad.model.evaluation.evaluateExpression
 
 /** The kinds of thing a tool acts on, each named as a selection group keeps its picks ([dittocad.model.document.SavedPick]). */
 enum class PickKind(val word: String) {
@@ -113,14 +115,22 @@ sealed interface ToolInput {
         val choose: (String) -> FeatureDefinition,
     ) : ToolInput
 
-    /** A number of what it makes with no size of its own to set it by, written [written], of [dimension]; [set] makes it. */
+    /**
+     * A number of what it makes with no size of its own to set it by, written [written], of [dimension], never below
+     * nothing where [positive]; [set] makes it.
+     */
     data class Number(
         override val name: String,
         override val about: String,
         val dimension: Dimension,
         val written: String,
+        val positive: Boolean = false,
         val set: (String) -> FeatureDefinition,
-    ) : ToolInput
+    ) : ToolInput {
+        /** What a field of it takes, with [parameters] in scope. */
+        fun check(parameters: Map<String, Quantity>): (String) -> FieldCheck =
+            expressionCheck(parameters, dimension).let { if (positive) neverNegative(it, parameters) else it }
+    }
 
     /**
      * What it reads and is not set here, said as [text] beside its values: a heading where [heading]; where it [opens] a
@@ -138,6 +148,12 @@ sealed interface ToolInput {
         val coordinates: List<String>,
         val place: (List<String>) -> FeatureDefinition,
     ) : ToolInput
+
+    /** A script, [source] now; running another makes the definition [set] gives. */
+    data class Code(val source: String, val set: (String) -> FeatureDefinition) : ToolInput {
+        override val name: String get() = "source"
+        override val about: String get() = "Code"
+    }
 
     /** Text a tool reads whole, named [name]: a document as read_document gives it. */
     data class Text(override val name: String, override val about: String) : ToolInput
@@ -212,3 +228,13 @@ fun Command.allInputs(session: Session?): List<Declared> {
 }
 
 private const val ACTS_ON_PICKS = "What it acts on"
+
+/** [check], and where what it takes comes to less than nothing, refused: a length or count that is never negative. */
+fun neverNegative(check: (String) -> FieldCheck, parameters: Map<String, Quantity>): (String) -> FieldCheck = { text ->
+    val checked = check(text)
+    val value = (checked as? FieldCheck.Valid)?.let { evaluateExpression(it.definition, parameters).valueOrNull()?.value }
+    if (value != null && value < 0.0) FieldCheck.Invalid(NEGATIVE) else checked
+}
+
+/** What a field that is never negative says of a negative value. */
+const val NEGATIVE = "this is never negative"

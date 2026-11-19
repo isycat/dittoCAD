@@ -46,6 +46,7 @@ import dittocad.ui.editSketch
 import dittocad.ui.frame
 import dittocad.ui.lifted
 import dittocad.ui.newSketch
+import dittocad.ui.selectedSketchCurves
 import dittocad.ui.sketchOf
 import dittocad.ui.update
 import dittocad.ui.withCircle
@@ -124,6 +125,10 @@ internal const val NANOS_PER_MILLI = 1_000_000L
 // The sketch check: how far either way of the view's middle its line runs, as a share of the view's distance; how
 // many pixels, of every fourth looked at, a sketch selected must add in the picked colour; how near a pixel must be.
 private const val SKETCH_REACH = 0.25
+
+// Where a new sketch's line is tried, half its reach apart either side of the middle, and how many points of it in sight.
+private const val SKETCH_TRIES = 12
+private const val SKETCH_SAMPLES = 4
 
 // The circles of the sketch tools' check: the first's radius this share of the camera's distance, the offset moved out
 // in this many steps of this share of the radius each, and frames enough between clicks for no two to be a double click.
@@ -440,19 +445,40 @@ internal class UiRun(
     }
 
     /**
+     * Where across the view's middle a line [reach] either side of it, on the new sketch's plane, is in sight: as a user
+     * draws, where the plane is seen; a line through the middle of a part's material is hidden by the part (RC_Buggy_2's
+     * swing arm, cut through its middle by the plane). Tried half the reach apart either side of the middle.
+     */
+    private fun inSight(session: Session, reach: Double): Double {
+        val camera = session.view.camera
+        val target = camera.target
+        val picking = Picking(session.view.drawing.scene)
+        return (0..SKETCH_TRIES).map { target.y + (if (it % 2 == 0) 1 else -1) * ((it + 1) / 2) * reach / 2 }.firstOrNull { y ->
+            (-SKETCH_SAMPLES..SKETCH_SAMPLES).all { seen(picking, camera, Vec3(target.x + reach * it / SKETCH_SAMPLES, y, 0.0)) }
+        } ?: fail("$name: the new sketch's plane is nowhere in sight near the middle of the view")
+    }
+
+    /**
      * A sketch as a user meets it: a line drawn in a new sketch and picked shows its own length and angle in the
      * inspector, and not the sketch's name and Suppress; the sketch closed and selected is drawn on the model in the
      * picked colour, and deselected it is gone.
      */
     private fun sketchChecks() {
         val session = workspace.front ?: fail("$name: no part to sketch in")
-        val line = step("a new sketch with a line") {
+        val opened = step("a new sketch") {
             session.newSketch()
-            val sketch = checkNotNull(session.view.sketch.feature) { "the new sketch did not open" }
-            val target = session.view.camera.target
-            val reach = session.view.camera.distance * SKETCH_REACH
-            val (withStart, start) = checkNotNull(sketchOf(session, sketch)).addingPoint(target.x - reach, target.y)
-            val (withEnd, end) = withStart.addingPoint(target.x + reach, target.y)
+            checkNotNull(session.view.sketch.feature) { "the new sketch did not open" }
+        }
+        // The view turns to look straight at the sketch's plane over a few frames; the line is drawn as it is seen then.
+        settles("the view turned to the new sketch") { session.view.turning == null }
+        val line = step("a line in the new sketch") {
+            val sketch = opened
+            val camera = session.view.camera
+            val target = camera.target
+            val reach = camera.distance * SKETCH_REACH
+            val y = inSight(session, reach)
+            val (withStart, start) = checkNotNull(sketchOf(session, sketch)).addingPoint(target.x - reach, y)
+            val (withEnd, end) = withStart.addingPoint(target.x + reach, y)
             val (made, curve) = withEnd.addingCurve { SketchCurve.Line(it, start, end) }
             session.editSketch(sketch) { made }
             Triple(sketch, curve, end)
@@ -480,7 +506,14 @@ internal class UiRun(
             Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
             selected = pickedPixels(frame("a later frame with the sketch selected"))
         }
-        if (selected < none + DRAWN_PIXELS) fail("$name: a selected sketch is not drawn ($selected picked-colour pixels, $none before)")
+        if (selected < none + DRAWN_PIXELS) {
+            val drawn = selectedSketchCurves(session).map { it.points.first() to it.points.last() }
+            val camera = session.view.camera
+            fail(
+                "$name: a selected sketch is not drawn ($selected picked-colour pixels, $none before): its curves $drawn, " +
+                    "the camera at ${camera.target} from ${camera.eye} turned ${camera.turn}, in the part ${session.view.inPart}",
+            )
+        }
         step("deselecting the sketch") { session.view.select(Selection.Empty) }
         val after = pickedPixels(frame("the frame after deselecting"))
         if (after >= none + DRAWN_PIXELS) fail("$name: a deselected sketch is still drawn ($after picked-colour pixels, $none before)")

@@ -46,13 +46,18 @@ fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
             Modifier.width(CHOICE_WIDTH).testTag(MESH_DETAIL),
         )
     }
-    if (settings.detail == MeshDetail.CUSTOM) {
+    // Searched in the settings, each value shows where the search finds it.
+    if (settings.detail == MeshDetail.CUSTOM && settingShown("Surface deviation")) {
         NumberField("Surface deviation", settings.deviation, expressionCheck(emptyMap(), Dimension.LENGTH), {
             exporting.change(exporting.settings.copy(deviation = it))
         })
+    }
+    if (settings.detail == MeshDetail.CUSTOM && settingShown("Normal angle")) {
         NumberField("Normal angle", settings.angle, expressionCheck(emptyMap(), Dimension.ANGLE), {
             exporting.change(exporting.settings.copy(angle = it))
         })
+    }
+    if (settings.detail == MeshDetail.CUSTOM && settingShown("Longest side")) {
         NumberField(
             "Longest side",
             settings.longestSide.orEmpty(),
@@ -92,6 +97,8 @@ fun MeshSettingsFields(exporting: MeshExporting, files: Boolean) {
 @Composable
 fun SlicerSettings(slicers: Slicers) {
     val chosen = slicers.chosen
+    // Searched in the settings, the slicers show where the search finds one of them, or their heading.
+    if (!settingShown(slicers.entries.joinToString(" ") { it.name })) return
     slicers.entries.forEachIndexed { index, slicer ->
         Column(Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("$SLICER_ROW$index")) {
             Row(verticalAlignment = Alignment.CenterVertically) {

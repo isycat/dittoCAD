@@ -61,6 +61,10 @@ private const val OPAQUE_FACES = 1
 private const val OPAQUE_EDGES = 2
 private const val SEEN_THROUGH = 3
 
+/** How much of the light bloom spreads round what glows is added to the picture, and how much smaller it is drawn. */
+private const val BLOOM_AMOUNT = 1f
+private const val BLOOM_SHRINK = 4
+
 /** Drawn after everything: the pass that makes the frame opaque. */
 private const val LAST = Int.MAX_VALUE
 
@@ -71,7 +75,7 @@ private const val HIDDEN = LAST - 1
 private const val GIZMO = LAST - 1
 
 /** The corners of the square covering the whole image, in clip space, in order round it. */
-private val WHOLE_IMAGE = listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)
+internal val WHOLE_IMAGE = listOf(-1f to -1f, 1f to -1f, 1f to 1f, -1f to 1f)
 
 /** The middle of two places, as a share of their sum. */
 private const val HALF = 0.5
@@ -144,7 +148,28 @@ class ModelView(cullLines: Boolean = true) {
     /** How many times the move handle's mesh has been made: once for each change of its parts. */
     val gizmoBuilds: Int get() = gizmo.builds
     private var hidden: List<HiddenNode> = emptyList()
-    private val seen = SeenFaces(model) { mesh -> if (mesh in batches.faces) shaders.batchSeen else null }.also {
+
+    // Each opaque face's glow alone, at half the picture's size, and the light bloom spreads round it: drawn only
+    // where the frame asks for bloom and a face glows, else neither is drawn at all.
+    private val glow = SeenFaces(
+        model,
+        { mesh -> if (mesh in batches.faces) shaders.batchGlow else null },
+        AttachmentConfig {
+            addColor(TexFormat.RGBA_F16, filterMethod = FilterMethod.LINEAR)
+            defaultDepth()
+        },
+        "glow",
+    ).also {
+        it.isEnabled = false
+        kool.addOffscreenPass(it)
+    }
+    private val bloom = BloomBlur(kool::addOffscreenPass).also { it.isEnabled = false }
+    private val noBloom = de.fabmax.kool.pipeline.SingleColorTexture(de.fabmax.kool.util.Color.BLACK)
+
+    /** How many of the passes that make bloom a frame runs: none where it is off or nothing glows. */
+    val bloomPasses: Int get() = (if (glow.isEnabled) 1 else 0) + bloom.passes
+
+    private val seen = SeenFaces(model, { mesh -> if (mesh in batches.faces) shaders.batchSeen else null }).also {
         it.isEnabled = false
         kool.addOffscreenPass(it)
     }
@@ -258,6 +283,17 @@ class ModelView(cullLines: Boolean = true) {
         val shader = if (frame.smoothing.fast) fast else plain
         shown.shader = shader
         shader.bindTexture2d(PICTURE).set(picture.picture)
+        val blooming = frame.bloom && states.glowing
+        glow.isEnabled = blooming
+        bloom.isEnabled = blooming
+        if (blooming) {
+            val (w, h) = (picture.width / BLOOM_SHRINK).coerceAtLeast(1) to (picture.height / BLOOM_SHRINK).coerceAtLeast(1)
+            glow.drawAt(w, h, eyes)
+            bloom.blur(checkNotNull(glow.colorTexture), w, h)
+        }
+        // A blur never drawn is no texture to read: without bloom, black, adding nothing.
+        shader.bindTexture2d(BLOOM).set(if (blooming) bloom.output else noBloom)
+        shader.bindUniformFloat1(BLOOM_STRENGTH).set(if (blooming) BLOOM_AMOUNT else 0f)
         shader.bindUniformFloat2(TEXEL).set(Vec2f(1f / picture.width, 1f / picture.height))
     }
 
@@ -422,6 +458,7 @@ class ModelView(cullLines: Boolean = true) {
         spare.values.flatten().forEach {
             model.removeNode(it)
             seen.forget(it.meshes)
+            glow.forget(it.meshes)
             it.release()
         }
         alone = nodes.map { it.second }.groupBy { it.mesh }
@@ -551,7 +588,7 @@ private fun KslComputeShader.shadeCulling(shading: Shading) {
 }
 
 /** What a body shader draws, so a frame's values go to the shaders that take them. */
-private enum class Drawing { FACES, LINES, SEEN }
+private enum class Drawing { FACES, LINES, SEEN, GLOW }
 
 /** A shader made for the view's bodies: what it draws, and whether it draws batches, placing bodies by their slots. */
 private class Made(val shader: KslShader, val drawing: Drawing, val batched: Boolean)
@@ -575,6 +612,7 @@ private class BodyShaders(private val states: FaceStates) {
     val batchFaces by lazy { make(faceShader(seeThrough = false, batched = true), Drawing.FACES, batched = true) }
     val batchLines by lazy { make(lineShader(batched = true), Drawing.LINES, batched = true) }
     val batchSeen by lazy { make(seenShader(batched = true), Drawing.SEEN, batched = true) }
+    val batchGlow by lazy { make(glowShader(batched = true), Drawing.GLOW, batched = true) }
     val through by lazy { make(faceShader(seeThrough = true), Drawing.FACES, batched = false) }
     val lines by lazy { make(lineShader(), Drawing.LINES, batched = false) }
 
@@ -606,7 +644,7 @@ private class BodyShaders(private val states: FaceStates) {
                     shader.bindUniformFloat3(UP).set(sight.up)
                 }
                 Drawing.LINES -> shader.shadeLines(shading)
-                Drawing.SEEN -> Unit
+                Drawing.SEEN, Drawing.GLOW -> Unit
             }
         }
     }
@@ -894,17 +932,16 @@ private class HiddenNode(seen: Texture2d) : Node("hidden") {
  * The face seen at each pixel, by id, where the opaque faces drawn are nearest the eye: the same meshes as the view
  * draws, each drawn by [shaderOf]'s shader for it, and nothing else. Drawn only while there are hidden layers.
  */
-private class SeenFaces(model: Node, private val shaderOf: (Mesh<*>) -> KslShader?) :
-    OffscreenPass2d(
-        model,
-        AttachmentConfig {
-            // Integer ids are read whole, never filtered: a browser's WebGPU refuses a filtering sampler for them.
-            addColor(TexFormat.R_I32, filterMethod = FilterMethod.NEAREST)
-            defaultDepth()
-        },
-        Vec2i(1, 1),
-        "seen faces",
-    ) {
+private class SeenFaces(
+    model: Node,
+    private val shaderOf: (Mesh<*>) -> KslShader?,
+    attachments: AttachmentConfig = AttachmentConfig {
+        // Integer ids are read whole, never filtered: a browser's WebGPU refuses a filtering sampler for them.
+        addColor(TexFormat.R_I32, filterMethod = FilterMethod.NEAREST)
+        defaultDepth()
+    },
+    name: String = "seen faces",
+) : OffscreenPass2d(model, attachments, Vec2i(1, 1), name) {
     private val pipelines = HashMap<Mesh<*>, DrawPipeline?>()
 
     val ids: Texture2d get() = checkNotNull(colorTexture)

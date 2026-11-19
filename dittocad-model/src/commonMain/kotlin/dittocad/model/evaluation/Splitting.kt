@@ -124,14 +124,20 @@ fun pieceId(by: FeatureId, from: BodyId, side: Side?, index: Int): BodyId = Body
 
 /**
  * [bodies], what feature [by] left, with each that came apart into pieces that do not touch given way to its pieces,
- * in order, each a derived body of its own; with how each piece was derived. A body in one piece stays as it is.
+ * in order, each a derived body of its own; with how each piece was derived. A body in no more pieces than it stood in
+ * before [by], as [stoodIn] says by its id, stays as it is.
  */
-internal fun apart(by: FeatureId, bodies: Map<BodyId, Body>, tolerance: Tolerance): Pair<Map<BodyId, Body>, Map<BodyId, Derivation>> {
+internal fun apart(
+    by: FeatureId,
+    bodies: Map<BodyId, Body>,
+    tolerance: Tolerance,
+    stoodIn: (BodyId) -> Int = { 1 },
+): Pair<Map<BodyId, Body>, Map<BodyId, Derivation>> {
     val kept = LinkedHashMap<BodyId, Body>()
     val derived = LinkedHashMap<BodyId, Derivation>()
     bodies.forEach { (id, body) ->
         val pieces = inOrder(body.pieces(tolerance))
-        if (pieces.size <= 1) {
+        if (pieces.size <= 1 || pieces.size <= stoodIn(id)) {
             kept[id] = body
         } else {
             pieces.forEachIndexed { index, piece ->

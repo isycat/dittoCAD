@@ -591,6 +591,9 @@ class PartView(internal val session: Session) {
     /** Whether the grid on the XY plane shows. */
     var grid: Boolean by mutableStateOf(true)
 
+    /** Whether what glows spreads its light round it (bloom). */
+    var bloom: Boolean by mutableStateOf(true)
+
     /** What the view turns about. */
     var orbitAbout: OrbitAbout by mutableStateOf(OrbitAbout.SELECTION)
 

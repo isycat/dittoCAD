@@ -49,6 +49,12 @@ internal class FaceStates {
     private var firsts = IntArray(0)
     private var marks: List<Mark?> = emptyList()
 
+    // The faces that glow, by id.
+    private val glowingFaces = HashSet<Int>()
+
+    /** Whether any face of the scene shown glows: where none does, bloom draws nothing. */
+    val glowing: Boolean get() = glowingFaces.isNotEmpty()
+
     /** How many faces' states have been written since this was made: those of faces whose colour or mark changed. */
     var faceWrites = 0
         private set
@@ -79,6 +85,8 @@ internal class FaceStates {
                 id++
             }
         }
+        // Faces past the scene's last are no longer shown.
+        glowingFaces.removeAll { it >= id }
         bodies = scene.bodies
         firsts = heldFirsts
         marks = look.marks
@@ -107,6 +115,7 @@ internal class FaceStates {
      */
     private fun writeFinish(id: Int, finish: Finish, edgeWeight: Int) {
         val glow = finish.emissive
+        if (finish.glowIntensity > 0.0 && glow != Finish.NO_GLOW) glowingFaces.add(id) else glowingFaces.remove(id)
         put(id * TEXELS_PER_FACE + GLOW, glow.red, glow.green, glow.blue, (finish.metallic.coerceIn(0.0, 1.0) * LEVELS).roundToInt())
         val strength = (finish.glowIntensity.coerceIn(0.0, Finish.MOST_GLOW) * GLOW_STEPS).roundToInt().coerceAtMost(LEVELS)
         put(id * TEXELS_PER_FACE + ROUGH, (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(), edgeWeight, strength, 0)

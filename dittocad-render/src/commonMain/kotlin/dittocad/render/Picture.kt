@@ -33,6 +33,7 @@ import de.fabmax.kool.modules.ksl.lang.set
 import de.fabmax.kool.modules.ksl.lang.texture2d
 import de.fabmax.kool.modules.ksl.lang.times
 import de.fabmax.kool.modules.ksl.lang.unaryMinus
+import de.fabmax.kool.modules.ksl.lang.uniformFloat1
 import de.fabmax.kool.modules.ksl.lang.uniformFloat2
 import de.fabmax.kool.modules.ksl.lang.x
 import de.fabmax.kool.modules.ksl.lang.y
@@ -82,10 +83,14 @@ internal class PicturePass(model: Node, val smoothing: Smoothing) :
     }
 }
 
+/** The light spread round what glows ([BloomBlur]), and how much of it is added to the picture. */
+internal const val BLOOM = "tBloom"
+internal const val BLOOM_STRENGTH = "uBloomStrength"
+
 /**
- * Shows the picture: each pixel of the view its colour from [PICTURE], opaque. Where [fast] smoothing is asked for,
- * edges are softened as the picture is shown, from the picture alone ([smoothed]); otherwise it is shown as it is, a
- * picture larger than the view scaled down by the sampler.
+ * Shows the picture: each pixel of the view its colour from [PICTURE], opaque, with the light bloom spreads round what
+ * glows added ([BLOOM]). Where [fast] smoothing is asked for, edges are softened as the picture is shown, from the
+ * picture alone ([smoothed]); otherwise it is shown as it is, a picture larger than the view scaled down by the sampler.
  */
 internal fun pictureShader(fast: Boolean) = KslShader(
     if (fast) "dittoCAD picture, smoothed" else "dittoCAD picture",
@@ -98,6 +103,8 @@ internal fun pictureShader(fast: Boolean) = KslShader(
 ) {
     val picture = texture2d(PICTURE)
     val texel = uniformFloat2(TEXEL)
+    val bloom = texture2d(BLOOM)
+    val blooms = uniformFloat1(BLOOM_STRENGTH)
     val uv = interStageFloat2()
     vertexStage {
         main {
@@ -109,7 +116,9 @@ internal fun pictureShader(fast: Boolean) = KslShader(
     }
     fragmentStage {
         main {
-            colorOutput(if (fast) smoothed(picture, uv.output, texel) else picture.sample(uv.output).rgb, 1f.const)
+            val shown = if (fast) smoothed(picture, uv.output, texel) else picture.sample(uv.output).rgb
+            // What glows spreads its light round it, as much as [BLOOM_STRENGTH] says: none where bloom is off.
+            colorOutput(shown + bloom.sample(uv.output).rgb * blooms, 1f.const)
         }
     }
 }

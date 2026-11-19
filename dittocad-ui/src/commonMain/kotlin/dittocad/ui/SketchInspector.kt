@@ -39,15 +39,14 @@ import dittocad.model.evaluation.makerOf
 const val CONSTRAINT_ROW = "constraint-row"
 
 /**
- * A sketch itself in the inspector: how defined it is, the way into it, its plane and origin, and its constraints, each
- * with the size it holds, those that repeat others or cannot all hold marked, each removable. What is picked in it
+ * A sketch itself in the inspector, under its declared plane and location: how defined it is, the way into it, what it is
+ * drawn in or on, and its constraints, each with the size it holds, those that repeat others or cannot all hold marked, each removable. What is picked in it
  * while it is open has its own inspector, [SketchPicksInspector].
  */
 @Composable
 fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition) {
     val solved = session.evaluation.sketches[feature]
     val open = session.view.sketch.feature == feature
-    Heading("Sketch")
     // How defined it is; while it is open, the inspector shows it at its top, where a click lists what can still move.
     when {
         solved == null -> Caption("Not solved")
@@ -69,14 +68,6 @@ fun SketchEditor(session: Session, feature: FeatureId, sketch: SketchDefinition)
                 session.editSketch(feature) { it.copy(face = null, faceLink = null) }
             }) { Text("Draw it on a plane instead") }
         }
-        else -> Choice("Plane", SketchPlane.entries, sketch.plane, SketchPlane::name) { plane ->
-            session.editSketch(feature) { it.copy(plane = plane) }
-        }
-    }
-    val length = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
-    val placed = parent != null || face != null || sketch.on != null
-    XyzField(if (placed) "Offset" else LOCATION_ROW, sketch.origin, length) { index, written ->
-        session.editSketch(feature) { it.copy(origin = it.origin.mapIndexed { at, old -> if (at == index) written else old }) }
     }
     Heading("Constraints")
     if (sketch.constraints.isEmpty()) Caption("None")

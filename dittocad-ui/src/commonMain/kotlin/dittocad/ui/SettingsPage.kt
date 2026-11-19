@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
@@ -31,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -79,6 +81,7 @@ enum class SettingsSection(val title: String, val icon: ImageVector) {
     GENERAL("General", Icons.Outlined.Tune),
     KEYBINDINGS("Keybindings", Icons.Outlined.Keyboard),
     QUICK_LISTS("Quick lists", Icons.AutoMirrored.Outlined.PlaylistPlay),
+    QUICK_ACTIONS(dittocad.ui.QUICK_ACTIONS, Icons.Outlined.Bolt),
 }
 
 /**
@@ -89,22 +92,63 @@ enum class SettingsSection(val title: String, val icon: ImageVector) {
 @Composable
 fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
     var section by remember { mutableStateOf(SettingsSection.GENERAL) }
+    var query by remember { mutableStateOf("") }
     AppLayout(
         tabs = SettingsSection.entries.map { AppTabItem(it.title) { Icon(it.icon, null) } },
         selectedTabIndex = section.ordinal,
-        onTabSelected = { section = SettingsSection.entries[it] },
-        modifier = modifier,
+        onTabSelected = {
+            section = SettingsSection.entries[it]
+            query = ""
+        },
+        modifier = modifier.testTag(SETTINGS_PAGE),
         accentColor = MaterialTheme.colorScheme.primary,
         tabContainerColor = MaterialTheme.colorScheme.background,
         tabPlacement = TabPlacement.Side,
     ) {
-        when (section) {
-            SettingsSection.GENERAL -> GeneralSettings(workspace)
-            SettingsSection.KEYBINDINGS -> KeySettings(workspace)
-            SettingsSection.QUICK_LISTS -> QuickListSettings(workspace)
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 20.dp)) {
+                SettingsSearchBox(query) { query = it }
+            }
+            // Searching, every page's settings the search finds, under their pages' and headings' names.
+            if (query.isNotBlank()) {
+                CompositionLocalProvider(LocalSettingsQuery provides query) { SettingsFound(workspace, query) }
+            } else {
+                when (section) {
+                    SettingsSection.GENERAL -> SettingsColumn { GeneralGroups(workspace) }
+                    SettingsSection.KEYBINDINGS -> SettingsColumn { KeysContent(workspace, "") }
+                    SettingsSection.QUICK_LISTS -> QuickListSettings(workspace)
+                    SettingsSection.QUICK_ACTIONS -> QuickActionSettings(workspace)
+                }
+            }
         }
     }
 }
+
+/** Every setting [query] finds, on whatever page it is: the general ones, then the commands' keys, then the quick lists. */
+@Composable
+private fun SettingsFound(workspace: Workspace, query: String) = SettingsColumn {
+    GeneralGroups(workspace)
+    if (workspace.commands.any { keysFound(workspace, it, query) }) {
+        SettingsGroup(SettingsSection.KEYBINDINGS.title) { KeysContent(workspace, query) }
+    }
+    SettingsGroup(SettingsSection.QUICK_LISTS.title) { QuickListsFound(workspace) }
+    // The quick actions are found by the page's name, or by a command among them.
+    val actions = workspace.quickActions.commands.mapNotNull { id ->
+        workspace.commands.firstOrNull { it.id == id }?.lookIn(workspace)?.title
+    }
+    if (finds(query, listOf(SettingsSection.QUICK_ACTIONS.title) + actions)) {
+        SettingsGroup(SettingsSection.QUICK_ACTIONS.title) {
+            CompositionLocalProvider(LocalSettingsQuery provides "") { QuickActionSettings(workspace) }
+        }
+    }
+}
+
+/** Whether [query] finds [command] among the keys: by its name, its category, its keys or its other words. */
+private fun keysFound(workspace: Workspace, command: Command, query: String): Boolean =
+    finds(query, listOfNotNull(command.title, command.category, workspace.keymap.keysFor(command.id)) + command.keywords)
+
+/** Marks the settings. */
+const val SETTINGS_PAGE = "settings-page"
 
 /** One page of the settings, as wide as the start page at most; the rail names it. */
 @Composable
@@ -114,20 +158,61 @@ internal fun SettingsColumn(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+/** The general settings, each group under its heading. */
 @Composable
-private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
-    Heading("View")
-    ViewSettings(workspace)
-    workspace.motion?.let { input ->
-        Heading("3D mouse", Modifier.padding(top = 24.dp))
-        ThreeDMouseSettings(workspace, input)
+private fun GeneralGroups(workspace: Workspace) {
+    SettingsGroup("View", first = true) { ViewSettings(workspace) }
+    workspace.motion?.let { input -> SettingsGroup("3D mouse") { ThreeDMouseSettings(workspace, input) } }
+    SettingsGroup("Code") {
+        CodeThemeRow(workspace)
+        SwitchRow("Offer top-level vals as controls", workspace.viewing.offerValues, OFFER_VALUES) {
+            workspace.viewing.offerValues(it, workspace.documents)
+        }
     }
-    Heading("Code", Modifier.padding(top = 24.dp))
-    CodeThemeRow(workspace)
-    SwitchRow("Offer top-level vals as controls", workspace.viewing.offerValues, OFFER_VALUES) {
-        workspace.viewing.offerValues(it, workspace.documents)
+    SettingsGroup("Modelling") { ModellingSettings(workspace) }
+    if (workspace.fileTypes.possible) {
+        SettingsGroup("Files") {
+            SwitchRow(
+                "Offer to open dittoCAD's files on a double click",
+                workspace.fileTypes.offering,
+                OFFER_FILE_TYPES_SWITCH,
+                workspace.fileTypes::offering,
+            )
+        }
     }
-    Heading("Modelling", Modifier.padding(top = 24.dp))
+    SettingsGroup("Mesh export") { MeshSettingsFields(workspace.meshExporting, files = false) }
+    if (workspace.slicers.possible) SettingsGroup("Slicers") { SlicerSettings(workspace.slicers) }
+    workspace.reporting?.let { reporting ->
+        SettingsGroup("Bug reports") {
+            ReportsFolderRow(reporting)
+            val keys = workspace.keymap.keysFor(ReportCommands.REPORT_BUG)?.let { " ($it)" }.orEmpty()
+            SettingNote(
+                "$REPORT_TITLE$keys saves a screenshot of the window, what you write, the document and what the app logged " +
+                    "here, a numbered folder for each",
+            )
+        }
+    }
+    if (workspace.mcp.possible) {
+        SettingsGroup("MCP") {
+            SwitchRow(MCP_LABEL, workspace.mcp.serving, MCP_SWITCH, workspace.mcp::serve)
+            SettingNote(MCP_CAPTION)
+            workspace.mcp.address?.let { SettingNote("Address: $it") }
+        }
+    }
+    SettingsGroup("Panels") {
+        SwitchRow(
+            "Inspector with nothing selected",
+            workspace.panels.inspectorAlways,
+            INSPECTOR_ALWAYS_SWITCH,
+            workspace.panels::inspectorAlways,
+        )
+        SwitchRow("Command box in the title bar", workspace.panels.commandBox, COMMAND_BOX_SWITCH, workspace.panels::commandBox)
+        SettingRow("Panel layout") { OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") } }
+    }
+}
+
+@Composable
+private fun ModellingSettings(workspace: Workspace) {
     SwitchRow("One sweep per separate region", workspace.modelling.splitsRegions, SPLIT_REGIONS_SWITCH) {
         workspace.modelling.splitsRegions(it, workspace.documents)
     }
@@ -150,50 +235,14 @@ private fun GeneralSettings(workspace: Workspace) = SettingsColumn {
             Modifier.width(LINKING_WIDTH).testTag(SNAP_LINKING),
         )
     }
-    if (workspace.fileTypes.possible) {
-        Heading("Files", Modifier.padding(top = 24.dp))
-        SwitchRow(
-            "Offer to open dittoCAD's files on a double click",
-            workspace.fileTypes.offering,
-            OFFER_FILE_TYPES_SWITCH,
-            workspace.fileTypes::offering,
-        )
-    }
-    Heading("Mesh export", Modifier.padding(top = 24.dp))
-    MeshSettingsFields(workspace.meshExporting, files = false)
-    if (workspace.slicers.possible) {
-        Heading("Slicers", Modifier.padding(top = 24.dp))
-        SlicerSettings(workspace.slicers)
-    }
-    workspace.reporting?.let { reporting ->
-        Heading("Bug reports", Modifier.padding(top = 24.dp))
-        ReportsFolderRow(reporting)
-        val keys = workspace.keymap.keysFor(ReportCommands.REPORT_BUG)?.let { " ($it)" }.orEmpty()
-        Caption(
-            "$REPORT_TITLE$keys saves a screenshot of the window, what you write, the document and what the app logged here, " +
-                "a numbered folder for each",
-        )
-    }
-    if (workspace.mcp.possible) {
-        Heading("MCP", Modifier.padding(top = 24.dp))
-        SwitchRow(MCP_LABEL, workspace.mcp.serving, MCP_SWITCH, workspace.mcp::serve)
-        Caption(MCP_CAPTION)
-        workspace.mcp.address?.let { Caption("Address: $it") }
-    }
-    Heading("Panels", Modifier.padding(top = 24.dp))
-    SwitchRow(
-        "Inspector with nothing selected",
-        workspace.panels.inspectorAlways,
-        INSPECTOR_ALWAYS_SWITCH,
-        workspace.panels::inspectorAlways,
-    )
-    SwitchRow("Command box in the title bar", workspace.panels.commandBox, COMMAND_BOX_SWITCH, workspace.panels::commandBox)
-    SettingRow("Panel layout") { OutlinedButton(onClick = workspace.panels::reset) { Text("Reset") } }
 }
 
+/**
+ * The keys of every command [query] finds, under the scheme they are kept in: each changed by pressing new ones, a clash
+ * with another command's keys shown as it is made.
+ */
 @Composable
-private fun KeySettings(workspace: Workspace) {
-    var query by remember { mutableStateOf("") }
+private fun KeysContent(workspace: Workspace, query: String) {
     var recording by remember { mutableStateOf<String?>(null) }
     var conflict by remember { mutableStateOf<Conflict?>(null) }
     var naming by remember { mutableStateOf<Naming?>(null) }
@@ -224,21 +273,24 @@ private fun KeySettings(workspace: Workspace) {
             }
         }
     }
-    SettingsColumn {
+    Column {
         // The scheme's row and the name asked for in its place, at one height, so nothing below moves.
         Box(Modifier.fillMaxWidth().padding(bottom = 12.dp).height(SCHEME_ROW), contentAlignment = Alignment.CenterStart) {
             when (val asked = naming) {
-                null -> SchemeRow(
-                    keymap,
-                    removed,
-                    onCopy = { naming = Naming.Copy() },
-                    onRename = { naming = Naming.Rename },
-                    onRemove = { removed = keymap.remove(keymap.scheme.name) },
-                    onRestore = { gone ->
-                        keymap.restore(gone)
-                        removed = null
-                    },
-                )
+                // The scheme the found commands' keys are kept in shows, whatever is searched for.
+                null -> CompositionLocalProvider(LocalSettingsQuery provides "") {
+                    SchemeRow(
+                        keymap,
+                        removed,
+                        onCopy = { naming = Naming.Copy() },
+                        onRename = { naming = Naming.Rename },
+                        onRemove = { removed = keymap.remove(keymap.scheme.name) },
+                        onRestore = { gone ->
+                            keymap.restore(gone)
+                            removed = null
+                        },
+                    )
+                }
                 else -> NameRow(
                     keymap,
                     renaming = (asked as? Naming.Rename)?.let { keymap.scheme.name },
@@ -256,21 +308,8 @@ private fun KeySettings(workspace: Workspace) {
                 )
             }
         }
-        SearchField(
-            query,
-            { query = it },
-            Modifier.fillMaxWidth().padding(bottom = 12.dp).typingField { it.hasFocus },
-            placeholder = "Find a command or keys",
-        )
-        val wanted = query.trim().lowercase()
         workspace.commands
-            .filter { command ->
-                wanted.isEmpty() ||
-                    (listOfNotNull(command.title, command.category, keymap.keysFor(command.id)) + command.keywords).any {
-                        wanted in
-                            it.lowercase()
-                    }
-            }
+            .filter { keysFound(workspace, it, query) }
             .forEach { command ->
                 KeyRow(
                     workspace,
@@ -601,8 +640,9 @@ private fun ReportsFolderRow(reporting: BugReporting) {
     var typed by remember(reporting.folder) { mutableStateOf(reporting.folder) }
     val take = { if (typed != reporting.folder) reporting.choose(typed) }
     val home = LocalHome.current
+    if (!settingShown(FOLDER)) return
     Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Folder", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 16.dp))
+        Text(searched(FOLDER), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(end = 16.dp))
         Field(
             typed,
             { written -> typed = written.filter { it != '\n' && it != '\t' } },
@@ -617,6 +657,8 @@ private fun ReportsFolderRow(reporting: BugReporting) {
         )
     }
 }
+
+private const val FOLDER = "Folder"
 
 /** Marks the field bug reports' folder is typed in. */
 const val REPORTS_FOLDER = "reports-folder"

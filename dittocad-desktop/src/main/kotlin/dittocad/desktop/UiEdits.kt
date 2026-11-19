@@ -68,6 +68,15 @@ private const val FLOWS_WALK = "flows-walk"
 private const val SHOTS = "shots"
 private const val DELETE_LINKED = "delete-linked"
 
+/** The model seen whole, as Zoom to fit shows it: an edit leaves the view framed on what it edited, which may be small. */
+private fun UiRun.framedWhole() {
+    val session = workspace.front ?: return
+    step("framing everything") {
+        session.view.select(Selection.Empty)
+        session.view.frame()
+    }
+}
+
 /**
  * The edits `--ui-check <png> --ui-edit <edit> ... <file>` makes on each file, in the window off-screen, each through the
  * session's own commands as the window makes them, every step waited on until its evaluation has come and its frame
@@ -148,6 +157,7 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == INHERITED_MATERIAL_CHECK -> inheritedMaterial()
             edit == DEFAULT_MATERIAL_CHECK -> defaultMaterial()
             edit == LABELS_WHOLE_CHECK -> labelsWhole()
+            edit == SEARCH_CHECK -> searchAndQuickActions()
             edit == SHOTS -> shots()
             edit == DELETE_LINKED -> deleteLinked(session)
             edit == FILLET_HALVES_CHECK -> filletHalves()
@@ -160,11 +170,12 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
                     "$PARALLEL_LINK, $MOVE_FACE, $MOVE_PAST_CUTTER, " +
                     "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $DELETE_SEVERAL, $PART_DRAG, $SPLIT_CIRCLE, " +
                     "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK, $DEFAULT_MATERIAL_CHECK, " +
-                    "$LABELS_WHOLE_CHECK, " +
+                    "$LABELS_WHOLE_CHECK, $SEARCH_CHECK, " +
                     "$SHOTS, $DELETE_LINKED, $FILLET_HALVES_CHECK, $FACE_ARROW_CHECK, $HOLD_MENUS, $STANDS_AS_FILED or $FLOWS_WALK",
             )
         }.also { println("UI edit: $name $it") }
     }
+    framedWhole()
     val last = frame("the frame after the edits")
     if (!drawn(last)) fail("$name: the model is not drawn after the edits")
     picture.parentFile?.mkdirs()
@@ -288,12 +299,15 @@ private fun volumeNamed(session: Session, volume: String): Pair<PartId, BodyId>?
         ?.let { part.id to it }
 }
 
-/** [part] entered, as a double click on it does, and framed, and [body] in it as it stands before any edit. */
+/** [part] entered, as a double click on it does, framed on [body], and [body] in it as it stands before any edit. */
 private fun UiRun.entered(session: Session, part: PartId, body: BodyId): Before {
     step("entering the part") {
         session.view.enterPart(part)
-        session.view.select(Selection.Empty)
+        // Framed on the volume edited, as a user looks at what they edit: with nothing picked the view frames every
+        // part shown, where a small one, as RC_Buggy_2's 13 mm bearing, is lost in its assembly.
+        session.view.select(Selection.Body(body))
         session.view.frame()
+        session.view.select(Selection.Empty)
     }
     frame("the frame in the part")
     val problems = settled(session, "the part entered")

@@ -50,6 +50,7 @@ internal fun ColumnScope.ViewSettings(workspace: Workspace) {
         viewing.showSelectionThrough(it, parts)
     }
     SwitchRow("Grid", viewing.grid, "$VIEW_SETTING:GRID") { viewing.showGrid(it, parts) }
+    SwitchRow(BLOOM_TITLE, viewing.bloom, "$VIEW_SETTING:BLOOM") { viewing.showBloom(it, parts) }
     // The edges between faces that meet smoothly, as a fillet's with the faces it rounds between.
     SettingRow(TANGENT_EDGES_TITLE) {
         Pills(TangentEdges.entries.map { it to it.title }, viewing.tangentEdges, { "$TANGENT_EDGES_TAG:${it.name}" }) {
@@ -69,8 +70,10 @@ internal fun ColumnScope.ViewSettings(workspace: Workspace) {
 /** A setting's row: its [title] at the left, its control at the right, every row one height so nothing shifts. */
 @Composable
 internal fun SettingRow(title: String, control: @Composable () -> Unit) {
+    // While the settings are searched, a row shows where the search finds it, its words found lit.
+    if (!settingShown(title)) return
     Row(Modifier.height(SETTING_ROW), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(searched(title), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         control()
     }
 }

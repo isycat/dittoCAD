@@ -19,13 +19,14 @@ class FrameKey(frame: ModelFrame) {
     private val hidden = frame.hidden
     private val smoothing = frame.smoothing
     private val gizmo = frame.gizmo
+    private val bloom = frame.bloom
 
     /** What the frame is a view of ([ModelFrame.owner]). */
     val owner = frame.owner
 
     override fun equals(other: Any?) = other is FrameKey && other.scene === scene && other.look === look && other.sheets == sheets &&
         other.framing == framing && other.background == background && sameGrid(other.grid, grid) &&
-        other.hidden == hidden && other.smoothing == smoothing && other.owner === owner && other.gizmo == gizmo
+        other.hidden == hidden && other.smoothing == smoothing && other.owner === owner && other.gizmo == gizmo && other.bloom == bloom
 
     override fun hashCode() = framing.hashCode()
 

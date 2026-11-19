@@ -60,6 +60,25 @@ class ApartTest {
     private fun assertNear(expected: Double, actual: Double, what: String) =
         assertTrue(abs(expected - actual) <= 1e-9 * maxOf(1.0, abs(expected)), "$what: expected $expected, got $actual")
 
+    /**
+     * A volume already in pieces, as a bearing a file writes as its races and balls, stays one volume under a cut kept
+     * apart that parts none of it: a notch in one piece leaves it in as many pieces as it stood in (RC buggy's bearing).
+     */
+    @Test
+    fun aVolumeAlreadyInPiecesStaysOneWhereACutPartsNoneOfIt() {
+        val notch = ExtrudeFeature(
+            ProfileDefinition.Rectangle("4 mm", "4 mm"),
+            "3 mm",
+            origin = listOf("25 mm", "3 mm", "8 mm"),
+            operation = Operation.Cut(),
+        )
+        val (part, id) = cutInTwo(apart = false).adding("notch", notch)
+        val notched = evaluate(part.updating(id) { it.copy(apart = true) })
+        assertEquals(setOf(BodyId("F1")), notched.bodies.keys, "still the one volume, in its two pieces")
+        assertEquals(2, notched.bodies.getValue(BodyId("F1")).shells.size)
+        assertNear(2000.0 - 32.0, volume(notched, BodyId("F1")), "the notch taken out of it")
+    }
+
     @Test
     fun togetherTheBarCutInTwoStaysOneVolumeAndApartItIsTwo() {
         val together = evaluate(cutInTwo(apart = false))

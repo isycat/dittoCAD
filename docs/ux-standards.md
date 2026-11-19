@@ -791,6 +791,21 @@ decimals.
 link, in the link colour and underlined, never as a button. Cutting a link is an x icon at the row's end, named Unlink
 under the pointer (`UnlinkButton`); Link again is the link icon, named so.
 
+**Settings and elements are searched** (owner, 2026-11-19). One search box (`SearchBox`) serves both. The settings open
+with it at their top, taking the keyboard: what is typed shows, from every page at once, the settings it finds by their
+names, their headings and other words for them (`finds`, its synonyms), the words found lit, each group's heading shown
+only where something under it is found; Escape empties it. Every setting row (`SettingRow`) and group (`SettingsGroup`)
+takes part, so a new setting is searchable as it is written. The elements panel's search opens with Ctrl+F (Search
+elements), over its rows: a row is found by its name, listed with every row it stands in, open, whatever is folded; the
+model and the folds never change. Escape empties it, and empty, puts it away. `SettingsSearchTest` and
+`ElementsSearchTest` check them.
+
+**Quick actions** (owner, 2026-11-19, as JetBrains' Actions). The user's own list of commands, quick lists among them,
+made on the Quick actions page of the settings (each moved, taken out, or added from a search). With nothing typed in
+the command palette they stand first, numbered 1 to 9 then 0, a line under them; a number pressed there runs its action,
+and only there: once something is typed, a number is typed. One that cannot run where the window is stands greyed,
+keeping its number. `QuickActionsTest` and compose-lib's `CommandPaletteTest` check them.
+
 ## 11. Tools: open, set up, show, confirm
 
 A tool that makes or changes something from inputs (the cut, the move tool) has one life, the same for every tool:

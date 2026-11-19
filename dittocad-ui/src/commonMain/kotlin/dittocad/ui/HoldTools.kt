@@ -5,10 +5,15 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import dittocad.model.document.Anchor
+import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.document.FaceLink
+import dittocad.model.document.FixedPlane
 import dittocad.model.document.PLANE_PLACES
+import dittocad.model.document.PartId
 
 /**
  * One way a tool can be done (docs/ux-standards.md §3): its command [id], named by [marked], its label with the letter
@@ -29,6 +34,12 @@ class Way(
 
     /** What the heads-up place says as it places a datum, where that is more than its [title]: what it was measured from. */
     internal var says: (String, Datum) -> String = { title, _ -> title }
+
+    /**
+     * The kind of construction geometry it makes, as it starts, whatever is picked: its values ([values]) are the way's
+     * as a tool, so an MCP client sets them as the inspector does. Null for one whose kind depends on what is picked.
+     */
+    internal var makes: Datum? = null
 
     /** Whether the way can run now, for a way that places nothing from the selection: a sketch tool's, which draws. */
     internal var usable: ((Workspace) -> Boolean)? = null
@@ -99,7 +110,8 @@ object HoldTools {
     val PLANE = HoldTool(
         Commands.ADD_PLANE,
         listOf(
-            Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE, "Pick a flat face", SurfaceWays::planeOnFace),
+            Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE, "Pick a flat face", SurfaceWays::planeOnFace)
+                .also { it.makes = Samples.ON_FACE },
             Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE, "Pick 3 points") { session ->
                 session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)?.let { fixed ->
                     LinkedConstruction.throughCorners(session, PLANE_PLACES) ?: fixed
@@ -137,10 +149,11 @@ object HoldTools {
                 ConstructionWays::planeMidway,
             ),
             Way(PLANE_AT_ANGLE, "Plane at &angle about line", PLANE_BASE, "Pick a line or a straight edge", PlaneAtAngle::of).also {
-                it.says =
-                    PlaneAtAngle::says
+                it.says = PlaneAtAngle::says
+                it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
             },
-            Way(PLANE_OFFSET, "Plane &offset from plane", PLANE_BASE, "Pick a construction plane", SurfaceWays::planeOffset),
+            Way(PLANE_OFFSET, "Plane &offset from plane", PLANE_BASE, "Pick a construction plane", SurfaceWays::planeOffset)
+                .also { it.makes = Samples.OFFSET },
             Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent),
             Way(PLANE_OF_CIRCLE, "Plane of &circle", PLANE_BASE, "Pick a circle or an arc edge", SurfaceWays::planeOfCircle),
         ),
@@ -162,7 +175,10 @@ object HoldTools {
         ) + listOf(
             Way(LINE_NORMAL, "Line &normal to plane at point", LINE_BASE, "Pick a plane or flat face and a point", SurfaceWays::lineNormal),
             Way(LINE_NORMAL_TO_LINE, "Line normal to l&ine at point", LINE_BASE, "Pick a line and a point", PlaneAtAngle::lineNormal)
-                .also { it.says = PlaneAtAngle::says },
+                .also {
+                    it.says = PlaneAtAngle::says
+                    it.makes = Samples.atAngle(PlaneAtAngle.LINE_START, line = true)
+                },
             Way(LINE_PARALLEL, "Line parallel through poin&t", LINE_BASE, "Pick a line and a point", SurfaceWays::lineParallel),
             Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway),
         ),
@@ -191,7 +207,8 @@ object HoldTools {
             Way(POINT_WHERE_PLANES_MEET, "Point where &3 planes meet", POINT_BASE, "Pick 3 planes or flat faces") {
                 ConstructionWays.pointWhere3PlanesMeet(it)?.let(ConstructionPicks::pointAt)
             },
-            Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong),
+            Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong)
+                .also { it.makes = Samples.ALONG },
         ),
         HoldKind.INFERRED,
         "point",
@@ -233,6 +250,7 @@ object HoldTools {
                 forSelection = true,
                 available = { workspace -> workspace.places(way) || workspace.front?.opensAsOperation(way) == true },
                 offeredFor = { workspace -> workspace.places(way) },
+                makes = (way.makes ?: Samples.of(way.base))?.let(::ConstructionFeature),
             ) { it.runWay(way) }
         }
     }
@@ -386,3 +404,28 @@ private const val POINT_BASE = "point"
 private const val UP = "Up"
 private const val DOWN = "Down"
 private const val ENTER = "Enter"
+
+/**
+ * Construction geometry of each kind a way makes, standing for what it makes from any picks: what it places by is a
+ * stand-in, its values (the number it is made around, how a line runs, how a plane cuts) are those it starts with.
+ */
+private object Samples {
+    private val AT_ZERO = listOf(0.0, 0.0, 0.0)
+    private val UP = listOf(0.0, 0.0, 1.0)
+    private val ACROSS = listOf(1.0, 0.0, 0.0)
+    private val FACE = FaceLink(BodyId(""), "")
+    private val PLACE = Anchor.Corner(PartId(""), listOf(FACE), AT_ZERO)
+
+    val ON_FACE = Datum.OnFace(FACE, listOf("0 mm", "0 mm", SurfaceWays.ON_FACE))
+    val OFFSET = Datum.Fixed(FixedPlane(AT_ZERO, ACROSS, UP), listOf("0 mm", "0 mm", SurfaceWays.FROM_PLANE))
+    val ALONG = Datum.Between(listOf(PLACE), along = SurfaceWays.PORTION)
+
+    fun atAngle(angle: String, line: Boolean) = Datum.AtAngle(AT_ZERO, UP, ACROSS, angle, line = line)
+
+    /** What a way of [base] makes where its kind is not set: a plane, a line or a point through places picked. */
+    fun of(base: String): Datum? = when (base) {
+        PLANE_BASE -> Datum.Through(List(PLANE_PLACES) { PLACE })
+        LINE_BASE -> Datum.Through(List(2) { PLACE })
+        else -> null
+    }
+}

@@ -35,6 +35,8 @@ internal fun UiRun.shots(): String {
         step("framing the model, $factor times as far off") {
             val view = workspace.front?.view ?: fail("$name: no part shown")
             view.select(dittocad.ui.Selection.Empty)
+            // Bloom off where DITTOCAD_SHOTS_BLOOM says so, to picture a glow without it.
+            if (System.getenv(SHOTS_BLOOM) == "off") view.bloom = false
             view.frame()
             shot.from?.let { view.camera = view.camera.turnedTo(it) }
             view.camera = view.camera.copy(distance = view.camera.distance * factor)
@@ -93,3 +95,4 @@ private const val SHOT_FRAME_NANOS = 16_000_000L
 
 // The environment variable naming the folder the pictures go in.
 private const val SHOTS_FOLDER = "DITTOCAD_SHOTS"
+private const val SHOTS_BLOOM = "DITTOCAD_SHOTS_BLOOM"

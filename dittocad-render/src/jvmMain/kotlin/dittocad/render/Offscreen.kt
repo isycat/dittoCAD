@@ -202,6 +202,9 @@ class OffscreenView(private val cullLines: Boolean = true) {
     /** How many shaders have been made for bodies since this was made. */
     val bodyShaders: Int get() = view.bodyShaders
 
+    /** How many of the passes that make bloom the last frame ran: none where it is off or nothing glows. */
+    val bloomPasses: Int get() = view.bloomPasses
+
     /** How many times the faces' states have been given to the GPU since this was made. */
     val stateUploads: Int get() = view.stateUploads
 

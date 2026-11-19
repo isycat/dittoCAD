@@ -242,6 +242,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 session.view.smoothing,
                 session.view,
                 gizmo,
+                session.view.bloom,
             )
             // Read here, so a frame made has the canvas draw again.
             if (made >= 0) {

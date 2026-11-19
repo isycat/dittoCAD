@@ -6,6 +6,7 @@ import dittocad.model.document.Across
 import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Cutting
 import dittocad.model.document.Datum
@@ -14,6 +15,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
+import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.ImportedFeature
@@ -40,6 +42,9 @@ import dittocad.model.document.sphere
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.cuts
+import dittocad.model.evaluation.length
+import dittocad.model.evaluation.moving
 import dittocad.viewport.FaceKey
 
 /**
@@ -85,6 +90,13 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
         listOfNotNull(targetsValue())
     is ConstructionFeature -> constructionValues(session)
     is ImportedFeature -> importedValues()
+    is CodeFeature -> codeValues(session, feature)
+    is SketchFeature -> sketchValues(session, feature)
+    // Every face it moves goes out or in together, by a length never negative (owner report 283).
+    is FaceMoveFeature -> listOf(
+        choice("Type", listOf(false, true), cuts, { if (it) CUT_WORD else EXTEND_WORD }) { moving(it, length) },
+        ToolInput.Number("distance", "Distance", Dimension.LENGTH, length, positive = true) { moving(cuts, it) },
+    )
     else -> null
 }
 
@@ -618,6 +630,43 @@ private const val PATH_DISTANCE = "10 mm"
 private const val MOST_VARIANTS = 512
 
 private const val PROFILE = "Profile"
+
+/**
+ * A code element's values: what it does, where its script's zero stands while it makes no volume (one that makes one
+ * stands at its Location, as everything does), the volumes it acts on, and its code.
+ */
+private fun CodeFeature.codeValues(session: Session?, feature: FeatureId?): List<ToolInput> {
+    val makes = session != null && feature != null && session.evaluation.bodies.keys.any { it.creator == feature }
+    return listOfNotNull(
+        operationValue(),
+        ToolInput.Point("location", LOCATION_ROW, origin) { copy(origin = it) }.takeIf { !makes },
+        targetsValue(),
+        ToolInput.Code(source) { copy(source = it) },
+    )
+}
+
+/**
+ * A sketch's values, each set from where it is solved now: the plane it is drawn on, where it is in no sketch and on no
+ * face, and where it stands, its Location, or its Offset from what it is drawn in or on.
+ */
+private fun SketchFeature.sketchValues(session: Session?, feature: FeatureId?): List<ToolInput> {
+    val base = if (session != null && feature != null) session.settledSketch(feature, sketch) else sketch
+    val onSomething = base.parent != null || base.face != null || base.faceLink != null
+    return listOfNotNull(
+        choice("Plane", SketchPlane.entries, base.plane, SketchPlane::name) {
+            SketchFeature(base.copy(plane = it))
+        }.takeIf { !onSomething },
+        ToolInput.Point("location", if (onSomething || base.on != null) OFFSET else LOCATION_ROW, base.origin) {
+            SketchFeature(base.copy(origin = it))
+        },
+    )
+}
+
+private const val OFFSET = "Offset"
+
+// What a face move's Type says it does.
+private const val EXTEND_WORD = "Extend"
+private const val CUT_WORD = "Cut"
 
 /** What the switch that keeps a feature's pieces that do not touch as volumes of their own is called, and what it does. */
 internal const val SEPARATE_VOLUMES = "Separate volumes"

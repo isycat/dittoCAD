@@ -51,10 +51,19 @@ internal fun QuickListSettings(workspace: Workspace) = SettingsColumn {
     ) { Text("Add a quick list") }
 }
 
+/** The quick lists the settings' search finds, by their names or the commands they list, each to change in place. */
+@Composable
+internal fun QuickListsFound(workspace: Workspace) {
+    val query = LocalSettingsQuery.current
+    workspace.quickLists.lists.forEachIndexed { index, list ->
+        val titles = list.commands.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id }?.title }
+        if (finds(query, listOf(list.name, LocalSettingsGroup.current) + titles)) QuickListEditor(workspace, index + 1, list)
+    }
+}
+
 @Composable
 private fun QuickListEditor(workspace: Workspace, number: Int, list: QuickList) {
     val lists = workspace.quickLists
-    var adding by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().padding(bottom = 20.dp).testTag("$QUICK_LIST:$number")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Field(
@@ -66,42 +75,69 @@ private fun QuickListEditor(workspace: Workspace, number: Int, list: QuickList) 
             Caption(workspace.keymap.keysFor(QuickLists.commandOf(number)) ?: "No keys", Modifier.padding(horizontal = 12.dp))
             PanelButton(Icons.Outlined.Delete, "Remove ${list.name}") { lists.remove(number) }
         }
-        list.commands.forEach { id ->
-            val command = workspace.commands.firstOrNull { it.id == id } ?: return@forEach
-            Row(Modifier.fillMaxWidth().height(LISTED_ROW), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(LISTED_ICON_COLUMN)) {
-                    command.icon?.let { Icon(it, null, Modifier.size(LISTED_ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-                Text(command.title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                PanelButton(Icons.Outlined.ArrowUpward, "Move up", enabled = list.commands.first() != id) { lists.move(number, id, -1) }
-                PanelButton(Icons.Outlined.ArrowDownward, "Move down", enabled = list.commands.last() != id) { lists.move(number, id, 1) }
-                PanelButton(Icons.Outlined.Close, "Take out of ${list.name}") { lists.takeFrom(number, id) }
-            }
-        }
-        SearchField(
-            adding,
-            { adding = it },
-            Modifier.fillMaxWidth().padding(top = 4.dp).typingField { it.hasFocus }.testTag("$QUICK_LIST_ADD:$number"),
-            placeholder = "Add a command to ${list.name}",
+        EditedCommands(
+            workspace,
+            list.commands,
+            list.name,
+            "$QUICK_LIST_ADD:$number",
+            move = { id, steps -> lists.move(number, id, steps) },
+            take = { lists.takeFrom(number, it) },
+            add = { lists.addTo(number, it) },
         )
-        val wanted = adding.trim()
-        if (wanted.isNotEmpty()) {
-            workspace.commands
-                .filter { it.id !in list.commands }
-                .mapNotNull { command -> matchScore(wanted, command.title)?.let { command to it } }
-                .sortedByDescending { it.second }
-                .take(FOUND)
-                .forEach { (command, _) ->
-                    Text(
-                        command.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.fillMaxWidth().clickable {
-                            lists.addTo(number, command.id)
-                            adding = ""
-                        }.padding(start = LISTED_ICON_COLUMN, top = 6.dp, bottom = 6.dp).testTag(QUICK_LIST_FOUND),
-                    )
-                }
+    }
+}
+
+/**
+ * The [commands] of a list called [name], in order, each moved up and down by [move] or taken out by [take], and a
+ * search of every other command under them, the one chosen added by [add]; the search's box tagged [adding].
+ */
+@Composable
+internal fun EditedCommands(
+    workspace: Workspace,
+    commands: List<String>,
+    name: String,
+    adding: String,
+    move: (String, Int) -> Unit,
+    take: (String) -> Unit,
+    add: (String) -> Unit,
+) {
+    var typed by remember { mutableStateOf("") }
+    commands.forEach { id ->
+        val command = workspace.commands.firstOrNull { it.id == id } ?: return@forEach
+        Row(Modifier.fillMaxWidth().height(LISTED_ROW), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(LISTED_ICON_COLUMN)) {
+                command.icon?.let { Icon(it, null, Modifier.size(LISTED_ICON), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            Text(command.lookIn(workspace).title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            PanelButton(Icons.Outlined.ArrowUpward, "Move up", enabled = commands.first() != id) { move(id, -1) }
+            PanelButton(Icons.Outlined.ArrowDownward, "Move down", enabled = commands.last() != id) { move(id, 1) }
+            PanelButton(Icons.Outlined.Close, "Take out of $name") { take(id) }
         }
+    }
+    SearchField(
+        typed,
+        { typed = it },
+        Modifier.fillMaxWidth().padding(top = 4.dp).typingField { it.hasFocus }.testTag(adding),
+        placeholder = "Add a command to $name",
+    )
+    val wanted = typed.trim()
+    if (wanted.isNotEmpty()) {
+        workspace.commands
+            // A quick list is offered where there is one: each can be added as any command can.
+            .filter { it.id !in commands && (it !in QuickLists.COMMANDS || it.available(workspace)) }
+            .mapNotNull { command -> matchScore(wanted, command.lookIn(workspace).title)?.let { command to it } }
+            .sortedByDescending { it.second }
+            .take(FOUND)
+            .forEach { (command, _) ->
+                Text(
+                    command.lookIn(workspace).title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        add(command.id)
+                        typed = ""
+                    }.padding(start = LISTED_ICON_COLUMN, top = 6.dp, bottom = 6.dp).testTag(QUICK_LIST_FOUND),
+                )
+            }
     }
 }
 

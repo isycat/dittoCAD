@@ -101,8 +101,8 @@ internal object PlaneAtAngle {
     )
 
     // The angle a plane is made at, open to type over at once; how short a length is to be none.
-    private const val START = "45 deg"
-    private const val LINE_START = "0 deg"
+    const val START = "45 deg"
+    const val LINE_START = "0 deg"
     private const val NEAR = 1e-9
 
     // How far, in millimetres, a point stands from a line to be off it.

@@ -1,0 +1,70 @@
+package dittocad.ui
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * The settings are searched from a box at their top that takes the keyboard as they open: what is typed shows the
+ * settings it finds on every page, by their names, their headings and other words for them, and Escape empties it
+ * (docs/ux-standards.md, "Settings are searched").
+ */
+@OptIn(ExperimentalTestApi::class)
+class SettingsSearchTest {
+    @Test
+    fun whatIsTypedShowsTheSettingsItFindsOnEveryPage() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        setContent { DittoTheme { SettingsPage(workspace) } }
+        waitForIdle()
+        onNodeWithTag(SETTINGS_SEARCH).assertIsFocused()
+        onNodeWithText("Grid").assertExists()
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("orbit")
+        waitForIdle()
+        onNodeWithText(ORBIT_TITLE).assertExists()
+        onAllNodesWithText("Grid").assertCountEquals(0)
+        onNodeWithTag(SETTINGS_SEARCH).performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("frame all")
+        waitForIdle()
+        assertEquals(1, onAllNodesWithTag(KEY_ROW).fetchSemanticsNodes().size, "a command's keys are found from any page")
+        onAllNodesWithText(ORBIT_TITLE).assertCountEquals(0)
+        onNodeWithTag(SETTINGS_SEARCH).performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        onNodeWithText("Grid").assertExists()
+        assertEquals(0, onAllNodesWithTag(KEY_ROW).fetchSemanticsNodes().size, "emptied, the page shows as it was")
+    }
+
+    @Test
+    fun aSettingIsFoundByItsHeadingAndByOtherWordsForIt() = uiTest {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        setContent { DittoTheme { SettingsPage(workspace) } }
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("antialiasing")
+        waitForIdle()
+        onNodeWithText(SMOOTHING_TITLE).assertExists()
+        onAllNodesWithText(ORBIT_TITLE).assertCountEquals(0)
+        onNodeWithTag(SETTINGS_SEARCH).performKeyInput { pressKey(Key.Escape) }
+        onNodeWithTag(SETTINGS_SEARCH).performTextInput("modelling")
+        waitForIdle()
+        onNodeWithText("Hold time").assertExists()
+        onNodeWithText("Line tool repeats").assertExists()
+        onAllNodesWithText(SMOOTHING_TITLE).assertCountEquals(0)
+    }
+
+    @Test
+    fun aSearchFindsEveryWordItIsGivenInAnyCase() {
+        assertTrue(finds("ORBIT sp", "Orbit speed", "3D mouse"))
+        assertTrue(finds("spacemouse", "Orbit speed", "3D mouse"))
+        assertTrue(!finds("orbit grid", "Orbit speed", "3D mouse"))
+        assertTrue(finds("  ", "anything"))
+    }
+}

@@ -135,6 +135,7 @@ class McpTest {
                 assertEquals(input.options, words("enum"))
                 assertEquals(input.chosen, property.getValue("default").jsonPrimitive.content)
             }
+            is ToolInput.Code -> assertEquals(input.source, property.getValue("default").jsonPrimitive.content)
             is ToolInput.OnOff -> assertEquals(input.on, property.getValue("default").jsonPrimitive.boolean)
             is ToolInput.Point -> assertEquals(input.coordinates, words("default"))
             is ToolInput.Text -> assertTrue(required)

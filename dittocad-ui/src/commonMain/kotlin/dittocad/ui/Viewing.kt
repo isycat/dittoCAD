@@ -53,6 +53,15 @@ class Viewing(private val preferences: Preferences) {
     var grid: Boolean by mutableStateOf(preferences[GRID] != "off")
         private set
 
+    /** Whether what glows spreads its light round it (bloom); on at first; kept between runs as it is set. */
+    var bloom: Boolean
+        get() = bloomOn
+        internal set(shown) {
+            bloomOn = shown
+            preferences[BLOOM] = if (shown) "on" else "off"
+        }
+    private var bloomOn: Boolean by mutableStateOf(preferences[BLOOM] != "off")
+
     /** Whether what is selected shows through what is in front of it; on at first. */
     var selectionThrough: Boolean by mutableStateOf(preferences[THROUGH] != "off")
         private set
@@ -193,6 +202,7 @@ class Viewing(private val preferences: Preferences) {
         session.view.faceSizes = faceSizes
         session.view.orbitAbout = orbitAbout
         session.view.grid = grid
+        session.view.bloom = bloom
         session.view.selectionThrough = selectionThrough
         session.view.handleShow = handleShow
         session.view.smoothing = smoothing
@@ -205,6 +215,7 @@ class Viewing(private val preferences: Preferences) {
         const val FACE_SIZES = "view.face-sizes"
         const val ORBIT = "view.orbit"
         const val GRID = "view.grid"
+        const val BLOOM = "view.bloom"
         const val THROUGH = "view.selection-through"
         const val ORTHO_FACE_ON = "view.ortho-face-on"
         const val ORTHO_WITHIN = "view.ortho-within"
@@ -290,6 +301,10 @@ fun ViewMenu(workspace: Workspace, modifier: Modifier = Modifier) {
                 workspace.viewing.showGrid(!workspace.viewing.grid, workspace.documents)
                 open = false
             }
+            Choice(BLOOM_TITLE, workspace.viewing.bloom, BLOOM_CHOICE) {
+                workspace.viewing.showBloom(!workspace.viewing.bloom, workspace.documents)
+                open = false
+            }
             Choice("Reset view", chosen = false, name = RESET) {
                 workspace.front?.view?.frameAll()
                 open = false
@@ -363,6 +378,16 @@ internal val ORBITS = listOf(
 )
 private const val RESET = "RESET"
 private const val GRID_CHOICE = "GRID"
+private const val BLOOM_CHOICE = "BLOOM"
+
+/** Has what glows spread its light round it, or not, in every one of [parts] and the parts opened after. */
+fun Viewing.showBloom(shown: Boolean, parts: List<Session>) {
+    bloom = shown
+    parts.forEach(::applyTo)
+}
+
+/** What the view menu, Settings and the commands call bloom: what glows spreading its light round it. */
+const val BLOOM_TITLE = "Bloom"
 private const val ORTHO_FACE_ON_CHOICE = "ORTHO_FACE_ON"
 
 // A pill's height and each choice's room either side.

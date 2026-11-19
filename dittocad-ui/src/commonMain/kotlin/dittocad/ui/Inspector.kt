@@ -611,17 +611,17 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
     // Read from the part in a scope of their own: an edit elsewhere composes this again only where what they read changed.
     val declares = feature.definition.values() != null
     if (declares) DeclaredValues(session, id, feature.definition, face)
+    // A sketch's state, the way into it and its constraints, under its values.
+    (feature.definition as? SketchFeature)?.let { SketchEditor(session, id, it.sketch) }
     if (!declares) {
         when (val definition = feature.definition) {
-            is CodeFeature -> CodeEditor(session, feature.id, definition)
-            is SketchFeature -> SketchEditor(session, feature.id, definition.sketch)
-            is FaceMoveFeature -> FaceMoveEditor(session, feature.id, definition)
             is FaceDeleteFeature -> FaceDeleteEditor(session, definition)
             // Only read from an older file, and made a link as it opens: nothing to edit.
             is FaceConstraintFeature -> Unit
             // Drawn from their declared values above.
             is BlendFeature, is ShellFeature, is DraftFeature, is ExtrudeFeature, is RevolveFeature, is SweepFeature, is PatternFeature,
-            is MirrorFeature, is PlaneCutFeature, is ConstructionFeature, is ImportedFeature,
+            is MirrorFeature, is PlaneCutFeature, is ConstructionFeature, is ImportedFeature, is FaceMoveFeature, is CodeFeature,
+            is SketchFeature,
             -> Unit
         }
     }
@@ -752,11 +752,6 @@ private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boo
         DeleteButton("Delete this feature") { session.delete(feature) }
     }
 }
-
-/** Whether [feature] makes a volume, which its Location row places. */
-@Composable
-private fun makesVolume(session: Session, feature: FeatureId): Boolean =
-    watched(session, feature, "volume") { session.evaluation.bodies.keys.any { it.creator == feature } }
 
 /**
  * What [read] finds in [session], read so that only a change of what it finds composes its reader again: an
@@ -926,31 +921,6 @@ private fun FaceDeleteEditor(session: Session, definition: FaceDeleteFeature) {
     Caption("Deleted ${definition.faces.joinToString { Names.ofFace(session.part, it.value) }}")
 }
 
-/**
- * A face move, an extension where it takes its face out and a cut where it takes it in: the face it moves, which of the
- * two it is, and how far, a length never negative (owner report 283).
- */
-@Composable
-private fun FaceMoveEditor(session: Session, feature: FeatureId, definition: FaceMoveFeature, named: Boolean = true) {
-    val values = session.evaluation.parameters.inScope
-    val length = expressionCheck(values, Dimension.LENGTH)
-    val positive = { text: String ->
-        val checked = length(text)
-        val value = lengthOf(definitionOf(text, Dimension.LENGTH, values), values)
-        if (checked is FieldCheck.Valid && value != null && value < 0.0) FieldCheck.Invalid("a distance is never negative") else checked
-    }
-    // Every face it moves, as several picked together move; in a list of edits, the item's title says it.
-    if (named) Caption(definition.faces.joinToString(", ") { Names.ofFace(session.part, it.value) })
-    val kinds = listOf(Makes.ADD, Makes.CUT)
-    val kind = if (definition.cuts) Makes.CUT else Makes.ADD
-    Choice("Type", kinds, kind, { if (it == Makes.CUT) "Cut" else "Extend" }, Makes::icon) { chosen ->
-        session.update(feature) { it.made(definition.moving(chosen == Makes.CUT, definition.length)) }
-    }
-    NumberField("Distance", definition.length, positive, { written ->
-        session.update(feature) { it.made(definition.moving(definition.cuts, written)) }
-    })
-}
-
 // Said of a joint the others already hold.
 internal const val REDUNDANT = "Already fixed by the other joints: it changes nothing"
 
@@ -967,17 +937,6 @@ internal fun Session.rowsAcross(pattern: PatternFeature): Across {
 /** What a pattern or a mirror repeats, as the elements panel names it: the body picked, or the feature. */
 private fun Session.repeatedName(source: FeatureId, body: BodyId?): String =
     body?.let { bodyName(this, it.value) } ?: part.featureOrNull(source)?.name ?: source.value
-
-/** What [feature] makes with its volume, a sphere's or a script's, the choice keeping the targets it had. */
-@Composable
-private fun OperationChoice(session: Session, feature: FeatureId, operation: Operation) {
-    Choice("Type", Makes.entries, Makes.of(operation), Makes::label, Makes::icon) { chosen ->
-        val definition = checkNotNull(session.part.featureOrNull(feature)).definition
-        session.setDefinition(feature, definition.withOperation(chosen.operation(operation.targets ?: TargetScope())))
-    }
-    // Beside what it does, where that can leave its volumes in pieces.
-    ApartSwitch(session, feature, operation)
-}
 
 /** Marks the switch of a volume an element acts on, or is kept from, by the volume's id. */
 const val ACTS_ON = "acts-on"
@@ -1020,83 +979,6 @@ internal fun whyActsOn(reason: TargetReason): String = when (reason) {
     TargetReason.APART -> "Clear of its tool volume"
     TargetReason.SHARES_FACE -> "Shares a face with its tool volume"
     TargetReason.TOUCHES_ONLY -> "Only touches its tool volume"
-}
-
-/** A code volume: what it makes and with what, then the controls its code declares, then the code itself. */
-@Composable
-private fun CodeEditor(session: Session, feature: FeatureId, definition: CodeFeature) {
-    val source = definition.source
-    val drafted = session.drafts[feature]?.takeIf { it.source == source }?.value
-    var text by remember(feature, source) { mutableStateOf(drafted ?: TextFieldValue(source)) }
-    val write: (TextFieldValue) -> Unit = { value ->
-        text = value
-        if (value.text == source) session.drafts.remove(feature) else session.drafts[feature] = CodeDraft(source, value)
-    }
-    val run = {
-        session.drafts.remove(feature)
-        if (text.text != source) session.update(feature) { it.copy(definition = definition.copy(source = text.text)) }
-    }
-    OperationChoice(session, feature, definition.operation)
-    // Where what it makes stands: its Location, as everything's; the script's own zero only while it makes nothing.
-    if (!makesVolume(session, feature)) {
-        XyzField(LOCATION_ROW, definition.origin, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) {
-                index,
-                written,
-            ->
-            session.dragTo(feature, listOf(Change(Target.Origin(index), written)))
-        }
-    }
-    Targets(session, feature, definition.operation.targets)
-    FaceInputs(session, feature, definition)
-    SketchInputs(session, feature, definition)
-    ControlsSection(session, feature)
-    Heading("Code")
-    ScriptEditor(
-        text,
-        write,
-        session.scripts,
-        session.evaluation.parameters.inScope,
-        LocalCodeTheme.current,
-        run,
-        Modifier.fillMaxWidth().height(CODE_HEIGHT),
-        toParameter = { session.goToParameter(it) },
-        problem = session.evaluation.problems.firstOrNull { it.feature == feature && it.source != null }?.let { codeProblemOf(it, source) },
-    )
-    Button(onClick = run, enabled = text.text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
-}
-
-/**
- * The faces [feature]'s code reads, each input it declares a slot: the face bound to it, or none yet, and a face picked
- * on the model to bind it to, linked as an extrusion from a face is, so the code follows the face.
- */
-@Composable
-private fun FaceInputs(session: Session, feature: FeatureId, definition: CodeFeature) {
-    val inputs = session.scripts.inputNames(definition.source)
-    if (inputs.isEmpty()) return
-    Heading("Faces")
-    inputs.forEach { input ->
-        val picking = session.view.pickingFace == feature && session.view.pickingInput == input
-        Row(Modifier.fillMaxWidth().testTag("$FACE_INPUT:$input"), verticalAlignment = Alignment.CenterVertically) {
-            FieldLabel(input)
-            Caption(definition.inputs[input]?.let(session::describe) ?: "No face is picked", Modifier.weight(1f))
-            TextButton(onClick = {
-                session.view.pickingInput = input.takeIf { !picking }
-                session.view.pickingFace = feature.takeIf { !picking }
-            }) { Text(if (picking) "Picking a face" else "Pick a face") }
-        }
-    }
-}
-
-/** Marks a code feature's slot for each face input, followed by the input's name. */
-const val FACE_INPUT = "face-input"
-
-/** The controls [feature]'s code offers, each a value to set as what it holds is set. */
-@Composable
-private fun ControlsSection(session: Session, feature: FeatureId) {
-    val controls = session.controls(feature)
-    if (controls.isEmpty()) return
-    Heading("Controls")
-    controls.forEach { control -> ControlRow(control) { session.setControl(feature, control.id, it) } }
 }
 
 @Composable
@@ -1333,8 +1215,6 @@ private val FACE_SIDES = listOf("Width", "Height")
 
 /** Marks the link from a picked face to what made it. */
 const val MADE_BY = "made-by"
-
-private val CODE_HEIGHT = 220.dp
 
 // Sweeps a pair of stops from one to the other and back, the parts moving with it.
 private const val SWEEP = "Sweep between stops"

@@ -735,6 +735,36 @@ internal fun seenShader(batched: Boolean = false) =
     }
 
 /**
+ * Each opaque face's glow alone, its colour as strong as its intensity, and black where a face glows not, so a face in
+ * front still hides a glow behind it: what bloom spreads round what glows, and nothing lit, no highlight nor edge.
+ */
+internal fun glowShader(batched: Boolean = false) =
+    KslShader("dittoCAD glow", PipelineConfig(blendMode = BlendMode.DISABLED, cullMethod = CullMethod.CULL_BACK_FACES)) {
+        val states = texture2d(FACE_STATES)
+        val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
+        val id = interStageInt1()
+        vertexStage {
+            main {
+                val placement = placement(slots, { vertexAttrib(FaceCorner.slot) }) {
+                    Placement(modelMatrix().matrix, instanceAttribFloat1(BodyInstance.first.name).toInt1(), 1f.const)
+                }
+                id.input set placement.first + vertexAttrib(FaceCorner.face).toInt1()
+                val placed by cameraData().viewProjMat * placement.model * float4Value(vertexAttrib(FaceCorner.position), 1f.const)
+                outPosition set mix(OUTSIDE.const, placed, placement.shown)
+            }
+        }
+        fragmentStage {
+            main {
+                val at by id.output * TEXELS_PER_FACE.const
+                val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
+                val glow = float4Var(states.load(int2Value(x + 2.const, y), 0.const))
+                val rough = float4Var(states.load(int2Value(x + 3.const, y), 0.const))
+                colorOutput(glowing(glow, rough), 1f.const)
+            }
+        }
+    }
+
+/**
  * Faces drawn only where they are hidden: behind what is drawn there, and where the face seen there is not one of
  * them ([MEMBERS] by id, the seen face from [SEEN]), so a body selected whole never hides itself. A faint fill with
  * slanted stripes over it, running down and to the right across the screen, each edge softened over a pixel, as the

@@ -169,7 +169,10 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
         }
         return when (input) {
             is ToolInput.Size -> JsonPrimitive(expression(given.jsonPrimitive.content, input.dimension))
-            is ToolInput.Number -> JsonPrimitive(expression(given.jsonPrimitive.content, input.dimension))
+            is ToolInput.Number -> when (val checked = input.check(parameters)(given.jsonPrimitive.content)) {
+                is FieldCheck.Valid -> JsonPrimitive(checked.definition)
+                is FieldCheck.Invalid -> error("${input.about}: ${checked.reason}")
+            }
             is ToolInput.Choice -> given.also {
                 check(it.jsonPrimitive.content in input.options) { "${input.about} is one of ${input.options.joinToString()}" }
             }
@@ -197,7 +200,8 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
                     else -> check(input.picks == OnModel.FACE || input.picks == OnModel.ROUND_FACE) { "${input.about} takes no face" }
                 }
             }
-            is ToolInput.Picks, is ToolInput.Text, is ToolInput.Reading -> given
+            // The script is checked as it runs, where what fails in it is said as for any code.
+            is ToolInput.Picks, is ToolInput.Text, is ToolInput.Code, is ToolInput.Reading -> given
         }
     }
 
@@ -232,6 +236,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
                         "${input.about} ${written.jsonPrimitive.content} waits for a ${input.picks?.word?.lowercase()} picked on the model: give one"
                     }
                 is ToolInput.OnOff -> session.setDefinition(id, input.set(written.jsonPrimitive.boolean))
+                is ToolInput.Code -> session.setDefinition(id, input.set(written.jsonPrimitive.content))
                 is ToolInput.Point -> session.setDefinition(id, input.place(written.jsonArray.map { it.jsonPrimitive.content }))
                 is ToolInput.Operation -> {
                     val makes = Makes.entries.first { it.label == written.jsonPrimitive.content }

@@ -1,12 +1,23 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dittocad.code.units.Dimension
+import dittocad.model.document.CodeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.made
 import dittocad.viewport.FaceKey
 
 /** Sets size [input] of [feature] to [written], as its field does: through the parameter a shared one reads, or the one size path. */
@@ -24,7 +35,8 @@ internal fun Session.setNumber(feature: FeatureId, input: ToolInput.Number, writ
  */
 internal fun Session.setDefinition(feature: FeatureId, definition: FeatureDefinition) = update(feature) {
     val splits = definition.operation?.splits == true
-    it.copy(definition = definition, apart = if (splits != (it.definition.operation?.splits == true)) splits else it.apart)
+    // A face move is named anew for what it now is, an extension or a cut, where it kept the name it was given.
+    it.made(definition).copy(apart = if (splits != (it.definition.operation?.splits == true)) splits else it.apart)
 }
 
 /**
@@ -68,7 +80,7 @@ internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<T
             is ToolInput.Size -> NumberField(input.about, input.start, expressionCheck(scope, input.dimension), { written ->
                 session.setSize(feature, input, written)
             })
-            is ToolInput.Number -> NumberField(input.about, input.written, expressionCheck(scope, input.dimension), { written ->
+            is ToolInput.Number -> NumberField(input.about, input.written, input.check(scope), { written ->
                 session.setNumber(feature, input, written)
             })
             is ToolInput.Choice -> Choice(input.about, input.options, input.chosen, { it }) { option ->
@@ -91,6 +103,11 @@ internal fun DeclaredFields(session: Session, feature: FeatureId, values: List<T
                 }
                 // Beside what it does, where that can leave its volumes in pieces.
                 ApartSwitch(session, feature, input.operation)
+            }
+            is ToolInput.Code -> {
+                // What its code reads and declares stands over the code itself.
+                (session.part.featureOrNull(feature)?.definition as? CodeFeature)?.let { CodeBindings(session, feature, it) }
+                CodeField(session, feature, input)
             }
             is ToolInput.Targets -> Targets(session, feature, input.scope)
             is ToolInput.Reference -> ReferenceField(session, feature, input)
@@ -122,3 +139,37 @@ private fun ReferenceField(session: Session, feature: FeatureId, reference: Tool
         }
     }
 }
+
+/**
+ * A script's code, under its heading, edited as typed and kept as a draft until Run, which makes the definition
+ * [code] gives for it; what failed in it is marked where it is.
+ */
+@Composable
+private fun CodeField(session: Session, feature: FeatureId, code: ToolInput.Code) {
+    val source = code.source
+    val drafted = session.drafts[feature]?.takeIf { it.source == source }?.value
+    var text by remember(feature, source) { mutableStateOf(drafted ?: TextFieldValue(source)) }
+    val write: (TextFieldValue) -> Unit = { value ->
+        text = value
+        if (value.text == source) session.drafts.remove(feature) else session.drafts[feature] = CodeDraft(source, value)
+    }
+    val run = {
+        session.drafts.remove(feature)
+        if (text.text != source) session.setDefinition(feature, code.set(text.text))
+    }
+    Heading(code.about)
+    ScriptEditor(
+        text,
+        write,
+        session.scripts,
+        session.evaluation.parameters.inScope,
+        LocalCodeTheme.current,
+        run,
+        Modifier.fillMaxWidth().height(CODE_HEIGHT),
+        toParameter = { session.goToParameter(it) },
+        problem = session.evaluation.problems.firstOrNull { it.feature == feature && it.source != null }?.let { codeProblemOf(it, source) },
+    )
+    Button(onClick = run, enabled = text.text != source, modifier = Modifier.padding(vertical = 8.dp)) { Text("Run") }
+}
+
+private val CODE_HEIGHT = 220.dp

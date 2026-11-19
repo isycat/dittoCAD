@@ -778,9 +778,12 @@ object Commands {
             Command(viewCommand(view), "${view.title} view", VIEW, Icons.Outlined._3dRotation, available = { it.hasPart() }) {
                 it.session.view.turning = view.direction
             }
-        } + SelectionGroups.COMMANDS + QuickLists.COMMANDS + SketchCommands.ALL + DrawingCommands.ALL + RowCommands.ALL + MoveCommands.ALL +
+        } + SelectionGroups.COMMANDS + QuickLists.COMMANDS +
+        ElementsSearchCommands.ALL + SketchCommands.ALL + DrawingCommands.ALL +
+        RowCommands.ALL +
+        MoveCommands.ALL +
         RoleCommands.ALL +
-        ReportCommands.ALL + TabCommands.ALL
+        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL
 
     /** Every command, each tool that works on picks able to open and wait for them (owner report 641). */
     val STANDARD: List<Command> = UNWRAPPED.map(WaitingTools::waiting)

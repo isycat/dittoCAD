@@ -57,8 +57,8 @@ object ToolSchemas {
     fun required(input: ToolInput): Boolean = when (input) {
         is ToolInput.Picks -> input.waits
         is ToolInput.Text -> true
-        is ToolInput.Size, is ToolInput.Choice, is ToolInput.OnOff, is ToolInput.Point, is ToolInput.Operation, is ToolInput.Targets,
-        is ToolInput.Reference, is ToolInput.Number, is ToolInput.Reading,
+        is ToolInput.Size, is ToolInput.Choice, is ToolInput.OnOff, is ToolInput.Code, is ToolInput.Point, is ToolInput.Operation,
+        is ToolInput.Targets, is ToolInput.Reference, is ToolInput.Number, is ToolInput.Reading,
         -> false
     }
 
@@ -78,8 +78,16 @@ object ToolSchemas {
             if (input.waits) put("minItems", 1)
         }
         is ToolInput.Size -> number("${input.about}: ${written(input.dimension)}.", input.start)
-        is ToolInput.Number -> number("${input.about}: ${written(input.dimension)}.", input.written)
+        is ToolInput.Number -> {
+            val sign = if (input.positive) ", never negative" else ""
+            number("${input.about}: ${written(input.dimension)}$sign.", input.written)
+        }
         is ToolInput.Choice -> words("${input.about}.", input.options, input.chosen)
+        is ToolInput.Code -> buildJsonObject {
+            put("type", "string")
+            put("description", "The script, in dittoCAD's code: what it makes, from its own values and the part's parameters.")
+            put("default", input.source)
+        }
         is ToolInput.OnOff -> buildJsonObject {
             put("type", "boolean")
             put("description", "${input.about}: ${input.tip} Starts ${if (input.on) "on" else "off"}.")

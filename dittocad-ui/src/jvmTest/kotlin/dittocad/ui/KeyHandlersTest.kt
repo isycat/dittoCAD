@@ -66,6 +66,8 @@ class KeyHandlersTest {
         "ui/Dimensions.kt" to 1,
         // The key recorder: every key pressed is the binding being recorded.
         "ui/SettingsPage.kt" to 1,
+        // The one search box: Escape empties what is typed in it, then puts it away; every other key is the search.
+        "ui/SettingsSearch.kt" to 1,
         // The desktop window hands its keys to the app's dispatcher.
         "desktop/Main.kt" to 3,
     )

@@ -253,7 +253,13 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     // Listed by value: a document made anew, as each step of a drag makes it, composes this list again only when what it
     // lists changed, and each row in view reads what it says for itself.
-    val listed = remember(session) { derivedStateOf(structuralEqualityPolicy()) { session.listRows(opened, folded, folds.openedIn) } }
+    // Searched, the rows found by name, each with the rows it stands in, every one open; the folds themselves stay as they are.
+    val listed = remember(session) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val query = folds.search.orEmpty()
+            if (query.isBlank()) session.listRows(opened, folded, folds.openedIn) else session.rowsFound(query)
+        }
+    }
     val rows = listed.value
     val list = folds.list
     // The room for fold arrows at the list's own level, only where a row there folds (see RowLead).
@@ -289,63 +295,66 @@ fun ElementsContent(session: Session, openDrawing: (DrawingId) -> Unit = {}) {
     }
     CompositionLocalProvider(LocalRowCarry provides carry, LocalGutter provides gutter) {
         var tall by remember { mutableStateOf(0) }
-        Box(
-            Modifier.onGloballyPositioned {
-                origin = it.positionInWindow()
-                tall = it.size.height
-            },
-        ) {
-            // Only the rows in view are composed, laid out and drawn, however many the part has.
-            HintedLazyColumn(Modifier.padding(horizontal = 6.dp).testTag(ELEMENTS_LIST), list, after = PANEL_FOOT) {
-                items(rows, key = { it.key }, contentType = { ((it as? ListRow.Proxied)?.shown ?: it)::class }) { listed ->
-                    // Each row folds by one way, whatever it is (toggleFold): the row only says what it holds.
-                    when (val row = (listed as? ListRow.Proxied)?.shown ?: listed) {
-                        is ListRow.Proxied -> Unit
-                        is ListRow.InPart -> OtherPartRow(session, row)
-                        is ListRow.OfPart -> PartRow(session, row)
-                        is ListRow.OfAssembly -> AssemblyRow(session, row)
-                        is ListRow.OfDrawing -> DrawingRow(row.drawing) { openDrawing(row.drawing.id) }
-                        is ListRow.OfElement -> ElementRow(session, row)
-                        is ListRow.OfVolume -> {
-                            VolumeRowOf(session, row)
-                            // The sketch open lists what it is composed of under its own row, unless folded.
-                            if (row.fold != false) SketchElementRows(session, row.id, leadOf(row.depth + 1, gutter))
-                        }
-                        is ListRow.OfPieces -> PiecesRow(session, row)
-                        is ListRow.OfPiece -> PieceRow(session, row)
-                        is ListRow.OfHalf -> HalfRow(session, row)
-                    }
-                }
-            }
-            // Where a carried row would go between others; where what it builds on, or what builds on it, keeps it from
-            // going, the line in the warning colour, and why under it: a drop refused is no failure (owner report 618).
-            val held = carry.held
-            val accent = if (held == null) MaterialTheme.colorScheme.primary else WarningColour
-            carry.line?.let { (start, length) ->
-                Canvas(Modifier.matchParentSize().testTag(ROW_PLACE)) {
-                    val at = start - origin
-                    drawLine(accent, at, at + Offset(length, 0f), PLACE_LINE.toPx(), StrokeCap.Round)
-                }
-            }
-            carry.heldAt?.let { place ->
-                val at = place - origin
-                Text(
-                    held.orEmpty(),
-                    // Under the line, or over it where under would run past the foot of the list and be cut off.
-                    Modifier.layout { measurable, constraints ->
-                        val text = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                        val under = at.y.roundToInt()
-                        val over = under - text.height - (PLACE_LINE * 2).roundToPx()
-                        layout(text.width, text.height) {
-                            text.place(at.x.roundToInt(), if (under + text.height > tall && over >= 0) over else under)
+        Column {
+            folds.search?.let { query -> ElementsSearch(folds, query) }
+            Box(
+                Modifier.onGloballyPositioned {
+                    origin = it.positionInWindow()
+                    tall = it.size.height
+                },
+            ) {
+                // Only the rows in view are composed, laid out and drawn, however many the part has.
+                HintedLazyColumn(Modifier.padding(horizontal = 6.dp).testTag(ELEMENTS_LIST), list, after = PANEL_FOOT) {
+                    items(rows, key = { it.key }, contentType = { ((it as? ListRow.Proxied)?.shown ?: it)::class }) { listed ->
+                        // Each row folds by one way, whatever it is (toggleFold): the row only says what it holds.
+                        when (val row = (listed as? ListRow.Proxied)?.shown ?: listed) {
+                            is ListRow.Proxied -> Unit
+                            is ListRow.InPart -> OtherPartRow(session, row)
+                            is ListRow.OfPart -> PartRow(session, row)
+                            is ListRow.OfAssembly -> AssemblyRow(session, row)
+                            is ListRow.OfDrawing -> DrawingRow(row.drawing) { openDrawing(row.drawing.id) }
+                            is ListRow.OfElement -> ElementRow(session, row)
+                            is ListRow.OfVolume -> {
+                                VolumeRowOf(session, row)
+                                // The sketch open lists what it is composed of under its own row, unless folded.
+                                if (row.fold != false) SketchElementRows(session, row.id, leadOf(row.depth + 1, gutter))
+                            }
+                            is ListRow.OfPieces -> PiecesRow(session, row)
+                            is ListRow.OfPiece -> PieceRow(session, row)
+                            is ListRow.OfHalf -> HalfRow(session, row)
                         }
                     }
-                        .background(WarningContainer, MaterialTheme.shapes.small)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .testTag(ROW_HELD),
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                }
+                // Where a carried row would go between others; where what it builds on, or what builds on it, keeps it from
+                // going, the line in the warning colour, and why under it: a drop refused is no failure (owner report 618).
+                val held = carry.held
+                val accent = if (held == null) MaterialTheme.colorScheme.primary else WarningColour
+                carry.line?.let { (start, length) ->
+                    Canvas(Modifier.matchParentSize().testTag(ROW_PLACE)) {
+                        val at = start - origin
+                        drawLine(accent, at, at + Offset(length, 0f), PLACE_LINE.toPx(), StrokeCap.Round)
+                    }
+                }
+                carry.heldAt?.let { place ->
+                    val at = place - origin
+                    Text(
+                        held.orEmpty(),
+                        // Under the line, or over it where under would run past the foot of the list and be cut off.
+                        Modifier.layout { measurable, constraints ->
+                            val text = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                            val under = at.y.roundToInt()
+                            val over = under - text.height - (PLACE_LINE * 2).roundToPx()
+                            layout(text.width, text.height) {
+                                text.place(at.x.roundToInt(), if (under + text.height > tall && over >= 0) over else under)
+                            }
+                        }
+                            .background(WarningContainer, MaterialTheme.shapes.small)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag(ROW_HELD),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
         }
     }
@@ -482,7 +491,7 @@ private fun LinkMark(caption: String) = HoverTooltip(tooltip = { Tip(caption) })
  * laid out, picked, carried, folded and named the same way, whatever it stands for ([TreeRow]): what it is gives only
  * its icon, its name and what it offers.
  */
-private sealed interface ListRow {
+internal sealed interface ListRow {
     /** What tells the row from every other listed, whatever else of it changes. */
     val key: String
 
@@ -695,13 +704,26 @@ class TreeFolds {
 
     /** Where the list is scrolled to. */
     val list = LazyListState()
+
+    /** What the rows are searched for, while the search box stands over them; null while it is put away. */
+    var search: String? by mutableStateOf(null)
+
+    /** How many times the search was asked for: each time, its box takes the keyboard. */
+    var searchAsked by mutableStateOf(0)
+        private set
+
+    /** Opens the search over the rows, as it is, its box taking the keyboard. */
+    fun searchElements() {
+        if (search == null) search = ""
+        searchAsked++
+    }
 }
 
 /**
  * Every row the elements panel lists, top first: each part, under the one being edited the level of it open with every
  * element [opened] in it, a cutting plane's pieces after it, those [folded] left out, then the drawings.
  */
-private fun Session.listRows(
+internal fun Session.listRows(
     opened: Map<ElementId, Boolean>,
     folded: Map<String, Boolean>,
     openedIn: Map<String, Boolean>,

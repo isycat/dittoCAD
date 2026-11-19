@@ -43,7 +43,7 @@ class FinishPictureTest {
     private val shining = slab(halfway)
     private val mesh = Tessellator(0.02).mesh(shining).orThrow()
 
-    private fun frameOf(vararg bodies: SceneBody) = Scene(bodies.toList()).let { scene ->
+    private fun frameOf(vararg bodies: SceneBody, bloom: Boolean = false) = Scene(bodies.toList()).let { scene ->
         ModelFrame(
             scene,
             emptyList(),
@@ -51,6 +51,7 @@ class FinishPictureTest {
             Framing(camera, wide, high),
             Backdrop(BACKGROUND, null),
             emptyList(),
+            bloom = bloom,
         )
     }
 
@@ -109,6 +110,32 @@ class FinishPictureTest {
             assertEquals(unlit.channels(at)[0] + 60, lit.channels(at)[0], "the glow is added to the lit colour")
             assertEquals(unlit.channels(at)[1], lit.channels(at)[1], "and only where it glows")
         }
+    }
+
+    /**
+     * Bloom spreads a glow's light round it, over what is beside it, and costs nothing where it is off or nothing glows:
+     * none of its passes runs (counted, never timed).
+     */
+    @Test
+    fun bloomSpreadsAGlowRoundItAndRunsNoPassWhereOffOrNothingGlows() {
+        val lamp = body(BLACK, Finish(emissive = Rgb(0, 200, 255), roughness = 1.0, glowIntensity = 3.0))
+        val image = ReadbackImage()
+        val off = image.imageOf(frameOf(lamp)).pixels()
+        assertEquals(0, image.bloomPasses, "off, no pass runs")
+        val on = image.imageOf(frameOf(lamp, bloom = true)).pixels().also { writeImage("finish-bloom", it) }
+        assertEquals(3, image.bloomPasses, "on, with a face glowing: the glow and its blur across and down")
+        // Just outside the slab, where only the background is drawn: brighter with bloom than without.
+        val reference = Rasterizer().render(Scene(listOf(body(GREY))), camera, wide, high)
+        val beside = (0 until high).flatMap { y -> (0 until wide).map { x -> x to y } }.filter { (x, y) ->
+            reference.idAt(x, y) == 0 && listOf(-3 to 0, 3 to 0, 0 to -3, 0 to 3).any { (dx, dy) ->
+                x + dx in 0 until wide && y + dy in 0 until high && reference.idAt(x + dx, y + dy) != 0
+            }
+        }
+        fun blue(pixels: Pixels, at: Pair<Int, Int>) = pixels[at.first, at.second] and 0xff
+        val brighter = beside.count { blue(on, it) > blue(off, it) + 4 }
+        assertTrue(brighter > beside.size / 2, "the glow spreads beside the slab: $brighter of ${beside.size} pixels")
+        image.imageOf(frameOf(body(GREY), bloom = true))
+        assertEquals(0, image.bloomPasses, "on, with nothing glowing, no pass runs")
     }
 
     @Test

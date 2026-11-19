@@ -34,6 +34,7 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.SweepPath
+import dittocad.kernel.construct.pieces
 import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Line
@@ -1068,7 +1069,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         return known ?: watching(tolerance.linear).let { watched ->
             did.computations++
             val computed = Computation(feature, run, watched, ::volumesOf, outside.bodies).result().let {
-                if (feature.apart) it.apart(feature.id, tolerance) else it
+                if (feature.apart) it.apart(feature.id, bodies, tolerance) else it
             }.namingAmong(bodies)
             val said = if (computed.saysNothing) "" else "|$names"
             Remembered("$given|${watched.seen.joinToString()}$said", watched.seen.toList(), computed, names).also(results::add)
@@ -2448,11 +2449,13 @@ private class Computed(
 
 /**
  * The same result with each body that came apart into pieces given way to its pieces, each a derived body: a body it
- * made, made as its pieces; one it changed, emptied by them. A feature that failed made nothing to take apart.
+ * made, made as its pieces; one it changed, emptied by them, where it left it in more pieces than it stood in [before].
+ * A volume already in pieces that do not touch, as a bearing a file writes as its races and balls, stays one where the
+ * feature parted none of it. A feature that failed made nothing to take apart.
  */
-private fun Computed.apart(feature: FeatureId, tolerance: Tolerance): Computed {
+private fun Computed.apart(feature: FeatureId, before: Map<BodyId, Body>, tolerance: Tolerance): Computed {
     val done = outcome as? FeatureOutcome.Done ?: return this
-    val (kept, pieces) = apart(feature, bodies, tolerance)
+    val (kept, pieces) = apart(feature, bodies, tolerance) { id -> before[id]?.pieces(tolerance)?.size ?: 1 }
     if (pieces.isEmpty()) return this
     val split = pieces.values.map { it.from }.toSet()
     val made = pieces.keys.toList()

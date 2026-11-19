@@ -925,7 +925,7 @@ private fun Palette(workspace: Workspace) {
     val list = workspace.paletteList?.let(workspace.quickLists::at)
     val listed = list?.commands?.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id && it.available(workspace) } }
         ?: paletteCommands(workspace)
-    val items = listed.map { command ->
+    val item = { command: Command ->
         val look = command.lookIn(workspace)
         PaletteItem(
             command.listed(look.title),
@@ -933,10 +933,18 @@ private fun Palette(workspace: Workspace) {
             icon = look.icon,
             shortcut = keysReaching(workspace, command.id),
             keywords = command.keywords,
+            enabled = command.available(workspace),
         ) {
             workspace.recentCommands.ran(command.id)
             workspace.runCommand(command.id)
         }
+    }
+    val items = listed.map(item)
+    // The quick actions stand first while nothing is typed, numbered; one that cannot run here stands greyed, keeping its number.
+    val quick = if (list == null) {
+        workspace.quickActions.commands.mapNotNull { id -> workspace.commands.firstOrNull { it.id == id } }.map(item)
+    } else {
+        emptyList()
     }
     val found = if (list == null) workspace.front?.let(::partItems).orEmpty() else emptyList()
     val close = {
@@ -949,6 +957,7 @@ private fun Palette(workspace: Workspace) {
         onDismiss = close,
         placeholder =
         list?.let { "Search ${it.name}" } ?: "Search commands, elements, features and parameters",
+        quick = quick,
     )
 }
 

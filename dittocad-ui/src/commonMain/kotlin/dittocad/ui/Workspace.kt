@@ -153,6 +153,9 @@ class Workspace(
 
     /** The user's quick lists, each opening the palette on its commands alone. */
     val quickLists = QuickLists(preferences)
+
+    /** The commands at the top of the palette while nothing is typed in it, numbered. */
+    val quickActions = QuickActions(preferences)
     val panels = PanelPlaces(preferences)
     val viewing = Viewing(preferences)
     val motionSettings = MotionSettings(preferences)
