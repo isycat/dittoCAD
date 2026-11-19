@@ -44,6 +44,20 @@ class MovedBodyWorkTest {
     }
 
     @Test
+    fun aMeshMovedTwiceIsTheFirstMovedOnceAndReadsNoPointOfTheOneBetween() {
+        val mesh = Tessellator(0.01).mesh(block).orThrow()
+        val once = block.transformed(step)
+        val between = mesh.movedTo(once, block, step)
+        val turn = Transform.rotation(Vec3(0.0, 0.0, 1.0), 0.5)
+        val twice = between.movedTo(once.transformed(turn), once, turn)
+        val point = twice.faces[0].positions[0]
+        assertTrue(point.distanceTo(turn.point(mesh.faces[0].positions[0] + OFF)) < NEAR, "by both motions")
+        val motion = checkNotNull(twice.motion)
+        assertTrue(motion.source === mesh, "moved from the first")
+        assertTrue(motion.transform.point(mesh.faces[0].positions[0]).distanceTo(point) < NEAR, "which it says it is")
+    }
+
+    @Test
     fun aMovedBodysEdgesAndVerticesAreItsSourcesMovedInTheirOrder() {
         val moved = block.transformed(step)
         assertTrue(block.edges.zip(moved.edges).all { (a, b) -> b.midpoint.distanceTo(a.midpoint + OFF) < NEAR }, "each edge moved")

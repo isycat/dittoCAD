@@ -95,6 +95,9 @@ tasks.named<Test>("jvmTest") {
     providers.gradleProperty("assemblyFile").orNull?.let { file ->
         systemProperty("dittocad.assemblyFile", file)
         outputs.upToDateWhen { false }
+        // A real assembly needs the room the app has: a test's own 512 MB ran out on the owner's RC buggy, its 642 parts
+        // open, and took the test process down after its report was written (2026-11-19).
+        maxHeapSize = "6g"
     }
     // PartClickWhileOpeningTest picks the part of the given file named -PclickPart=<name> as it opens.
     providers.gradleProperty("clickPart").orNull?.let { systemProperty("dittocad.clickPart", it) }

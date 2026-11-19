@@ -93,6 +93,13 @@ enum class SettingsSection(val title: String, val icon: ImageVector) {
 fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
     var section by remember { mutableStateOf(SettingsSection.GENERAL) }
     var query by remember { mutableStateOf("") }
+    // Opened to find one setting, as a command for it does: searched for it.
+    LaunchedEffect(workspace.settingsSearched) {
+        workspace.settingsSearched?.let {
+            query = it
+            workspace.settingsSearched = null
+        }
+    }
     AppLayout(
         tabs = SettingsSection.entries.map { AppTabItem(it.title) { Icon(it.icon, null) } },
         selectedTabIndex = section.ordinal,

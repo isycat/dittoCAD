@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.math.Vec3
@@ -69,5 +70,39 @@ class RotateAboutClickedLineTest {
         assertEquals(70.0, turned.max.x - turned.min.x, 1e-6)
         assertEquals(20.0, turned.max.y - turned.min.y, 1e-6)
         assertEquals(40.0, turned.max.z - turned.min.z, 1e-6)
+    }
+
+    @Test
+    fun aDigitTypedAfterThePauseThatTakesTheFirstLiveIsKept() = uiTest {
+        sample.view.select(Selection.Body(plate))
+        setContent { App(workspace) }
+        waitForIdle()
+        assertEquals(true, workspace.runKeys("R"))
+        waitForIdle()
+        val at = pixel(Vec3(35.0, 0.0, 20.0))
+        view().performMouseInput { moveTo(at) }
+        waitForIdle()
+        view().performMouseInput { click(at) }
+        waitForIdle()
+        val field = onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SIZE_EDITOR)))
+        field.performTextInput("9")
+        // Typing pauses, as a slow machine makes it: the 9 is taken live, the model turned by it.
+        mainClock.advanceTimeBy(PAUSE_MILLIS)
+        waitForIdle()
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SIZE_EDITOR))).performTextInput("0")
+        waitForIdle()
+        onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag(SIZE_EDITOR))).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        val turned = sample.evaluation.bodies.getValue(plate).bounds
+        assertEquals(20.0, turned.max.y - turned.min.y, 1e-6, "90 typed, a quarter turn")
+        assertEquals(40.0, turned.max.z - turned.min.z, 1e-6)
+        sample.undo()
+        waitForIdle()
+        val back = sample.evaluation.bodies.getValue(plate).bounds
+        assertEquals(40.0, back.max.y - back.min.y, 1e-6, "one undo takes the whole turn back, the 9 taken live with it")
+    }
+
+    private companion object {
+        const val PAUSE_MILLIS = 1_000L
     }
 }

@@ -25,7 +25,7 @@ $uiEdits = @($cfg.UiEdits | Where-Object { $_ -and (Test-Path $_.File) })
 # Edits that build their own model in a new document, run on every deploy whatever the settings name (UiTurnChecks.kt,
 # UiPivotChecks.kt, UiElementChecks.kt, UiReportChecks.kt, UiImportChecks.kt, UiParameterChecks.kt, UiSlicerChecks.kt, UiLiveImportChecks.kt). A deploy runs the script it started with: edits added here
 # run from the deploy after the one that fetched them.
-$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'delete-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material', 'default-material', 'labels-whole', 'search-and-quick-actions', 'fillet-halves', 'face-arrow-foreshortened', 'face-arrow-outlined', 'send-to-slicer', 'live-imports')
+$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'delete-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material', 'default-material', 'labels-whole', 'search-and-quick-actions', 'fillet-halves', 'face-arrow-foreshortened', 'face-arrow-outlined', 'send-to-slicer', 'live-imports', 'shading')
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
@@ -141,6 +141,17 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
     if ($failure -and $e.Blocks -and -not $unknown) { $checks = @($checks) + $failure }
     elseif ($failure) { $probation = @($probation) + "PROBATION $($e.Edits -join ', ') failed, not blocking: $failure" }
     elseif (-not $e.Blocks) { $promoted = @($promoted) + $e.Edits[0]; Add-Content $passedFile $e.Edits[0] }
+}
+# Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
+# on probation until it has passed on this PC, as the edits above are.
+$windowEdits = @('fillet-enter')
+foreach ($w in $windowEdits) {
+    $failure = Run-Java "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w))
+    $log = Join-Path $home_ "window-edit-$w.log"
+    $unknown = $failure -and (Select-String -Path $log, "$log.err" -Pattern 'unknown --ui-edit' -Quiet -ErrorAction SilentlyContinue) -and -not ($core -contains $w)
+    if ($failure -and (Blocks $w) -and -not $unknown) { $checks = @($checks) + $failure }
+    elseif ($failure) { $probation = @($probation) + "PROBATION $w failed, not blocking: $failure" }
+    elseif (-not (Blocks $w)) { $promoted = @($promoted) + $w; Add-Content $passedFile $w }
 }
 $promoted | ForEach-Object { "PROMOTED ${_}: passed for the first time and blocks from now on; add it to tools\deploy\core-checks.txt" }
 $probation

@@ -1,11 +1,13 @@
 package dittocad.ui
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.LightMode
 
 /** The view's settings as commands, to find by Ctrl+Space and to bind keys to, as the view menu offers them. */
 object ViewCommands {
     const val BLOOM = "view.bloom"
+    const val BLACK_LEVEL = "view.black-level"
 
     val ALL: List<Command> = listOf(
         Command(
@@ -15,5 +17,7 @@ object ViewCommands {
             Icons.Outlined.LightMode,
             looks = { workspace -> Look(if (workspace.viewing.bloom) "Bloom off" else "Bloom on", Icons.Outlined.LightMode) },
         ) { it.viewing.showBloom(!it.viewing.bloom, it.documents) },
+        // A level is set where it is shown: the command opens Settings on it.
+        Command(BLACK_LEVEL, BLACK_LEVEL_TITLE, Commands.VIEW, Icons.Outlined.Contrast) { it.openSettings(BLACK_LEVEL_TITLE) },
     )
 }

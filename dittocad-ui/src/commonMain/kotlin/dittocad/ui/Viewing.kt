@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import dittocad.code.Checked
 import dittocad.code.units.Dimension
 import dittocad.model.evaluation.evaluateExpression
+import dittocad.viewport.BLACK_LEVEL
+import dittocad.viewport.BLACK_LEVEL_MOST
 import dittocad.viewport.Projection
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
@@ -61,6 +63,20 @@ class Viewing(private val preferences: Preferences) {
             preferences[BLOOM] = if (shown) "on" else "off"
         }
     private var bloomOn: Boolean by mutableStateOf(preferences[BLOOM] != "off")
+
+    /**
+     * The grey black materials scatter light as, so a black part's faces still read by their turn to the lights: from
+     * none to [BLACK_LEVEL_MOST]; [BLACK_LEVEL] at first; kept between runs as it is set.
+     */
+    var blackLevel: Float
+        get() = blackLevelNow
+        internal set(level) {
+            blackLevelNow = level.coerceIn(0f, BLACK_LEVEL_MOST)
+            preferences[BLACK_LEVEL_KEY] = blackLevelNow.toString()
+        }
+    private var blackLevelNow: Float by mutableStateOf(
+        preferences[BLACK_LEVEL_KEY]?.toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(0f, BLACK_LEVEL_MOST) ?: BLACK_LEVEL,
+    )
 
     /** Whether what is selected shows through what is in front of it; on at first. */
     var selectionThrough: Boolean by mutableStateOf(preferences[THROUGH] != "off")
@@ -203,6 +219,7 @@ class Viewing(private val preferences: Preferences) {
         session.view.orbitAbout = orbitAbout
         session.view.grid = grid
         session.view.bloom = bloom
+        session.view.blackLevel = blackLevel
         session.view.selectionThrough = selectionThrough
         session.view.handleShow = handleShow
         session.view.smoothing = smoothing
@@ -216,6 +233,7 @@ class Viewing(private val preferences: Preferences) {
         const val ORBIT = "view.orbit"
         const val GRID = "view.grid"
         const val BLOOM = "view.bloom"
+        const val BLACK_LEVEL_KEY = "view.black-level"
         const val THROUGH = "view.selection-through"
         const val ORTHO_FACE_ON = "view.ortho-face-on"
         const val ORTHO_WITHIN = "view.ortho-within"
@@ -385,6 +403,15 @@ fun Viewing.showBloom(shown: Boolean, parts: List<Session>) {
     bloom = shown
     parts.forEach(::applyTo)
 }
+
+/** Black materials scatter light as the grey [level], in every one of [parts] and the parts opened after. */
+fun Viewing.showBlackLevel(level: Float, parts: List<Session>) {
+    blackLevel = level
+    parts.forEach(::applyTo)
+}
+
+/** What Settings and the commands call the grey black materials scatter light as. */
+const val BLACK_LEVEL_TITLE = "Black level"
 
 /** What the view menu, Settings and the commands call bloom: what glows spreading its light round it. */
 const val BLOOM_TITLE = "Bloom"

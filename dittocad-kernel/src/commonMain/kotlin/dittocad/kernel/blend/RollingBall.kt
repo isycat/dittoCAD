@@ -29,6 +29,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -61,20 +62,47 @@ internal class RollingBall(
 
     val convex: Boolean = (intoFirst dot second.normalAt(middle)) < 0.0
 
-    /** The ball's centre beside the edge's middle, as the faces' tangent planes there place it. */
+    private fun offsetOf(face: Face): Surface = face.surface.offset(size * (if (convex) -1.0 else 1.0) * (if (face.forward) 1.0 else -1.0))
+
+    private val firstOffset = offsetOf(first)
+    private val secondOffset = offsetOf(second)
+
+    /**
+     * The ball's centre beside the edge's middle: first as the faces' tangent planes there place it, then carried by
+     * Newton's steps onto both faces' offsets, across the edge. Where the faces meet at a shallow angle the planes place
+     * it poorly: a hole that only just breaks through a face, its wall 25° off it, has its 0.4 mm ball touch both over a
+     * millimetre from the lip. Where the steps do not settle, the planes' place stands.
+     */
     private val nearCentre: Vec3 = run {
         val bisector = (intoFirst + intoSecond).normalized()
         val half = (intoFirst dot bisector).coerceIn(-1.0, 1.0)
-        middle + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE)))
+        settled(middle + bisector * (size / sqrt(maxOf(1.0 - half * half, Double.MIN_VALUE))))
     }
 
-    private fun offsetOf(face: Face): Surface = face.surface.offset(size * (if (convex) -1.0 else 1.0) * (if (face.forward) 1.0 else -1.0))
+    /** [start] carried onto both offsets, each step the least move that meets both as their tangent planes have it. */
+    private fun settled(start: Vec3): Vec3 = generateSequence(start, ::stepped).take(SETTLING_STEPS).firstOrNull(::onBoth) ?: start
+
+    private fun onBoth(at: Vec3): Boolean = listOf(firstOffset, secondOffset).all {
+        abs(it.signedDistance(at)) <= tolerance.linear * SETTLED
+    }
+
+    /** One Newton's step from [at] towards both offsets: the step α a + β b with a·step and b·step closing each gap; null where none. */
+    private fun stepped(at: Vec3): Vec3? {
+        val (gapFirst, gapSecond) = firstOffset.signedDistance(at) to secondOffset.signedDistance(at)
+        val a = firstOffset.normal(firstOffset.parameters(at))
+        val b = secondOffset.normal(secondOffset.parameters(at))
+        val across = a dot b
+        val det = 1.0 - across * across
+        val alpha = (-gapFirst + across * gapSecond) / det
+        val beta = (-gapSecond + across * gapFirst) / det
+        return (at + a * alpha + b * beta).takeIf { det > tolerance.angular * tolerance.angular && it.isFinite }
+    }
 
     /** The ball's centre path: the branch of the offsets' meeting nearest the edge. */
     val path: Curve = run {
-        val reach = Vec3(1.0, 1.0, 1.0) * (size * REGION_IN_RADII)
-        val region = Aabb(edge.bounds.min - reach, edge.bounds.max + reach)
-        val meeting = intersect(offsetOf(first), offsetOf(second), tolerance, region)
+        val reach = size * REGION_IN_RADII
+        val region = Aabb(edge.bounds.min, edge.bounds.max).including(nearCentre).grown(reach)
+        val meeting = intersect(firstOffset, secondOffset, tolerance, region)
         val curves = (meeting as? SurfaceIntersection.Curves)?.curves.orEmpty().filter { !edge.isClosed || it.period != null }
         curves.minByOrNull { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) }
             ?.takeIf { it.point(it.parameter(nearCentre)).distanceTo(nearCentre) <= size }
@@ -224,5 +252,9 @@ internal class RollingBall(
 
     private companion object {
         const val REGION_IN_RADII = 3.0
+
+        /** The most Newton's steps the ball's centre is carried onto the offsets in, and how near it then lies, in resolutions. */
+        const val SETTLING_STEPS = 50
+        const val SETTLED = 1e-3
     }
 }

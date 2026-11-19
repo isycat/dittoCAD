@@ -36,6 +36,7 @@ import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.partsWithin
 import dittocad.model.evaluation.sourceOf
 import dittocad.viewport.Annotation
+import dittocad.viewport.BLACK_LEVEL
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
@@ -226,7 +227,10 @@ class PartView(internal val session: Session) {
     // Each other part's volumes as last drawn: the scene they were drawn from, where they stood, and them as drawn there.
     private val theirsDrawn = HashMap<PartId, Triple<Scene, Transform, List<SceneBody>>>()
 
-    /** Meshes of other parts moved to where they stand, over the view's life: what a drag costs in drawing, counted. */
+    /**
+     * Meshes of other parts moved to where they stand for the view, over its life, here or with the evaluation that
+     * made them: what a drag costs in drawing, counted.
+     */
     internal var meshesMoved = 0
         private set
 
@@ -255,13 +259,14 @@ class PartView(internal val session: Session) {
             // the last drawing is drawn as it was, so a drag moves the meshes of the parts it moves alone.
             val placed = session.seenFromActive(part.id)
             val result = session.resultOf(part.id)
+            // Placed with the evaluation, off the window's thread, where it placed them as they stand now: a large file
+            // opened placed every part's volumes in the one frame that took its result in (the RC buggy's, 327 MB).
             val bodies = theirsDrawn[part.id]?.takeIf { (scene, at, _) -> scene === result.scene && at == placed }?.third
-                ?: result.scene.bodies.map(result.painting::outsideContext).map {
-                    val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
-                    val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed).also { meshesMoved++ }
-                    val id = "$OTHER_PART${part.id.value}$PART_MARK${it.id}"
-                    SceneBody(id, body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes)
-                }.also { theirsDrawn[part.id] = Triple(result.scene, placed, it) }
+                ?: (
+                    session.placedAhead(part.id, result.scene, placed)?.also { meshesMoved += it.moved }?.bodies
+                        ?: placedAmongOthers(part.id, result, placed) { meshesMoved++ }
+                    )
+                    .also { theirsDrawn[part.id] = Triple(result.scene, placed, it) }
             bodies.map { it to part.id }
         }
         val all = own + theirs.map { it.first }
@@ -604,6 +609,9 @@ class PartView(internal val session: Session) {
 
     /** Whether what glows spreads its light round it (bloom). */
     var bloom: Boolean by mutableStateOf(true)
+
+    /** The grey black materials scatter light as ([dittocad.viewport.Look.blackLevel]). */
+    var blackLevel: Float by mutableStateOf(BLACK_LEVEL)
 
     /** What the view turns about. */
     var orbitAbout: OrbitAbout by mutableStateOf(OrbitAbout.SELECTION)
@@ -1001,6 +1009,18 @@ fun Session.hasContext(feature: FeatureId): Boolean = evaluation.featureBodies[f
 
 // Between a part's id and its body's in the ids of the bodies of parts not being edited.
 private const val PART_MARK = ":"
+
+/**
+ * Part [part]'s volumes as [result] made them, drawn among the other parts where [placed] puts them, each under an id of
+ * its own, in the part's colour; [moved] told of each mesh moved there.
+ */
+internal fun placedAmongOthers(part: PartId, result: Session.PartResult, placed: Transform, moved: () -> Unit = {}): List<SceneBody> =
+    result.scene.bodies.map(result.painting::outsideContext).map {
+        val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
+        val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed).also { moved() }
+        val id = "$OTHER_PART${part.value}$PART_MARK${it.id}"
+        SceneBody(id, body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes)
+    }
 
 // What the id of each body of a part not being edited starts with.
 private const val OTHER_PART = "part:"

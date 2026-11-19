@@ -25,8 +25,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.delay
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 /**
  * A value being edited in a field: what it holds as typed, from [shown], the [definition] as the field writes it, and
@@ -148,8 +146,8 @@ internal fun rememberValueEdit(
  */
 @Composable
 internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
-    // When the field took the keyboard, while the click that gave it may still be putting its caret down.
-    var selectingSince by remember { mutableStateOf<TimeMark?>(null) }
+    // The click that gave the field the keyboard, whose caret gives way to the value selected.
+    val click = remember { FocusClick() }
     val home = LocalHome.current
     val goTo = LocalGoToParameter.current
     // Ctrl+click on a name goes to it once the click has put the caret there.
@@ -166,8 +164,6 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 if (event.type == PointerEventType.Press && event.keyboardModifiers.isCtrlPressed) ctrlClicked = true
-                // The click that focused it puts its caret down as it is let go, however long it was held.
-                if (event.type == PointerEventType.Release && selectingSince != null) selectingSince = TimeSource.Monotonic.markNow()
                 val at = event.changes.first().position
                 lit = layout?.takeIf { event.keyboardModifiers.isCtrlPressed && event.type != PointerEventType.Exit }?.let { laid ->
                     val offset = laid.getOffsetForPosition(Offset(at.x - textLeft(box, text), laid.size.height / 2f))
@@ -197,15 +193,14 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
         { next ->
             val value = edit.value
             // Just focused, the caret the click put down gives way to the value selected, but for Ctrl+click.
-            val placing = selectingSince?.let { it.elapsedNow() < SELECTING } == true && next.text == value.text && !ctrlClicked
+            val placing = click.yields(next.text == value.text) && !ctrlClicked
             edit.value = if (placing) next.copy(selection = valueRange(next.text)) else next
-            if (next.text != value.text || !placing) selectingSince = null
             if (ctrlClicked) {
                 ctrlClicked = false
                 nameAt(next.text, next.selection.start)?.let(goTo)
             }
         },
-        modifier.onGloballyPositioned { box = it }.then(keys).then(ctrlClicks).onFocusChanged { state ->
+        modifier.onGloballyPositioned { box = it }.then(keys).then(ctrlClicks).then(click.watching()).onFocusChanged { state ->
             if (edit.focused && !state.isFocused) {
                 if (edit.result is FieldCheck.Valid) edit.commit(entered = false) else edit.putBack()
                 // Let go, it keeps no selection.
@@ -213,7 +208,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
             }
             if (!edit.focused && state.isFocused) {
                 edit.value = edit.value.copy(selection = valueRange(edit.value.text))
-                selectingSince = TimeSource.Monotonic.markNow()
+                click.focused()
             }
             edit.focused = state.isFocused
         },

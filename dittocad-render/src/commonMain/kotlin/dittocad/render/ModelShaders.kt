@@ -173,13 +173,16 @@ private const val HIGHLIGHT = 0.1f
 private const val SHARPNESS = 24f
 private const val LEVELS = 255f
 
+/** The grey a black material scatters light as ([dittocad.viewport.Look.blackLevel]), as the frame sets it. */
+internal const val BLACK_LIFT = "uBlackLift"
+
 /**
- * How dark materials are lit: one whose colour's luminance is under [DARK_UNTIL] scatters as if up to [DARK_LIFT] grey
- * were added to it, the most for black, and mirrors the studio by [DARK_MIRRORS] of a dielectric's reflectance, from
- * [DARK_GLOSS] seen square on to all of it seen edge on: black parts show their form as dark greys by each face's turn.
+ * How dark materials are lit: one whose colour's luminance is under [DARK_UNTIL] scatters as if up to the black
+ * level's grey ([BLACK_LIFT]) were added to it, the most for black, and mirrors the studio by [DARK_MIRRORS] of a
+ * dielectric's reflectance, from [DARK_GLOSS] seen square on to all of it seen edge on: black parts show their form as
+ * dark greys by each face's turn.
  */
 private const val DARK_UNTIL = 0.25f
-private const val DARK_LIFT = 0.13f
 private const val DARK_GLOSS = 0.04f
 private const val DARK_MIRRORS = 0.6f
 
@@ -332,6 +335,7 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
     val toEye = uniformFloat3(TO_EYE)
     val halfway = uniformFloat3(HALFWAY)
     val sight = Seen(uniformFloat3(EYE), toEye, uniformFloat1(PARALLEL), uniformFloat3(UP), halfway)
+    val blackLevel = uniformFloat1(BLACK_LIFT)
     val states = texture2d(FACE_STATES)
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
     val diffuse = interStageFloat1()
@@ -371,7 +375,7 @@ internal fun faceShader(seeThrough: Boolean, batched: Boolean = false) = KslShad
             // by their turn to the lights; one as light as [DARK_UNTIL] or lighter scatters as its colour says alone.
             val shade by dot(own.rgb, float3Value(LUMA_RED, LUMA_GREEN, LUMA_BLUE))
             val dark by 1f.const - min(shade / DARK_UNTIL.const, 1f.const)
-            val lifted by own.rgb + float3Value(DARK_LIFT, DARK_LIFT, DARK_LIFT) * (dark * dark)
+            val lifted by own.rgb + float3Value(blackLevel, blackLevel, blackLevel) * (dark * dark)
             // And mirrors the studio a little, as a dark plastic's gloss does, more as it is seen edge on.
             val glancing by 1f.const - max(dot(normalize(turned.output), sight.toEye), 0f.const)
             val gloss by (dark * dark) * (DARK_GLOSS.const + (1f.const - DARK_GLOSS.const) * pow(glancing, 5f.const)) *

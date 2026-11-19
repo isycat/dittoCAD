@@ -376,6 +376,7 @@ class ModelView(cullLines: Boolean = true) {
             Sight(eye.toVec3f(), camera.orthographic, camera.up.toVec3f()),
             // As wide as the look says, in the picture's pixels: more of them where it is drawn larger than the view.
             EdgeStyle(edgeRgb, (frame.look.lineWidth * frame.smoothing.scale).toFloat(), pictureSize(frame), frame.look.tangentEdges.shows),
+            frame.look.blackLevel,
         )
         if (seen.isEnabled) {
             seen.drawAt(frame.framing.width * frame.smoothing.scale, frame.framing.height * frame.smoothing.scale, eyes)
@@ -545,7 +546,7 @@ private fun pictureSize(frame: ModelFrame) =
 private class EdgeStyle(val rgb: Vec3f, val width: Float, val picture: Vec2f, val tangentShows: Float)
 
 /** What a frame's bodies are drawn with, as their shaders take it. */
-private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle)
+private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle, val blackLevel: Float)
 
 /** A body's mesh as the GPU holds it: the [source] mesh uploaded, and the rigid [motion] it is drawn under, if any. */
 private class Placed(val source: BodyMesh, val motion: Transform?)
@@ -642,6 +643,7 @@ private class BodyShaders(private val states: FaceStates) {
                     shader.bindUniformFloat3(EYE).set(sight.eye)
                     shader.bindUniformFloat1(PARALLEL).set(if (sight.parallel) 1f else 0f)
                     shader.bindUniformFloat3(UP).set(sight.up)
+                    shader.bindUniformFloat1(BLACK_LIFT).set(shading.blackLevel)
                 }
                 Drawing.LINES -> shader.shadeLines(shading)
                 Drawing.SEEN, Drawing.GLOW -> Unit

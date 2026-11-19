@@ -189,13 +189,23 @@ private fun Modifier.lighting(session: Session, shows: Selection): Modifier = po
 }
 
 /**
- * [pick] picked from the list as a click on it would pick it: in an edit context, added to what the feature acts on or
- * taken away where it has it, as a click there does (owner report 394); elsewhere selected, Shift [adding] it.
+ * [pick] chosen from the list: in an edit context, added to what the feature acts on or taken away where it has it, as a
+ * click there does (owner report 394); elsewhere exactly what was chosen is selected, Shift [adding] it, never what it is
+ * in: a face chosen while the document is looked at whole is that face, where a click on it picks its part.
  */
 internal fun Session.pickThrough(pick: Pick, adding: Boolean) {
     val feature = view.inContext?.takeIf { view.sketch.feature == null }?.feature
     val input = feature?.let { inputAt(it, Under(pick)) }
-    if (feature != null && input != null) toggleInput(feature, input) else view.select(pick, adding)
+    val face = (pick as? Pick.OnFace)?.key?.takeIf { !view.inPart }
+    when {
+        feature != null && input != null -> toggleInput(feature, input)
+        face != null -> view.select(
+            view.selection.picks.takeIf { adding }
+                ?.let { now -> picked(if (face in now.faces) now.faces - face else now.faces + face, now.edges, now.vertices, now.datums) }
+                ?: Selection.Faces(listOf(face)),
+        )
+        else -> view.select(pick, adding)
+    }
 }
 
 /** What picking [pick] selects. */

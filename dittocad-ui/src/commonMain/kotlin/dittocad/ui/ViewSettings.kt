@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.components.Dropdown
 import com.isycat.compose.components.DropdownOption
+import dittocad.viewport.BLACK_LEVEL_MOST
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
 
@@ -51,6 +52,15 @@ internal fun ColumnScope.ViewSettings(workspace: Workspace) {
     }
     SwitchRow("Grid", viewing.grid, "$VIEW_SETTING:GRID") { viewing.showGrid(it, parts) }
     SwitchRow(BLOOM_TITLE, viewing.bloom, "$VIEW_SETTING:BLOOM") { viewing.showBloom(it, parts) }
+    // Set live as it is dragged or typed, every part's view with it.
+    SettingRow(BLACK_LEVEL_TITLE) {
+        Level(
+            BLACK_LEVEL_TITLE,
+            viewing.blackLevel.toDouble(),
+            Modifier.width(LEVEL_SETTING_WIDTH).testTag("$VIEW_SETTING:BLACK_LEVEL"),
+            most = BLACK_LEVEL_MOST.toDouble(),
+        ) { viewing.showBlackLevel(it.toFloat(), parts) }
+    }
     // The edges between faces that meet smoothly, as a fillet's with the faces it rounds between.
     SettingRow(TANGENT_EDGES_TITLE) {
         Pills(TangentEdges.entries.map { it to it.title }, viewing.tangentEdges, { "$TANGENT_EDGES_TAG:${it.name}" }) {
@@ -122,3 +132,4 @@ const val SMOOTHING_TAG = "settings:smoothing"
 
 private val SETTING_ROW = 48.dp
 private val PROJECTION_WIDTH = 260.dp
+private val LEVEL_SETTING_WIDTH = 260.dp

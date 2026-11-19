@@ -27,6 +27,12 @@ object Glyphs {
         "M3 3h2v16h14V3h2v18H3V3zm4 0h2v2H7V3zm4 0h2v2h-2V3zm4 0h2v2h-2V3z",
     )
 
+    /** A slot: a straight band with round ends, as the Slot tool draws, outlined as Material's crop shapes are. */
+    val Slot: ImageVector = glyph(
+        "Slot",
+        "M7 7h10a5 5 0 0 1 0 10H7a5 5 0 0 1 0-10zm0 2a3 3 0 0 0 0 6h10a3 3 0 0 0 0-6H7z",
+    )
+
     private fun glyph(name: String, path: String): ImageVector =
         ImageVector.Builder(name, SIZE.dp, SIZE.dp, SIZE, SIZE).addPath(addPathNodes(path), fill = SolidColor(Color.Black)).build()
 

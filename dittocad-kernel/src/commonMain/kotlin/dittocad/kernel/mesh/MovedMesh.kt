@@ -17,23 +17,30 @@ fun BodyMesh.movedTo(body: Body): BodyMesh {
 
 /**
  * This mesh of [source] as the mesh of [body], [source] moved by [transform]: for a body that was itself moved, whose
- * [motion][Body.motion] names the body it was first moved from, not [source].
+ * [motion][Body.motion] names the body it was first moved from, not [source]. A mesh moved already is moved again from
+ * the one it was moved from, the two motions as one, as a body moved twice is ([Body.transformed]): what is read of the
+ * mesh moves the first one's points once, and no point of the one between is moved to be read (a part's placed meshes
+ * moved again outside its context moved every point of every part on the window's thread to bound its faces for picking).
  */
-fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh = BodyMesh(
-    faces.mapIndexed { index, mesh ->
-        FaceMesh(
-            body.faces[placeOf(mesh.face, source.faces, index)],
-            MovedPoints(mesh.positions, transform::point),
-            MovedPoints(mesh.normals, transform::direction),
-            mesh.triangles,
-            mesh.passing,
-        )
-    },
-    edges.mapIndexed { index, line ->
-        EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], MovedPoints(line.points, transform::point))
-    },
-    MeshMotion(this, transform),
-)
+fun BodyMesh.movedTo(body: Body, source: Body, transform: Transform): BodyMesh {
+    val (from, by) = motion?.let { it.source to (transform after it.transform) } ?: (this to transform)
+    return BodyMesh(
+        faces.mapIndexed { index, mesh ->
+            val first = from.faces[index]
+            FaceMesh(
+                body.faces[placeOf(mesh.face, source.faces, index)],
+                MovedPoints(first.positions, by::point),
+                MovedPoints(first.normals, by::direction),
+                mesh.triangles,
+                mesh.passing,
+            )
+        },
+        edges.mapIndexed { index, line ->
+            EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], MovedPoints(from.edges[index].points, by::point))
+        },
+        MeshMotion(from, by),
+    )
+}
 
 /**
  * Where [item] stands in [all]: found by identity, first at [guess], where a mesh lists the faces or edges of its body in

@@ -373,4 +373,5 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     HOLD_MENUS to UiRun::holdMenus,
     SEND_TO_SLICER_CHECK to UiRun::sendToSlicer,
     LIVE_IMPORTS to UiRun::liveImports,
+    SHADING_CHECK to UiRun::shading,
 )

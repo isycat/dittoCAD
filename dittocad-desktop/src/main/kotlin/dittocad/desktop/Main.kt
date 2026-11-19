@@ -96,7 +96,7 @@ private fun runCheck(launch: Launch) {
     launch.gpuCheck?.let { gpuCheck(it, launch.files) }
     if (launch.mcpCheck) mcpCheck(launch.files)
     launch.uiCheck?.let { uiCheck(it, launch.files, launch.uiEdits) }
-    if (launch.windowCheck) windowCheck(launch.files)
+    if (launch.windowCheck) windowCheck(launch.files, launch.uiEdits)
 }
 
 /**

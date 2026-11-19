@@ -6,7 +6,9 @@ package dittocad.viewport
  * - [edges]: the colour edges are drawn in;
  * - [lineWidth]: the edges' width in pixels, where the drawing takes one;
  * - [sheets]: each sheet's colour, as ARGB, its alpha the most of it that shows, in the order the sheets were given;
- * - [tangentEdges]: how the edges between faces that meet smoothly are drawn.
+ * - [tangentEdges]: how the edges between faces that meet smoothly are drawn;
+ * - [blackLevel]: the grey a black material scatters light as, so its faces still read by their turn to the lights;
+ *   less for darker blacks, none for black as it is.
  */
 class Look(
     val marks: List<Mark?>,
@@ -14,7 +16,14 @@ class Look(
     val lineWidth: Double,
     val sheets: List<Int> = emptyList(),
     val tangentEdges: TangentEdges = TangentEdges.VISIBLE,
+    val blackLevel: Float = BLACK_LEVEL,
 )
+
+/** The grey black materials scatter light as, unless the user sets another ([Look.blackLevel]). */
+const val BLACK_LEVEL = 0.13f
+
+/** The most [Look.blackLevel] may be: past it, black reads as a mid grey. */
+const val BLACK_LEVEL_MOST = 0.5f
 
 /**
  * How an edge is drawn where the two faces it bounds meet smoothly, as a fillet meets the faces it rounds between: as

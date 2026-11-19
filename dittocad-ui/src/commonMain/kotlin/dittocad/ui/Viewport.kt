@@ -164,11 +164,12 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             )
         }
         val tangentEdges = session.view.tangentEdges
-        val drawnAs = Triple(lineWidth, sheetColours, tangentEdges)
+        val blackLevel = session.view.blackLevel
+        val drawnAs = listOf(lineWidth, sheetColours, tangentEdges, blackLevel)
         val look =
             remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, drawnAs) {
                 val marks = marksOf(painted, Highlights(picked, pointed, failed, whole), reach, colors, session.view::seeThrough)
-                Look(marks, EDGES, lineWidth, sheetColours, tangentEdges)
+                Look(marks, EDGES, lineWidth, sheetColours, tangentEdges, blackLevel)
             }
         val corner = with(density) { CORNER_SNAP.toPx() }
         val aims =
@@ -597,7 +598,8 @@ private fun openSketchSizes(
 
 /**
  * The angle the open move tool turns by about the line picked, while it waits for one typed: written past its ring,
- * where it opens for typing as any size does, and turning what moves by that much once set (owner report 609).
+ * where it opens for typing as any size does, and turning what moves by that much from where it stood as the box opened,
+ * however many values are taken live on the way (owner report 609).
  */
 private fun typedTurn(session: Session, aim: Aim, labelPixels: Float): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>? {
     if (session.view.editingSize != HandleName.TURN_ABOUT_LINE || session.view.tool?.about == null) return null
@@ -606,7 +608,11 @@ private fun typedTurn(session: Session, aim: Aim, labelPixels: Float): Pair<List
     val reach = gizmoReach(ring, aim.camera, width, height, labelPixels) ?: return null
     val note = Annotation.Note(ring.at + ring.direction * reach, startingAngle(0.0), fixed = true)
     return listOf(DrivenSize(HandleName.TURN_ABOUT_LINE, startingAngle(0.0), note, dimension = Dimension.ANGLE)) to
-        { _, expression -> session.turnBy(expression) }
+        { _, expression ->
+            // Each value taken, live or on Enter, is the whole turn from where the box opened, never one more past the last.
+            session.typed.back()
+            session.turnBy(expression)
+        }
 }
 
 /** [own] sizes of a picked face, with the size a handle clicked opened for typing, of [whole], though the face shows others (report 484). */
@@ -1181,7 +1187,7 @@ private class ViewportGestures(private val session: Session, private val picture
             // Inside a region of a selected sketch, that region is picked as a profile, Ctrl or Shift adding it (report 633).
             !double && clickedRegion(at, adding) -> Unit
             // On an edge, its chain of linked edges; anything else climbs to what it belongs to.
-            double && pick is Pick.OnEdge -> selectChain(pick.key, adding)
+            double && pick is Pick.OnEdge -> selectChain(pick.key, at, adding)
             double -> actions.opens(pick, selectedBefore)
             adding && toggleSelected(pick) -> Unit
             else -> {
@@ -1201,14 +1207,15 @@ private class ViewportGestures(private val session: Session, private val picture
 
     /**
      * Selects the chain of linked edges [key] is in ([edgeChain]), its reference plane that of a face selected before
-     * the double click, if one bounds the edge; with [adding], added to what was selected before.
+     * the double click, if one bounds the edge, else that of the face seen under the pointer at [at]; with [adding],
+     * added to what was selected before.
      */
-    private fun selectChain(key: EdgeKey, adding: Boolean) {
+    private fun selectChain(key: EdgeKey, at: Offset, adding: Boolean) {
         val picture = picture()
         val drawn = picture.pickables.edges
         val start = drawn.firstOrNull { it.key == key } ?: return
         val before = selectedBefore.picks
-        val chain = edgeChain(start, drawn, before.faces.singleOrNull(), picture.aim.camera.facing)
+        val chain = edgeChain(start, drawn, before.faces.singleOrNull(), picture.aim.camera.facing, picture.faceAt(at))
         val edges = if (adding) (before.edges + chain).distinct() else chain
         session.view.select(if (adding) picked(before.faces, edges, before.vertices, before.datums) else picked(edges = edges))
     }

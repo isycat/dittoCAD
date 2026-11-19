@@ -43,11 +43,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -80,9 +77,6 @@ import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.code.withUnitsWritten
 import dittocad.model.evaluation.evaluateExpression
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 
 /** Tells the window whether a text field has the keyboard, so keys bound without a modifier leave typing alone. */
 val LocalTyping = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
@@ -125,35 +119,27 @@ fun Field(
     val style = look.style()
     // Focused, it selects what it holds, as every field does, the caret the click puts down giving way to that.
     var field by remember { mutableStateOf(TextFieldValue(value)) }
-    var selectingSince by remember { mutableStateOf<TimeMark?>(null) }
-    val slowClicks = Modifier.pointerInput(Unit) {
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                if (event.type == PointerEventType.Release && selectingSince != null) selectingSince = TimeSource.Monotonic.markNow()
-            }
-        }
-    }
+    val click = remember { FocusClick() }
+    var focused by remember { mutableStateOf(false) }
     val shown = if (field.text == value) field else TextFieldValue(value, TextRange(value.length))
     BasicTextField(
         shown,
         onValueChange = { next ->
-            val placing = selectingSince?.let { it.elapsedNow() < SELECTING } == true && next.text == shown.text
+            val placing = click.yields(next.text == shown.text)
             field = if (placing) next.copy(selection = TextRange(0, next.text.length)) else next
-            if (!placing) selectingSince = null
             if (next.text != shown.text) onValueChange(next.text)
         },
         textStyle = style,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = singleLine,
         interactionSource = interaction,
-        modifier = modifier.hoverable(interaction).then(slowClicks).typingField().onFocusChanged { state ->
-            val whole = shown.selection.let { it.min == 0 && it.max == shown.text.length }
-            if (state.isFocused && selectingSince == null && !whole) {
+        modifier = modifier.hoverable(interaction).then(click.watching()).typingField().onFocusChanged { state ->
+            if (state.isFocused && !focused) {
                 field = shown.copy(selection = TextRange(0, shown.text.length))
-                selectingSince = TimeSource.Monotonic.markNow()
+                click.focused()
             }
             if (!state.isFocused) field = shown.copy(selection = TextRange(shown.text.length))
+            focused = state.isFocused
         },
         decorationBox = { inner -> FieldFrame(look, interaction, value.isEmpty(), inner) },
     )
@@ -372,9 +358,6 @@ private val TRAILING_UNIT = Regex("""(.*\S)(?:\s+[A-Za-z°µ]+|\s*%)""")
 
 // A colour's code stands after its hash, as a value after its unit.
 private const val LEADING_UNIT = "#"
-
-// How long after a field takes the keyboard the click that focused it may still be putting its caret down.
-internal val SELECTING = 500.milliseconds
 
 /** A small button above the end of the field that goes to parameter [name]; it never takes the keyboard. */
 @Composable

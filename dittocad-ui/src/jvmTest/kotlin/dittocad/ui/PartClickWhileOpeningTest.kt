@@ -6,10 +6,15 @@ import dittocad.model.document.AssemblyId
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.exchange.StepDocuments
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import java.io.File
 import java.lang.management.ManagementFactory
+import java.nio.file.Files
+import java.nio.file.Path
 import java.text.Normalizer
+import java.time.Instant
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -20,7 +25,7 @@ import kotlin.test.assertTrue
  * (`gradlew :dittocad-ui:jvmTest --tests '*PartClickWhileOpeningTest*' -PassemblyFile=<step> -PclickPart=<part name>`):
  * the owner's RC buggy froze when its part alvaz:1 was clicked soon after it opened (2026-11-19). The evaluation runs on
  * the engine's own thread, as in the app, its results handed to the window between frames. What it found goes to
- * build/part-click-cost.md.
+ * build/part-click-cost.md, with where the costliest frame's work went, as a recording of the window's allocations sampled it.
  */
 @OptIn(ExperimentalTestApi::class)
 class PartClickWhileOpeningTest {
@@ -51,17 +56,26 @@ class PartClickWhileOpeningTest {
                 "nothing named $name among ${names.size} parts and assemblies of ${file.name}: build/part-click-names.txt",
             )
             val (selection, parts) = checkNotNull(picked)
+            // When each frame began and ended, to find the work of the costliest among what the recording sampled.
+            val spans = mutableListOf<Pair<Instant, Instant>>()
             fun frame(): Long {
+                val began = Instant.now()
                 val before = allocated()
                 generateSequence { handed.poll() }.forEach { it() }
                 mainClock.advanceTimeByFrame()
                 waitForIdle()
+                spans += began to Instant.now()
                 return allocated() - before
             }
             // Picked from its row as the file opens, as the elements list lets it be before anything is drawn.
             val before = allocated()
             session.view.select(selection)
             val pickedWhileOpening = allocated() - before
+            val recording = Recording().apply {
+                enable(ALLOCATIONS).with("throttle", "100000/s")
+                start()
+            }
+            val firstOpening = spans.size
             val opening = mutableListOf<Long>()
             val start = System.nanoTime()
             var quiet = 0
@@ -69,6 +83,9 @@ class PartClickWhileOpeningTest {
                 opening += frame()
                 quiet = if (handed.isEmpty() && session.scene.faces.isNotEmpty()) quiet + 1 else 0
             }
+            recording.stop()
+            val costliest = spans[firstOpening + opening.indices.maxBy { opening[it] }]
+            val sampled = Files.createTempFile("opening", ".jfr").also { recording.dump(it) }.also { recording.close() }
             // Then picked on the model, by a face of it, as the owner clicked it.
             val face = session.scene.faces.firstOrNull { session.view.drawing.partOf(it.body) in parts }
             session.view.select(null)
@@ -76,22 +93,31 @@ class PartClickWhileOpeningTest {
             val beforeClick = allocated()
             face?.let { session.view.select(it) }
             val clicked = allocated() - beforeClick + List(AFTER_FRAMES) { frame() }.sum()
-            report.appendLine("# A part picked while ${file.name} opens")
-            report.appendLine()
-            report.appendLine("${document.parts.size} parts; $selection, asked for as $name; window work in bytes, counted.")
-            report.appendLine()
-            report.appendLine("- Picked from its row while opening: ${pickedWhileOpening / KB} KB")
-            report.appendLine(
-                "- Frames while opening: ${opening.size}, most in one frame ${opening.max() / KB} KB, all ${opening.sum() / KB} KB",
-            )
-            report.appendLine(
-                "- Picked on the model once open${if (face == null) " (no face of it drawn)" else ""}: ${clicked / KB} KB with $AFTER_FRAMES frames",
-            )
+            val counted = Counted(pickedWhileOpening, opening, face != null, clicked)
+            report.append(reportOf(file.name, "${document.parts.size} parts; $selection, asked for as $name", counted))
+            report.appendLine(whereItWent(sampled, costliest, window().toSet()))
+            Files.deleteIfExists(sampled)
             File("build/part-click-cost.md").writeText(report.toString())
             println(report)
             assertTrue(pickedWhileOpening <= PICK_BUDGET, "picking it while opening took ${pickedWhileOpening / KB} KB")
             assertTrue(clicked <= PICK_BUDGET, "picking it on the model took ${clicked / KB} KB")
         }
+    }
+
+    /** What the window's work came to, in bytes: picked while opening, each frame while opening, and picked on the model. */
+    private class Counted(val whileOpening: Long, val opening: List<Long>, val drawn: Boolean, val clicked: Long)
+
+    private fun reportOf(file: String, what: String, counted: Counted): String = buildString {
+        appendLine("# A part picked while $file opens")
+        appendLine()
+        appendLine("$what; window work in bytes, counted.")
+        appendLine()
+        appendLine("- Picked from its row while opening: ${counted.whileOpening / KB} KB")
+        val opening = counted.opening
+        appendLine("- Frames while opening: ${opening.size}, most in one frame ${opening.max() / KB} KB, all ${opening.sum() / KB} KB")
+        val drawn = if (counted.drawn) "" else " (no face of it drawn)"
+        appendLine("- Picked on the model once open$drawn: ${counted.clicked / KB} KB with $AFTER_FRAMES frames")
+        appendLine()
     }
 
     /**
@@ -123,12 +149,51 @@ class PartClickWhileOpeningTest {
         return found
     }
 
+    /**
+     * Where the window's work in [span] went, by the samples of what [threads] made that the recording at [file] took:
+     * each of our own methods by all made within it, the most first, and each by what it made itself.
+     */
+    private fun whereItWent(file: Path, span: Pair<Instant, Instant>, threads: Set<Long>): String {
+        val within = HashMap<String, Long>()
+        val own = HashMap<String, Long>()
+        var all = 0L
+        RecordingFile.readAllEvents(file).filter { event ->
+            event.eventType.name == ALLOCATIONS && event.thread?.javaThreadId in threads &&
+                !event.startTime.isBefore(span.first) && !event.startTime.isAfter(span.second) &&
+                // The recording's own setting up, which it does as it is first used, is no work of the window's.
+                event.stackTrace?.frames.orEmpty().none { it.method.type.name.startsWith("jdk.jfr.") }
+        }.forEach { event ->
+            val weight = event.getLong("weight")
+            all += weight
+            val ours = event.stackTrace?.frames.orEmpty().map {
+                "${it.method.type.name.substringAfterLast('.')}.${it.method.name}" to
+                    it.method.type.name
+            }
+                .filter {
+                    it.second.startsWith("dittocad.") && !it.second.startsWith(PartClickWhileOpeningTest::class.java.name)
+                }.map { it.first }
+            ours.distinct().forEach { within.merge(it, weight, Long::plus) }
+            ours.firstOrNull()?.let { own.merge(it, weight, Long::plus) }
+        }
+        return buildString {
+            appendLine("## Where the costliest frame's work went, sampled: ${all / KB} KB in all")
+            appendLine()
+            appendLine("Ours, by all made within each:")
+            within.entries.sortedByDescending { it.value }.take(SHOWN).forEach { appendLine("- ${it.value / KB} KB ${it.key}") }
+            appendLine()
+            appendLine("Ours, by what each made itself or in what it called outside ours:")
+            own.entries.sortedByDescending { it.value }.take(SHOWN).forEach { appendLine("- ${it.value / KB} KB ${it.key}") }
+        }
+    }
+
     private fun windowThreads(): List<Long> = Thread.getAllStackTraces().keys.filter {
         it.name.startsWith("AWT-EventQueue")
     }.map { it.threadId() }
 
     private companion object {
         const val KB = 1000L
+        const val ALLOCATIONS = "jdk.ObjectAllocationSample"
+        const val SHOWN = 40
         val MARKS = Regex("\\p{M}+")
         val INSTANCE = Regex(":\\d+$")
         const val QUIET_FRAMES = 30

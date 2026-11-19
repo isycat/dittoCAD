@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AdsClick
 import androidx.compose.material.icons.outlined.ArrowDropDown
@@ -40,7 +39,7 @@ fun <T> SelectField(label: String, options: List<T>, chosen: T?, named: (T) -> S
     val colors = MaterialTheme.colorScheme
     val shown = if (pick?.picking == true) pick.waiting else chosen?.let(named).orEmpty()
     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LABEL_WIDTH))
+        FieldLabel(label)
         Box(Modifier.weight(1f)) {
             Surface(
                 onClick = { listing = true },

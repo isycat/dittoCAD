@@ -258,11 +258,15 @@ class Workspace(
         shown = Tab.Start
     }
 
-    /** Shows the settings, in their tab if it is open, or a tab of their own. */
-    fun openSettings() {
+    /** Shows the settings, in their tab if it is open, or a tab of their own, searched for [searching] where given. */
+    fun openSettings(searching: String? = null) {
         if (Tab.Settings !in tabs) tabs = tabs + Tab.Settings
         shown = Tab.Settings
+        settingsSearched = searching
     }
+
+    /** What the settings are asked to be searched for as they show, until they take it. */
+    var settingsSearched: String? by mutableStateOf(null)
 
     /** Closes [tab], first asking what becomes of its changes when it is a part with changes not saved. */
     fun requestClose(tab: Tab) {

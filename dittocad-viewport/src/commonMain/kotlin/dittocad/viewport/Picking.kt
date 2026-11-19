@@ -1,6 +1,7 @@
 package dittocad.viewport
 
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
@@ -67,7 +68,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
             if (face.positions.isEmpty()) return@mapIndexedNotNull null
             val source = motion?.source?.faces?.getOrNull(index)?.positions?.takeIf { it.size == face.positions.size }
             work.add(source?.let { CORNERS_OF_A_BOX } ?: face.positions.size)
-            val bounds = if (source != null) movedBox(boundsOf(source), motion.transform::point) else boundsOf(face.positions)
+            val bounds = if (source != null) movedBox(boundsOf(source), motion.transform) else boundsOf(face.positions)
             Triple(FaceKey(body.id, face.face), face, bounds)
         }
     }
@@ -252,11 +253,15 @@ class Picking(scene: Scene, previous: Picking? = null) {
         const val PARALLEL = 1e-12
 
         /** [box] with its eight corners moved by [move], bounded again: what the box's contents moved lie within. */
-        fun movedBox(box: Aabb, move: (Vec3) -> Vec3): Aabb = Aabb.of(
-            listOf(box.min.x, box.max.x).flatMap { x ->
-                listOf(box.min.y, box.max.y).flatMap { y -> listOf(box.min.z, box.max.z).map { z -> move(Vec3(x, y, z)) } }
-            },
-        )
+        fun movedBox(box: Aabb, move: Transform): Aabb {
+            // About the moved centre, each axis as far as the box's half-widths reach along the moved row: the box about
+            // the moved corners, with no corner made (each face of each placed part bounded so, as a large file opens).
+            val centre = move.point((box.min + box.max) * HALF)
+            val half = (box.max - box.min) * HALF
+            val reach = { row: Vec3 -> abs(row.x) * half.x + abs(row.y) * half.y + abs(row.z) * half.z }
+            val out = Vec3(reach(move.row0), reach(move.row1), reach(move.row2))
+            return Aabb(centre - out, centre + out)
+        }
 
         /** The box about [points], found in one pass over them rather than one for each side. */
         fun boundsOf(points: List<Vec3>): Aabb {
@@ -324,6 +329,9 @@ private const val CORNERS = 3
 // Faces of no more triangles than this are tested triangle by triangle: a tree would cost more than it saves.
 private const val FEW = 32
 private const val AXES = 3
+
+// Half of a box's width, from its centre.
+private const val HALF = 0.5
 
 // The corners of a box, what bounding a moved face by its source's box moves.
 private const val CORNERS_OF_A_BOX = 8

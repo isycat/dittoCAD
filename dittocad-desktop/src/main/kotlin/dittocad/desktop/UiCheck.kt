@@ -224,6 +224,27 @@ internal class UiRun(
     private lateinit var scene: ImageComposeScene
     private var time = 0L
 
+    /**
+     * Frames until the selected sketch shows in more than [none] picked-colour pixels, within [SKETCH_DRAWN_SECONDS]:
+     * the picked-colour pixels then. Says how many frames and how long that took, and how the view stood meanwhile.
+     */
+    private fun sketchSelectedShown(session: Session, none: Int): Int {
+        val asked = System.nanoTime()
+        var selected = pickedPixels(frame("the frame with the sketch selected"))
+        var frames = 1
+        // How the view stood at each frame the selection was not yet seen in: turning, its part evaluating.
+        val waited = mutableListOf<String>()
+        while (selected < none + DRAWN_PIXELS && System.nanoTime() < asked + TimeUnit.SECONDS.toNanos(SKETCH_DRAWN_SECONDS)) {
+            waited += step("the view as the frame waits") { "turning ${session.view.turning != null}, evaluating ${session.evaluating}" }
+            Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
+            selected = pickedPixels(frame("a later frame with the sketch selected"))
+            frames++
+        }
+        val took = (System.nanoTime() - asked) / NANOS_PER_MILLI
+        println("UI check: $name: the selected sketch showed after $frames frames, $took ms${if (waited.isEmpty()) "" else ": $waited"}")
+        return selected
+    }
+
     /** Opens the file and waits for the GPU's first frame of its model; that frame. */
     fun open(): Image {
         val asked = System.nanoTime()
@@ -493,12 +514,7 @@ internal class UiRun(
         }.let { pickedPixels(frame("the frame with nothing selected")) }
         step("selecting the sketch") { session.view.select(Selection.Feature(sketch)) }
         // The model's picture is drawn off the window's thread, a few frames after the pick on a large model.
-        var selected = pickedPixels(frame("the frame with the sketch selected"))
-        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SKETCH_DRAWN_SECONDS)
-        while (selected < none + DRAWN_PIXELS && System.nanoTime() < until) {
-            Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
-            selected = pickedPixels(frame("a later frame with the sketch selected"))
-        }
+        val selected = sketchSelectedShown(session, none)
         if (selected < none + DRAWN_PIXELS) {
             val drawn = selectedSketchCurves(session).map { it.points.first() to it.points.last() }
             val camera = session.view.camera

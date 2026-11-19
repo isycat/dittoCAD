@@ -38,11 +38,10 @@ import kotlin.test.assertTrue
 class EdgeChainTest {
     private fun box() = Part().adding("box", ExtrudeFeature(ProfileDefinition.Rectangle("60 mm", "40 mm"), "20 mm")).first
 
-    /** The box's face that faces along [normal]. */
+    /** The box's face whose outside faces along [normal]. */
     private fun Session.boxFace(normal: Vec3): FaceKey = scene.faces.first { key ->
         val face = key.face
-        val surface = face.surface
-        surface is Plane && abs(surface.frame.z dot normal) > 1 - 1e-9 && face.loops.size == 1 &&
+        face.surface is Plane && (face.normalAt(face.edges.first().midpoint) dot normal) > 1 - 1e-9 && face.loops.size == 1 &&
             face.edges.size == 4 && face.edges.all { it.curve is Line }
     }
 
@@ -60,6 +59,38 @@ class EdgeChainTest {
         val start = pickables.edges.first { it.key.edge === top.face.edges.first() }
         val seen = edgeChain(start, pickables.edges, null, facing = Vec3(0.2, 0.1, 1.0).normalized())
         assertEquals(top.face.edges.toSet(), seen.map { it.edge }.toSet(), "nothing selected, the face seen squarely")
+    }
+
+    /**
+     * Nothing selected before, a double click on a box's top edge follows the face the view sees there: the face under
+     * the pointer where it bounds the edge, else the one whose outside is seen most squarely, never a face turned away
+     * from the view, as the top is from below it.
+     */
+    @Test
+    fun aChainFollowsTheFaceSeenNeverOneTurnedAway() {
+        val sample = Session(box(), "box")
+        val pickables = Pickables(sample.view.shown)
+        val top = sample.boxFace(Vec3.Z)
+        val start = pickables.edges.first { it.key.edge === top.face.edges.first() }
+        val side = start.faces.single { it != top }
+        val out = side.face.normalAt(start.key.edge.midpoint)
+        fun chain(facing: Vec3, under: FaceKey? = null) =
+            edgeChain(start, pickables.edges, null, facing.normalized(), under).map { it.edge }.toSet()
+        val views = listOf(
+            Vec3.Z + out * 0.3 to top,
+            -Vec3.Z + out * 0.3 to side,
+            out + Vec3.Z * 0.2 to side,
+            out - Vec3.Z * 0.2 to side,
+            Vec3.Z * 3.0 - out * 0.1 to top,
+        )
+        views.forEach { (facing, seen) ->
+            assertEquals(seen.face.edges.toSet(), chain(facing), "seen along $facing: the loop of ${seen.face.name}")
+        }
+        val both = Vec3.Z + out
+        assertEquals(side.face.edges.toSet(), chain(both, side), "the side under the pointer")
+        assertEquals(top.face.edges.toSet(), chain(both + out * 0.5, top), "the top under the pointer")
+        val far = sample.boxFace(-Vec3.Z)
+        assertEquals(side.face.edges.toSet(), chain(-Vec3.Z + out * 0.3, far), "a face under it that does not bound the edge")
     }
 
     @Test

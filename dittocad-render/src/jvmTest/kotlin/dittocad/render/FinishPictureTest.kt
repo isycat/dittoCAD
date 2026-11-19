@@ -5,6 +5,8 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.viewport.BLACK_LEVEL
+import dittocad.viewport.BLACK_LEVEL_MOST
 import dittocad.viewport.Backdrop
 import dittocad.viewport.Camera
 import dittocad.viewport.Finish
@@ -43,17 +45,18 @@ class FinishPictureTest {
     private val shining = slab(halfway)
     private val mesh = Tessellator(0.02).mesh(shining).orThrow()
 
-    private fun frameOf(vararg bodies: SceneBody, bloom: Boolean = false) = Scene(bodies.toList()).let { scene ->
-        ModelFrame(
-            scene,
-            emptyList(),
-            Look(List(scene.faceCount + 1) { null }, Rgb(14, 15, 18), 1.5),
-            Framing(camera, wide, high),
-            Backdrop(BACKGROUND, null),
-            emptyList(),
-            bloom = bloom,
-        )
-    }
+    private fun frameOf(vararg bodies: SceneBody, bloom: Boolean = false, blackLevel: Float = BLACK_LEVEL) =
+        Scene(bodies.toList()).let { scene ->
+            ModelFrame(
+                scene,
+                emptyList(),
+                Look(List(scene.faceCount + 1) { null }, Rgb(14, 15, 18), 1.5, blackLevel = blackLevel),
+                Framing(camera, wide, high),
+                Backdrop(BACKGROUND, null),
+                emptyList(),
+                bloom = bloom,
+            )
+        }
 
     private fun drawn(name: String, vararg bodies: SceneBody): Pixels =
         ReadbackImage().imageOf(frameOf(*bodies)).pixels().also { writeImage("finish-$name", it) }
@@ -86,6 +89,15 @@ class FinishPictureTest {
         // The painter's highlight, a tenth of white, on a face turned to throw it at the eye.
         val shine = plain.brightness() - drawn("matt", body(GREY, Finish(roughness = 1.0))).brightness()
         assertTrue(shine in 20..30, "the plain highlight adds $shine levels")
+    }
+
+    @Test
+    fun aBlackFaceIsLitAsTheGreyItsBlackLevelSays() {
+        val matt = Finish(roughness = 1.0)
+        fun at(level: Float) = ReadbackImage().imageOf(frameOf(body(BLACK, matt), blackLevel = level)).pixels().brightness()
+        val (none, standard, most) = listOf(0f, BLACK_LEVEL, BLACK_LEVEL_MOST).map(::at)
+        assertTrue(none < standard && standard < most, "brighter as the level rises: $none, $standard, $most")
+        assertTrue(none <= NO_LIFT, "with none, black stays black but for its gloss: $none")
     }
 
     @Test
@@ -216,6 +228,9 @@ class FinishPictureTest {
 
     private companion object {
         const val INSET = 3
+
+        // The most a black face shows with no black level: only its gloss, a few levels.
+        const val NO_LIFT = 12
         const val KEY_UP = 0.6
         const val KEY_LEFT = 0.4
         const val KEY_TOWARDS = 0.7

@@ -225,12 +225,30 @@ private fun TintTab(tint: Tint, colour: Colour, chosen: Boolean, modifier: Modif
  * along it, one edit from [begin] to [end], or typed as a percentage after it.
  */
 @Composable
-private fun LevelRow(label: String, value: Double, begin: () -> Unit, end: () -> Unit, most: Double = 1.0, onChange: (Double) -> Unit) {
+private fun LevelRow(label: String, value: Double, begin: () -> Unit, end: () -> Unit, most: Double = 1.0, onChange: (Double) -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LEVEL_LABEL))
+        Level(label, value, Modifier.weight(1f), begin, end, most, onChange)
+    }
+
+/**
+ * A level from none to [most], named [label]: a bar filled as far as [value], set by a press or a drag along it, one
+ * edit from [begin] to [end], or typed as a percentage after it, in the box every value is typed in.
+ */
+@Composable
+internal fun Level(
+    label: String,
+    value: Double,
+    modifier: Modifier,
+    begin: () -> Unit = {},
+    end: () -> Unit = {},
+    most: Double = 1.0,
+    onChange: (Double) -> Unit,
+) {
     val level = value.coerceIn(0.0, most)
     val percent = (level * PERCENT).roundToInt()
     val read = { typed: String -> percentOf(typed, most * PERCENT) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(LEVEL_LABEL))
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         var bar by remember { mutableStateOf(1) }
         Box(
             Modifier.weight(1f).height(14.dp).clip(MaterialTheme.shapes.small).background(FieldFill).onSizeChanged { bar = it.width }

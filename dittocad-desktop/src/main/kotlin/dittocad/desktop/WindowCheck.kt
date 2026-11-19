@@ -112,8 +112,8 @@ private val RESIZE_SIZES = listOf(
  * naming the file and the step that failed.
  */
 @OptIn(ExperimentalComposeUiApi::class)
-fun windowCheck(files: List<String>): Nothing {
-    require(files.isNotEmpty()) { "--window-check needs a file to open" }
+fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing {
+    require(files.isNotEmpty() || edits.isNotEmpty()) { "--window-check needs a file to open" }
     var awtWindow: java.awt.Window? = null
     // The pace the app puts on the pointer's events, as the exe does.
     val pace = PointerPace.install()
@@ -137,11 +137,12 @@ fun windowCheck(files: List<String>): Nothing {
     thread(name = "window check", isDaemon = true) {
         val code = try {
             val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
+            if (edits.isNotEmpty()) windowEdits(workspace, edits, checkNotNull(awtWindow))
             files.forEach { file ->
                 WindowRun(workspace, shown, File(file), surface, { awtWindow }, pace).check()
                 faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
             }
-            recovered(workspace, kept, failing, relaunched)
+            if (edits.isEmpty()) recovered(workspace, kept, failing, relaunched)
             0
         } catch (failed: WindowCheckFailed) {
             System.err.println("Window check failed: ${failed.message}")
@@ -217,6 +218,26 @@ private fun recovered(
     val again = reopened.documents.map { it.title }
     if (again != titles) stop("after a failure in the window's composition the documents reopened as $again, not $titles")
     println("Window check: a failure in the window's composition wrote ${titles.size} documents and reopened them: $again")
+}
+
+/** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */
+private fun windowEdits(workspace: Workspace, edits: List<String>, window: java.awt.Window) {
+    edits.firstOrNull { it !in WINDOW_EDITS }?.let { stop("unknown --ui-edit $it") }
+    val target = waitFor("the component the window hears keys on", SHOW_LIMIT_SECONDS) { keyTarget(window) }
+    val onWindow = { action: () -> Unit -> EventQueue.invokeAndWait(action) }
+    val waitUntil = { what: String, done: () -> Boolean ->
+        waitFor(what, OPEN_LIMIT_SECONDS) {
+            var now = false
+            EventQueue.invokeAndWait { now = done() }
+            now.takeIf { it }
+        }
+        Unit
+    }
+    edits.forEach { edit ->
+        when (edit) {
+            FILLET_ENTER -> filletEnter(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
+        }
+    }
 }
 
 private class WindowCheckFailed(message: String) : Exception(message)

@@ -357,6 +357,16 @@ class Session(
             from = Triple(document, past.lastOrNull(), future)
         }
 
+        /**
+         * Goes back to the document as the box opened, where a value it takes is the whole of what the box does rather
+         * than a step past the last: a turn typed is taken live as 9, then as 90, and turns 90 from where it began, not
+         * 90 more. The history is left as it stands; [end] makes it all one edit.
+         */
+        fun back() {
+            val (start, _, _) = from ?: return
+            if (start != document) show(start)
+        }
+
         /** Forgets it, as a tool cancelled with the box has taken back all itself. */
         internal fun forget() {
             from = null
@@ -446,7 +456,8 @@ class Session(
         evaluating = true
         loading = Loading(meshed = 0, of = null)
         val notation = Units.onModel
-        evaluations.run({ evaluate(opened, previous = null, emptySet(), notation, dragging = false) }) { ended ->
+        val seen = view.frame to seenAs
+        evaluations.run({ evaluate(opened, previous = null, emptySet(), notation, dragging = false).placedFrom(seen) }) { ended ->
             if (asked != revision) return@run
             val result = ended.getOrElse { return@run stopped(it) }
             opening?.let { open ->
@@ -759,7 +770,10 @@ class Session(
         val sketched = view.sketch.feature.takeIf { dragging }?.let { sketchedStep(next, before, it) }
         if (sketched != null) evaluated = sketched
         val made = next.apartIn(editedPart, shownApart)
-        running({ evaluate(made, before, drawn, notation, dragging).also { measurePicked(it.parts.values, picked) } }) { ended ->
+        // The other parts placed with it as the window will draw them, from where the view stands ([placedAhead]).
+        val seen = view.frame to seenAs
+        val evaluating = { evaluate(made, before, drawn, notation, dragging).placedFrom(seen, before) }
+        running({ evaluating().also { measurePicked(it.parts.values, picked) } }) { ended ->
             evaluated(next, asked, ended, dragging, sketchDrag = sketched != null)
         }
     }
@@ -844,13 +858,8 @@ class Session(
     private var solidShown = 0
 
     /** [this] result with each part's sketches as [shown] has them: a solid of an earlier step under the newest sketch. */
-    private fun Evaluated.sketchedAs(shown: Evaluated): Evaluated = Evaluated(
-        parts.mapValues { (id, result) -> shown.parts[id]?.let { result.withSketchesOf(it) } ?: result },
-        time,
-        drawings,
-        making,
-        placing,
-    )
+    private fun Evaluated.sketchedAs(shown: Evaluated): Evaluated =
+        withParts(parts.mapValues { (id, result) -> shown.parts[id]?.let { result.withSketchesOf(it) } ?: result })
 
     /**
      * Each part of [next] as a step of a drag in its open sketch [sketch] shows it at once: the sketch solved anew, on
@@ -860,7 +869,7 @@ class Session(
         val parts = before.parts.mapValues { (id, shown) ->
             next.parts.firstOrNull { it.id == id }?.let { part -> sketchedAlone(next, part, sketch, shown) } ?: shown
         }
-        return Evaluated(parts, before.time, before.drawings, before.making, before.placing).takeIf { parts != before.parts }
+        return before.withParts(parts).takeIf { parts != before.parts }
     }
 
     private fun stopped(fault: Throwable) {
@@ -994,6 +1003,9 @@ class Session(
         val making = made.values.fold(read) { sum, part -> sum + part.making }
         return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
     }
+
+    /** The other parts' volumes the last evaluation placed as the window draws them ([placedAhead]). */
+    internal val placedAhead: Map<PartId, PlacedAhead> get() = evaluated.placedAhead
 
     /**
      * Each part not a linked instance as its features make it: a linked instance is its source's result, made and meshed
@@ -1169,15 +1181,6 @@ class Session(
 
     /** A drawing as made from its part, [drawn], and as it lies on its sheet, [picture]. */
     class MadeDrawing(val drawn: DrawnDrawing, val picture: SheetPicture)
-
-    /** Every part's result, how long the run that made them took, and how much of it went on evaluating them, meshing apart. */
-    private class Evaluated(
-        val parts: Map<PartId, PartResult>,
-        val time: Duration,
-        val drawings: Map<DrawingId, MadeDrawing> = emptyMap(),
-        val making: Duration = Duration.ZERO,
-        val placing: JointPlacing? = null,
-    )
 
     companion object {
         /** The meshes' chord tolerance in millimetres: how far a drawn surface may stray from the exact one. */
