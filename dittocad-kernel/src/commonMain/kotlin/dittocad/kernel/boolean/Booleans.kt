@@ -265,10 +265,23 @@ private class BooleanOperation(
         }
         generateSequence { acrossACut(unproven, sides, byEdge, arrangement) }.forEach { (piece, side) -> give(piece, side) }
         unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
-        arrangement.throughEdges.firstNotNullOfOrNull { edge -> byEdge[edge]?.takeIf { it.size == 2 && alike(sides[it[0]], sides[it[1]]) } }
-            ?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
+        unpartedAt(arrangement, byEdge, sides)?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
         return sides
     }
+
+    /** The two pieces of one face either side of a cut where a face of each solid passes through the other's that lie alike, if any. */
+    private fun unpartedAt(arrangement: Arrangement, byEdge: Map<Edge, List<Face>>, sides: Map<Face, Side>): List<Face>? =
+        arrangement.throughEdges.firstNotNullOfOrNull { edge ->
+            byEdge[edge]?.takeIf { it.size == 2 && oneFace(it[0], it[1]) && alike(sides[it[0]], sides[it[1]]) }
+        }
+
+    /**
+     * Whether [one] and [other] are pieces of one face of their solid. Where a cut runs along an edge of the solid's own, as
+     * a cowling's rim along the edge of a fan seated against it, the faces either side of it are two faces that meet
+     * there, and both may lie outside the other solid, touching it along the edge: only the two pieces of one face that a
+     * cut parts lie one either side of the other solid's face through them.
+     */
+    private fun oneFace(one: Face, other: Face): Boolean = one.origins.first() == other.origins.first()
 
     private fun alike(one: Side?, other: Side?): Boolean = one == other && (one == Side.INSIDE || one == Side.OUTSIDE)
 
@@ -283,7 +296,9 @@ private class BooleanOperation(
         byEdge: Map<Edge, List<Face>>,
         arrangement: Arrangement,
     ): Pair<Face, Side>? = unproven.filter { it !in sides }.firstNotNullOfOrNull { piece ->
-        piece.edges.filter { it in arrangement.throughEdges }.flatMap(byEdge::getValue).firstNotNullOfOrNull { beside ->
+        piece.edges.filter {
+            it in arrangement.throughEdges
+        }.flatMap(byEdge::getValue).filter { oneFace(it, piece) }.firstNotNullOfOrNull { beside ->
             when (sides[beside]) {
                 Side.INSIDE -> piece to Side.OUTSIDE
                 Side.OUTSIDE -> piece to Side.INSIDE

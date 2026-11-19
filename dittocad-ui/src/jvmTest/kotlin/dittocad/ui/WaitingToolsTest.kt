@@ -1,9 +1,11 @@
 package dittocad.ui
 
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Plane
 import dittocad.model.document.ElementId
 import dittocad.model.document.ShellFeature
 import dittocad.model.evaluation.FeatureOutcome
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -48,6 +50,21 @@ class WaitingToolsTest {
         view.constructClicked(Pick.OnEdge(edge()))
         assertIs<OpenTool.Operation>(sample.openTool(), "the edge is enough: the fillet opens on it")
         assertEquals(before + 1, sample.part.features.size)
+    }
+
+    @Test
+    fun aShellChosenWithNothingPickedOpensOnTheFaceClickedForEnterToApply() {
+        view.select(Selection.Empty)
+        val before = sample.part.features.size
+        workspace.runCommand(Commands.SHELL)
+        assertIs<OpenTool.Awaiting>(sample.openTool())
+        val top = view.shown.faces.first { key ->
+            key.body == "F1" &&
+                (key.face.surface as? Plane)?.frame?.z?.z?.let { abs(it) > 0.5 } == true
+        }
+        view.constructClicked(Pick.OnFace(top))
+        assertEquals(before + 1, sample.part.features.size)
+        assertIs<OpenTool.Operation>(sample.openTool(), "the shell opens for Enter or Escape, not made by the click alone")
     }
 
     @Test

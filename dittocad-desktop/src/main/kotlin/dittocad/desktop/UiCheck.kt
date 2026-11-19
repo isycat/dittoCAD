@@ -269,6 +269,9 @@ internal class UiRun(
             step(if (held) "pressing Ctrl" else "letting go of Ctrl") { sendCtrl(held) }
         }
 
+    /** Whether keys are pressed with Shift held, as [ctrlHeld] is for Ctrl. */
+    var shiftHeld = false
+
     @OptIn(InternalComposeUiApi::class)
     private fun sendCtrl(down: Boolean) {
         val id = if (down) KeyEvent.KEY_PRESSED else KeyEvent.KEY_RELEASED
@@ -513,7 +516,7 @@ internal class UiRun(
         val whole = textsShown()
         if (NAME !in whole || SUPPRESS !in whole) fail("$name: the open sketch's inspector shows no Name and Suppress: $whole")
         step("picking the line") { session.view.sketch.picked = listOf(SketchItem.Curve(curve)) }
-        val picked = settles("the picked line's inspector") { "Length" in texts() }
+        val picked = settles("the picked line's inspector") { "Length" in textsByLayer.values.flatten() }
         val shown = textsShown()
         if (!picked || "Angle" !in shown) fail("$name: a picked line's inspector shows no Length and Angle: $shown")
         if (NAME in shown || SUPPRESS in shown) fail("$name: a picked line's inspector still shows the sketch's Name or Suppress")
@@ -686,11 +689,15 @@ internal class UiRun(
     }
 
     /** Every text the window shows, as its semantics read it, read within a step. */
-    private fun textsShown(): Set<String> = step("reading the window's texts", action = ::texts)
+    private fun textsShown(): Set<String> = step("reading the window's texts") { textsByLayer.values.flatten().toSet() }
 
-    private fun texts(): Set<String> = scene.semanticsOwners.flatMap { nodesUnder(it.unmergedRootSemanticsNode) }
-        .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
-        .toSet()
+    /** Every text the window shows, by the layer showing it (the window's own, a popup's), read within a step. */
+    internal val textsByLayer: Map<Any, Set<String>>
+        get() = scene.semanticsOwners.associate { owner ->
+            owner to nodesUnder(owner.unmergedRootSemanticsNode)
+                .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+                .toSet()
+        }
 
     /**
      * Key [code] pressed and let go, typing [char] where it types one, then the frames after, as [what]. Compose makes a
@@ -701,9 +708,12 @@ internal class UiRun(
         step(what) {
             val now = time / NANOS_PER_MILLI
             fun send(id: Int, type: KeyEventType, keyCode: Int = code) {
-                val awt = KeyEvent(keySource, id, now, if (ctrlHeld) KeyEvent.CTRL_DOWN_MASK else 0, keyCode, char)
+                val modifiers = (if (ctrlHeld) KeyEvent.CTRL_DOWN_MASK else 0) or (if (shiftHeld) KeyEvent.SHIFT_DOWN_MASK else 0)
+                val awt = KeyEvent(keySource, id, now, modifiers, keyCode, char)
                 val point = if (char == KeyEvent.CHAR_UNDEFINED) 0 else char.code
-                scene.sendKeyEvent(ComposeKeyEvent(Key(keyCode), type, point, isCtrlPressed = ctrlHeld, nativeEvent = awt))
+                val event =
+                    ComposeKeyEvent(Key(keyCode), type, point, isCtrlPressed = ctrlHeld, isShiftPressed = shiftHeld, nativeEvent = awt)
+                scene.sendKeyEvent(event)
             }
             send(KeyEvent.KEY_PRESSED, KeyEventType.KeyDown)
             // As AWT hands a typed character to the window: a key event of its own, which text fields type from.

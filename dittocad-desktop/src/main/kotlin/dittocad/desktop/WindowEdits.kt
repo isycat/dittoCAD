@@ -12,12 +12,15 @@ import dittocad.ui.change
 import java.awt.Component
 import java.awt.Container
 import java.awt.event.FocusEvent
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
 
 internal const val FILLET_ENTER = "fillet-enter"
+internal const val MENU_ESCAPE = "menu-escape"
 
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
-internal val WINDOW_EDITS = setOf(FILLET_ENTER)
+internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE)
 
 /**
  * The component of [window] the interface hears keys on, as the system hands them over where the window has the
@@ -92,3 +95,69 @@ internal fun filletEnter(
 private fun state(workspace: Workspace, session: Session) =
     "open in its context ${session.view.operation}, radius box ${session.view.editingSize}, opening ${session.view.opening}, " +
         "typing ${workspace.typing}, selection ${session.view.selection}"
+
+/**
+ * `menu-escape` (docs/ux-standards.md §8, report 328: Escape closes the newest menu wherever the keyboard is): in a new
+ * document's box, a right click in the view's middle, as the system hands one over to the component Compose listens
+ * on, opens the right button's menu; Escape, handed over as the system hands keys over, closes it; then Ctrl+Space,
+ * the keys the window still hears, opens the palette, and Escape closes that.
+ */
+internal fun menuEscape(
+    workspace: Workspace,
+    window: Component,
+    onWindow: (() -> Unit) -> Unit,
+    waitUntil: (String, () -> Boolean) -> Unit,
+    stop: (String) -> Nothing,
+) {
+    val target = keyTarget(window) ?: stop("the window hears no keys")
+    val canvas = findLayer(window)?.canvas ?: stop("the window has no canvas")
+    var session: Session? = null
+    onWindow {
+        workspace.newDocument()
+        val made = checkNotNull(workspace.front)
+        made.change(made.part.adding(BOX, ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first)
+        session = made
+    }
+    val box = checkNotNull(session)
+    waitUntil("the box evaluated") { !box.evaluating && box.evaluation.bodies.isNotEmpty() }
+    onWindow { target.dispatchEvent(FocusEvent(target, FocusEvent.FOCUS_GAINED)) }
+    val (x, y) = canvas.width / 2 to canvas.height / 2
+    listOf(
+        Triple(MouseEvent.MOUSE_MOVED, 0, MouseEvent.NOBUTTON),
+        Triple(MouseEvent.MOUSE_PRESSED, InputEvent.BUTTON3_DOWN_MASK, MouseEvent.BUTTON3),
+        Triple(MouseEvent.MOUSE_RELEASED, 0, MouseEvent.BUTTON3),
+    ).forEach { (id, modifiers, button) ->
+        onWindow {
+            val popup = id == MouseEvent.MOUSE_RELEASED
+            canvas.dispatchEvent(MouseEvent(canvas, id, System.currentTimeMillis(), modifiers, x, y, 1, popup, button))
+        }
+    }
+    waitUntil("the right button's menu open") { workspace.popups.open > 0 }
+    println("Window check: $MENU_ESCAPE: a right click opened ${workspace.popups.open} menu")
+    press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
+    var closed = false
+    repeat(CLOSE_TRIES) { if (!closed) onWindow { closed = workspace.popups.open == 0 }.also { Thread.sleep(TRY_MILLIS) } }
+    if (!closed) stop("Escape left the right button's menu open")
+    println("Window check: $MENU_ESCAPE: Escape closed the menu")
+    press(target, onWindow, KeyEvent.VK_SPACE, ' ', InputEvent.CTRL_DOWN_MASK)
+    var palette = false
+    repeat(CLOSE_TRIES) { if (!palette) onWindow { palette = workspace.paletteOpen }.also { Thread.sleep(TRY_MILLIS) } }
+    if (!palette) stop("after the menu closed, Ctrl+Space opened no palette: the window lost the keys")
+    press(target, onWindow, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
+    println("Window check: $MENU_ESCAPE: after it, Ctrl+Space opened the palette")
+}
+
+/** [code] pressed, typed where it types [char], and let go, with [modifiers], as the system hands a key to [target]. */
+private fun press(target: Component, onWindow: (() -> Unit) -> Unit, code: Int, char: Char, modifiers: Int = 0) {
+    onWindow {
+        val at = System.currentTimeMillis()
+        target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_PRESSED, at, modifiers, code, char))
+        if (char != KeyEvent.CHAR_UNDEFINED) {
+            target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_TYPED, at, modifiers, KeyEvent.VK_UNDEFINED, char))
+        }
+    }
+    onWindow { target.dispatchEvent(KeyEvent(target, KeyEvent.KEY_RELEASED, System.currentTimeMillis(), modifiers, code, char)) }
+}
+
+private const val CLOSE_TRIES = 50
+private const val TRY_MILLIS = 100L

@@ -406,8 +406,27 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         // The signed distance jumps from one sheet of a coil to the next, and past a patch's border runs on in its tangent
         // plane: a sign changed there, or a nought met there, is no root. One is kept only where the curve lies on the surface.
         .filter { t -> curve.point(t).let { p -> p.distanceTo(surface.point(surface.parameters(p))) } <= tolerance.linear }
-    return deduplicated(roots, curve, tolerance, distance, Span(start, end, extremes.map { it.first }.toSet()))
+    val span = Span(start, end, extremes.map { it.first }.toSet())
+    return stretchEnds(deduplicated(roots, curve, tolerance, distance, span), distance, tolerance)
 }
+
+/**
+ * [roots] with each stretch along which the curve lies on the surface given by its two ends alone: a curve meets a
+ * surface it runs along where it comes onto it and where it leaves it, not at each place it was asked along the way. A
+ * file's fitted edge with a straight stretch along a flat side was otherwise met there every few tenths of a millimetre,
+ * and split at each, and the cuts along the side ended at points that were none of the other solid's.
+ */
+private fun stretchEnds(roots: List<Double>, distance: (Double) -> Double, tolerance: Tolerance): List<Double> {
+    if (roots.size <= 2) return roots
+    val alongBetween = roots.zipWithNext { a, b ->
+        (1 until STRETCH_SAMPLES).all { abs(distance(a + (b - a) * it / STRETCH_SAMPLES)) <= tolerance.linear }
+    }
+    // A root is kept unless the curve lies on the surface on both sides of it.
+    return roots.filterIndexed { index, _ -> index == 0 || index == roots.lastIndex || !(alongBetween[index - 1] && alongBetween[index]) }
+}
+
+/** At how many places between two roots the curve is asked whether it lies on the surface all the way. */
+private const val STRETCH_SAMPLES = 4
 
 /**
  * The signed distance from [surface] of point after point along a curve: on a spline surface, a point near it is found

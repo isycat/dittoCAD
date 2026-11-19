@@ -25,6 +25,9 @@ class OpenPopups {
         takers.remove(close)
     }
 
+    /** How many are open now. */
+    val open: Int get() = closers.size
+
     /** Closes the newest popup; false where none is open. */
     fun closeNewest(): Boolean = closers.lastOrNull()?.let { it() } != null
 

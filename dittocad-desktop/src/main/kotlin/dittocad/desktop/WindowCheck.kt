@@ -236,6 +236,7 @@ private fun windowEdits(workspace: Workspace, edits: List<String>, window: java.
     edits.forEach { edit ->
         when (edit) {
             FILLET_ENTER -> filletEnter(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
+            MENU_ESCAPE -> menuEscape(workspace, window, onWindow, waitUntil) { stop("$edit: $it") }
         }
     }
 }
