@@ -19,7 +19,8 @@ val LocalConfirmTool = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /**
  * The one rule every value field keeps with its keys (owner report 240): Enter takes what is typed, through [take], told
- * whether Ctrl was held; Escape puts the value back, through [putBack], and leaves the field for [home]. The keys bound
+ * whether Ctrl was held; Escape puts the value back, through [putBack], leaves the field for [home], and does what
+ * else [escaped] does, as take back the tool the field opened with. The keys bound
  * to Undo and Redo leave the field as Escape does and undo or redo the model (report 576); where what was typed was
  * already shown on the model, [takenBack] takes it back as that step instead. Nothing around a field handles these keys
  * before it, so no field is left without them.
@@ -29,6 +30,7 @@ fun Modifier.valueKeys(
     take: (ctrl: Boolean) -> Unit,
     putBack: () -> Unit,
     takenBack: () -> Boolean = { false },
+    escaped: () -> Unit = {},
 ): Modifier = composed {
     val history = LocalHistoryKeys.current
     val confirm = LocalConfirmTool.current
@@ -44,6 +46,7 @@ fun Modifier.valueKeys(
             down && event.key == Key.Escape -> true.also {
                 putBack()
                 home?.requestFocus()
+                escaped()
             }
             keys != null -> true.also {
                 val shown = takenBack()

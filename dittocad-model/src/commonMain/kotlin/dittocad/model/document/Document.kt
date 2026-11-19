@@ -1168,7 +1168,8 @@ data class Document(
         // link. Version 125 a parameter drivable or locked, locked where
         // it does not say. Version 126 a face's location an attribute beside its rotation; a face
         // parallel, concentric or tangent to another a link, never an element; no radius or diameter of a face kept apart.
-        const val VERSION = 126
+        // Version 127 parameters of an assembly, read by every part in it.
+        const val VERSION = 127
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"
@@ -1200,27 +1201,8 @@ data class Document(
 }
 
 /** These parameters with [name] set to [expression], drivable or locked as it was, added at the end when none has that name. */
-private fun List<Parameter>.setting(name: String, expression: String): List<Parameter> = if (any { it.name == name }) {
+internal fun List<Parameter>.setting(name: String, expression: String): List<Parameter> = if (any { it.name == name }) {
     map { if (it.name == name) it.copy(expression = expression) else it }
 } else {
     this + Parameter(name, expression)
-}
-
-/** The part with its own parameter [name] [drivable], or locked. */
-fun Part.withParameterDrivable(name: String, drivable: Boolean): Part = copy(parameters = parameters.driving(name, drivable))
-
-/** The document with its parameter [name] [drivable], or locked. */
-fun Document.withParameterDrivable(name: String, drivable: Boolean): Document = copy(parameters = parameters.driving(name, drivable))
-
-/** These parameters with [name] [drivable], or locked. */
-private fun List<Parameter>.driving(name: String, drivable: Boolean): List<Parameter> =
-    map { if (it.name == name) it.copy(drivable = drivable) else it }
-
-/**
- * The names of the parameters [part]'s expressions read that are locked: its own, and its document's it does not give
- * one of the same name.
- */
-fun Document.lockedIn(part: Part): Set<String> {
-    val own = part.parameters.map { it.name }.toSet()
-    return (part.parameters + parameters.filter { it.name !in own }).filterNot { it.drivable }.map { it.name }.toSet()
 }

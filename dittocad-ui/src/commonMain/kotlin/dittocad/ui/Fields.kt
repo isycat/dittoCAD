@@ -298,6 +298,8 @@ fun NumberField(
     val focus = remember { FocusRequester() }
     var opened by remember { mutableStateOf(false) }
     if (opening != null) LaunchedEffect(opening) { focus.requestFocus() }
+    // Open as its tool was made, one Escape takes the tool back, as the same value on the model does.
+    edit.escaped = { if (opened) opening?.escaped?.invoke() }
     LaunchedEffect(edit.focused) {
         if (edit.focused && opening != null) opened = true
         if (!edit.focused && opened) {

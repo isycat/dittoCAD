@@ -4,6 +4,7 @@ import dittocad.code.Drive
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BlendFeature
@@ -76,6 +77,38 @@ class DrivenSize(
     val negated: Boolean = false,
 )
 
+/** These sizes drawn where [motion] carries them; as they are without one. */
+internal fun List<DrivenSize>.carried(motion: Transform?): List<DrivenSize> =
+    if (motion == null || motion == Transform.IDENTITY) this else map { it.drawnAs(it.annotation.carried(motion)) }
+
+/** This size drawn as [annotation]. */
+internal fun DrivenSize.drawnAs(annotation: Annotation) =
+    DrivenSize(label, expression, annotation, measured, move, dimension, drive, key, stands, negated)
+
+/** [this] carried by [motion]: its points moved, its ways turned. */
+internal fun Annotation.carried(motion: Transform): Annotation {
+    fun at(point: Vec3) = motion.point(point)
+    fun way(direction: Vec3) = motion.direction(direction)
+    return when (this) {
+        is Annotation.Span -> copy(
+            from = at(from),
+            to = at(to),
+            away = away?.let(::way),
+            normal = normal?.let(::way),
+            label = label?.let(::at),
+        )
+        is Annotation.Radius -> copy(centre = at(centre), to = at(to), label = label?.let(::at))
+        is Annotation.Note -> copy(at = at(at), along = along?.let(::way), normal = normal?.let(::way))
+        is Annotation.Angle -> copy(
+            vertex = at(vertex),
+            from = way(from),
+            to = way(to),
+            label = label?.let(::at),
+            about = about?.let(::way),
+        )
+    }
+}
+
 /** [sizes] each with a key of its own: where several share one, as two sizes one number drives, the second on numbered. */
 internal fun keyedApart(sizes: List<DrivenSize>): List<DrivenSize> {
     val seen = HashMap<String, Int>()
@@ -128,14 +161,28 @@ fun drivenSizes(
     sketches: SketchLookup = { null },
     tool: Body? = null,
     scope: Vec3 = Vec3.ZERO,
+    motion: Transform? = null,
 ): List<DrivenSize> {
     val view = SizeView(camera, onFace, visible, over)
     val choosing = Choosing(view) { labelOf(it, parameters) }
     // What sizes stand on: the scene's bodies, and the prism the feature adds or takes away.
     val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
     val sizes = when (val definition = feature.definition) {
-        is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope)
-        is ImportedFeature -> listOfNotNull(definition.sphere?.let { ballRadius(definition, it, parameters, choosing, scope) })
+        // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
+        is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope).let { sizes ->
+            if (definition.profile is ProfileDefinition.Rectangle ||
+                definition.profile is ProfileDefinition.Circle
+            ) {
+                sizes.carried(motion)
+            } else {
+                sizes
+            }
+        }
+        is ImportedFeature -> listOfNotNull(
+            definition.sphere?.let {
+                ballRadius(definition, it, parameters, choosing, scope)
+            },
+        ).carried(motion)
         is FaceMoveFeature -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
         is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
         is RevolveFeature -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })

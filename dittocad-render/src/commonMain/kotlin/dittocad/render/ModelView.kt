@@ -326,13 +326,7 @@ class ModelView(cullLines: Boolean = true) {
             Light(key.toVec3f(), toEye.toVec3f(), (key + toEye).normalized().toVec3f()),
             Sight(eye.toVec3f(), camera.orthographic, camera.up.toVec3f()),
             // As wide as the look says, in the picture's pixels: more of them where it is drawn larger than the view.
-            EdgeStyle(
-                edgeRgb,
-                (frame.look.lineWidth * frame.smoothing.scale).toFloat(),
-                pictureSize(frame),
-                frame.look.tangentEdges.shows,
-                frame.smoothing.scale.toFloat(),
-            ),
+            EdgeStyle(edgeRgb, (frame.look.lineWidth * frame.smoothing.scale).toFloat(), pictureSize(frame), frame.look.tangentEdges.shows),
         )
         if (seen.isEnabled) {
             seen.drawAt(frame.framing.width * frame.smoothing.scale, frame.framing.height * frame.smoothing.scale, eyes)
@@ -498,7 +492,7 @@ private fun pictureSize(frame: ModelFrame) =
     Vec2f((frame.framing.width * frame.smoothing.scale).toFloat(), (frame.framing.height * frame.smoothing.scale).toFloat())
 
 /** The edges' colour, how wide they are drawn, in pixels of the picture, and the picture's size in them. */
-private class EdgeStyle(val rgb: Vec3f, val width: Float, val picture: Vec2f, val tangentShows: Float, val shownPixel: Float)
+private class EdgeStyle(val rgb: Vec3f, val width: Float, val picture: Vec2f, val tangentShows: Float)
 
 /** What a frame's bodies are drawn with, as their shaders take it. */
 private class Shading(val light: Light, val sight: Sight, val edges: EdgeStyle)
@@ -528,12 +522,10 @@ private fun BodyMesh.placed(): Placed {
 private fun KslShader.shadeLines(shading: Shading) {
     bindUniformFloat3(EDGE_RGB).set(shading.edges.rgb)
     bindUniformFloat1(EDGE_WIDTH).set(shading.edges.width)
-    bindUniformFloat1(SHOWN_PIXEL).set(shading.edges.shownPixel)
     bindUniformFloat2(PICTURE_PIXELS).set(shading.edges.picture)
     bindUniformFloat1(TANGENT_SHOWS).set(shading.edges.tangentShows)
     bindUniformFloat3(EYE).set(shading.sight.eye)
     bindUniformFloat3(TO_EYE).set(shading.light.toEye)
-    bindUniformFloat3(KEY_LIGHT).set(shading.light.key)
     bindUniformFloat1(PARALLEL).set(if (shading.sight.parallel) 1f else 0f)
 }
 

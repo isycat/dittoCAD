@@ -104,7 +104,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   how rough it is (**roughness**), its **emissive** colour, the one it glows in whatever the light, and its **opacity**.
   A volume read from a file is shown in the colour the file gives it until a material is chosen. Never "appearance",
   "texture", "finish", "shader", or "colour" for the whole choice; never "transparency" or "alpha" for opacity.
-- **parameter**: a named value elements and sizes read, edited in one place.
+- **parameter**: a named value elements and sizes read, edited in one place. A part's own are read by the part; an
+  assembly's by every part in it, however deep; the document's by every part. Where two give the same name, the one
+  nearest the part decides.
 - **locked** / **drivable** (of a parameter): a parameter is locked until made drivable. Locked, only editing the
   parameter itself changes it: no drag of a size it gives, and no sketch being solved, changes it or leaves its link.
   Drivable, a drag of a size it gives changes the parameter. Its field shows a closed lock or an open one, which a click

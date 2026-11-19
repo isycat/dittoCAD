@@ -23,6 +23,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -41,8 +43,8 @@ private const val SET_OFF = 0.75
 /** The most the patch is searched whole for a volume: 5, where each point of each edge took one, 106. */
 private const val MOST_SEARCHES = 7L
 
-/** How far along its tangent a cubic's middle points stand for a quarter of a circle of radius one. */
-private const val QUARTER = 0.5522847498307936
+/** The cubic pieces a file writes a quarter circle in. */
+private const val PIECES = 4
 
 private val ONE_PIECE = List(4) { 0.0 } + List(4) { 1.0 }
 
@@ -83,11 +85,24 @@ class BallPatchMoveTest {
         return BSplineSurface(3, 3, ONE_PIECE, ONE_PIECE, net)
     }
 
-    /** [edge], a quarter of a circle about [centre], as the cubic a file fits to it between the same corners. */
+    /**
+     * [edge], a quarter of a circle about [centre], as the cubic a file fits to it between the same corners: in
+     * [PIECES] pieces, as nearly as a file writes an arc (cut bench cup: 1e-7 of its radius).
+     */
     private fun fitted(edge: Edge, centre: Vec3): Edge {
-        val (from, to) = edge.startVertex.position to edge.endVertex.position
-        val points = listOf(from, from + (to - centre) * QUARTER, to + (from - centre) * QUARTER, to)
-        return BSplineCurve(3, ONE_PIECE, points).let { Edge(it, it.from, it.to, edge.startVertex, edge.endVertex) }
+        val (from, to) = (edge.startVertex.position - centre) to (edge.endVertex.position - centre)
+        val turn = acos((from dot to) / (from.length * to.length))
+        val across = (to - from * ((from dot to) / (from dot from))).normalized() * from.length
+        val at = { k: Int -> from * cos(turn * k / PIECES) + across * sin(turn * k / PIECES) }
+        val reach = 4.0 / 3.0 * tan(turn / PIECES / 4)
+        val points = listOf(centre + from) + (0 until PIECES).flatMap { k ->
+            val (a, b) = at(k) to at(k + 1)
+            val (ta, tb) = (across * cos(turn * k / PIECES) - from * sin(turn * k / PIECES)) to
+                (across * cos(turn * (k + 1) / PIECES) - from * sin(turn * (k + 1) / PIECES))
+            listOf(centre + a + ta * reach, centre + b - tb * reach, centre + b)
+        }
+        val knots = List(4) { 0.0 } + (1 until PIECES).flatMap { k -> List(3) { k.toDouble() } } + List(4) { PIECES.toDouble() }
+        return BSplineCurve(3, knots, points).let { Edge(it, it.from, it.to, edge.startVertex, edge.endVertex) }
     }
 
     /**
@@ -141,6 +156,27 @@ class BallPatchMoveTest {
         val (asSphere, asPatch) = checkedProperties(sphered).volume to checkedProperties(patched).volume
         assertNear(asSphere, asPatch, 1e-9, "the block grown by its patch as by its sphere:")
         assertTrue(asPatch > checkedProperties(block).volume + UP * LONG * (DEEP - ROUND), "it has grown")
+    }
+
+    /**
+     * A round moved beside the ball a file wrote as a patch is the round made anew a size larger, with the rounds it
+     * meets at the ball and the ball itself: the patch is that chain's ball, as a sphere is, though its edge with the
+     * upright round is a B-spline (cut bench cup "solid 15.face43": its rounds and their corner patches stood still).
+     */
+    @Test
+    fun aRoundMovedBesideABallAFileWroteAsAPatchTakesItsChainAndTheBall() {
+        val block = block()
+        val file = asAFileWritesIt(block)
+        val patch = file.faces.single { it.surface is BSplineSurface }
+        val upright = file.faces.single { round ->
+            round.edges.any { it in patch.edges } && abs((round.surface as? Cylinder)?.frame?.z?.z ?: 0.0) > 0.5
+        }.name
+        val (sphered, patched) = listOf(block, file).map { Shells.moveFace(it, upright, -UP / 10).orThrow() }
+        val ball = patched.faces.single { it.name == patch.name }
+        assertTrue(ball.surface is Sphere, "the ball made anew is a sphere: ${ball.surface::class.simpleName}")
+        val (asSphere, asPatch) = checkedProperties(sphered).volume to checkedProperties(patched).volume
+        assertNear(asSphere, asPatch, 1e-6, "the block with its rounds made anew by its patch as by its sphere:")
+        assertTrue(asPatch < checkedProperties(block).volume, "the rounds made larger take more of it")
     }
 
     /** The outside of a shell's corner a file writes as the inner corner's patch set off (cut bench cup "solid 15.face128"). */

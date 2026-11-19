@@ -137,6 +137,25 @@ internal class Turning(
         return scaled(feature.scale, place.point(origin), reflected).mapValues { (_, body) -> body.transformed(motion) }
     }
 
+    /** [made] with [feature]'s face turns folded in, then standing where its location and rotation put it. */
+    fun made(feature: Feature, made: Map<BodyId, Body>, tolerance: Tolerance, linkable: Map<BodyId, Body>): Map<BodyId, Body> =
+        standing(feature, folded(feature, made, tolerance), linkable)
+
+    /**
+     * [made] with the volumes [feature] makes standing where its location and rotation put them, at its own step: what
+     * follows adds to them or cuts from them where they stand, and a cutter left where it is cuts them only where they
+     * meet it there (owner report 662).
+     */
+    private fun standing(feature: Feature, made: Map<BodyId, Body>, linkable: Map<BodyId, Body>): Map<BodyId, Body> {
+        if (!feature.moved) return made
+        val own = made.filterKeys { it.creator == feature.id }.takeIf { it.isNotEmpty() } ?: return made
+        return made + placed(feature, own, linkable)
+    }
+
+    /** [tool], the volume [feature] cuts, adds or intersects with, standing where its own location and rotation put it. */
+    fun acting(feature: Feature, tool: Body, linkable: Map<BodyId, Body>): Body =
+        if (feature.moved) placed(feature, mapOf(BodyId.of(feature.id) to tool), linkable).values.single() else tool
+
     /** Where [plane] lies among [bodies]: a principal plane through its point, a construction plane, a flat face's, or one fixed. */
     private fun frameOf(plane: PlaneReference, bodies: Map<BodyId, Body>): Frame = when (plane) {
         is PlaneReference.Principal -> plane.origin.zip(AXES) { expression, axis -> length(expression, "mirror origin $axis") }

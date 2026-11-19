@@ -12,6 +12,21 @@ $options = @($cfg | Where-Object { $_ -like 'java-options=*' } | ForEach-Object 
     ForEach-Object { $_ -replace '\$APPDIR', '$HOME\app' })
 $launch = @($options) + @('-cp', "`$HOME\app\$($jar.Name)", "main=$main") + $(if ($NoJre) { @('java=25') } else { @() })
 $id = "$($jar.BaseName)-$(if ($NoJre) { 'nojre' } else { 'jre' })"
+# The exe's version resource: the version the image was made with (jpackage's app-version, in its cfg) and the commit
+# its jar's manifest names (Git-Commit), so Windows says which build it is.
+$version = ($cfg | Where-Object { $_ -like 'java-options=-Djpackage.app-version=*' }) -replace '^java-options=-Djpackage.app-version=', ''
+if (-not $version) { "no app-version in $(Join-Path $Image 'app\dittoCAD.cfg')"; exit 1 }
+$jarZip = [IO.Compression.ZipFile]::OpenRead($jar.FullName)
+try { $reader = New-Object IO.StreamReader($jarZip.GetEntry('META-INF/MANIFEST.MF').Open()); $manifest = $reader.ReadToEnd(); $reader.Dispose() } finally { $jarZip.Dispose() }
+$commit = if ($manifest -match 'Git-Commit:\s*([0-9a-f]{40})') { $Matches[1].Substring(0, 12) } else { '' }
+$numeric = (@($version -split '[^0-9]+' | Where-Object { $_ } | Select-Object -First 4) + @('0', '0', '0', '0'))[0..3] -join '.'
+$attributes = @(
+    '[assembly: System.Reflection.AssemblyProduct("dittoCAD")]',
+    "[assembly: System.Reflection.AssemblyTitle(`"dittoCAD$(if ($NoJre) { ', on the installed Java' })`")]",
+    "[assembly: System.Reflection.AssemblyVersion(`"$numeric`")]",
+    "[assembly: System.Reflection.AssemblyFileVersion(`"$numeric`")]",
+    "[assembly: System.Reflection.AssemblyInformationalVersion(`"$version$(if ($commit) { "+$commit" })`")]"
+) -join "`n"
 
 # The stub, compiled with Windows' own C# compiler.
 $stub = "$Out.stub"
@@ -21,7 +36,7 @@ $compile.GenerateExecutable = $true
 $compile.OutputAssembly = $stub
 $compile.ReferencedAssemblies.AddRange(@('System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.IO.Compression.dll', 'System.IO.Compression.FileSystem.dll'))
 $compile.CompilerOptions = '/target:winexe /platform:x64 /optimize' + $(if ($Icon -and (Test-Path $Icon)) { " /win32icon:`"$Icon`"" } else { '' })
-$result = $provider.CompileAssemblyFromFile($compile, (Join-Path $PSScriptRoot 'Portable.cs'))
+$result = $provider.CompileAssemblyFromSource($compile, [string[]]@([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Portable.cs')), $attributes))
 if ($result.Errors.HasErrors) { $result.Errors | ForEach-Object { "$_" }; exit 1 }
 
 # The app as a zip: the image without its own launcher, or for -NoJre the jar and the native libraries alone.

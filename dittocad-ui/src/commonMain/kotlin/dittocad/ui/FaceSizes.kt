@@ -291,6 +291,7 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
             onFaceOf(face),
             scene = view.shown,
             scope = evaluation.offsetOf(it.element),
+            motion = ownMotionOf(it.id),
         )
     }.orEmpty()
     // A curved face's sizes are those of its feature that lie on it: a cylinder's radius and height.

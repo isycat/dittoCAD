@@ -35,10 +35,8 @@ class EdgePictureTest {
     private val height = 1080
     private val edges = Rgb(14, 15, 18)
 
-    // A light part: its edges are drawn dark on every face of it, as lit (report 617 draws them light only where dark ones
-    // would not show).
     private fun drawn(body: Body, camera: Camera, name: String): IntArray {
-        val scene = Scene(listOf(SceneBody("solid", body, Tessellator(0.02).mesh(body).orThrow(), Rgb(215, 220, 230))))
+        val scene = Scene(listOf(SceneBody("solid", body, Tessellator(0.02).mesh(body).orThrow(), Rgb(150, 160, 175))))
         val frame = ModelFrame(
             scene,
             emptyList(),

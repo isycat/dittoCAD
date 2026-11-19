@@ -31,6 +31,8 @@ data class Assembly(
     val place: Int = 0,
     // Whether where its parts, at any depth, overlap other parts is meant: no warning says so (owner report 624).
     val ignoreOverlaps: Boolean = false,
+    /** Its own parameters, which every part in it, however deep, reads (Model: attributes). */
+    val parameters: List<Parameter> = emptyList(),
 )
 
 /**

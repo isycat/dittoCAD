@@ -4,13 +4,20 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.withAssemblyParameter
+import dittocad.model.evaluation.addingAssembly
+import dittocad.model.evaluation.movingPart
+import dittocad.ui.ADD_PARAMETER
 import dittocad.ui.PARAMETER_LOCK
+import dittocad.ui.ParameterScope
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.change
 import dittocad.ui.dragPickedFace
+import dittocad.ui.setParameter
 
 internal const val PARAMETER_LOCK_CHECK = "parameter-lock"
+internal const val ASSEMBLY_PARAMETERS_CHECK = "assembly-parameters"
 
 /** The parameter the check locks and unlocks, which gives the box's depth. */
 private const val PARAMETER = "thickness"
@@ -95,3 +102,49 @@ private fun UiRun.openLock(session: Session) {
     val open = lockSays()
     if (!open.startsWith("Drivable")) fail("$name: $PARAMETER's open lock says \"$open\", not that it is drivable")
 }
+
+/** The assembly's own parameter and the document's the assembly check shows. */
+private const val OWN = "gap"
+private const val SHARED = "wall"
+
+/**
+ * `assembly-parameters`: a new document whose box stands in an assembly, the assembly giving a parameter, gap, and the
+ * document one, wall; the box's depth is gap. The assembly picked shows gap and wall, each with a closed lock, and an
+ * Add parameter button; a click on gap's lock opens it; the box reads gap: set anew, the box's depth follows.
+ */
+internal fun UiRun.assemblyParameters(): String {
+    val (session, box) = boxDocument()
+    val group = step("the box put in an assembly that gives $OWN, the document giving $SHARED") {
+        val made = checkNotNull(session.part.features.firstOrNull { it.id == box.creator })
+        val (grouped, group) = session.document.updatingPart(session.active) { part ->
+            part.updating(made.id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = OWN)) }
+        }.withParameter(SHARED, DEPTH).addingAssembly("Group")
+        session.changeDocument(grouped.movingPart(session.active, group).withAssemblyParameter(group, OWN, DEPTH))
+        group
+    }
+    settled(session, "the box in its assembly").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
+    step("picking the assembly") {
+        session.view.enterPart(null)
+        session.view.select(Selection.Assembly(group))
+    }
+    if (!settles("the assembly's parameters shown") { listOf(OWN, SHARED).all { nodesTagged("$PARAMETER_LOCK:$it").isNotEmpty() } }) {
+        fail("$name: the assembly picked does not show both its own parameter $OWN and the document's $SHARED, each with a lock")
+    }
+    if (step("finding Add parameter") { nodesTagged(ADD_PARAMETER).isEmpty() }) fail("$name: the assembly offers no Add parameter")
+    val at = step("finding $OWN's lock") { nodesTagged("$PARAMETER_LOCK:$OWN").firstOrNull()?.boundsInRoot?.center }
+        ?: fail("$name: $OWN's lock is not shown")
+    clickAt(at, "$OWN's lock")
+    if (!settles("$OWN drivable") { session.document.assemblies.single().parameters.single().drivable }) {
+        fail("$name: a click on $OWN's lock did not open it")
+    }
+    step("$OWN set to $LATER") { session.setParameter(ParameterScope.OfAssembly(group), OWN, LATER) }
+    if (!settles("the box following $OWN") { session.resultOf(session.active).evaluation.parameters.inScope[OWN]?.value == LATER_MM }) {
+        fail("$name: the box in the assembly does not read $OWN as $LATER")
+    }
+    return "an assembly picked showed its own $OWN and the document's $SHARED, each locked, and Add parameter; a click opened " +
+        "$OWN's lock; set to $LATER, the box in it followed"
+}
+
+/** What the assembly's parameter is set to after, as typed and in millimetres. */
+private const val LATER = "25 mm"
+private const val LATER_MM = 25.0

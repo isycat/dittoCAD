@@ -173,3 +173,70 @@ internal class SmoothRun(
         const val HALF = 0.5
     }
 }
+
+/**
+ * Two fillets of one size whose edges run on into each other smoothly at [vertex], where each of the first's faces runs
+ * on without a crease into one of the second's across an edge not blended: four faces, as where an upright edge runs on
+ * over the round at a wall's foot. One ball rolls through: its contacts cross those two edges where it touches both
+ * there, and both fillets end on its arc between them. Null where the contacts do not cross the edges on one section.
+ */
+internal class SmoothPass(
+    private val vertex: Vertex,
+    private val a: Ending,
+    private val b: Ending,
+    private val edges: List<Edge>,
+    private val faceEdges: (Edge) -> List<Face>,
+    private val tolerance: Tolerance,
+    private val fit: Tolerance = tolerance,
+) {
+    private val at = vertex.position
+    private val near = maxOf(a.size * SMOOTH, fit.linear)
+    private val meeting = tolerance.copy(linear = near)
+
+    private fun reaches(curve: Curve, p: Vec3) = curve.point(curve.parameter(p)).distanceTo(p) <= near
+
+    /** Each face of [a] with the face of [b] it runs on into, and the edge between them. */
+    private fun paired(): List<Triple<Face, Face, Edge>>? = listOf(a.first, a.second).map { f ->
+        edges.filter { it !== a.edge && it !== b.edge }.firstNotNullOfOrNull { g ->
+            val two = faceEdges(g)
+            val h = two.singleOrNull { it !== f }?.takeIf { f in two && (it === b.first || it === b.second) }
+            h?.takeIf { (f.normalAt(at) - it.normalAt(at)).length <= SMOOTH }?.let { Triple(f, it, g) }
+        } ?: return null
+    }.takeIf { (p, q) -> p.second !== q.second }
+
+    private fun tangent(edge: Edge) = edge.curve.derivative(edge.parameterOf(at)).normalized()
+
+    /** Whether the two are fillets of one size whose edges run on into each other without a turn. */
+    private fun alike(): Boolean {
+        val fillets = !a.flat && !b.flat && abs(a.size - b.size) <= tolerance.linear
+        return fillets && (tangent(a.edge) cross tangent(b.edge)).length <= SMOOTH
+    }
+
+    fun joint(): Joint? = paired()?.takeIf { alike() }?.let { (p, q) -> through(p, q) }
+
+    /** Where [a]'s contact on the first of [pair] crosses the edge between them, [b]'s on the second reaching it too. */
+    private fun crossing(pair: Triple<Face, Face, Edge>): Vec3? =
+        tried { crossingNear(a.contactOn(pair.first), pair.third.curve, at, meeting) }?.takeIf { reaches(b.contactOn(pair.second), it) }
+
+    /** The ball through the crossings on [p]'s and [q]'s edges, both fillets ending on its arc between them. */
+    private fun through(p: Triple<Face, Face, Edge>, q: Triple<Face, Face, Edge>): Joint? {
+        val (onP, onQ) = listOf(p, q).map { crossing(it) ?: return null }
+        // The ball touches both there, its centre a radius off each face along its normal, on the side the fillets roll.
+        val centre = listOf(1.0, -1.0).map { way -> onP + p.first.normalAt(onP) * (a.size * way) }.firstOrNull { c ->
+            abs(c.distanceTo(onQ) - a.size) <= near && ((c - onQ).normalized() cross q.first.normalAt(onQ)).length <= SMOOTH
+        } ?: return null
+        val axis = ((onP - centre) cross (onQ - centre)).normalized()
+        val (from, to) = Vertex(onP) to Vertex(onQ)
+        val section = along(Circle(Frame.fromZ(centre, axis), a.size), from, to, at)
+        return Joint(
+            ends = mapOf(p.third to from, q.third to to),
+            contacts = mapOf(
+                (a.edge to p.first) to from,
+                (a.edge to q.first) to to,
+                (b.edge to p.second) to from,
+                (b.edge to q.second) to to,
+            ),
+            blendEnds = mapOf(a.edge to listOf(section), b.edge to listOf(section)),
+        )
+    }
+}

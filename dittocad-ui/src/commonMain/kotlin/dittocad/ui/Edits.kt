@@ -41,6 +41,8 @@ import dittocad.model.document.SweepFeature
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Locating
+import dittocad.model.evaluation.assembliesHolding
+import dittocad.model.evaluation.assembly
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.isWithin
@@ -312,12 +314,18 @@ fun Session.add(base: String, definition: FeatureDefinition, select: Boolean = t
 }
 
 /**
- * Goes to parameter [name], the part's or the document's, selecting the part, whose inspector shows both, with its row
- * ready to edit; false where there is none.
+ * Goes to parameter [name], the part's, an assembly's or the document's, selecting the part, whose inspector shows its own
+ * and the document's, or the assembly that gives it, with its row ready to edit; false where there is none.
  */
 fun Session.goToParameter(name: String): Boolean {
-    if (part.parameters.none { it.name == name } && document.parameters.none { it.name == name }) return false
-    view.select(Selection.Part(active))
+    // The nearest that gives it: the part, an assembly it is in, whose own table its assembly shows, or the document.
+    val holder = if (part.parameters.any { it.name == name }) {
+        null
+    } else {
+        document.assembliesHolding(active).firstOrNull { id -> document.assembly(id).parameters.any { it.name == name } }
+    }
+    if (holder == null && part.parameters.none { it.name == name } && document.parameters.none { it.name == name }) return false
+    view.select(holder?.let(Selection::Assembly) ?: Selection.Part(active))
     view.goingTo = name
     return true
 }

@@ -98,6 +98,7 @@ import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
 import dittocad.model.document.expressions
 import dittocad.model.document.instruction
+import dittocad.model.document.parametersAbove
 import dittocad.model.document.standsIn
 import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
@@ -248,7 +249,7 @@ class Evaluator(
             }
         }
         val made = document.sourceOf(part)
-        return evaluate(document.part(made), document.parameters, document.linkReads(made), passing, superseded)
+        return evaluate(document.part(made), document.parametersAbove(made), document.linkReads(made), passing, superseded)
     }
 }
 
@@ -382,7 +383,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         ledger.outcomes.putAll(edgeless.mapValues { FeatureOutcome.Failed(it.value) })
         ledger.problems += edgeless.values
         ledger.used += run.uses.usedKeys
-        val end = placed(run.part, run.datums, run.placements, run.parameters, ledger.made())
+        val end = ledger.made()
         keepAfter(run, end)
         val colouring = Colouring.of(part, end.bodies, end.colours)
         return Evaluation(
@@ -1054,7 +1055,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             run.datumKeyOf(
                 feature,
             ),
-            repeated, around, placed,
+            repeated, around, placed, standingOf(feature),
         )
         return fronts.stepKeys.written(feature.id, parts)
     }
@@ -1119,7 +1120,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * before it stands: a fault in computing one feature never takes the evaluation with it.
          */
         fun result(): Computed = runCatching {
-            computed().let { if (it.outcome is FeatureOutcome.Done) it.withBodies(turning.folded(feature, it.bodies, tolerance)) else it }
+            computed().let {
+                if (it.outcome is FeatureOutcome.Done) it.withBodies(turning.made(feature, it.bodies, tolerance, linkable)) else it
+            }
         }.getOrElse {
             Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(Names.inProblem(run.part, problemOf(it).copy(feature = feature.id))))
         }
@@ -1136,7 +1139,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     .let { moved ->
                         turning.rotated(definition.rotations, turning.located(definition.locations, moved, tolerance), tolerance)
                     },
-            )
+            ).goingAs(definition, bodies, tolerance)
             is FaceConstraintFeature -> modified(
                 Constraining(run.part, tolerance) { throw FeatureFailure(it) }.held(
                     definition,
@@ -1183,7 +1186,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 // The volumes it makes added into the one it acts with.
                 else -> made.values.reduceOrNull { sum, next ->
                     kernel(Booleans.union(sum, next, tolerance))
-                }?.let { operate(operation, it) }
+                }?.let { operate(operation, turning.acting(feature, it, linkable)) }
                     ?: noVolume(operation, definition.source) { language.makesVolume(it, parameters, faces) }
             }
             return applied.with(declared, script, handlesOf(feature.id, script, made))
@@ -1662,7 +1665,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             Operation.NewBody -> BodyId.of(feature.id).let { id ->
                 Computed(mapOf(id to solid), emptyList(), FeatureOutcome.Done(created = listOf(id)))
             }
-            else -> operate(operation, solid)
+            else -> operate(operation, turning.acting(feature, solid, linkable))
         }
 
         /** A sketch's regions carried along a path of another sketch's curves, from where the path meets their plane. */
@@ -2340,55 +2343,18 @@ private class Outside(val bodies: Map<BodyId, Body>, val identities: Map<BodyId,
     }
 }
 
+/** This face move's result, saying whether it took its face out, in or both, as what it made says, from [before]. */
+private fun Computed.goingAs(definition: FaceMoveFeature, before: Map<BodyId, Body>, tolerance: Tolerance): Computed =
+    ending((outcome as FeatureOutcome.Done).copy(way = FaceWays.of(definition, before, bodies, tolerance)))
+
 /** [results], the bodies a feature changed in place, as what it computed. */
 private fun modified(results: Map<BodyId, Body>) = Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
 
-/**
- * [end], what every feature of [part] made, each volume standing where the location and rotation of the feature that
- * made it put it: moved whole, with all that was added to it and cut from it, as a volume is moved (owner, 2026-11-16).
- * One that cannot be made leaves its volumes where they were made, and its feature says why.
- */
-private fun placed(
-    part: Part,
-    datums: Map<FeatureId, DatumGeometry>,
-    placements: Placements,
-    parameters: Map<String, Quantity>,
-    end: Model,
-): Model {
-    val placing = part.features.filter { it.moved && !it.suppressed }
-    if (placing.isEmpty()) return end
-    val bodies = LinkedHashMap(end.bodies)
-    val outcomes = HashMap(end.outcomes)
-    val problems = end.problems.toMutableList()
-    placing.forEach { maker ->
-        val own = end.bodies.filterKeys { it.creator == maker.id }.takeIf { it.isNotEmpty() } ?: return@forEach
-        val measures = object : Measures {
-            override fun length(expression: String, what: String) = measuredLength(expression, what, parameters)
-
-            override fun angle(expression: String, what: String) = measured(expression, what, Dimension.ANGLE, parameters)
-
-            override fun number(expression: String, what: String) = measured(expression, what, Dimension.NONE, parameters)
-
-            override fun refuse(problem: Problem): Nothing = throw FeatureFailure(problem)
-        }
-        val turning = Turning(part, datums, placements.of(part.standsIn(maker)), measures)
-        runCatching { turning.placed(maker, own, end.bodies) }
-            .onSuccess { bodies.putAll(it) }
-            .onFailure { failure ->
-                val said = (failure as? FeatureFailure)?.problem ?: Problem.ofFault(failure, "${maker.name} cannot be placed")
-                val problem = Names.inProblem(part, said.copy(feature = maker.id))
-                outcomes[maker.id] = FeatureOutcome.Failed(problem)
-                problems += problem
-            }
-    }
-    fun placedIn(of: Map<BodyId, Body>) = of.mapValues { (id, body) -> bodies[id] ?: body }
-    return end.copy(
-        bodies = bodies,
-        outcomes = outcomes,
-        problems = problems,
-        featureBodies = end.featureBodies.mapValues { placedIn(it.value) },
-        elementBodies = end.elementBodies.mapValues { placedIn(it.value) },
-    )
+/** Where [feature] puts what it makes, written out where it moves it at all: the rest of what its step is kept by. */
+private fun standingOf(feature: Feature): String? = if (feature.moved) {
+    "at ${feature.location} turned ${feature.rotation} about ${feature.origin} scaled ${feature.scale} in ${feature.mirroredIn}"
+} else {
+    null
 }
 
 /** What one feature does to the model, kept in the cache. */

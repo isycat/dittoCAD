@@ -1,12 +1,14 @@
 package dittocad.model.evaluation
 
 import dittocad.code.Checked
+import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Transform
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.NO_TURN
@@ -14,6 +16,7 @@ import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.Placement
+import dittocad.model.document.UNSCALED
 import dittocad.model.document.UNTURNED
 import kotlin.math.abs
 
@@ -68,10 +71,7 @@ fun Part.unlinkingCopy(pattern: FeatureId, place: Int, evaluation: Evaluation): 
     val feature = feature(pattern)
     val definition = feature.definition as PatternFeature
     val source = feature(definition.source)
-    // A copy along a path stands where the path turned and carried it, and one along a line on the model where that line
-    // ran as it was made, which no number of the pattern's says alone: it stands there by the move it was made with.
-    val byMove = definition.placement is Placement.Path || (definition.placement as? Placement.Along)?.along != null ||
-        (definition.placement as? Placement.Around)?.about != null
+    val byMove = definition.standsByMove()
     val frame = evaluation.frameOf(feature.element)
     val moved = if (byMove) {
         (evaluation.outcomes[pattern] as? FeatureOutcome.Done)?.moves?.getOrNull(place - 2)?.let {
@@ -80,11 +80,14 @@ fun Part.unlinkingCopy(pattern: FeatureId, place: Int, evaluation: Evaluation): 
     } else {
         standOf(definition, place - 2, evaluation.parameters.inScope)
     } ?: return null
+    // A source moved by its own location and rotation is copied where it stands: the copy stands where the pattern's
+    // step takes it from there, its own origin kept.
+    val carried = carriedOf(moved, source, evaluation.parameters.inScope).getOrElse { return null }
     // A copy is made as the pattern makes its copies: a volume of its own, standing where the copy stood, or added into or
     // cut from what it targets, its own numbers carried there, since only a volume of its own is moved whole.
     val cutOrAdded = definition.operation != Operation.NewBody
     val made = source.definition.operation?.let { source.definition.withOperation(definition.operation) } ?: source.definition
-    val defined = if (cutOrAdded) made.movedBy(minus(moved.location, moved.origin)) else made
+    val defined = if (cutOrAdded && carried == null) made.movedBy(minus(moved.location, moved.origin)) else made
     val (added, copy) = adding("${source.name} $place", defined, feature.priority, feature.element)
     val renames = listOf("${pattern.value}.$place.${source.id.value}" to copy.value, "${pattern.value}/$place" to copy.value)
     val rename = { text: String ->
@@ -92,13 +95,24 @@ fun Part.unlinkingCopy(pattern: FeatureId, place: Int, evaluation: Evaluation): 
     }
     val unlinked = added.features.map {
         when (it.id) {
-            copy -> if (cutOrAdded) it else it.copy(location = moved.location, rotation = moved.rotation, origin = moved.origin)
+            copy -> it.standing(carried ?: moved, keep = carried == null && cutOrAdded)
             pattern -> it.copy(definition = definition.copy(unlinked = (definition.unlinked + place).sorted()))
             else -> it.copy(definition = DocumentFormat.rewritingNames(it.definition, rename))
         }
     }
     return added.copy(features = unlinked) to copy
 }
+
+/**
+ * Whether a copy stands by the move it was made with: one along a path stands where the path turned and carried it, and
+ * one along a line on the model where that line ran as it was made, which no number of the pattern's says alone.
+ */
+private fun PatternFeature.standsByMove(): Boolean =
+    placement is Placement.Path || (placement as? Placement.Along)?.along != null || (placement as? Placement.Around)?.about != null
+
+/** This feature standing where [stand] says; as it stands where it [keep]s its place, its numbers carried instead. */
+private fun Feature.standing(stand: Stand, keep: Boolean) =
+    if (keep) this else copy(location = stand.location, rotation = stand.rotation, origin = stand.origin)
 
 /** Where a copy stands: its [origin] at [location], turned by [rotation] through it. */
 private class Stand(val location: List<String>, val rotation: List<String>, val origin: List<String> = AT_ORIGIN)
@@ -138,6 +152,30 @@ private fun standOf(definition: PatternFeature, index: Int, parameters: Map<Stri
         }
         is Placement.Path -> null
     }
+}
+
+/**
+ * Where [step] takes [source], where its own location and rotation move it: null where they do not, or it is grown or
+ * reflected; a failure where a number has no value.
+ */
+private fun carriedOf(step: Stand, source: Feature, parameters: Map<String, Quantity>): Result<Stand?> = when {
+    !source.moved || source.scale.trim() != UNSCALED || source.mirroredIn != null -> Result.success(null)
+    else -> carriedStand(step, source, parameters)?.let { Result.success(it) } ?: Result.failure(NoSuchElementException("no value"))
+}
+
+/** Where [step] takes [source] from where its own location and rotation put it, its origin kept; null where a number has no value. */
+private fun carriedStand(step: Stand, source: Feature, parameters: Map<String, Quantity>): Stand? {
+    var valued = true
+    fun vector(written: List<String>, dimension: Dimension) = Locating.vectorOf(written, dimension, parameters, { valued = false }, "copy")
+    val by = Locating.transformOf(
+        vector(step.location, Dimension.LENGTH),
+        vector(step.rotation, Dimension.ANGLE),
+        vector(step.origin, Dimension.LENGTH),
+    )
+    val whole = by after Locating.transformOf(source, parameters) { valued = false }
+    if (!valued) return null
+    val origin = vector(source.origin, Dimension.LENGTH)
+    return Stand(Locating.lengthsWritten(whole.point(origin)), Locating.anglesWritten(Locating.rotationOf(whole)), source.origin)
 }
 
 /** [motion], a rigid move in the copy's own scope, as where the copy stands: its origin at the scope's, carried and turned. */

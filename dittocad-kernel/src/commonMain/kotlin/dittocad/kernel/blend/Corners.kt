@@ -543,6 +543,10 @@ internal class Corners(
 
     /** Two or three blends at a corner of three faces, at least one of them on a curved face or of varying radius. */
     private fun meetingAlone(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>, blended: List<Edge>): Joint? {
+        if (faces.size == CORNER_FACES + 1 && blended.size == 2) {
+            val facesOf = { edge: Edge -> turns.filter { it.touches(edge) }.map(Turn::face).distinct() }
+            return SmoothPass(vertex, endingOf(blended[0]), endingOf(blended[1]), edges, facesOf, tolerance, fit).joint()
+        }
         if (faces.size != CORNER_FACES) return null
         val cones = blended.mapNotNull { alone[it] }.filter { it.edge.curve is Line && it.surface is Cone }
         val between = { f: Face, h: Face ->

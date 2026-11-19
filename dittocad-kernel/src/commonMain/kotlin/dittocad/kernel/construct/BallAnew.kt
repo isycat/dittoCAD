@@ -159,18 +159,32 @@ internal class BallAnew(
 
         private const val HALF = 0.5
 
+        /** The box of its surface's parameters round [face]'s edges' points. */
+        private fun spanOf(face: Face): Pair<ClosedFloatingPointRange<Double>, ClosedFloatingPointRange<Double>> {
+            val uvs = face.edges.flatMap { edge ->
+                (0..SAMPLES).map { k -> face.surface.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * k / SAMPLES)) }
+            }
+            return (uvs.minOf { it.x }..uvs.maxOf { it.x }) to (uvs.minOf { it.y }..uvs.maxOf { it.y })
+        }
+
+        /** The share of a ball's radius below which an arc of its patch is no section of it, but where it runs out to nothing. */
+        private const val RUN_OUT = 0.1
+
         /**
          * The ball [face] is: its own sphere, or the one a file fitted a B-spline patch to where three rounds meet, or
          * set such a patch off from, as the outside of a shell's corner, an
          * edge of it at least a great circle of that ball and all of it lying on the ball as nearly as a file fits
          * such a patch (cut bench cup: 0.005 mm off a ball of 3). Null for any other face.
          */
-        fun sphereOf(face: Face): Sphere? = face.surface as? Sphere ?: face.surface.splineBase?.let { patch ->
-            val circles = face.edges.mapNotNull { it.curve as? Circle }
+        fun sphereOf(face: Face): Sphere? = face.surface as? Sphere ?: face.surface.splineBase?.let {
+            // Its arcs, a file's splines among them; one too short to be any ball's section, where it runs out on a face, is none.
+            val circles = face.edges.mapNotNull { Swept.arcOf(it) }.sortedByDescending { it.radius }
             val (centre, radius) = circles.firstOrNull()?.let { it.frame.origin to it.radius } ?: return null
-            val great = circles.all { it.frame.origin.distanceTo(centre) <= radius * FITTED && abs(it.radius - radius) <= radius * FITTED }
-            val (u, v) = patch.spanU to patch.spanV
+            val great = circles.filter { it.radius >= radius * RUN_OUT }
+                .all { it.frame.origin.distanceTo(centre) <= radius * FITTED && abs(it.radius - radius) <= radius * FITTED }
             // Looked at within its borders: where it closes to a point, a patch set off from another has no one normal.
+            // Those are its edges', not its surface's, which may run on past where the file ended it, as for a face beside it moved.
+            val (u, v) = spanOf(face)
             val at = { x: Double, y: Double ->
                 face.surface.point(Vec2(u.start + (u.endInclusive - u.start) * x, v.start + (v.endInclusive - v.start) * y))
             }

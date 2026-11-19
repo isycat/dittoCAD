@@ -61,6 +61,7 @@ private const val ROTATE_ABOUT_PIVOT = "rotate-about-pivot"
 private const val MOVE_ELEMENT_WITH_ROTATED_FACE = "move-element-with-rotated-face"
 private const val PARALLEL_LINK = "parallel-link"
 private const val MOVE_FACE = "move-face"
+private const val MOVE_PAST_CUTTER = "move-past-cutter"
 private const val FACE_SIZES = "face-sizes"
 private const val PART_DRAG = "part-drag"
 private const val FLOWS_WALK = "flows-walk"
@@ -103,6 +104,8 @@ private const val FLOWS_WALK = "flows-walk"
  * - `split-circle`: a file whose rim is written as two half circles opened: the rim is one closed circle ([splitCircle]).
  * - `parameter-lock`: a box whose depth is a parameter, thickness, in a new document: a closed lock on thickness and the
  *   top does not drag; a click on the lock opens it and the top drags, thickness following ([parameterLock]).
+ * - `assembly-parameters`: a box in an assembly that gives a parameter: the assembly picked shows its own parameter and
+ *   the document's, each with a lock, and Add parameter; a click opens the lock; the box follows it ([assemblyParameters]).
  *
  * After every step of an edit of a volume it must stand ([valid]): not refused, no problem new to the part, the volume
  * there, nothing wrong by [BodyCheck] that it did not have before, its volume changed, every face meshed and the model
@@ -125,6 +128,7 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == MOVE_ELEMENT_WITH_ROTATED_FACE -> moveElementWithRotatedFace()
             edit == PARALLEL_LINK -> parallelLink()
             edit == MOVE_FACE -> moveFace()
+            edit == MOVE_PAST_CUTTER -> movePastCutter()
             edit == FACE_SIZES -> faceSizes()
             edit == ASSEMBLY_REPORTS -> assemblyReports(session)
             edit == SUPPRESS_SEVERAL -> suppressSeveral()
@@ -133,12 +137,13 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == FLOWS_WALK -> flowsWalk(session)
             edit == SPLIT_CIRCLE -> splitCircle()
             edit == PARAMETER_LOCK_CHECK -> parameterLock()
+            edit == ASSEMBLY_PARAMETERS_CHECK -> assemblyParameters()
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
                     "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
-                    "$PARALLEL_LINK, $MOVE_FACE, " +
+                    "$PARALLEL_LINK, $MOVE_FACE, $MOVE_PAST_CUTTER, " +
                     "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $EDGE_CONTRAST, $PART_DRAG, $SPLIT_CIRCLE, " +
-                    "$PARAMETER_LOCK_CHECK or $FLOWS_WALK",
+                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK or $FLOWS_WALK",
             )
         }.also { println("UI edit: $name $it") }
     }

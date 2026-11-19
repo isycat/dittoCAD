@@ -64,7 +64,7 @@ private fun spineThrough(centres: List<Vec3>, first: Vec3, far: Vec3, along: Vec
 }
 
 /** The circle through [a], [b] and [c], which lie on no one line. */
-private fun circleThrough(a: Vec3, b: Vec3, c: Vec3): Circle {
+internal fun circleThrough(a: Vec3, b: Vec3, c: Vec3): Circle {
     val (ab, ac) = (b - a) to (c - a)
     val normal = ab cross ac
     val centre = a + ((normal cross ab) * (ac dot ac) + (ac cross normal) * (ab dot ab)) / (2.0 * (normal dot normal))

@@ -124,6 +124,21 @@ class NetVolumeTest {
     }
 
     @Test
+    fun aCutThatMeetsNothingTakesNothing() {
+        val away = ExtrudeFeature(
+            ProfileDefinition.Rectangle("5 mm", "5 mm"),
+            "4 mm",
+            origin = listOf("100 mm", "2 mm", "6 mm"),
+            operation = Operation.Cut(),
+        )
+        val session = session("block" to block(), "away" to away)
+        session.view.select(Selection.Feature(FeatureId("F2")))
+        val cut = assertNotNull(session.netVolume())
+        assertNear(0.0, cut.cubicMillimetres, "a cutter that meets nothing")
+        assertEquals("Cuts nothing", cut.text())
+    }
+
+    @Test
     fun aPlaneSelectedHasNoVolume() {
         val session = session("block" to block(), "plane" to ConstructionFeature(Datum.Plane()))
         session.view.select(Selection.Feature(FeatureId("F2")))

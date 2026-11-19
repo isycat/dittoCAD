@@ -21,6 +21,7 @@ import dittocad.model.document.RotationAxis
 import dittocad.model.document.alone
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.FaceWay
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.dependencies
 import kotlin.math.PI
@@ -60,6 +61,24 @@ class FaceTurnTest {
         assertEquals(kotlin.math.cos(10 * PI / 180), abs((top.surface as Plane).frame.z.z), 1e-12)
         val other = volume(evaluate(turned("-10 deg")))
         assertEquals(2 * 40.0 * 30.0 * 20.0, turnedVolume + other, 1e-6, "the other way, the same wedge the other side")
+    }
+
+    /** Where the turn took the top, as its row says: by what it made, never by how its numbers are written. */
+    private fun wayOf(evaluation: Evaluation): FaceWay? = (evaluation.outcomes.values.last() as? FeatureOutcome.Done)?.way
+
+    @Test
+    fun aTurnInwardIsACutOutwardAnExtensionAcrossItsPlaneBoth() {
+        val whole = 40.0 * 30.0 * 20.0
+        listOf("10 deg", "-10 deg").forEach { angle ->
+            val evaluation = evaluate(turned(angle))
+            val expected = if (volume(evaluation) < whole) FaceWay.IN else FaceWay.OUT
+            assertEquals(expected, wayOf(evaluation), "$angle: ${volume(evaluation)}")
+        }
+        assertEquals(setOf(FaceWay.IN, FaceWay.OUT), listOf("10 deg", "-10 deg").map { wayOf(evaluate(turned(it))) }.toSet())
+        val across = RotationAxis.Principal(Axis.X, listOf("0 mm", "15 mm", "20 mm"))
+        val crossing = evaluate(block.adding("turn", FaceRotation(FaceReference("F1.top"), across, "10 deg").alone()).first)
+        assertEquals(FaceWay.BOTH, wayOf(crossing))
+        assertEquals("cut and extension", FaceWay.BOTH.word)
     }
 
     @Test

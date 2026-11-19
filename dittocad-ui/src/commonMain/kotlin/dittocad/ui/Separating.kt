@@ -4,6 +4,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.parametersAbove
 import dittocad.model.evaluation.byLevel
 import dittocad.model.evaluation.evaluateExpression
 
@@ -37,10 +38,10 @@ fun Session.separateByElement() {
     view.select(rowsOf(made.map(Selection::Feature)))
 }
 
-/** A parameter name free in the part and the document, made of [base]'s letters and digits, for the size it holds. */
+/** A parameter name free in the part, the assemblies it is in and the document, made of [base]'s letters and digits, for the size it holds. */
 private fun Session.parameterNameFor(base: String): String {
     val stem = base.filter { it.isLetterOrDigit() }.takeIf { it.firstOrNull()?.isLetter() == true } ?: SIZE_STEM
-    val taken = (part.parameters + document.parameters).map { it.name }.toSet()
+    val taken = (part.parameters + document.parametersAbove(active)).map { it.name }.toSet()
     return generateSequence(1) { it + 1 }.map { if (it == 1) "${stem}_size" else "${stem}_size$it" }.first { it !in taken }
 }
 

@@ -35,7 +35,8 @@ data class Opening(val feature: FeatureId, val field: SizeField, val onModel: Bo
 
 /**
  * The value a feature of [definition] is made around, typed first: a fillet's radius, a chamfer's distance, an
- * extrusion's depth, a shell's walls, a draft's or a revolve's angle, a pattern's count; null for one made without.
+ * extrusion's depth, a shell's walls, a draft's or a revolve's angle, a pattern's count, a sweep's portion; null for one
+ * made without.
  */
 internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (definition) {
     is ExtrudeFeature -> SizeField.DISTANCE.takeIf { definition.extent == Extent.Distance }
@@ -47,8 +48,8 @@ internal fun leadingSize(definition: FeatureDefinition): SizeField? = when (defi
     is BlendFeature -> if (definition.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
     is ImportedFeature -> if (definition.sphere != null) SizeField.RADIUS else null
     is ConstructionFeature -> definition.datum.leading()?.first
-    is CodeFeature, is MirrorFeature, is SweepFeature, is PlaneCutFeature, is SketchFeature, is FaceDeleteFeature,
-    is FaceConstraintFeature,
+    is SweepFeature -> SizeField.PORTION
+    is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature, is FaceDeleteFeature, is FaceConstraintFeature,
     -> null
 }
 
@@ -129,6 +130,7 @@ internal fun leadingValue(definition: FeatureDefinition): String? = when (defini
     is BlendFeature -> definition.size
     is ImportedFeature -> definition.sphere?.radius
     is ConstructionFeature -> definition.datum.leading()?.second
+    is SweepFeature -> definition.portion
     else -> null
 }.takeIf { leadingSize(definition) != null }
 
@@ -145,14 +147,18 @@ internal fun withLeadingValue(definition: FeatureDefinition, value: String): Fea
     is ConstructionFeature -> definition.datum.leading()?.first?.let { field ->
         definition.copy(datum = definition.datum.withLeading(field, value))
     } ?: definition
+    is SweepFeature -> definition.copy(portion = value)
     else -> definition
 }
 
 /** The field that opens in the inspector for typing, while what was just made opens there; null while none does. */
 internal val LocalOpening = compositionLocalOf<InspectorOpening?> { null }
 
-/** The inspector's field [label] to open for typing, and [close] once it has been. */
-internal class InspectorOpening(val label: String, val close: () -> Unit)
+/**
+ * The inspector's field [label] to open for typing, [close] once it has been, and [escaped] where Escape is pressed in
+ * it as it is open: one Escape takes back the tool it opened with, as on the model.
+ */
+internal class InspectorOpening(val label: String, val close: () -> Unit, val escaped: () -> Unit = {})
 
 /**
  * The number construction geometry is made around, open to type as it is made (owner reports 614, 615): a plane's angle

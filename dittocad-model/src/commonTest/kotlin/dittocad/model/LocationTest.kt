@@ -101,8 +101,9 @@ class LocationTest {
     }
 
     @Test
-    fun aCutThroughAMovedVolumeCutsItWhereItStands() {
-        // Owner, 2026-11-16, in the exe: the plate moved without its through hole. The volume moves whole, cuts and all.
+    fun aCutterLeftWhereItIsCutsAMovedVolumeOnlyWhereTheyMeet() {
+        // A volume stands where it is moved before what follows acts: a cutter placed by its own numbers stays where it
+        // is, and cuts the volume only where they still meet (owner report 662).
         val (withHole, _) = moved { it.copy(location = listOf("0 mm", "0 mm", "50 mm")) }.adding(
             "hole",
             ExtrudeFeature(
@@ -114,7 +115,7 @@ class LocationTest {
         )
         val evaluation = evaluate(withHole)
         val volume = MassProperties.of(evaluation.bodies.getValue(block)).volume
-        assertTrue(volume < 40.0 * 30.0 * 20.0 - 1000.0, "the hole went with it: $volume")
+        assertTrue(kotlin.math.abs(volume - 40.0 * 30.0 * 20.0) < 1e-6, "the hole stayed with its cutter, clear of the block: $volume")
         assertNear(Vec3(0.0, 0.0, 50.0), corners(evaluation).first)
     }
 

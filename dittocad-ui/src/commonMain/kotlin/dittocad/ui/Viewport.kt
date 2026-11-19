@@ -51,6 +51,7 @@ import com.isycat.compose.ui.wheelNotches
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.FaceName
@@ -511,14 +512,16 @@ private fun sizesShown(
     val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull()
     // An extrusion of a sketch selected shows its sketch's sizes and its distance, each set where it is defined.
     feature?.takeIf { face == null }?.let { session.sweptSketchSizes(it, aim.camera, aim.size) }?.let { sizes ->
-        return sizes.map { it.first } to { size, expression -> sizes.firstOrNull { it.first.key == size.key }?.second?.invoke(expression) }
+        // Its sketch's sizes stand where the volume stands, carried by its own location and rotation.
+        return sizes.map { it.first }.carried(session.ownMotionOf(feature.id)) to
+            { size, expression -> sizes.firstOrNull { it.first.key == size.key }?.second?.invoke(expression) }
     }
     val onFace = face?.let(::onFaceOf)
     val drivenOf = { on: ((Vec3) -> Boolean)? ->
         feature?.let { made ->
             drivenSizes(
                 made, values, aim.camera, on, aim::visible, over, aim.scene, session::solvedSketch, session.evaluation.tools[made.id],
-                session.evaluation.offsetOf(made.element),
+                session.evaluation.offsetOf(made.element), session.ownMotionOf(made.id),
             )
         }.orEmpty()
     }
@@ -1291,20 +1294,30 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
     session.part.features.firstOrNull { it.id == feature }?.let {
         val scope = session.evaluation.offsetOf(it.element)
         val values = session.evaluation.parameters.inScope
-        handlesOf(
-            it,
-            values,
-            session.evaluation.sketches,
-            session.view.camera.right,
-            session.sweptBy(feature),
-            scope,
-            session.view.camera.facing,
-            session.lockedParameters(),
-        ) { sketch ->
-            sketchOf(session, sketch)
-        } + ballHandlesOf(it, values, clearOfAxes(session.view.camera), scope) +
+        // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
+        val motion = session.ownMotionOf(feature)?.takeIf { motion -> motion != Transform.IDENTITY }
+        (
+            handlesOf(
+                it,
+                values,
+                session.evaluation.sketches,
+                session.view.camera.right,
+                session.sweptBy(feature),
+                scope,
+                session.view.camera.facing,
+                session.lockedParameters(),
+            ) { sketch ->
+                sketchOf(session, sketch)
+            } + ballHandlesOf(it, values, clearOfAxes(session.view.camera), scope)
+            ).map { handle -> motion?.let(handle::carried) ?: handle } +
             madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
-    }.orEmpty() + session.offsetHandlesOf(feature) + session.scriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
+    }.orEmpty() + session.offsetHandlesOf(feature) + session.ownScriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
+
+/** The handles of [feature]'s script's roles, where its own location and rotation take what it makes. */
+private fun Session.ownScriptHandlesOf(feature: FeatureId): List<Handle> {
+    val motion = ownMotionOf(feature)?.takeIf { it != Transform.IDENTITY } ?: return scriptHandlesOf(feature)
+    return scriptHandlesOf(feature).map { it.carried(motion) }
+}
 
 /** The arrows that set the location of the volumes [feature] makes; none where it makes none. */
 private fun locationHandles(session: Session, feature: FeatureId): List<Handle> =

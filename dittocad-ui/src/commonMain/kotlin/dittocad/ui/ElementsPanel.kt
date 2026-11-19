@@ -119,6 +119,7 @@ import dittocad.model.document.SweepFeature
 import dittocad.model.document.sphere
 import dittocad.model.evaluation.Derivation
 import dittocad.model.evaluation.Evaluation
+import dittocad.model.evaluation.FaceWay
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Member
 import dittocad.model.evaluation.Names
@@ -188,12 +189,18 @@ fun compositionOf(part: Part, evaluation: Evaluation): List<Composition> {
 
 private fun addsTo(feature: Feature): Boolean = feature.definition.operation is Operation.Add
 
+/** [feature]'s name, where it is still the word it was given for what it was: the word for what it now is, [way]. */
+internal fun shownName(feature: Feature, way: FaceWay?): String {
+    val definition = feature.definition as? FaceMoveFeature ?: return feature.name
+    return if (way != null && feature.name == definition.word) way.word else feature.name
+}
+
 /** What a feature does, in a word. */
-fun kindOf(feature: Feature): String = when (val definition = feature.definition) {
+fun kindOf(feature: Feature, way: FaceWay? = null): String = when (val definition = feature.definition) {
     // What it does to the bodies is its icon's to say, as an extrusion's is.
     is CodeFeature -> "code"
     is SketchFeature -> "sketch"
-    is FaceMoveFeature -> definition.word
+    is FaceMoveFeature -> way?.word ?: definition.word
     is BlendFeature -> definition.shape.word
     is RevolveFeature -> "revolve"
     is SweepFeature -> "sweep"
@@ -995,32 +1002,34 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
     val takes = Into(feature.element, feature.id).takeIf { sketch }
     val toggle = { session.toggleFold(row) }
     val failed = problem != null
+    // A face move is what it made: an extension, a cut, or both, whatever way its numbers are written.
+    val way = state.way
     val tint = when {
         failed -> MaterialTheme.colorScheme.error
         why != null -> MaterialTheme.colorScheme.outline
-        else -> tintOf(feature)
+        else -> tintOf(feature, way)
     }
     TreeRow(
         session,
         row,
         VOLUME_ROW,
-        if (failed) Icons.Outlined.ErrorOutline else iconOf(feature),
+        if (failed) Icons.Outlined.ErrorOutline else iconOf(feature, way),
         tint,
         toggle,
-        iconWord = wordOf(feature),
+        iconWord = wordOf(feature, way),
         opens = opens,
         takes = takes,
         relation = relation,
     ) {
         Column(Modifier.weight(1f)) {
-            RowName(session, Selection.Feature(feature.id), feature.name, dim = why != null || hidden) { name ->
+            RowName(session, Selection.Feature(feature.id), shownName(feature, way), dim = why != null || hidden) { name ->
                 session.update(feature.id) { it.copy(name = name) }
             }
             (why ?: state.retargeted)?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
         }
         // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
         state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
-        Caption(kindOf(feature))
+        Caption(kindOf(feature, way))
         RowEnd {
             val holds = feature.definition as? FaceConstraintFeature
             when {
@@ -1057,6 +1066,8 @@ private data class RowState(
     val linked: Boolean = false,
     val retargeted: String? = null,
     val instanceOf: String? = null,
+    /** Where a face move took its face, as what it made says. */
+    val way: FaceWay? = null,
 )
 
 private fun Session.rowState(feature: Feature): RowState {
@@ -1075,7 +1086,7 @@ private fun Session.rowState(feature: Feature): RowState {
     val opens = opening(this, Selection.Feature(feature.id)) != null
     val retargeted = if (why == null) targetChangeOf(feature.id)?.let { retargetedWords(feature, it) } else null
     val instanceOf = feature.link?.let { part.featureOrNull(it.source)?.name }
-    return RowState(problem, why, shown, view.isHidden(shown), opens, isLinked(feature.id), retargeted, instanceOf)
+    return RowState(problem, why, shown, view.isHidden(shown), opens, isLinked(feature.id), retargeted, instanceOf, wayOf(feature))
 }
 
 /**

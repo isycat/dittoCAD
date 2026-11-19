@@ -6,6 +6,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Operation
 import dittocad.viewport.Annotation
@@ -16,12 +17,13 @@ import kotlin.concurrent.Volatile
  * where they overlap; negative where all of them are cuts, what the cuts take away. [atMost] where volumes overlap and
  * their overlap could not be found: then it is the sum of their volumes, which their space is no more than.
  */
-data class NetVolume(val cubicMillimetres: Double, val atMost: Boolean, val around: Aabb) {
-    /** In words, as the model shows it: "Volume 1 200 mm³", "Volume ≤ 1 200 mm³", "Cuts −300 mm³". */
+data class NetVolume(val cubicMillimetres: Double, val atMost: Boolean, val around: Aabb, val cuts: Boolean = false) {
+    /** In words, as the model shows it: "Volume 1 200 mm³", "Volume ≤ 1 200 mm³", "Cuts −300 mm³", "Cuts nothing". */
     fun text(): String {
         val size = Units.onModel.volume(kotlin.math.abs(cubicMillimetres))
         return when {
-            cubicMillimetres < 0 -> "$CUTS −$size"
+            cuts && kotlin.math.abs(cubicMillimetres) <= NOTHING -> "$CUTS nothing"
+            cuts -> "$CUTS −$size"
             atMost -> "$VOLUME ≤ $size"
             else -> "$VOLUME $size"
         }
@@ -30,18 +32,19 @@ data class NetVolume(val cubicMillimetres: Double, val atMost: Boolean, val arou
 
 /**
  * The net volume of what is selected, where it is volumes: those it stands for that are there, else, where it is only
- * cuts, what the cuts' volumes take away, negative; null for a selection of anything else, and while it is first measured.
+ * cuts, what the cuts take away from the volumes they cut where those stand, negative; null for a selection of anything
+ * else, and while it is first measured.
  */
 internal fun Session.netVolume(selection: Selection = view.selection): NetVolume? {
     NetVolumeWork.times++
     val rows = selection.rows.filter(::standsForVolumes)
     if (rows.isEmpty()) return null
-    val (cuts, rest) = rows.partition { row -> row is Selection.Feature && cutVolume(row) != null }
+    val (cuts, rest) = rows.partition { row -> row is Selection.Feature && cutOf(row) != null }
     val solids = rest.flatMap { view.bodiesOf(it) }.distinct().mapNotNull { evaluation.bodies[it] }
-    val cutting = cuts.mapNotNull { cutVolume(it as Selection.Feature) }
+    val cutting = cuts.mapNotNull { cutOf(it as Selection.Feature) }
     return when {
         solids.isNotEmpty() -> volumes.of(rows, solids)
-        cutting.isNotEmpty() -> volumes.of(rows, cutting)?.let { it.copy(cubicMillimetres = -it.cubicMillimetres) }
+        cutting.isNotEmpty() -> volumes.taken(rows, cutting.flatMap { it.first }, cutting.flatMap { it.second })
         else -> null
     }
 }
@@ -55,9 +58,17 @@ internal object NetVolumeWork {
 private fun standsForVolumes(row: Selection) =
     row is Selection.Body || row is Selection.Bodies || row is Selection.Feature || row is Selection.Element
 
-/** The volume a cut [feature] takes away with, where it is a cut that has one. */
-private fun Session.cutVolume(feature: Selection.Feature): Body? =
-    evaluation.tools[feature.id]?.takeIf { part.featureOrNull(feature.id)?.definition?.operation is Operation.Cut }
+/**
+ * What a cut [feature] cuts: the volumes it changed as they stood before it, and as it left them; null where it is not
+ * a cut, or made nothing.
+ */
+private fun Session.cutOf(feature: Selection.Feature): Pair<List<Body>, List<Body>>? {
+    if (part.featureOrNull(feature.id)?.definition?.operation !is Operation.Cut) return null
+    val after = evaluation.featureBodies[feature.id] ?: return null
+    val earlier = evaluation.order.takeWhile { it != feature.id }.asReversed()
+    val before = after.keys.mapNotNull { body -> earlier.firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(body) } }
+    return before to after.values.toList()
+}
 
 /** The net volume of what is selected, written over the middle of what it is, as other sizes on the model are. */
 internal fun Session.netVolumeShown(): List<Annotation> =
@@ -75,10 +86,10 @@ class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> 
     // Read and written on the window's thread alone; the work aside is handed copies.
     private val single = HashMap<Body, Double>()
     private val joined = HashMap<List<Body>, Double?>()
-    private val totals = mutableStateMapOf<List<Body>, NetVolume>()
+    private val totals = mutableStateMapOf<Asked, NetVolume>()
 
     /** The bodies asked about last, and the rows they stand for with what was shown of them last. */
-    private var asked: List<Body>? = null
+    private var asked: Asked? = null
     private var shown: Pair<List<Selection>, NetVolume>? = null
 
     // The latest bodies asked about: work for earlier ones still waiting aside is skipped.
@@ -93,27 +104,38 @@ class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> 
      * The space [bodies] take up together, each place once where they overlap, as [rows] select them: what was shown of
      * the same rows last while the bodies are being measured, and null where the rows had none yet.
      */
-    fun of(rows: List<Selection>, bodies: List<Body>): NetVolume? {
-        if (bodies !in totals && bodies != asked) measure(bodies)
-        val total = totals[bodies] ?: return shown?.takeIf { it.first == rows }?.second
+    fun of(rows: List<Selection>, bodies: List<Body>): NetVolume? = shownOf(rows, Asked(bodies, null))
+
+    /**
+     * What cuts take away, negative, as [rows] select them: the space the volumes they cut took up [before] them less
+     * what they take up [after]; what was shown of the same rows last while it is measured.
+     */
+    fun taken(rows: List<Selection>, before: List<Body>, after: List<Body>): NetVolume? = shownOf(rows, Asked(before + after, before.size))
+
+    private fun shownOf(rows: List<Selection>, question: Asked): NetVolume? {
+        if (question !in totals && question != asked) measure(question)
+        val total = totals[question] ?: return shown?.takeIf { it.first == rows }?.second
         shown = rows to total
         return total
     }
 
-    private fun measure(bodies: List<Body>) {
-        asked = bodies
+    private fun measure(question: Asked) {
+        asked = question
         val ticket = ++latest
         val singles = HashMap(single)
         val joins = HashMap(joined)
-        aside({ if (latest == ticket) measuring(bodies, singles, joins) else Measured.Skipped }) { done ->
+        aside({ if (latest == ticket) measuring(question, singles, joins) else Measured.Skipped }) { done ->
             if (done !is Measured.Done) return@aside
             measured += done.count
             single.putAll(done.singles)
             joined.putAll(done.joined)
-            prune(bodies.size)
-            totals[bodies] = done.total
+            prune(question.bodies.size)
+            totals[question] = done.total
         }
     }
+
+    /** Bodies asked about: the space they take up, or, where the first [before] of them are what cuts cut, what they took away. */
+    data class Asked(val bodies: List<Body>, val before: Int?)
 
     // Kept to a few times the bodies asked about at once: older measures go with the evaluations that made them.
     private fun prune(asked: Int) {
@@ -136,11 +158,22 @@ class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> 
     }
 }
 
-/** The space [bodies] take up together, measuring only what [singles] and [joins] do not hold yet. */
-private fun measuring(bodies: List<Body>, singles: Map<Body, Double>, joins: Map<List<Body>, Double?>): VolumeMeasures.Measured.Done {
+/** What [question] asks of its bodies, measuring only what [singles] and [joins] do not hold yet. */
+private fun measuring(
+    question: VolumeMeasures.Asked,
+    singles: Map<Body, Double>,
+    joins: Map<List<Body>, Double?>,
+): VolumeMeasures.Measured.Done {
+    val bodies = question.bodies
     val newSingles = HashMap<Body, Double>()
     val newJoined = HashMap<List<Body>, Double?>()
     fun volumeOf(body: Body): Double = singles[body] ?: newSingles.getOrPut(body) { MassProperties.of(body).volume }
+    question.before?.let { before ->
+        // A volume a cut changes is one body before it and one after: what it took is the difference.
+        val taken = bodies.take(before).sumOf(::volumeOf) - bodies.drop(before).sumOf(::volumeOf)
+        val around = bodies.map { it.bounds }.reduceOrNull(Aabb::union) ?: Aabb(Vec3.ZERO, Vec3.ZERO)
+        return VolumeMeasures.Measured.Done(NetVolume(-taken, false, around, cuts = true), newSingles, newJoined, newSingles.size)
+    }
 
     // Overlapping volumes added together, their overlap counted once; null where they could not be.
     fun joinedOf(group: List<Body>): Double? = if (group in joins) {
@@ -190,3 +223,6 @@ private fun inside(a: Aabb, b: Aabb): Boolean {
 
 private const val VOLUME = "Volume"
 private const val CUTS = "Cuts"
+
+// Less than this taken is nothing taken: a cutter that meets nothing.
+private const val NOTHING = 1e-6

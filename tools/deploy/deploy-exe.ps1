@@ -23,7 +23,7 @@ $uiEdits = @($cfg.UiEdits | Where-Object { $_ -and (Test-Path $_.File) })
 # Edits that build their own model in a new document, run on every deploy whatever the settings name (UiTurnChecks.kt,
 # UiPivotChecks.kt, UiElementChecks.kt, UiReportChecks.kt, UiImportChecks.kt, UiParameterChecks.kt). A deploy runs the script it started with: edits added here
 # run from the deploy after the one that fetched them.
-$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'face-sizes', 'suppress-several', 'edge-contrast', 'part-drag', 'split-circle', 'parameter-lock')
+$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'edge-contrast', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters')
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
@@ -93,6 +93,15 @@ function Retry-Java($name, $limit, [string[]]$more) {
     if (-not $second) { Write-Host "RETRIED $name passed on its second try; the first: $first"; return $null }
     return "$first; again: $second"
 }
+# Every exe this writes says what it is in Windows (its version resource): a product name, and a product version that is
+# neither empty nor 0.0.0.0.
+function Exe-Metadata-Failure($exe) {
+    $info = (Get-Item $exe).VersionInfo
+    if (-not $info.ProductName -or -not $info.ProductVersion -or $info.ProductVersion -eq '0.0.0.0') {
+        return "EXE METADATA FAILED ${exe}: ProductName '$($info.ProductName)', ProductVersion '$($info.ProductVersion)'"
+    }
+    return $null
+}
 $cp = @('-cp', "`"$($jarFile.FullName)`"", 'dittocad.desktop.MainKt')
 # The checks, on this image's runtime and jar before anything is installed. All run off every screen: the window
 # check's window is placed off-screen, never takes focus, and is driven by events inside the app.
@@ -154,6 +163,8 @@ if ($cfg.PortableDir) {
     Get-ChildItem $packed -File | Remove-Item -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out "$packed\dittoCAD.exe" -Icon $cfg.Icon | Out-Null
     & (Join-Path $PSScriptRoot 'pack-portable.ps1') -Image $img -Out "$packed\dittoCAD-nojre.exe" -Icon $cfg.Icon -NoJre | Out-Null
+    $metadata = @("$packed\dittoCAD.exe", "$packed\dittoCAD-nojre.exe" | ForEach-Object { if (Test-Path $_) { Exe-Metadata-Failure $_ } else { "PORTABLE EXE MISSING $_" } } | Where-Object { $_ })
+    if ($metadata) { Set-Content $failed $new; $metadata; 'nothing installed'; exit 1 }
     $trial = Join-Path $home_ 'portable-trial'
     Remove-Item -Recurse -Force $trial -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force "$trial\run", "$trial\cache" | Out-Null
@@ -178,9 +189,16 @@ $q = Start-Process "$imgHome\dittoCAD.exe" -ArgumentList '--window-check', "`"$m
 $null = $q.Handle
 if (-not $q.WaitForExit(180000)) { $q.Kill(); $installedCheck = 'TIMEOUT' } else { $installedCheck = $q.ExitCode }
 if ($installedCheck -ne 0) { Remove-Item -Recurse -Force $imgHome -ErrorAction SilentlyContinue; Set-Content $failed $new; "INSTALLED IMAGE FAILED its window check ($installedCheck): the installed app stays as it was"; exit 1 }
-# The launcher (Launcher.cs, built by build-launcher.ps1 into the state folder).
+# The launcher (Launcher.cs, built by build-launcher.ps1 into the state folder), built again when the images' version
+# moves or it has no version resource.
 $starter = Join-Path $home_ 'dittoCAD-start.exe'
-if (-not (Test-Path $starter)) { & (Join-Path $PSScriptRoot 'build-launcher.ps1') -Out $starter -Icon $cfg.Icon }
+$appVersion = (Get-Content "$img\app\dittoCAD.cfg" | Where-Object { $_ -like 'java-options=-Djpackage.app-version=*' }) -replace '^java-options=-Djpackage.app-version=', ''
+if (-not (Test-Path $starter) -or (Get-Item $starter).VersionInfo.ProductVersion -ne $appVersion) {
+    Remove-Item $starter -ErrorAction SilentlyContinue
+    & (Join-Path $PSScriptRoot 'build-launcher.ps1') -Out $starter -Version $appVersion -Icon $cfg.Icon | Out-Null
+}
+$metadata = if (Test-Path $starter) { Exe-Metadata-Failure $starter } else { "LAUNCHER MISSING $starter" }
+if ($metadata) { Remove-Item -Recurse -Force $imgHome -ErrorAction SilentlyContinue; Set-Content $failed $new; $metadata; 'the installed app stays as it was'; exit 1 }
 if (-not (Test-Path "$dst\dittoCAD.exe") -or (Get-FileHash "$dst\dittoCAD.exe").Hash -ne (Get-FileHash $starter).Hash) { Copy-Item -Force $starter "$dst\dittoCAD.exe" }
 Set-Content -Encoding ascii "$dst\current.txt" $name
 # What is installed, read back from the installed jar's manifest (Git-Commit).

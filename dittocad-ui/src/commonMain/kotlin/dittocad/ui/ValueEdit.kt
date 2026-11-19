@@ -37,6 +37,9 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     var check: (String) -> FieldCheck = { FieldCheck.Invalid("") }
     var onCommit: (String) -> Unit = {}
 
+    // What else one Escape in it does, once the value is put back: the tool it opened with taken back.
+    var escaped: () -> Unit = {}
+
     // What was last taken from it, until its definition changes.
     private var taken by mutableStateOf<String?>(null)
 
@@ -174,6 +177,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
         },
         putBack = edit::putBack,
         takenBack = edit::takeBackShown,
+        escaped = { edit.escaped() },
     )
     Field(
         edit.value,

@@ -145,6 +145,8 @@ sealed interface FeatureOutcome {
         val path: Double? = null,
         /** Where each copy a pattern makes stands from its source, the first copy's first, as unlinking one keeps it. */
         val moves: List<Transform>? = null,
+        /** Where a face move took its face, as what it made says: out, in, or out on one side and in on the other. */
+        val way: FaceWay? = null,
     ) : FeatureOutcome
 
     data class Failed(val problem: Problem) : FeatureOutcome

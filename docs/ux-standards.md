@@ -582,6 +582,10 @@ a loop's inside as a hole, as it always has: a plate with a hole (RegionsTest, N
 Already built, each held by its test:
 
 - a new thing opens with its value or name selected, so typing replaces it: LeadingValueTest, ElementOrderTest;
+- every tool made around a value (extrude, move face, pattern, revolve, shell, draft, fillet, chamfer, sphere,
+  construction offset, sweep portion) opens that value with the keyboard as it is made, on the model where its
+  size is drawn and in the inspector where not; what is typed replaces it, Enter takes it, and one Escape there takes
+  the tool back, wherever the field is: ToolFocusTest;
 - F2 renames what is selected, Enter opens it, Delete deletes it: StandardKeysTest;
 - while a text field, the palette or anything else has the keyboard, every key it types or edits with is its own, AltGr (Ctrl+Alt) too; only Ctrl+Space, Ctrl+Tab and Ctrl+Shift+Tab reach the keymap past it (report 640): TypedKeysTest;
 - turning, moving or zooming the view never takes the keyboard from a field, the picks or the tool: only a click does (report 644): ConfirmToolTest;
@@ -685,6 +689,10 @@ Already built, each held by its test:
   what a click does. A size a locked parameter gives shows no arrow, and a drag of its face leaves the parameter and the
   size's link to it as they were; a sketch being solved never moves it. Editing the parameter itself always changes it.
   A lock is an attribute of the parameter (Model: attributes), never a row: ParameterLockTest.
+- **Every holder shows its parameters where it is picked.** A part picked shows its own parameters, then the
+  document's; an assembly picked shows its own, which every part in it reads, then the document's, each table with the
+  same rows, locks and Add parameter. Going to a parameter by its name picks the nearest that gives it:
+  AssemblyParametersUiTest.
 
 - **Settings of several** (report 623). With several parts or assemblies picked,
   the inspector lists each as a link, then the settings every one of them has, each once: Ignore overlaps, and for

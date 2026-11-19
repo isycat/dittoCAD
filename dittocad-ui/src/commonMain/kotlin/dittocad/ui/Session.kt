@@ -32,6 +32,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.importChanged
 import dittocad.model.document.keepingImportValues
 import dittocad.model.document.lockedChanged
+import dittocad.model.document.parametersAbove
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
@@ -939,7 +940,7 @@ class Session(
             // A part renamed, moved to another assembly or coloured anew as parts before it come and go is made as it was:
             // it is shown again from what it made, never evaluated or meshed again.
             val kept = previous?.parts?.get(part.id)?.takeIf {
-                !it.reflected && it.shared == next.parameters && (dragging || it.atRest) &&
+                !it.reflected && it.shared == next.parametersAbove(part.id) && (dragging || it.atRest) &&
                     it.part.copy(name = part.name, assembly = part.assembly) == part
             }?.let { if (it.part == part && it.colours == index) it else reshown(it, part, index) }
             part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)).also { partsEvaluated++ })
@@ -955,7 +956,8 @@ class Session(
             val source = next.part(next.sourceOf(image.id))
             val before = previous?.parts?.get(image.id)
             val kept = before?.takeIf {
-                it.reflected && it.shared == next.parameters && (dragging || it.atRest) && it.part == source && it.colours == index
+                it.reflected && it.shared == next.parametersAbove(source.id) && (dragging || it.atRest) && it.part == source &&
+                    it.colours == index
             }
             image.id to (kept ?: evaluatePart(next, source, index, dragging, before, reflected = true).also { partsEvaluated++ })
         }
@@ -1017,7 +1019,7 @@ class Session(
         val refused = meshes.values.flatMap { it.second }.map { Names.inProblem(part, it) }
         return PartResult(
             part,
-            document.parameters,
+            document.parametersAbove(part.id),
             evaluated.withProblems(refused),
             scene,
             colours,

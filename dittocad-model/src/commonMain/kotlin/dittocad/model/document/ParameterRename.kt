@@ -5,24 +5,34 @@ import dittocad.code.MathFunction
 import dittocad.code.renamedInMaths
 
 /**
- * [this] with the parameter [from] of [part], or of the document where [part] is null, named [to], and every expression
- * and script that reads it reading [to]: parameters' own expressions, features' sizes, origins and placements, sketches'
- * dimensions, elements' and parts' origins, and the model parameters [scripts] read. A part's own parameter of that
- * name hides the document's from it, so a part that has one is left as it is. Fails with the reason, changing nothing,
- * where [to] is not a name, is a parameter already, or would be hidden where [from] is read.
+ * [this] with the parameter [from] of [part], of [assembly], or of the document where both are null, named [to], and
+ * every expression and script that reads it reading [to]: parameters' own expressions, features' sizes, origins and
+ * placements, sketches' dimensions, elements' and parts' origins, and the model parameters [scripts] read. A parameter of
+ * that name of a part, or of an assembly nearer it, hides this one from the part, so such a part is left as it is. Fails
+ * with the reason, changing nothing, where [to] is not a name, is a parameter already, or would be hidden where [from]
+ * is read.
  */
-fun Document.renamingParameter(part: PartId?, from: String, to: String, scripts: Frontend): ParameterRenaming {
-    val holder = part?.let { id -> parts.firstOrNull { it.id == id }?.parameters } ?: parameters
-    val reading = if (part == null) parts.filter { p -> p.parameters.none { it.name == from } } else parts.filter { it.id == part }
-    val problem = when {
-        holder.none { it.name == from } -> "there is no parameter $from"
-        !isName(to) -> "'$to' is not a name: a letter or _, then letters, digits or _"
-        holder.any { it.name == to } -> "$to is already a parameter"
-        MathFunction.named(to) != null -> "$to is a function or a constant of the maths"
-        reading.any { p -> p.parameters.any { it.name == to } } -> "$to is a parameter of a part that reads $from"
-        else -> null
+fun Document.renamingParameter(
+    part: PartId?,
+    from: String,
+    to: String,
+    scripts: Frontend,
+    assembly: AssemblyId? = null,
+): ParameterRenaming {
+    val holder = when {
+        part != null -> parts.firstOrNull { it.id == part }?.parameters.orEmpty()
+        assembly != null -> assemblies.firstOrNull { it.id == assembly }?.parameters.orEmpty()
+        else -> parameters
     }
-    if (problem != null) return ParameterRenaming.Refused(problem)
+    // The assemblies under the holder that read it: none for a part's; for an assembly's or the document's, each inside
+    // it with no assembly between, itself included, giving a parameter of that name.
+    val readingAssemblies = if (part != null) emptyList() else assemblies.filter { it.id != assembly && reads(it.id, assembly, from) }
+    val reading = when {
+        part != null -> parts.filter { it.id == part }
+        else -> parts.filter { p -> p.parameters.none { it.name == from } && (p.assembly == assembly || reads(p.assembly, assembly, from)) }
+    }
+    renameProblem(holder, reading.map { it.parameters }, readingAssemblies.map { it.parameters }, from, to)
+        ?.let { return ParameterRenaming.Refused(it) }
     val rename = Rename(from, to, scripts)
     val renamedParts = parts.map { p ->
         when {
@@ -35,11 +45,53 @@ fun Document.renamingParameter(part: PartId?, from: String, to: String, scripts:
     if (unreadable.isNotEmpty()) {
         return ParameterRenaming.Refused("$to is declared where ${unreadable.joinToString()} reads $from")
     }
+    val renamedAssemblies = assemblies.map { a ->
+        when {
+            part == null && a.id == assembly -> a.copy(parameters = a.parameters.map { rename.parameter(it, named = true) })
+            a in readingAssemblies -> a.copy(parameters = a.parameters.map { rename.parameter(it, named = false) })
+            else -> a
+        }
+    }
     val document = copy(
         parts = renamedParts,
-        parameters = if (part == null) parameters.map { rename.parameter(it, named = true) } else parameters,
+        assemblies = renamedAssemblies,
+        parameters = if (part == null && assembly == null) parameters.map { rename.parameter(it, named = true) } else parameters,
     )
     return ParameterRenaming.Renamed(document)
+}
+
+/**
+ * Why [from] of [holder] cannot be named [to], where the parts that read it give [parts] and the assemblies that read
+ * it give [assemblies]; null where it can.
+ */
+private fun renameProblem(
+    holder: List<Parameter>,
+    parts: List<List<Parameter>>,
+    assemblies: List<List<Parameter>>,
+    from: String,
+    to: String,
+): String? = when {
+    holder.none { it.name == from } -> "there is no parameter $from"
+    !isName(to) -> "'$to' is not a name: a letter or _, then letters, digits or _"
+    holder.any { it.name == to } -> "$to is already a parameter"
+    MathFunction.named(to) != null -> "$to is a function or a constant of the maths"
+    parts.any { p -> p.any { it.name == to } } -> "$to is a parameter of a part that reads $from"
+    assemblies.any { a -> a.any { it.name == to } } -> "$to is a parameter of an assembly that reads $from"
+    else -> null
+}
+
+/**
+ * Whether what is in assembly [at] reads [name] of assembly [top], or of the document where [top] is null: [at] is
+ * inside [top], and neither [at] nor any assembly between them gives a parameter of that name.
+ */
+private fun Document.reads(at: AssemblyId?, top: AssemblyId?, name: String): Boolean {
+    var current = at
+    while (current != top) {
+        val assembly = assemblies.firstOrNull { it.id == current } ?: return false
+        if (assembly.parameters.any { it.name == name }) return false
+        current = assembly.parent
+    }
+    return true
 }
 
 /** What renaming a parameter came to: the document renamed, or why it was not. */

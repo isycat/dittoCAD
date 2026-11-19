@@ -17,4 +17,4 @@ fun Session.parameterRenameProblem(scope: ParameterScope, from: String, to: Stri
     (renamingOf(scope, from, to) as? ParameterRenaming.Refused)?.reason
 
 private fun Session.renamingOf(scope: ParameterScope, from: String, to: String) =
-    document.renamingParameter((scope as? ParameterScope.OfPart)?.part, from, to, scripts)
+    document.renamingParameter((scope as? ParameterScope.OfPart)?.part, from, to, scripts, (scope as? ParameterScope.OfAssembly)?.assembly)

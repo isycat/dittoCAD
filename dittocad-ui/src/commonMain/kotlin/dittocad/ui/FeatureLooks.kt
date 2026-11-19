@@ -33,6 +33,8 @@ import dittocad.model.document.Operation
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.sphere
+import dittocad.model.evaluation.FaceWay
+import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.cuts
 
 /**
@@ -41,10 +43,10 @@ import dittocad.model.evaluation.cuts
  * or an intersection, whatever made it, so an extrusion that cuts is an extrusion with a cut's icon; construction
  * geometry its shape; what reshapes a volume in place its own icon.
  */
-fun iconOf(feature: Feature): ImageVector = when (val definition = feature.definition) {
+fun iconOf(feature: Feature, way: FaceWay? = null): ImageVector = when (val definition = feature.definition) {
     is SketchFeature -> Icons.Outlined.Draw
     is ConstructionFeature -> iconOf(definition.datum)
-    is FaceMoveFeature -> iconOf(if (definition.cuts) Operation.Cut() else Operation.Add())
+    is FaceMoveFeature -> iconOf(if (takes(definition, way)) Operation.Cut() else Operation.Add())
     is ShellFeature -> Glyphs.Shell
     is DraftFeature -> Icons.Outlined.Details
     is FaceDeleteFeature -> Icons.Outlined.DeleteSweep
@@ -53,6 +55,16 @@ fun iconOf(feature: Feature): ImageVector = when (val definition = feature.defin
     is ImportedFeature -> if (definition.sphere != null) Icons.Outlined.Language else Icons.Outlined.ViewInAr
     else -> iconOf(definition.operation)
 }
+
+/**
+ * Whether a face move takes volume away: as what it made says, [way], where it is known, out on one side and in on the
+ * other counted as taking; else as its distance is written.
+ */
+private fun takes(definition: FaceMoveFeature, way: FaceWay?): Boolean = way?.let { it != FaceWay.OUT } ?: definition.cuts
+
+/** Where the face move [feature] took its face, as the evaluation found it; null for anything else, or before it is made. */
+internal fun Session.wayOf(feature: Feature): FaceWay? =
+    ((evaluation.outcomes[feature.id] as? FeatureOutcome.Done)?.way).takeIf { feature.definition is FaceMoveFeature }
 
 /** The icon of what [operation] does: a new volume, an add, a cut, an intersection. */
 fun iconOf(operation: Operation?): ImageVector = when (operation) {
@@ -63,8 +75,18 @@ fun iconOf(operation: Operation?): ImageVector = when (operation) {
 }
 
 /** What [feature] does to the volumes, in a word, for its icon: "New volume", "Add", "Cut", "Intersect"; null where it has no operation. */
-fun wordOf(feature: Feature): String? = when (feature.definition.operation) {
-    null -> (feature.definition as? FaceMoveFeature)?.let { if (it.cuts) "Cut" else "Add" }
+fun wordOf(feature: Feature, way: FaceWay? = null): String? = when (feature.definition.operation) {
+    null -> (feature.definition as? FaceMoveFeature)?.let {
+        if (way ==
+            FaceWay.BOTH
+        ) {
+            "Cut and add"
+        } else if (takes(it, way)) {
+            "Cut"
+        } else {
+            "Add"
+        }
+    }
     is Operation.Add -> "Add"
     is Operation.Cut -> "Cut"
     is Operation.Intersect -> "Intersect"
@@ -77,7 +99,7 @@ fun wordOf(feature: Feature): String? = when (feature.definition.operation) {
  * muted text colour for what reshapes a volume in place.
  */
 @Composable
-fun tintOf(feature: Feature): Color {
+fun tintOf(feature: Feature, way: FaceWay? = null): Color {
     val colors = MaterialTheme.colorScheme
     return when (val definition = feature.definition) {
         is SketchFeature -> colors.primary
@@ -89,7 +111,7 @@ fun tintOf(feature: Feature): Color {
         } else {
             Included
         }
-        is FaceMoveFeature -> if (definition.cuts) colors.error else Included
+        is FaceMoveFeature -> if (takes(definition, way)) colors.error else Included
         else -> when (definition.operation) {
             null -> colors.onSurfaceVariant
             is Operation.Cut, is Operation.Intersect -> colors.error

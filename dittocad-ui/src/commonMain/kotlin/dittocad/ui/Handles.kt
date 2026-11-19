@@ -5,6 +5,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
@@ -85,6 +86,13 @@ class Handle(
         val offset = point - on
         (offset - along * (offset dot along)).length
     } ?: (length + ((point - at) dot direction))
+
+    /** This handle where [motion] carries it: its place and its axis moved, its ways turned. */
+    fun carried(motion: Transform): Handle = Handle(
+        name, motion.point(at), motion.direction(direction), length, moves,
+        axis?.let { (on, along) -> motion.point(on) to motion.direction(along) }, start, lying?.let(motion::direction), free, gizmoAxis,
+        reach, says, ring,
+    )
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =

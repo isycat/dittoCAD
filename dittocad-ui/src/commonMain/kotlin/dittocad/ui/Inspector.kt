@@ -179,7 +179,13 @@ fun InspectorContent(session: Session) {
     // What was just made opens the value it is made around here, where the model does not show it.
     val opening = session.view.opening?.takeIf {
         it.onModel == false
-    }?.let { InspectorOpening(it.field.label) { session.view.opening = null } }
+    }?.let { opening ->
+        InspectorOpening(
+            opening.field.label,
+            close = { session.view.opening = null },
+            escaped = { if (session.toolOpen) session.cancelTool() },
+        )
+    }
     // The model answers a pick in the frame it is made; what is said about it here follows in the next. The same picks
     // found again in an edit's result, as at each step of a drag, are said at once, beside that result: a frame later
     // they were the last result's faces read against this one's numbers, and a face's sizes dropped out (owner,
@@ -375,6 +381,9 @@ private fun AssemblyInspector(session: Session, assembly: AssemblyId) {
     val parts = session.document.partsWithin(assembly).size
     ReadOnlyRow("Parts", if (parts == 1) "1 part" else "$parts parts")
     session.patternOfAssembly(assembly)?.let { PartPatternSection(session, it) }
+    // Its own parameters, which every part in it reads (an instance's are its source's), then the document's, last.
+    ParametersSection(session, ParameterScope.OfAssembly(source?.id ?: assembly))
+    ParametersSection(session, ParameterScope.OfDocument)
 }
 
 /** The document as a whole: the parameters every part reads. */
@@ -534,7 +543,9 @@ private fun ElementInspector(session: Session, element: Element) {
         ContentRow(inner.name, "element") { session.view.select(Selection.Element(inner.id)) }
     }
     features.forEach { feature ->
-        ContentRow(feature.name, kindOf(feature)) { session.view.select(Selection.Feature(feature.id)) }
+        ContentRow(shownName(feature, session.wayOf(feature)), kindOf(feature, session.wayOf(feature))) {
+            session.view.select(Selection.Feature(feature.id))
+        }
     }
 }
 
@@ -1255,7 +1266,10 @@ private fun RevolveEditor(session: Session, feature: FeatureId, definition: Revo
     Targets(session, feature, definition.operation.targets)
 }
 
-/** A sweep: what it makes, the sketch it carries and the one whose curves it runs along, and the volumes it acts on. */
+/**
+ * A sweep: what it makes, the sketch it carries, the one whose curves it runs along and how far, and the volumes it
+ * acts on.
+ */
 @Composable
 private fun SweepEditor(session: Session, feature: FeatureId, definition: SweepFeature) {
     OperationChoice(session, feature, definition.operation)
@@ -1269,6 +1283,13 @@ private fun SweepEditor(session: Session, feature: FeatureId, definition: SweepF
         }?.let { path -> session.update(feature) { it.copy(definition = definition.copy(path = path)) } }
     }
     PickPathButton(session, feature)
+    // How far along its path it runs: 1 the whole way, 0.5 half; opened to type as it is made.
+    val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.NONE)
+    NumberField(SizeField.PORTION.label, definition.portion, check, { written ->
+        session.writeSize(definition.portion, written) { portion ->
+            session.update(feature) { it.copy(definition = definition.copy(portion = portion)) }
+        }
+    })
     Targets(session, feature, definition.operation.targets)
 }
 

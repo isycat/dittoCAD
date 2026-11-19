@@ -5,6 +5,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import dittocad.model.document.PartId
 import dittocad.ui.ACTION_BAR
 import dittocad.ui.APP_ROOT
+import dittocad.ui.ASSEMBLY_ROW
 import dittocad.ui.PART_ROW
 import dittocad.ui.Pick
 import dittocad.ui.ROW_FOLD
@@ -54,8 +55,20 @@ internal fun UiRun.flowsWalk(session: Session): String {
         "inspector: a part picked shows its material" to { inspects(session, row) },
         "model: a click picks what the pointer lit before it: a part whole by its face, an edge or a vertex by itself" to
             { modelPicks(session) },
+        "tree: an assembly's row carried up a row reorders it, and onto another assembly nests it" to {
+            treeCarries(session, ASSEMBLY_ROW)
+        },
+        "tree: a part's row carried up a row reorders it, and onto an assembly puts it in" to { treeCarries(session, PART_ROW) },
         // Last: taking a part away and back may move the rows found at the start.
         "keys: Delete on a part picked takes it away, and Ctrl+Z puts it back" to { deletesAndUndoes(session) },
+        // In a document of its own.
+        "tree (made for it): an assembly's row carried up a row reorders it, onto another assembly nests it" to
+            { treeCarriesBuilt(ASSEMBLY_ROW) },
+        "tree (made for it): a part's row carried up a row reorders it, onto an assembly puts it in" to { treeCarriesBuilt(PART_ROW) },
+        "extrude: a sketch picked, one region clicked, E extrudes that region, its distance typed at once" to { regionExtrudes() },
+        "sweep: a profile sketch picked, Sweep along a path, open as a tool, Escape takes it back, Enter keeps it" to { sweeps() },
+        "composite: two blocks at an angle are one solid outside its edit context; Chamfer and Fillet on their join" to
+            { compositeBlends() },
     )
     val gaps = flows.mapNotNull { (flow, walk) ->
         val why = runCatching(walk).getOrElse { "failed: ${it.message}" }
