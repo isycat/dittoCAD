@@ -64,3 +64,9 @@ data class Notation(
 private const val AREA_POWER = 2
 private const val VOLUME_POWER = 3
 private val SUPERSCRIPTS = mapOf(1 to "", AREA_POWER to "²", VOLUME_POWER to "³")
+
+/** A point's coordinates, [millimetres] each, the length unit written once after the last: "90, -18, 0 mm". */
+fun Notation.coordinates(vararg millimetres: Double): String {
+    val bare = copy(lengthUnitShown = false)
+    return millimetres.joinToString(", ") { bare.length(it) } + if (lengthUnitShown) " ${lengthUnit.symbol}" else ""
+}

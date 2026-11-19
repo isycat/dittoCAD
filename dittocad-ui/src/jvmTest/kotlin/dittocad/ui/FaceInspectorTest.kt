@@ -54,7 +54,7 @@ class FaceInspectorTest {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown")
         }
         // Report 531: "we do not show these 3 controls of parent on the inspector of child face".
-        listOf("Shape", "Edit", SUPPRESS, "Delete", "Pieces").forEach {
+        listOf("Shape", "Edit", SUPPRESS, "Delete", SEPARATE_VOLUMES).forEach {
             assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isEmpty(), "the fillet's $it is its own, not its face's")
         }
         assertEquals(1, onAllNodes(hasText(MATERIAL)).fetchSemanticsNodes().size, "one Material, the face's")
@@ -97,14 +97,18 @@ class FaceInspectorTest {
         pick("F1.side0")
         setContent { DittoTheme { InspectorContent(session) } }
         fun showing(label: String) = onAllNodes(hasText(label)).fetchSemanticsNodes().isNotEmpty()
-        listOf("Extent", "Distance", "Plane", LOCATION_ROW, "Pieces").forEach { assertFalse(showing(it), "a side face shows no $it") }
+        listOf("Extent", "Distance", "Plane", LOCATION_ROW, SEPARATE_VOLUMES).forEach {
+            assertFalse(showing(it), "a side face shows no $it")
+        }
         pick("F1.top")
         waitForIdle()
         listOf("Extent", "Distance").forEach { assertTrue(showing(it), "the far end shows $it") }
-        listOf("Plane", LOCATION_ROW, "Pieces").forEach { assertFalse(showing(it), "the far end shows no $it") }
+        listOf("Plane", LOCATION_ROW, SEPARATE_VOLUMES).forEach { assertFalse(showing(it), "the far end shows no $it") }
         session.view.select(Selection.Feature(FeatureId("F1")))
         waitForIdle()
-        listOf("Extent", "Distance", "Plane", LOCATION_ROW, "Pieces").forEach { assertTrue(showing(it), "the extrusion itself shows $it") }
+        listOf("Extent", "Distance", "Plane", LOCATION_ROW).forEach { assertTrue(showing(it), "the extrusion itself shows $it") }
+        // A new volume adds: it splits nothing, so it has no switch for pieces.
+        assertFalse(showing(SEPARATE_VOLUMES), "a new volume shows no $SEPARATE_VOLUMES")
     }
 
     @Test

@@ -5,11 +5,19 @@ import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Owner report 516: a part imported from another document stays linked to it, is refreshed from afar, is not editable
@@ -29,6 +37,10 @@ class DocumentImportUiTest {
         override suspend fun choose(name: String, forms: List<FileForm>): String? = null
 
         override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? = null
+
+        val written = MutableSharedFlow<String>(extraBufferCapacity = WRITES)
+
+        override fun changes(places: Set<String>): Flow<String> = written.filter { it in places }
     }
 
     private val files = Files()
@@ -88,5 +100,111 @@ class DocumentImportUiTest {
         assertEquals("arm", assembly.name)
         assertEquals(Selection.Assembly(assembly.id), session.view.selection)
         assertEquals(2, session.document.parts.count { it.assembly == assembly.id && it.from != null })
+    }
+
+    private fun depthOf(part: PartId) = session.resultOf(part).evaluation.bodies.values.single().bounds.let { it.max.z - it.min.z }
+
+    private suspend fun importBracket(): PartId {
+        files.stored["bracket.dittocad"] = bracket("10 mm")
+        files.picked = "bracket.dittocad"
+        partFiles.perform(FileRequest.ImportDocument(session))
+        return session.document.parts.last().id
+    }
+
+    /** Waits, with no bound but the test's own, until [done] holds, the window's work going on meanwhile. */
+    private suspend fun until(done: () -> Boolean) = withTimeout(WAIT) {
+        while (!done()) yield()
+    }
+
+    @Test
+    fun importFromFileIsInTheAppMenuBesideRefresh() {
+        val menu = Commands.MENU.flatten()
+        assertTrue(Commands.IMPORT_DOCUMENT in menu && Commands.REFRESH_IMPORTS in menu)
+        assertEquals(IMPORT_FROM_FILE, workspace.commands.single { it.id == Commands.IMPORT_DOCUMENT }.title)
+    }
+
+    @Test
+    fun aPartIsRefreshedAsSoonAsItsFileIsWritten() = runBlocking {
+        val id = importBracket()
+        val serving = launch { partFiles.serve() }
+        val watching = launch { partFiles.watchImports() }
+        files.stored["bracket.dittocad"] = bracket("25 mm")
+        // Said until the watch has started to listen.
+        until {
+            files.written.tryEmit("bracket.dittocad")
+            session.document.part(id).features.size == 1 && depthOf(id) == 25.0
+        }
+        watching.cancel()
+        serving.cancel()
+    }
+
+    @Test
+    fun aPartOfAStepFileIsImportedLinkedAndRefreshed() = runBlocking {
+        val shape = { depth: String ->
+            Document().updatingPart(PartId("P1")) { part ->
+                part.copy(name = "Plate").adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "20 mm"), depth)).first
+            }
+        }
+        files.stored["plate.step"] = writeStep(shape("4 mm"), "plate", STAMP, embed = false).text
+        files.picked = "plate.step"
+        partFiles.perform(FileRequest.ImportDocument(session))
+        val imported = session.document.parts.last()
+        assertEquals("plate.step", imported.from?.file)
+        assertEquals(4.0, depthOf(imported.id), 1e-6)
+        files.stored["plate.step"] = writeStep(shape("9 mm"), "plate", STAMP, embed = false).text
+        partFiles.perform(FileRequest.RefreshImports(session))
+        assertEquals(9.0, depthOf(imported.id), 1e-6)
+    }
+
+    @Test
+    fun aMissingFileIsSaidOnItsPartsAndFoundAgain() = runBlocking {
+        val id = importBracket()
+        val kept = session.document
+        files.stored -= "bracket.dittocad"
+        partFiles.perform(FileRequest.RefreshImports(session))
+        assertEquals(kept, session.document, "the part stays as it was")
+        val requested = mutableListOf<FileRequest>()
+        val failure = assertNotNull(session.importFailureOf(session.document.part(id), partFiles.unreadable, requested::add))
+        assertTrue(failure.what.startsWith(IMPORT_NOT_REFRESHED))
+        assertEquals("bracket.dittocad is gone", failure.why)
+        assertEquals(listOf(FIND_FILE, MAKE_INDEPENDENT_TITLE), failure.fixes.map { it.label })
+
+        // Found where it went, it is linked there and read again.
+        failure.fixes.first().apply()
+        files.stored["moved/bracket.dittocad"] = bracket("30 mm")
+        files.picked = "moved/bracket.dittocad"
+        partFiles.perform(requested.single())
+        assertEquals("moved/bracket.dittocad", session.document.part(id).from?.file)
+        assertNull(session.importFailureOf(session.document.part(id), partFiles.unreadable, requested::add))
+        assertEquals(30.0, depthOf(id), 1e-9)
+    }
+
+    @Test
+    fun madeIndependentAnImportBecomesAPartOfThisDocumentsOwn() = runBlocking {
+        val id = importBracket()
+        session.view.select(Selection.Part(id))
+        assertTrue(workspace.runCommand(Commands.MAKE_INDEPENDENT))
+        val local = session.document.part(id)
+        assertNull(local.from)
+        assertEquals(1, local.features.size, "it keeps what it held")
+        assertEquals(10.0, depthOf(id), 1e-9)
+    }
+
+    @Test
+    fun aDocumentOpenedIsRefreshedFromItsImportsFiles() = runBlocking {
+        val id = importBracket()
+        files.stored["assembly.dittocad"] = DocumentFormat.encode(session.document)
+        files.stored["bracket.dittocad"] = bracket("40 mm")
+        val serving = launch { partFiles.serve() }
+        partFiles.perform(FileRequest.OpenAt("assembly.dittocad"))
+        val opened = workspace.documents.single { it.place == "assembly.dittocad" }
+        until { opened.resultOf(id).evaluation.bodies.values.singleOrNull()?.bounds?.let { it.max.z - it.min.z } == 40.0 }
+        serving.cancel()
+    }
+
+    private companion object {
+        const val WRITES = 8
+        const val STAMP = "2026-01-01T00:00:00Z"
+        val WAIT = 60.seconds
     }
 }

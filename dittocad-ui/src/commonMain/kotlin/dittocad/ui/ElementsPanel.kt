@@ -407,12 +407,18 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
     }.value
     val colors = MaterialTheme.colorScheme
     val opens = { session.view.enterPart(id) }
+    // Imported from a file that could not be read, it shows failed as a feature that failed does, the inspector saying why.
+    val unread = row.imported?.let { LocalPartFiles.current?.unreadable?.get(it.file) }
     TreeRow(
         session,
         row,
         PART_ROW,
-        Icons.Outlined.ViewInAr,
-        if (editing) colors.primary else colors.onSurfaceVariant,
+        if (unread != null) Icons.Outlined.ErrorOutline else Icons.Outlined.ViewInAr,
+        when {
+            unread != null -> colors.error
+            editing -> colors.primary
+            else -> colors.onSurfaceVariant
+        },
         toggle,
         opens = opens,
         takes = Into(null).takeIf { editing },
@@ -423,7 +429,8 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
         // Imported from another document, which alone changes it (report 516): marked so, its document a click away.
         val openFile = LocalOpenFile.current
         row.imported?.let { from ->
-            PanelButton(Icons.AutoMirrored.Outlined.OpenInNew, importCaption(from.name), modifier = Modifier.testTag(IMPORT_MARK)) {
+            val caption = unread?.let { "$IMPORT_NOT_REFRESHED ${from.name}: $it" } ?: importCaption(from.name)
+            PanelButton(Icons.AutoMirrored.Outlined.OpenInNew, caption, modifier = Modifier.testTag(IMPORT_MARK)) {
                 openFile(from.file)
             }
         }

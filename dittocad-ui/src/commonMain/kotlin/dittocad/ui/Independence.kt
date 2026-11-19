@@ -7,13 +7,14 @@ const val MAKE_INDEPENDENT_TITLE = "Make independent"
 
 /**
  * Whether what is selected is an instance that can be made a thing of its own: a linked copy of a feature, as Clone for
- * each interaction makes, an element instance, a part instance or an assembly instance.
+ * each interaction makes, an element instance, a part instance or an assembly instance; or a part or an assembly
+ * imported from another file, made a part of this document's own.
  */
 internal fun Session.instanceSelected(): Boolean = when (val selection = view.selection) {
     is Selection.Feature -> part.featureOrNull(selection.id)?.link != null
     is Selection.Element -> canUnlinkInstance(selection.id)
-    is Selection.Part -> canUnlinkPart(selection.id)
-    is Selection.Assembly -> canUnlinkAssembly(selection.id)
+    is Selection.Part -> canUnlinkPart(selection.id) || document.parts.firstOrNull { it.id == selection.id }?.from != null
+    is Selection.Assembly -> canUnlinkAssembly(selection.id) || importsWithin(selection.id).isNotEmpty()
     else -> false
 }
 
@@ -22,8 +23,13 @@ fun Session.makeIndependent() {
     when (val selection = view.selection) {
         is Selection.Feature -> if (part.featureOrNull(selection.id)?.link != null) change(part.unlinkingFeature(selection.id))
         is Selection.Element -> if (canUnlinkInstance(selection.id)) unlinkInstance(selection.id)
-        is Selection.Part -> unlinkPart(selection.id)
-        is Selection.Assembly -> unlinkAssembly(selection.id)
+        // Imported from another file, it is made a part of this document's own.
+        is Selection.Part -> if (canUnlinkPart(selection.id)) unlinkPart(selection.id) else makeImportsLocal(listOf(selection.id))
+        is Selection.Assembly -> if (canUnlinkAssembly(selection.id)) {
+            unlinkAssembly(selection.id)
+        } else {
+            makeImportsLocal(importsWithin(selection.id))
+        }
         else -> Unit
     }
 }

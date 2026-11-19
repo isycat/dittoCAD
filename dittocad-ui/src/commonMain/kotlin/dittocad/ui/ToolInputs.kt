@@ -1,7 +1,14 @@
 package dittocad.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddCircleOutline
+import androidx.compose.material.icons.outlined.JoinInner
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.ViewInAr
+import androidx.compose.ui.graphics.vector.ImageVector
 import dittocad.code.units.Dimension
 import dittocad.model.document.FeatureDefinition
+import dittocad.model.document.TargetScope
 
 /** The kinds of thing a tool acts on, each named as a selection group keeps its picks ([dittocad.model.document.SavedPick]). */
 enum class PickKind(val word: String) {
@@ -35,8 +42,12 @@ sealed interface ToolInput {
         override val name: String get() = PICKS
     }
 
-    /** A size of what it makes, its [number], starting at [start] as the tool makes it, set as its inspector field sets it. */
-    data class Size(val number: SizeField, val start: String) : ToolInput {
+    /**
+     * A size of what it makes, its [number], starting at [start] as the tool makes it, set as its inspector field sets it.
+     * One [shared] is a size the pieces of what it makes can share by a parameter, as a blend divided in two does: a
+     * number typed where it reads a parameter sets the parameter, so each piece changes alike.
+     */
+    data class Size(val number: SizeField, val start: String, val shared: Boolean = false) : ToolInput {
         override val name: String get() = number.name.lowercase()
         override val about: String get() = number.label
         val dimension: Dimension get() = number.dimension
@@ -44,15 +55,81 @@ sealed interface ToolInput {
 
     /**
      * One of [options], the words a person reads for them, [chosen] now; choosing one makes the definition [choose]
-     * gives for it.
+     * gives for it. An option it gives none for is one that waits for [picks], a pick on the model, which makes it.
      */
     data class Choice(
         override val name: String,
         override val about: String,
         val options: List<String>,
         val chosen: String,
+        val picks: OnModel? = null,
+        val choose: (String) -> FeatureDefinition?,
+    ) : ToolInput
+
+    /** On or off, [on] now, [tip] saying what on does; turning it makes the definition [set] gives. */
+    data class OnOff(
+        override val name: String,
+        override val about: String,
+        val on: Boolean,
+        val tip: String,
+        val set: (Boolean) -> FeatureDefinition,
+    ) : ToolInput
+
+    /**
+     * What its volume does, [operation]: a new volume, or added to, cut from or intersected with the volumes it acts on;
+     * choosing another makes the definition [choose] gives for it, the volumes it acts on kept.
+     */
+    data class Operation(
+        val operation: dittocad.model.document.Operation,
+        val choose: (dittocad.model.document.Operation) -> FeatureDefinition,
+    ) : ToolInput {
+        override val name: String get() = OPERATION
+        override val about: String get() = "Type"
+        val chosen: Makes get() = Makes.of(operation)
+    }
+
+    /**
+     * The volumes it acts on, [scope]: those its tool volume meets, with the ones let in or kept out by hand, each set
+     * as its switch sets it.
+     */
+    data class Targets(val scope: TargetScope) : ToolInput {
+        override val name: String get() = ACTS_ON_VOLUMES
+        override val about: String get() = "Volumes"
+    }
+
+    /**
+     * One of the part's things it reads, by id: [options] those there are now, each named by [named], [chosen] now, and
+     * choosing one makes the definition [choose] gives. Where it takes [picks], a thing picked on the model, that is
+     * offered too, and [chosen] is [ON_MODEL] while it reads one; a [chosen] that is no option is one it keeps where it
+     * lay.
+     */
+    data class Reference(
+        override val name: String,
+        override val about: String,
+        val options: List<String>,
+        val chosen: String,
+        val named: (String) -> String,
+        val picks: OnModel? = null,
         val choose: (String) -> FeatureDefinition,
     ) : ToolInput
+
+    /** A number of what it makes with no size of its own to set it by, written [written], of [dimension]; [set] makes it. */
+    data class Number(
+        override val name: String,
+        override val about: String,
+        val dimension: Dimension,
+        val written: String,
+        val set: (String) -> FeatureDefinition,
+    ) : ToolInput
+
+    /**
+     * What it reads and is not set here, said as [text] beside its values: a heading where [heading]; where it [opens] a
+     * sketch, a row named [text] whose link opens it. Nothing a client gives.
+     */
+    data class Reading(val text: String, val heading: Boolean = false, val opens: dittocad.model.document.FeatureId? = null) : ToolInput {
+        override val name: String get() = READING
+        override val about: String get() = text
+    }
 
     /** A point, its three coordinates [coordinates] as lengths written; setting them makes the definition [place] gives. */
     data class Point(
@@ -67,27 +144,71 @@ sealed interface ToolInput {
 
     companion object {
         const val PICKS = "picks"
+        const val OPERATION = "operation"
+        const val ACTS_ON_VOLUMES = "acts_on"
+        const val READING = "reading"
+
+        /** What a [Reference] reading a thing picked on the model has chosen. */
+        const val ON_MODEL = "on_model"
+    }
+}
+
+/**
+ * What a value waits for picked on the model: a flat face, a round face's axis, or a sketch's curves as a path; its
+ * [word] names one picked, [pick] the row of its field that waits for one, and [waiting] what the field says meanwhile.
+ */
+enum class OnModel(val word: String, val pick: String, val waiting: String) {
+    FACE("Face", "Pick a flat face on the model", "Click a flat face…"),
+    ROUND_FACE("Round face's axis", "Pick a round face on the model", "Click a round face…"),
+    PATH("Path", "Pick the path on the model", "Click the path's curves…"),
+}
+
+/** A pick on the model a [SelectField] also takes: what its row says, whether it waits for one now, and what starts or stops it. */
+class PickOnModel(val title: String, val waiting: String, val picking: Boolean, val toggle: () -> Unit)
+
+/** What a feature's volume does, as its Type offers it. */
+enum class Makes(val label: String, val icon: ImageVector) {
+    NEW_BODY("New volume", Icons.Outlined.ViewInAr),
+    ADD("Add", Icons.Outlined.AddCircleOutline),
+    CUT("Cut", Icons.Outlined.RemoveCircleOutline),
+    INTERSECT("Intersect", Icons.Outlined.JoinInner),
+    ;
+
+    /** The operation it is, acting on [scope]. */
+    fun operation(scope: TargetScope): dittocad.model.document.Operation = when (this) {
+        NEW_BODY -> dittocad.model.document.Operation.NewBody
+        ADD -> dittocad.model.document.Operation.Add(scope)
+        CUT -> dittocad.model.document.Operation.Cut(scope)
+        INTERSECT -> dittocad.model.document.Operation.Intersect(scope)
+    }
+
+    companion object {
+        fun of(operation: dittocad.model.document.Operation): Makes = when (operation) {
+            dittocad.model.document.Operation.NewBody -> NEW_BODY
+            is dittocad.model.document.Operation.Add -> ADD
+            is dittocad.model.document.Operation.Cut -> CUT
+            is dittocad.model.document.Operation.Intersect -> INTERSECT
+        }
     }
 }
 
 /** The picks [this] tool declares it waits for, where it declares them. */
 val Command.picks: ToolInput.Picks? get() = inputs.filterIsInstance<ToolInput.Picks>().firstOrNull()
 
-/** The values of what [this] tool makes: those of what it starts as, where it says, else the sizes it declares. */
-val Command.values: List<ToolInput> get() = makes?.values() ?: inputs.filterIsInstance<ToolInput.Size>()
+/**
+ * The values of what [this] tool makes, read in [session]: every value of what it starts as, each with when it applies
+ * ([allValues]), else the sizes it declares.
+ */
+fun Command.values(session: Session?): List<Declared> =
+    makes?.allValues(session) ?: inputs.filterIsInstance<ToolInput.Size>().map { Declared(it, null) }
 
 /**
- * Every input of [this] command as a client calls it: what it declares, and for one offered beside the selection that
- * declares no picks, picks of any kind, what it acts on.
+ * Every input of [this] command as a client calls it, read in [session]: what it declares, then the values of what it
+ * makes, or the sizes it declares; for one offered beside the selection that declares no picks, first picks of any kind, what it acts on.
  */
-val Command.allInputs: List<ToolInput> get() = (inputs + makes?.values().orEmpty()).let { declared ->
-    if (picks == null &&
-        forSelection
-    ) {
-        listOf(ToolInput.Picks(PickKind.entries.toSet(), needs ?: ACTS_ON_PICKS, waits = false)) + declared
-    } else {
-        declared
-    }
+fun Command.allInputs(session: Session?): List<Declared> {
+    val anyPicks = ToolInput.Picks(PickKind.entries.toSet(), needs ?: ACTS_ON_PICKS, waits = false).takeIf { picks == null && forSelection }
+    return (listOfNotNull(anyPicks) + inputs.filterNot { it is ToolInput.Size }).map { Declared(it, null) } + values(session)
 }
 
 private const val ACTS_ON_PICKS = "What it acts on"

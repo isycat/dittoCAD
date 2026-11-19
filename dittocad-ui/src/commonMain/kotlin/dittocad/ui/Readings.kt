@@ -5,11 +5,12 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.Feature
 import dittocad.model.document.SketchFeature
 import dittocad.numbers.Notation
+import dittocad.numbers.coordinates
 import kotlin.math.abs
 import kotlin.math.acos
 
 /** [point] written as its three coordinates in [notation]. */
-fun pointText(point: Vec3, notation: Notation): String = listOf(point.x, point.y, point.z).joinToString(", ") { notation.length(it) }
+fun pointText(point: Vec3, notation: Notation): String = notation.coordinates(point.x, point.y, point.z)
 
 /**
  * Which way [direction] runs, as the angle it makes with each of the model's axes, X, Y and Z, written in [notation]:

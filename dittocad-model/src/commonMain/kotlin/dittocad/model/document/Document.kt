@@ -315,6 +315,9 @@ sealed interface Operation {
     /** The same operation acting on [scope]; a new body acts on none, so it stays as it is. */
     fun withTargets(scope: TargetScope): Operation
 
+    /** Whether it can leave a volume in pieces that do not touch: a cut or an intersection, never what adds. */
+    val splits: Boolean get() = this is Cut || this is Intersect
+
     @Serializable
     @SerialName("new-body")
     data object NewBody : Operation {

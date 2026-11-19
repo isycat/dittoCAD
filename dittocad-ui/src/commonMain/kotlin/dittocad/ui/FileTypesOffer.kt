@@ -47,10 +47,7 @@ class FileTypesOffer(
     var asking: Boolean by mutableStateOf(false)
         private set
 
-    /** Whether "Don't ask again" is ticked: either answer then turns the offer off for good. */
-    var dontAskAgain: Boolean by mutableStateOf(false)
-
-    /** Whether the files are being taken now, the bar's buttons waiting meanwhile. */
+    /** Whether the files are being taken now, the bar's actions waiting meanwhile. */
     var working: Boolean by mutableStateOf(false)
         private set
 
@@ -82,7 +79,6 @@ class FileTypesOffer(
         val taken = withContext(away) { runCatching { openers.takeThem() } }
         working = false
         taken.onSuccess {
-            if (dontAskAgain) offering(false)
             asking = false
             failure = null
         }.onFailure { failed ->
@@ -90,10 +86,15 @@ class FileTypesOffer(
         }
     }
 
-    /** Puts the offer aside: until the next start, or for good where "Don't ask again" is ticked. */
+    /** Puts the offer aside until the next start. */
     fun decline() {
-        if (dontAskAgain) offering(false)
         asking = false
+        failure = null
+    }
+
+    /** Puts the offer aside for good, as Settings shows; Settings can make it again. */
+    fun dontAskAgain() {
+        offering(false)
         failure = null
     }
 

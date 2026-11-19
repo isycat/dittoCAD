@@ -1,11 +1,19 @@
 package dittocad.ui
 
+import dittocad.model.document.Across
+import dittocad.model.document.Axis
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.Direction
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.DraftFeature
+import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
+import dittocad.model.document.Operation
 import dittocad.model.document.PatternFeature
+import dittocad.model.document.Placement
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SavedPick
 import dittocad.model.document.SketchPlane
@@ -45,20 +53,18 @@ class McpTest {
         call(mcp, id, "tools/call", """{"name":"$name","arguments":$arguments}""").getValue("result").jsonObject
 
     @Test
-    fun itIsOffUntilTurnedOnAndKeptOn() {
+    fun itIsOnUntilTurnedOffAndKeptOff() {
         val preferences = RunPreferences()
         val host = Host()
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, mcpHost = host)
-        assertFalse(workspace.mcp.serving, "off by default")
-        assertNull(host.answer)
-        workspace.mcp.serve(true)
-        assertTrue(workspace.mcp.serving)
+        workspace.mcp.resume()
+        assertTrue(workspace.mcp.serving, "on by default")
         assertEquals("test", workspace.mcp.address)
-        val again = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, mcpHost = Host())
-        again.mcp.resume()
-        assertTrue(again.mcp.serving, "kept on")
         workspace.mcp.serve(false)
         assertNull(host.answer)
+        val again = Workspace(Session(SampleModel.document(), SampleModel.TITLE), preferences, mcpHost = Host())
+        again.mcp.resume()
+        assertFalse(again.mcp.serving, "kept off")
     }
 
     @Test
@@ -86,45 +92,59 @@ class McpTest {
             val schema = tool.getValue("inputSchema").jsonObject
             assertEquals("object", schema.getValue("type").jsonPrimitive.content, command.id)
             val properties = schema.getValue("properties").jsonObject
-            assertEquals(command.allInputs.map { it.name }.toSet(), properties.keys, "${command.id} takes what it declares")
+            val declared = command.allInputs(workspace.front)
+            assertEquals(declared.map { it.input.name }.toSet(), properties.keys, "${command.id} takes what it declares")
+            assertEquals(declared.size, properties.keys.size, "${command.id} names each input once")
             val required = schema.getValue("required").jsonArray.map { it.jsonPrimitive.content }.toSet()
-            command.allInputs.forEach { input ->
-                val property = properties.getValue(input.name).jsonObject
-                assertTrue(
-                    property.getValue("description").jsonPrimitive.content.isNotBlank(),
-                    "${command.id} ${input.name} says what it is",
-                )
-                when (input) {
-                    is ToolInput.Picks -> {
-                        val kinds = property.getValue("items").jsonObject.getValue("oneOf").jsonArray.map {
-                            it.jsonObject.getValue(
-                                "properties",
-                            ).jsonObject.getValue("type").jsonObject.getValue("const").jsonPrimitive.content
-                        }
-                        assertEquals(input.kinds.map { it.word }.toSet(), kinds.toSet(), "${command.id} takes picks of its kinds")
-                        assertEquals(input.waits, input.name in required, "${command.id} needs the picks it waits for")
-                    }
-                    is ToolInput.Size -> {
-                        assertEquals(input.start, property.getValue("default").jsonPrimitive.content, "${command.id} ${input.name} starts")
-                        assertFalse(input.name in required)
-                    }
-                    is ToolInput.Choice -> {
-                        assertEquals(input.options, property.getValue("enum").jsonArray.map { it.jsonPrimitive.content })
-                        assertEquals(input.chosen, property.getValue("default").jsonPrimitive.content)
-                    }
-                    is ToolInput.Point -> assertEquals(
-                        input.coordinates,
-                        property.getValue("default").jsonArray.map {
-                            it.jsonPrimitive.content
-                        },
-                    )
-                    is ToolInput.Text -> assertTrue(input.name in required)
-                }
+            declared.map { it.input }.forEach { input ->
+                assertDescribed(command.id, input, properties.getValue(input.name).jsonObject, input.name in required)
             }
             if (command.forSelection) assertTrue(ToolInput.PICKS in properties, "${command.id} acts on picks, so takes them")
         }
         val fillet = listed.getValue(toolName(workspace.commands.first { it.id == Commands.FILLET })).getValue("inputSchema").jsonObject
-        assertEquals(setOf("picks", "shape", "radius", "tangent_edges"), fillet.getValue("properties").jsonObject.keys)
+        val filletInputs = fillet.getValue("properties").jsonObject
+        assertEquals(listOf("picks", "shape", "radius", "tangent_edges", "distance"), filletInputs.keys.toList())
+        assertTrue(
+            filletInputs.getValue(
+                "distance",
+            ).jsonObject.getValue("description").jsonPrimitive.content.endsWith("Applies when Shape is Chamfer."),
+            "a value another choice brings says when it applies",
+        )
+    }
+
+    /** That [property] of [command]'s schema describes [input] whole: what it is, what it takes, and where it starts. */
+    private fun assertDescribed(command: String, input: ToolInput, property: JsonObject, required: Boolean) {
+        val words = { name: String -> property.getValue(name).jsonArray.map { it.jsonPrimitive.content } }
+        assertTrue(property.getValue("description").jsonPrimitive.content.isNotBlank(), "$command ${input.name} says what it is")
+        assertEquals(ToolSchemas.required(input), required, "$command ${input.name} is required only as it must be given")
+        when (input) {
+            is ToolInput.Picks -> {
+                val kinds = property.getValue("items").jsonObject.getValue("oneOf").jsonArray.map {
+                    it.jsonObject.getValue("properties").jsonObject.getValue("type").jsonObject.getValue("const").jsonPrimitive.content
+                }
+                assertEquals(input.kinds.map { it.word }.toSet(), kinds.toSet(), "$command takes picks of its kinds")
+                assertEquals(input.waits, required, "$command needs the picks it waits for")
+            }
+            is ToolInput.Size -> assertEquals(
+                input.start,
+                property.getValue("default").jsonPrimitive.content,
+                "$command ${input.name} starts",
+            )
+            is ToolInput.Number -> assertEquals(input.written, property.getValue("default").jsonPrimitive.content)
+            is ToolInput.Choice -> {
+                assertEquals(input.options, words("enum"))
+                assertEquals(input.chosen, property.getValue("default").jsonPrimitive.content)
+            }
+            is ToolInput.OnOff -> assertEquals(input.on, property.getValue("default").jsonPrimitive.boolean)
+            is ToolInput.Point -> assertEquals(input.coordinates, words("default"))
+            is ToolInput.Text -> assertTrue(required)
+            is ToolInput.Operation -> assertEquals(Makes.entries.map { it.label }, words("enum"))
+            is ToolInput.Reference -> if (input.options.isNotEmpty() && (input.picks == null || input.picks == OnModel.PATH)) {
+                assertEquals(input.options, words("enum"))
+            }
+            is ToolInput.Targets -> assertEquals("array", property.getValue("type").jsonPrimitive.content)
+            is ToolInput.Reading -> error("$command lists ${input.text}, which is read, as an input")
+        }
     }
 
     @Test
@@ -171,7 +191,7 @@ class McpTest {
         assertFalse(ran.getValue("isError").jsonPrimitive.boolean, "$ran")
         val draft = session.part.features.last().definition as DraftFeature
         assertEquals(DraftFeature(draft.faces, "5 deg", SketchPlane.XY, listOf("1 mm", "2 mm", "3 mm"), flipped = true), draft)
-        val values = checkNotNull(draft.values()).map { it.name }
+        val values = checkNotNull(draft.values(session)).map { it.name }
         val schema = call(workspace.mcp, 3, "tools/list").getValue("result").jsonObject.getValue("tools").jsonArray
             .first { it.jsonObject.getValue("name").jsonPrimitive.content == "run_feature_draft" }.jsonObject
             .getValue("inputSchema").jsonObject.getValue("properties").jsonObject.keys
@@ -191,6 +211,79 @@ class McpTest {
         assertEquals("30 mm", profile.width)
         assertEquals("20 mm", profile.height, "left out, as the tool starts it")
         assertEquals("5 mm", box.distance)
+    }
+
+    @Test
+    fun aClientSetsAValueAnotherChoiceBringsOnlyOnceThatChoiceIsMade() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), mcpHost = Host())
+        val session = checkNotNull(workspace.front)
+        val ran =
+            tool(workspace.mcp, 1, "run_create_box", """{"profile":"Circle","radius":"7 mm","extent":"Infinite","direction":"Against"}""")
+        assertFalse(ran.getValue("isError").jsonPrimitive.boolean, "$ran")
+        val cylinder = session.part.features.last().definition as ExtrudeFeature
+        assertEquals(ProfileDefinition.Circle("7 mm"), cylinder.profile)
+        assertEquals(Extent.ThroughAll(Direction.AGAINST), cylinder.extent)
+        assertIs<Operation.Cut>(cylinder.operation, "without end it only takes away, as its inspector makes it")
+        val early = tool(workspace.mcp, 2, "run_create_box", """{"radius":"7 mm"}""")
+        assertTrue(early.getValue("isError").jsonPrimitive.boolean, "a box has no radius")
+        assertTrue(
+            "Profile is Circle" in early.getValue("content").jsonArray.single().jsonObject.getValue("text").jsonPrimitive.content,
+            "$early",
+        )
+    }
+
+    @Test
+    fun aClientKeepsAVolumeOutOfWhatItCuts() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), mcpHost = Host())
+        val session = checkNotNull(workspace.front)
+        val plate = session.part.features.first().id
+        val body = session.evaluation.bodies.keys.first { it.creator == plate }
+        val ran = tool(workspace.mcp, 1, "run_create_cut_box", """{"acts_on":[{"volume":"${body.value}","acts":false}]}""")
+        assertFalse(ran.getValue("isError").jsonPrimitive.boolean, "$ran")
+        val cut = session.part.features.last().definition as ExtrudeFeature
+        assertEquals(setOf(body), cut.operation.targets?.exclude?.toSet(), "kept out as its switch keeps it out")
+        val none = tool(workspace.mcp, 2, "run_create_cut_box", """{"acts_on":[{"volume":"B999","acts":false}]}""")
+        assertTrue(none.getValue("isError").jsonPrimitive.boolean, "no such volume")
+    }
+
+    @Test
+    fun aClientPatternsAVolumeInRowsAndMirrorsItInAPlane() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), mcpHost = Host())
+        val session = checkNotNull(workspace.front)
+        val plate = session.part.features.first().id
+        tool(workspace.mcp, 1, "select", """{"picks":[{"type":"feature","id":"${plate.value}"}]}""")
+        val ran = tool(
+            workspace.mcp,
+            2,
+            "run_feature_pattern",
+            """{"count":"4","spacing":"90 mm","rows":"Several (grid)","rows_along":"Z","row_count":"3","row_spacing":"50 mm"}""",
+        )
+        assertFalse(ran.getValue("isError").jsonPrimitive.boolean, "$ran")
+        val pattern = session.part.features.last().definition as PatternFeature
+        assertEquals("4", pattern.count)
+        assertEquals("90 mm", (pattern.placement as Placement.Along).spacing)
+        assertEquals(Across(Axis.Z, "50 mm", "3"), pattern.across)
+        tool(workspace.mcp, 3, "select", """{"picks":[{"type":"feature","id":"${plate.value}"}]}""")
+        val mirrored =
+            tool(workspace.mcp, 4, "run_feature_mirror", """{"plane":"principal","parallel_to":"XY","through":["0 mm","0 mm","-5 mm"]}""")
+        assertFalse(mirrored.getValue("isError").jsonPrimitive.boolean, "$mirrored")
+        val mirror = session.part.features.last().definition as MirrorFeature
+        assertEquals(PlaneReference.Principal(SketchPlane.XY, listOf("0 mm", "0 mm", "-5 mm")), mirror.plane)
+    }
+
+    @Test
+    fun everyKindAToolMakesIsSetFromItsOwnValues() {
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE), mcpHost = Host())
+        val made = workspace.commands.mapNotNull { command -> command.makes?.let { command.id to it } }
+        assertTrue(made.isNotEmpty())
+        made.forEach { (id, definition) ->
+            val all = checkNotNull(definition.allValues(workspace.front)) { "$id declares the values of what it makes" }
+            assertEquals(all.map { it.input.name }.distinct(), all.map { it.input.name }, "$id names each value once")
+            assertTrue(all.none { it.input is ToolInput.Reading }, "$id gives nothing only read")
+        }
+        val kinds =
+            setOf(Commands.ADD_BOX, SketchCommands.EXTRUDE, SketchCommands.REVOLVE, SketchCommands.SWEEP, Commands.PATTERN, Commands.MIRROR)
+        assertTrue(kinds.all { kind -> made.any { it.first == kind } }, "each tool that makes a feature says what it makes")
     }
 
     @Test

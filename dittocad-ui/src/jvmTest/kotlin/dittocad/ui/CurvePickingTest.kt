@@ -7,7 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performMouseInput
@@ -95,7 +95,10 @@ class CurvePickingTest {
         session.view.select(Selection.Feature(sweep))
         setContent { App(Workspace(session)) }
         waitForIdle()
-        onNodeWithText("Pick the path").performClick()
+        // The path's one select field lists the pick on the model last.
+        onNodeWithTag("$SELECT_FIELD:Path").performClick()
+        waitForIdle()
+        onNodeWithTag("$SELECT_OPTION:${OnModel.PATH.pick}").performClick()
         waitForIdle()
         assertNotNull(session.view.pickingCurves)
         click(pixel(40.0, 15.0))

@@ -8,8 +8,11 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.importChanged
 import dittocad.model.document.importingDocument
 import dittocad.model.document.importingPart
+import dittocad.model.document.importsWithin
 import dittocad.model.document.keepingImportValues
+import dittocad.model.document.makingImportsLocal
 import dittocad.model.document.refreshingImports
+import dittocad.model.document.relinkingImports
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.addingAssembly
 import kotlin.test.Test
@@ -84,6 +87,55 @@ class DocumentImportTest {
         val (refreshed, gone) = imported.refreshingImports(file, Document().removingPart(PartId("P1")))
         assertEquals(listOf(id), gone)
         assertEquals(imported, refreshed)
+    }
+
+    @Test
+    fun aSourceReadAgainWithItsPartsInAnotherOrderIsFollowedByName() {
+        val (imported, id) = assertNotNull(Document().importingPart(file, bracket(), PartId("P1")))
+        // As a STEP file read again numbers its parts in its own order: the bracket is now its second part.
+        val (withPlate, bracketId) = Document().updatingPart(PartId("P1")) { it.copy(name = "Plate") }.addingPart("Bracket")
+        val reordered = withPlate.withParameter("width", "40 mm").updatingPart(bracketId) { part ->
+            part.adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("width", "20 mm"), "30 mm")).first
+        }
+        val (refreshed, gone) = imported.refreshingImports(file, reordered)
+        assertTrue(gone.isEmpty())
+        assertEquals(30.0, size(refreshed, id).z, 1e-9, "the bracket, not the plate that took its number")
+        assertEquals(PartId("P2"), refreshed.part(id).from?.part)
+    }
+
+    @Test
+    fun aMovedFileIsLinkedWhereItIsNowAndRefreshedFromThere() {
+        val (imported, id) = assertNotNull(Document().importingPart(file, bracket(), PartId("P1")))
+        val moved = "D:/elsewhere/bracket.dittocad"
+        val relinked = imported.relinkingImports(file, moved)
+        assertEquals(moved, relinked.part(id).from?.file)
+        assertEquals(imported.part(id).copy(from = null), relinked.part(id).copy(from = null), "nothing else changes")
+        val (refreshed, _) = relinked.refreshingImports(moved, bracket(depth = "15 mm"))
+        assertEquals(15.0, size(refreshed, id).z, 1e-9)
+    }
+
+    @Test
+    fun madeIndependentItKeepsAllItHeldAndFollowsItsFileNoMore() {
+        val (imported, id) = assertNotNull(Document().importingPart(file, bracket(), PartId("P1")))
+        val part = imported.part(id)
+        val wider = imported.updatingPart(id) { next ->
+            part.keepingImportValues(next.copy(parameters = next.parameters.map { it.copy(expression = "60 mm") }))
+        }
+        val local = wider.makingImportsLocal(listOf(id))
+        assertNull(local.part(id).from)
+        assertNull(wider.part(id).importChanged(local.part(id)), "making it this document's own is no edit of what it is made of")
+        assertEquals(60.0, size(local, id).x, 1e-9, "the values set here are kept")
+        assertEquals(local, local.refreshingImports(file, bracket(depth = "99 mm")).first, "its file changing changes it no more")
+        assertEquals(part.features, local.part(id).features)
+    }
+
+    @Test
+    fun theImportsWithinAnAssemblyAreFoundAtAnyDepth() {
+        val (withWheel, wheel) = Document().addingAssembly("Wheel")
+        val cart = withWheel.addingPart("Hub", wheel).first.addingPart("Axle").first
+        val (imported, top) = Document().importingDocument(file, "cart", cart)
+        val within = imported.importsWithin(assertNotNull(top)).map { imported.part(it).name }.toSet()
+        assertEquals(setOf("Part 1", "Hub", "Axle"), within)
     }
 }
 

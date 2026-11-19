@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import com.isycat.compose.components.HoverTooltip
 
 /**
  * A row that is on or off, in an inspector: [label] where a field's label stands, in the muted colour where [dim], with
@@ -63,3 +64,12 @@ fun SwitchField(
 
 /** What a control says where several things picked hold different values. */
 const val MIXED = "Mixed"
+
+/** A [SwitchField] for [label], [on] now, whose [tip] says on hover what turning it on does. */
+@Composable
+fun TippedSwitch(label: String, tip: String, on: Boolean, onChange: (Boolean) -> Unit) = HoverTooltip(tooltip = { Tip(tip) }) {
+    SwitchField(label, on, onChange, tag = "$SWITCH_FIELD:$label")
+}
+
+/** Marks a tipped switch, after its label. */
+const val SWITCH_FIELD = "switch-field"

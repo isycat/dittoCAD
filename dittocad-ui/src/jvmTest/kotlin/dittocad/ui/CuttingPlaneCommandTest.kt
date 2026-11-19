@@ -4,6 +4,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -161,7 +162,7 @@ class CuttingPlaneCommandTest {
     }
 
     @Test
-    fun anyVolumeCutInTwoGoesOnAsOnePerPieceWhenItsPiecesAreSeparate() = uiTest {
+    fun aVolumeCutInTwoGoesOnAsOnePerPieceUntilItsSwitchPutsItBackTogether() = uiTest {
         val bar = ExtrudeFeature(ProfileDefinition.Rectangle("30 mm", "10 mm"), "10 mm")
         val slot = ExtrudeFeature(
             ProfileDefinition.Rectangle("10 mm", "30 mm"),
@@ -170,18 +171,20 @@ class CuttingPlaneCommandTest {
             operation = Operation.Cut(),
             extent = Extent.ThroughAll(Direction.ALONG),
         )
-        val session = Session(Part().adding("bar", bar).first.adding("slot", slot).first, "bar")
-        assertEquals(setOf(BodyId("F1")), session.evaluation.bodies.keys)
-        session.view.select(Selection.Feature(FeatureId("F2")))
-        setContent { App(Workspace(session)) }
-        // The choice may sit under what floats over the window's foot in the test's small window: its click is asked of it.
-        onNodeWithText("Separate").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
-        waitForIdle()
-        assertTrue(session.part.feature(FeatureId("F2")).apart, "the Pieces choice in the inspector")
+        // A cut a tool makes has its pieces apart (owner, 2026-11-19).
+        val session = Session(Part().adding("bar", bar).first.made("slot", slot, null).first, "bar")
+        assertTrue(session.part.feature(FeatureId("F2")).apart, "a cut's pieces are volumes of their own from the start")
         val pieces = (1..2).map { pieceId(FeatureId("F2"), BodyId("F1"), null, it) }
         assertEquals(pieces.toSet(), session.evaluation.bodies.keys, "one volume per piece")
+        session.view.select(Selection.Feature(FeatureId("F2")))
+        setContent { App(Workspace(session)) }
         onNodeWithText("bar 1").assertExists()
         onNodeWithText("bar 2").assertExists()
+        // The switch may sit under what floats over the window's foot in the test's small window: its click is asked of it.
+        onNodeWithTag("$SWITCH_FIELD:$SEPARATE_VOLUMES").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        waitForIdle()
+        assertFalse(session.part.feature(FeatureId("F2")).apart, "the Separate volumes switch beside the cut's type")
+        assertEquals(setOf(BodyId("F1")), session.evaluation.bodies.keys, "the pieces one volume again")
     }
 
     @Test

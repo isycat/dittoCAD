@@ -767,6 +767,15 @@ never under it: a see-through panel otherwise shows its own shadow through itsel
 middle, so its edge and its background never match. No surface sets `shadowElevation` or `Modifier.shadow` of its own;
 `RaisedSurfacesTest` checks the sources and that a floating panel's fill is the same at its edge as in its middle.
 
+**Notices and notice bars** (owner, 2026-11-19: the file types offer's buttons were far too big for such a bar). What
+the app tells the user without a question over the window is one compact line (`NoticeLine`): an icon, the words (the
+error colour only for a failure), then its actions as small links in the accent colour right after the words, and a
+close button where nothing else puts it away. Never full-size buttons, never checkboxes: a choice such as "Don't ask
+again" is one more link. A tab's notice floats over its content (`NoticeBanner`); an offer about the whole app that waits
+for an answer is a bar across the window under the title bar (`NoticeBar`), its height only while it stands, on the
+window's chrome with a hairline under it. Every bar of that kind is a `NoticeBar` (the file types offer is one);
+FileTypesOfferTest checks the bar stays one line high.
+
 ## 11. Tools: open, set up, show, confirm
 
 A tool that makes or changes something from inputs (the cut, the move tool) has one life, the same for every tool:
@@ -841,8 +850,10 @@ has a test:
 - **Controls before calculations** (owner, 2026-11-16). In every
   inspector, everything that edits the selection (its name, fields, choices, switches, its material, its links) comes
   first, and what is read but not edited (sizes measured, areas, centres, axes, counts, what it acts on) comes under
-  all of it. A face picked shows its feature's controls and the face's Material, then the face's Radius, Centre,
-  Axis, Area and Perimeter. Each read-only value is a `ReadOnlyRow`, tagged as a reading; InspectorOrderTest picks
+  all of it. A face picked shows its feature's controls and the face's Material, then the face's sizes, Area and
+  Perimeter; a flat round face its Centre and Normal too. A curved face shows no Diameter, Centre or Axis: its Radius
+  says it (report 673). A volume, a composite element, a feature or several picked read their Volume, or a cut what
+  it Cuts, last (report 674). Each read-only value is a `ReadOnlyRow`, tagged as a reading; InspectorOrderTest picks
   every kind of thing in the sample model and fails where any control stands under a reading. Links that only pick
   something else (a face an edge lies on) are not controls.
 - **No repeating context already shown**. What the window already says somewhere (the document's name on its tab, the part's name on the panel
@@ -855,10 +866,21 @@ has a test:
   models (a solid, construction geometry, a sketch, an element, Delete, a view command) is in it; those are on the
   toolbar, in hold menus, beside the selection, on their keys and in the palette (owner report 657).
 
-- **A list of items, each deleted on its own** (report 584). Each item (a volume's face edits) is headed by what it is,
-  with an icon alone to delete it at that row's end, named Delete by its tooltip; its own rows follow close together,
-  and items stand a clear gap apart and from what the section shows after them. Every such list goes through
-  `InspectorItem` (ImportedSolidTest).
+- **A list of items, each deleted on its own** (reports 584, 672). A list has a heading (a face's "Face changes").
+  Each item is a bounded card, headed by its title in the title style (never grey caption text), with an icon alone
+  to delete it at the title's end, named Delete by its tooltip; its own rows follow inside the card, and cards stand a
+  clear gap apart, so where one ends and the next begins is plain. Every such list goes through `InspectorItem`
+  (ImportedSolidTest, FaceAttributeItemsTest).
+- **One selector for one thing** (report 672). Choosing one of the part's things (a plane, an axis, a path) is one
+  select field: it shows what is chosen, and its list holds every option, the chosen one ticked, and last, where the
+  thing can be picked on the model, "Pick ... on the model", after which the field says it waits. No button beside it,
+  and no row of pills for a choice of things (`SelectField`).
+- **A switch says what it does** (report 672). An on/off setting is a switch named for what on does ("Separate
+  volumes"), with a tooltip saying it in a sentence, never a pair of pills whose words need explaining. It stands
+  beside what it belongs to (Separate volumes right under a cut's Type) and only where it can do something: Separate
+  volumes on cuts, intersections and cutting planes, never on what adds; a new cut has it on (`TippedSwitch`).
+- **Coordinates carry their unit once** (report 675): "90, -18, 0 mm", never a unit after every number
+  (`Notation.coordinates`).
 
 ## 14. What a selection offers
 

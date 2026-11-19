@@ -13,11 +13,15 @@ import javax.swing.SwingUtilities
 /**
  * dittoCAD's MCP server on this machine alone, over MCP's streamable HTTP: each message POSTed to `/mcp` answered on
  * the window's thread, as a click is, with plain JSON. It listens on [PORT] where that is free, so a client set up once
- * finds it again, else on any free port, which Settings shows. A request from a web page of another site is refused,
- * so no page can drive the app.
+ * finds it again, else on any free port, which Settings shows. It listens on the loopback address alone, never on a
+ * network: nothing on another machine can reach it. A request naming another host, or from a web page of another site,
+ * is refused, so no page can drive the app, not by a name made to point here either.
  */
 class McpServer : McpHost {
     private var server: HttpServer? = null
+
+    /** Where it listens while it serves: a loopback address, never one a network reaches. */
+    val listening: InetSocketAddress? get() = server?.address
 
     override fun start(answer: (String) -> String?): Result<String> = runCatching {
         val loopback = InetAddress.getLoopbackAddress()
@@ -40,7 +44,10 @@ class McpServer : McpHost {
 
     private fun respond(exchange: HttpExchange, answer: (String) -> String?) {
         val origin = exchange.requestHeaders.getFirst("Origin")
+        val host = exchange.requestHeaders.getFirst("Host")
         when {
+            !exchange.remoteAddress.address.isLoopbackAddress -> exchange.sendResponseHeaders(FORBIDDEN, -1)
+            host != null && !localHost(host) -> exchange.sendResponseHeaders(FORBIDDEN, -1)
             origin != null && !local(origin) -> exchange.sendResponseHeaders(FORBIDDEN, -1)
             exchange.requestMethod != "POST" -> exchange.sendResponseHeaders(NOT_ALLOWED, -1)
             else -> {
@@ -60,6 +67,9 @@ class McpServer : McpHost {
     }
 
     private fun local(origin: String): Boolean = runCatching { URI(origin).host }.getOrNull() in LOCAL_HOSTS
+
+    /** Whether a Host header, with or without its port, names this machine. */
+    private fun localHost(host: String): Boolean = runCatching { URI("http://$host").host }.getOrNull() in LOCAL_HOSTS
 
     private companion object {
         const val PORT = 47800

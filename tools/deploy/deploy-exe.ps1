@@ -110,6 +110,7 @@ $cp = @('-cp', "`"$($jarFile.FullName)`"", 'dittocad.desktop.MainKt')
 # check's window is placed off-screen, never takes focus, and is driven by events inside the app.
 $checks = @(
     (Run-Java 'gpu-check' 90 ($cp + @('--gpu-check', "`"$(Join-Path $home_ 'gpu-check.png')`"", "`"$model`""))),
+    (Run-Java 'mcp-check' 120 ($cp + @('--mcp-check', "`"$model`""))),
     (Retry-Java 'window-check' 300 ($cp + @('--window-check', "`"$model`"") + $quoted)),
     (Run-Java 'ui-check' 900 ($cp + @('--ui-check', "`"$(Join-Path $home_ 'ui-check.png')`"", "`"$model`"") + $quoted)),
     (Run-Java 'orbit-check' 180 ($cp + @('--orbit-check', '2', "`"$model`"")))

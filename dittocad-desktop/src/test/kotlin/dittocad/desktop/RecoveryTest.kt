@@ -2,16 +2,18 @@ package dittocad.desktop
 
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.DesktopFiles
 import dittocad.ui.EvaluateNow
 import dittocad.ui.FilePreferences
+import dittocad.ui.Pickables
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Workspace
 import dittocad.ui.change
+import dittocad.ui.picked
+import dittocad.ui.picks
 import dittocad.viewport.Camera
 import java.nio.file.Files
 import kotlin.test.Test
@@ -41,7 +43,9 @@ class RecoveryTest {
         }
         session.undo()
         session.undo()
-        session.view.select(Selection.Feature(FeatureId("F2")))
+        // An edge and a corner picked with a feature's row: kept by their volume and the faces they bound.
+        val pickables = Pickables(session.view.shown)
+        session.view.select(picked(edges = listOf(pickables.edges.first().key), vertices = listOf(pickables.vertices.keys.first())))
         val camera = Camera(Vec3(1.0, 2.0, 3.0), 150.0, 0.5, 0.25)
         session.view.camera = camera
         var started = 0
@@ -53,7 +57,10 @@ class RecoveryTest {
         assertEquals(session.document, again.document, "as it was")
         assertEquals("C:/models/block.dittocad", again.place, "still to save where it was saved")
         assertTrue(again.dirty, "with its changes unsaved")
-        assertEquals(session.view.selection, again.view.selection, "what was picked")
+        fun named(selection: Selection) = selection.picks.let { picks ->
+            picks.edges.map { it.body to it.faces } to picks.vertices.map { it.body to it.faces }
+        }
+        assertEquals(named(session.view.selection), named(again.view.selection), "the edge and corner picked")
         assertEquals(session.view.inPart to session.view.editing, again.view.inPart to again.view.editing, "where the user was")
         // Where it looks from: the rest is the view's own settings, applied to any camera it is given.
         val place = { seen: Camera -> listOf(seen.target, seen.distance, seen.yaw, seen.pitch) }

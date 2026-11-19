@@ -38,7 +38,7 @@ data class Message(val texts: List<String>, val sizes: List<Size>) {
 
         /** A point in model space, its coordinates lengths: `(1 mm, 2 mm, 0 mm)`. */
         data class Point(val x: Double, val y: Double, val z: Double) : Size {
-            override fun written(notation: Notation) = "(${notation.length(x)}, ${notation.length(y)}, ${notation.length(z)})"
+            override fun written(notation: Notation) = "(${notation.coordinates(x, y, z)})"
         }
     }
 

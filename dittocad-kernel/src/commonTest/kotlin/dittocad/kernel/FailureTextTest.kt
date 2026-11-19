@@ -75,8 +75,8 @@ class FailureTextTest {
 
     @Test
     fun positionsAreWrittenAsLengths() {
-        assertEquals("(0 mm, 10.5 mm, -0.0001 mm)", pointAt(Vec3(0.0, 10.5, -0.0001)).written(Notation.DEFAULT))
-        assertEquals("(0.3 mm, 3 mm, 0 mm)", pointAt(Vec3(0.1 + 0.2, 2.9999999999997, -1e-17)).written(Notation.DEFAULT))
+        assertEquals("(0, 10.5, -0.0001 mm)", pointAt(Vec3(0.0, 10.5, -0.0001)).written(Notation.DEFAULT))
+        assertEquals("(0.3, 3, 0 mm)", pointAt(Vec3(0.1 + 0.2, 2.9999999999997, -1e-17)).written(Notation.DEFAULT))
     }
 
     @Test

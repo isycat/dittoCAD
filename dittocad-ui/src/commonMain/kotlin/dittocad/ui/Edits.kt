@@ -310,7 +310,7 @@ fun Part.deleting(feature: FeatureId): Part = removing(setOf(feature))
  */
 fun Session.add(base: String, definition: FeatureDefinition, select: Boolean = true): FeatureId {
     val level = part.levelFor(definition, view.editing, evaluation)
-    val (next, id) = part.adding(freeName(base, part.features.map { it.name }), definition, element = level)
+    val (next, id) = part.made(freeName(base, part.features.map { it.name }), definition, level)
     change(next)
     if (!part.isWithin(level, view.editing)) view.enter(level)
     if (select) made(id)

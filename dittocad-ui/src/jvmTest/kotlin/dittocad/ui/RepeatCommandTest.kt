@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import dittocad.kernel.check.MassProperties
@@ -150,7 +151,10 @@ class RepeatCommandTest {
         assertEquals("mirror", kindOf(mirror))
 
         setContent { App(workspace) }
-        onNodeWithText("Face").performClick()
+        // The plane's one select field lists a pick on the model last.
+        onNodeWithTag("$SELECT_FIELD:In").performClick()
+        waitForIdle()
+        onNodeWithTag("$SELECT_OPTION:${OnModel.FACE.pick}").performClick()
         waitForIdle()
         assertEquals(mirror.id, session.view.pickingFace, "it waits for a face")
         val body = session.evaluation.bodies.getValue(BodyId("F1"))

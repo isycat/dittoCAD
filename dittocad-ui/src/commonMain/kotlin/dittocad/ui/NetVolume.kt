@@ -9,6 +9,7 @@ import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Operation
+import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import kotlin.concurrent.Volatile
 
@@ -19,13 +20,16 @@ import kotlin.concurrent.Volatile
  */
 data class NetVolume(val cubicMillimetres: Double, val atMost: Boolean, val around: Aabb, val cuts: Boolean = false) {
     /** In words, as the model shows it: "Volume 1 200 mm³", "Volume ≤ 1 200 mm³", "Cuts −300 mm³", "Cuts nothing". */
-    fun text(): String {
-        val size = Units.onModel.volume(kotlin.math.abs(cubicMillimetres))
+    fun text(): String = reading(Units.onModel).let { (label, value) -> "$label $value" }
+
+    /** What it is called and its value, in [notation], as the inspector reads it: "Volume" "1 200 mm³", "Cuts" "nothing". */
+    fun reading(notation: Notation): Pair<String, String> {
+        val size = notation.volume(kotlin.math.abs(cubicMillimetres))
         return when {
-            cuts && kotlin.math.abs(cubicMillimetres) <= NOTHING -> "$CUTS nothing"
-            cuts -> "$CUTS −$size"
-            atMost -> "$VOLUME ≤ $size"
-            else -> "$VOLUME $size"
+            cuts && kotlin.math.abs(cubicMillimetres) <= NOTHING -> CUTS to "nothing"
+            cuts -> CUTS to "−$size"
+            atMost -> VOLUME to "≤ $size"
+            else -> VOLUME to size
         }
     }
 }
@@ -72,7 +76,7 @@ private fun Session.cutOf(feature: Selection.Feature): Pair<List<Body>, List<Bod
 
 /** The net volume of what is selected, written over the middle of what it is, as other sizes on the model are. */
 internal fun Session.netVolumeShown(): List<Annotation> =
-    netVolume()?.let { listOf(Annotation.Note(it.around.center, it.text())) }.orEmpty()
+    view.netVolume?.let { listOf(Annotation.Note(it.around.center, it.text())) }.orEmpty()
 
 /**
  * Volumes measured [aside], off the window's thread (docs/threads.md: measuring grows with the part), and kept for the

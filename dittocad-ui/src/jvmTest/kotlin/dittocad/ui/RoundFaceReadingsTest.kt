@@ -10,7 +10,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.TargetScope
 import kotlin.test.Test
 
-/** The brief: a circular face shows its radius and its diameter, its centre and its axis. */
+/** A curved round face reads its radius alone: no diameter, centre or axis, clutter beside it (report 673). */
 @OptIn(ExperimentalTestApi::class)
 class RoundFaceReadingsTest {
     // A plate with a hole of radius 3 through it.
@@ -25,13 +25,13 @@ class RoundFaceReadingsTest {
     ).first
 
     @Test
-    fun aHolesWallReadsItsDiameterBesideItsRadius() = uiTest {
+    fun aHolesWallReadsItsRadiusAlone() = uiTest {
         val session = Session(part, "plate")
         session.view.select(Selection.Faces(listOf(session.view.shown.faces.first { it.face.surface is Cylinder })))
         setContent { DittoTheme { InspectorContent(session) } }
         waitForIdle()
-        onNodeWithText("Diameter").assertExists()
-        onNodeWithText(Units.shown.length(6.0)).assertExists()
-        onNodeWithText("Centre").assertExists()
+        onNodeWithText("Radius").assertExists()
+        onNodeWithText(Units.shown.length(3.0)).assertExists()
+        listOf("Diameter", "Centre", "Axis").forEach { onNodeWithText(it).assertDoesNotExist() }
     }
 }

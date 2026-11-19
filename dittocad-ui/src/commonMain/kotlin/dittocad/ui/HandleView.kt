@@ -120,8 +120,9 @@ fun DragHandles(
             }
             handle.takeIf { fade > 0f }?.let { it to fade }
         }
-        // The move handle's squares under its arrows, the lit handle over every other.
-        shown.sortedBy { (handle, _) -> layerOf(handle, lit) }.forEach { (handle, fade) ->
+        // As things in the model are: the farther from the eye drawn first, so the nearer covers it, from any side.
+        val eye = camera().eye
+        shown.sortedByDescending { (handle, _) -> depthOf(handle, eye) }.forEach { (handle, fade) ->
             val base = when (val grab = handle.grab) {
                 is Grab.Across -> GIZMO_COLOURS[grab.normal]
                 is Grab.Ring -> GIZMO_COLOURS.getOrElse(checkNotNull(grab.handle.gizmoAxis)) { colors.tertiary }
@@ -157,12 +158,24 @@ fun DragHandles(
     }
 }
 
-/** Which layer [handle] is drawn in: the move handle's squares under the arrows, the [lit] handle over every other. */
-private fun layerOf(handle: DrawnHandle, lit: String?): Int = when {
-    handle.key == lit -> 2
-    handle.grab is Grab.Across -> 0
-    else -> 1
+/**
+ * How far from [eye] [handle] stands in the model, as its parts are ordered by: an arrow at its middle, a square of the
+ * move handle at its middle between its two arrows, and the origin's cube and a ring at the handle's origin.
+ */
+private fun depthOf(handle: DrawnHandle, eye: Vec3): Double {
+    val at = when (val grab = handle.grab) {
+        is Grab.Along -> grab.handle.at + grab.handle.direction.normalized() * HALF_AXIS
+        is Grab.Across -> grab.first.at + (grab.first.direction.normalized() + grab.second.direction.normalized()) * SQUARE_MIDDLE
+        is Grab.Centre -> grab.arrows.firstOrNull()?.at ?: return 0.0
+        is Grab.Ring -> grab.handle.at
+    }
+    return at.distanceTo(eye)
 }
+
+// Where along its axes, as shares of an arrow's reach, an arrow's middle and a square's middle stand: the order is all
+// that matters, so one length serves every view.
+private const val HALF_AXIS = 0.5
+private const val SQUARE_MIDDLE = 0.25
 
 /** How the handles are seen: by [camera], in a [width] by [height] image. */
 internal class Seen(val camera: Camera, val width: Int, val height: Int)

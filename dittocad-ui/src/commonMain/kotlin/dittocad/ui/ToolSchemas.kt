@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -38,19 +39,35 @@ object ToolSchemas {
     /** [pick] written as a client writes it. */
     fun written(pick: SavedPick): String = picksFormat.encodeToString(SavedPick.serializer(), pick)
 
-    /** The input schema of a tool taking [inputs]. */
-    fun of(inputs: List<ToolInput>): JsonObject = buildJsonObject {
-        put("type", "object")
-        putJsonObject("properties") { inputs.forEach { put(it.name, of(it)) } }
-        put("required", JsonArray(inputs.filter(::required).map { JsonPrimitive(it.name) }))
-        put("additionalProperties", false)
+    /** The input schema of a tool taking [inputs], each said with when it applies; what is only read is no input. */
+    fun of(inputs: List<Declared>): JsonObject {
+        val given = inputs.filterNot { it.input is ToolInput.Reading }
+        return buildJsonObject {
+            put("type", "object")
+            putJsonObject("properties") { given.forEach { put(it.input.name, of(it)) } }
+            put("required", JsonArray(given.map { it.input }.filter(::required).map { JsonPrimitive(it.name) }))
+            put("additionalProperties", false)
+        }
     }
 
-    /** Whether a client must give [input]: picks a tool waits for, and text. A size left out starts where the tool starts it. */
+    /**
+     * Whether a client must give [input]: picks a tool waits for, and text. A value left out starts where the tool
+     * starts it.
+     */
     fun required(input: ToolInput): Boolean = when (input) {
         is ToolInput.Picks -> input.waits
-        is ToolInput.Size, is ToolInput.Choice, is ToolInput.Point -> false
         is ToolInput.Text -> true
+        is ToolInput.Size, is ToolInput.Choice, is ToolInput.OnOff, is ToolInput.Point, is ToolInput.Operation, is ToolInput.Targets,
+        is ToolInput.Reference, is ToolInput.Number, is ToolInput.Reading,
+        -> false
+    }
+
+    /** The schema of one [declared] input, its description saying when it applies where it does not always. */
+    private fun of(declared: Declared): JsonObject = of(declared.input).let { schema ->
+        val applies = declared.applies ?: return@let schema
+        JsonObject(
+            schema + ("description" to JsonPrimitive("${schema.getValue("description").jsonPrimitive.content} Applies when $applies.")),
+        )
     }
 
     private fun of(input: ToolInput): JsonObject = when (input) {
@@ -60,17 +77,21 @@ object ToolSchemas {
             putJsonObject("items") { put("oneOf", JsonArray(PickKind.entries.filter { it in input.kinds }.map(::pickSchema))) }
             if (input.waits) put("minItems", 1)
         }
-        is ToolInput.Size -> buildJsonObject {
-            put("type", "string")
-            put("description", "${input.about}: ${written(input.dimension)}. Starts at ${input.start}.")
-            put("default", input.start)
+        is ToolInput.Size -> number("${input.about}: ${written(input.dimension)}.", input.start)
+        is ToolInput.Number -> number("${input.about}: ${written(input.dimension)}.", input.written)
+        is ToolInput.Choice -> words("${input.about}.", input.options, input.chosen)
+        is ToolInput.OnOff -> buildJsonObject {
+            put("type", "boolean")
+            put("description", "${input.about}: ${input.tip} Starts ${if (input.on) "on" else "off"}.")
+            put("default", input.on)
         }
-        is ToolInput.Choice -> buildJsonObject {
-            put("type", "string")
-            put("description", "${input.about}. Starts as ${input.chosen}.")
-            put("enum", JsonArray(input.options.map(::JsonPrimitive)))
-            put("default", input.chosen)
-        }
+        is ToolInput.Operation -> words(
+            "What its volume does: a new volume, or added to, cut from or intersected with the volumes it acts on.",
+            Makes.entries.map {
+                it.label
+            },
+            input.chosen.label,
+        )
         is ToolInput.Point -> buildJsonObject {
             put("type", "array")
             put("description", "${input.about}: x, y and z, each ${written(Dimension.LENGTH)}.")
@@ -79,9 +100,59 @@ object ToolSchemas {
             put("maxItems", input.coordinates.size)
             put("default", JsonArray(input.coordinates.map(::JsonPrimitive)))
         }
+        is ToolInput.Targets -> buildJsonObject {
+            put("type", "array")
+            put("description", ACTS_ON)
+            putJsonObject("items") {
+                put("type", "object")
+                putJsonObject("properties") {
+                    putJsonObject(VOLUME) { put("type", "string") }
+                    putJsonObject(ACTS) { put("type", "boolean") }
+                }
+                put("required", JsonArray(listOf(JsonPrimitive(VOLUME), JsonPrimitive(ACTS))))
+                put("additionalProperties", false)
+            }
+        }
+        is ToolInput.Reference -> reference(input)
         is ToolInput.Text -> buildJsonObject {
             put("type", "string")
             put("description", input.about)
+        }
+        is ToolInput.Reading -> error("${input.text} is read, not given")
+    }
+
+    private fun number(description: String, start: String) = buildJsonObject {
+        put("type", "string")
+        put("description", "$description Starts at $start.")
+        put("default", start)
+    }
+
+    private fun words(description: String, options: List<String>, chosen: String) = buildJsonObject {
+        put("type", "string")
+        put("description", "$description Starts as $chosen.")
+        put("enum", JsonArray(options.map(::JsonPrimitive)))
+        put("default", chosen)
+    }
+
+    /** One of the part's things, by id, or where it takes one, a face picked on the model, as list_faces gives it. */
+    private fun reference(input: ToolInput.Reference): JsonObject {
+        val named = input.options.joinToString { "$it (${input.named(it)})" }.ifEmpty { "none in the part now" }
+        val byId = buildJsonObject {
+            put("type", "string")
+            if (input.options.isNotEmpty()) put("enum", JsonArray(input.options.map(::JsonPrimitive)))
+        }
+        val face = input.picks?.takeIf { it != OnModel.PATH }
+        return buildJsonObject {
+            put(
+                "description",
+                "${input.about}: one of $named" + face?.let { ", or a ${it.word.lowercase()} as list_faces gives it" }.orEmpty() + ".",
+            )
+            if (face == null) {
+                byId.forEach { (key, value) -> put(key, value) }
+            } else {
+                put("oneOf", JsonArray(listOf(byId, pickSchema(PickKind.FACE))))
+            }
+            input.chosen.takeIf { it in input.options }?.let { put("default", it) }
         }
     }
 
@@ -143,6 +214,12 @@ object ToolSchemas {
         }
     }
 
+    /** How a volume acted on is named, and whether it is let in, in [ToolInput.Targets] as a client gives them. */
+    const val VOLUME = "volume"
+    const val ACTS = "acts"
+
+    private const val ACTS_ON =
+        "Volumes it acts on, by id as read_document gives them, each let in (acts true) or kept out (acts false); left out, those its tool volume meets."
     private const val PICKS_WAITED = "Each as list_faces and list_edges give it, or a part, element, feature or volume by its id."
     private const val PICKS_OR_SELECTED =
         "Each as list_faces and list_edges give it, or a part, element, feature or volume by its id; left out, what is selected."

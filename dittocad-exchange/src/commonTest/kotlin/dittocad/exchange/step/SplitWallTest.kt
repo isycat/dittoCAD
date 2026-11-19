@@ -107,4 +107,37 @@ END-ISO-10303-21;
         val volume = PI * RADIUS * RADIUS * HEIGHT
         assertTrue(abs(body.properties.volume - volume) <= volume * EXACT, "the plateau's volume ${body.properties.volume}, not $volume")
     }
+
+    /**
+     * The file's colours of the halves are the joined wall's: one colour for the one face, under the name it goes by, and
+     * written back so. A colour kept for the half the wall is not named after named no face, so an export left it out.
+     */
+    @Test
+    fun theHalvesColoursAreTheWallsAndAreWrittenBack() {
+        val teal = Colour(0, 128, 128)
+        listOf(listOf(73), listOf(72, 73)).forEach { styled ->
+            val read = StepImport.read(coloured(styled)).single()
+            val wall = read.body.faces.single { it.surface is Cylinder }.name
+            assertEquals(mapOf(wall to teal), read.faceColours, "faces styled: $styled")
+            val again = StepImport.read(StepExport.write("plateau", listOf(StepSolid("plateau", read.body, null, read.faceColours)), DATE))
+            assertEquals(mapOf(wall to teal), again.single().faceColours, "written back, faces styled: $styled")
+        }
+    }
+
+    /** [file] with each face of [faces] styled teal, as a presentation styles it. */
+    private fun coloured(faces: List<Int>): String = file.substringBeforeLast("ENDSEC;") +
+        buildString {
+            appendLine("#80=COLOUR_RGB('',0.0,0.50196,0.50196);")
+            appendLine("#81=FILL_AREA_STYLE_COLOUR('',#80);")
+            appendLine("#82=FILL_AREA_STYLE('',(#81));")
+            appendLine("#83=SURFACE_STYLE_FILL_AREA(#82);")
+            appendLine("#84=SURFACE_SIDE_STYLE('',(#83));")
+            appendLine("#85=SURFACE_STYLE_USAGE(.BOTH.,#84);")
+            appendLine("#86=PRESENTATION_STYLE_ASSIGNMENT((#85));")
+            faces.forEachIndexed { index, face -> appendLine("#${90 + index}=STYLED_ITEM('color',(#86),#$face);") }
+        } + "ENDSEC;" + file.substringAfterLast("ENDSEC;")
+
+    private companion object {
+        const val DATE = "2026-11-19T00:00:00"
+    }
 }

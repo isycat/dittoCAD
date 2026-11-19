@@ -8,6 +8,7 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Operation
+import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveAxis
 import dittocad.model.document.RevolveFeature
@@ -74,6 +75,28 @@ enum class Sweep(val title: String, val noun: String) {
     CUT("Cut", "cut"),
     REVOLVE("Revolve", "revolution"),
     SWEEP("Sweep", "sweep"),
+    ;
+
+    /**
+     * What it makes of [profile] as it starts: a volume [DEPTH] deep; a cut through everything, into the face a sketch
+     * on a face lies on where [onFace], else both ways; a revolve about [axis]; a sweep along [path].
+     */
+    fun makes(
+        profile: ProfileDefinition,
+        path: PathReference,
+        axis: RevolveAxis = RevolveAxis.OfSketch(SketchDirection.Y),
+        onFace: Boolean = false,
+    ) = when (this) {
+        REVOLVE -> RevolveFeature(profile, axis)
+        EXTRUDE -> ExtrudeFeature(profile, DEPTH, operation = Operation.NewBody)
+        SWEEP -> SweepFeature(profile, path)
+        CUT -> ExtrudeFeature(
+            profile,
+            DEPTH,
+            operation = Operation.Cut(),
+            extent = Extent.ThroughAll(if (onFace) Direction.AGAINST else Direction.BOTH),
+        )
+    }
 }
 
 /**
@@ -95,22 +118,14 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     val feature = part.feature(sketch)
     val onFace = (feature.definition as? SketchFeature)?.sketch?.face != null
     val profile = ProfileDefinition.Sketched(sketch, picked.takeIf { it.isNotEmpty() })
-    val definition = when (sweep) {
-        Sweep.REVOLVE -> RevolveFeature(
-            profile,
-            axisLine?.let { RevolveAxis.Line(it) } ?: RevolveAxis.OfSketch(SketchDirection.Y),
-        )
-        Sweep.EXTRUDE -> ExtrudeFeature(profile, DEPTH, operation = Operation.NewBody)
-        Sweep.SWEEP -> SweepFeature(profile, checkNotNull(path))
-        Sweep.CUT -> ExtrudeFeature(
-            profile,
-            DEPTH,
-            operation = Operation.Cut(),
-            extent = Extent.ThroughAll(if (onFace) Direction.AGAINST else Direction.BOTH),
-        )
-    }
+    val definition = sweep.makes(
+        profile,
+        path ?: PathReference(sketch, emptyList()),
+        axisLine?.let { RevolveAxis.Line(it) } ?: RevolveAxis.OfSketch(SketchDirection.Y),
+        onFace,
+    )
     // Regions apart from each other go on as a sweep each in a composed element, where that is chosen: made so, one change.
-    val (next, id) = part.adding(name, definition, element = feature.element)
+    val (next, id) = part.made(name, definition, feature.element)
     val split = splitsRegions.takeIf { it }?.let { splitByRegions(next, id) }
     change(split?.first ?: next)
     made(id)

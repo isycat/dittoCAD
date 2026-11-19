@@ -32,10 +32,42 @@ fun Document.refreshingImports(file: String, source: Document): Pair<Document, L
     val gone = mutableListOf<PartId>()
     val refreshed = parts.fold(this) { document, part ->
         val link = part.from?.takeIf { it.file == file } ?: return@fold document
-        val made = source.madeOf(link.part) ?: return@fold document.also { gone += part.id }
-        document.updatingPart(part.id) { it.takingFrom(made, link.copy(name = source.part(link.part).name)) }
+        val found = source.partFor(link) ?: return@fold document.also { gone += part.id }
+        val made = source.madeOf(found.id) ?: return@fold document.also { gone += part.id }
+        document.updatingPart(part.id) { it.takingFrom(made, link.copy(part = found.id, name = found.name)) }
     }
     return refreshed to gone
+}
+
+/**
+ * The part of this document, the source of [link], that [link] imports: the part it names by id where its name is still
+ * the one last read, else the one part named so, as a STEP file read again numbers its parts in its own order, else the
+ * part of that id, renamed since.
+ */
+private fun Document.partFor(link: DocumentLink): Part? {
+    val byId = parts.firstOrNull { it.id == link.part }
+    return byId?.takeIf { it.name == link.name } ?: parts.singleOrNull { it.name == link.name } ?: byId
+}
+
+/** The document with every part imported from [file] imported from [moved] instead, the same file found at another place. */
+fun Document.relinkingImports(file: String, moved: String): Document = copy(
+    parts = parts.map { part -> part.from?.takeIf { it.file == file }?.let { part.copy(from = it.copy(file = moved)) } ?: part },
+)
+
+/**
+ * The document with each of [parts] imported from another document made a part of this one's own: it keeps everything it
+ * holds, its features, elements, parameters with the values set here, its name and where it stands, and follows its file
+ * no more.
+ */
+fun Document.makingImportsLocal(parts: Collection<PartId>): Document = copy(
+    parts = this.parts.map { part -> if (part.id in parts && part.from != null) part.copy(from = null) else part },
+)
+
+/** The parts imported from other documents in [assembly] or any assembly within it. */
+fun Document.importsWithin(assembly: AssemblyId): List<PartId> {
+    val within = generateSequence(setOf(assembly)) { held -> held + assemblies.filter { it.parent in held }.map { it.id } }
+        .zipWithNext().first { (a, b) -> a == b }.first
+    return parts.filter { it.from != null && it.assembly in within }.map { it.id }
 }
 
 /**
@@ -46,7 +78,8 @@ fun Part.importChanged(next: Part): String? {
     val link = from ?: return null
     val made = { part: Part -> part.copy(name = "", assembly = null, parameters = emptyList(), from = null) }
     val sameParameters = parameters.map { it.name } == next.parameters.map { it.name }
-    val sameLink = next.from?.let { it.file == link.file && it.part == link.part } == true
+    // Made a part of this document's own, it keeps all it held.
+    val sameLink = next.from?.let { it.file == link.file && it.part == link.part } ?: true
     if (made(this) == made(next) && sameParameters && sameLink) return null
     return "$name is imported from ${link.name}: open that document to change it"
 }

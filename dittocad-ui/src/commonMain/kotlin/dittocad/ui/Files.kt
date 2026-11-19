@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import dittocad.exchange.archive.ArchiveException
 import dittocad.exchange.fileText
 import dittocad.exchange.sheet.SheetDxf
@@ -22,6 +23,10 @@ import dittocad.model.exchange.OpenedStep
 import dittocad.model.exchange.ReadSketch
 import dittocad.model.exchange.SketchDxf
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlin.time.Clock
 import kotlin.time.TimeSource
 
@@ -109,6 +114,12 @@ interface PlacedFiles : DocumentFiles {
     suspend fun read(place: String): OpenedFile
 
     /**
+     * The place of each of the files at [places] each time it is written, a burst of writes said once, for as long as it
+     * is collected; nothing where the platform cannot watch files.
+     */
+    fun changes(places: Set<String>): Flow<String> = emptyFlow()
+
+    /**
      * Asks where to save [name], as one of [forms], the first suggested, the user choosing among them as a save dialog's
      * "Save as type" does; the place chosen, its form read from its extension, or null when the user cancels.
      */
@@ -147,11 +158,17 @@ sealed interface FileRequest {
     /** A DXF drawing the user picks, its curves added to [session]'s sketch [sketch]. */
     data class ImportSketch(val session: Session, val sketch: FeatureId) : FileRequest
 
-    /** A dittoCAD document the user picks, its parts imported into [session] kept linked to it (report 516). */
+    /** A dittoCAD document or STEP file the user picks, its parts imported into [session] kept linked to it (report 516). */
     data class ImportDocument(val session: Session) : FileRequest
 
-    /** [session]'s parts imported from other documents made again as those documents now make them (report 516). */
-    data class RefreshImports(val session: Session) : FileRequest
+    /**
+     * [session]'s parts imported from other files made again as those files now make them, from [file] alone where it is
+     * given (report 516).
+     */
+    data class RefreshImports(val session: Session, val file: String? = null) : FileRequest
+
+    /** The file [session]'s parts imported from [file] came from, picked by the user where it is now, and linked there. */
+    data class FindImport(val session: Session, val file: String) : FileRequest
 
     /** [session]'s sketch [sketch], as solved, saved as a DXF drawing where the user chooses. */
     data class ExportSketch(val session: Session, val sketch: FeatureId) : FileRequest
@@ -159,6 +176,9 @@ sealed interface FileRequest {
     /** [session]'s drawing [drawing], as last made, written as [form], PDF, DXF or SVG, where the user chooses. */
     data class ExportDrawing(val session: Session, val drawing: DrawingId, val form: FileForm) : FileRequest
 }
+
+/** The forms of the files a document imports parts from kept linked: dittoCAD documents and STEP files. */
+private val IMPORTED = setOf(FileForm.PART, FileForm.STEP, FileForm.STEPX)
 
 /** The forms a document is saved in, the whole of it kept: dittoCAD's own, and STEP with the document inside. */
 private val DOCUMENTS = listOf(FileForm.PART, FileForm.STEPX)
@@ -184,6 +204,13 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
      * another does nothing: a slow file is never opened twice.
      */
     var opening: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * Why each file that open documents import parts from could not be read when last refreshed, by its place: said on
+     * each part from it until it is read again.
+     */
+    var unreadable: Map<String, String> by mutableStateOf(emptyMap())
         private set
 
     /** The name of the file being opened, once it is known, until its tab opens; null otherwise. */
@@ -235,7 +262,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
                 }
                 is FileRequest.ImportSketch -> importSketch(request.session, request.sketch)
                 is FileRequest.ImportDocument -> importDocument(request.session)
-                is FileRequest.RefreshImports -> refreshImports(request.session)
+                is FileRequest.RefreshImports -> refreshImports(request.session, request.file)
+                is FileRequest.FindImport -> findImport(request.session, request.file)
                 is FileRequest.ExportSketch -> exportSketch(request.session, request.sketch)
                 is FileRequest.ExportDrawing -> exportDrawing(request)
             }
@@ -331,26 +359,75 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
 
     private suspend fun importDocument(session: Session) {
         val picked = files.pick() ?: return
+        val place = linkable(picked, session)
+        session.importDocument(place, picked.name, sourceOf(picked))
+    }
+
+    /** The place of [picked], a file [session] may import kept linked to it; fails saying why where it may not. */
+    private fun linkable(picked: OpenedFile, session: Session): String {
         val why = when {
             picked.place == null -> "has no place this dittoCAD can find again, to stay linked to"
-            picked.form != FileForm.PART -> "is no dittoCAD document: open it, or import it as a solid"
+            picked.form !in IMPORTED -> "is neither a dittoCAD document nor a STEP file, which alone are imported kept linked"
             picked.place == session.place -> "is this document: a document cannot import itself"
             else -> null
         }
         why?.let { throw FileFailure("${picked.name} $it") }
-        session.importDocument(checkNotNull(picked.place), picked.name, DocumentFormat.decode(picked.text))
+        return checkNotNull(picked.place)
     }
 
-    private suspend fun refreshImports(session: Session) {
-        val placed = files as? PlacedFiles ?: return
-        val gone = session.importedFiles().flatMap { file ->
-            session.refreshImportsFrom(file, DocumentFormat.decode(placed.read(file).text))
+    /** What [file], a dittoCAD document or a STEP file, holds, as a document: the document itself, or the STEP file's parts. */
+    private suspend fun sourceOf(file: OpenedFile): Document = when (file.form) {
+        FileForm.PART -> try {
+            DocumentFormat.decode(file.text)
+        } catch (unreadable: IllegalArgumentException) {
+            throw FileFailure("${file.name} is not a document dittoCAD can read: ${unreadable.message}", unreadable)
         }
-        if (gone.isNotEmpty()) {
-            workspace.notices.notify(
-                workspace.shown,
-                Notice("No longer in their documents, left as they were: ${gone.joinToString()}", failed = false),
-            )
+        else -> readStep(file).document
+    }
+
+    /**
+     * [session]'s imported parts made again as their files now make them, from [only] where given: a file that cannot be
+     * read is said on each part from it, which stays as it was.
+     */
+    private suspend fun refreshImports(session: Session, only: String? = null) {
+        val placed = files as? PlacedFiles ?: return
+        val gone = session.importedFiles().filter { only == null || it == only }.flatMap { file ->
+            try {
+                session.refreshImportsFrom(file, sourceOf(placed.read(file))).also { unreadable -= file }
+            } catch (failed: FileFailure) {
+                unreadable += file to failed.message.orEmpty()
+                emptyList()
+            }
+        }
+        noticeGone(gone)
+    }
+
+    /** The file [session]'s parts imported from [file] came from, picked where it is now, linked there and read again. */
+    private suspend fun findImport(session: Session, file: String) {
+        val picked = files.pick() ?: return
+        val place = linkable(picked, session)
+        noticeGone(session.relinkImports(file, place, sourceOf(picked)))
+        unreadable -= file
+    }
+
+    private fun noticeGone(gone: List<String>) {
+        if (gone.isEmpty()) return
+        workspace.notices.notify(
+            workspace.shown,
+            Notice("No longer in their files, left as they were: ${gone.joinToString()}", failed = false),
+        )
+    }
+
+    /**
+     * Refreshes each open document's imported parts as soon as their files are written, for as long as the window that
+     * calls it shows.
+     */
+    suspend fun watchImports() {
+        val placed = files as? PlacedFiles ?: return
+        snapshotFlow { workspace.documents.flatMap { it.importedFiles() }.toSet() }.distinctUntilChanged().collectLatest { places ->
+            placed.changes(places).collect { place ->
+                workspace.documents.filter { place in it.importedFiles() }.forEach { request(FileRequest.RefreshImports(it, place)) }
+            }
         }
     }
 
@@ -422,6 +499,8 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         // A document of several parts opens as a whole; one of a single part opens in that part.
         if (session.document.parts.size > 1) session.view.enterPart(null)
         workspace.open(session)
+        // Its imported parts as their files make them now, or each said to be unreadable.
+        if (session.importedFiles().isNotEmpty()) request(FileRequest.RefreshImports(session))
         // How the file was read is the new tab's to tell, and nothing went wrong.
         notice?.let { workspace.notices.notify(Tab.Part(session), Notice(it, failed = false)) }
         file.place?.let(::remember)

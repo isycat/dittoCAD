@@ -91,6 +91,14 @@ private fun darkWindows(background: java.awt.Color) = Toolkit.getDefaultToolkit(
     AWTEvent.CONTAINER_EVENT_MASK,
 )
 
+/** The check [launch] asks for, run in place of the app: each ends the process. */
+private fun runCheck(launch: Launch) {
+    launch.gpuCheck?.let { gpuCheck(it, launch.files) }
+    if (launch.mcpCheck) mcpCheck(launch.files)
+    launch.uiCheck?.let { uiCheck(it, launch.files, launch.uiEdits) }
+    if (launch.windowCheck) windowCheck(launch.files)
+}
+
 /**
  * Opens the app in a window on the start page, its title bar the app's own on Windows, with the opening card showing
  * what it is doing until the window has drawn, and opens each file named after it, as a double click on one names it.
@@ -102,9 +110,7 @@ fun main(args: Array<String>) {
     val launch = Launch.of(args).also { neverCollectOnASchedule() }
     darkWindows(java.awt.Color(DittoColorScheme.background.toArgb()))
     if (launch.orbitCheck != null) System.setProperty("dittocad.frameStats", "true")
-    launch.gpuCheck?.let { gpuCheck(it, launch.files) }
-    launch.uiCheck?.let { uiCheck(it, launch.files, launch.uiEdits) }
-    if (launch.windowCheck) windowCheck(launch.files)
+    runCheck(launch)
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }
     // What the app writes to its error stream, and what its native libraries do, is kept from here on.
     val kept = Path.of(System.getProperty("user.home"), ".dittocad").also(::keepErrors)

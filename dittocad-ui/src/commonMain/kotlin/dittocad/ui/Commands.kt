@@ -75,7 +75,10 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.MirrorFeature
 import dittocad.model.document.Operation
+import dittocad.model.document.PatternFeature
+import dittocad.model.document.Placement
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.sphere
@@ -271,8 +274,8 @@ object Commands {
         Command(OPEN, "Open…", FILE, Icons.Outlined.FolderOpen, available = { it.files?.opening == false }) {
             checkNotNull(it.files).request(FileRequest.Open)
         },
-        // A part or assembly of another document, kept linked to it (report 516).
-        Command(IMPORT_DOCUMENT, "Import from document…", FILE, Icons.Outlined.FolderOpen, available = {
+        // A part or assembly of another document or a STEP file, kept linked to it (report 516).
+        Command(IMPORT_DOCUMENT, IMPORT_FROM_FILE, FILE, Icons.Outlined.FolderOpen, available = {
             it.files != null && it.hasPart()
         }) {
             checkNotNull(it.files).request(FileRequest.ImportDocument(it.session))
@@ -700,16 +703,30 @@ object Commands {
         ) { it.session.view.dragThrough = !it.session.view.dragThrough },
     ) + listOf(
         // A volume, or its row with a construction line's (a pattern) or plane's (a mirror) picked with it.
-        Command(PATTERN, "Pattern", CREATE, Icons.Outlined.ViewWeek, forSelection = true, inputs = PATTERN_INPUTS, available = {
-            it.onPart { session -> session.repeatPicks(DatumGeometry.Line::class) != null }
-        }) { workspace ->
+        Command(
+            PATTERN,
+            "Pattern",
+            CREATE,
+            Icons.Outlined.ViewWeek,
+            forSelection = true,
+            inputs = PATTERN_INPUTS,
+            makes = PATTERN_START,
+            available = { it.onPart { session -> session.repeatPicks(DatumGeometry.Line::class) != null } },
+        ) { workspace ->
             checkNotNull(workspace.session.repeatPicks(DatumGeometry.Line::class)).let { (repeated, along) ->
                 workspace.session.pattern(repeated, along)
             }
         },
-        Command(MIRROR, "Mirror", CREATE, Icons.Outlined.Flip, forSelection = true, inputs = MIRROR_INPUTS, available = {
-            it.onPart { session -> session.repeatPicks(DatumGeometry.Plane::class) != null }
-        }) { workspace ->
+        Command(
+            MIRROR,
+            "Mirror",
+            CREATE,
+            Icons.Outlined.Flip,
+            forSelection = true,
+            inputs = MIRROR_INPUTS,
+            makes = MIRROR_START,
+            available = { it.onPart { session -> session.repeatPicks(DatumGeometry.Plane::class) != null } },
+        ) { workspace ->
             checkNotNull(workspace.session.repeatPicks(DatumGeometry.Plane::class)).let { (repeated, plane) ->
                 workspace.session.mirror(repeated, plane)
             }
@@ -717,8 +734,8 @@ object Commands {
     ) + copyAsInstanceCommand(CREATE) + suppressCommands(EDIT) + partMaterialCommand(CREATE) + patternPartsCommand(CREATE) +
         mirrorPartsCommand(CREATE) +
         Primitive.entries.map { primitive ->
-            Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }, inputs = primitive.sizes) {
-                it.session.add(primitive.base, ExtrudeFeature(primitive.profile, SIZE, operation = primitive.operation))
+            Command(primitive.id, primitive.title, CREATE, primitive.icon, available = { it.hasPart() }, makes = primitive.makes) {
+                it.session.add(primitive.base, primitive.makes)
             }
         } + Command(ADD_SPHERE, "Add sphere", CREATE, Icons.Outlined.Language, available = { it.hasPart() }, inputs = SPHERE_INPUTS) {
             it.session.add("sphere", sphere(RADIUS))
@@ -771,7 +788,7 @@ object Commands {
      */
     val MENU: List<List<String>> = listOf(
         listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, CLOSE_TAB),
-        listOf(SketchCommands.IMPORT_DXF),
+        listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO),
         listOf(ADD_PART, DrawingCommands.NEW_DRAWING),
         listOf(PALETTE, SETTINGS, ReportCommands.REPORT_BUG),
@@ -937,12 +954,8 @@ private fun linkInputs(way: FaceLinkWay) = listOf(
     ),
 )
 
-private val SHELL_INPUTS = listOf(
-    ToolInput.Picks(setOf(PickKind.FACE, PickKind.VOLUME), "Pick the faces to open, or a volume to hollow"),
-    ToolInput.Size(SizeField.THICKNESS, SHELL_THICKNESS),
-)
-private val DRAFT_INPUTS =
-    listOf(ToolInput.Picks(setOf(PickKind.FACE), "Pick the faces to draft"), ToolInput.Size(SizeField.ANGLE, DRAFT_ANGLE))
+private val SHELL_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE, PickKind.VOLUME), "Pick the faces to open, or a volume to hollow"))
+private val DRAFT_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), "Pick the faces to draft"))
 private val CUT_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT), "Pick the volumes to cut"))
 private val CUT_WITH_FACE_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), "Pick a flat face to cut with"))
 private val TURN_FACE_INPUTS = listOf(
@@ -956,11 +969,13 @@ private val STOPS_INPUTS = listOf(ToolInput.Picks(setOf(PickKind.FACE), ON_TWO_P
 
 /** What a pattern or a mirror repeats, and what along or in. */
 private val REPEATED = setOf(PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT)
-private val PATTERN_INPUTS = listOf(
-    ToolInput.Picks(REPEATED, "Pick a volume and a construction line"),
-    ToolInput.Size(SizeField.COUNT, PATTERN_COUNT),
-)
+private val PATTERN_INPUTS = listOf(ToolInput.Picks(REPEATED, "Pick a volume and a construction line"))
 private val MIRROR_INPUTS = listOf(ToolInput.Picks(REPEATED, "Pick a volume and a construction plane"))
+
+/** The volume a pattern's or a mirror's tool is given, as its starting values are told before one is. */
+private val PICKED_VOLUME = FeatureId("picked")
+private val PATTERN_START = PatternFeature(PICKED_VOLUME, Placement.Along(), PATTERN_COUNT)
+private val MIRROR_START = MirrorFeature(PICKED_VOLUME)
 private val SPHERE_INPUTS = listOf(ToolInput.Size(SizeField.RADIUS, RADIUS))
 
 /** What a code element added starts as: a box sized by a parameter, to change and build on. */
@@ -995,15 +1010,8 @@ private enum class Primitive(
     BOSS(Commands.ADD_TO_BOX, "Add a box onto it", Icons.Outlined.AddBox, "boss", ProfileDefinition.Rectangle(SIZE, SIZE), Operation.Add()),
     ;
 
-    /** The sizes of what it adds, as its profile and its extent start. */
-    val sizes: List<ToolInput.Size> get() = when (profile) {
-        is ProfileDefinition.Rectangle -> listOf(
-            ToolInput.Size(SizeField.WIDTH, profile.width),
-            ToolInput.Size(SizeField.HEIGHT, profile.height),
-        )
-        is ProfileDefinition.Circle -> listOf(ToolInput.Size(SizeField.RADIUS, profile.radius))
-        else -> emptyList()
-    } + ToolInput.Size(SizeField.DISTANCE, SIZE)
+    /** What it adds, as it starts. */
+    val makes: ExtrudeFeature get() = ExtrudeFeature(profile, SIZE, operation = operation)
 }
 
 /** The views a command or the view cube turns to, each by the direction it looks from. */

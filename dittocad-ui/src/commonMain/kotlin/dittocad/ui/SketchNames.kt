@@ -7,6 +7,7 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.numbers.coordinates
 
 /**
  * What [sketch]'s points, curves and constraints are called where they are listed: by what they are and what they
@@ -31,10 +32,10 @@ class SketchNames(private val sketch: SketchDefinition, private val solved: Solv
         return if (curve.construction) "Construction " + named.replaceFirstChar(Char::lowercase) else named
     }
 
-    /** A point, as "Origin" or "Point at 10 mm, 5 mm". */
+    /** A point, as "Origin" or "Point at 10, 5 mm". */
     fun point(id: SketchPointId): String = when {
         id == SketchPointId.ORIGIN -> "Origin"
-        else -> "Point" + solved?.geometry?.points?.get(id)?.let { " at ${length(it.x)}, ${length(it.y)}" }.orEmpty()
+        else -> "Point" + solved?.geometry?.points?.get(id)?.let { " at ${Units.shown.coordinates(it.x, it.y)}" }.orEmpty()
     }
 
     /** A constraint, by what it holds: "Line 37.821 mm level", "Length 30 mm of line 30 mm", "Radius 5 mm of circle R 5 mm". */

@@ -973,9 +973,10 @@ private val BESIDE = 4.dp
 private val BESIDE_POINT = 7.dp
 
 // Seen at least this face-on (the cosine between its normal and the view) a plane holds its sizes and notes wholly;
-// below the first, they stand square to the view.
+// below the first, they stand square to the view: in the plane until it is seen within 11.5 degrees of edge-on, square
+// to the view from 4.6 (from 20.5 before: they turned over too much of an orbit).
 private const val EDGE_ON = 0.08f
-private const val FACE_ON = 0.35f
+private const val FACE_ON = 0.2f
 
 // Seen within the second of edge-on (the same cosine), where a size is already square to its line, its plane hardly
 // shows which side its set-off is on: by the first, it is set off to the side the plane faces out of the part. Going

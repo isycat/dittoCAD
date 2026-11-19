@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec2
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -18,8 +19,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * The brief: a circular face shows its angles to the global and the local axes. A boss drawn on a plane leaning 45°
- * reads its axis against the model's X, Y and Z, and against its own sketch's, which it runs square to.
+ * The brief: a flat circular face shows its angles to the global and the local axes. A boss drawn on a plane leaning 45°
+ * has its axis read against the model's X, Y and Z, and against its own sketch's, which it runs square to; its round
+ * top shows the normal so, its curved wall none of it (report 673).
  */
 @OptIn(ExperimentalTestApi::class)
 class LocalAxesTest {
@@ -38,6 +40,8 @@ class LocalAxesTest {
 
     private fun Session.wall() = view.shown.faces.first { it.face.surface is Cylinder }
 
+    private fun Session.top() = view.shown.faces.first { it.face.surface is Plane && isRound(it) }
+
     private val angles = { degrees: Int -> Units.shown.angle(degrees * PI / 180.0) }
 
     @Test
@@ -48,10 +52,13 @@ class LocalAxesTest {
         val local = assertNotNull(session.localAxesOf(session.part.features.last()), "its sketch leans")
         assertEquals("X ${angles(90)}  Y ${angles(45)}  Z ${angles(45)}", axisAnglesText(axis, Units.shown))
         assertEquals("X ${angles(90)}  Y ${angles(90)}  Z ${angles(0)}", axisAnglesText(axis, local, Units.shown))
-        session.view.select(Selection.Faces(listOf(wall)))
+        session.view.select(Selection.Faces(listOf(session.top())))
         setContent { DittoTheme { InspectorContent(session) } }
         waitForIdle()
-        onNodeWithText("Axis to its sketch").assertExists()
+        onNodeWithText("Normal to its sketch").assertExists()
+        session.view.select(Selection.Faces(listOf(wall)))
+        waitForIdle()
+        onNodeWithText("Axis to its sketch").assertDoesNotExist()
     }
 
     @Test

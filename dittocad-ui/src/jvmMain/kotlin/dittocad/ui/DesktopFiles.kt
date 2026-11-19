@@ -4,12 +4,26 @@ import com.isycat.compose.ui.FileTypeFilter
 import com.isycat.compose.ui.NativeFileDialogs
 import dittocad.exchange.fileText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Window
 import java.io.File
 import java.io.IOException
+import java.nio.file.ClosedWatchServiceException
+import java.nio.file.FileSystems
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardWatchEventKinds
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Parts' files on the desktop: opened and saved through the platform's own dialogs, modal to the window [owner] gives,
@@ -73,7 +87,55 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         return SavedFile(file.nameWithoutExtension, file.path)
     }
 
+    /**
+     * Each file at [places] as it is written: the folders holding them watched by the system, a file's place said once
+     * its writes have paused for [SETTLED], so a file written in pieces, or beside itself and then moved over itself, is
+     * read whole.
+     */
+    override fun changes(places: Set<String>): Flow<String> {
+        if (places.isEmpty()) return emptyFlow()
+        val wanted = places.associateBy { File(it).absoluteFile.toPath() }
+        return callbackFlow {
+            val service = FileSystems.getDefault().newWatchService()
+            wanted.keys.mapNotNull { it.parent }.distinct().filter { Files.isDirectory(it) }.forEach { folder ->
+                folder.register(service, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY)
+            }
+            val watching = launch(Dispatchers.IO) {
+                while (isActive) {
+                    val key = try {
+                        service.take()
+                    } catch (_: ClosedWatchServiceException) {
+                        break
+                    }
+                    val folder = key.watchable() as Path
+                    key.pollEvents().mapNotNull { (it.context() as? Path)?.let(folder::resolve) }.forEach { written ->
+                        wanted[written]?.let(::trySend)
+                    }
+                    key.reset()
+                }
+            }
+            awaitClose {
+                service.close()
+                watching.cancel()
+            }
+        }.groupedSettling()
+    }
+
     private companion object {
+        val SETTLED = 300.milliseconds
+
+        /** Each place said once its burst of writes has paused for [SETTLED], however many places are written together. */
+        fun Flow<String>.groupedSettling(): Flow<String> = channelFlow {
+            val pending = HashMap<String, Job>()
+            collect { place ->
+                pending.remove(place)?.cancel()
+                pending[place] = launch {
+                    delay(SETTLED)
+                    send(place)
+                }
+            }
+        }
+
         val OPENED = FileTypeFilter("dittoCAD parts, STEP and DXF files", FileForm.OPENED)
     }
 }

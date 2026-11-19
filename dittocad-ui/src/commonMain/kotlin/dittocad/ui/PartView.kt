@@ -132,8 +132,9 @@ class PartView(internal val session: Session) {
     /** A held handle's steps, each an edit, at most once a frame, the pointer's latest place winning. */
     internal val handleFrames = PerFrame()
 
-    /** The camera as the view opened, before the model was evaluated. */
-    internal val openedOn = camera
+    /** The camera as the view opened, before the model was evaluated, carried as the view goes with a part opened or left. */
+    internal var openedOn = camera
+        private set
 
     var selection: Selection by mutableStateOf(Selection.Empty)
         private set
@@ -488,6 +489,9 @@ class PartView(internal val session: Session) {
      * The net volume of what is picked, as written on the model: worked out where the selection or what it measures
      * changed, never again for each frame the view turns (owner report 628).
      */
+    internal val netVolume: NetVolume? by derivedStateOf { session.netVolume() }
+
+    /** [netVolume] written on the model. */
     internal val netVolumeNotes: List<Annotation> by derivedStateOf { session.netVolumeShown() }
 
     /** The areas and centroids of the faces picked, each measured aside. */
@@ -652,9 +656,10 @@ class PartView(internal val session: Session) {
         }
 
         private fun go(visit: Visit) {
-            if (session.document.parts.any { it.id == visit.part }) session.active = visit.part
-            inPart = visit.inPart
-            frame = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
+            reframing {
+                if (session.document.parts.any { it.id == visit.part }) session.active = visit.part
+                inPart = visit.inPart
+            }
             editing = visit.editing
             operation = visit.operation
             reaching = null
@@ -756,20 +761,29 @@ class PartView(internal val session: Session) {
         pointing = null
     }
 
+    /**
+     * Makes [change] to the part opened or to whether the document is looked at whole, the view going with it so every
+     * point stays on its pixel (report 655): a part opened is drawn from where it stands, the document looked at whole
+     * from the world, as its file stands it, whatever the place of the part opened before (Support Wabeco, 2026-11-19).
+     */
+    private fun reframing(change: () -> Unit) {
+        val was = session.viewFrame()
+        change()
+        frame = if (inPart) null else Transform.IDENTITY
+        val shift = session.viewFrame().inverse() after was
+        if (camera == openedOn) openedOn = openedOn.reframed(shift)
+        camera = camera.reframed(shift)
+    }
+
     /** Opens [part] for editing, or with null goes to the document as a whole; nothing stays picked, and no sketch open. */
     fun enterPart(part: PartId?) = steps.taking {
         session.leaveTool()
-        part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let {
-            // The model is drawn from the frame of the part opened: the view goes with it, every point staying on its
-            // pixel, however the part is placed and tilted (report 655).
-            val shift = session.seenFromActive(it).inverse()
-            session.active = it
-            camera = camera.reframed(shift)
+        reframing {
+            part?.takeIf { id -> session.document.parts.any { it.id == id } }?.let { session.active = it }
+            inPart = part != null
         }
         // A part opened from outside the assembly open leaves it; one in it keeps it, to come back to.
         if (part != null && assembly?.let { it in session.document.assembliesHolding(part) } != true) assemblyOpen = null
-        inPart = part != null
-        frame = if (inPart) null else session.joined().placements[session.seenAs] ?: Transform.IDENTITY
         sketch.open(null)
         reaching = null
         enter(null)
@@ -985,15 +999,19 @@ private const val OTHER_PART = "part:"
 fun ofAnotherPart(body: String): Boolean = body.startsWith(OTHER_PART)
 
 /**
- * Frames the model, its first evaluation come, unless the view has been turned, moved or zoomed since it opened; how it
- * projects, as the settings applied when the tab opened say, is kept.
+ * Frames the model, its first evaluation come, unless the view has been turned, moved or zoomed since it opened, upright
+ * as the world stands; how it projects, as the settings applied when the tab opened say, is kept.
  */
 internal fun PartView.framedOnce() {
     val untouched = camera.target == openedOn.target && camera.distance == openedOn.distance &&
         camera.yaw == openedOn.yaw && camera.pitch == openedOn.pitch
     // The part's own scene, not what is drawn: a session made while the window composes must read nothing the window
     // writes later, or the window would make it anew each time.
-    if (untouched) camera = Camera.framing(session.everyPartsBounds() ?: return).keepingSettingsOf(camera)
+    if (!untouched) return
+    // Z up as the world stands, however the frame the model is drawn in stands: the camera made as the tab opened knew
+    // nothing of where the part opened is placed (Support Wabeco opened upside down, 2026-11-19).
+    val upright = session.viewFrame().inverse().copy(translation = Vec3.ZERO)
+    camera = Camera.framing(session.everyPartsBounds() ?: return).keepingSettingsOf(camera).copy(turn = upright)
 }
 
 /**

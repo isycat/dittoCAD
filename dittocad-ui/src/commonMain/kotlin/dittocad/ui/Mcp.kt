@@ -5,16 +5,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
+import dittocad.model.document.BodyId
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.Feature
 import dittocad.model.document.SavedPick
+import dittocad.model.document.TargetScope
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.viewport.FaceKey
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -38,7 +43,7 @@ interface McpHost {
 /**
  * dittoCAD as an MCP server (owner, 2026-11-16): every command of the window a tool, run as a click on it runs, with
  * tools to read the document, pick what commands act on, and write the document whole, each change one undo step.
- * Off unless turned on in Settings, and kept so.
+ * On unless turned off in Settings, and kept so; it listens on this machine alone.
  */
 class Mcp(private val preferences: Preferences, private val host: McpHost?, private val workspace: () -> Workspace) {
     /** Whether the platform can serve one, so Settings shows the choice. */
@@ -52,15 +57,15 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
     var address: String? by mutableStateOf(null)
         private set
 
-    /** Starts serving where the user turned it on before. */
+    /** Starts serving unless the user turned it off. */
     fun resume() {
-        if (preferences[MCP_SERVER] == ON) serve(true)
+        if (preferences[MCP_SERVER] != OFF) serve(true)
     }
 
     /** Turns serving on or off, and keeps the choice. */
     fun serve(on: Boolean) {
         val host = host ?: return
-        preferences[MCP_SERVER] = if (on) ON else null
+        preferences[MCP_SERVER] = if (on) null else OFF
         if (!on) {
             host.stop()
             serving = false
@@ -73,7 +78,9 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
                 serving = true
                 address = it
             },
-            onFailure = { address = "could not start: ${it.message}" },
+            onFailure = { failure ->
+                address = "could not start (${failure::class.simpleName}: ${failure.message ?: "no reason given"})"
+            },
         )
     }
 
@@ -120,7 +127,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
 
     /** The tools: the document's own, then every command of the window, each described by its own inputs. */
     internal fun tools(): List<McpTool> = documentTools() + workspace().commands.map { command ->
-        McpTool(toolName(command), describe(command), command.allInputs) { arguments -> run(command, arguments) }
+        McpTool(toolName(command), describe(command), command.allInputs(front())) { arguments -> run(command, arguments) }
     }
 
     private fun describe(command: Command): String =
@@ -137,16 +144,17 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
         arguments[ToolInput.PICKS]?.let { given -> pick(checkNotNull(session) { NONE_OPEN.text }, given) }
         check(workspace.available(command.id)) { "${command.title} cannot run now" }
         command.picks?.takeIf { it.waits }?.let { check(command.onPicks(workspace)) { "${command.title}: ${it.about}" } }
-        val given = command.values.mapNotNull { input -> arguments[input.name]?.let { input to it } }
+        val values = command.values(session)
+        val given = values.mapNotNull { declared -> arguments[declared.input.name]?.let { declared to it } }
         val parameters = session?.evaluation?.parameters?.inScope.orEmpty()
-        given.forEach { (input, value) -> checked(input, value, parameters) }
+        given.forEach { (declared, value) -> checked(declared.input, value, parameters) }
         val before = session?.part?.features?.map { it.id }?.toSet().orEmpty()
         check(workspace.runCommand(command.id)) { "${command.title} cannot run now" }
         val made = session?.part?.features?.filter { it.id !in before }.orEmpty()
         if (session != null &&
-            command.values.isNotEmpty()
+            values.isNotEmpty()
         ) {
-            given(session, command, made, given.map { (input, value) -> input.name to value })
+            given(session, command, made, given)
         }
         val failed = made.firstNotNullOfOrNull { (session?.evaluation?.outcomes?.get(it.id) as? FeatureOutcome.Failed)?.problem }
         return failed?.let { Done("${ran(command, made)}, but it failed: ${Units.written(it.said)}", failed = true) }
@@ -161,32 +169,91 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
         }
         return when (input) {
             is ToolInput.Size -> JsonPrimitive(expression(given.jsonPrimitive.content, input.dimension))
+            is ToolInput.Number -> JsonPrimitive(expression(given.jsonPrimitive.content, input.dimension))
             is ToolInput.Choice -> given.also {
                 check(it.jsonPrimitive.content in input.options) { "${input.about} is one of ${input.options.joinToString()}" }
             }
+            is ToolInput.OnOff -> given.also { check(it.jsonPrimitive.booleanOrNull != null) { "${input.about} is true or false" } }
+            is ToolInput.Operation -> given.also { word ->
+                check(
+                    Makes.entries.any {
+                        it.label == word.jsonPrimitive.content
+                    },
+                ) { "${input.about} is one of ${Makes.entries.joinToString { it.label }}" }
+            }
             is ToolInput.Point -> given.jsonArray.also { check(it.size == AXES) { "${input.about} is three lengths, x, y and z" } }
                 .let { coordinates -> JsonArray(coordinates.map { JsonPrimitive(expression(it.jsonPrimitive.content, Dimension.LENGTH)) }) }
-            is ToolInput.Picks, is ToolInput.Text -> given
+            is ToolInput.Targets -> given.jsonArray.onEach { entry ->
+                val volume = entry.jsonObject
+                check(volume[ToolSchemas.VOLUME] is JsonPrimitive && volume[ToolSchemas.ACTS] is JsonPrimitive) {
+                    "${input.about}: each is a ${ToolSchemas.VOLUME} by id and whether it ${ToolSchemas.ACTS}"
+                }
+            }
+            is ToolInput.Reference -> given.also {
+                when (it) {
+                    is JsonPrimitive -> check(it.content in input.options) {
+                        "${input.about} is one of ${input.options.joinToString().ifEmpty { "nothing in the part now" }}"
+                    }
+                    else -> check(input.picks == OnModel.FACE || input.picks == OnModel.ROUND_FACE) { "${input.about} takes no face" }
+                }
+            }
+            is ToolInput.Picks, is ToolInput.Text, is ToolInput.Reading -> given
         }
     }
 
     /** What [command] [made] set to the values [given], each as its field sets it, and the tool it opened applied. */
-    private fun given(session: Session, command: Command, made: List<Feature>, given: List<Pair<String, JsonElement>>) {
+    private fun given(session: Session, command: Command, made: List<Feature>, given: List<Pair<Declared, JsonElement>>) {
         val parameters = session.evaluation.parameters.inScope
-        given.forEach { (name, value) ->
-            val feature = checkNotNull(made.singleOrNull()) { "${command.title} made nothing to set" }.id
+        val feature = { checkNotNull(made.singleOrNull()) { "${command.title} made nothing to set" }.id }
+        given.forEachIndexed { index, (declared, value) ->
+            val id = feature()
+            // A face picked on the model is taken as a click on it is, whatever the feature reads now.
+            if (declared.input is ToolInput.Reference &&
+                value !is JsonPrimitive
+            ) {
+                return@forEachIndexed session.facePicked(id, face(session, value))
+            }
             // Each read from the feature as it is now, so each sets what the one before left.
-            val definition = checkNotNull(session.part.featureOrNull(feature)).definition
-            val input = (definition.values() ?: command.values).first { it.name == name }
+            val definition = checkNotNull(session.part.featureOrNull(id)).definition
+            val input =
+                (definition.values(session, id) ?: command.values(session).map { it.input }).firstOrNull { it.name == declared.input.name }
+                    ?: error("${declared.input.about} applies only when ${declared.applies}")
             val written = checked(input, value, parameters)
             when (input) {
-                is ToolInput.Size -> session.setSize(feature, input, written.jsonPrimitive.content)
-                is ToolInput.Choice -> session.setDefinition(feature, input.choose(written.jsonPrimitive.content))
-                is ToolInput.Point -> session.setDefinition(feature, input.place(written.jsonArray.map { it.jsonPrimitive.content }))
-                is ToolInput.Picks, is ToolInput.Text -> Unit
+                is ToolInput.Size -> session.setSize(id, input, written.jsonPrimitive.content)
+                is ToolInput.Number -> session.setNumber(id, input, written.jsonPrimitive.content)
+                is ToolInput.Choice -> input.choose(written.jsonPrimitive.content)?.let { session.setDefinition(id, it) }
+                    ?: check(
+                        given.drop(index + 1).any { (later, face) ->
+                            (later.input as? ToolInput.Reference)?.picks == input.picks &&
+                                face !is JsonPrimitive
+                        },
+                    ) {
+                        "${input.about} ${written.jsonPrimitive.content} waits for a ${input.picks?.word?.lowercase()} picked on the model: give one"
+                    }
+                is ToolInput.OnOff -> session.setDefinition(id, input.set(written.jsonPrimitive.boolean))
+                is ToolInput.Point -> session.setDefinition(id, input.place(written.jsonArray.map { it.jsonPrimitive.content }))
+                is ToolInput.Operation -> {
+                    val makes = Makes.entries.first { it.label == written.jsonPrimitive.content }
+                    session.setDefinition(id, input.choose(makes.operation(input.operation.targets ?: TargetScope())))
+                }
+                is ToolInput.Targets -> written.jsonArray.map { it.jsonObject }.forEach { volume ->
+                    val body = BodyId(volume.getValue(ToolSchemas.VOLUME).jsonPrimitive.content)
+                    check(body in session.evaluation.bodies) { "the part in front has no volume ${body.value}" }
+                    session.setActsOn(id, body, volume.getValue(ToolSchemas.ACTS).jsonPrimitive.boolean)
+                }
+                is ToolInput.Reference -> session.setDefinition(id, input.choose(written.jsonPrimitive.content))
+                is ToolInput.Picks, is ToolInput.Text, is ToolInput.Reading -> Unit
             }
         }
         if (session.toolOpen) session.applyTool()
+    }
+
+    /** The face [given] picks, as list_faces gives it, in [session]; one not there is thrown, said. */
+    private fun face(session: Session, given: JsonElement): FaceKey {
+        val pick = ToolSchemas.picksOf(JsonArray(listOf(given))).single()
+        val faces = selectionOf(listOf(pick), session.view.shown) { session.view.picks.pickablesOf(session.view.shown) } as? Selection.Faces
+        return checkNotNull(faces?.faces?.singleOrNull()) { "the part in front has no ${ToolSchemas.written(pick)}" }
     }
 
     private fun ran(command: Command, made: List<Feature>): String = "ran ${command.title}" +
@@ -227,7 +294,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
         McpTool(
             "select",
             "Selects what commands act on; no picks selects nothing",
-            listOf(ToolInput.Picks(PickKind.entries.toSet(), "What to select", waits = false)),
+            listOf(Declared(ToolInput.Picks(PickKind.entries.toSet(), "What to select", waits = false), null)),
         ) { arguments ->
             val session = front() ?: return@McpTool NONE_OPEN
             pick(session, arguments[ToolInput.PICKS] ?: JsonArray(emptyList()))
@@ -245,7 +312,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
         McpTool(
             "write_document",
             "Replaces the document in front with one written as read_document reads it: one undo step",
-            listOf(ToolInput.Text("document", "The whole document, as read_document gives it")),
+            listOf(Declared(ToolInput.Text("document", "The whole document, as read_document gives it"), null)),
         ) { arguments ->
             val session = front() ?: return@McpTool NONE_OPEN
             val text = arguments["document"]?.jsonPrimitive?.contentOrNull ?: return@McpTool Done("no document given", failed = true)
@@ -283,7 +350,7 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
     private companion object {
         const val AXES = 3
         const val MCP_SERVER = "mcp.server"
-        const val ON = "on"
+        const val OFF = "off"
         const val PROTOCOL = "2025-06-18"
         const val PARSE_ERROR = -32700
         const val INVALID = -32600
@@ -299,7 +366,7 @@ class Done(val text: String, val failed: Boolean = false)
 fun toolName(command: Command): String = "run_" + command.id.replace('.', '_').replace('-', '_')
 
 /** One tool: its [name], what it does, what it takes, described from [inputs] alone, and what calling it does. */
-class McpTool(val name: String, val description: String, val inputs: List<ToolInput>, val call: (JsonObject) -> Done) {
+class McpTool(val name: String, val description: String, val inputs: List<Declared>, val call: (JsonObject) -> Done) {
     fun described(): JsonObject = buildJsonObject {
         put("name", name)
         put("description", description)

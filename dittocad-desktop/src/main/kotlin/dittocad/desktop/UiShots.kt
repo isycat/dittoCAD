@@ -2,6 +2,7 @@ package dittocad.desktop
 
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.unit.Density
+import dittocad.kernel.math.Vec3
 import dittocad.ui.App
 import dittocad.ui.frame
 import org.jetbrains.skia.EncodedImageFormat
@@ -25,6 +26,9 @@ internal fun UiRun.shots(): String {
         Shot("close", CLOSE_UP),
         Shot("picked", CLOSE_UP, picks = true),
         Shot("volume", CLOSE_UP, picks = true, whole = true),
+        // The move handle on the volume in the middle, seen from either corner, where the order of its parts flips.
+        Shot("move-ppp", CLOSE_UP, picks = true, whole = true, from = Vec3(1.0, 1.0, 1.0)),
+        Shot("move-nnn", CLOSE_UP, picks = true, whole = true, from = Vec3(-1.0, -1.0, -1.0)),
     )
     val taken = shots.map { shot ->
         val (what, factor) = shot.name to shot.factor
@@ -32,6 +36,7 @@ internal fun UiRun.shots(): String {
             val view = workspace.front?.view ?: fail("$name: no part shown")
             view.select(dittocad.ui.Selection.Empty)
             view.frame()
+            shot.from?.let { view.camera = view.camera.turnedTo(it) }
             view.camera = view.camera.copy(distance = view.camera.distance * factor)
             // The face in the middle of the view picked, its sizes drawn on it.
             if (shot.picks) {
@@ -51,6 +56,8 @@ internal fun UiRun.shots(): String {
                 }
             }
         }
+        // Seen from a corner, the move handle open on what is picked.
+        if (shot.from != null) step("opening Move") { workspace.runCommand(dittocad.ui.MoveCommands.MOVE) }
         var image: Image? = null
         repeat(SHOT_FRAMES) {
             time += SHOT_FRAME_NANOS
@@ -69,7 +76,13 @@ internal fun UiRun.shots(): String {
  * A picture [shots] takes: [factor] times as far off as framed whole, with the face in the middle picked where it
  * [picks], or its volume where [whole].
  */
-private data class Shot(val name: String, val factor: Double, val picks: Boolean = false, val whole: Boolean = false)
+private data class Shot(
+    val name: String,
+    val factor: Double,
+    val picks: Boolean = false,
+    val whole: Boolean = false,
+    val from: Vec3? = null,
+)
 
 // The pictures' size, twice the check's window, and how near a close-up is, as a share of framed whole.
 private const val SHOT_WIDTH = 2886

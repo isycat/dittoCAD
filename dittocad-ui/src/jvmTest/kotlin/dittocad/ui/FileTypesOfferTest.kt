@@ -1,9 +1,11 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import dittocad.model.document.Part
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -65,8 +67,7 @@ class FileTypesOfferTest {
         val preferences = RunPreferences()
         val offer = offer(System(), preferences)
         offer.look()
-        offer.dontAskAgain = true
-        offer.decline()
+        offer.dontAskAgain()
         assertFalse(offer.asking)
         val next = offer(System(), preferences)
         assertFalse(next.offering, "kept for the next start")
@@ -109,9 +110,25 @@ class FileTypesOfferTest {
         waitUntil(timeoutMillis = HANDED_OFF) { workspace.fileTypes.asking }
         onNode(hasTestTag(FILE_TYPES_BAR)).assertExists()
         onNode(hasText(workspace.fileTypes.question)).assertExists()
+        // A compact notice bar: one line of text, its actions small links on it, no buttons taller than the words.
+        val height = onNode(hasTestTag(FILE_TYPES_BAR)).getBoundsInRoot().let { it.bottom - it.top }
+        assertTrue(height <= 37.dp, "the bar is $height tall")
         onNode(hasText("Open them with dittoCAD")).performClick()
         waitUntil(timeoutMillis = HANDED_OFF) { !workspace.fileTypes.asking }
         assertEquals(1, system.taken)
         onNode(hasTestTag(FILE_TYPES_BAR)).assertDoesNotExist()
+    }
+
+    @Test
+    fun theBarsDontAskAgainPutsTheOfferAwayForGood() = uiTest {
+        val preferences = RunPreferences()
+        val workspace = Workspace(Session(Part(), "plate"), fileOpeners = System(), preferences = preferences)
+        setContent { App(workspace) }
+        waitForIdle()
+        waitUntil(timeoutMillis = HANDED_OFF) { workspace.fileTypes.asking }
+        onNode(hasText("Don't ask again")).performClick()
+        waitForIdle()
+        onNode(hasTestTag(FILE_TYPES_BAR)).assertDoesNotExist()
+        assertFalse(FileTypesOffer(preferences, System()).offering, "kept for the next start")
     }
 }

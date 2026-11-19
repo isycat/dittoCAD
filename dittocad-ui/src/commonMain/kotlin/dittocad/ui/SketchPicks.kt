@@ -27,6 +27,7 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.numbers.coordinates
 import kotlin.math.PI
 import kotlin.math.atan2
 
@@ -187,8 +188,8 @@ private fun CurveSection(
                 }
                 if (a != null && b != null) {
                     ReadOnlyRow("Angle", Units.shown.angle(directionOf(b - a)))
-                    ReadOnlyRow("Start", "${Units.shown.length(a.x)}, ${Units.shown.length(a.y)}")
-                    ReadOnlyRow("End", "${Units.shown.length(b.x)}, ${Units.shown.length(b.y)}")
+                    ReadOnlyRow("Start", Units.shown.coordinates(a.x, a.y))
+                    ReadOnlyRow("End", Units.shown.coordinates(b.x, b.y))
                 }
             }
             is SketchCurve.Circle, is SketchCurve.Arc -> {
@@ -196,7 +197,7 @@ private fun CurveSection(
                     sizing != null -> NumberField(RADIUS, sizeOf(sketch.constraints[sizing]).orEmpty(), length, commit)
                     radius != null -> NumberField(RADIUS, startingSize(radius), length, commit)
                 }
-                curve.centre?.let(points::get)?.let { ReadOnlyRow("Centre", "${Units.shown.length(it.x)}, ${Units.shown.length(it.y)}") }
+                curve.centre?.let(points::get)?.let { ReadOnlyRow("Centre", Units.shown.coordinates(it.x, it.y)) }
                 if (curve is SketchCurve.Arc && radius != null) {
                     val centre = points[curve.centre]
                     val (start, end) = points[curve.start] to points[curve.end]

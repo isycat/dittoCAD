@@ -156,6 +156,11 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   "reference", "linked copy". **Clone for each interaction** (report 451) makes a linked copy of a
   feature for each other volume it acts on (an add, cut or intersection, a fillet or a chamfer): a feature linked to
   its source, of its source's kind.
+- **import from file**: a part, or a document's parts as an assembly, brought from another dittoCAD document or STEP
+  file and kept linked to that file: made again whenever the file changes, standing where it is placed here, its
+  parameters' values set here kept. What it is made of is changed in its file, which its row's mark opens. **Find the
+  file…** links it to its file where the file is now; **Make independent** makes it this document's own, holding all
+  it held. Never "external reference", "xref", "derived part".
 - **location**: where a thing stands, three lengths, X, Y and Z, from where what holds it stands: an assembly, a part,
   an element, a volume. Every thing has exactly one.
   Its origin stands there. Never "position", "offset", "move by", "placement".

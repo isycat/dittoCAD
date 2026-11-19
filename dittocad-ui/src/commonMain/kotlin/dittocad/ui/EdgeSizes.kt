@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.numbers.Notation
+import dittocad.numbers.coordinates
 import dittocad.viewport.Annotation
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
@@ -121,7 +122,7 @@ private fun edgesRelation(a: Edge, b: Edge, notation: Notation): List<Annotation
  */
 fun vertexSizes(vertices: List<VertexKey>, notation: Notation): List<Annotation> = when (vertices.size) {
     1 -> vertices.single().vertex.position.let { at ->
-        listOf(Annotation.Note(at, "(${notation.length(at.x)}, ${notation.length(at.y)}, ${notation.length(at.z)})", beside = true))
+        listOf(Annotation.Note(at, "(${notation.coordinates(at.x, at.y, at.z)})", beside = true))
     }
     2 -> vertices.map { it.vertex.position }.let { (a, b) -> listOf(Annotation.Span(a, b, null, notation.length(a.distanceTo(b)))) }
     else -> emptyList()

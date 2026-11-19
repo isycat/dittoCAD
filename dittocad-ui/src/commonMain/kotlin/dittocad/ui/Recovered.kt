@@ -76,8 +76,8 @@ private fun hidingFrom(element: JsonElement): Hiding {
 }
 
 /**
- * [selection] as text: what is picked by its id, a face by its volume and name. An edge or a corner picked is let go,
- * as a pick no longer there is.
+ * [selection] as text: what is picked by its id; a face by its volume and name, an edge and a corner by their volume and
+ * the names of the faces they bound, as a pick is found again after an edit.
  */
 private fun selectionOf(selection: Selection): JsonElement = when (selection) {
     is Selection.Feature -> picked(KEPT_FEATURE, selection.id.value)
@@ -85,9 +85,15 @@ private fun selectionOf(selection: Selection): JsonElement = when (selection) {
     is Selection.Part -> picked(KEPT_PART, selection.id.value)
     is Selection.Assembly -> picked(KEPT_ASSEMBLY, selection.id.value)
     is Selection.Body -> picked(KEPT_BODY, selection.id.value)
-    is Selection.Faces -> buildJsonObject {
-        put(KEPT_KIND, JsonPrimitive(KEPT_FACES))
-        put(KEPT_FACES, JsonArray(selection.faces.map { JsonArray(listOf(JsonPrimitive(it.body), JsonPrimitive(it.face.name.value))) }))
+    is Selection.Faces, is Selection.Edges, is Selection.Vertices, is Selection.Mixed -> selection.picks.let { picks ->
+        fun named(body: String, names: List<String>) = JsonArray((listOf(body) + names).map(::JsonPrimitive))
+        buildJsonObject {
+            put(KEPT_KIND, JsonPrimitive(KEPT_PICKS))
+            put(KEPT_FACES, JsonArray(picks.faces.map { named(it.body, listOf(it.face.name.value)) }))
+            put(KEPT_EDGES, JsonArray(picks.edges.map { named(it.body, it.faces.map { name -> name.value }.sorted()) }))
+            put(KEPT_VERTICES, JsonArray(picks.vertices.map { named(it.body, it.faces.map { name -> name.value }.sorted()) }))
+            put(KEPT_DATUMS, JsonArray(picks.datums.map { JsonPrimitive(it.value) }))
+        }
     }
     is Selection.Rows -> buildJsonObject {
         put(KEPT_KIND, JsonPrimitive(KEPT_ROWS))
@@ -110,17 +116,33 @@ private fun selectionFrom(session: Session, element: JsonElement): Selection? {
         KEPT_PART -> id?.let { Selection.Part(PartId(it)) }
         KEPT_ASSEMBLY -> id?.let { Selection.Assembly(AssemblyId(it)) }
         KEPT_BODY -> id?.let { Selection.Body(BodyId(it)) }
-        KEPT_FACES -> facesFrom(session, kept[KEPT_FACES])
+        KEPT_PICKS -> picksFrom(session, kept)
         KEPT_ROWS -> kept[KEPT_ROWS]?.jsonArray.orEmpty().mapNotNull { selectionFrom(session, it) }.let(Selection::Rows)
         else -> null
     }
 }
 
-/** The faces [element] names by volume and name, as the session shows them now; null where none is there. */
-private fun facesFrom(session: Session, element: JsonElement?): Selection? = element?.jsonArray.orEmpty().mapNotNull { pair ->
-    val names = pair.jsonArray.map { it.jsonPrimitive.contentOrNull }
-    session.scene.faces.firstOrNull { it.body == names.getOrNull(0) && it.face.name.value == names.getOrNull(1) }
-}.takeIf { it.isNotEmpty() }?.let(Selection::Faces)
+/**
+ * The faces, edges, corners and construction [kept] names, as the session shows them now: a face by its volume and
+ * name, an edge and a corner by their volume and the faces they bound; one no longer there is left out.
+ */
+private fun picksFrom(session: Session, kept: JsonObject): Selection {
+    fun named(key: String) = kept[key]?.jsonArray.orEmpty().map { names -> names.jsonArray.mapNotNull { it.jsonPrimitive.contentOrNull } }
+    val pickables by lazy { Pickables(session.view.shown) }
+    val faces = named(KEPT_FACES).mapNotNull { (body, name) ->
+        session.scene.faces.firstOrNull { it.body == body && it.face.name.value == name }
+    }
+    val edges = named(KEPT_EDGES).mapNotNull { names ->
+        pickables.edges.firstOrNull {
+            it.key.body == names.first() && it.key.faces.map { name -> name.value }.sorted() == names.drop(1)
+        }?.key
+    }
+    val vertices = named(KEPT_VERTICES).mapNotNull { names ->
+        pickables.vertices.keys.firstOrNull { it.body == names.first() && it.faces.map { name -> name.value }.sorted() == names.drop(1) }
+    }
+    val datums = kept[KEPT_DATUMS]?.jsonArray.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull?.let(::FeatureId) }
+    return picked(faces, edges, vertices, datums)
+}
 
 private const val KEPT_PAST = "past"
 private const val KEPT_FUTURE = "future"
@@ -143,3 +165,6 @@ private const val KEPT_ASSEMBLY = "assembly"
 private const val KEPT_BODY = "body"
 private const val KEPT_FACES = "faces"
 private const val KEPT_ROWS = "rows"
+private const val KEPT_PICKS = "picks"
+private const val KEPT_EDGES = "edges"
+private const val KEPT_VERTICES = "vertices"

@@ -155,6 +155,7 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             // A solid missing faces is open, and the check would only say so edge by edge: the faces not read say why.
             val findings = unread.remove(name)?.takeIf { it.isNotEmpty() } ?: BodyCheck.findings(body, tasks, worked)
             val checkedTo = worked(body).linear
+            val faceColoured = colouredFaces(body, faceColours[name].orEmpty())
             // Each place an assembly puts it, named by the uses that put it there; a solid of no assembly stands as it is.
             instances.of(solid).map { instance ->
                 val at = if (instance.placing == Transform.IDENTITY) body else body.transformed(instance.placing)
@@ -164,10 +165,22 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
                     findings,
                     checkedTo,
                     colours[solid.id] ?: colours[outerShell.id],
-                    faceColours[name].orEmpty(),
+                    faceColoured,
                 )
             }
         }
+    }
+
+    /**
+     * The colours of [body]'s faces, by the name each face goes by, from [written], the colours the file gave the faces it
+     * wrote: a face read from pieces the file wrote, as a hole's wall in two halves, takes its own piece's colour, or else
+     * the first colour among the pieces it answers to, so no colour is kept for a name no face goes by.
+     */
+    private fun colouredFaces(body: Body, written: Map<FaceName, Colour>): Map<FaceName, Colour> {
+        if (written.isEmpty()) return written
+        return body.faces.mapNotNull { face ->
+            (written[face.name] ?: face.origins.sortedBy { it.value }.firstNotNullOfOrNull { written[it] })?.let { face.name to it }
+        }.toMap()
     }
 
     /** How far the B-spline edges of [body] stray from their faces, at their middles, where the check measures. */

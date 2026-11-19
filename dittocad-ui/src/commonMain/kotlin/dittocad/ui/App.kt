@@ -93,6 +93,7 @@ import com.isycat.compose.ui.TitleBarWindow
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.assembly
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 
@@ -127,7 +128,12 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
     // Whatever held the keyboard and went, as a closed palette or menu does, leaves it home, never with nothing.
     var held by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (!held) home.requestFocus() }
-    workspace.files?.let { files -> LaunchedEffect(files) { files.serve() } }
+    workspace.files?.let { files ->
+        LaunchedEffect(files) {
+            launch { files.watchImports() }
+            files.serve()
+        }
+    }
     workspace.reporting?.let { reporting ->
         LaunchedEffect(reporting) { reporting.serve { workspace.notices.notify(workspace.shown, it) } }
     }
@@ -381,6 +387,7 @@ private fun ColumnScope.PartScreen(workspace: Workspace, session: Session) {
     val rowMenu = { inWindow: Offset -> menuAt = inWindow - area.origin }
     CompositionLocalProvider(
         LocalOpenFile provides { place: String -> workspace.files?.request(FileRequest.OpenAt(place)) },
+        LocalPartFiles provides workspace.files,
         LocalGoToParameter provides goTo,
         LocalPanelArea provides area,
         LocalParameterNames provides names,
@@ -626,10 +633,11 @@ private const val ISOLATED = "Isolated view"
 /** The way out of isolating, on the path. */
 const val STOP_ISOLATING = "Exit isolated view"
 
-/** The plus at the top of the hierarchy: a part, or an assembly (owner, 2026-11-16). */
+/** The plus at the top of the hierarchy: a part, an assembly (owner, 2026-11-16), or a part or assembly of another file kept linked to it. */
 @Composable
 private fun AddMenu(session: Session) {
     var open by remember { mutableStateOf(false) }
+    val files = LocalPartFiles.current
     Box {
         PanelButton(Icons.Outlined.Add, ADD) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.testTag(ADD_MENU)) {
@@ -641,6 +649,10 @@ private fun AddMenu(session: Session) {
             MenuRow(ADD_ASSEMBLY_TITLE, onClick = {
                 open = false
                 session.addAssembly()
+            })
+            MenuRow(IMPORT_FROM_FILE, onClick = {
+                open = false
+                files?.request(FileRequest.ImportDocument(session))
             })
         }
     }
