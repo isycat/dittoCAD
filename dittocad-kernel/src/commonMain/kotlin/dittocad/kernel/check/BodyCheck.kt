@@ -105,12 +105,13 @@ object BodyCheck {
         val before = operands.flatMap(check).filter { it.at != null }.groupBy { it.said.texts.first() }
         val near = tolerance.linear * INHERITED_REACH
         val loose = operands.flatMap { it.looseness.entries }
+        val held = heldAt(loosened, operands, tolerance)
         return found.filterNot { finding ->
             val at = finding.at ?: return@filterNot false
             val inherited = before[finding.said.texts.first()].orEmpty().any { old ->
                 old.at!!.distanceTo(at) <= near && finding.said.lengths().zip(old.said.lengths()).all { (now, was) -> now <= was + near }
             }
-            inherited || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened, tolerance) ||
+            inherited || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened.keys, held) ||
                 alongAnOperand(finding, at, result, operands, tolerance) || looseAsBefore(finding, at, result, carried, tolerance)
         }
     }
@@ -153,17 +154,32 @@ object BodyCheck {
 
     /**
      * Whether [finding], a vertex off its edge at [at], is one a cut's curve stopped at as far off as the edge misses it
-     * ([loosened]): a file's loose vertex, held as loosely as the file wrote it.
+     * ([stopped]): a file's loose vertex, held as loosely as the file wrote it. Each end of each edge there lies within
+     * what its own vertex is [held] to: the check names an edge by one end alone.
      */
-    private fun heldLoosely(finding: Finding, at: Vec3, result: Body, loosened: Map<Vertex, Double>, tolerance: Tolerance): Boolean {
+    private fun heldLoosely(finding: Finding, at: Vec3, result: Body, stopped: Set<Vertex>, held: (Vertex, Vec3) -> Boolean): Boolean {
         if (!finding.said.texts.first().endsWith(VERTEX_OFF_ITS_CURVE)) return false
         val vertex = result.vertices.firstOrNull { it.position == at } ?: return false
-        if (vertex !in loosened) return false
-        // Each end of each edge there within what its own vertex was held to: the check names an edge by one end alone.
-        val held = { end: Vertex, point: Vec3 -> end.position.distanceTo(point) <= (loosened[end] ?: 0.0) + tolerance.linear }
+        if (vertex !in stopped) return false
         return result.edges.filter { it.startVertex === vertex || it.endVertex === vertex }.all { edge ->
             held(edge.startVertex, edge.curve.point(edge.start)) && held(edge.endVertex, edge.curve.point(edge.end))
         }
+    }
+
+    /**
+     * Whether a vertex lies as near the end of an edge's curve at [point] as it is held: as loosely as a cut's curve was
+     * stopped at it ([loosened]), or as an operand's edge ends there, a file's corner as far off its curve as the file
+     * wrote it (a thread's edge's piece from the crossing a cut stopped at runs to the file's corner, a tenth of a micron
+     * off its curve there).
+     */
+    private fun heldAt(loosened: Map<Vertex, Double>, operands: List<Body>, tolerance: Tolerance): (Vertex, Vec3) -> Boolean {
+        val written = { end: Vertex ->
+            operands.flatMap { it.edges }
+                .flatMap { listOf(it.startVertex to it.curve.point(it.start), it.endVertex to it.curve.point(it.end)) }
+                .filter { (own, _) -> own.position.distanceTo(end.position) <= tolerance.linear }
+                .maxOfOrNull { (own, point) -> own.position.distanceTo(point) } ?: 0.0
+        }
+        return { end, point -> end.position.distanceTo(point) <= (loosened[end] ?: written(end)) + tolerance.linear }
     }
 
     /**

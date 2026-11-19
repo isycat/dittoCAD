@@ -445,6 +445,10 @@ private fun OverlapThresholdRow(session: Session) = NumberField(
 const val OVERLAP_THRESHOLD = "Overlap warning threshold"
 private const val THRESHOLD_WANTED = "a length of nothing or more, written exactly, as 0.05 mm"
 
+/** The switch that holds a hinge, a slider or stops at one size, set at At, and what it does. */
+const val HOLD_AT_SIZE = "Hold at a size"
+private const val HOLD_AT_SIZE_TIP = "The joint stays at the size set at At; off, it moves freely between From and To."
+
 /** The part inspector's switch that stops a part's overlaps with other parts being warned of, and its tag. */
 const val IGNORE_OVERLAPS = "Ignore overlaps"
 
@@ -481,9 +485,7 @@ private fun JointsSection(session: Session) {
                 expressionCheck(session.evaluation.parameters.ofDocument, if (joint.holds.length) Dimension.LENGTH else Dimension.ANGLE)
             NumberField("From", joint.value, check, { set(joint.copy(value = it)) })
             NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
-            Choice("Moves", listOf(false, true), joint.at != null, { if (it) "At a size" else "Freely between them" }) {
-                session.drive(index, if (it) joint.value else null)
-            }
+            TippedSwitch(HOLD_AT_SIZE, HOLD_AT_SIZE_TIP, joint.at != null) { session.drive(index, if (it) joint.value else null) }
             joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
         }
         if (joint.holds.sized) {
@@ -498,9 +500,7 @@ private fun JointsSection(session: Session) {
             if (joint.holds.stops) {
                 NumberField("To", joint.upTo, check, { set(joint.copy(upTo = it)) })
                 // Stops can hold the parts at a size between them: a hinge set to an angle, a slider to a travel.
-                Choice("Moves", listOf(false, true), joint.at != null, { if (it) "At a size" else "Freely between them" }) {
-                    session.drive(index, if (it) joint.value else null)
-                }
+                TippedSwitch(HOLD_AT_SIZE, HOLD_AT_SIZE_TIP, joint.at != null) { session.drive(index, if (it) joint.value else null) }
                 joint.at?.let { at -> NumberField("At", at, check, { session.drive(index, it) }) }
             }
         }

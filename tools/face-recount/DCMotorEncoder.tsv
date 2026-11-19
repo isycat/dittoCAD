@@ -104,8 +104,8 @@ solid 15.face0	-0.05	NO	400
 solid 15.face0	0.05	NO	400
 solid 15.face1	-0.05	OK	200
 solid 15.face1	0.05	OK	200
-solid 15.face10	-0.05	NO	0
-solid 15.face10	0.05	NO	0
+solid 15.face10	-0.05	OK	0
+solid 15.face10	0.05	OK	0
 solid 15.face2	-0.05	OK	0
 solid 15.face2	0.05	OK	100
 solid 15.face3	-0.05	OK	0
@@ -120,8 +120,8 @@ solid 15.face7	-0.05	NO	200
 solid 15.face7	0.05	NO	400
 solid 15.face8	-0.05	NO	0
 solid 15.face8	0.05	NO	0
-solid 15.face9	-0.05	NO	0
-solid 15.face9	0.05	NO	100
+solid 15.face9	-0.05	OK	0
+solid 15.face9	0.05	OK	100
 solid 17056.face0	-0.05	OK	0
 solid 17056.face0	0.05	OK	0
 solid 17056.face1	-0.05	OK	100

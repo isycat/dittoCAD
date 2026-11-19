@@ -12,6 +12,7 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Side
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.across
 import dittocad.kernel.geometry.along
 import dittocad.kernel.geometry.asCubic
@@ -97,7 +98,8 @@ internal class SmoothNeighbours private constructor(
      * it, or where the one other face there crosses it.
      */
     override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? {
-        val moved = faces.firstOrNull { distanceOf(it) != 0.0 } ?: return inner.cornerCarried(faces, p)
+        val moved = faces.firstOrNull { distanceOf(it) != 0.0 }
+            ?: return inner.cornerCarried(faces, p) ?: p.takeIf { untouched(faces, listOf(it)) }
         val beside = faces.filter { it.name in bent && it !== moved }
         val edge = moved.edges.filter { edge -> beside.any { edge in it.edges } }.minByOrNull { it.distanceTo(p) }
             ?: return inner.cornerCarried(faces, p)
@@ -113,15 +115,29 @@ internal class SmoothNeighbours private constructor(
         }
     }
 
-    override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? =
-        if (a.name in bent || b.name in bent) null else inner.curveCarried(edge, a, b)
+    override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = if (a.name in bent || b.name in bent) {
+        edge.curve.takeIf { untouched(listOf(a, b), samples(edge)) }
+    } else {
+        inner.curveCarried(edge, a, b)
+    }
+
+    /**
+     * Whether [faces], none of them moved and some carried, lie at [points] where they lay, as near as a file's edge
+     * lay to them: the bend of a face carried fades out before its far edges, which stay where they were. A flat face
+     * the face carried was tangent to there, as a bottle's top to the lip's round, is met along no line a search could
+     * settle on, and the edge stays as it was.
+     */
+    private fun untouched(faces: List<Face>, points: List<Vec3>): Boolean = faces.any { it.name in bent } && faces.all { face ->
+        distanceOf(face) == 0.0 &&
+            points.all { abs(surfaceOf(face).signedDistance(it) - face.surface.signedDistance(it)) <= tolerance.linear }
+    }
 
     companion object {
         /**
          * [inner], each face of [body] that stays and meets a face [offset] moves smoothly carried along the edges the
-         * two share, but for those [inner] makes anew ([kept]), where it can be: a B-spline, a B-spline's offset, a cone
-         * or a cylinder whose edge with the moved face runs along a line of its parameters. A face that cannot is left
-         * as it is, and the move says where it parts.
+         * two share, but for those [inner] makes anew ([kept]), where it can be: a B-spline, a B-spline's offset, a
+         * cone, a cylinder or a torus whose edge with the moved face runs along a line of its parameters. A face that
+         * cannot is left as it is, and the move says where it parts.
          */
         fun around(body: Body, inner: SurfaceMove, offset: OffsetMove, kept: Set<FaceName>, tolerance: Tolerance): SurfaceMove {
             val facesOf = facesOfEdges(body)
@@ -167,6 +183,9 @@ internal class SmoothNeighbours private constructor(
                 surface.written(face.edges.first().midpoint, from, to, outward = true)
                     .let { carried(Laid(it, it::parameters) { s -> s }, face, along) }
             }
+            // A torus is written whole, its seams away from the face: the edge carried runs round it, and it is cut there.
+            is Torus -> surface.written(face.edges.first().midpoint, outward = true)
+                .let { carried(Laid(it, it::parameters) { s -> s }, face, along) }
             else -> null
         }
 
@@ -252,13 +271,6 @@ internal class SmoothNeighbours private constructor(
                     abs(side.across(uv) - side.across(surface.onSide(side, uv))) <= ON_SIDE * (span.endInclusive - span.start)
                 }
 
-            /** Points along [edge], [count] pieces of it apart. */
-            fun samples(edge: Edge, count: Int = SAMPLES): List<Vec3> =
-                (0..count).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / count) }
-
-            /** How many points along an edge its carried side is fitted to. */
-            const val SAMPLES = 48
-
             /** How near a line of a surface's parameters, as a share of their span, an edge along it lies. */
             const val ON_SIDE = 1e-3
 
@@ -280,3 +292,10 @@ internal class SmoothNeighbours private constructor(
         }
     }
 }
+
+/** Points along [edge], [count] pieces of it apart. */
+private fun samples(edge: Edge, count: Int = SAMPLES): List<Vec3> =
+    (0..count).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / count) }
+
+/** How many points along an edge its carried side is fitted to, and an edge kept beside it is checked at. */
+private const val SAMPLES = 48

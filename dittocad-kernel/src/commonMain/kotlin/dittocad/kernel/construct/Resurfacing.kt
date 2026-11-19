@@ -951,7 +951,18 @@ internal class Resurfacing(
     private fun carried(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
         pieces.laidSeam(edge, a, b, start, end)
             ?: (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b, tolerance)) move.smooth(edge, a, b, start, end) else null)
-                ?.let { spanOf(it, start, end, edge.isClosed, tolerance) }
+                ?.let { closedAsBefore(it, edge, start) ?: spanOf(it, start, end, edge.isClosed, tolerance) }
+
+    /**
+     * [curve], [edge]'s own carried point by point, over the span [edge] had, where [edge] is closed on a curve that does
+     * not repeat and that span still runs from [start] round to it: the curve carried may run on past the edge's ends,
+     * back to where its faces stayed, and only the edge's own span of it closes. Null for any other edge.
+     */
+    private fun closedAsBefore(curve: Curve, edge: Edge, start: Vec3): Triple<Curve, Double, Double>? =
+        Triple(curve, edge.start, edge.end).takeIf {
+            edge.isClosed && curve.period == null &&
+                listOf(edge.start, edge.end).all { t -> curve.point(t).distanceTo(start) <= tolerance.linear }
+        }
 
     /**
      * [edge]'s own curve from [start] to [end], the way it ran; null where the curve does not reach both, or they have
@@ -1243,6 +1254,8 @@ private fun spanOf(curve: Curve, start: Vec3, end: Vec3, closed: Boolean, tolera
     val period = curve.period
     val to = when {
         closed -> period?.let { from + it } ?: closedSpline(curve, start, tolerance)?.let { return it }
+            // A closed edge on a line is a point, as a file's face of no area has: it stays one.
+            ?: from.takeIf { curve is Line }
             ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNCLOSED, listOf(start))
         period != null -> from + wrapped(curve.parameter(end) - from, 0.0, period)
         else -> curve.parameter(end)

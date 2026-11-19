@@ -60,7 +60,7 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
         choice("Shape", BlendShape.entries, shape, ::shapeWord) { copy(shape = it) },
         ToolInput.Size(if (shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE, size, shared = true),
         // Edges are blended as picked; the edges they run on into smoothly can be included at any time (report 637).
-        choice("Tangent edges", listOf(true, false), chain, { if (it) INCLUDED else LEFT_OUT }) { copy(chain = it) },
+        ToolInput.OnOff("tangent_edges", TANGENT_SWITCH, chain, TANGENT_SWITCH_TIP) { copy(chain = it) },
     )
     is ShellFeature -> listOf(ToolInput.Size(SizeField.THICKNESS, thickness, shared = true))
     is DraftFeature -> listOf(
@@ -362,7 +362,7 @@ private fun PatternFeature.pathValues(
     },
     spread.distance?.let { ToolInput.Size(SizeField.DISTANCE, it) },
     choice("From", listOf(false, true), spread.reversed, { if (it) "End" else "Start" }) { set(spread.copy(reversed = it)) },
-    choice("Turns", listOf(false, true), spread.follows, { if (it) "With path" else "No" }) { set(spread.copy(follows = it)) },
+    ToolInput.OnOff("turns", TURN_WITH_PATH, spread.follows, TURN_WITH_PATH_TIP) { set(spread.copy(follows = it)) },
 )
 
 /** A pattern's second direction, which makes its row a grid: a rectangular pattern, or rows of any other. */
@@ -673,8 +673,10 @@ private const val CUT_WORD = "Cut"
 /** What the switch that keeps a feature's pieces that do not touch as volumes of their own is called, and what it does. */
 internal const val SEPARATE_VOLUMES = "Separate volumes"
 internal const val SEPARATE_TIP = "Pieces that do not touch become volumes of their own."
-private const val INCLUDED = "Included"
-private const val LEFT_OUT = "Left out"
+private const val TANGENT_SWITCH = "Include tangent edges"
+private const val TANGENT_SWITCH_TIP = "The edges the picked ones run into smoothly are rounded with them."
+private const val TURN_WITH_PATH = "Turn with path"
+private const val TURN_WITH_PATH_TIP = "Each copy turns as the path turns, rather than keeping the way the first one faces."
 private const val ALONG_NORMAL = "Along the normal"
 private const val AGAINST_NORMAL = "Against the normal"
 private const val BEHIND = "Behind"

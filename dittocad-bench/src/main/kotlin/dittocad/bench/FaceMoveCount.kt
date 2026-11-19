@@ -17,20 +17,26 @@ import java.io.File
  * of these and names every move a change loses.
  *
  * Args: the file to write, then the plan, a file of lines `STEP file<TAB>face<TAB>distance` naming the moves to count,
- * or `STEP file<TAB>*<TAB>i/n` for every move of the file whose place in its order is i modulo n. Each STEP file is
- * read once, when its first move is reached.
+ * `STEP file<TAB>*<TAB>i/n` for every move of the file whose place in its order is i modulo n, or `STEP file<TAB>rest<TAB>-`
+ * for every move of the file that the third arg, the moves planned in all, does not name: a face the counts kept do not
+ * know yet. Each STEP file is read once, when its first move is reached.
  */
 fun main(args: Array<String>) {
     val plan = File(args[1]).readLines().filter { it.isNotBlank() }.map { it.split('\t') }
+    val known = args.getOrNull(2)?.let { all ->
+        File(all).readLines().filter { it.isNotBlank() }.map { it.split('\t') }.mapTo(HashSet()) { Triple(it[0], it[1], it[2].toDouble()) }
+    }.orEmpty()
     File(args[0]).apply { parentFile?.mkdirs() }.printWriter().use { writer ->
         plan.groupBy({ it[0] }, { it[1] to it[2] }).forEach { (path, asked) ->
             val file = File(path)
             val solids = StepImport.read(fileText(file.readBytes())).map { it.body }
             val moves = solids.flatMap { body -> body.faces.flatMap { face -> listOf(MOVE, -MOVE).map { Move(body, face, it) } } }
-            val wanted = asked.filter { it.first != "*" }.mapTo(HashSet()) { (face, by) -> face to by.toDouble() }
+            val wanted = asked.filter { it.first != "*" && it.first != REST }.mapTo(HashSet()) { (face, by) -> face to by.toDouble() }
             val shares = asked.filter { it.first == "*" }.map { (_, share) -> share.split('/').map(String::toInt) }
+            val rest = asked.any { it.first == REST }
             val counted = moves.filterIndexed { place, move ->
-                (move.face.name.value to move.by) in wanted || shares.any { (i, n) -> place % n == i }
+                (move.face.name.value to move.by) in wanted || shares.any { (i, n) -> place % n == i } ||
+                    (rest && Triple(path, move.face.name.value, move.by) !in known)
             }
             val found = HashMap<Body, Int>()
             counted.forEach { move ->
@@ -58,3 +64,6 @@ private fun moved(move: Move, found: Int): String = when (val moved = Shells.mov
 private const val MOVE = 0.05
 
 private const val NANOS_PER_MILLI = 1_000_000L
+
+/** A plan's line for the moves of a file the moves planned in all do not name. */
+private const val REST = "rest"

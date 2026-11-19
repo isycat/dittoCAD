@@ -111,7 +111,7 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   nozzle case; elsewhere name the STEP files). It makes again every move the kept counts (`tools/face-recount/`) say is
   made, each face moved 0.05 mm out and in, shared out among one JVM a core, and fails naming each move the change
   refuses. About three minutes; no count of the start commit is needed. A change that makes faces move that did not runs
-  `tools/face-recount.sh --all` (about twenty minutes on four cores), which counts every move and writes the kept
+  `tools/face-recount.sh --all` (under half an hour on three cores), which counts every move and writes the kept
   counts anew when none is lost: commit them with the change. Where a rebase brings other kept counts, take theirs
   and run the check again.
 - Before every push to `dev`, run `tools/check-submodules.sh`: each submodule commit `dev` points at must be on its

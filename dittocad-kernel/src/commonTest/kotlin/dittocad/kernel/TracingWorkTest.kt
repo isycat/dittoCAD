@@ -36,8 +36,11 @@ private const val DRAFT = PI / 180
 private const val CORNER = 5.0
 private const val RIM = 0.5
 
-/** The most cells a drafted corner's move may search: those where its rim's fillet meets it (19474), with room. */
-private const val CORNER_CELLS = 40_000L
+/**
+ * The most cells a drafted corner's move may search: those where its rim's fillet meets it (19474) for each of the
+ * three ways the move is tried (as it is, with the corner split, with the fillets beside it taken off), with room.
+ */
+private const val CORNER_CELLS = 60_000L
 
 /**
  * Whether a branch traced already runs through a cell reads only the chords near it, however long the branch (owner

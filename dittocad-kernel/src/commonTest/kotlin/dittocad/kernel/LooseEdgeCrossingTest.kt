@@ -9,16 +9,19 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
 import dittocad.kernel.topology.transformed
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val LONG = 10.0
@@ -42,6 +45,9 @@ private const val ASKEW = 10.0 * PI / 180
 /** A file's edge straying as a gear's flanks do, and where along x it splits it, a little past where the second tool crosses it. */
 private const val WIDE_STRAY = 2.5e-3
 private const val SPLIT = LONG / 2 + 4e-3
+
+/** A file's edge straying further than a micron, the finest size a fit is taken within. */
+private const val LOOSER_STRAY = 1.5e-3
 
 /**
  * [block] with its edge along x at the top of its front moved [stray] out of both faces, as a file's fitted edge lies;
@@ -86,6 +92,28 @@ class LooseEdgeCrossingTest {
         val truly = MassProperties.of(Booleans.subtract(block, tool).orThrow()).volume
         val loosely = MassProperties.of(Booleans.subtract(loosened(block), tool).orThrow()).volume
         assertTrue(abs(truly - loosely) <= SAME_VOLUME * truly, "the loose block keeps $loosely of it, the true one $truly")
+    }
+
+    /**
+     * The same face grazing an edge written [LOOSER_STRAY] off its faces, more than a micron: the cut stops that far off
+     * the crossing, and the piece of the edge from there runs to the block's corner, which the file left as far off the
+     * edge's curve as the edge strays. The corner is held as the file wrote it, not only the crossing: both cuts are made,
+     * and each holds what it should either side of the face.
+     */
+    @Test
+    fun aFaceGrazingAnEdgeLooserThanAMicronCutsWhereItCrossesIt() {
+        val block = loosened(box(LONG, DEEP, HIGH), stray = LOOSER_STRAY)
+        val corner = Vec3(LONG / 2, 0.0, HIGH)
+        val normal = Vec3(ALONG, ACROSS, 1.0).normalized()
+        val tool = box(LONG + 2 * TOOL, TOOL, TOOL, corner - Vec3(LONG / 2 + TOOL, TOOL / 2, 0.0))
+            .transformed(Transform.rotation((Vec3.Z cross normal).normalized(), acos(normal.z), corner))
+        val above = Vec3(LONG - 1.0, 0.5, HIGH - 0.01)
+        val below = Vec3(LONG - 1.0, 0.5, HIGH - 0.05)
+        val left = Booleans.subtract(block, tool).orThrow()
+        val taken = Booleans.intersect(block, tool).orThrow()
+        val where = { body: Body -> listOf(above, below).map { body.locate(it, Tolerance.DEFAULT) } }
+        assertEquals(listOf(Containment.OUTSIDE, Containment.INSIDE), where(left), "what is left")
+        assertEquals(listOf(Containment.INSIDE, Containment.OUTSIDE), where(taken), "what is taken")
     }
 
     /**

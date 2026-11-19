@@ -14,8 +14,10 @@ import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.ui.Commands
 import dittocad.ui.FREEDOM_MARK
+import dittocad.ui.HOLD_AT_SIZE
 import dittocad.ui.JOINT_QUESTION
 import dittocad.ui.NUMBER_FIELD
+import dittocad.ui.SWITCH_FIELD
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.StandardView
@@ -29,6 +31,7 @@ import kotlin.math.abs
 internal const val PIN_JOINT_CHECK = "pin-joint"
 internal const val PIN_STOPS_CHECK = "pin-stops"
 internal const val JOINT_OFFER_CHECK = "joint-offer"
+internal const val HINGE_CHECK = "hinge"
 
 /** A plate with a hole and a pin, [PIN], standing apart, opened and looked at whole from the iso view. */
 private fun UiRun.plateAndPin(): Session {
@@ -243,6 +246,59 @@ private fun UiRun.slidUp(session: Session, axis: () -> Vec3): Double {
 }
 
 private fun onHoleAxis(at: Vec3): Boolean = ((at - Vec3(HOLE_X, HOLE_Y, 0.0)) cross Vec3.Z).length < ON_AXIS
+
+/**
+ * `hinge` (milestone M6, joints): [pinJoined], the joint made a Hinge in the document's inspector by its Joint choice.
+ * The pin grabbed and dragged up stays where it is, as a hinge only turns; its To typed 90 and Hold at a size switched
+ * on, 30 typed at At: the hinge holds at 30 deg, nothing it cannot hold.
+ */
+internal fun UiRun.hinge(): String {
+    val session = pinJoined()
+    step("the document's inspector, nothing picked") {
+        workspace.panels.inspectorAlways(true)
+        session.view.select(Selection.Empty)
+    }
+    clickInInspector("Hinge")
+    if (!settles("the joint a hinge") { session.document.joints.singleOrNull()?.holds == JointKind.HINGE }) {
+        fail("$name: Hinge chosen left the joint ${session.document.joints.map { it.holds }}")
+    }
+    fun end() = step("the pin's end") { (flat(session, PIN, "F1.bottom").face.surface as Plane).frame.origin.z }
+    val before = end()
+    step("picking the pin") { session.view.select(Selection.Part(PIN)) }
+    val (_, at) = grabPoint(session, PIN)
+    clickAt(at, "the pin, dragged up", dragTo = at + Offset(0f, -DRAG_UP))
+    settled(session, "the pin dragged")
+    if (abs(end() - before) > ON_AXIS) fail("$name: a hinged pin dragged up slid ${end() - before} mm along its axis")
+    step("the document's inspector again") { session.view.select(Selection.Empty) }
+    typeInto("To", "90")
+    val hold = shownInInspector("$SWITCH_FIELD:$HOLD_AT_SIZE") ?: fail("$name: the hinge has no $HOLD_AT_SIZE switch")
+    clickAt(hold.center, HOLD_AT_SIZE)
+    typeInto("At", "30")
+    val joint = step("the hinge") { session.document.joints.single() }
+    if (joint.upTo?.startsWith("90") != true || joint.at?.startsWith("30") != true) {
+        fail("$name: the hinge typed To 90 and At 30 reads To ${joint.upTo}, At ${joint.at} (refused: ${session.view.refused?.said})")
+    }
+    val problems = settled(session, "the hinge at 30 deg")
+    if (problems.isNotEmpty()) fail("$name: the hinge at 30 deg: ${problems.joinToString("; ")}")
+    return "a pin's joint made a Hinge in the inspector; dragged up the pin stayed put; held at 30 deg of 0 to 90, it holds"
+}
+
+/** The inspector's option or button showing [text] clicked, the inspector scrolled down until it shows it. */
+private fun UiRun.clickInInspector(text: String) {
+    if (!settles("the inspector's $text", INSPECTOR_WAIT_SECONDS) { boundsOfText(INSPECTOR_PANEL, text) != null }) {
+        fail("$name: the inspector shows no $text")
+    }
+    repeat(SCROLLS) {
+        val box = step("finding $text") { boundsOfText(INSPECTOR_PANEL, text) }
+        if (box != null && box.height >= MIN_SHOWN) {
+            clickAt(box.center, text)
+            return
+        }
+        val panel = step("the inspector") { nodesTagged(INSPECTOR_PANEL).firstOrNull()?.boundsInRoot } ?: fail("$name: no inspector")
+        clickAt(panel.center, "the inspector, scrolled down", wheel = WHEEL_NOTCHES)
+    }
+    fail("$name: the inspector's $text cannot be scrolled into view")
+}
 
 private val PIN = PartId("P2")
 private const val FREEDOM = "Slides along Z, turns about Z"

@@ -181,7 +181,7 @@ fun uiCheck(picture: String, files: List<String>, edits: List<String> = emptyLis
         val drawing = ModelDrawing(gpu::drawMade)
         files.forEachIndexed { at, file ->
             // An edit that reads what is worked out behind the engine, as the clash search, runs with the engine on its own thread.
-            val run = UiRun(worker, drawing, file, behind = ASSEMBLY_REPORTS in edits)
+            val run = UiRun(worker, drawing, file, behind = edits.any { it in BEHIND_EDITS })
             val numbered = File(picture).numbered(at, files.size)
             // With edits named (--ui-edit), each file is opened and those edits made on it: see UiEdits.kt.
             if (edits.isEmpty()) run.check(numbered) else run.edited(numbered, edits)

@@ -55,6 +55,9 @@ import dittocad.model.document.ViewSide
 /** Marks the panel beside a drawing's sheet. */
 const val DRAWING_PANEL = "drawing-panel"
 
+/** Marks the drawing's inspector: the view picked and the dimensions. */
+const val DRAWING_INSPECTOR = "drawing-inspector"
+
 /**
  * A drawing in its tab: its sheet, with the views as its part makes them now, beside a panel that sets the sheet, adds
  * and changes views, puts dimensions on them, and exports the drawing. Every change is an edit of the document, undone
@@ -141,7 +144,7 @@ private fun ColumnScope.DrawingPanel(panel: Panel, workspace: Workspace, tab: Ta
             }
         }
         Panel.INSPECTOR -> FloatingPanel(panel, workspace.panels, share, title = picked?.let(::nameOf) ?: "Dimensions") {
-            HintedColumn(Modifier.padding(horizontal = 14.dp), after = PANEL_FOOT) {
+            HintedColumn(Modifier.padding(horizontal = 14.dp).testTag(DRAWING_INSPECTOR), after = PANEL_FOOT) {
                 picked?.let { ViewSettings(editor, drawing, it) }
                 DimensionsSection(editor, drawing)
             }
@@ -267,7 +270,7 @@ private fun ViewSettings(editor: DrawingEditor, drawing: Drawing, view: DrawingV
             NumberField("Radius", kind.radius, length, { radius -> change { it.copy(kind = kind.copy(radius = radius)) } })
             NumberField("Label", kind.label, ::labelCheck, { label -> change { it.copy(kind = kind.copy(label = label)) } })
         }
-        else -> Choice("Hidden edges", listOf(true, false), view.hiddenEdges, { if (it) "Dashed" else "Left out" }) { hidden ->
+        else -> TippedSwitch(SHOW_HIDDEN_EDGES, SHOW_HIDDEN_EDGES_TIP, view.hiddenEdges) { hidden ->
             change { it.copy(hiddenEdges = hidden) }
         }
     }
@@ -330,3 +333,7 @@ private fun roundName(diameter: Boolean): String = if (diameter) "Diameter" else
 
 /** Marks each view's row in a drawing's panel, by its id. */
 const val VIEW_ROW = "view-row"
+
+/** The switch that draws a view's edges hidden behind the part, and what it does. */
+const val SHOW_HIDDEN_EDGES = "Show hidden edges"
+private const val SHOW_HIDDEN_EDGES_TIP = "Edges hidden behind the part are drawn dashed."
