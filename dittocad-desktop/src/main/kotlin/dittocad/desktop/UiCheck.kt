@@ -288,7 +288,7 @@ internal class UiRun(
         // The orbit goes down beside the model, never on it: the face the click picked has a handle there, and a drag
         // from it pulls the face, which on a large model the engine takes seconds over, instead of turning the view
         // (the RC buggy's check failed so, now and then, as the edit came in late or not at all).
-        val from = backgroundPoint(before) ?: fail("$name: no pixel beside the model to orbit from")
+        val from = step("a point beside the model") { emptyPoint(before) } ?: fail("$name: no pixel beside the model to orbit from")
         val camera = step("the camera before the orbit") { workspace.front?.view?.camera }
         step("the orbit's press") { press(from) }
         repeat(DRAG_STEPS) { i ->
@@ -707,16 +707,31 @@ internal class UiRun(
     /**
      * Runs [action] within [seconds], on the window's own thread once the scene is made, as the app runs everything the
      * window does: what the engine and the work aside hand back comes on that thread too, so it never lands while a
-     * frame is being made (a frame and a handed-back result at once broke the scene's layout).
+     * frame is being made (a frame and a handed-back result at once broke the scene's layout). A step asked for within
+     * a step runs at once, within the step that holds the thread: waiting for the thread there would wait for itself.
      */
-    fun <T> step(what: String, seconds: Long = STEP_SECONDS, action: () -> T): T = try {
-        worker.submit<T> { if (::scene.isInitialized) onWindowThread(action) else action() }.get(seconds, TimeUnit.SECONDS)
-    } catch (frozen: TimeoutException) {
-        throw UiCheckFailed("$name: $what took over ${seconds}s (frozen)", frozen)
-    } catch (failed: ExecutionException) {
-        throw failed.cause as? UiCheckFailed ?: UiCheckFailed("$name: $what failed: ${failed.cause}", failed)
+    fun <T> step(what: String, seconds: Long = STEP_SECONDS, action: () -> T): T {
+        if (inStep.get()) return action()
+        val stepping = {
+            inStep.set(true)
+            try {
+                action()
+            } finally {
+                inStep.set(false)
+            }
+        }
+        return try {
+            worker.submit<T> { if (::scene.isInitialized) onWindowThread(stepping) else stepping() }.get(seconds, TimeUnit.SECONDS)
+        } catch (frozen: TimeoutException) {
+            throw UiCheckFailed("$name: $what took over ${seconds}s (frozen)", frozen)
+        } catch (failed: ExecutionException) {
+            throw failed.cause as? UiCheckFailed ?: UiCheckFailed("$name: $what failed: ${failed.cause}", failed)
+        }
     }
 }
+
+/** Whether this thread is running a step's action now. */
+private val inStep: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
 
 /** [action]'s result, run on the window's thread, its failure raised as it was. */
 private fun <T> onWindowThread(action: () -> T): T {
@@ -749,14 +764,33 @@ private fun covered(image: Image): Double {
     return looked.count { (x, y) -> coloured(pixels.getColor(x, y)) }.toDouble() / looked.size
 }
 
-/** A pixel beside the model, of the background, nearest the window's middle. */
-private fun backgroundPoint(image: Image): Offset? {
+/** A pixel of the model view beside the model, nearest the window's middle, in [image]: see [emptyPoint]. */
+private fun UiRun.emptyPoint(image: Image): Offset? {
     val pixels = pixelsOf(image)
-    val centre = Offset(UI_WIDTH / 2f, UI_HEIGHT / 2f)
-    return middle().filterNot { (x, y) -> coloured(pixels.getColor(x, y)) }
-        .map { (x, y) -> Offset(x.toFloat(), y.toFloat()) }
-        .minByOrNull { (it - centre).getDistanceSquared() }
+    val session = workspace.front ?: return null
+    val bounds = modelViewBounds()
+    val (width, height) = bounds.width.toInt() to bounds.height.toInt()
+    val picking = Picking(session.view.drawing.scene)
+    val camera = session.view.camera
+    return emptyPoint(
+        middle().map { (x, y) -> Offset(x.toFloat(), y.toFloat()) },
+        Offset(UI_WIDTH / 2f, UI_HEIGHT / 2f),
+        onModel = { at ->
+            val local = at - bounds.topLeft
+            bounds.contains(at) && picking.faceAt(camera.ray(local.x.toDouble(), local.y.toDouble(), width, height)) != null
+        },
+        plain = { at -> !coloured(pixels.getColor(at.x.toInt(), at.y.toInt())) },
+    )
 }
+
+/**
+ * Of [points], the one nearest [centre] that [onModel] says no face of the model is under and [plain] says shows no
+ * colour of its own, as the view's background beside the model does. What the model is under is asked of its geometry,
+ * never guessed from its colour: a dark, metallic material's shaded side is as grey as the background (the default
+ * material of 2026-11-19 made the orbit press land on the RC buggy, which pulled a face instead of turning the view).
+ */
+internal fun emptyPoint(points: List<Offset>, centre: Offset, onModel: (Offset) -> Boolean, plain: (Offset) -> Boolean): Offset? =
+    points.sortedBy { (it - centre).getDistanceSquared() }.firstOrNull { plain(it) && !onModel(it) }
 
 /** A pixel of the model nearest the window's middle. */
 private fun modelPoint(image: Image): Offset? {

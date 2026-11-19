@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -135,10 +134,7 @@ fun DragHandles(
                 }
             }
             val colour = if (handle.key == lit) HANDLE_LIT else base
-            val shown = colour.copy(alpha = colour.alpha * fade * handle.endOn)
-            // A black outline a pixel wide round it first, as sizes have, so it reads on any face, a picked one too.
-            outline(handle, Color.Black.copy(alpha = shown.alpha), handle.key == lit, OVERLAY_OUTLINE.toPx() * 2)
-            draw(handle, shown, handle.key == lit)
+            draw(handle, colour.copy(alpha = colour.alpha * fade * handle.endOn), handle.key == lit)
         }
         // The origin the move handle stands on.
         // The origin the move handle stands on, where its point does not show.
@@ -631,18 +627,36 @@ internal fun Density.centre(arrows: List<Handle>, seen: Seen): DrawnHandle? {
     return drawn.takeIf { it.size == faces.size }?.let { DrawnHandle(Grab.Centre(arrows), HandleName.ORIGIN_POINT, at, null, it, at) }
 }
 
-/** A face's handle: an arrow from [screen]'s foot, [length] pixels long, with a square at its foot lying on the face. */
+/**
+ * A face's handle: an arrow from [screen]'s foot, [length] pixels long seen square on and shorter as it turns towards
+ * or away from the eye, as a thing that long in the model would be (owner, 2026-11-19), with a square at its foot lying
+ * on the face. Its head is never longer than a share of it.
+ */
 private fun Density.faceHandle(handle: Handle, screen: ScreenHandle, seen: Seen, length: Float): DrawnHandle {
-    val tip = screen.at + screen.along * length
+    val seenLength = seenLengthOf(handle, seen, length) ?: length
+    val tip = screen.at + screen.along * seenLength
+    val head = minOf(HEAD.toPx(), seenLength * FACE_HEAD_SHARE)
     val foot = footOf(handle, seen.camera, seen.width, seen.height, FOOT_SQUARE.toPx())
     return DrawnHandle(
         Grab.Along(handle, screen),
         handle.name,
         screen.at,
         screen.at to tip,
-        listOfNotNull(foot, head(tip, screen.along, HEAD.toPx(), HEAD.toPx() / 2)),
-        screen.at + screen.along * (length / 2),
+        listOfNotNull(foot, head(tip, screen.along, head, head / 2)),
+        screen.at + screen.along * (seenLength / 2),
     )
+}
+
+/**
+ * How long on the screen an arrow along [handle] is that is [length] pixels long seen square on: as far as the model
+ * length that many pixels across the screen at its foot reaches along it; null where that is not in front of the eye.
+ */
+internal fun seenLengthOf(handle: Handle, seen: Seen, length: Float): Float? {
+    val camera = seen.camera
+    val reach = gizmoReach(handle, camera, seen.width, seen.height, length) ?: return null
+    val foot = camera.project(handle.at, seen.width, seen.height)?.pixel
+    val tip = camera.project(handle.at + handle.direction.normalized() * reach, seen.width, seen.height)?.pixel
+    return if (foot == null || tip == null) null else (tip - foot).length.toFloat()
 }
 
 /** An arrow of the move handle, as moonshine draws its gizmo's: [length] pixels from its origin seen square on. */
@@ -726,40 +740,6 @@ private fun DrawScope.draw(handle: DrawnHandle, colour: Color, lit: Boolean) {
     } else {
         drawPath(foot, colour.copy(alpha = colour.alpha * if (lit) FOOT_LIT_FILL else FOOT_FILL))
         drawPath(foot, colour, style = Stroke(SHAFT.toPx() / 2))
-    }
-}
-
-/**
- * The outline drawn under [handle], in [colour]: every line of it [grow] wider and every shape filled, so it shows as a
- * rim round the handle drawn over it.
- */
-private fun DrawScope.outline(handle: DrawnHandle, colour: Color, lit: Boolean, grow: Float) {
-    val grab = handle.grab
-    val rim = Stroke(grow, join = StrokeJoin.Round)
-    when {
-        grab is Grab.Ring -> drawPath(pathOf(handle.ring), colour, style = Stroke((GIZMO_SHAFT * if (lit) LIT_WIDER else 1f).toPx() + grow))
-        grab is Grab.Across || grab is Grab.Centre ->
-            handle.outlines.forEach { drawPath(pathOf(it), colour, style = Stroke(SQUARE_EDGE.toPx() + grow)) }
-        else -> {
-            val gizmo = (grab as Grab.Along).handle.gizmoAxis != null
-            val head = handle.outlines.last()
-            val wide = (if (gizmo) GIZMO_SHAFT else SHAFT).toPx() * (if (lit) LIT_WIDER else 1f) + grow
-            handle.shaft?.let { (from, _) -> drawLine(colour, from, (head[1] + head[2]) / 2f, wide) }
-            pathOf(head).let {
-                drawPath(it, colour)
-                drawPath(it, colour, style = rim)
-            }
-            if (!gizmo) {
-                val foot = handle.outlines.dropLast(1).firstOrNull()?.let(::pathOf)
-                if (foot ==
-                    null
-                ) {
-                    drawCircle(colour, FOOT.toPx() + grow / 2, handle.origin)
-                } else {
-                    drawPath(foot, colour, style = Stroke(SHAFT.toPx() / 2 + grow))
-                }
-            }
-        }
     }
 }
 
@@ -916,6 +896,9 @@ val HANDLE_REACH = 44.dp
 
 /** How long a face's arrow is on the screen. */
 internal val FACE_ARROW = 34.dp
+
+// The most of a face's arrow its head takes, seen short as it turns towards the eye.
+private const val FACE_HEAD_SHARE = 0.45f
 private val GRIP = 30.dp
 private val FOOT = 4.dp
 
@@ -931,3 +914,12 @@ private val DEAD_ZONE = 4.dp
 
 // A handle whose millimetre is shorter than this many pixels on screen is seen end on, and cannot be dragged along.
 private const val END_ON = 0.05f
+
+/**
+ * How long on the screen the picked face's arrow is drawn in a [width] by [height] view at [density]: its full length
+ * seen square on, shorter turned to the eye; null where no face's arrow shows.
+ */
+fun Session.pickedFaceArrowLength(width: Int, height: Int, density: Density): Float? {
+    val handle = handlesShown(this)?.second?.firstOrNull { it.gizmoAxis == null && !it.ring } ?: return null
+    return seenLengthOf(handle, Seen(view.camera, width, height), with(density) { FACE_ARROW.toPx() })
+}

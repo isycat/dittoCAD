@@ -48,12 +48,16 @@ class OrbitAboutTest {
         assertEquals(past.target, orbitPivot(sample, aimOf(past), OrbitAbout.CENTRE), "looking past the model")
     }
 
-    /** Report 390: with nothing selected the selection's turning is about the view's centre, not about a point of the model's. */
+    /** With nothing selected the selection's turning falls back to the pointer's, which over nothing falls back to the view's centre. */
     @Test
-    fun withNothingSelectedTheSelectionTurnsAboutTheViewsCentre() {
+    fun withNothingSelectedTheSelectionTurnsAsThePointerDoes() {
         sample.view.select(Selection.Empty)
+        val onTop = Vec3(20.0, 10.0, 20.0)
+        val pivot = orbitPivot(sample, aim, OrbitAbout.SELECTION, pixel(onTop))
+        assertTrue(pivot.distanceTo(onTop) < 0.05, "nothing selected, the pointer on the model: $pivot")
         val past = Camera(Vec3(500.0, 400.0, 300.0), 250.0, yaw = 0.7, pitch = 0.4, projection = Projection.PERSPECTIVE)
-        assertEquals(past.target, orbitPivot(sample, aimOf(past), OrbitAbout.SELECTION, Offset(100f, 100f)), "nothing selected")
+        assertEquals(past.target, orbitPivot(sample, aimOf(past), OrbitAbout.SELECTION, Offset(100f, 100f)), "and over nothing")
+        assertEquals(sample.view.camera.target, orbitPivot(sample, aim, OrbitAbout.SELECTION), "and with no pointer")
     }
 
     /** The middle of everything picked, worked out once however many frames turn about it, not once a frame. */
@@ -67,30 +71,13 @@ class OrbitAboutTest {
         assertTrue(first === pickedBounds(sample, sample.view.selection), "the next frame asks nothing again")
     }
 
+    /** The pointer over no volume falls back to the view's centre (owner, 2026-11-19). */
     @Test
-    fun theCursorOverNothingTurnsAboutTheGroundUnderIt() {
-        val at = Offset(4f, size.second - 4f)
-        val pivot = orbitPivot(sample, aim, OrbitAbout.CURSOR, at)
-        assertEquals(0.0, pivot.z, 1e-9, "on the XY plane: $pivot")
-        val back = pixel(pivot)
-        assertTrue(abs(back.x - at.x) < 0.5 && abs(back.y - at.y) < 0.5, "and under the pointer: $back")
-    }
-
-    /**
-     * Report 391: the pointer meets no plane but the ground. Level, above the part, looking along Y, its ray meets neither
-     * the ground nor the model: the view turns about the point under the pointer as far off as its centre, which lies on
-     * neither the XZ nor the YZ plane the ray passes through.
-     */
-    @Test
-    fun theCursorMeetsNoPlaneButTheGround() {
-        // Its centre 50 before the XZ plane, which the pointer's ray goes on through.
+    fun theCursorOverNothingTurnsAboutTheViewsCentre() {
+        assertEquals(sample.view.camera.target, orbitPivot(sample, aim, OrbitAbout.CURSOR, Offset(4f, size.second - 4f)), "over the ground")
         val level = Camera(Vec3(100.0, 50.0, 200.0), 300.0, yaw = -PI / 2, pitch = 0.0, projection = Projection.PERSPECTIVE)
         val at = Offset(size.first * 0.25f, size.second * 0.3f)
-        val pivot = orbitPivot(sample, aimOf(level), OrbitAbout.CURSOR, at)
-        val back = pixel(pivot, level)
-        assertTrue(abs(back.x - at.x) < 0.5 && abs(back.y - at.y) < 0.5, "under the pointer: $back for $at")
-        assertEquals(300.0, (pivot - level.eye) dot -level.facing, 1e-6, "as far off as the view's centre")
-        assertTrue(abs(pivot.y) > 1.0 && abs(pivot.x) > 1.0, "on neither the XZ nor the YZ plane: $pivot")
+        assertEquals(level.target, orbitPivot(sample, aimOf(level), OrbitAbout.CURSOR, at), "towards the sky")
     }
 
     /** Report 391: the pointer meets every volume the view shows, each wherever it is pointed at. */
@@ -100,8 +87,15 @@ class OrbitAboutTest {
         assertTrue(scene.bodies.size >= 2, "the sample shows several volumes")
         val view = Aim(scene, Picking(scene), sample.view.camera, size, snap = 10f)
         scene.bodies.forEach { body ->
-            // A corner of one of its triangles seen from the eye with nothing before it: pointed at there, it is what is met.
-            val seen = body.mesh.faces.flatMap { it.positions }.firstOrNull { corner ->
+            // The middle of one of its triangles seen from the eye with nothing before it, clear of every edge: pointed at
+            // there, it is what is met.
+            val middles = body.mesh.faces.flatMap { face ->
+                face.triangles.toList().chunked(3).map { (a, b, c) ->
+                    (face.positions[a] + face.positions[b] + face.positions[c]) *
+                        (1.0 / 3)
+                }
+            }
+            val seen = middles.firstOrNull { corner ->
                 val (ray, away) = sample.view.camera.sightOf(corner)
                 view.picking.hitAt(ray)?.let { (face, distance) -> face.body == body.id && abs(distance - away) < 1e-6 } == true
             }

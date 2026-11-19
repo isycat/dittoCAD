@@ -25,7 +25,7 @@ $uiEdits = @($cfg.UiEdits | Where-Object { $_ -and (Test-Path $_.File) })
 # Edits that build their own model in a new document, run on every deploy whatever the settings name (UiTurnChecks.kt,
 # UiPivotChecks.kt, UiElementChecks.kt, UiReportChecks.kt, UiImportChecks.kt, UiParameterChecks.kt). A deploy runs the script it started with: edits added here
 # run from the deploy after the one that fetched them.
-$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'delete-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material', 'default-material', 'fillet-halves')
+$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'delete-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material', 'default-material', 'fillet-halves', 'face-arrow-foreshortened')
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
@@ -116,7 +116,9 @@ $checks = @(
 ) | Where-Object { $_ }
 # Edits made on a file off-screen through the app's own commands, each of which must stand at every step (UiEdits.kt).
 $editAt = 0
-foreach ($e in @(@{ File = $model; Edits = $ownModelEdits }) + $uiEdits) {
+# Checks that each run in a process of their own, so one before them that fails or runs out of time never hides their result.
+$ownModelAlone = @('hold-menus')
+foreach ($e in @(@{ File = $model; Edits = $ownModelEdits }) + @($ownModelAlone | ForEach-Object { @{ File = $model; Edits = @($_) } }) + $uiEdits) {
     $editAt++
     $editArgs = @($e.Edits | ForEach-Object { '--ui-edit', "`"$_`"" })
     $failure = Run-Java "ui-edit-check-$editAt" 600 ($cp + @('--ui-check', "`"$(Join-Path $home_ "ui-edit-check-$editAt.png")`"") + $editArgs + @("`"$($e.File)`""))

@@ -52,7 +52,21 @@ class FaceDragUndoTest {
         val handle = assertNotNull(handlesShown(session)).second.single()
         val size = view().fetchSemanticsNode().size
         val screen = assertNotNull(onScreen(handle, session.view.camera, size.width, size.height))
-        val grip = screen.at + screen.along * (with(density) { FACE_ARROW.toPx() } * 0.6f)
+        val grip =
+            screen.at +
+                screen.along *
+                (
+                    assertNotNull(
+                        seenLengthOf(
+                            handle,
+                            Seen(session.view.camera, size.width, size.height),
+                            with(density) {
+                                FACE_ARROW.toPx()
+                            },
+                        ),
+                    ) *
+                        0.6f
+                    )
         view().performMouseInput {
             moveTo(grip)
             press()
@@ -159,7 +173,21 @@ class FaceDragUndoTest {
         val handle = assertNotNull(handlesShown(session)).second.single()
         val size = view().fetchSemanticsNode().size
         val screen = assertNotNull(onScreen(handle, session.view.camera, size.width, size.height))
-        val grip = screen.at + screen.along * (with(density) { FACE_ARROW.toPx() } * 0.6f)
+        val grip =
+            screen.at +
+                screen.along *
+                (
+                    assertNotNull(
+                        seenLengthOf(
+                            handle,
+                            Seen(session.view.camera, size.width, size.height),
+                            with(density) {
+                                FACE_ARROW.toPx()
+                            },
+                        ),
+                    ) *
+                        0.6f
+                    )
         view().performMouseInput {
             moveTo(grip)
             press()

@@ -1,16 +1,25 @@
 package dittocad.desktop
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.awt.SwingWindow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.window.ApplicationScope
+import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
+import androidx.compose.ui.window.WindowExceptionHandler
+import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
 import dittocad.ui.APP_NAME
 import dittocad.ui.App
 import dittocad.ui.DesktopFiles
 import dittocad.ui.DittoColorScheme
 import dittocad.ui.EngineThread
+import dittocad.ui.EvaluateNow
 import dittocad.ui.FilePreferences
 import dittocad.ui.FileRequest
 import dittocad.ui.ModelSurface
@@ -18,6 +27,7 @@ import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
 import dittocad.ui.Workspace
+import dittocad.ui.caught
 import org.jetbrains.skiko.SkiaLayer
 import java.awt.Component
 import java.awt.Container
@@ -101,6 +111,7 @@ private val RESIZE_SIZES = listOf(
  * does, after which the model is presented again and the GPU has refused nothing. Ends 0 where every step passed, 1
  * naming the file and the step that failed.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 fun windowCheck(files: List<String>): Nothing {
     require(files.isNotEmpty()) { "--window-check needs a file to open" }
     var awtWindow: java.awt.Window? = null
@@ -116,6 +127,11 @@ fun windowCheck(files: List<String>): Nothing {
         faults += fault
         fault.printStackTrace()
     }
+    // A failure made in the window's composition once the files are checked: the documents must be written and reopen.
+    val recovery = Recovery(kept.resolve("recovery"))
+    val failing = mutableStateOf(false)
+    val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+    val relaunched = java.util.concurrent.atomic.AtomicReference<java.nio.file.Path?>(null)
     thread(name = "window check", isDaemon = true) {
         val code = try {
             val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
@@ -123,6 +139,7 @@ fun windowCheck(files: List<String>): Nothing {
                 WindowRun(workspace, shown, File(file), surface) { awtWindow }.check()
                 faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
             }
+            recovered(workspace, kept, failing, relaunched)
             0
         } catch (failed: WindowCheckFailed) {
             System.err.println("Window check failed: ${failed.message}")
@@ -134,20 +151,67 @@ fun windowCheck(files: List<String>): Nothing {
     application(exitProcessOnExit = false) {
         // A tool window: no button on the taskbar, never focused, far off every screen, and the app's icon wherever
         // Windows shows one. Its kind is set as it is made, before Windows creates it, as it is fixed from then on.
-        SwingWindow(
-            create = { checkWindow("$APP_NAME window check") },
-            dispose = ComposeWindow::dispose,
-        ) {
-            awtWindow = window
-            layer = findLayer(window)
-            // As the app opens: the GPU and the interface warmed up after the first frame, while the first file opens.
-            Opened(workspace, surface, card = null)
-            App(workspace, PictureWindow, rememberAppIcon())
+        val handler = WindowExceptionHandlerFactory {
+            WindowExceptionHandler { fault ->
+                workspace.caught(fault)
+                if (fault.inComposition()) recovery.recover(workspace, fault) { relaunched.set(it) }
+            }
+        }
+        CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides handler) {
+            CheckWindow(workspace, surface, failing, failed) { window ->
+                awtWindow = window
+                layer = findLayer(window)
+            }
         }
     }
     System.err.println("Window check failed: the window closed before the check ended")
     Runtime.getRuntime().halt(1)
     error("unreachable")
+}
+
+/**
+ * The check's window: a tool window with no button on the taskbar, never focused, far off every screen, and the app's
+ * icon wherever Windows shows one, its kind set as it is made, before Windows creates it, as it is fixed from then on.
+ * Its composition fails once where [failing] asks, as a bug would fail it.
+ */
+@Composable
+private fun ApplicationScope.CheckWindow(
+    workspace: Workspace,
+    surface: ModelSurface,
+    failing: androidx.compose.runtime.State<Boolean>,
+    failed: java.util.concurrent.atomic.AtomicBoolean,
+    made: (ComposeWindow) -> Unit,
+) {
+    SwingWindow(
+        create = { checkWindow("$APP_NAME window check") },
+        dispose = ComposeWindow::dispose,
+    ) {
+        made(window)
+        if (failing.value && failed.compareAndSet(false, true)) error("the window check's failure in composition")
+        // As the app opens: the GPU and the interface warmed up after the first frame, while the first file opens.
+        Opened(workspace, surface, card = null)
+        App(workspace, PictureWindow, rememberAppIcon())
+    }
+}
+
+/**
+ * A failure made in the window's composition, [failing], writes every document open and starts the app again on them:
+ * here the start is caught ([relaunched]) and the documents reopened in a workspace of their own, each with its title.
+ */
+private fun recovered(
+    workspace: Workspace,
+    kept: java.nio.file.Path,
+    failing: androidx.compose.runtime.MutableState<Boolean>,
+    relaunched: java.util.concurrent.atomic.AtomicReference<java.nio.file.Path?>,
+) {
+    val titles = workspace.documents.map { it.title }
+    EventQueue.invokeAndWait { failing.value = true }
+    val manifest = waitFor("the documents written after a failure in the window's composition", SHOW_LIMIT_SECONDS) { relaunched.get() }
+    val reopened = Workspace(null, FilePreferences(kept.resolve("reopened.properties")), DesktopFiles { null }, EvaluateNow, null, null)
+    EventQueue.invokeAndWait { Recovery.restore(reopened, manifest, EvaluateNow) }
+    val again = reopened.documents.map { it.title }
+    if (again != titles) stop("after a failure in the window's composition the documents reopened as $again, not $titles")
+    println("Window check: a failure in the window's composition wrote ${titles.size} documents and reopened them: $again")
 }
 
 private class WindowCheckFailed(message: String) : Exception(message)

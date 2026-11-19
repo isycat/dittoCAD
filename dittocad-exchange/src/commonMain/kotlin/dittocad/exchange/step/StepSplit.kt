@@ -22,8 +22,11 @@ class SolidUse(
     val occurrence: String = "",
 )
 
-/** One use of an assembly in a file: its [name], and [key], which tells it from every other use, of it or another. */
-data class AssemblyUse(val key: String, val name: String)
+/**
+ * One use of an assembly in a file: its [name], and [key], which tells it from every other use, of it or another; and
+ * [product], the same for every use of the one product, where the file says which it is.
+ */
+data class AssemblyUse(val key: String, val name: String, val product: String = "")
 
 /**
  * A STEP file taken apart into its solids, each where the file's assemblies put it, so each can be a volume of its own.
@@ -58,7 +61,7 @@ object StepSplit {
                 // The uses over it that are assemblies: all of them, but for a use of its own product, which names it.
                 val assemblies = if (only) instance.path.size - 1 else instance.path.size
                 val within = (0 until maxOf(assemblies, 0)).map { at ->
-                    AssemblyUse(instance.uses.take(at + 1).joinToString("/"), instance.path[at])
+                    AssemblyUse(instance.uses.take(at + 1).joinToString("/"), instance.path[at], productUsed(file, instance.uses[at]))
                 }
                 SolidUse(unique(name, names), step, instance.placing, within, solid.id, instance.uses.joinToString("/"))
             }
@@ -134,11 +137,18 @@ object StepSplit {
 
     private fun referenceOf(value: StepValue): Int? = (value as? StepValue.Reference)?.id
 
+    /** The product definition the assembly usage [use] uses, as the instance it is; empty where [use] is none. */
+    private fun productUsed(file: StepFile, use: Int): String =
+        file.entities[use]?.records?.get("NEXT_ASSEMBLY_USAGE_OCCURRENCE")?.getOrNull(USED)?.let(::referenceOf)?.let { "#$it" }.orEmpty()
+
     private fun unique(name: String, taken: MutableSet<String>): String =
         generateSequence(1) { it + 1 }.map { if (it == 1) name else "$name $it" }.first { taken.add(it) }
 
     /** A styled item's item, after its name and its styles. */
     private const val ITEM = 2
+
+    /** An assembly usage's used definition, after its id, name, description and the assembly's definition. */
+    private const val USED = 4
 }
 
 /**

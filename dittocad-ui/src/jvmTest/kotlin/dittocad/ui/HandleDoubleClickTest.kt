@@ -26,7 +26,20 @@ class HandleDoubleClickTest {
         val handle = assertNotNull(handlesShown(sample)).second.single { it.gizmoAxis == null }
         val size = view().fetchSemanticsNode().size
         val screen = assertNotNull(onScreen(handle, sample.view.camera, size.width, size.height))
-        return screen.at + screen.along * (with(density) { FACE_ARROW.toPx() } * along)
+        return screen.at +
+            screen.along *
+            (
+                assertNotNull(
+                    seenLengthOf(
+                        handle,
+                        Seen(sample.view.camera, size.width, size.height),
+                        with(density) {
+                            FACE_ARROW.toPx()
+                        },
+                    ),
+                ) *
+                    along
+                )
     }
 
     @Test

@@ -6,13 +6,17 @@ import dittocad.exchange.step.SolidUse
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepFile
-import dittocad.exchange.step.StepPart
+import dittocad.exchange.step.StepProduct
 import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
+import dittocad.exchange.step.StepUse
 import dittocad.exchange.step.numbers
 import dittocad.kernel.Tasks
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Assembly
+import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
@@ -21,9 +25,11 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.linkPlacement
 
 /**
  * A document written as a STEP file: its [text], and what of the document the file does not hold, each said plainly,
@@ -54,32 +60,71 @@ object StepDocuments {
      */
     fun written(document: Document, title: String, evaluator: Evaluator, timestamp: String, embed: Boolean): WrittenStep {
         val losses = ArrayList<String>()
-        val parts = document.parts.map { part ->
+        val solids = document.parts.associate { part ->
             val evaluation = evaluator.evaluate(document, part.id)
             evaluation.problems.mapNotNullTo(losses) { problem ->
                 problem.feature?.let { part.featureOrNull(it) }?.let { "${it.name} failed, so the solids lack it: ${problem.message}" }
             }
-            StepPart(
-                part.name,
-                evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
-                    // A STEP file holds colours alone: a material is written as the one colour that says most of it.
-                    val materials = evaluation.materials[id]
-                    StepSolid(nameOf(part, id), body, materials?.body?.exported, materials?.faces.orEmpty().mapValues { it.value.exported })
-                },
-                // Each part used where it stands in the document, its solids in its own coordinates.
-                listOf(Joining.placementOf(document, part.id).let { Frame(it.translation, it.direction(Vec3.X), it.direction(Vec3.Y)) }),
-            )
-        }.filter { it.solids.isNotEmpty() }
-        if (parts.isEmpty()) throw StepException("$title has no volume to write")
+            part.id to evaluation.bodies.entries.sortedBy { it.key }.map { (id, body) ->
+                // A STEP file holds colours alone: a material is written as the one colour that says most of it.
+                val materials = evaluation.materials[id]
+                StepSolid(nameOf(part, id), body, materials?.body?.exported, materials?.faces.orEmpty().mapValues { it.value.exported })
+            }
+        }
+        if (solids.values.all { it.isEmpty() }) throw StepException("$title has no volume to write")
         val embedded = if (embed) DocumentFormat.encode(document) else null
-        // A document of several parts is an assembly of them, each a product of its own, as other systems hold parts.
-        val text = if (document.parts.size > 1) {
-            StepExport.writeAssembly(title, parts, timestamp, document = embedded)
+        // A document of several parts is an assembly of them, each a product of its own, as other systems hold parts, its
+        // assemblies nested as the document nests them.
+        val text = if (document.parts.size > 1 || document.assemblies.isNotEmpty()) {
+            StepExport.writeTree(StepProduct(title, uses = StepTree(document, solids).usesIn(null)), timestamp, document = embedded)
         } else {
-            StepExport.write(title, parts.single().solids, timestamp, document = embedded)
+            StepExport.write(title, solids.values.single(), timestamp, document = embedded)
         }
         if (!embed) losses += plainLoss(document)
         return WrittenStep(text, losses.distinct())
+    }
+
+    /**
+     * The products of [document]'s parts and assemblies, each written once: a part with its [solids], in its own
+     * coordinates; an assembly with what it holds. A linked instance is a use of its source's product where the instance
+     * stands, as another system holds a part or a sub-assembly used again; a mirrored one, which no placement can stand,
+     * a product of its own.
+     */
+    private class StepTree(private val document: Document, private val solids: Map<PartId, List<StepSolid>>) {
+        private val parts = document.parts.associateBy { it.id }
+        private val assemblies = document.assemblies.associateBy { it.id }
+        private val partProducts = HashMap<PartId, StepProduct?>()
+        private val assemblyProducts = HashMap<AssemblyId, StepProduct?>()
+
+        /** The uses of what [holder] holds, in the order the document lists them; null for the document's own level. */
+        fun usesIn(holder: AssemblyId?): List<StepUse> {
+            val held = document.parts.filter { it.assembly == holder }.map { it.place to { useOf(it) } } +
+                document.assemblies.filter { it.parent == holder }.map { it.place to { useOf(it) } }
+            return held.sortedBy { it.first }.mapNotNull { it.second() }
+        }
+
+        private fun useOf(part: Part): StepUse? {
+            // An instance of an instance stands for the first source, whose product it uses.
+            val source = generateSequence(part) { it.link?.takeUnless { link -> link.mirrored }?.let { link -> parts[link.source] } }.last()
+            val product = productOf(source) ?: return null
+            return StepUse(product, part.name, frameOf(Joining.placementOf(document, part.id)))
+        }
+
+        private fun useOf(assembly: Assembly): StepUse? {
+            val link = assembly.link?.takeIf { !it.mirrored && it.source in assemblies }
+                ?: return productOf(assembly.id)?.let { StepUse(it, assembly.name) }
+            return productOf(link.source)?.let { StepUse(it, assembly.name, frameOf(linkPlacement(link))) }
+        }
+
+        private fun productOf(part: Part): StepProduct? = partProducts.getOrPut(part.id) {
+            solids[part.id].orEmpty().takeIf { it.isNotEmpty() }?.let { StepProduct(part.name, it) }
+        }
+
+        private fun productOf(assembly: AssemblyId): StepProduct? = assemblyProducts.getOrPut(assembly) {
+            usesIn(assembly).takeIf { it.isNotEmpty() }?.let { StepProduct(assemblies.getValue(assembly).name, uses = it) }
+        }
+
+        private fun frameOf(placement: Transform) = Frame(placement.translation, placement.direction(Vec3.X), placement.direction(Vec3.Y))
     }
 
     /** What a plain STEP file leaves out of [document]: all that makes the solids, which the file holds only as made. */

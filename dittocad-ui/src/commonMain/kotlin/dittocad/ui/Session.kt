@@ -166,6 +166,9 @@ class Session(
     /** Whether the document has changed since it was opened or last saved; undoing back to that state counts as unchanged. */
     val dirty: Boolean get() = document != saved || view.groups.changed
 
+    /** The document as it was last saved, or opened: what a recovery reopens it from, the edits since made one step. */
+    val savedDocument: Document get() = saved
+
     // A part not evaluated yet, as one just added is until its result comes: nothing in it is known.
     private val unevaluated by lazy { PartResult(Part(), emptyList(), Evaluator().evaluate(Part()), Scene(emptyList())) }
 
@@ -389,6 +392,14 @@ class Session(
 
     private var past: List<Step> by mutableStateOf(emptyList())
     private var future: List<Step> by mutableStateOf(emptyList())
+
+    /** The history to undo, oldest first, and to redo, next first: each step a document and what was hidden in it. */
+    internal var history: Pair<List<Pair<Document, Hiding>>, List<Pair<Document, Hiding>>>
+        get() = past.map { it.document to it.hiding } to future.map { it.document to it.hiding }
+        set(next) {
+            past = next.first.map { (document, hiding) -> Step(document, hiding) }
+            future = next.second.map { (document, hiding) -> Step(document, hiding) }
+        }
 
     // Where undo goes back to: the document, and what was hidden in it.
     private val here: Step get() = Step(document, view.hiding)

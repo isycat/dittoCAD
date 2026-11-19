@@ -357,9 +357,9 @@ internal const val HANDLES_TITLE = "Handles"
 // When a selected volume's or element's handles show, each with its title.
 internal val HANDLE_SHOWS = listOf(HandleShow.ALWAYS to "Always", HandleShow.NEAR to "Near pointer", HandleShow.OFF to "Off")
 internal val ORBITS = listOf(
-    OrbitAbout.CENTRE to "View",
     OrbitAbout.SELECTION to "Selection",
     OrbitAbout.CURSOR to "Cursor",
+    OrbitAbout.CENTRE to "View",
 )
 private const val RESET = "RESET"
 private const val GRID_CHOICE = "GRID"

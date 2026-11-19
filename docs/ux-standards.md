@@ -661,6 +661,8 @@ Already built, each held by its test:
   they combine into: CombinedElementTest.
 - The view menu (the eye at the status line's end) holds how the view looks now: the projection, ortho when face-on,
   what the view orbits about (also in Settings, View: the owner wants it at hand, 2026-11-19), the grid and Reset view.
+  Orbit around offers Selection, Cursor and View in that order, each falling back to the next: nothing selected, the
+  view turns about what is under the pointer; over nothing, about the view's centre (OrbitAboutTest).
   Every other preference kept between runs (which sizes a face shows, when handles show, edge smoothing, selection
   through objects) is in Settings, View, and not in the menu (report 499): WindowContentTest, ViewSettingsTest.
 - F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
@@ -697,6 +699,10 @@ Already built, each held by its test:
 - **A part's state is a mark on it, the document's settings under the document** (owner report 622). How a part moves
   is a lock beside its name with its tooltip; nothing of a part's stands under the "Document parameters" heading, which
   comes last: WarningSurfaceTest.
+
+- **A face's arrow is drawn as a thing in the model** (owner, 2026-11-19): its full length seen square on, shorter as
+  it turns towards or away from the eye, never one length whatever way it points; its head never more than a share of
+  it. HandleForeshorteningTest; exe check face-arrow-foreshortened.
 
 - **A cut forks a fillet, never splits it** (owner, 2026-11-19). Where a cut divides a volume a fillet or chamfer
   rounds, a row for each half stands under the fillet's row, with the fillet's icon and a link button at its end:

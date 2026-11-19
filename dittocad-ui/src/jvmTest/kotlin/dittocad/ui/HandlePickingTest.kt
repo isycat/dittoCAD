@@ -60,7 +60,20 @@ class HandlePickingTest {
     private fun ComposeUiTest.onFaceArrow(handle: Handle, along: Float): Offset {
         val size = size()
         val screen = assertNotNull(onScreen(handle, sample.view.camera, size.width, size.height))
-        return screen.at + screen.along * (with(density) { FACE_ARROW.toPx() } * along)
+        return screen.at +
+            screen.along *
+            (
+                assertNotNull(
+                    seenLengthOf(
+                        handle,
+                        Seen(sample.view.camera, size.width, size.height),
+                        with(density) {
+                            FACE_ARROW.toPx()
+                        },
+                    ),
+                ) *
+                    along
+                )
     }
 
     /** The colour at [at] in the model view, as everything over the model draws it. */

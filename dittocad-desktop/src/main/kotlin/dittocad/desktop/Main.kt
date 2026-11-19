@@ -59,6 +59,7 @@ import java.util.jar.JarFile
 import javax.imageio.ImageIO
 import javax.swing.RootPaneContainer
 import javax.swing.SwingUtilities
+import kotlin.system.exitProcess
 
 /**
  * Skia's frame watcher asks for a whole collection every 30 s once a thousand frames are drawn, which at 240 Hz is
@@ -117,6 +118,8 @@ fun main(args: Array<String>) {
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
     val workspace = desktopWorkspace(preferences, DesktopFiles { frame }, engine, drawing, reportsIn(kept, drawing) { frame })
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
+    launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
+    val recovery = Recovery(kept.resolve("recovery"))
     launch.files.forEach { workspace.files?.request(FileRequest.OpenAt(File(it).absolutePath)) }
     card?.step(OPENING_WINDOW)
     application {
@@ -147,7 +150,7 @@ fun main(args: Array<String>) {
         }
         // Where the window was left last time, or centred the first time.
         val state = rememberWindowStateIn(kept.resolve("window"), DpSize(1440.dp, 900.dp))
-        CaughtWindow(workspace, state, icon, close, keys) {
+        CaughtWindow(workspace, state, icon, close, keys, recovery) {
             // The window's own background shows wherever nothing is drawn yet: all of it until the first frame, and the
             // model's place, which the interface leaves clear, until the GPU's first. Dark, as the app is, before it shows.
             window.background = java.awt.Color(DittoColorScheme.background.toArgb())
@@ -163,7 +166,8 @@ fun main(args: Array<String>) {
 
 /**
  * The app's window, where a fault never shows as a bare dialog nor closes it: it is logged, what was under way is taken
- * back, and the tab says so (report 593). Faults on other threads go the same way.
+ * back, and the tab says so (report 593); one that fails the window's composition reopens the app ([Recovery]). Faults on
+ * other threads go the same way.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -173,11 +177,19 @@ private fun ApplicationScope.CaughtWindow(
     icon: Painter?,
     onCloseRequest: () -> Unit,
     onKeyEvent: (KeyEvent) -> Boolean,
+    recovery: Recovery,
     content: @Composable FrameWindowScope.() -> Unit,
 ) {
     val faults = remember(workspace) {
         Thread.setDefaultUncaughtExceptionHandler { _, fault -> workspace.caught(fault) }
-        WindowExceptionHandlerFactory { WindowExceptionHandler { fault -> workspace.caught(fault) } }
+        WindowExceptionHandlerFactory {
+            WindowExceptionHandler { fault ->
+                workspace.caught(fault)
+                // A failure in the window's composition stops the window for good: the documents are written and the
+                // app started again on them ([Recovery]).
+                if (fault.inComposition() && recovery.recover(workspace, fault, ::relaunch)) exitProcess(0)
+            }
+        }
     }
     CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides faults) {
         Window(onCloseRequest = onCloseRequest, title = APP_NAME, icon = icon, state = state, onKeyEvent = onKeyEvent, content = content)
@@ -300,4 +312,16 @@ private fun surfaceCounts(drawing: Any?): () -> SurfaceCounts = {
     (drawing as? ModelSurface).let {
         SurfaceCounts(it?.presented ?: 0, it?.skipped ?: 0, it?.asked ?: SurfaceAsked(), it?.presentMode ?: "")
     }
+}
+
+/**
+ * Starts the app again on the documents [manifest] names ([Recovery]): the exe as it was started, or the JVM with the
+ * arguments it was given, where it runs from a build.
+ */
+private fun relaunch(manifest: Path) {
+    val info = ProcessHandle.current().info()
+    val command = info.command().orElse(null) ?: return
+    val given = info.arguments().orElse(emptyArray()).toList()
+    val args = if (command.endsWith(".exe", ignoreCase = true) && !command.endsWith("java.exe", ignoreCase = true)) emptyList() else given
+    ProcessBuilder(listOf(command) + args + listOf(Launch.RECOVER, manifest.toString())).inheritIO().start()
 }

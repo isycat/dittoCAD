@@ -1,0 +1,71 @@
+package dittocad.desktop
+
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.ui.DesktopFiles
+import dittocad.ui.EvaluateNow
+import dittocad.ui.FilePreferences
+import dittocad.ui.Selection
+import dittocad.ui.Session
+import dittocad.ui.Workspace
+import dittocad.ui.change
+import dittocad.viewport.Camera
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * A failure in the window's composition writes every document open and starts the app again on them: each reopens as it
+ * was, unsaved where it had changes, still to save where it was saved, its view, picks, undo and redo as they were;
+ * failing again within a minute writes them but starts nothing.
+ */
+class RecoveryTest {
+    private val folder = Files.createTempDirectory("dittocad-recovery-test")
+
+    private fun workspace(session: Session? = null) =
+        Workspace(session, FilePreferences(folder.resolve("preferences.properties")), DesktopFiles { null }, EvaluateNow, null, null)
+
+    @Test
+    fun theDocumentsReopenAsTheyWereWithTheirUndoRedoViewAndPicks() {
+        val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first
+        val session = Session(block, "block", "C:/models/block.dittocad")
+        val opened = session.document
+        val steps = (1..4).map { n ->
+            session.change(session.part.adding("box $n", ExtrudeFeature(ProfileDefinition.Rectangle("$n mm", "5 mm"), "20 mm")).first)
+            session.document
+        }
+        session.undo()
+        session.undo()
+        session.view.select(Selection.Feature(FeatureId("F2")))
+        val camera = Camera(Vec3(1.0, 2.0, 3.0), 150.0, 0.5, 0.25)
+        session.view.camera = camera
+        var started = 0
+        val recovery = Recovery(folder) { 1_000L }
+        assertTrue(recovery.recover(workspace(session), IllegalStateException("broken")) { started++ }, "started again")
+        val reopened = workspace()
+        Recovery.restore(reopened, folder.resolve("recovery.properties"), EvaluateNow)
+        val again = reopened.documents.single()
+        assertEquals(session.document, again.document, "as it was")
+        assertEquals("C:/models/block.dittocad", again.place, "still to save where it was saved")
+        assertTrue(again.dirty, "with its changes unsaved")
+        assertEquals(session.view.selection, again.view.selection, "what was picked")
+        assertEquals(session.view.inPart to session.view.editing, again.view.inPart to again.view.editing, "where the user was")
+        // Where it looks from: the rest is the view's own settings, applied to any camera it is given.
+        val place = { seen: Camera -> listOf(seen.target, seen.distance, seen.yaw, seen.pitch) }
+        assertEquals(place(camera), place(again.view.camera), "its view as it was")
+        assertEquals(session.undoSteps, again.undoSteps, "the same steps to undo")
+        assertEquals(session.redoSteps, again.redoSteps, "the same steps to redo")
+        again.redo()
+        again.redo()
+        assertEquals(steps.last(), again.document, "redo replays the two undone")
+        repeat(steps.size) { again.undo() }
+        assertEquals(opened, again.document, "undo walks back to the document opened")
+        assertFalse(Recovery(folder) { 30_000L }.recover(workspace(session), IllegalStateException("again")) { started++ }, "not again")
+        assertEquals(1, started, "started once")
+    }
+}

@@ -40,6 +40,16 @@ class StepSolid(val name: String, val body: Body, val colour: Colour? = null, va
 class StepPart(val name: String, val solids: List<StepSolid>, val placements: List<Frame> = listOf(Frame.WORLD))
 
 /**
+ * A product to exchange in an assembly tree: a part of [solids] in its own coordinates, or an assembly of [uses], each
+ * the use of a product under its own name where the use's placement puts it in this product's coordinates. A product
+ * used more than once, as the source of linked instances is, is written once and used each time.
+ */
+class StepProduct(val name: String, val solids: List<StepSolid> = emptyList(), val uses: List<StepUse> = emptyList())
+
+/** One use of [product] in an assembly, under [name], standing where [placement] puts it. */
+class StepUse(val product: StepProduct, val name: String, val placement: Frame = Frame.WORLD)
+
+/**
  * Writes solids as a STEP file of AP242 (ISO 10303-242), the managed model-based 3D engineering protocol: each solid an
  * exact B-rep in millimetres, its faces on planes, cylinders, cones, spheres, tori and B-spline surfaces, its edges on
  * lines, circles, ellipses and B-spline curves, rational ones too, each as the kernel holds it; any other curve or surface
@@ -88,26 +98,52 @@ object StepExport {
         tolerance: Tolerance = Tolerance.DEFAULT,
         document: String? = null,
     ): String {
+        val uses = parts.flatMap { part ->
+            val product = StepProduct(part.name, part.solids)
+            part.placements.mapIndexed { index, at -> StepUse(product, if (index == 0) part.name else "${part.name} ${index + 1}", at) }
+        }
+        return writeTree(StepProduct(name, uses = uses), timestamp, tolerance, document)
+    }
+
+    /**
+     * The file for the assembly [root]: each product in the tree under it written once, a part with its solids, an
+     * assembly with its uses, nested as the tree nests them, so another system opens the same assemblies, and a product
+     * used again as one product used twice.
+     */
+    fun writeTree(root: StepProduct, timestamp: String, tolerance: Tolerance = Tolerance.DEFAULT, document: String? = null): String {
         val writer = StepWriter()
         val writing = Writing(writer, tolerance)
-        val shapes = parts.map { part ->
+        val products = ArrayList<StepProduct>()
+        val seen = HashSet<StepProduct>()
+        fun gather(product: StepProduct) {
+            if (!seen.add(product)) return
+            products += product
+            product.uses.forEach { gather(it.product) }
+        }
+        gather(root)
+        // Each product's solids first, so the context can state the accuracy they are written to.
+        val items = products.associateWith { product ->
             val origin = writing.placement(Frame.WORLD)
-            Triple(part, part.solids.flatMap { writing.solids(it) } + origin, origin)
+            product.solids.flatMap { writing.solids(it) } + origin to origin
         }
         val context = writing.context()
-        val assemblyOrigin = writing.placement(Frame.WORLD)
-        val assemblyShape = writer.add("SHAPE_REPRESENTATION", text(name), list(listOf(assemblyOrigin)), context)
         StepStyles.write(writer, writing.styled, context)
-        val assembly = writing.product(name, assemblyShape, category = "assembly") to assemblyShape
-        shapes.forEach { (part, items, origin) ->
-            val shape = writer.add("ADVANCED_BREP_SHAPE_REPRESENTATION", text(part.name), list(items), context)
-            val definition = writing.product(part.name, shape) to shape
-            part.placements.forEachIndexed { index, at ->
-                val onto = if (at == Frame.WORLD) assemblyOrigin else writing.placement(at)
-                writing.use(assembly, definition, if (index == 0) part.name else "${part.name} ${index + 1}", origin, onto)
+        val definitions = products.associateWith { product ->
+            val (held, origin) = items.getValue(product)
+            val type = if (product.solids.isEmpty()) "SHAPE_REPRESENTATION" else "ADVANCED_BREP_SHAPE_REPRESENTATION"
+            val shape = writer.add(type, text(product.name), list(held), context)
+            val category = if (product.uses.isEmpty()) "part" else "assembly"
+            Triple(writing.product(product.name, shape, category), shape, origin)
+        }
+        products.forEach { product ->
+            val (definition, shape, origin) = definitions.getValue(product)
+            product.uses.forEach { use ->
+                val (usedDefinition, usedShape, usedOrigin) = definitions.getValue(use.product)
+                val onto = if (use.placement == Frame.WORLD) origin else writing.placement(use.placement)
+                writing.use(definition to shape, usedDefinition to usedShape, use.name, usedOrigin, onto)
             }
         }
-        return finished(writer, name, timestamp, assembly.first, document)
+        return finished(writer, root.name, timestamp, definitions.getValue(root).first, document)
     }
 
     /** The file [writer] holds, with [document] embedded on the product [definition] when there is one. */
