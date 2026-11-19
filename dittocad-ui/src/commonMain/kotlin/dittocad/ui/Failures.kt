@@ -1,8 +1,10 @@
 package dittocad.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -10,12 +12,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -24,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -63,9 +68,21 @@ data class Failure(
     val fault: Boolean = false,
 )
 
-/** A change that may mend a failure, by its [label], and what it does. */
-class Fix(val label: String, val apply: () -> Unit) {
+/**
+ * A change that may mend a failure, by its [label], and what it does; its [role] says where its card shows it: the first
+ * of the fixes proper as the card's main button, the others beside it, and editing, suppressing or deleting what failed
+ * as small icons by the card's title.
+ */
+class Fix(val label: String, val role: FixRole = FixRole.FIX, val apply: () -> Unit) {
     override fun toString() = label
+}
+
+/** What a [Fix] is: a change that mends what failed, or one of the actions any feature has. */
+enum class FixRole(val icon: ImageVector?) {
+    FIX(null),
+    EDIT(Icons.Outlined.Edit),
+    SUPPRESS(Icons.Outlined.Block),
+    DELETE(Icons.Outlined.Delete),
 }
 
 /**
@@ -129,42 +146,36 @@ internal fun Session.rowProblem(element: ElementId): String? {
 }
 
 /**
- * What may mend [problem]: bring back what made the faces it reads, or pick faces in place of those gone with what made
- * them; move or turn a face as far as it goes, or size a blend as large as fits; change its value, edit or suppress
- * it, or undo.
+ * What may mend [problem], the likeliest first: bring back what made the faces it reads, or pick faces in place of
+ * those gone with what made them; move or turn a face as far as it goes, or size a blend as large as fits; take in the
+ * tangent edges; edit the parameter it reads. Then what any feature offers: edit, suppress or delete it. Editing opens
+ * it with the value it is made around ready to type over, so no fix only changes that value; undo is the title bar's.
  */
 private fun Session.fixesOf(problem: Problem): List<Fix> {
     val feature = part.featureOrNull(problem.feature)
     val parameter = problem.parameter?.let { name -> Fix("Edit $name") { goToParameter(name) } }
-    if (feature == null) return listOfNotNull(parameter, undoFix())
+    if (feature == null) return listOfNotNull(parameter)
     // A face it reads gone with the feature that made it suppressed comes back with that feature.
     val makers = feature.definition.facesRead.map { makerOf(FaceName(it.value)) }.distinct()
         .mapNotNull { part.featureOrNull(it) }.filter { it.suppressed }
     val restore = makers.map { maker -> Fix("Apply ${maker.name} again") { update(maker.id) { it.copy(suppressed = false) } } }
-    // Every one opens in full, its picks and values there to change (report 637), its value open to type over where
-    // that is what to change.
-    val edit = Fix("Edit ${feature.name}") { openFeatureEditor(feature.id) }
-    val value = leadingSize(feature.definition)?.let { field ->
-        Fix("Change its ${field.label.lowercase()}") { openFeatureEditor(feature.id, field) }
-    }
-    val suppress = Fix("Suppress ${feature.name}") { update(feature.id) { it.copy(suppressed = true) } }
-    val delete = Fix("Delete ${feature.name}") { delete(feature.id) }
+    // Every one opens in full, its picks and values there to change (report 637), the value it is made around open to
+    // type over.
+    val edit = Fix("Edit ${feature.name}", FixRole.EDIT) { openFeatureEditor(feature.id) }
+    val suppress = Fix("Suppress ${feature.name}", FixRole.SUPPRESS) { update(feature.id) { it.copy(suppressed = true) } }
+    val delete = Fix("Delete ${feature.name}", FixRole.DELETE) { delete(feature.id) }
     val farthest = farthestMoveFix(feature) ?: farthestTurnFix(feature) ?: largestBlendFix(feature)
     // A blend of edges picked alone may end where the edge it runs on into smoothly starts: taking those in mends it.
     val tangent = (feature.definition as? BlendFeature)?.takeIf { !it.chain && it.edgesNamed.isNotEmpty() }?.let { blend ->
         Fix(INCLUDE_TANGENT) { update(feature.id) { it.copy(definition = blend.copy(chain = true)) } }
     }
     // Each once, however many of what it reads are gone (report 588).
-    return (
-        listOf(edit) + restore + replaceFaceFixes(feature) +
-            listOfNotNull(parameter, farthest, tangent, value, suppress, delete, undoFix())
-        ).distinctBy { it.label }
+    return (restore + replaceFaceFixes(feature) + listOfNotNull(farthest, tangent, parameter, edit, suppress, delete))
+        .distinctBy { it.label }
 }
 
 /** The fix that has a blend take in the edges its edges run on into smoothly. */
 const val INCLUDE_TANGENT = "Include the tangent edges"
-
-private fun Session.undoFix(): Fix? = Fix("Undo") { undo() }.takeIf { canUndo }
 
 /** Refuses an edit the model cannot take: [problem] says why, until the next pick. */
 fun Session.refuse(problem: Problem) {
@@ -332,38 +343,64 @@ private fun Marker(session: Session, failure: Failure) = Surface(
 }
 
 /**
- * [failure] said: what failed, why where known, what may help where it says more than why, and its fixes as buttons.
- * Over the model it floats, as a card; in a panel, [inline], it is part of the panel, one surface for each failure
- * (owner report 587).
+ * [failure] said, as compact as it reads: what failed, with editing, suppressing or deleting it as small icons on the
+ * same line; why, where known; what may help where it says more than why; then its fixes as buttons, the likeliest
+ * first and filled. Over the model it floats, as a card; in a panel, [inline], it is part of the panel, one surface for
+ * each failure (owner report 587). Where the panel offers its feature's actions already, [actions] false leaves them
+ * off the card, so nothing is offered twice.
  */
 @Composable
-fun FailureCard(failure: Failure, modifier: Modifier = Modifier, inline: Boolean = false) {
+fun FailureCard(failure: Failure, modifier: Modifier = Modifier, inline: Boolean = false, actions: Boolean = true) {
     if (inline) {
-        FailureWords(failure, modifier.fillMaxWidth().testTag(FAILURE_CARD).padding(vertical = 4.dp))
+        FailureWords(failure, actions, modifier.fillMaxWidth().testTag(FAILURE_CARD).padding(vertical = 4.dp))
     } else {
         FloatingSurface(modifier.width(CARD_WIDTH).testTag(FAILURE_CARD)) {
-            FailureWords(failure, Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            FailureWords(failure, actions, Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
         }
     }
 }
 
 @Composable
-private fun FailureWords(failure: Failure, modifier: Modifier) {
+private fun FailureWords(failure: Failure, actions: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
+    // A fault of dittoCAD's own is reported in a click, the window and the document as they are with it.
+    val report = LocalReportFault.current?.takeIf { failure.fault }?.let { Fix(REPORT_IT) { it() } }
+    val (fixes, featureActions) = (listOfNotNull(report) + failure.fixes).partition { it.role == FixRole.FIX }
     Column(modifier) {
-        Text(failure.what, style = MaterialTheme.typography.titleSmall, color = colors.error)
-        failure.why?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(failure.what, style = MaterialTheme.typography.titleSmall, color = colors.error, modifier = Modifier.weight(1f))
+            if (actions) {
+                featureActions.forEach { fix ->
+                    InspectorAction(
+                        fix.label,
+                        fix.role.icon,
+                        destroys = fix.role == FixRole.DELETE,
+                        worded = false,
+                        modifier = Modifier.testTag(fix.label),
+                        onClick = fix.apply,
+                    )
+                }
+            }
+        }
+        failure.why?.let { Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 2.dp)) }
         // What may help, where it is not what the reason says already (report 588).
         failure.hint?.takeUnless { hint -> failure.why?.let { sameWords(it, hint) } == true }?.let {
-            Caption("Try: $it", Modifier.padding(top = 4.dp))
+            Caption("Try: $it", Modifier.padding(top = 2.dp))
         }
-        // A fault of dittoCAD's own is reported in a click, the window and the document as they are with it.
-        val report = LocalReportFault.current?.takeIf { failure.fault }?.let { Fix(REPORT_IT, it) }
-        val fixes = listOfNotNull(report) + failure.fixes
         if (fixes.isNotEmpty()) {
-            FlowRow(Modifier.padding(top = 4.dp)) {
-                fixes.forEach { fix ->
-                    TextButton(onClick = fix.apply, modifier = Modifier.testTag(fix.label).pointerTarget()) { Text(fix.label) }
+            FlowRow(
+                Modifier.padding(top = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                fixes.forEachIndexed { index, fix ->
+                    InspectorAction(
+                        fix.label,
+                        fix.role.icon,
+                        main = index == 0,
+                        modifier = Modifier.testTag(fix.label),
+                        onClick = fix.apply,
+                    )
                 }
             }
         }

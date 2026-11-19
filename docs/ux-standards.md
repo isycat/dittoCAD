@@ -695,6 +695,12 @@ Already built, each held by its test:
 - **The Parameters button.** Beside the plus at the top of the elements panel, a Parameters button (icon and tooltip)
   shows in the inspector the parameters of where the work is: the part or assembly picked, else the part being edited,
   else the document.
+- **No time limits on user interactions.** Nothing the user is doing ends because time passed: a value box, a drag, a
+  menu or a tool stays until the user ends it. A value typed in a box on the model is taken live once typing pauses and
+  the box stays open and focused; only Enter closes it, all it took one undo step. Escape cancels the whole edit: the
+  value from before the box opened comes back, the box closes, and nothing is left to undo or redo. A size that is only measured (not a
+  dimension yet) is taken on Enter alone. Timing only tells gestures apart (a long press, a double click) and fades a
+  notice: CodeHandleTapTest.
 - **Every handle's tap opens a number to type.** A tap on a handle opens its size where it is drawn; where no
   dimension shows it (a code volume's height on its top face), a value box opens at the handle, focused with the number
   selected, and Enter sets the handle to it: CodeHandleTapTest. A whole round face's handle keeps its side as the face

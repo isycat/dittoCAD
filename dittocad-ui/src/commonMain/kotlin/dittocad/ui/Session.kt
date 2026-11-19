@@ -274,6 +274,7 @@ class Session(
             toolStart = null
             dragInTool = null
             gestureStart = null
+            typed.forget()
             if (start != document) show(start) else settle()
         }
     }
@@ -320,6 +321,41 @@ class Session(
             future = emptyList()
         }
         settle()
+    }
+
+    /** What a value box opened on the model takes live, until it closes: one edit, or none. */
+    val typed = TypedEdit()
+
+    /** What a value box opened on the model takes live, from [begin] to [end]: one edit to undo, or, cancelled, none. */
+    inner class TypedEdit {
+        // Where the box began: the document, the newest step undo had, and what redo had.
+        private var from: Triple<Document, Step?, List<Step>>? = null
+
+        fun begin() {
+            from = Triple(document, past.lastOrNull(), future)
+        }
+
+        /** Forgets it, as a tool cancelled with the box has taken back all itself. */
+        internal fun forget() {
+            from = null
+        }
+
+        /**
+         * The box closed: [kept], all it took is one edit to undo; not (Escape), the document goes back to how it was as
+         * the box opened, nothing left to undo or redo.
+         */
+        fun end(kept: Boolean) {
+            val (start, newest, redo) = from ?: return
+            from = null
+            // Undone past where it began while it was open: what is left is the history's own.
+            val depth = past.indexOfLast { it === newest } + 1
+            if (newest != null && depth == 0) return
+            val began = past.getOrNull(depth)
+            past = past.take(depth) + listOfNotNull(began?.takeIf { kept && start != document })
+            if (kept) return
+            future = redo
+            if (start != document) show(start)
+        }
     }
 
     // Whether the document as it is was last evaluated as a step of a drag: cuts may be out of their order, clashes as before it.
@@ -860,7 +896,7 @@ class Session(
                 clashSearch = null
                 println(
                     "clash search: ${asked.pairs} pairs of parts, ${asked.exact} pairs of bodies intersected exactly, " +
-                        "${asked.touching} only touching by their meshes, ${clashing?.clashes?.size ?: 0} clashes, " +
+                        "${asked.apart} apart by their meshes, ${clashing?.clashes?.size ?: 0} clashes, " +
                         "${started.elapsedNow().inWholeMilliseconds} ms",
                 )
             } else {
@@ -1049,25 +1085,6 @@ class Session(
         return previous.withSketchesOf(sketched)
     }
 
-    /** [this] result with the sketches of [sketched] over its own, standing for the part it was made of. */
-    private fun PartResult.withSketchesOf(sketched: PartResult) = withSketchesOf(sketched.evaluation)
-
-    private fun PartResult.withSketchesOf(sketched: Evaluation) =
-        PartResult(part, shared, evaluation.withSketchesOf(sketched), scene, colours, meshes, painting, making, reflected)
-
-    /**
-     * [body]'s mesh where it is another body moved rigidly ([Body.motion]), as an element moved or a file's solid placed
-     * is: that body's mesh, from [sources], meshed for this evaluation, or [kept] from the last, moved. Its source is
-     * meshed once however many times and wherever it is placed. Null where it is not moved, or its source has a face
-     * the mesher refuses, which its own meshing names.
-     */
-    private fun movedMeshOf(body: Body, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>): BodyMesh? {
-        val source = body.motion?.source ?: return null
-        val mesh = sources[source] ?: kept[source] ?: return null
-        sources[source] = mesh
-        return mesh.movedTo(body)
-    }
-
     /**
      * What evaluating [part] with the document's parameters [shared] found, and its scene, coloured from [colours] along
      * the palette; with each element's scene for editing in place made when it is first wanted: one per element at most.
@@ -1199,3 +1216,22 @@ private fun measurePicked(parts: Collection<Session.PartResult>, picked: List<Pa
  */
 private fun keepSources(bodies: Collection<Body>, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>) =
     bodies.forEach { body -> body.motion?.source?.let { source -> kept[source]?.let { sources.getOrPut(source) { it } } } }
+
+/** [this] result with the sketches of [sketched] over its own, standing for the part it was made of. */
+private fun Session.PartResult.withSketchesOf(sketched: Session.PartResult) = withSketchesOf(sketched.evaluation)
+
+private fun Session.PartResult.withSketchesOf(sketched: Evaluation) =
+    Session.PartResult(part, shared, evaluation.withSketchesOf(sketched), scene, colours, meshes, painting, making, reflected)
+
+/**
+ * [body]'s mesh where it is another body moved rigidly ([Body.motion]), as an element moved or a file's solid placed
+ * is: that body's mesh, from [sources], meshed for this evaluation, or [kept] from the last, moved. Its source is
+ * meshed once however many times and wherever it is placed. Null where it is not moved, or its source has a face
+ * the mesher refuses, which its own meshing names.
+ */
+private fun movedMeshOf(body: Body, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>): BodyMesh? {
+    val source = body.motion?.source ?: return null
+    val mesh = sources[source] ?: kept[source] ?: return null
+    sources[source] = mesh
+    return mesh.movedTo(body)
+}

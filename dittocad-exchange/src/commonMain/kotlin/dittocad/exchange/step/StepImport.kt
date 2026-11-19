@@ -2,6 +2,7 @@ package dittocad.exchange.step
 
 import dittocad.kernel.Tasks
 import dittocad.kernel.boolean.withSeamsMerged
+import dittocad.kernel.boolean.withSharedEdgesSeparated
 import dittocad.kernel.boolean.withSplitEdgesJoined
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.Finding
@@ -139,7 +140,8 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             }
             // A writer's loose fit of an edge where two faces meet is laid on the curve they meet in;
             // a curve it wrote in pieces between the same faces, as a circle in two arcs, is read as the one curve.
-            val body = Body(outer + voids).withEdgesOnTheirFaces(tolerance).withSeamsMerged(tolerance).withSplitEdgesJoined(tolerance)
+            val body = Body(outer + voids).withSharedEdgesSeparated().withEdgesOnTheirFaces(tolerance).withSeamsMerged(tolerance)
+                .withSplitEdgesJoined(tolerance)
             // A solid's own accuracy is known once its faces' edges are gauged, which the check does on its way.
             val worked = { read: Body ->
                 Tolerance(

@@ -1,9 +1,13 @@
 package dittocad.ui
 
+import dittocad.model.document.Element
 import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
 import dittocad.model.document.Part
+import dittocad.model.document.SketchFeature
 import dittocad.model.document.adding
 import dittocad.model.document.renumbered
+import dittocad.model.evaluation.FeatureOutcome
 
 /**
  * A part copied, pasted anywhere outside a sketch as a part of its own beside the rest, named for it (owner report 239).
@@ -67,10 +71,37 @@ fun Session.copyPiece(): Copied? = when (val picked = view.selection) {
             Part(elements = part.elements.filter { it.id in inside }, features = part.features.filter { it.element in inside }),
         )
     }
-    is Selection.Feature -> part.featureOrNull(picked.id)?.let {
-        CopiedPieces(part, picked, Part(features = listOf(it)))
+    is Selection.Feature -> part.featureOrNull(picked.id)?.let { feature ->
+        val with = ownedBy(feature)
+        if (with.isEmpty()) {
+            CopiedPieces(part, picked, Part(features = listOf(feature)))
+        } else {
+            // A volume with what is its own, its sketches and what acts on it alone, copied as one composite element
+            // holding them all, named for it: what they name of each other names the copies.
+            val holder = Element(ElementId("E${part.nextElement}"), feature.name)
+            val held = (listOf(feature) + with).sortedBy { part.features.indexOf(it) }.map { it.copy(element = holder.id) }
+            CopiedPieces(part, Selection.Element(holder.id), Part(elements = listOf(holder), features = held))
+        }
     }
     else -> null
+}
+
+/**
+ * What is [volume]'s own, at its level: the sketches it is made from, and each feature after it that acts on its volumes
+ * alone, adding nothing of its own (a fillet, a shell, a face's extension or cut, a cut of it alone).
+ */
+private fun Session.ownedBy(volume: Feature): List<Feature> {
+    val order = evaluation.order
+    val at = order.indexOf(volume.id).takeIf { it >= 0 } ?: return emptyList()
+    val sketches = volume.definition.sketchesRead.mapNotNull(part::featureOrNull)
+        .filter { it.element == volume.element && it.definition is SketchFeature }
+    val acting = part.features.filter { feature ->
+        val done = evaluation.outcomes[feature.id] as? FeatureOutcome.Done
+        val touched = done?.let { it.modified + it.removed }.orEmpty()
+        feature.element == volume.element && order.indexOf(feature.id) > at && done != null && done.created.isEmpty() &&
+            touched.isNotEmpty() && touched.all { it.creator == volume.id }
+    }
+    return sketches + acting
 }
 
 /**

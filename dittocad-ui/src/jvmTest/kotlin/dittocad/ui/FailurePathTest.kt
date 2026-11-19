@@ -37,18 +37,18 @@ class FailurePathTest {
         assertEquals(Units.written(session.evaluation.problems.single().said), failure.why, "why, as the model said it, nothing added")
         assertTrue(failure.at.isNotEmpty() || failure.faces.isNotEmpty(), "where on the model")
         assertEquals(
+            // The likeliest fix first, then the feature's own actions; no Undo, and no fix that only opens its value,
+            // which Edit does already.
             listOf(
-                "Edit ${chamfer.name}",
-                LARGEST,
-                INCLUDE_TANGENT,
-                "Change its distance",
-                "Suppress ${chamfer.name}",
-                "Delete ${chamfer.name}",
-                "Undo",
+                LARGEST to FixRole.FIX,
+                INCLUDE_TANGENT to FixRole.FIX,
+                "Edit ${chamfer.name}" to FixRole.EDIT,
+                "Suppress ${chamfer.name}" to FixRole.SUPPRESS,
+                "Delete ${chamfer.name}" to FixRole.DELETE,
             ),
-            failure.fixes.map { it.label },
+            failure.fixes.map { it.label to it.role },
         )
-        failure.fixes.single { it.label == "Change its distance" }.apply()
+        failure.fixes.single { it.label == "Edit ${chamfer.name}" }.apply()
         assertEquals(Opening(chamfer.id, SizeField.DISTANCE), session.view.opening, "its distance open to type")
         session.failures().single().fixes.single { it.label == "Suppress ${chamfer.name}" }.apply()
         assertEquals(emptyList(), session.failures(), "suppressed, nothing fails")

@@ -289,8 +289,10 @@ fun NumberField(
     takesUnchanged: Boolean = false,
     name: (@Composable (Modifier) -> Unit)? = null,
     placeholder: String? = null,
+    onEntered: () -> Unit = {},
 ) {
     val edit = rememberValueEdit(definition, definition, check, onCommit, takesUnchanged)
+    edit.onEntered = onEntered
     val result = edit.result
     val goTo = LocalGoToParameter.current
     // Opened for what was just made: it takes the keyboard, its value selected; let go, nothing just made is open.

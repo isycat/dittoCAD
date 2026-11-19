@@ -13,7 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * dittoCAD asks once, in a bar under its title bar, whether the dittoCAD running now should open .dittocad and .stepx
+ * dittoCAD asks once, in a bar under its title bar, whether the dittoCAD running now should open .dittocad, .step, .stp and .stepx
  * files on a double click; "Don't ask again" is kept, and shown in Settings (report 298).
  */
 @OptIn(ExperimentalTestApi::class)

@@ -86,12 +86,14 @@ class CopyPiecesTest {
     }
 
     @Test
-    fun aVolumePastesBesideItsOriginal() {
+    fun aVolumePastesBesideItsOriginalWithTheSlotsCutInItAlone() {
         bracket.view.select(Selection.Feature(FeatureId("F1")))
         copyThenPaste()
-        val copy = bracket.part.features.last()
-        assertEquals(Selection.Feature(copy.id), bracket.view.selection)
-        assertEquals(bracket.part.feature(FeatureId("F1")).definition, copy.definition)
-        assertEquals(null, copy.element)
+        val element = (bracket.view.selection as? Selection.Element)?.id ?: error("pasted as ${bracket.view.selection}")
+        assertEquals(null, bracket.part.elementsById.getValue(element).parent)
+        val inside = bracket.part.features.filter { it.element == element }
+        assertEquals(bracket.part.feature(FeatureId("F1")).definition, inside.first().definition)
+        assertEquals(listOf("plate", "slots"), inside.map { it.name.substringBefore(" ") })
+        assertTrue(bracket.evaluation.problems.isEmpty(), "${bracket.evaluation.problems}")
     }
 }

@@ -1,10 +1,12 @@
 package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -35,7 +37,8 @@ private const val FOOT = 1.2
  * sliver off, and moved up was refused.
  */
 class ChamferedNutTest {
-    private fun nut(high: Double): Body {
+    /** The nut [high], its cone crossing the top [touch] out from the axis: at [FLAT], touching each flat. */
+    private fun nut(high: Double, touch: Double = FLAT): Body {
         val corner = FLAT / cos(PI / CORNERS)
         val hexagon = (0 until CORNERS).map { Vec2(corner * cos(it * 2 * PI / CORNERS), corner * sin(it * 2 * PI / CORNERS)) }
         val prism = Solids.extrude(Profile.polygon(hexagon), Frame.WORLD, high, "p").orThrow()
@@ -45,10 +48,10 @@ class ChamferedNutTest {
             listOf(
                 Vec2(0.0, -1.0),
                 Vec2(wide, -1.0),
-                Vec2(wide, HIGH - (wide - FLAT) * slope),
+                Vec2(wide, HIGH - (wide - touch) * slope),
                 Vec2(
                     0.0,
-                    HIGH + FLAT * slope,
+                    HIGH + touch * slope,
                 ),
             ),
         )
@@ -88,5 +91,21 @@ class ChamferedNutTest {
         val down = Shells.moveFace(body, top.name, -by).orThrow()
         // Where the circle touched the flat, the corner is found again only as near as the touch allows.
         assertMovesBack(body, top.name, -by, down, near = TOUCH)
+    }
+
+    /**
+     * One piece of the cone moved is the whole cone moved: its pieces meet only at the points where its circle touches
+     * the flats, and one moved alone could meet the next nowhere, the two lying parallel. Out, the circle crosses the
+     * flats and the top meets each along a short edge; in, it comes away from them and the pieces join round the top.
+     * Each is the nut with the cone that much further out or in: along the top, by the move over the sine of its slope.
+     */
+    @Test
+    fun aPieceOfTheConeMovedIsTheWholeConeMoved() = listOf(0.05, -0.05, 0.3, -0.3).forEach { by ->
+        val body = nut(HIGH)
+        val piece = body.faces.first { it.surface is Cone }
+        val moved = Shells.moveFace(body, piece.name, by).orThrow()
+        assertEquals(emptyList(), BodyCheck.findings(moved).map { it.message }, "a piece of the cone moved $by: the check")
+        val built = nut(HIGH, FLAT + by / sin(PI / CORNERS))
+        assertNear(checkedProperties(built).volume, checkedProperties(moved).volume, what = "a piece of the cone moved $by")
     }
 }

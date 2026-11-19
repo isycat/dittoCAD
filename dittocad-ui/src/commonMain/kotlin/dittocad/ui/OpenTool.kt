@@ -199,8 +199,13 @@ val LocalKeys = staticCompositionLocalOf<(String) -> String?> { { null } }
  */
 @Composable
 internal fun ToolHead(session: Session, tool: OpenTool) {
-    Heading(tool.title, Modifier.testTag(TOOL_PANEL))
-    Caption(tool.says, Modifier.padding(vertical = 4.dp))
+    // A feature open as a tool is named by the panel's title already: its kind again under it says nothing more.
+    if (tool is OpenTool.Operation) {
+        Caption(tool.says, Modifier.padding(vertical = 4.dp).testTag(TOOL_PANEL))
+    } else {
+        Heading(tool.title, Modifier.testTag(TOOL_PANEL))
+        Caption(tool.says, Modifier.padding(vertical = 4.dp))
+    }
     ToolButtons(session, tool)
 }
 

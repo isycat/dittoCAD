@@ -8,8 +8,10 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.exchange.SketchDxf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -168,6 +170,21 @@ class PartFilesTest {
         assertTrue(!document.dirty, "saved")
     }
 
+    /** Files dropped on the window open a tab each, in order; what dittoCAD does not open is passed over. */
+    @Test
+    fun filesDroppedOpenATabEach() = runBlocking {
+        files.stored["lid.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
+        files.stored["base.dittocad"] = DocumentFormat.encode(Document.of(SampleModel.document()))
+        partFiles.openDropped(listOf("lid.dittocad", "notes.txt", "base.dittocad"))
+        val serving = launch { partFiles.serve() }
+        withTimeout(DROP_TIME) { while (workspace.documents.size < 3) delay(10) }
+        serving.cancel()
+        assertEquals(listOf(SampleModel.TITLE, "lid", "base"), workspace.documents.map { it.title })
+        assertEquals(null, partFiles.failure, "the text file passed over, not refused")
+        assertEquals(java.io.File("/tmp/a b.step").path, pathOf("file:/tmp/a%20b.step"), "a URI as the system writes it")
+        assertEquals("/tmp/c.stp", pathOf("/tmp/c.stp"), "a plain path")
+    }
+
     /** A file the system names to open, as a double click on it does, opens as the Open command would open it (298). */
     @Test
     fun aFileNamedToOpenOpensOnceAndIsRemembered() = runBlocking {
@@ -319,3 +336,5 @@ class PartFilesTest {
         assertEquals("bracket.stepx", checkNotNull(workspace.front).place)
     }
 }
+
+private const val DROP_TIME = 30_000L

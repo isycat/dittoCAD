@@ -48,20 +48,22 @@ fun InspectorButtons(content: @Composable FlowRowScope.() -> Unit) = FlowRow(
 /**
  * One of the inspector's actions: its icon and, where [worded], its name, as the action bar and the menus draw the same
  * command, all of one height and one plain look; its [tip], or its name where it has only its icon, says in a tooltip
- * what it does. One that [destroys] what it acts on turns the error colour as the pointer is over it.
+ * what it does. One that [destroys] what it acts on turns the error colour as the pointer is over it; the [main] one
+ * of a few answers, as a failure's best fix, is filled in the accent.
  */
 @Composable
 fun InspectorAction(
     title: String,
-    icon: ImageVector,
+    icon: ImageVector?,
     enabled: Boolean = true,
     destroys: Boolean = false,
     worded: Boolean = true,
     tip: String? = null,
     modifier: Modifier = Modifier,
+    main: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val action = @Composable { ActionChip(title, icon, enabled, destroys, worded, modifier, onClick) }
+    val action = @Composable { ActionChip(title, icon, enabled, destroys, worded, main, modifier, onClick) }
     val said = tip ?: title.takeIf { !worded }
     if (said == null) action() else HoverTooltip(tooltip = { Tip(said) }, content = action)
 }
@@ -69,10 +71,11 @@ fun InspectorAction(
 @Composable
 private fun ActionChip(
     title: String,
-    icon: ImageVector,
+    icon: ImageVector?,
     enabled: Boolean,
     destroys: Boolean,
     worded: Boolean,
+    main: Boolean,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
@@ -80,6 +83,7 @@ private fun ActionChip(
     val hovered by interaction.collectIsHoveredAsState()
     val colours = MaterialTheme.colorScheme
     val tint = when {
+        main -> colours.onPrimaryContainer
         hovered && enabled && destroys -> colours.error
         hovered && enabled -> colours.onSurface
         else -> colours.onSurfaceVariant
@@ -88,8 +92,15 @@ private fun ActionChip(
         modifier
             .height(ACTION_HEIGHT)
             .alpha(if (enabled) 1f else DISABLED)
-            .background(if (hovered && enabled) colours.surfaceVariant else colours.surface, MaterialTheme.shapes.small)
-            .border(1.dp, colours.outlineVariant, MaterialTheme.shapes.small)
+            .background(
+                when {
+                    main -> if (hovered && enabled) colours.primary.copy(alpha = MAIN_HOVER) else colours.primaryContainer
+                    hovered && enabled -> colours.surfaceVariant
+                    else -> colours.surface
+                },
+                MaterialTheme.shapes.small,
+            )
+            .border(1.dp, if (main) colours.primaryContainer else colours.outlineVariant, MaterialTheme.shapes.small)
             .hoverable(interaction)
             .pointerTarget()
             .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
@@ -97,7 +108,7 @@ private fun ActionChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Icon(icon, title.takeIf { !worded }, Modifier.size(ACTION_ICON), tint = tint)
+        icon?.let { Icon(it, title.takeIf { !worded }, Modifier.size(ACTION_ICON), tint = tint) }
         if (worded) Text(title, style = MaterialTheme.typography.labelMedium, color = tint)
     }
 }
@@ -136,6 +147,7 @@ private val ACTION_HEIGHT = 28.dp
 private val ACTION_ICON = 16.dp
 private val ACTION_GAP = 6.dp
 private const val DISABLED = 0.38f
+private const val MAIN_HOVER = 0.45f
 
 /** What the commands and the inspector's actions on links and on what shows call themselves, alike wherever drawn. */
 const val UNLINK_TITLE = "Unlink"

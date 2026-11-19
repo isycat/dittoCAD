@@ -175,7 +175,12 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
             val sideButtons = Modifier.pointerInput(workspace) { stepOnSideButtons(workspace) }
                 .pointerInput(typingPlace) { confirmOnPressOff(typingPlace, home) }
                 .pointerInput(workspace) { keyboardStaysHome(workspace, home) }
-            Surface(Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons), color = MaterialTheme.colorScheme.background) {
+            // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab.
+            val drops = workspace.files?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
+            Surface(
+                Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons).then(drops),
+                color = MaterialTheme.colorScheme.background,
+            ) {
                 Box {
                     Column(Modifier.fillMaxSize()) {
                         DittoTitleBar(workspace, window, icon)

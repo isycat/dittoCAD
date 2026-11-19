@@ -16,8 +16,8 @@ interface FileOpeners {
     fun takeThem()
 
     companion object {
-        /** The files dittoCAD offers to open: its documents, and STEP files that carry one. */
-        val EXTENSIONS = listOf(FileForm.PART.extension, FileForm.STEPX.extension)
+        /** The files dittoCAD offers to open: its documents, STEP files in either spelling, and STEP files that carry a document. */
+        val EXTENSIONS = listOf(FileForm.PART.extension, FileForm.STEP.extension, "stp", FileForm.STEPX.extension)
     }
 }
 
@@ -33,7 +33,8 @@ class FileTypesOffer(
     private val away: CoroutineDispatcher = Dispatchers.Default,
 ) {
     /** What the bar asks. */
-    val question = "Make this dittoCAD open ${FileOpeners.EXTENSIONS.joinToString(" and ") { ".$it" }} files when you double-click them?"
+    val question = "Make this dittoCAD open ${FileOpeners.EXTENSIONS.dropLast(1).joinToString(", ") { ".$it" }} and " +
+        ".${FileOpeners.EXTENSIONS.last()} files when you double-click them?"
 
     /** Whether the offer is made at all, as Settings shows it; on at first. */
     var offering: Boolean by mutableStateOf(preferences[OFFER_FILE_TYPES] != "off")

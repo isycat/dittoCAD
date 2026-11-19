@@ -2,6 +2,7 @@ package dittocad.kernel.boolean
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.pointAt
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -188,4 +189,15 @@ private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>): List<Face>
         val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(moved.getValue(it.edge), it.forward) }) }
         Face(face.surface, face.forward, loops, face.name, face.origins)
     }
+}
+
+/**
+ * This solid with each edge more than two of its faces share, as a file writes the pieces of a part that touch only
+ * along a line, made one edge for each two faces that close a shell there ([separateAtSharedEdges]): each face then
+ * meets one other across each of its edges, and moves as any face does. This very solid where no edge is so shared,
+ * or where its faces do not pair round it.
+ */
+fun Body.withSharedEdgesSeparated(): Body {
+    val separated = outcomeOf { separateAtSharedEdges(faces) }.orNull() ?: return this
+    return if (separated === faces) this else Body(separated, motion)
 }

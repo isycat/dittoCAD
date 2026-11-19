@@ -581,9 +581,6 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         }
     }
     FeatureButtons(session, id, feature.suppressed)
-    watched(session, id) {
-        session.evaluation.outcomes[id] as? FeatureOutcome.Failed
-    }?.let { FailureCard(session.failureOf(it.problem), inline = true) }
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     when (val definition = feature.definition) {
         is ExtrudeFeature -> ExtrudeEditor(session, feature.id, definition, face)
@@ -608,6 +605,11 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         // Only read from an older file, and made a link as it opens: nothing to edit.
         is FaceConstraintFeature -> Unit
     }
+    // Why it failed under the values that make it, so the one typed first stays at the top; its edit, suppress and
+    // delete are the buttons above already.
+    watched(session, id) {
+        session.evaluation.outcomes[id] as? FeatureOutcome.Failed
+    }?.let { FailureCard(session.failureOf(it.problem), inline = true, actions = false) }
     // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
     FaceRotations(session, feature, face?.let { FaceReference(it.face.name.value) })
     if (face == null) StandingFields(session, Selection.Feature(feature.id))

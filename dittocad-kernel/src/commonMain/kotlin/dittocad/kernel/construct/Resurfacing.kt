@@ -198,6 +198,8 @@ internal class Resurfacing(
         body.edges.flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }.groupBy({ it.first }, { it.second })
     }
 
+    private val pieces by lazy { Pieces(surfaces, tolerance, facesAt, edgesAt) }
+
     private val surfaces: Map<Face, Surface> = body.faces.associateWith(move::surfaceOf)
 
     /**
@@ -233,8 +235,10 @@ internal class Resurfacing(
         val splitting = move.flips && depth < LEVELS
         when {
             vertex in given.placed.corners || (facesAt.getValue(vertex).all(::stays) && vertex !in rejoinedAt) -> vertex
+            depth > 0 && vertex !in rejoinedAt && pieces.laidCorner(facesAt.getValue(vertex), vertex.position) ->
+                Vertex(vertex.position)
             splitting && facesAt.getValue(vertex).size == CornerSplits.SPLIT ->
-                outcomeOf { meeting(vertex) }.orNull()?.takeUnless { vertex !in unsplit && piecesAcross(vertex) }
+                outcomeOf { meeting(vertex) }.orNull()?.takeUnless { vertex !in unsplit && pieces.across(vertex) }
                     ?.takeIf { touching.onCurves(vertex, it) }
                     ?.let(::Vertex)
                     ?: Vertex(vertex.position).also { unmet += vertex }
@@ -246,28 +250,6 @@ internal class Resurfacing(
                 Vertex(vertex.position).also { lost[vertex] = refused }
             }
             else -> Vertex(partedAt(vertex)?.let(::refuseParted) ?: meeting(vertex))
-        }
-    }
-
-    /**
-     * Whether two of the four faces at [vertex] across from each other are pieces of one surface, as a chamfered nut's
-     * cone either side of where its top circle touches a flat. Their three surfaces meet at two points once the top or the
-     * flat moves, one each side, or the circle comes away from the flat, so the corner splits even where it finds one.
-     * Four pieces of surfaces two by two across, as the quarters of a bend, meet where two seams cross, and stay so.
-     */
-    private fun piecesAcross(vertex: Vertex): Boolean = facesAt.getValue(vertex).any { face ->
-        val across = pieceAcross(vertex, face) ?: return@any false
-        // Where the other two are pieces of one surface too, as four quarters of a tube's bend, two seams cross there.
-        val others = facesAt.getValue(vertex).filter { it !== face && it !== across }
-        others.size != 2 || !coincident(others.first(), others.last(), tolerance)
-    }
-
-    /** The face at [vertex] across from [face], sharing no edge with it there, where it is a piece of [face]'s surface. */
-    private fun pieceAcross(vertex: Vertex, face: Face): Face? {
-        val at = edgesAt.getValue(vertex)
-        return facesAt.getValue(vertex).firstOrNull { other ->
-            other !== face && at.none { it in face.edges && it in other.edges } && other.forward == face.forward &&
-                coincident(face, other, tolerance)
         }
     }
 
@@ -793,7 +775,7 @@ internal class Resurfacing(
      */
     private fun towards(corner: Vertex, three: List<Face>): Vec3 {
         val (first, middle, last) = three
-        if (pieceAcross(corner, middle) == null) return corner.position
+        if (pieces.acrossFrom(corner, middle) == null) return corner.position
         val sides = listOf(first, last).map { other ->
             edgesAt.getValue(corner).single { it in middle.edges && it in other.edges }.let { edge ->
                 val t = if (edge.startVertex === corner) edge.start else edge.end
@@ -965,8 +947,9 @@ internal class Resurfacing(
      * line they meet smoothly on; null where they cross and meet anew.
      */
     private fun carried(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
-        (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b, tolerance)) move.smooth(edge, a, b, start, end) else null)
-            ?.let { spanOf(it, start, end, edge.isClosed, tolerance) }
+        pieces.laidSeam(edge, a, b, start, end)
+            ?: (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b, tolerance)) move.smooth(edge, a, b, start, end) else null)
+                ?.let { spanOf(it, start, end, edge.isClosed, tolerance) }
 
     /**
      * [edge]'s own curve from [start] to [end], the way it ran; null where the curve does not reach both, or they have
@@ -1648,3 +1631,62 @@ private const val PAST_SETTLE = 8
 
 /** Halvings that narrow where the moved face is crossed to well below the tolerance. */
 private const val PAST_HALVINGS = 50
+
+/**
+ * Pieces of one surface at the corners of a body under a move: two across a corner from each other, and the corners
+ * and seams a change on the way made between such pieces, already where the surfaces as moved put them
+ * ([CornerSplits]). Pieces of one surface and a third face meet along a whole curve, and a search from such a corner
+ * slides along it, off the seam the change made; the seam itself, carried again, would stand off the pieces by the
+ * move once more.
+ */
+private class Pieces(
+    private val surfaces: Map<Face, Surface>,
+    private val tolerance: Tolerance,
+    private val facesAt: Map<Vertex, List<Face>>,
+    private val edgesAt: Map<Vertex, List<Edge>>,
+) {
+    /**
+     * Whether two of the four faces at [vertex] across from each other are pieces of one surface, as a chamfered nut's
+     * cone either side of where its top circle touches a flat. Their three surfaces meet at two points once the top or the
+     * flat moves, one each side, or the circle comes away from the flat, so the corner splits even where it finds one.
+     * Four pieces of surfaces two by two across, as the quarters of a bend, meet where two seams cross, and stay so.
+     */
+    fun across(vertex: Vertex): Boolean = facesAt.getValue(vertex).any { face ->
+        val across = acrossFrom(vertex, face) ?: return@any false
+        // Where the other two are pieces of one surface too, as four quarters of a tube's bend, two seams cross there.
+        val others = facesAt.getValue(vertex).filter { it !== face && it !== across }
+        others.size != 2 || !coincident(others.first(), others.last(), tolerance)
+    }
+
+    /** The face at [vertex] across from [face], sharing no edge with it there, where it is a piece of [face]'s surface. */
+    fun acrossFrom(vertex: Vertex, face: Face): Face? {
+        val at = edgesAt.getValue(vertex)
+        return facesAt.getValue(vertex).firstOrNull { other ->
+            other !== face && at.none { it in face.edges && it in other.edges } && other.forward == face.forward &&
+                coincident(face, other, tolerance)
+        }
+    }
+
+    /** Whether [at], a corner of [faces], two of them pieces of one surface, lies on every one of their moved surfaces. */
+    fun laidCorner(faces: List<Face>, at: Vec3): Boolean {
+        val pieces = faces.indices.any { i -> (i + 1 until faces.size).any { oneSurface(faces[i], faces[it], at) } }
+        return pieces && faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear }
+    }
+
+    /**
+     * [edge]'s own curve from [start] to [end], where its faces [a] and [b] are pieces of one surface and the curve runs
+     * through both corners and lies on the pieces as moved; null where not.
+     */
+    fun laidSeam(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? {
+        if (!oneSurface(a, b, edge.midpoint)) return null
+        val (curve, from, to) = tried { spanOf(edge.curve, start, end, edge.isClosed, tolerance) } ?: return null
+        val through = curve.point(from).distanceTo(start) <= tolerance.linear && curve.point(to).distanceTo(end) <= tolerance.linear
+        val middle = curve.point((from + to) / 2)
+        val on = listOf(a, b).all { abs(surfaces.getValue(it).signedDistance(middle)) <= tolerance.linear }
+        return Triple(curve, from, to).takeIf { through && on }
+    }
+
+    /** Whether [a] and [b] lie on one surface, asked beside [near]: a corner or seam made on the moved surfaces lies off their own. */
+    private fun oneSurface(a: Face, b: Face, near: Vec3): Boolean =
+        a.surface.coincidesWith(b.surface, tolerance, a.surface.point(a.surface.parameters(near)))
+}

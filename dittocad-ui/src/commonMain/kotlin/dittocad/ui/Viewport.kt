@@ -290,7 +290,14 @@ private fun SizesAndHandles(
             Following(follows, aim, over, sized, handles)
         }
     }.value
-    if (found == null || !found.follows) return
+    if (found == null || !found.follows) {
+        // Nothing on the model to open what was just made in, as a fillet that failed as made shows no size: the
+        // inspector opens it, so what is typed next is still that value.
+        session.view.opening?.takeIf { it.onModel == null && !session.evaluating }?.let { opening ->
+            LaunchedEffect(opening) { session.view.opening = opening.copy(onModel = false) }
+        }
+        return
+    }
     SideEffect { PanelWork.seen("SizesAndHandles") }
     val (width, height) = size
     val (_, aim, over, sized) = found
@@ -343,6 +350,9 @@ private fun SizesAndHandles(
         typing = { session.view.reaching = null },
         // Escape discards and exits (owner): in the field a tool opened with, it cancels the tool too, not the field alone.
         escaped = { if (session.toolOpen) session.cancelTool() },
+        // All a value box on the model takes live is one edit; Escape takes it all back, leaving nothing to undo.
+        opened = session.typed::begin,
+        closed = session.typed::end,
     )
     session.view.reaching?.let { waiting ->
         // Ctrl taken or let go, or the view moved, with the pointer still: where a click would go is found again.

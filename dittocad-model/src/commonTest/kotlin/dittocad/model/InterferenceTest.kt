@@ -17,6 +17,7 @@ import dittocad.numbers.Rational
 import dittocad.numbers.Real
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Parts placed into each other's space are found to clash, by how much; parts only touching are not. */
@@ -194,13 +195,12 @@ class InterferenceTest {
     }
 
     /**
-     * Parts that only touch never reach the kernel's exact intersection: their meshes, as the view draws them, hold no
-     * point of either inside the other deeper than twice the meshes' chord tolerance. Six cubes in a row, each face to
-     * face with the next, and a seventh half into the first: of the six pairs whose boxes meet, one is intersected
-     * exactly (Support Wabeco: touching parts' exact B-spline intersections held a core 26 s, owner report 572).
+     * Whatever the threshold, parts whose meshes touch are intersected exactly, so an overlap thinner than the threshold
+     * is still found and counted, never passed over unsaid. Six cubes in a row, each face to face with the next, and a
+     * seventh half into the first; a part whose box meets another's but whose mesh stays apart is never intersected.
      */
     @Test
-    fun partsThatOnlyTouchAreNeverIntersectedExactly() {
+    fun touchingPartsAreIntersectedExactlyAtAnyThreshold() {
         val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
         val row = (2..7).fold(Document().updatingPart(p1) { it.adding("cube", cube).first }) { built, _ ->
             built.addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
@@ -209,17 +209,62 @@ class InterferenceTest {
         val placements = ids.drop(1).dropLast(1).mapIndexed { index, id -> id to Transform.translation(Vec3(10.0 * (index + 1), 0.0, 0.0)) }
             .toMap() + (ids.last() to Transform.translation(Vec3(0.0, 5.0, 0.0)))
         val made = ids.associateWith { Evaluator().evaluate(row.part(it)).bodies.values.toList() }
-        val meshes = HashMap<dittocad.kernel.topology.Body, dittocad.kernel.mesh.BodyMesh>()
-        val meshOf = { _: PartId, body: dittocad.kernel.topology.Body ->
-            meshes.getOrPut(body) { (dittocad.kernel.mesh.Tessellator(0.02).mesh(body) as dittocad.kernel.diagnostics.Outcome.Done).value }
-        }
-        // A threshold of 0.1 mm, less twice the meshes' chord tolerance: what touches is not intersected exactly.
-        val found = Interference.candidates(row, { made.getValue(it) }, placements, meshOf, exactly("0.1 mm"), meshTolerance = 0.02)
+        val found = Interference.candidates(row, { made.getValue(it) }, placements, meshOf(), exactly("0.1 mm"), meshTolerance = 0.02)
         val clashes = found.pairs.mapNotNull { found.clashOf(it) }
         assertEquals(listOf(ids.first() to ids.last()), clashes.map { it.a to it.b })
         assertEquals(500.0, clashes.single().volume, 1e-6)
-        assertEquals(1, found.exact, "only the pair that overlaps is intersected exactly")
-        assertEquals(found.pairs.size - 1, found.touching)
+        assertEquals(found.pairs.size, found.exact, "every pair whose meshes touch is intersected exactly")
+        assertEquals(0, found.apart)
+    }
+
+    /**
+     * An overlap shallower than the threshold is no warning but is counted: a cube 0.1 mm into another, under a 1 mm
+     * threshold, is found as an overlap no thicker than the threshold, though its meshes meet by less than it.
+     */
+    @Test
+    fun anOverlapShallowerThanTheThresholdIsCounted() {
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val pair = Document().updatingPart(p1) { it.adding("cube", cube).first }
+            .addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
+        val made = pair.parts.associate { it.id to Evaluator().evaluate(pair.part(it.id)).bodies.values.toList() }
+        val found = Interference.candidates(
+            pair,
+            { made.getValue(it) },
+            mapOf(p2 to Transform.translation(Vec3(9.9, 0.0, 0.0))),
+            meshOf(),
+            exactly("1 mm"),
+            meshTolerance = 0.02,
+        )
+        val answer = found.asked(found.pairs.single()) as ClashAnswer.Compared
+        assertEquals(null, answer.clash, "no warning")
+        assertEquals(10.0, assertNotNull(answer.thinner).volume, 1e-6)
+    }
+
+    /**
+     * Two cubes whose boxes meet but whose meshes stay apart are never intersected exactly: the second turned 45° about
+     * its upright axis and standing off the first's corner, about 1.4 mm clear of it.
+     */
+    @Test
+    fun partsWhoseMeshesStayApartAreNeverIntersectedExactly() {
+        val cube = ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")
+        val pair = Document().updatingPart(p1) { it.adding("cube", cube).first }
+            .addingPart("Cube").let { (next, id) -> next.updatingPart(id) { it.adding("cube", cube).first } }
+        val made = pair.parts.associate { it.id to Evaluator().evaluate(pair.part(it.id)).bodies.values.toList() }
+        val centre = made.getValue(p2).single().bounds.let { (it.min + it.max) * 0.5 }
+        val turned = Transform.translation(Vec3(11.0, 11.0, 0.0)) after Transform.rotation(Vec3.Z, kotlin.math.PI / 4, centre)
+        val found = Interference.candidates(pair, { made.getValue(it) }, mapOf(p2 to turned), meshOf(), meshTolerance = 0.02)
+        assertEquals(1, found.pairs.size, "their boxes meet")
+        assertEquals(null, found.clashOf(found.pairs.single()))
+        assertEquals(0, found.exact)
+        assertEquals(1, found.apart)
+    }
+
+    // Each body's mesh as the view draws it, within 0.02 mm.
+    private fun meshOf(): (PartId, dittocad.kernel.topology.Body) -> dittocad.kernel.mesh.BodyMesh {
+        val meshes = HashMap<dittocad.kernel.topology.Body, dittocad.kernel.mesh.BodyMesh>()
+        return { _, body ->
+            meshes.getOrPut(body) { (dittocad.kernel.mesh.Tessellator(0.02).mesh(body) as dittocad.kernel.diagnostics.Outcome.Done).value }
+        }
     }
 
     /**

@@ -190,12 +190,16 @@ $null = $q.Handle
 if (-not $q.WaitForExit(180000)) { $q.Kill(); $installedCheck = 'TIMEOUT' } else { $installedCheck = $q.ExitCode }
 if ($installedCheck -ne 0) { Remove-Item -Recurse -Force $imgHome -ErrorAction SilentlyContinue; Set-Content $failed $new; "INSTALLED IMAGE FAILED its window check ($installedCheck): the installed app stays as it was"; exit 1 }
 # The launcher (Launcher.cs, built by build-launcher.ps1 into the state folder), built again when the images' version
-# moves or it has no version resource.
+# moves, Launcher.cs changes, or it has no version resource.
 $starter = Join-Path $home_ 'dittoCAD-start.exe'
+$starterSource = "$starter.source"
+$launcherHash = (Get-FileHash (Join-Path $PSScriptRoot 'Launcher.cs')).Hash
 $appVersion = (Get-Content "$img\app\dittoCAD.cfg" | Where-Object { $_ -like 'java-options=-Djpackage.app-version=*' }) -replace '^java-options=-Djpackage.app-version=', ''
-if (-not (Test-Path $starter) -or (Get-Item $starter).VersionInfo.ProductVersion -ne $appVersion) {
+$builtFrom = if (Test-Path $starterSource) { (Get-Content $starterSource -Raw).Trim() } else { '' }
+if (-not (Test-Path $starter) -or (Get-Item $starter).VersionInfo.ProductVersion -ne $appVersion -or $builtFrom -ne $launcherHash) {
     Remove-Item $starter -ErrorAction SilentlyContinue
     & (Join-Path $PSScriptRoot 'build-launcher.ps1') -Out $starter -Version $appVersion -Icon $cfg.Icon | Out-Null
+    if (Test-Path $starter) { Set-Content -Encoding ascii $starterSource $launcherHash }
 }
 $metadata = if (Test-Path $starter) { Exe-Metadata-Failure $starter } else { "LAUNCHER MISSING $starter" }
 if ($metadata) { Remove-Item -Recurse -Force $imgHome -ErrorAction SilentlyContinue; Set-Content $failed $new; $metadata; 'the installed app stays as it was'; exit 1 }

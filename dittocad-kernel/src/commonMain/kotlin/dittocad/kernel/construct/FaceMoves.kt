@@ -249,14 +249,24 @@ internal object FaceMoves {
      * across the edges such pieces share. A file writes a hole's wall or a shaft's side as two halves that meet along
      * two straight seams; moved alone, one half would stand apart from the other where they ran on as one, so they
      * move as the one face they are. A tube's straights and bends are pieces of it too, met across its sections ([tube]).
+     * Pieces that meet only at a corner are one face as well, as a nut's chamfer where its circle touches each flat:
+     * moved alone, one would lie parallel to the next and meet it nowhere.
      */
     private fun piecesOf(body: Body, face: Face, tolerance: Tolerance): Set<FaceName> {
         val facesOf = facesOfEdges(body)
+        val cornersOf = { of: Face -> of.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct() }
+        val atCorner = body.faces.flatMap { other -> cornersOf(other).map { it to other } }.groupBy({ it.first }, { it.second })
         val joined = { piece: Face ->
-            piece.edges.flatMap { edge ->
+            val across = piece.edges.flatMap { edge ->
                 facesOf.getValue(edge).filter { other ->
                     other !== piece && (coincident(piece, other, tolerance) || tube(edge, piece, other, tolerance)) &&
                         (piece.normalAt(edge.midpoint) dot other.normalAt(edge.midpoint)) > 0.0
+                }
+            }
+            across + cornersOf(piece).flatMap { corner ->
+                atCorner.getValue(corner).filter { other ->
+                    other !== piece && coincident(piece, other, tolerance) &&
+                        (piece.normalAt(corner.position) dot other.normalAt(corner.position)) > 0.0
                 }
             }
         }

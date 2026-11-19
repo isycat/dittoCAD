@@ -195,6 +195,15 @@ class PartFiles(private val workspace: Workspace, private val files: DocumentFil
         requests.trySend(request)
     }
 
+    /**
+     * Opens each of the files at [places] that dittoCAD opens, as dropped on the window: a tab each, in the order given,
+     * one already open shown again. Files of any other kind are passed over; what was dropped is never refused whole.
+     */
+    fun openDropped(places: List<String>) {
+        places.filter { it.substringAfterLast('.', "").lowercase() in FileForm.OPENED }
+            .forEach { requests.trySend(FileRequest.OpenAt(it)) }
+    }
+
     /** Does what is requested, in order, for as long as the window that calls it shows. */
     suspend fun serve() {
         for (request in requests) perform(request)

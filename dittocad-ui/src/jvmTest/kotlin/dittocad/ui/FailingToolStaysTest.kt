@@ -3,8 +3,10 @@ package dittocad.ui
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.blend.Blends
@@ -67,6 +69,24 @@ class FailingToolStaysTest {
         assertNull(session.openTool(), "and Enter applied it")
     }
 
+    /** A fillet that fails as it is made still has its radius take the keyboard: what is typed next is the radius. */
+    @Test
+    fun aFilletThatFailsAsMadeHasItsRadiusTakeTheKeyboard() = uiTest {
+        setContent { App(workspace) }
+        waitForIdle()
+        val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
+        val fillet = session.add("Fillet", BlendFeature(listOf(edge), "300 mm"))
+        waitForIdle()
+        assertIs<FeatureOutcome.Failed>(session.evaluation.outcomes[fillet], "300 mm cannot round a 40 mm block")
+        assertTrue(session.openTool() is OpenTool.Operation, "its tool open")
+        onNode(radiusField()).assertIsFocused()
+        onNode(radiusField()).performTextInput("3")
+        onNode(radiusField()).performKeyInput { pressKey(Key.Enter) }
+        waitForIdle()
+        assertEquals("3 mm", (session.part.feature(fillet).definition as BlendFeature).size, "typed straight in")
+        assertTrue(session.evaluation.outcomes[fillet] !is FeatureOutcome.Failed, "and made")
+    }
+
     @Test
     fun escapeTakesAFailingFilletAwayAsIfNeverMade() = uiTest {
         val before = session.document
@@ -96,11 +116,11 @@ class FailingToolStaysTest {
         assertEquals(round, failed.view.operation, "in its own edit context, its edges there to pick")
         failed.cancelTool()
         val fixes = failed.failures().single { it.feature == round }.fixes.map { it.label }
-        assertEquals("Edit round", fixes.first(), "Edit first: $fixes")
-        assertTrue("Delete round" in fixes && "Suppress round" in fixes, "Suppress and Delete: $fixes")
+        assertEquals(LARGEST, fixes.first(), "the likeliest fix first: $fixes")
+        assertTrue("Edit round" in fixes && "Delete round" in fixes && "Suppress round" in fixes, "Edit, Suppress and Delete: $fixes")
         assertEquals(fixes.distinct(), fixes, "each once")
-        failed.failures().single { it.feature == round }.fixes.single { it.label == "Change its radius" }.apply()
-        assertEquals(round, failed.view.operation, "Change its radius opens it")
+        failed.failures().single { it.feature == round }.fixes.single { it.label == "Edit round" }.apply()
+        assertEquals(round, failed.view.operation, "Edit opens it")
         assertEquals(Opening(round, SizeField.RADIUS), failed.view.opening, "with its radius open to type over")
         failed.cancelTool()
         // Edges picked alone take in the edges they run on into smoothly in a click (report 637).
@@ -108,6 +128,8 @@ class FailingToolStaysTest {
         assertTrue((failed.part.feature(round).definition as BlendFeature).chain, "the tangent edges included")
     }
 }
+
+private fun radiusField() = androidx.compose.ui.test.hasTestTag("$NUMBER_FIELD:Radius") and androidx.compose.ui.test.isFocused()
 
 private fun inInspector(label: String) = androidx.compose.ui.test.hasTestTag("$NUMBER_FIELD:$label") and
     !androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasTestTag(SIZE_EDITOR))

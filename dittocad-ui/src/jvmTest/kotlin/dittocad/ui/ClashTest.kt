@@ -55,6 +55,31 @@ class ClashTest {
         assertEquals(1, opened.clashes().size, "found when asked")
     }
 
+    /**
+     * A part deleted before the search for clashes runs again: the warnings, the clashes and the pairs not compared are
+     * of the parts the document still has. A warning of the clash found before named the deleted part and failed the
+     * window's composition, which froze the window ("no part P10", deleting assemblies in Support Wabeco).
+     */
+    @Test
+    fun aPartDeletedBeforeTheNextSearchIsNamedByNoWarning() {
+        val three = document.addingPart("Third").let { (more, third) ->
+            more.updatingPart(third) { it.adding("cube", ExtrudeFeature(ProfileDefinition.Rectangle("10 mm", "10 mm"), "10 mm")).first }
+                .let { Joining.placing(it, mapOf(third to Transform.translation(Vec3(0.0, 5.0, 0.0)))) }
+        }
+        val crowded = Session(three, "crowded").also {
+            it.view.enterPart(null)
+            it.searchClashes()
+        }
+        assertEquals(3, crowded.clashes().size, "found before the delete")
+        // As in the window, the clashes found before stand until the search behind the engine ends again.
+        val found = crowded.clashing
+        crowded.changeDocument(crowded.document.removingPart(p2))
+        crowded.clashing = found
+        assertTrue(crowded.clashes().none { p2 in setOf(it.a, it.b) }, "none of a part deleted")
+        assertTrue(crowded.uncompared().none { p2 in setOf(it.a, it.b) }, "no pair of a part deleted")
+        assertTrue(crowded.warnings().none { "Other" in it.words }, "no warning of a part deleted: ${crowded.warnings().map { it.words }}")
+    }
+
     @Test
     fun aClashPickedFromTheWarningsPicksItsTwoPartsFramesThemAndDrawsItsOverlapAlone() {
         // A third cube placed half into the first the other way: three pairs clash.

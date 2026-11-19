@@ -9,35 +9,28 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Whether two solids, as their meshes draw them, may take up the same space deeper than a depth: the cheap look that
- * comes before the kernel's exact intersection, so two parts that only touch, or whose boxes meet with no part of either
- * in the other, never reach it (on Support Wabeco the exact B-spline intersections of touching parts held a core for
- * 26 s from opening, owner report 572). A mesh lies within its chord tolerance of its solid, so the depth asked is
- * the document's overlap warning threshold less twice that, never more: no overlap that is to be warned of is passed
- * over. Below twice the chord tolerance, parts that touch are intersected exactly.
+ * Whether two solids, as their meshes draw them, come near enough to take up the same space: the cheap look that comes
+ * before the kernel's exact intersection, so two parts whose boxes meet with no part of either near the other never
+ * reach it. A mesh lies within its chord tolerance of its solid, so a point of one within twice that of the other is
+ * enough: no overlap, however thin, is passed over, whatever the overlap warning threshold, as each is warned of or
+ * counted.
  */
 internal object MeshOverlap {
     /**
-     * Whether some point of [a]'s mesh, placed by [atA], lies inside [b]'s, placed by [atB], deeper than [depth], or one
-     * of [b]'s inside [a]'s: points at the mesh's corners and along its edges, where the two boxes meet. A [depth] of
-     * nothing or less asks for a point inside, or within that much outside.
+     * Whether some point of [a]'s mesh, placed by [atA], lies inside [b]'s, placed by [atB], or within [near] outside it,
+     * or one of [b]'s so of [a]'s: points at the mesh's corners and along its edges, where the two boxes meet.
      */
-    fun mayOverlap(a: BodyMesh, atA: Transform, b: BodyMesh, atB: Transform, depth: Double): Boolean =
-        mayOverlap(Placed(a, atA), Placed(b, atB), depth)
+    fun mayOverlap(a: BodyMesh, atA: Transform, b: BodyMesh, atB: Transform, near: Double): Boolean =
+        mayOverlap(Placed(a, atA), Placed(b, atB), near)
 
     /** [mayOverlap] of two meshes already placed, as a search keeps them for each pair they are in. */
-    fun mayOverlap(one: Placed, other: Placed, depth: Double): Boolean {
-        // At no depth or less, a point within that much outside the other mesh is enough: the meshes may each lie off
-        // their solids, and an overlap however thin is wanted.
-        val near = max(0.0, -depth)
+    fun mayOverlap(one: Placed, other: Placed, near: Double): Boolean {
         val met = meeting(grown(one.box, near), grown(other.box, near)) ?: return false
         val size = met.max - met.min
         val narrowest = min(size.x, min(size.y, size.z))
-        // Boxes that meet by less than the depth across one axis hold no overlap that deep.
-        if (depth > 0.0 && narrowest <= depth) return false
-        val spacing = max(narrowest / SAMPLES_ACROSS, max(depth, near))
-        val within = { mesh: Placed, p: Vec3 -> if (depth > 0.0) mesh.deepInside(p, depth) else mesh.nearInside(p, near) }
-        return one.pointsWithin(met, spacing).any { within(other, it) } || other.pointsWithin(met, spacing).any { within(one, it) }
+        val spacing = max(narrowest / SAMPLES_ACROSS, near)
+        return one.pointsWithin(met, spacing).any { other.nearInside(it, near) } ||
+            other.pointsWithin(met, spacing).any { one.nearInside(it, near) }
     }
 
     /** [box] grown by [by] on every side. */
@@ -117,9 +110,6 @@ internal object MeshOverlap {
             val base = (triangle * CORNERS + which) * AXES
             return Vec3(corners[base], corners[base + 1], corners[base + 2])
         }
-
-        /** Whether [p] is inside the mesh and so is each point [depth] from it along each axis either way. */
-        fun deepInside(p: Vec3, depth: Double): Boolean = inside(p) && AROUND.all { inside(p + it * depth) }
 
         /** Whether [p] is inside the mesh, or within [near] of it along an axis. */
         fun nearInside(p: Vec3, near: Double): Boolean = inside(p) || (near > 0.0 && AROUND.any { inside(p + it * near) })

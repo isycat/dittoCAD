@@ -37,6 +37,10 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     var check: (String) -> FieldCheck = { FieldCheck.Invalid("") }
     var onCommit: (String) -> Unit = {}
 
+    // What Enter does once what is typed checks and is taken: a box open on the model closes. Nothing else ends an edit:
+    // what is taken live as typing pauses leaves the box open and focused.
+    var onEntered: () -> Unit = {}
+
     // What else one Escape in it does, once the value is put back: the tool it opened with taken back.
     var escaped: () -> Unit = {}
 
@@ -50,9 +54,12 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
     private var live = false
 
     /**
-     * Takes what is typed live, once typing pauses, where it checks and differs (report 489).
+     * Takes what is typed live, once typing pauses, where it checks and differs (report 489); the box stays open and
+     * focused, only Enter closing it. A measured size, [takesUnchanged], is taken on Enter alone.
      */
     fun preview() {
+        // A measured size is not a dimension yet: taking it makes one, or a new move, which the box then no longer is.
+        if (takesUnchanged) return
         val now = (check(value.text) as? FieldCheck.Valid)?.takeIf { focused } ?: return
         if (now.definition == definition || now.definition == taken) return
         before = before ?: definition
@@ -80,6 +87,7 @@ internal class ValueEdit(private val definition: String, private val shown: Stri
             taken = now.definition
             onCommit(now.definition)
         }
+        if (entered) onEntered()
     }
 
     /** Puts back the definition as it stood before what is typed was shown live, where it was; whether it was. */

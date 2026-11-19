@@ -108,6 +108,9 @@ private const val BRIGHT = 70
 
 private const val HOVERS = 24
 
+// How long a large model's picture may take to show a sketch selected.
+private const val SKETCH_DRAWN_SECONDS = 5L
+
 /** Where a hover starts and ends, as shares of the window across and down. */
 private const val HOVER_FROM = 0.3f
 private const val HOVER_TO = 0.7f
@@ -470,7 +473,13 @@ internal class UiRun(
             session.view.select(Selection.Empty)
         }.let { pickedPixels(frame("the frame with nothing selected")) }
         step("selecting the sketch") { session.view.select(Selection.Feature(sketch)) }
-        val selected = pickedPixels(frame("the frame with the sketch selected"))
+        // The model's picture is drawn off the window's thread, a few frames after the pick on a large model.
+        var selected = pickedPixels(frame("the frame with the sketch selected"))
+        val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(SKETCH_DRAWN_SECONDS)
+        while (selected < none + DRAWN_PIXELS && System.nanoTime() < until) {
+            Thread.sleep(FRAME_NANOS / NANOS_PER_MILLI)
+            selected = pickedPixels(frame("a later frame with the sketch selected"))
+        }
         if (selected < none + DRAWN_PIXELS) fail("$name: a selected sketch is not drawn ($selected picked-colour pixels, $none before)")
         step("deselecting the sketch") { session.view.select(Selection.Empty) }
         val after = pickedPixels(frame("the frame after deselecting"))

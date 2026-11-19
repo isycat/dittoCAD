@@ -4,6 +4,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performSemanticsAction
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.EdgeReference
@@ -37,8 +38,11 @@ class FailuresTest {
         // Picked, it is said once, in the inspector: what failed, why, and its fixes to click; no card over the model
         // says it again (owner report 587).
         onAllNodesWithTag(FAILURE_CARD).assertCountEquals(1)
-        onAllNodesWithTag("Suppress round over")[0].performSemanticsAction(SemanticsActions.OnClick)
-        assertEquals(emptyList(), sample.evaluation.problems, "suppressed by its fix")
+        onAllNodesWithTag(LARGEST).assertCountEquals(1)
+        // Suppress is the inspector's own button, offered once, not again on the card.
+        onAllNodesWithTag("Suppress round over").assertCountEquals(0)
+        onAllNodesWithText(SUPPRESS)[0].performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(emptyList(), sample.evaluation.problems, "suppressed")
     }
 
     @Test

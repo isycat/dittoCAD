@@ -91,8 +91,8 @@ object Interference {
 
     /**
      * Parts' bodies, each part's [own] placed as [placements] says when first asked, and the [pairs] of parts whose boxes
-     * meet. Two bodies whose meshes, by [meshOf], hold no point of either inside the other deeper than [depth] only touch,
-     * and are never intersected exactly ([MeshOverlap]); a body with no mesh is.
+     * meet. Two bodies whose meshes, by [meshOf], come nowhere near each other are never intersected exactly
+     * ([MeshOverlap]); a body with no mesh is.
      */
     class Candidates internal constructor(
         private val own: Map<PartId, List<Body>>,
@@ -102,10 +102,10 @@ object Interference {
         private val threshold: Real = Real.ZERO,
         meshTolerance: Double = 0.0,
     ) {
-        // How deep one mesh must lie in the other for the two to be intersected exactly: the threshold, less what the two
-        // meshes may each be off their solids, so no overlap thicker than the threshold is ever passed over. Below
-        // nothing, a point near the other mesh, within that much, is enough.
-        private val depth = threshold.toDouble() - 2 * meshTolerance
+        // How near one mesh must come to the other for the two to be intersected exactly: within what the two meshes may
+        // each be off their solids, whatever the threshold, so an overlap thinner than the threshold is still found and
+        // counted, never passed over unsaid.
+        private val near = 2 * meshTolerance
 
         private val placed = HashMap<PartId, List<Pair<Body, Body>>>()
 
@@ -113,8 +113,8 @@ object Interference {
         var exact: Int = 0
             private set
 
-        /** How many pairs of bodies whose boxes meet their meshes found only touching, never intersected exactly. */
-        var touching: Int = 0
+        /** How many pairs of bodies whose boxes meet their meshes found apart, never intersected exactly. */
+        var apart: Int = 0
             private set
 
         /** How many bodies were moved to where their parts stand so far: none until a pair is asked (work counted). */
@@ -130,7 +130,7 @@ object Interference {
         private fun mayMeet(a: PartId, one: Body, b: PartId, other: Body): Boolean {
             val first = meshPlaced(a, one) ?: return true
             val second = meshPlaced(b, other) ?: return true
-            return MeshOverlap.mayOverlap(first, second, depth).also { if (!it) touching++ }
+            return MeshOverlap.mayOverlap(first, second, near).also { if (!it) apart++ }
         }
 
         // Each body's mesh placed where its part stands, once however many pairs it is in.

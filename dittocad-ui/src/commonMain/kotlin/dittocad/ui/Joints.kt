@@ -127,8 +127,7 @@ internal fun Session.jointFailures(): List<Failure> {
             at = at,
             hint = problem.remedy,
             fixes = listOfNotNull(
-                Fix("Remove ${joint.name}") { setJoints(joints.filterIndexed { other, _ -> other != index }) },
-                Fix("Undo") { undo() }.takeIf { canUndo },
+                Fix("Remove ${joint.name}", FixRole.DELETE) { setJoints(joints.filterIndexed { other, _ -> other != index }) },
             ),
         )
     }

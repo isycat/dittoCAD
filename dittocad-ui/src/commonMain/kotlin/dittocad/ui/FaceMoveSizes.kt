@@ -51,7 +51,6 @@ internal fun tappedSize(
         editing,
         startingSize(handle.length),
         Annotation.Note(handle.at, Units.onModel.length(handle.length), fixed = true),
-        measured = true,
         key = editing,
     )
     val parameters = session.evaluation.parameters.inScope

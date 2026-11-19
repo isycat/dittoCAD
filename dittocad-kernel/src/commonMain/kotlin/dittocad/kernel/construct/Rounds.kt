@@ -470,13 +470,32 @@ object Rounds {
      * round runs round the round of an inside corner, come off first and go back after it ([resizedUnder]).
      */
     fun resize(body: Body, face: FaceName, radius: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
-        resizedUnder(body, face, radius, tolerance) ?: run {
+        resizedUnder(body, face, radius, tolerance) ?: resizedUnderLaid(body, face, radius, tolerance) ?: run {
             val all = withSwept(body, tolerance)
             val chains = piecesOf(body, chainsOf(all, setOf(face)).single(), all, tolerance)
             // An edge the fillets parted where pieces of one of them met is whole again under it, as it was before.
             val bare = removed(body, chains.flatten(), tolerance).withSplitEdgesJoined(tolerance.over(body))
             rounded(bare, body, chains, radius, tolerance)
         }
+    }
+
+    /**
+     * [resize] of [face] under the fillets a file's solid had laid over it after, as an upright round run on over the
+     * round of a bend, its corner rounding the edge where the bend's rounds met: those come off first, each with its
+     * whole chain, [face] is read and resized on what is left, its chain whole again there, and they go back at their
+     * own radii. Null where none lies over [face].
+     */
+    private fun resizedUnderLaid(body: Body, face: FaceName, radius: Double, tolerance: Tolerance): Body? {
+        val all = withSwept(body, tolerance)
+        val asked = all.filter { it.face == face || face in it.chain }.ifEmpty { return null }
+        val over = generateSequence(laterThan(all, asked)) { held ->
+            (held + laterThan(all, held)).distinct().takeIf { it.size > held.size }
+        }
+            .last().ifEmpty { return null }
+        val chains = underFirst(chainsOf(all, over.mapTo(HashSet()) { it.face }))
+        val bare = removeAmong(body, chains.flatten().mapTo(HashSet()) { it.face }, tolerance) { withSwept(it, tolerance) }.orFail()
+        val resized = resize(bare.withSplitEdgesJoined(tolerance.over(body)), face, radius, tolerance).orFail()
+        return rounded(resized, body, chains, null, tolerance)
     }
 
     /**

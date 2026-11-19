@@ -14,6 +14,8 @@ static class Start {
             string exe = Path.Combine(dir, "images", current, "dittoCAD.exe");
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) };
             start.Arguments = string.Join(" ", Array.ConvertAll(args, a => "\"" + a.Replace("\"", "\\\"") + "\""));
+            // The app ties its files to this exe, which stays where it is, never to the image, which each build replaces.
+            start.EnvironmentVariables["DITTOCAD_EXE"] = Process.GetCurrentProcess().MainModule.FileName;
             Process.Start(start);
             return 0;
         } catch (Exception e) {

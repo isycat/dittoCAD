@@ -29,7 +29,10 @@ internal fun Session.clashes(): List<Clash> = if (gesturing ||
 ) {
     emptyList()
 } else {
-    clashing?.clashes.orEmpty().filterNot { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }
+    // As last found, of the parts the document still has: a search finds them for a document a part since deleted
+    // was in, until the next one ends.
+    val parts = document.partsById
+    clashing?.clashes.orEmpty().filter { it.a in parts && it.b in parts }.filterNot { ignoresOverlaps(it.a) || ignoresOverlaps(it.b) }
 }
 
 /**
@@ -164,9 +167,9 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
             meshTolerance,
         )
 
-        /** How many pairs of bodies this search intersected exactly, and how many its meshes found only touching: work, counted. */
+        /** How many pairs of bodies this search intersected exactly, and how many its meshes found apart: work, counted. */
         val exact: Int get() = candidates.exact
-        val touching: Int get() = candidates.touching
+        val apart: Int get() = candidates.apart
 
         /** How many pairs of parts whose boxes meet there are to ask. */
         val pairs: Int get() = candidates.pairs.size
