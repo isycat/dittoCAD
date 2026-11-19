@@ -66,26 +66,27 @@ class NetVolumeTest {
     }
 
     @Test
-    fun aVolumeSelectedSaysItsVolumeOverItsMiddleAndSelectingItAgainMeasuresNothing() {
+    fun aVolumeSelectedIsMeasuredNeverWrittenOnTheModelAndSelectingItAgainMeasuresNothing() {
         val session = session("block" to block())
         session.view.select(Selection.Feature(FeatureId("F1")))
         assertNear(2000.0, session.netVolume()?.cubicMillimetres, "20 x 10 x 10")
-        val note = assertNotNull(annotationsOf(session).filterIsInstance<Annotation.Note>().singleOrNull { it.text.startsWith("Volume") })
-        assertEquals(dittocad.kernel.math.Vec3(10.0, 5.0, 5.0), note.at, "over the middle of what is selected")
+        // Read in the inspector alone: no Volume label on the model.
+        val notes = annotationsOf(session).filterIsInstance<Annotation.Note>()
+        assertTrue(notes.none { it.text.startsWith("Volume") }, "no Volume on the model: $notes")
         val measured = session.volumes.measured
         assertEquals(1, measured)
         // Selected again, as a volume and as the feature, and drawn again: nothing is measured anew.
         session.view.select(Selection.Empty)
         assertNull(session.netVolume())
         session.view.select(Selection.Body(BodyId("F1")))
-        repeat(3) { annotationsOf(session) }
+        repeat(3) { session.netVolume() }
         session.view.select(Selection.Feature(FeatureId("F1")))
-        annotationsOf(session)
+        session.netVolume()
         assertEquals(measured, session.volumes.measured, "reselecting measures nothing")
         // Made taller, it is a new result, measured once.
         session.change(session.part.updating(FeatureId("F1")) { it.copy(definition = block(height = "20 mm")) })
         assertNear(4000.0, session.netVolume()?.cubicMillimetres, "made taller")
-        annotationsOf(session)
+        session.netVolume()
         assertEquals(measured + 1, session.volumes.measured, "the changed volume alone")
     }
 

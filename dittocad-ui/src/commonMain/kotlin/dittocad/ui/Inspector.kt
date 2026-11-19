@@ -606,7 +606,9 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
             session.update(id) { current -> current.copy(name = name) }
         }
     }
-    FeatureButtons(session, id, feature.suppressed)
+    // A failure's card has its edit, suppress and delete, as icons: they are not shown above it again.
+    val failing = watched(session, id) { session.failsOrWarns(feature) }
+    FeatureButtons(session, id, feature.suppressed, failing)
     if (feature.suppressed) Caption("Suppressed", Modifier.padding(vertical = 4.dp))
     // Read from the part in a scope of their own: an edit elsewhere composes this again only where what they read changed.
     val declares = feature.definition.values() != null
@@ -625,11 +627,11 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
             -> Unit
         }
     }
-    // Why it failed under the values that make it, so the one typed first stays at the top; its edit, suppress and
-    // delete are the buttons above already.
+    // Why it failed under the values that make it, so the one typed first stays at the top, with its edit, suppress
+    // and delete as icons, once.
     watched(session, id) {
         session.evaluation.outcomes[id] as? FeatureOutcome.Failed
-    }?.let { FailureCard(session.failureOf(it.problem), inline = true, actions = false) }
+    }?.let { FailureCard(session.failureOf(it.problem), inline = true) }
     // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
     FaceRotations(session, feature, face?.let { FaceReference(it.face.name.value) })
     if (face == null) StandingFields(session, Selection.Feature(feature.id))
@@ -739,19 +741,31 @@ private fun MakeIndependentAction(session: Session, whyNot: String?) = Inspector
 
 /** What can be done to [feature], small and under its name, before what defines it (report 373). */
 @Composable
-private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boolean) {
+private fun FeatureButtons(session: Session, feature: FeatureId, suppressed: Boolean, failing: Boolean) {
     InspectorButtons {
         // Into the feature's own edit context, as a double click on it goes (report 359).
-        opening(session, Selection.Feature(feature))?.let { open -> EditAction("Open this feature to edit it (or double-click it)", open) }
-        SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
+        if (!failing) {
+            opening(session, Selection.Feature(feature))?.let { open -> EditAction(FEATURE_EDIT_TIP, open) }
+            SuppressAction(suppressed) { session.update(feature) { it.copy(suppressed = !suppressed) } }
+        }
         if (session.part.featureOrNull(feature)?.link != null) MakeIndependentButton(session)
         if (session.isLinked(feature) || session.unlinkableCopies(feature).isNotEmpty()) {
             val tip = if (session.isLinked(feature)) FEATURE_UNLINK_TIP else COPY_UNLINK_TIP
             UnlinkButton(session, session.linkChoices(feature), tip) { session.unlink(feature) }
         }
-        DeleteButton("Delete this feature") { session.delete(feature) }
+        if (!failing) DeleteButton("Delete this feature") { session.delete(feature) }
     }
 }
+
+/** What a feature's Edit says on pointing at it. */
+private const val FEATURE_EDIT_TIP = "Open this feature to edit it (or double-click it)"
+
+/**
+ * Whether [feature] shows a failure card in the inspector, which has its edit, suppress and delete: it failed, or it is a
+ * solid read from a file in which the check found something wrong.
+ */
+private fun Session.failsOrWarns(feature: Feature): Boolean = evaluation.outcomes[feature.id] is FeatureOutcome.Failed ||
+    ((feature.definition as? ImportedFeature)?.fromFile == true && evaluation.problems.any { it.feature == feature.id })
 
 /**
  * What [read] finds in [session], read so that only a change of what it finds composes its reader again: an
@@ -841,7 +855,7 @@ private fun ImportProblems(session: Session, feature: FeatureId) {
     if (outcome is FeatureOutcome.Failed) return
     watched(session, feature) {
         session.evaluation.problems.filter { it.feature == feature }
-    }.forEach { FailureCard(session.failureOf(it), inline = true) }
+    }.forEachIndexed { index, problem -> FailureCard(session.failureOf(problem), inline = true, actions = index == 0) }
 }
 
 /**

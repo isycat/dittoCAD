@@ -7,19 +7,23 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import dittocad.ui.NUMBER_FIELD
 import dittocad.ui.OVERLAP_THRESHOLD
-import dittocad.ui.PANEL_TITLE
+import dittocad.ui.PANEL
 import dittocad.ui.Panel
 import dittocad.ui.Selection
 
 internal const val LABELS_WHOLE_CHECK = "labels-whole"
 
 /**
- * `labels-whole`: a new document, looked at whole with nothing picked, so the inspector shows the document's rows. No
- * text of the inspector is cut short, the overlap warning threshold's label among them; its value stands at the row's end, no wider than its value needs, and the decimals' buttons end where it does.
+ * `labels-whole`: a new document, looked at whole with nothing picked, the inspector kept for nothing picked (a setting),
+ * so it shows the document's rows. No text of the inspector is cut short, the overlap warning threshold's label among
+ * them; its value stands at the row's end, no wider than its value needs, and the
+ * decimals' buttons end where it does.
  */
 internal fun UiRun.labelsWhole(): String {
     val (session, _) = boxDocument()
-    step("the document looked at whole, nothing picked") {
+    // With nothing picked, the inspector shows only where the settings keep it for nothing picked too, as here.
+    step("the document looked at whole, nothing picked, the inspector kept") {
+        workspace.panels.inspectorAlways(true)
         session.view.enterPart(null)
         session.view.select(Selection.Empty)
     }
@@ -27,7 +31,7 @@ internal fun UiRun.labelsWhole(): String {
     if (!settles("the document's rows shown") { nodesTagged(threshold).isNotEmpty() }) {
         fail("$name: the inspector shows no $OVERLAP_THRESHOLD")
     }
-    val inspector = "$PANEL_TITLE:${Panel.INSPECTOR.title}"
+    val inspector = "$PANEL:${Panel.INSPECTOR.title}"
     val cut = step("reading the inspector's texts") { nodesTagged(inspector).filter(::cutShort).map(::textOf) }
     if (cut.isNotEmpty()) fail("$name: cut short in the inspector: $cut")
     if (step("finding the label") { nodesTagged(inspector).none { textOf(it) == OVERLAP_THRESHOLD } }) {

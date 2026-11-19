@@ -115,6 +115,8 @@ private val RESIZE_SIZES = listOf(
 fun windowCheck(files: List<String>): Nothing {
     require(files.isNotEmpty()) { "--window-check needs a file to open" }
     var awtWindow: java.awt.Window? = null
+    // The pace the app puts on the pointer's events, as the exe does.
+    val pace = PointerPace.install()
     val surface = surfaceDrawing({ awtWindow }, java.awt.Color(DittoColorScheme.background.toArgb()))
     val kept = Files.createTempDirectory("dittocad-window-check")
     val workspace =
@@ -136,7 +138,7 @@ fun windowCheck(files: List<String>): Nothing {
         val code = try {
             val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
             files.forEach { file ->
-                WindowRun(workspace, shown, File(file), surface) { awtWindow }.check()
+                WindowRun(workspace, shown, File(file), surface, { awtWindow }, pace).check()
                 faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
             }
             recovered(workspace, kept, failing, relaunched)
@@ -146,6 +148,8 @@ fun windowCheck(files: List<String>): Nothing {
             1
         }
         awtWindow?.let { window -> EventQueue.invokeLater { window.dispose() } }
+        // Its throwaway folder goes with it, passed or failed: halting runs no shutdown hook that would.
+        kept.toFile().deleteRecursively()
         Runtime.getRuntime().halt(code)
     }
     application(exitProcessOnExit = false) {
@@ -165,6 +169,7 @@ fun windowCheck(files: List<String>): Nothing {
         }
     }
     System.err.println("Window check failed: the window closed before the check ended")
+    kept.toFile().deleteRecursively()
     Runtime.getRuntime().halt(1)
     error("unreachable")
 }
@@ -239,6 +244,7 @@ private class WindowRun(
     private val file: File,
     private val surface: ModelSurface,
     private val window: () -> java.awt.Window?,
+    private val pace: PointerPace,
 ) {
     private val name = file.name
 
@@ -253,6 +259,7 @@ private class WindowRun(
         presents("$name's model on the window's surface (the viewport stays blank)")
         println("Window check: $name's model was presented ${(System.nanoTime() - asked) / NANOS_PER_MILLI} ms after it was asked to open")
         val at = clickFace(session)
+        pointerRateCheck(layer, session, at, pace)?.let { stop("$name: $it") }
         hover(at)
         orbit(session, at)
         // Once frames of the model, not only of its opening, have been presented: an orbit presents several.

@@ -4,6 +4,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
@@ -68,6 +69,16 @@ private const val FLOWS_WALK = "flows-walk"
 private const val SHOTS = "shots"
 private const val DELETE_LINKED = "delete-linked"
 
+/** Where the view stands and what it draws, said where the model is not drawn. */
+private fun UiRun.seenNow(): String {
+    val session = workspace.front ?: return "no part opened"
+    val camera = session.view.camera
+    val scene = session.view.drawing.scene.bodies
+    val bounds = scene.map { it.body.bounds }.reduceOrNull(Aabb::union)
+    return "${scene.size} bodies drawn in $bounds, the camera at ${camera.target} from ${camera.eye} turned ${camera.turn}, " +
+        "in a part ${session.view.inPart}, ${session.document.parts.size} parts"
+}
+
 /** The model seen whole, as Zoom to fit shows it: an edit leaves the view framed on what it edited, which may be small. */
 private fun UiRun.framedWhole() {
     val session = workspace.front ?: return
@@ -115,6 +126,8 @@ private fun UiRun.framedWhole() {
  *   lists the method and Create line from ..., lit; C held and let go unused shows the circle's menu ([holdMenus]).
  * - `stands-as-filed`: an assembly file opened looked at whole: each solid drawn where the file places it, within a
  *   millionth of a millimetre, and the view upright ([standsAsFiled]).
+ * - `live-imports`: a .dittocad and a STEP file imported kept linked, each refreshed as its file is written; the source
+ *   moved, its failure card and the file found again; the import made independent ([liveImports]).
  * - `shots`: pictures of the model framed whole and close up, at twice the density ([shots]).
  * - `flows-walk`: everyday flows on the file opened, each written as ok or a gap, never stopping the check ([flowsWalk]).
  * - `split-circle`: a file whose rim is written as two half circles opened: the rim is one closed circle ([splitCircle]).
@@ -137,47 +150,25 @@ internal fun UiRun.edited(picture: File, edits: List<String>) {
             edit == BALL_CUT -> ballCut(session)
             edit == SKETCH_BAR -> sketchBar(session)
             edit == PATTERN_PARTS_EDIT -> patternParts(session)
-            edit == ROTATE_VOLUME -> rotateVolume()
-            edit == TURN_FACE_TWICE -> turnFaceTwice()
-            edit == ROTATE_FACE_ABOUT_EDGE -> rotateFaceAboutEdge()
-            edit == ROTATE_ABOUT_PIVOT -> rotateAboutPivot()
-            edit == MOVE_ELEMENT_WITH_ROTATED_FACE -> moveElementWithRotatedFace()
-            edit == PARALLEL_LINK -> parallelLink()
-            edit == MOVE_FACE -> moveFace()
-            edit == MOVE_PAST_CUTTER -> movePastCutter()
-            edit == FACE_SIZES -> faceSizes()
+            edit in OWN_MODEL_CHECKS -> OWN_MODEL_CHECKS.getValue(edit)(this)
             edit == ASSEMBLY_REPORTS -> assemblyReports(session)
-            edit == SUPPRESS_SEVERAL -> suppressSeveral()
-            edit == DELETE_SEVERAL -> deleteSeveral()
             edit == PART_DRAG -> partDrag(session)
             edit == FLOWS_WALK -> flowsWalk(session)
-            edit == SPLIT_CIRCLE -> splitCircle()
-            edit == PARAMETER_LOCK_CHECK -> parameterLock()
-            edit == ASSEMBLY_PARAMETERS_CHECK -> assemblyParameters()
-            edit == INHERITED_MATERIAL_CHECK -> inheritedMaterial()
-            edit == DEFAULT_MATERIAL_CHECK -> defaultMaterial()
-            edit == LABELS_WHOLE_CHECK -> labelsWhole()
-            edit == SEARCH_CHECK -> searchAndQuickActions()
-            edit == SHOTS -> shots()
             edit == DELETE_LINKED -> deleteLinked(session)
-            edit == FILLET_HALVES_CHECK -> filletHalves()
-            edit == FACE_ARROW_CHECK -> faceArrowForeshortened()
-            edit == HOLD_MENUS -> holdMenus()
             edit == STANDS_AS_FILED -> standsAsFiled(session)
             else -> fail(
                 "unknown --ui-edit $edit: $FACE_DRAG:<volume>/<face>:<mm>, $BALL_CUT, $SKETCH_BAR, $PATTERN_PARTS_EDIT, " +
-                    "$ROTATE_VOLUME, $TURN_FACE_TWICE, $ROTATE_FACE_ABOUT_EDGE, $ROTATE_ABOUT_PIVOT, $MOVE_ELEMENT_WITH_ROTATED_FACE, " +
-                    "$PARALLEL_LINK, $MOVE_FACE, $MOVE_PAST_CUTTER, " +
-                    "$FACE_SIZES, $ASSEMBLY_REPORTS, $SUPPRESS_SEVERAL, $DELETE_SEVERAL, $PART_DRAG, $SPLIT_CIRCLE, " +
-                    "$PARAMETER_LOCK_CHECK, $ASSEMBLY_PARAMETERS_CHECK, $INHERITED_MATERIAL_CHECK, $DEFAULT_MATERIAL_CHECK, " +
-                    "$LABELS_WHOLE_CHECK, $SEARCH_CHECK, " +
-                    "$SHOTS, $DELETE_LINKED, $FILLET_HALVES_CHECK, $FACE_ARROW_CHECK, $HOLD_MENUS, $STANDS_AS_FILED or $FLOWS_WALK",
+                    "$ASSEMBLY_REPORTS, $PART_DRAG, $FLOWS_WALK, $DELETE_LINKED, $STANDS_AS_FILED, " +
+                    OWN_MODEL_CHECKS.keys.joinToString(),
             )
         }.also { println("UI edit: $name $it") }
     }
     framedWhole()
+    // The model's picture is drawn off the window's thread, a few frames after the view is framed on a large model.
+    if (!settles("the model drawn after the edits", EDIT_SECONDS) { drawn(frame("the frame after the edits")) }) {
+        fail("$name: the model is not drawn after the edits (${seenNow()})")
+    }
     val last = frame("the frame after the edits")
-    if (!drawn(last)) fail("$name: the model is not drawn after the edits")
     picture.parentFile?.mkdirs()
     picture.writeBytes(checkNotNull(last.encodeToData(EncodedImageFormat.PNG)) { "no PNG encoder" }.bytes)
     println("UI check: $name made ${said.size} edits")
@@ -354,3 +345,32 @@ private fun UiRun.valid(session: Session, before: Before, what: String, made: Fe
 
 /** How many findings or faces a failure names. */
 private const val SAID = 3
+
+/** The checks that build their own model in a new document, by the name --ui-edit gives each. */
+private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
+    ROTATE_VOLUME to UiRun::rotateVolume,
+    TURN_FACE_TWICE to UiRun::turnFaceTwice,
+    ROTATE_FACE_ABOUT_EDGE to UiRun::rotateFaceAboutEdge,
+    ROTATE_ABOUT_PIVOT to UiRun::rotateAboutPivot,
+    MOVE_ELEMENT_WITH_ROTATED_FACE to UiRun::moveElementWithRotatedFace,
+    PARALLEL_LINK to UiRun::parallelLink,
+    MOVE_FACE to UiRun::moveFace,
+    MOVE_PAST_CUTTER to UiRun::movePastCutter,
+    FACE_SIZES to UiRun::faceSizes,
+    SUPPRESS_SEVERAL to UiRun::suppressSeveral,
+    DELETE_SEVERAL to UiRun::deleteSeveral,
+    SPLIT_CIRCLE to UiRun::splitCircle,
+    PARAMETER_LOCK_CHECK to UiRun::parameterLock,
+    ASSEMBLY_PARAMETERS_CHECK to UiRun::assemblyParameters,
+    INHERITED_MATERIAL_CHECK to UiRun::inheritedMaterial,
+    DEFAULT_MATERIAL_CHECK to UiRun::defaultMaterial,
+    LABELS_WHOLE_CHECK to UiRun::labelsWhole,
+    SEARCH_CHECK to UiRun::searchAndQuickActions,
+    SHOTS to UiRun::shots,
+    FILLET_HALVES_CHECK to UiRun::filletHalves,
+    FACE_ARROW_CHECK to UiRun::faceArrowForeshortened,
+    ARROW_OUTLINE_CHECK to UiRun::faceArrowOutlined,
+    HOLD_MENUS to UiRun::holdMenus,
+    SEND_TO_SLICER_CHECK to UiRun::sendToSlicer,
+    LIVE_IMPORTS to UiRun::liveImports,
+)

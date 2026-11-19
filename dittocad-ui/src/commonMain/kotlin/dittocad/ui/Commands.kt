@@ -260,7 +260,7 @@ object Commands {
     fun viewCommand(view: StandardView) = "view.${view.name.lowercase()}"
 
     private const val FILE = "File"
-    private const val EDIT = "Edit"
+    internal const val EDIT = "Edit"
     internal const val VIEW = "View"
     private const val SELECTION = "Selection"
     internal const val CREATE = "Create"

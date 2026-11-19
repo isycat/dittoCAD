@@ -172,6 +172,7 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
             LocalKeys provides workspace.keymap::keysFor,
             LocalRecordingKeys provides { workspace.recordingKeys = it },
             LocalConfirmTool provides { workspace.front?.takeIf { it.toolOpen }?.applyTool() },
+            LocalMaterials provides workspace.materials,
             LocalHistoryKeys provides remember(workspace) { historyKeysOf(workspace) },
             LocalReportFault provides workspace.reporting?.let { reporting -> { reporting.start(workspace) } },
         ) {

@@ -12,6 +12,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -57,6 +59,22 @@ class LabelsWholeTest {
         val decimals = onNodeWithContentDescription("More decimals").getUnclippedBoundsInRoot()
         assertEquals(box.right.value, decimals.right.value, 1f, "the decimals stand at the end with it")
         assertTrue(box.right - box.left <= VALUE_MOST, "the value's box is no wider than its value needs: ${box.right - box.left}")
+    }
+
+    @Test
+    fun inTheWindowTheDocumentsRowsShowInTheInspectorKeptForNothingPicked() = uiTest {
+        // As the exe check labels-whole finds them: under the inspector's panel, kept for nothing picked by its setting.
+        val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
+        val session = checkNotNull(workspace.front)
+        workspace.panels.inspectorAlways(true)
+        session.view.enterPart(null)
+        session.view.select(Selection.Empty)
+        setContent { App(workspace) }
+        waitForIdle()
+        onNode(
+            hasTestTag("$NUMBER_FIELD:$OVERLAP_THRESHOLD") and hasAnyAncestor(hasTestTag("${dittocad.ui.PANEL}:${Panel.INSPECTOR.title}")),
+        )
+            .assertExists()
     }
 
     @Test

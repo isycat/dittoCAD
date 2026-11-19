@@ -5,8 +5,12 @@ import dittocad.kernel.check.Finding
 import dittocad.kernel.check.Integrals
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.measureOf
+import dittocad.kernel.construct.BallAnew
+import dittocad.kernel.construct.RoundWork
+import dittocad.kernel.construct.Swept
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.CurveContact
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
@@ -269,6 +273,43 @@ data class Loop(val coedges: List<Coedge>) {
 }
 
 /**
+ * [this] face made again, bounded by [loops]: a face of its own, as a body made anew holds, which where they are the
+ * loops it has takes what was worked out of its surface and loops ([FaceWork]). Each face of a body made anew from
+ * another traced its rim on its B-spline again: a face move of a large imported part traced every face's rim about ten
+ * times (2026-11-19).
+ */
+fun Face.withLoops(loops: List<Loop>): Face = Face(surface, forward, loops, name, origins).also {
+    if (loops ==
+        this.loops
+    ) {
+        it.shareWork(this)
+    }
+}
+
+/**
+ * What is worked out of [face]'s surface and loops alone, and of nothing else of it, kept by each face made again on
+ * them ([withLoops]): its extent, its rim on its surface, how far its edges stray off it, and whether it is a fillet
+ * along a curved edge or the ball where fillets meet.
+ */
+internal class FaceWork(face: Face) {
+    val extent: Aabb by cached { extentOf(face) }
+
+    val rim: ParameterRim by cached { ParameterRim.of(face) }
+
+    val strays: Map<Edge, Double> by cached { straysOf(face) }
+
+    val swept: Swept? by cached {
+        RoundWork.sweeps++
+        Swept.of(face)
+    }
+
+    val ball: Sphere? by cached {
+        RoundWork.balls++
+        BallAnew.sphereOf(face)
+    }
+}
+
+/**
  * A bounded region of [surface]. The outward normal is the surface's natural normal when [forward], else its opposite.
  * [origins] holds every name this face answers to, [name] among them: merged faces keep all of theirs.
  */
@@ -281,14 +322,25 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
     /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]). */
     val bounds: Aabb by cached { boxFrom(edges.map(Edge::bounds).reduce(Aabb::union)) }
 
+    /** What is worked out of the face's surface and loops: its own, or that of the face it was made again from ([withLoops]). */
+    @Volatile
+    private var given: FaceWork? = null
+
+    private val work: FaceWork by cached { given ?: FaceWork(this) }
+
+    /** Takes what was worked out of [face], a face on the same surface, the same way round, with the same loops. */
+    internal fun shareWork(face: Face) {
+        given = face.work
+    }
+
     /** A box holding the face whole ([extentOf]), worked out once: a pipe's asks where its points lie along the spine. */
-    internal val extent: Aabb by cached { extentOf(this) }
+    internal val extent: Aabb get() = work.extent
 
     /** The boundary in the surface's parameters, by which a face on a surface no plane scans is located. */
-    internal val rim: ParameterRim by cached { ParameterRim.of(this) }
+    internal val rim: ParameterRim get() = work.rim
 
     /** How far each edge strays from the surface ([straysOf]). */
-    internal val strays: Map<Edge, Double> by cached { straysOf(this) }
+    internal val strays: Map<Edge, Double> get() = work.strays
 
     /**
      * How far past its edges' box the face may reach: as far as a file's edge strays off the surface beyond the model
@@ -306,6 +358,12 @@ class Face(val surface: Surface, val forward: Boolean, val loops: List<Loop>, va
 
     /** What a check finds of the face alone ([BodyCheck.alone]), found once whichever solids hold it. */
     internal val alone: BodyCheck.Alone by cached { BodyCheck.alone(this) }
+
+    /** The face as a fillet along a curved edge ([Swept.of]), found once whichever solids hold it. */
+    internal val swept: Swept? get() = work.swept
+
+    /** The face as the ball where fillets meet ([BallAnew.sphereOf]), found once whichever solids hold it. */
+    internal val ball: Sphere? get() = work.ball
 
     /** What a check last found of how the face's loops lie to each other, with the tolerance it asked at. */
     @Volatile

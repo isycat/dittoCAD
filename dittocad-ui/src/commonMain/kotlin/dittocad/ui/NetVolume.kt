@@ -10,7 +10,6 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.Operation
 import dittocad.numbers.Notation
-import dittocad.viewport.Annotation
 import kotlin.concurrent.Volatile
 
 /**
@@ -19,7 +18,7 @@ import kotlin.concurrent.Volatile
  * their overlap could not be found: then it is the sum of their volumes, which their space is no more than.
  */
 data class NetVolume(val cubicMillimetres: Double, val atMost: Boolean, val around: Aabb, val cuts: Boolean = false) {
-    /** In words, as the model shows it: "Volume 1 200 mm³", "Volume ≤ 1 200 mm³", "Cuts −300 mm³", "Cuts nothing". */
+    /** In words: "Volume 1 200 mm³", "Volume ≤ 1 200 mm³", "Cuts −300 mm³", "Cuts nothing". */
     fun text(): String = reading(Units.onModel).let { (label, value) -> "$label $value" }
 
     /** What it is called and its value, in [notation], as the inspector reads it: "Volume" "1 200 mm³", "Cuts" "nothing". */
@@ -73,10 +72,6 @@ private fun Session.cutOf(feature: Selection.Feature): Pair<List<Body>, List<Bod
     val before = after.keys.mapNotNull { body -> earlier.firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(body) } }
     return before to after.values.toList()
 }
-
-/** The net volume of what is selected, written over the middle of what it is, as other sizes on the model are. */
-internal fun Session.netVolumeShown(): List<Annotation> =
-    view.netVolume?.let { listOf(Annotation.Note(it.around.center, it.text())) }.orEmpty()
 
 /**
  * Volumes measured [aside], off the window's thread (docs/threads.md: measuring grows with the part), and kept for the

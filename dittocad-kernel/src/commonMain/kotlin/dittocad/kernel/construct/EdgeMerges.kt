@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 
 /**
  * [body] with each edge of [merges] given up where the face at both its ends has come through between its two faces.
@@ -35,7 +36,7 @@ internal class EdgeMerges(private val body: Body, private val merges: List<Edge>
     /** The edges made that lie between two corners, on no curve yet: where their two faces meet is found for them. */
     val made: Set<Edge> get() = joined.values.filterNot { it.isClosed }.toSet()
 
-    fun result(): Body = Body(body.faces.map { face -> Face(face.surface, face.forward, loopsOf(face), face.name, face.origins) })
+    fun result(): Body = Body(body.faces.map { face -> face.withLoops(loopsOf(face)) })
 
     /**
      * [face]'s loops with what comes into a corner that goes run on as what leaves the other: its coedges in runs, each

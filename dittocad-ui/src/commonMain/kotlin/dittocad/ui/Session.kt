@@ -438,6 +438,9 @@ class Session(
     internal var targetsBefore: Map<PartId, TargetsBefore> by mutableStateOf(emptyMap())
         private set
 
+    /** Who is told of each edit that makes something newly fail. */
+    val newFailures = NewFailures()
+
     init {
         val asked = ++revision
         evaluating = true
@@ -451,7 +454,9 @@ class Session(
                 open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
             }
             evaluated = result
-            lastGood = heldGood(result)
+            lastGood = heldGood(result.parts, lastGood)
+            // What fails as the document opens is where edits are measured from: none of it is new.
+            newFailures.seen(opened, result.parts.mapValues { it.value.evaluation.problems })
             findClashes(opened)
             evaluating = false
             loading = null
@@ -781,8 +786,9 @@ class Session(
         targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
         // A solid of an earlier step of a sketch drag shows with the sketch as the newest step left it.
         evaluated = if (asked == revision) result else result.sketchedAs(evaluated)
-        lastGood = heldGood(result)
+        lastGood = heldGood(result.parts, lastGood)
         if (asked != revision) return
+        newFailures.seen(next, result.parts.mapValues { it.value.evaluation.problems })
         // A drag's steps keep the clashes found before it; its end is evaluated again, and found then.
         if (!dragging) findClashes(next)
         evaluating = false
@@ -856,12 +862,6 @@ class Session(
         }
         return Evaluated(parts, before.time, before.drawings, before.making, before.placing).takeIf { parts != before.parts }
     }
-
-    // What holds of each part in [result], else what held of it before.
-    private fun heldGood(result: Evaluated): Map<PartId, PartResult> = result.parts.mapNotNull { (id, now) ->
-        val holds = now.evaluation.problems.isEmpty() && now.evaluation.outcomes.values.none { it is FeatureOutcome.Failed }
-        (if (holds) now else lastGood[id])?.let { id to it }
-    }.toMap()
 
     private fun stopped(fault: Throwable) {
         evaluating = false
@@ -1267,3 +1267,9 @@ private fun movedMeshOf(body: Body, kept: Map<Body, BodyMesh>, sources: MutableM
     sources[source] = mesh
     return mesh.movedTo(body)
 }
+
+/** What holds of each part [made], else what held of it before, [held]. */
+private fun heldGood(made: Map<PartId, Session.PartResult>, held: Map<PartId, Session.PartResult>) = made.mapNotNull { (id, now) ->
+    val holds = now.evaluation.problems.isEmpty() && now.evaluation.outcomes.values.none { it is FeatureOutcome.Failed }
+    (if (holds) now else held[id])?.let { id to it }
+}.toMap()

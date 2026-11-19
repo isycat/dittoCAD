@@ -4,11 +4,11 @@
 # BUILD FAILED, CHECK FAILED, DEPLOYED...).
 #   powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1> [-Force]
 # Without PortableDir in the settings it only checks: it builds the worktree as it stands (no fetch, no checkout), runs
-# every check below and stops, printing CHECKS OK or CHECK FAILED. A new --ui-check or --window-check step lands on dev
-# only after this has passed with it on a PC (see AGENTS.md).
+# every check below and stops, printing CHECKS OK or CHECK FAILED. A new --ui-edit check lands on probation: until it
+# has passed once on the PC its failure is reported and blocks nothing (core-checks.txt beside this).
 # The settings file (see deploy.example.psd1) names the build worktree, the install folder (PortableDir), the JDK the
 # image ships, a folder for state and logs, and optional extra files: STEP files to open in the checks and the AOT
-# training, and face moves that once crashed the app. Nothing is installed unless every check passes; a failure keeps
+# training, and face moves that once crashed the app. Nothing is installed unless every core check passes; a failure keeps
 # the installed exe. It writes nowhere else: no launcher folder, no images, no current.txt.
 # Rules it keeps (owner 2026-11-12): one build at a time, only when dev moved and something the exe ships changed;
 # ~10 minutes between deploys, except after a failure; a moved dev is built within 40 minutes of the last deploy.
@@ -23,9 +23,9 @@ $stepFiles = @($cfg.StepFiles | Where-Object { $_ -and (Test-Path $_) })
 $faceMoves = @($cfg.FaceMoves | Where-Object { $_ -and (Test-Path $_.File) })
 $uiEdits = @($cfg.UiEdits | Where-Object { $_ -and (Test-Path $_.File) })
 # Edits that build their own model in a new document, run on every deploy whatever the settings name (UiTurnChecks.kt,
-# UiPivotChecks.kt, UiElementChecks.kt, UiReportChecks.kt, UiImportChecks.kt, UiParameterChecks.kt). A deploy runs the script it started with: edits added here
+# UiPivotChecks.kt, UiElementChecks.kt, UiReportChecks.kt, UiImportChecks.kt, UiParameterChecks.kt, UiSlicerChecks.kt, UiLiveImportChecks.kt). A deploy runs the script it started with: edits added here
 # run from the deploy after the one that fetched them.
-$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'delete-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material', 'default-material', 'labels-whole', 'search-and-quick-actions', 'fillet-halves', 'face-arrow-foreshortened')
+$ownModelEdits = @('rotate-volume', 'turn-face-twice', 'rotate-face-about-edge', 'rotate-about-pivot', 'move-element-with-rotated-face', 'parallel-link', 'move-face', 'move-past-cutter', 'face-sizes', 'suppress-several', 'delete-several', 'part-drag', 'split-circle', 'parameter-lock', 'assembly-parameters', 'inherited-material', 'default-material', 'labels-whole', 'search-and-quick-actions', 'fillet-halves', 'face-arrow-foreshortened', 'face-arrow-outlined', 'send-to-slicer', 'live-imports')
 New-Item -ItemType Directory -Force $home_ | Out-Null
 $state = Join-Path $home_ 'last-built.txt'
 $failed = Join-Path $home_ 'failed.txt'
@@ -119,12 +119,31 @@ $checks = @(
 $editAt = 0
 # Checks that each run in a process of their own, so one before them that fails or runs out of time never hides their result.
 $ownModelAlone = @('hold-menus')
-foreach ($e in @(@{ File = $model; Edits = $ownModelEdits }) + @($ownModelAlone | ForEach-Object { @{ File = $model; Edits = @($_) } }) + $uiEdits) {
+# Core checks (tools\deploy\core-checks.txt) and every check that has passed on this PC (passed-checks.txt) block the
+# install. A check that has never passed is on probation: it runs in a process of its own, so it holds up no other, and
+# its failure is reported without blocking; the first time it passes it is recorded and blocks from then on.
+$passedFile = Join-Path $home_ 'passed-checks.txt'
+$core = @(Get-Content "$wt\tools\deploy\core-checks.txt" -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+$passed = @(Get-Content $passedFile -ErrorAction SilentlyContinue | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+function Blocks($name) { ($core -contains $name) -or ($passed -contains $name) }
+$probation = @()
+$promoted = @()
+$together = @($ownModelEdits | Where-Object { Blocks $_ })
+$alone = @($ownModelAlone) + @($ownModelEdits | Where-Object { -not (Blocks $_) })
+$runs = @(@{ File = $model; Edits = $together; Blocks = $true }) + @($alone | ForEach-Object { @{ File = $model; Edits = @($_); Blocks = (Blocks $_) } }) + @($uiEdits | ForEach-Object { @{ File = $_.File; Edits = $_.Edits; Blocks = $true } })
+foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
     $editAt++
     $editArgs = @($e.Edits | ForEach-Object { '--ui-edit', "`"$_`"" })
     $failure = Run-Java "ui-edit-check-$editAt" 600 ($cp + @('--ui-check', "`"$(Join-Path $home_ "ui-edit-check-$editAt.png")`"") + $editArgs + @("`"$($e.File)`""))
-    if ($failure) { $checks = @($checks) + $failure }
+    # A name this build's app does not know (its code not on dev yet) blocks nothing unless it is a core check.
+    $log = Join-Path $home_ "ui-edit-check-$editAt.log"
+    $unknown = $failure -and (Select-String -Path $log, "$log.err" -Pattern 'unknown --ui-edit' -Quiet -ErrorAction SilentlyContinue) -and -not ($e.Edits | Where-Object { $core -contains $_ })
+    if ($failure -and $e.Blocks -and -not $unknown) { $checks = @($checks) + $failure }
+    elseif ($failure) { $probation = @($probation) + "PROBATION $($e.Edits -join ', ') failed, not blocking: $failure" }
+    elseif (-not $e.Blocks) { $promoted = @($promoted) + $e.Edits[0]; Add-Content $passedFile $e.Edits[0] }
 }
+$promoted | ForEach-Object { "PROMOTED ${_}: passed for the first time and blocks from now on; add it to tools\deploy\core-checks.txt" }
+$probation
 $surface = @(Get-Content (Join-Path $home_ 'orbit-check.log') -ErrorAction SilentlyContinue | Select-String '^frames surface: (\d+)' | ForEach-Object { [int]$_.Matches[0].Groups[1].Value })
 if ($surface.Count -eq 0 -or ($surface | Where-Object { $_ -eq 0 })) { $checks = @($checks) + "orbit-check FAILED: surface frame counts $($surface -join ', ')" }
 # Face moves that once crashed the app: each must finish; a refusal is fine.

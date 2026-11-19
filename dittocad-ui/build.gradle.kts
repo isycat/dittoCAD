@@ -96,6 +96,8 @@ tasks.named<Test>("jvmTest") {
         systemProperty("dittocad.assemblyFile", file)
         outputs.upToDateWhen { false }
     }
+    // PartClickWhileOpeningTest picks the part of the given file named -PclickPart=<name> as it opens.
+    providers.gradleProperty("clickPart").orNull?.let { systemProperty("dittocad.clickPart", it) }
     // SelectionOffersTest reads the standards' table of what each selection offers: an edit to it runs the tests again.
     inputs.file(rootProject.file("docs/ux-standards.md")).withPathSensitivity(PathSensitivity.RELATIVE)
 }

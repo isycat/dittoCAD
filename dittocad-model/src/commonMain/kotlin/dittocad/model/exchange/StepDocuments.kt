@@ -15,6 +15,7 @@ import dittocad.kernel.Tasks
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.remembered
 import dittocad.model.document.Assembly
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.BodyId
@@ -116,11 +117,11 @@ object StepDocuments {
             return productOf(link.source)?.let { StepUse(it, assembly.name, frameOf(linkPlacement(link))) }
         }
 
-        private fun productOf(part: Part): StepProduct? = partProducts.getOrPut(part.id) {
+        private fun productOf(part: Part): StepProduct? = partProducts.remembered(part.id) {
             solids[part.id].orEmpty().takeIf { it.isNotEmpty() }?.let { StepProduct(part.name, it) }
         }
 
-        private fun productOf(assembly: AssemblyId): StepProduct? = assemblyProducts.getOrPut(assembly) {
+        private fun productOf(assembly: AssemblyId): StepProduct? = assemblyProducts.remembered(assembly) {
             usesIn(assembly).takeIf { it.isNotEmpty() }?.let { StepProduct(assemblies.getValue(assembly).name, uses = it) }
         }
 

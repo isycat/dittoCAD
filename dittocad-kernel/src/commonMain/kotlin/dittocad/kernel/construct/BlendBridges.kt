@@ -24,6 +24,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 import kotlin.math.PI
 import kotlin.math.abs
 
@@ -112,7 +113,7 @@ internal class BlendBridges(
                     },
                 )
             }
-            Face(face.surface, face.forward, loops, face.name, face.origins)
+            face.withLoops(loops)
         }
         return Body(faces + bridges.flatMap { it.faces }) to
             Placed(bridges.flatMap { it.corners }.toSet(), bridges.flatMap { it.placed }.toSet())

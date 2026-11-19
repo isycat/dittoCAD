@@ -140,7 +140,11 @@ fun DragHandles(
                 }
             }
             val colour = if (handle.key == lit) HANDLE_LIT else base
-            draw(handle, colour.copy(alpha = colour.alpha * fade * handle.endOn), handle.key == lit)
+            val shown = colour.copy(alpha = colour.alpha * fade * handle.endOn)
+            // A face's arrow has a black outline a pixel wide round it, drawn first, so it reads on any face, a picked one
+            // too; the move handle's parts and rings have none.
+            if (outlined(handle)) outline(handle, Color.Black.copy(alpha = shown.alpha), handle.key == lit, OVERLAY_OUTLINE.toPx() * 2)
+            draw(handle, shown, handle.key == lit)
         }
         // The origin the move handle stands on.
         // The origin the move handle stands on, where its point does not show.
@@ -308,10 +312,10 @@ private suspend fun AwaitPointerEventScope.hold(
             session.beginGesture()
         }
         val at = change.position
-        if (moving) perFrame.offer(letGo) { step(event, at) }
+        if (moving) perFrame.offer { step(event, at) }
     }
     // Where the pointer last was before letting go is where the drag ends up.
-    perFrame.flush(letGo)
+    perFrame.flush()
     session.view.handleSteps += perFrame.done - stepsBefore
     session.view.dragging = null
     if (moving) session.endGesture()
@@ -775,12 +779,6 @@ private fun head(tip: Offset, unit: Offset, length: Float, halfWidth: Float): Li
     return listOf(tip, base + square, base - square)
 }
 
-private fun pathOf(points: List<Offset>) = Path().apply {
-    moveTo(points[0].x, points[0].y)
-    points.drop(1).forEach { lineTo(it.x, it.y) }
-    close()
-}
-
 private fun List<Offset>.edges(): List<Pair<Offset, Offset>> = indices.map { this[it] to this[(it + 1) % size] }
 
 /** Whether [point] is inside the convex outline [corners], whichever way round they go. */
@@ -865,7 +863,7 @@ const val GIZMO_LABEL_AT = 1.25f
 
 /** The colour a handle under the pointer, or held, lights whole in: moonshine's highlight. */
 internal val HANDLE_LIT = Color(0xFFFFD94C)
-private const val LIT_WIDER = 1.3f
+internal const val LIT_WIDER = 1.3f
 
 // The arrows in the model's axes' colours, as the view cube draws them; faded where one points at the viewer within
 // this cosine, as moonshine fades its own.
@@ -925,13 +923,13 @@ internal val FACE_ARROW = 34.dp
 // The most of a face's arrow its head takes, seen short as it turns towards the eye.
 private const val FACE_HEAD_SHARE = 0.45f
 private val GRIP = 30.dp
-private val FOOT = 4.dp
+internal val FOOT = 4.dp
 
 // The square at a handle's foot: about this wide on the screen, filled this strongly, more lit.
 private val FOOT_SQUARE = 12.dp
 private const val FOOT_FILL = 0.35f
 private const val FOOT_LIT_FILL = 0.6f
-private val SHAFT = 2.5.dp
+internal val SHAFT = 2.5.dp
 private val HEAD = 11.dp
 
 // How far a press must move before it drags: a click that wobbles a little changes nothing.

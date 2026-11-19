@@ -5,6 +5,7 @@ import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Heals
+import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.BSplineSurface
@@ -60,6 +61,20 @@ class SweptFilletDeleteTest {
             },
             "a move leaves them be",
         )
+    }
+
+    /**
+     * Each face is fitted as a fillet along a curved edge, and as a ball, once however many faces reach it: a face that
+     * is neither was fitted again from every face beside it and for every face of the body (a 0.5 mm face move on a
+     * 526-face part of a large imported assembly ran past five minutes asking its B-spline faces the same "no").
+     */
+    @Test
+    fun eachFaceIsFittedOnceWhereTheBodysFilletsAreFound() {
+        val body = read(slanted())
+        val (sweeps, balls) = RoundWork.sweeps to RoundWork.balls
+        Rounds.withSwept(body)
+        assertTrue(RoundWork.sweeps - sweeps <= body.faces.size, "${RoundWork.sweeps - sweeps} fillet fits of ${body.faces.size} faces")
+        assertTrue(RoundWork.balls - balls <= body.faces.size, "${RoundWork.balls - balls} ball fits of ${body.faces.size} faces")
     }
 
     @Test

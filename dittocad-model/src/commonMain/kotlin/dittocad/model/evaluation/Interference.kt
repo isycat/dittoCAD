@@ -7,6 +7,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.remembered
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.Document
@@ -136,7 +137,7 @@ object Interference {
         // Each body's mesh placed where its part stands, once however many pairs it is in.
         private val meshes = HashMap<Pair<PartId, Body>, MeshOverlap.Placed?>()
 
-        private fun meshPlaced(part: PartId, body: Body): MeshOverlap.Placed? = meshes.getOrPut(part to body) {
+        private fun meshPlaced(part: PartId, body: Body): MeshOverlap.Placed? = meshes.remembered(part to body) {
             meshOf(part, body)?.let { MeshOverlap.Placed(it, placements[part] ?: Transform.IDENTITY) }
         }
 

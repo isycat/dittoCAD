@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
 /**
@@ -84,7 +85,7 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
                 }
                 if (loop.coedges.any { it.edge in spared || it.edge in cuts }) cycles(left) else listOf(Loop(left))
             }.filter { it.coedges.isNotEmpty() }
-            if (loops.isEmpty()) null else Face(face.surface, face.forward, loops, face.name, face.origins)
+            if (loops.isEmpty()) null else face.withLoops(loops)
         }
         return Body(if (between.isEmpty()) faces else SidesBetween(faces, between, shrunk, standing).result())
     }

@@ -104,7 +104,21 @@ class PartView(internal val session: Session) {
     /** The feature whose edit context is open, with what of it the pointer is on, for a click to add or take away. */
     val inContext: ContextPicking? by derivedStateOf { operation?.takeIf { inPart }?.let(::ContextPicking) }
 
-    var camera: Camera by mutableStateOf(framing(session.scene))
+    private val cameraNow = mutableStateOf(framing(session.scene))
+
+    var camera: Camera
+        get() = cameraNow.value
+        set(value) {
+            if (value != cameraNow.value) cameraChanges++
+            cameraNow.value = value
+        }
+
+    /** How many times the camera has changed: once a frame at most while the pointer drags, however fast it reports. */
+    internal var cameraChanges = 0L
+        private set
+
+    /** How many times the model view has been drawn: once a frame at most, however fast the pointer reports. */
+    internal var modelDraws = 0L
 
     /** The scene the viewport shows; null until it has shown one. */
     var painting: Scene? by mutableStateOf(null)
@@ -486,13 +500,10 @@ class PartView(internal val session: Session) {
     internal val faceReach = FaceReach({ selection }) { work, done -> session.evaluations.runAside(work, done) }
 
     /**
-     * The net volume of what is picked, as written on the model: worked out where the selection or what it measures
+     * The net volume of what is picked, as the inspector reads it: worked out where the selection or what it measures
      * changed, never again for each frame the view turns (owner report 628).
      */
     internal val netVolume: NetVolume? by derivedStateOf { session.netVolume() }
-
-    /** [netVolume] written on the model. */
-    internal val netVolumeNotes: List<Annotation> by derivedStateOf { session.netVolumeShown() }
 
     /** The areas and centroids of the faces picked, each measured aside. */
     internal val faceMeasures = FaceMeasures { work, done -> session.evaluations.runAside(work, done) }
@@ -843,7 +854,7 @@ class PartView(internal val session: Session) {
     private var makersOf: Map<BodyMesh, Set<FeatureId>> = emptyMap()
 
     /** The bodies [picked] touches: those of the picked faces, the picked body, or those a picked feature made or changed. */
-    fun bodiesOf(picked: Selection): Set<BodyId> = highlightedFaces(session, picked).map { BodyId(it.body) }.toSet()
+    fun bodiesOf(picked: Selection): Set<BodyId> = highlighted.bodiesOf(highlightedFaces(session, picked))
 
     /** Lets go of what an edit took away: hidden bodies and picked faces, bodies and features that are gone. */
     internal fun follow() {
@@ -1010,10 +1021,13 @@ internal fun PartView.framedOnce() {
         camera.yaw == openedOn.yaw && camera.pitch == openedOn.pitch
     // The part's own scene, not what is drawn: a session made while the window composes must read nothing the window
     // writes later, or the window would make it anew each time.
-    if (!untouched) return
     // Z up as the world stands, however the frame the model is drawn in stands: the camera made as the tab opened knew
-    // nothing of where the part opened is placed (Support Wabeco opened upside down, 2026-11-19).
+    // nothing of where the part opened is placed (Support Wabeco opened upside down, 2026-11-19), turned or not since.
     val upright = session.viewFrame().inverse().copy(translation = Vec3.ZERO)
+    if (!untouched) {
+        camera = camera.copy(turn = upright)
+        return
+    }
     camera = Camera.framing(session.everyPartsBounds() ?: return).keepingSettingsOf(camera).copy(turn = upright)
 }
 

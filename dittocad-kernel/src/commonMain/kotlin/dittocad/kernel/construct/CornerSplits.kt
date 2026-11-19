@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 import kotlin.math.abs
 
 /**
@@ -71,7 +72,7 @@ internal class CornerSplits(
                 val loops = face.loops.map { loop ->
                     Loop(loop.coedges.flatMap { listOfNotNull(Coedge(rebuilt(it.edge), it.forward), after[it]) })
                 }
-                Face(face.surface, face.forward, loops, face.name, face.origins)
+                face.withLoops(loops)
             },
         )
     }

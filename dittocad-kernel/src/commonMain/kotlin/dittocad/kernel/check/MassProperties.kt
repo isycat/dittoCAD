@@ -84,8 +84,18 @@ fun Face.area(): Double = boundedArea()
  */
 fun Face.areaMoments(): Pair<Double, Vec3> = measure.let { -it.area to -it.surfaceMoment }
 
-/** What [face] adds to its solid's volume, area and moments: its integral over its own parameter region. */
+/**
+ * What [face] adds to its solid's volume, area and moments: its integral over its own parameter region, carried out to
+ * its edges. A face's region is bounded by its edges as they lie on its surface; a file fits an edge a little off the
+ * faces it joins, each face's region then stops short of the edge, or past it, by as much, and the faces close only as
+ * nearly. What they leave open counted against the volume as far as the solid lay from the origin (an RC buggy's ball
+ * joint measured 2021.40 mm³ at its own origin and 2011.89 in place). Each face is carried out to its edges themselves
+ * by the ruled strip between the two ([stripAt]), so its solid's faces close as its edges do, wherever it stands.
+ */
 internal fun measureOf(face: Face): Integrals = face.boundaryIntegral(areaAlone = false).also { facesMeasured++ }
+
+// How near its face's surface an edge lies on it, along all of it, for its strip to be nothing.
+private const val ON_SURFACE = 1e-9
 
 /** How many faces' volume integrals have been worked out, over the process's life: counted, never timed. */
 @kotlin.concurrent.Volatile
@@ -294,14 +304,15 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Cr
     return pieces(coedge).zipWithNext().fold(Integrals.ZERO) { sum, (a, b) ->
         sum + along(curve, a, b, areaAlone) { passing ->
             val uv = surface.parametersBeside(passing.point, before).also { before = it }
-            val du = surface.uRate(uv, passing.rate)
+            val foot = surface.footRate(uv, passing.point, passing.rate)
+            val du = foot?.x ?: surface.uRate(uv, passing.rate)
             val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
             when {
                 // At the point a patch closes to, where `H` is summed from, u is anything and `H` nothing.
                 du == 0.0 || (uv.y == base && !du.isFinite()) -> Integrals.ZERO
                 area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
                 else -> across(base, uv, crossing?.patch) * du
-            }
+            } + if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
         }
     }
 }
@@ -318,6 +329,55 @@ private fun Surface.parametersBeside(p: Vec3, before: Vec2?): Vec2 = when {
     this is OffsetSurface -> parametersNear(p, before, OFFSET_EDGE_FIT)
     else -> parameters(p)
 }
+
+/**
+ * What the strip between where an edge runs, at [passing], and its foot on this surface, at [uv], adds at that point of
+ * the edge to its face's volume and moment: ruled straight across from the edge to the surface, its far side running as
+ * the foot does ([foot]), exactly across. It carries a face's region out to its edge, so its solid's faces close as its
+ * edges do: a file fits an edge a little off the faces it joins, and what they left open counted against the volume as
+ * far as the solid lay from the origin. Nothing where the edge lies on the surface.
+ */
+private fun Surface.stripAt(uv: Vec2, passing: Passing, foot: Vec2?): Integrals {
+    if (foot == null) return Integrals.ZERO
+    val (su, sv) = derivatives(uv)
+    val gap = point(uv) - passing.point
+    val footRate = su * foot.x + sv * foot.y
+    return gauss(0.0, 1.0, TWO_POINT) { s ->
+        val p = passing.point + gap * s
+        val element = gap cross (passing.rate + (footRate - passing.rate) * s)
+        Integrals(
+            volume = (p dot element) / SPACE_DIMENSIONS,
+            area = 0.0,
+            moment = Vec3(p.x * p.x * element.x, p.y * p.y * element.y, p.z * p.z * element.z) / 2.0,
+        )
+    }
+}
+
+/**
+ * How fast the foot on this surface of a point running off it at [rate] runs in the surface's parameters, the foot at
+ * [uv]: null where the point lies on the surface, or where the surface's parameters have no rate there, as at a pole.
+ * The point stands off its foot along the normal, `e = S + d n`; its rate `e' = S_u u' + S_v v' + d (n_u u' + n_v v') + d' n`
+ * taken along `S_u` and `S_v` gives the foot's. A face's edge a file fits a little off it bounds the face where its foot
+ * runs: taken as the edge's rate laid on the surface, the faces of its solid closed only to a part of the gap in a
+ * thousand, each side of every edge, what the strips to the edges ([stripAt]) carried out to them did not make up.
+ */
+private fun Surface.footRate(uv: Vec2, point: Vec3, rate: Vec3): Vec2? {
+    val (su, sv) = derivatives(uv)
+    val across = su cross sv
+    val off = if (across.length == 0.0) 0.0 else (point - point(uv)) dot across.normalized()
+    if (abs(off) <= ON_SURFACE) return null
+    val normalAt = { at: Vec2 -> derivatives(at).let { (u, v) -> (u cross v).normalized() } }
+    val nu = (normalAt(Vec2(uv.x + NORMAL_STEP, uv.y)) - normalAt(Vec2(uv.x - NORMAL_STEP, uv.y))) / (2 * NORMAL_STEP)
+    val nv = (normalAt(Vec2(uv.x, uv.y + NORMAL_STEP)) - normalAt(Vec2(uv.x, uv.y - NORMAL_STEP))) / (2 * NORMAL_STEP)
+    val (a, b) = (su dot su) + off * (nu dot su) to (sv dot su) + off * (nv dot su)
+    val (c, d) = (su dot sv) + off * (nu dot sv) to (sv dot sv) + off * (nv dot sv)
+    val det = a * d - b * c
+    val (x, y) = rate dot su to (rate dot sv)
+    return if (det == 0.0) null else Vec2((x * d - b * y) / det, (a * y - c * x) / det)
+}
+
+// The step in a surface's parameters its normal's rate is measured across.
+private const val NORMAL_STEP = 1e-6
 
 /** `H` at [uv] from [base], by a rule across the surface. */
 private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?): Integrals = when {
@@ -461,8 +521,10 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
                 .also { before = it }
             val (du, dv) = surface.derivatives(uv)
             val normal = du cross dv
-            val vRate = ((du cross passing.rate) dot normal) / (normal dot normal)
-            if (vRate == 0.0) {
+            val foot = surface.footRate(uv, passing.point, passing.rate)
+            val vRate = foot?.y ?: (((du cross passing.rate) dot normal) / (normal dot normal))
+            val strip = surface.stripAt(uv, passing, foot)
+            strip + if (vRate == 0.0) {
                 Integrals.ZERO
             } else {
                 between(patch.breaksU, crossing.base, drawn(passing.t, uv.x), patch.periodU).zipWithNext()
@@ -536,9 +598,11 @@ private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean):
             val uv = torus.parameters(passing.point)
             val (du, dv) = torus.derivatives(uv)
             val normal = du cross dv
-            val vRate = ((du cross passing.rate) dot normal) / (normal dot normal)
+            val foot = surface.footRate(uv, passing.point, passing.rate)
+            val vRate = foot?.y ?: (((du cross passing.rate) dot normal) / (normal dot normal))
+            val strip = if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
             val u = wrapped(uv.x, from, TWO_PI)
-            when {
+            strip + when {
                 vRate == 0.0 -> Integrals.ZERO
                 areaAlone -> {
                     val width = torus.minor * (torus.major + torus.minor * cos(uv.y)) * (u - from)

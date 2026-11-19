@@ -39,9 +39,11 @@ class FailuresTest {
         // says it again (owner report 587).
         onAllNodesWithTag(FAILURE_CARD).assertCountEquals(1)
         onAllNodesWithTag(LARGEST).assertCountEquals(1)
-        // Suppress is the inspector's own button, offered once, not again on the card.
-        onAllNodesWithTag("Suppress round over").assertCountEquals(0)
-        onAllNodesWithText(SUPPRESS)[0].performSemanticsAction(SemanticsActions.OnClick)
+        // Edit, Suppress and Delete are offered once, as the card's icons, not again as worded buttons above it.
+        onAllNodesWithText(SUPPRESS).assertCountEquals(0)
+        onAllNodesWithText(EDIT_TITLE).assertCountEquals(0)
+        onAllNodesWithTag("Suppress round over").assertCountEquals(1)
+        onAllNodesWithTag("Suppress round over")[0].performSemanticsAction(SemanticsActions.OnClick)
         assertEquals(emptyList(), sample.evaluation.problems, "suppressed")
     }
 

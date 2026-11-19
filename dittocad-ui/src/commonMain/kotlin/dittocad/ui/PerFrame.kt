@@ -9,16 +9,15 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 
 /**
- * What the pointer asks for, done at most once a frame of the pointer's own time, the latest asked for winning: so a
- * mouse that reports a thousand times a second costs no more than one that reports sixty (owner, 2026-11-12). Work
- * offered within a frame of the last done waits for the next frame, where [FlushEachFrame] does it, so where the
- * pointer comes to rest is where the work ends up.
+ * What the pointer asks for, done once a frame, the latest asked for winning: so a mouse that reports four thousand
+ * times a second costs no more than one that reports sixty (owner, 2026-11-12 and 2026-11-19). An event only keeps the
+ * work it asks for; [FlushEachFrame] does it in the next frame, before that frame is drawn, so it is never late and
+ * never done twice in a frame. Work that adds up, as a drag's steps do, keeps what it adds up itself and reads it there.
  */
-class PerFrame(private val frameMillis: Long = FRAME_MILLIS) {
-    private var lastDone = Long.MIN_VALUE / 2
+class PerFrame {
     private var pending: (() -> Unit)? = null
 
-    /** Counts each time work is kept for later: what [FlushEachFrame] waits on. */
+    /** Counts each time work is kept with none kept before it: what [FlushEachFrame] waits on, once a frame at most. */
     internal var kept by mutableIntStateOf(0)
         private set
 
@@ -26,51 +25,32 @@ class PerFrame(private val frameMillis: Long = FRAME_MILLIS) {
     var done = 0
         private set
 
-    /** Does [work] now, the pointer's time [at], if a frame has passed since work was last done; else keeps it for later. */
-    fun offer(at: Long, work: () -> Unit) {
-        if (at - lastDone >= frameMillis) {
-            pending = null
-            run(at, work)
-        } else {
-            pending = work
-            kept++
-        }
+    /** Keeps [work] for the next frame, in place of any kept before it. */
+    fun offer(work: () -> Unit) {
+        if (pending == null) kept++
+        pending = work
     }
 
-    /** Does the work kept, if any, a frame after the last work done: where the pointer came to rest. */
-    fun flushKept() = flush(lastDone + frameMillis)
-
-    /** Does the work kept, if any, as at the pointer's time [at]: when it fell due, or as the pointer lets go. */
-    fun flush(at: Long) {
+    /** Does the work kept, if any: in the frame it was kept for, or as the pointer lets go. */
+    fun flush() {
         val work = pending ?: return
         pending = null
-        run(at, work)
+        done++
+        work()
     }
 
     /** Forgets the work kept, as when what it was for has ended. */
     fun drop() {
         pending = null
     }
-
-    private fun run(at: Long, work: () -> Unit) {
-        lastDone = at
-        done++
-        work()
-    }
-
-    companion object {
-        /** A frame, in milliseconds, at sixty a second. */
-        const val FRAME_MILLIS = 16L
-    }
 }
 
-/** Does [perFrame]'s kept work at the next frame after it was kept, so none waits for another pointer event. */
+/** Does [perFrame]'s kept work in the next frame after it was kept, before that frame is drawn. */
 @Composable
 fun FlushEachFrame(perFrame: PerFrame) {
     LaunchedEffect(perFrame) {
         snapshotFlow { perFrame.kept }.collect {
-            withFrameNanos { }
-            perFrame.flushKept()
+            withFrameNanos { perFrame.flush() }
         }
     }
 }

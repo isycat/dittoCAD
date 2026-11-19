@@ -6,6 +6,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 
 /**
  * [body] with each edge of [gone] taken out and its two corners made one: a move that brings an edge's corners together,
@@ -41,7 +42,7 @@ internal class EdgeCollapses(private val body: Body, private val gone: List<Edge
                 val loops = face.loops.map { loop ->
                     Loop(loop.coedges.filterNot { it.edge in out }.map { Coedge(rebuilt(it.edge), it.forward) })
                 }
-                Face(face.surface, face.forward, loops, face.name, face.origins)
+                face.withLoops(loops)
             },
         )
     }

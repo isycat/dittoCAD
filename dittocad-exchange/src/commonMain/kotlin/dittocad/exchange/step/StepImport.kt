@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.offsetAlongNormal
+import dittocad.kernel.geometry.startingAt
 import dittocad.kernel.geometry.transposed
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
@@ -320,8 +321,9 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
         }
         return when {
             period != null && start === end -> curve.parameter(start.position).let { Edge(curve, it, it + period, start, end) }
-            // A closed B-spline runs once round its knots' span, from where it starts to where it ends, the same point.
-            curve is BSplineCurve && start === end -> Edge(curve, curve.from, curve.to, start, end)
+            // A closed B-spline runs once round its knots' span from its one vertex: where the knots begin, or, where a
+            // writer put the vertex elsewhere on it, from there, the curve begun anew at that point.
+            curve is BSplineCurve && start === end -> roundFrom(curve, start).let { Edge(it, it.from, it.to, start, end) }
             else -> upFrom(start, end).let { roundTheJoin(curve, start, end, it) }.let { (from, to) ->
                 if (to >= from) Edge(curve, from, to, start, end) else Edge(curve, to, from, end, start)
             }
@@ -345,6 +347,14 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
             start.position.distanceTo(join) <= near -> curve.from to to
             else -> found
         }
+    }
+
+    /** [curve], closed, begun at [vertex] where that lies on it away from its join: the same curve, once round from there. */
+    private fun roundFrom(curve: BSplineCurve, vertex: Vertex): BSplineCurve {
+        val near = maxOf(tolerance.linear, accuracy)
+        val join = curve.point(curve.from)
+        if (vertex.position.distanceTo(join) <= near || join.distanceTo(curve.point(curve.to)) > near) return curve
+        return curve.startingAt(curve.parameter(vertex.position))
     }
 
     private fun vertex(entity: StepEntity): Vertex = vertices.getOrPut(entity.id) {

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import dittocad.model.document.Document
+import dittocad.model.evaluation.Problem
 import kotlinx.coroutines.channels.Channel
 
 /** A part of a screenshot, in its pixels, from [left] and [top] up to but not including [right] and [bottom]. */
@@ -50,6 +51,10 @@ class ReportContext(
     /** The document as it was, written as a .dittocad file is; null where no document was in front. */
     val document: Document?,
     val state: List<String>,
+    /** For a failure the app reported itself: the document before the edit that made it fail; [document] is after it. */
+    val before: Document? = null,
+    /** Every step undo and redo walk, and where the user was, as a recovery keeps them; for a replay of the edit. */
+    val history: String? = null,
 ) {
     companion object {
         /** What [workspace] shows and holds now. */
@@ -64,6 +69,18 @@ class ReportContext(
                 state = session?.let(::stateOf).orEmpty(),
             )
         }
+
+        /** What [session] held as the edit from [before] to [after] made something fail. */
+        fun ofFailure(session: Session, before: Document, after: Document): ReportContext = ReportContext(
+            tab = "Document ${session.title}",
+            documentTitle = session.title,
+            documentPlace = session.place,
+            unsaved = session.dirty,
+            document = after,
+            state = stateOf(session),
+            before = before,
+            history = session.recoveryState(),
+        )
 
         private fun tabName(tab: Tab): String = when (tab) {
             is Tab.Part -> "Document ${tab.session.title}"
@@ -138,6 +155,8 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
         class Take(val context: ReportContext) : Ask
 
         class Write(val report: BugReport) : Ask
+
+        class Failure(val description: String, val context: ReportContext) : Ask
     }
 
     /** Takes the window's pixels and what [workspace] holds now, then opens the dialog; nothing while one is open. */
@@ -155,6 +174,19 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
         asks.trySend(Ask.Write(BugReport(description.trim(), crop, open)))
     }
 
+    /**
+     * Keeps a report of the edit from [before] to [after] in [session], which made [problems] newly fail, with no dialog:
+     * the window as it is, both documents and the history, so the failure can be replayed without asking anyone for it.
+     */
+    fun fileFailure(session: Session, before: Document, after: Document, problems: List<Problem>) {
+        val said = problems.joinToString("\n") { problem ->
+            val feature = problem.feature?.let { session.part.featureOrNull(it)?.name ?: it.value }
+            "- ${feature?.let { "$it: " }.orEmpty()}${problem.message}${problem.fault?.let { " (fault: $it)" }.orEmpty()}"
+        }
+        val description = "The app filed this itself: the edit from $BEFORE_NAME to the document made these newly fail.\n\n$said"
+        asks.trySend(Ask.Failure(description, ReportContext.ofFailure(session, before, after)))
+    }
+
     /** Closes the dialog, writing nothing. */
     fun cancel() {
         draft = null
@@ -168,6 +200,15 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
                     val taken = place.capture()
                     draft = ReportDraft(taken.getOrNull(), taken.exceptionOrNull()?.let { it.message ?: "it failed" }, ask.context)
                 }
+                is Ask.Failure -> {
+                    val taken = place.capture()
+                    val draft = ReportDraft(taken.getOrNull(), taken.exceptionOrNull()?.let { it.message ?: "it failed" }, ask.context)
+                    // Kept quietly, the failure itself being shown already; said only where it could not be kept.
+                    runCatching { place.write(BugReport(ask.description, null, draft), folder) }.onFailure {
+                        val why = it.message ?: it::class.simpleName
+                        told(Notice("The failure report could not be saved in $folder: $why", failed = true))
+                    }
+                }
                 is Ask.Write -> told(
                     runCatching { place.write(ask.report, folder) }.fold(
                         { Notice("Bug report ${it.number} saved in ${it.place}", failed = false) },
@@ -175,12 +216,15 @@ class BugReporting(private val place: BugReportPlace, private val preferences: P
                     ),
                 )
             }
-            busy = false
+            if (ask !is Ask.Failure) busy = false
         }
     }
 
     companion object {
         const val FOLDER = "reports.folder"
+
+        /** The file a report keeps the document before a failing edit in. */
+        const val BEFORE_NAME = "before.dittocad"
     }
 }
 

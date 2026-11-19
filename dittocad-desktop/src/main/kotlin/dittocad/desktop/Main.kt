@@ -114,6 +114,10 @@ fun main(args: Array<String>) {
     launch.snapshot?.let { return writeSnapshots(it, launch.files) }
     // What the app writes to its error stream, and what its native libraries do, is kept from here on.
     val kept = Path.of(System.getProperty("user.home"), ".dittocad").also(::keepErrors)
+    // A window thread held a second or more writes where every thread stands, so a freeze arrives with its cause.
+    FreezeWatch(kept)
+    // The pointer's moves and wheel turns reach the interface once a frame, whatever the mouse's polling rate.
+    PointerPace.install()
     val timings = kept.resolve("opening-timings")
     // The run of a check shows nothing on the screen: no opening card, and its window far off it.
     val card = if (launch.orbitCheck == null) OpeningCard.show(dittoCard(), cardIcon(), OPENING_STEPS, timings) else null

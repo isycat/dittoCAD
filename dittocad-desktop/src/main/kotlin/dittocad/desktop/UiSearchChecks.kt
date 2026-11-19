@@ -8,6 +8,8 @@ import dittocad.ui.ELEMENTS_LIST
 import dittocad.ui.ELEMENTS_SEARCH
 import dittocad.ui.SETTINGS_PAGE
 import dittocad.ui.SETTINGS_SEARCH
+import dittocad.ui.Tab
+import dittocad.ui.available
 import dittocad.ui.change
 import dittocad.ui.runKeys
 import java.awt.event.KeyEvent
@@ -43,13 +45,17 @@ internal fun UiRun.searchAndQuickActions(): String {
     if (!settles("the Grid setting alone") { allTexts().let { "Grid" in it && "Hold time" !in it } }) {
         fail("$name: \"grid\" searched in the settings does not show Grid alone")
     }
-    step("Frame all a quick action, the palette opened") {
+    // Back on the model, where Frame all can run: on the settings it stands greyed, as nothing can frame there.
+    step("back on the model, Frame all a quick action, the palette opened") {
+        workspace.close(Tab.Settings)
+        workspace.tabs.firstOrNull { it is Tab.Part && it.session == session }?.let(workspace::show)
         workspace.quickActions.add(Commands.FRAME_ALL)
         workspace.paletteOpen = true
     }
     if (!settles("the quick action numbered 1") { nodesTagged("$QUICK_NUMBER:1").isNotEmpty() }) {
         fail("$name: the palette shows no quick action numbered 1")
     }
+    if (!step("reading Frame all") { workspace.available(Commands.FRAME_ALL) }) fail("$name: Frame all cannot run on the model")
     key(KeyEvent.VK_1, '1', "1, the first quick action")
     if (!settles("the palette closed by the quick action") { !workspace.paletteOpen }) fail("$name: 1 did not run the quick action")
     return "Ctrl+F searched the elements, \"box\" finding its row alone; the settings' search found Grid; 1 ran the quick action"

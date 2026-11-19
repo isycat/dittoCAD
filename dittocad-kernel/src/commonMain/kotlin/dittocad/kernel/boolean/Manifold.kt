@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 import dittocad.numbers.Message
 import kotlin.math.atan2
 
@@ -30,7 +31,7 @@ internal fun separateAtSharedEdges(faces: List<Face>): List<Face> {
     }.toMap()
     return faces.map { face ->
         val loops = face.loops.map { loop -> Loop(loop.coedges.map { replacement[face to it] ?: it }) }
-        Face(face.surface, face.forward, loops, face.name, face.origins)
+        face.withLoops(loops)
     }
 }
 
@@ -187,7 +188,7 @@ private fun rebuilt(shell: List<Face>, renamed: Map<Vertex, Vertex>): List<Face>
     }
     return shell.map { face ->
         val loops = face.loops.map { loop -> Loop(loop.coedges.map { Coedge(moved.getValue(it.edge), it.forward) }) }
-        Face(face.surface, face.forward, loops, face.name, face.origins)
+        face.withLoops(loops)
     }
 }
 

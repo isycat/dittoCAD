@@ -156,6 +156,10 @@ class Workspace(
 
     /** The commands at the top of the palette while nothing is typed in it, numbered. */
     val quickActions = QuickActions(preferences)
+
+    /** The materials the user saved, shared by every document. */
+    val materials = MaterialLibrary(preferences)
+
     val panels = PanelPlaces(preferences)
     val viewing = Viewing(preferences)
     val motionSettings = MotionSettings(preferences)
@@ -180,7 +184,14 @@ class Workspace(
     /** Bug reports filed from inside the app, where the platform keeps them. */
     val reporting: BugReporting? = bugReports?.let { BugReporting(it, preferences) }
     private val documentFiles = documentFiles
-    val commands: List<Command> = Commands.STANDARD
+    val commands: List<Command>
+        get() {
+            val own = materials.commands
+            return withMaterials?.takeIf { it.first === own }?.second ?: (Commands.STANDARD + own).also { withMaterials = own to it }
+        }
+
+    // The commands with the saved materials' own, made again only when the library changes.
+    private var withMaterials: Pair<List<Command>, List<Command>>? = null
 
     /** What the selection in front offers in the action bar, as last asked ([Offers]). */
     internal val offers = Offers()
@@ -282,12 +293,20 @@ class Workspace(
         tabs = tabs.toMutableList().apply { add(to, removeAt(from)) }
     }
 
+    /** Keeps a report, without asking, of each edit in [session] that makes something newly fail, where reports are kept. */
+    private fun reportFailures(session: Session) {
+        val reporting = reporting ?: return
+        session.newFailures.told = { before, after, problems -> reporting.fileFailure(session, before, after, problems) }
+    }
+
     init {
+        first?.let(::reportFailures)
         first?.let(viewing::applyTo)
         first?.let(modelling::applyTo)
     }
 
     private fun place(tab: Tab) {
+        (tab as? Tab.Part)?.session?.let(::reportFailures)
         (tab as? Tab.Part)?.session?.let(viewing::applyTo)
         (tab as? Tab.Part)?.session?.let(modelling::applyTo)
         if (shown == Tab.Start) notices.dismiss(Tab.Start)

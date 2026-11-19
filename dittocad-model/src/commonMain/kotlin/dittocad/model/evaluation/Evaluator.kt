@@ -44,6 +44,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.remembered
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.EdgeChains
@@ -594,7 +595,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val used = usedOf(sketch, bodies)?.takeIf { it.places.isNotEmpty() } ?: return solve
                 val key = "${computed.key}|used ${used.places}"
                 usedKeys += key
-                return usedSolves.getOrPut(key) {
+                return usedSolves.remembered(key) {
                     drawnOf(sketch)?.let { runCatching { solveSketch(it, parameters, used.places) }.getOrNull() }
                 }
             }

@@ -10,6 +10,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.withLoops
 
 /**
  * [body] with each edge of [flips] given up for the edge the faces at its ends now meet on. A move can take the two
@@ -59,7 +60,7 @@ internal class EdgeFlips(
                         },
                     )
                 }
-                Face(face.surface, face.forward, loops, face.name, face.origins)
+                face.withLoops(loops)
             },
         )
     }

@@ -178,6 +178,8 @@ private fun MaterialPopup(material: Material, begin: () -> Unit, end: () -> Unit
                 LevelRow(GLOW, material.emissiveIntensity, begin, end, Material.MOST_GLOW) {
                     onChange(material.copy(emissiveIntensity = it))
                 }
+                // The materials saved, to pick one or to save this one by a name.
+                LocalMaterials.current?.let { library -> MaterialLibrarySection(library, material, onChange) }
             }
         }
     }

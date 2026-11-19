@@ -71,6 +71,8 @@ internal fun UiRun.flowsWalk(session: Session): String {
             { compositeBlends() },
         "composite (old file): blends saved inside a composite on edges of its one solid open after it and apply" to
             { compositeOldFile() },
+        "materials: a name typed and Save keeps a volume's material; a click on it puts it back; its menu deletes it" to
+            { materialLibrary() },
     )
     val gaps = flows.mapNotNull { (flow, walk) ->
         val why = runCatching(walk).getOrElse { "failed: ${it.message}" }

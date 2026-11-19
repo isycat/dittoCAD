@@ -126,10 +126,6 @@ internal const val NANOS_PER_MILLI = 1_000_000L
 // many pixels, of every fourth looked at, a sketch selected must add in the picked colour; how near a pixel must be.
 private const val SKETCH_REACH = 0.25
 
-// Where a new sketch's line is tried, half its reach apart either side of the middle, and how many points of it in sight.
-private const val SKETCH_TRIES = 12
-private const val SKETCH_SAMPLES = 4
-
 // The circles of the sketch tools' check: the first's radius this share of the camera's distance, the offset moved out
 // in this many steps of this share of the radius each, and frames enough between clicks for no two to be a double click.
 private const val CIRCLE_REACH = 0.05
@@ -223,6 +219,7 @@ internal class UiRun(
         documentFiles = DesktopFiles { null },
         evaluations = if (behind) EngineThread() else EvaluateNow,
         modelDrawing = drawing,
+        slicerLauncher = DesktopSlicers(),
     )
     private lateinit var scene: ImageComposeScene
     private var time = 0L
@@ -445,17 +442,15 @@ internal class UiRun(
     }
 
     /**
-     * Where across the view's middle a line [reach] either side of it, on the new sketch's plane, is in sight: as a user
-     * draws, where the plane is seen; a line through the middle of a part's material is hidden by the part (RC_Buggy_2's
-     * swing arm, cut through its middle by the plane). Tried half the reach apart either side of the middle.
+     * A line [reach] either side of the view's middle on the new sketch's plane, in its x and y, running across the
+     * screen: along the sketch's axis nearest the screen's right, which on a turned part may be its y, as the view facing
+     * the sketch keeps the world's vertical up (RC_Buggy_2's swing arm). A selected sketch is drawn over the model.
      */
-    private fun inSight(session: Session, reach: Double): Double {
+    private fun acrossTheMiddle(session: Session, reach: Double): Pair<Vec3, Vec3> {
         val camera = session.view.camera
-        val target = camera.target
-        val picking = Picking(session.view.drawing.scene)
-        return (0..SKETCH_TRIES).map { target.y + (if (it % 2 == 0) 1 else -1) * ((it + 1) / 2) * reach / 2 }.firstOrNull { y ->
-            (-SKETCH_SAMPLES..SKETCH_SAMPLES).all { seen(picking, camera, Vec3(target.x + reach * it / SKETCH_SAMPLES, y, 0.0)) }
-        } ?: fail("$name: the new sketch's plane is nowhere in sight near the middle of the view")
+        val middle = Vec3(camera.target.x, camera.target.y, 0.0)
+        val along = if (abs(camera.right.x) >= abs(camera.right.y)) Vec3.X else Vec3.Y
+        return middle - along * reach to middle + along * reach
     }
 
     /**
@@ -474,11 +469,9 @@ internal class UiRun(
         val line = step("a line in the new sketch") {
             val sketch = opened
             val camera = session.view.camera
-            val target = camera.target
-            val reach = camera.distance * SKETCH_REACH
-            val y = inSight(session, reach)
-            val (withStart, start) = checkNotNull(sketchOf(session, sketch)).addingPoint(target.x - reach, y)
-            val (withEnd, end) = withStart.addingPoint(target.x + reach, y)
+            val (from, to) = acrossTheMiddle(session, camera.distance * SKETCH_REACH)
+            val (withStart, start) = checkNotNull(sketchOf(session, sketch)).addingPoint(from.x, from.y)
+            val (withEnd, end) = withStart.addingPoint(to.x, to.y)
             val (made, curve) = withEnd.addingCurve { SketchCurve.Line(it, start, end) }
             session.editSketch(sketch) { made }
             Triple(sketch, curve, end)

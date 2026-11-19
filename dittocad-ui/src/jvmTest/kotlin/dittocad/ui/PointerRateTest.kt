@@ -69,6 +69,7 @@ class PointerRateTest {
         const val STEP = 0.4f
 
         // One a frame of the events' own time, and one more for the last place, flushed.
-        const val FRAMES = (EVENTS / PerFrame.FRAME_MILLIS + 2).toInt()
+        const val FRAME_MILLIS = 16
+        const val FRAMES = EVENTS / FRAME_MILLIS + 2
     }
 }

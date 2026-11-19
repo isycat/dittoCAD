@@ -26,8 +26,9 @@ import kotlin.io.path.writeText
 /**
  * Bug reports kept in folders on this machine, one a report, numbered: `report-007` holds `report.md` (what the user
  * wrote and what the app held), `screenshot.png` (the part of the window they kept), `document.dittocad` (the document
- * in front as it was) and `errors.log` (what this run of the app wrote to its errors). `report.md` is written last, so
- * a folder with it is whole. The window's pixels are taken by [take], off the window's thread; [version] says which
+ * in front as it was; for a failure the app filed itself, `before.dittocad` and `history.json` too, the document
+ * before the edit and the undo history) and `errors.log` (what this run of the app wrote to its errors). `report.md` is
+ * written last, so a folder with it is whole. The window's pixels are taken by [take], off the window's thread; [version] says which
  * build is running, and [errors] is the app's error log. Both run in [io]: the IO threads, or a test's own thread, so
  * a test knows they are done once its interface is idle.
  */
@@ -49,6 +50,8 @@ class ReportFolders(
             image
         }
         draft.context.document?.let { place.resolve(DOCUMENT).writeText(DocumentFormat.encode(it)) }
+        draft.context.before?.let { place.resolve(BEFORE).writeText(DocumentFormat.encode(it)) }
+        draft.context.history?.let { place.resolve(HISTORY).writeText(it) }
         val logged = errors?.takeIf(Files::exists)?.let(::thisRun)?.also { lines ->
             place.resolve(ERRORS).writeText(lines.joinToString("\n", postfix = "\n"))
         }
@@ -102,6 +105,8 @@ class ReportFolders(
             context.state.forEach { appendLine("- $it") }
             appendLine("- $kept")
             appendLine("- Errors: ${logged?.let { "${it.size} lines of this run in $ERRORS" } ?: "no error log"}")
+            context.before?.let { appendLine("- Before the edit: $BEFORE; open it and make the edit to $DOCUMENT to replay it") }
+            context.history?.let { appendLine("- Undo and redo history, as a recovery keeps it: $HISTORY") }
             appendLine()
             appendLine("## What went wrong")
             appendLine()
@@ -114,6 +119,8 @@ class ReportFolders(
         const val SCREENSHOT = "screenshot.png"
         const val DOCUMENT = "document.dittocad"
         const val ERRORS = "errors.log"
+        const val BEFORE = BugReporting.BEFORE_NAME
+        const val HISTORY = "history.json"
 
         /** The line the app's error log starts each run with. */
         const val RUN_STARTED = "--- dittoCAD started"

@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.BodyId
 import dittocad.model.document.Part
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
@@ -51,6 +52,27 @@ internal class HighlightedFaces {
         if (sets.size >= KEPT) sets.removeFirst()
         sets.addLast(made)
         return made.second to made.third
+    }
+
+    /** How many lists' volumes were found, over the view's life: what asking again of the same selection adds none to. */
+    var bodiesMade = 0
+        private set
+
+    // The last lists of faces asked for their bodies, by identity, each with them.
+    private val bodies = ArrayDeque<Pair<List<FaceKey>, Set<BodyId>>>()
+
+    /**
+     * The volumes [faces], one of the lists [of] found, are on: worked out once a list. Every command the action bar
+     * asks after whether it moves what is picked asked it again, every face of a part picked whole made a volume's
+     * name anew each time (2026-11-19: a part of the RC buggy clicked froze the window).
+     */
+    fun bodiesOf(faces: List<FaceKey>): Set<BodyId> {
+        bodies.firstOrNull { it.first === faces }?.let { return it.second }
+        bodiesMade++
+        val made = faces to setsOf(faces).second.mapTo(HashSet(), ::BodyId)
+        if (bodies.size >= KEPT) bodies.removeFirst()
+        bodies.addLast(made)
+        return made.second
     }
 
     private companion object {

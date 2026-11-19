@@ -26,6 +26,7 @@ import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.math.abs
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -57,6 +58,12 @@ class BugReportTest {
             take()
         },
     )
+
+    /** The test's folder goes with it, passed or failed. */
+    @AfterTest
+    fun removeFolder() {
+        root.toFile().deleteRecursively()
+    }
 
     @Test
     fun aDragCropsBetweenItsCornersInEitherOrderWithinThePicture() {

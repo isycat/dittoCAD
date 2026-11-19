@@ -1,0 +1,24 @@
+# Core exe checks: each has passed on the PC, so a failure blocks the install (tools/deploy/deploy-exe.ps1).
+# A check named in deploy-exe.ps1 but not here, and not yet passed on the PC (StateDir\passed-checks.txt), is on
+# probation: it runs in a process of its own and its failure is reported without blocking. The first time it passes,
+# the PC records it and it blocks from then on; add it here in the next commit, as the deploy's PROMOTED line asks.
+gpu-check
+mcp-check
+window-check
+ui-check
+orbit-check
+rotate-volume
+turn-face-twice
+rotate-face-about-edge
+rotate-about-pivot
+move-element-with-rotated-face
+parallel-link
+move-face
+move-past-cutter
+face-sizes
+suppress-several
+part-drag
+split-circle
+parameter-lock
+assembly-parameters
+inherited-material

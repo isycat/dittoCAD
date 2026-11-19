@@ -79,6 +79,25 @@ fun BSplineCurve.splitAt(t: Double): Pair<BSplineCurve, BSplineCurve> {
 }
 
 /**
+ * [this] closed curve, its end where its start is, run once round from [t] instead: the piece from [t] to its end, then
+ * the piece from its start to [t], shifted on by its span so the parameters run on from [t] to [t] plus the span. The
+ * same points, the same curve; the second piece's weights scaled to meet the first's at the join, as a rational
+ * curve's control points are weighed up to a factor. At an end, the curve itself.
+ */
+fun BSplineCurve.startingAt(t: Double): BSplineCurve {
+    if (t <= from || t >= to) return this
+    val (before, after) = splitAt(t)
+    val span = to - from
+    val scale = (after.weights?.last() ?: 1.0) / (before.weights?.first() ?: 1.0)
+    return BSplineCurve(
+        degree,
+        after.knots.dropLast(1) + before.knots.drop(degree + 1).map { it + span },
+        after.points + before.points.drop(1),
+        after.weights?.let { it + before.weights.orEmpty().drop(1).map { w -> w * scale } },
+    )
+}
+
+/**
  * [this] curve run on to [t]: past its end where [t] is after it, back past its start where it is before, each by its
  * end span's own polynomial carried on, so the curve is unchanged where it was. The new stretch is that span's piece of
  * the curve, written as a Bézier from the span's start to [t] by de Casteljau's steps at the share [t] is of the span,

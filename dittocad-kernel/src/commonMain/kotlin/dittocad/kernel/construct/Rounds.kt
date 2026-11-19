@@ -62,6 +62,14 @@ class Round(
 /** Each face on one side of [this] fillet with each on the other: the edges it rounds lie between such pairs. */
 internal fun Round.pairs(): List<Pair<FaceName, FaceName>> = sides.first.flatMap { a -> sides.second.map { b -> a to b } }
 
+/** The work of finding fillets, counted: how many faces were fitted as fillets along curved edges and as balls. */
+object RoundWork {
+    var sweeps: Long = 0L
+        internal set
+    var balls: Long = 0L
+        internal set
+}
+
 /** A fillet's cross-section: an arc of [radius] turning through [sweep] radians, round an outside edge where [convex]. */
 data class Arc(val radius: Double, val sweep: Double, val convex: Boolean)
 
@@ -74,7 +82,7 @@ data class Arc(val radius: Double, val sweep: Double, val convex: Boolean)
 object Rounds {
     /** The fillets of [body]. */
     fun of(body: Body, tolerance: Tolerance = Tolerance.DEFAULT): List<Round> =
-        facesOfEdges(body).let { neighbours -> body.faces.mapNotNull { roundOf(Seen(neighbours, tolerance, swept = false), it) } }
+        Seen(facesOfEdges(body), tolerance, swept = false).let { seen -> body.faces.mapNotNull { roundOf(seen, it) } }
 
     /**
      * The fillets of [body], those along curved edges among them: a file's B-spline faces whose ends are arcs of one
@@ -82,26 +90,26 @@ object Rounds {
      * fillet does.
      */
     fun withSwept(body: Body, tolerance: Tolerance = Tolerance.DEFAULT): List<Round> =
-        facesOfEdges(body).let { neighbours -> body.faces.mapNotNull { roundOf(Seen(neighbours, tolerance, swept = true), it) } }
+        Seen(facesOfEdges(body), tolerance, swept = true).let { seen -> body.faces.mapNotNull { roundOf(seen, it) } }
 
     /** [face] of [body] as a fillet, one along a curved edge among them ([withSwept]), or null where it is not one. */
     fun roundOf(body: Body, face: FaceName, tolerance: Tolerance = Tolerance.DEFAULT): Round? =
         body.faces.firstOrNull { it.name == face }?.let { roundOf(Seen(facesOfEdges(body), tolerance, swept = true), it) }
 
     /**
-     * How a body is looked at for its fillets: the faces either side of each edge, how closely it is made, and
-     * whether fillets along curved edges ([swept]) are looked for too.
+     * How a body is looked at for its fillets, once for all its faces: the faces either side of each edge, how closely
+     * it is made, and whether fillets along curved edges ([swept]) are looked for too. What each face is, a fillet along
+     * a curved edge or a ball or neither, is the face's own, worked out once whichever bodies hold it.
      */
     private class Seen(val neighbours: Map<Edge, List<Face>>, val tolerance: Tolerance, val swept: Boolean) {
-        private val sweeps = HashMap<Face, Swept?>()
+        /** [face] as a fillet along a curved edge, if such are looked for and it is one: worked out once for the face ([Face.swept]). */
+        fun sweptOf(face: Face): Swept? = if (swept) face.swept else null
 
-        /** [face] as a fillet along a curved edge, if such are looked for and it is one. */
-        fun sweptOf(face: Face): Swept? = if (swept) sweeps.getOrPut(face) { Swept.of(face) } else null
-
-        private val balls = HashMap<Face, Sphere?>()
-
-        /** [face] as the ball where fillets meet: a sphere, or, where fillets along curved edges are looked for, a file's patch fitted to one ([BallAnew.sphereOf]). */
-        fun ballOf(face: Face): Sphere? = face.surface as? Sphere ?: if (swept) balls.getOrPut(face) { BallAnew.sphereOf(face) } else null
+        /**
+         * [face] as the ball where fillets meet: a sphere, or, where fillets along curved edges are looked for, a file's
+         * patch fitted to one, worked out once for the face ([Face.ball]).
+         */
+        fun ballOf(face: Face): Sphere? = face.surface as? Sphere ?: if (swept) face.ball else null
     }
 
     private fun roundOf(seen: Seen, face: Face): Round? {

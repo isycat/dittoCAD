@@ -112,12 +112,15 @@ internal fun UiRun.regionExtrudes(): String? = gapOf {
 }
 
 /** What a flow found wrong, said as soon as it is found: the rest of the flow cannot be walked. */
-private class Gap(val said: String) : RuntimeException(said)
+internal class Gap(val said: String) : RuntimeException(said)
 
-private fun gap(said: String): Nothing = throw Gap(said)
+internal fun gap(said: String): Nothing = throw Gap(said)
+
+/** [this], or a gap saying [said] where there is none. */
+internal fun <T : Any> T?.orGap(said: String): T = this ?: gap(said)
 
 /** What [walk] found wrong, or null; a [gap] stops it there. */
-private inline fun gapOf(walk: () -> String?): String? = try {
+internal inline fun gapOf(walk: () -> String?): String? = try {
     walk()
 } catch (found: Gap) {
     found.said

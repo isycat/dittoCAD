@@ -199,6 +199,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             })
         val gestures = remember(session) { ViewportGestures(session, { current }, actions) }
         FlushEachFrame(gestures.perFrame)
+        FlushEachFrame(gestures.wheelFrame)
         motion?.let { motion ->
             FlyEachFrame(session, motion) { orbitPivot(session, current.aim, session.view.orbitAbout, session.view.pointer) }
         }
@@ -227,6 +228,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val centreColour = colors.onSurface
         Canvas(Modifier.fillMaxSize().pointerHoverIcon(pointer).then(input).semantics { contentDescription = "model view" }) {
             val drawing = gpu ?: return@Canvas
+            session.view.modelDraws++
             val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
             val framing = Framing(session.view.camera, w, h)
             val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
@@ -735,6 +737,10 @@ private class ViewportGestures(private val session: Session, private val picture
     // What a move of the pointer asks for, hovering or dragging, done at most once a frame whatever its event rate.
     val perFrame = PerFrame()
 
+    // The wheel's notches since the last frame, zoomed by once a frame.
+    val wheelFrame = PerFrame()
+    private var wheel = 0f
+
     @OptIn(ExperimentalComposeUiApi::class)
     suspend fun run(scope: PointerInputScope) = scope.awaitPointerEventScope {
         configuration = viewConfiguration
@@ -754,15 +760,22 @@ private class ViewportGestures(private val session: Session, private val picture
                     pressed(buttonOf(event), at)
                 }
                 // Coming onto the model from over a panel is a move onto it; one a handle took is over the handle.
-                PointerEventType.Move, PointerEventType.Enter ->
-                    moved(at, viewConfiguration.touchSlop, size.height, change.isConsumed, change.uptimeMillis)
+                PointerEventType.Move, PointerEventType.Enter -> moved(at, viewConfiguration.touchSlop, size.height, change.isConsumed)
                 PointerEventType.Release -> held?.takeIf { event.button == null || it == event.button }?.let { button ->
                     // Where the pointer last was before letting go is where the drag ends up.
-                    perFrame.flush(change.uptimeMillis)
+                    perFrame.flush()
                     released(button, at, event.keyboardModifiers.addsToSelection, change.uptimeMillis, viewConfiguration)
                 }
                 // A notch zooms as far on every platform: the browser reports pixels, the desktop notches.
-                PointerEventType.Scroll -> zoom(event.wheelNotches(), at, size.width, size.height)
+                PointerEventType.Scroll -> {
+                    // The notches of every event in a frame zoom once, about where the pointer last was.
+                    wheel += event.wheelNotches()
+                    val (width, height) = size.width to size.height
+                    wheelFrame.offer {
+                        zoom(wheel, at, width, height)
+                        wheel = 0f
+                    }
+                }
                 PointerEventType.Exit -> {
                     perFrame.drop()
                     actions.hover(null)
@@ -829,30 +842,25 @@ private class ViewportGestures(private val session: Session, private val picture
     }
 
     /**
-     * The pointer moved to [at], at the pointer's time [time]: what it is over found, or what it drags moved, at most once a
-     * frame, the latest place winning, so the pointer's event rate costs nothing.
+     * The pointer moved to [at]: where it is, what it is over and what it drags all follow it once a frame, the latest
+     * place winning, a drag moving by all the pointer went since the last frame, so the pointer's event rate costs
+     * nothing. The event itself only keeps the work for the frame.
      */
-    private fun moved(at: Offset, slop: Float, height: Int, onHandle: Boolean, time: Long) {
-        session.view.pointer = at
+    private fun moved(at: Offset, slop: Float, height: Int, onHandle: Boolean) {
         val button = held
-        if (button == null && onHandle) {
-            // Over a handle, the model under it is not what the pointer is on.
-            perFrame.drop()
-            actions.hover(null)
-            return
-        }
-        if (button == null) {
-            perFrame.offer(time) { hovered(at) }
-            return
-        }
-        if (!dragging && (at - start).getDistance() > slop) dragging = true
-        if (dragging) {
-            perFrame.offer(time) {
-                dragOn(button, at, height)
-                last = at
+        if (button != null && !dragging && (at - start).getDistance() > slop) dragging = true
+        perFrame.offer {
+            session.view.pointer = at
+            when {
+                // Over a handle, the model under it is not what the pointer is on.
+                button == null && onHandle -> actions.hover(null)
+                button == null -> hovered(at)
+                dragging -> {
+                    dragOn(button, at, height)
+                    last = at
+                }
+                else -> last = at
             }
-        } else {
-            last = at
         }
     }
 
@@ -1607,8 +1615,8 @@ internal fun annotationsOf(
     // written on the model (owner report 573).
     is Selection.Rows -> session.partClearanceShown()
     Selection.Empty -> emptyList()
-    // Volumes picked say how much space they take up together.
-    else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over) + session.view.netVolumeNotes
+    // How much space volumes picked take up is read in the inspector, never written on the model.
+    else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over)
 }
 
 /** What picked edges or vertices measure, as they are drawn: lengths, radii, angles, distances, where a vertex stands. */
