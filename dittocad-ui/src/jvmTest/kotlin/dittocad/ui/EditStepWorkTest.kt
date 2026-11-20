@@ -1,9 +1,12 @@
 package dittocad.ui
 
 import dittocad.model.document.BodyId
+import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
+import dittocad.model.document.PartLink
 import dittocad.model.document.ProfileDefinition
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,6 +61,31 @@ class EditStepWorkTest {
         assertEquals(sorted, session.view.sortedOthers, "the other parts' bodies sorted out once, not again for the edit")
     }
 
+    /**
+     * A part with instances edited among many: the instances are made anew with it, and their bodies alone are sorted
+     * by part again, not every part's (the RC buggy, a chamfer edited while turning, 1.7 MB over sixty frames).
+     */
+    @Test
+    fun anEditOfAPartWithInstancesSortsTheirBodiesAlone() {
+        val parts = (1..PARTS).map { i -> Part().adding("block", box(20 * i)).first.copy(id = PartId("P$i"), name = "Part $i") }
+        val instances = (1..INSTANCES).map { i -> Part(name = "Copy $i").copy(id = PartId("C$i"), link = PartLink(parts.first().id)) }
+        val session = Session(Document(parts = parts + instances, nextPart = PARTS + INSTANCES + 1), "doc")
+        session.view.enterPart(parts.first().id)
+        session.view.drawing
+        val feature = session.part.features.last().id
+        val before = OthersSorted.bodiesSorted
+        repeat(STEPS) { step ->
+            session.update(feature) { it.copy(definition = box(20, 12 + step)) }
+            session.view.drawing
+        }
+        val sorted = OthersSorted.bodiesSorted - before
+        assertTrue(sorted <= STEPS * INSTANCES, "$sorted bodies sorted for $STEPS edits of a part with $INSTANCES instances among $PARTS")
+        val drawing = session.view.drawing
+        session.document.parts.drop(1).forEach { part ->
+            assertEquals(drawing.every.filter { drawing.partOf(it.id) == part.id }.map { BodyId(it.id) }.toSet(), drawing.bodiesOf(part.id))
+        }
+    }
+
     @Test
     fun anEditOfOnePartPlacesNoOtherPartAgain() {
         val session = Session(Part().adding("a", box(0)).first, "doc").apply {
@@ -91,5 +119,11 @@ class EditStepWorkTest {
         session.delete(feature)
         val rows = session.listRows(emptyMap(), emptyMap(), emptyMap())
         assertTrue(rows.none { (it as? ListRow.OfVolume)?.id == feature }, "the volume gone")
+    }
+
+    private companion object {
+        const val PARTS = 8
+        const val INSTANCES = 2
+        const val STEPS = 3
     }
 }

@@ -224,13 +224,20 @@ internal class ScriptRun(
         else -> null
     }
 
-    /** The literal written at [literal] with its sign, or else a whole number as its digits: null for a binary double. */
+    /**
+     * The literal written at [literal] with its sign, or else a whole number as its digits: null for a binary double.
+     * A whole literal written outside the script, as an argument's default, is its digits too.
+     */
     private fun written(literal: SourcePosition?, value: Double, isWhole: Boolean): Expression? {
         val control = literal?.let { source.controlAt(at(it.index)) }
         val unsigned = when {
             // A number's control holds a number.
             control != null -> Expression.Literal((control.value as ControlValue.Number).number, control = control.id)
-            isWhole -> Expression.Literal(Decimal.of(kotlin.math.abs(value.toLong())))
+            isWhole || (
+                literal != null && value == kotlin.math.floor(
+                    value,
+                )
+                ) -> Expression.Literal(Decimal.of(kotlin.math.abs(value.toLong())))
             else -> null
         }
         return unsigned?.let { if (value < 0) Expression.Negation(it) else it }
@@ -307,6 +314,7 @@ private fun renamed(solid: Solid, body: String, first: Int): Pair<Solid, Int> = 
     is Solid.Extrusion -> solid.copy(name = "$body.${primitiveKind(solid.profile)}$first") to first + 1
     is Solid.Revolution -> solid.copy(name = "$body.revolve$first") to first + 1
     is Solid.Sphere -> solid.copy(name = "$body.sphere$first") to first + 1
+    is Solid.Gear -> solid.copy(name = "$body.gear$first") to first + 1
     is Solid.Moved -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
     is Solid.Rotated -> renamed(solid.solid, body, first).let { (inner, next) -> solid.copy(solid = inner) to next }
     is Solid.Pattern -> renamed(solid.solid, body, first).let { (inner, next) ->
@@ -478,7 +486,7 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
         }
 
     override val functions: List<CustomFunctionDefinition> =
-        arithmetic() + products() + solids() + repeats() + declarations() + maths.functions
+        arithmetic() + products() + solids() + repeats() + gears() + declarations() + maths.functions
 
     private fun arithmetic(): List<CustomFunctionDefinition> = ScriptType.measures.flatMap { type ->
         val t = type.written
@@ -685,6 +693,72 @@ internal class ModellingModule(private val slot: RunSlot) : LibraryModule("ditto
                 val offset = measure(args[1]).also { run.role(it, "mirror.offset") }
                 solid(Solid.Mirrored("", solidOf(subject), planeOf(args[0]), offset.expression), i)
             },
+        )
+    }
+
+    /**
+     * Involute gears and racks, cut by the standard rack: `gear(2.mm, 20, 10.mm)`, a spur gear of 20 teeth of module 2,
+     * 10 mm wide; `gear(2.mm, 20, 10.mm, helix = 20.deg, bore = 4.mm)`; `herringboneGear(2.mm, 20, 10.mm, 30.deg)`;
+     * `internalGear(1.mm, 60, 8.mm, rim = 36.mm)`; `rack(2.mm, 12, 10.mm, back = 6.mm, helix = 20.deg)`; and
+     * `herringboneInternalGear` and `herringboneRack` as `herringboneGear` is. The pressure angle is 20° unless given, the
+     * helix, shift and backlash nothing; a rack has no shift.
+     */
+    private fun gears(): List<CustomFunctionDefinition> {
+        val (l, a, s) = ScriptType.entries.map { it.written }
+        val teeth = listOf("module" to l, "teeth" to "Int", "width" to l)
+        val pressure = "pressureAngle" to a
+        val defaults = mapOf(
+            "pressureAngle" to "20.deg",
+            "helix" to "0.deg",
+            "bore" to "0.mm",
+            "shift" to "0.0",
+            "backlash" to "0.mm",
+        )
+        val external = listOf(pressure, "helix" to a, "bore" to l, "shift" to "Double", "backlash" to l)
+        val herringbone = listOf("helix" to a, pressure, "bore" to l, "shift" to "Double", "backlash" to l)
+        val internal = listOf("rim" to l, pressure, "helix" to a, "shift" to "Double", "backlash" to l)
+        val herringboneInternal = listOf("helix" to a, "rim" to l, pressure, "shift" to "Double", "backlash" to l)
+        val rack = listOf("back" to l, pressure, "helix" to a, "backlash" to l)
+        val herringboneRack = listOf("helix" to a, "back" to l, pressure, "backlash" to l)
+        fun made(name: String, parameters: List<Pair<String, String>>, kind: Solid.Gear.GearKind, twice: Boolean) =
+            global(name, s, teeth + parameters, defaults = defaults) { i, args ->
+                gear(kind, twice, (teeth + parameters).map { it.first }.zip(args).toMap(), i)
+            }
+        return listOf(
+            made("gear", external, Solid.Gear.GearKind.EXTERNAL, twice = false),
+            made("herringboneGear", herringbone, Solid.Gear.GearKind.EXTERNAL, twice = true),
+            made("internalGear", internal, Solid.Gear.GearKind.INTERNAL, twice = false),
+            made("herringboneInternalGear", herringboneInternal, Solid.Gear.GearKind.INTERNAL, twice = true),
+            made("rack", rack, Solid.Gear.GearKind.RACK, twice = false),
+            made("herringboneRack", herringboneRack, Solid.Gear.GearKind.RACK, twice = true),
+        )
+    }
+
+    /** A gear of [kind] from the call's [args] by name, each noting its role, `gear.<name>`; what a call does not take is nothing. */
+    private fun gear(kind: Solid.Gear.GearKind, herringbone: Boolean, args: Map<String, RuntimeValue>, i: Interpreter): RuntimeValue {
+        fun length(name: String) =
+            args[name]?.let { measure(it).also { m -> run.role(m, "gear.$name") }.expression } ?: Expression.ZERO_LENGTH
+        fun angle(name: String) = measure(args.getValue(name)).also { run.role(it, "gear.$name") }.expression
+        fun number(name: String) = args[name]?.let { value ->
+            run.number(value, i).also { (exact, value) -> run.role(Measure(exact, Quantity.number(value)), "gear.$name") }.first
+        } ?: Expression.Literal(Decimal.of(0), null)
+        val size = listOf("bore", "rim", "back").firstOrNull { it in args }?.let(::length) ?: Expression.ZERO_LENGTH
+        val helix = if ("helix" in args) angle("helix") else Expression.Literal(Decimal.of(0), Unit.DEGREE)
+        return solid(
+            Solid.Gear(
+                "",
+                kind,
+                length("module"),
+                number("teeth"),
+                length("width"),
+                angle("pressureAngle"),
+                helix,
+                herringbone,
+                size,
+                number("shift"),
+                length("backlash"),
+            ),
+            i,
         )
     }
 
@@ -967,6 +1041,7 @@ internal fun definition(
     parameters: List<Pair<String, String>>,
     modifiers: Set<FunctionModifier> = emptySet(),
     vararg: Boolean = false,
+    defaults: Map<String, String> = emptyMap(),
     run: (Interpreter, RuntimeValue?, List<RuntimeValue>) -> RuntimeValue,
 ) = CustomFunctionDefinition(
     position = API_POSITION,
@@ -974,7 +1049,12 @@ internal fun definition(
     functionName = name,
     returnType = returns,
     parameterTypes = parameters.mapIndexed { index, (parameter, type) ->
-        CustomFunctionParameter(parameter, type, modifiers = if (vararg && index == parameters.lastIndex) setOf("vararg") else emptySet())
+        CustomFunctionParameter(
+            parameter,
+            type,
+            defaults[parameter],
+            modifiers = if (vararg && index == parameters.lastIndex) setOf("vararg") else emptySet(),
+        )
     },
     modifiers = modifiers,
     executable = { interpreter, subject, args, _ -> run(interpreter, subject, args) },
@@ -1005,5 +1085,6 @@ internal fun global(
     returns: String,
     parameters: List<Pair<String, String>>,
     vararg: Boolean = false,
+    defaults: Map<String, String> = emptyMap(),
     run: (Interpreter, List<RuntimeValue>) -> RuntimeValue,
-) = definition(null, name, returns, parameters, vararg = vararg) { interpreter, _, args -> run(interpreter, args) }
+) = definition(null, name, returns, parameters, vararg = vararg, defaults = defaults) { interpreter, _, args -> run(interpreter, args) }

@@ -340,11 +340,15 @@ class PartView(internal val session: Session) {
      * 2026-11-20). A body's id is its part's and its own, and stays as the part is moved.
      */
     private fun othersOf(theirs: List<TheirBodies>): OthersSorted {
-        othersSorted?.let { (was, sorted) ->
-            if (was.size == theirs.size && was.indices.all { was[it].part == theirs[it].part && was[it].scene === theirs[it].scene }) {
-                return sorted
-            }
+        val kept = othersSorted?.let { (was, sorted) ->
+            if (was.size != theirs.size || was.indices.any { was[it].part != theirs[it].part }) return@let null
+            val changed = theirs.indices.filter { was[it].scene !== theirs[it].scene }
+            if (changed.isEmpty()) return sorted
+            // The parts made anew sorted again alone, as a part looked at whole edits one of many: every part's bodies were
+            // sorted again at each step of a chamfer of the RC buggy's edited so (1.7 MB over sixty frames, 2026-11-20).
+            sorted.with(changed.map { was[it] to theirs[it] }).also { othersSorted = theirs to it }
         }
+        if (kept != null) return kept
         sortedOthers++
         return OthersSorted(theirs).also { othersSorted = theirs to it }
     }
@@ -1118,19 +1122,35 @@ class Drawing internal constructor(
 internal class TheirBodies(val part: PartId, val scene: Scene, val bodies: List<SceneBody>)
 
 /** Which part each body of [theirs] is of, by the body's id, and each part's bodies. */
-internal class OthersSorted(theirs: List<TheirBodies>) {
-    val ofBody: Map<String, PartId>
-    val byPart: Map<PartId, Set<BodyId>>
+internal class OthersSorted private constructor(
+    private val bodies: HashMap<String, PartId>,
+    private val parts: HashMap<PartId, Set<BodyId>>,
+) {
+    constructor(theirs: List<TheirBodies>) : this(HashMap(), HashMap()) {
+        theirs.forEach(::sort)
+    }
 
-    init {
-        val bodies = HashMap<String, PartId>()
-        val parts = HashMap<PartId, Set<BodyId>>()
-        for (their in theirs) {
-            their.bodies.forEach { bodies[it.id] = their.part }
-            parts[their.part] = their.bodies.mapTo(HashSet(their.bodies.size)) { BodyId(it.id) }
+    val ofBody: Map<String, PartId> get() = bodies
+    val byPart: Map<PartId, Set<BodyId>> get() = parts
+
+    private fun sort(their: TheirBodies) {
+        their.bodies.forEach { bodies[it.id] = their.part }
+        parts[their.part] = their.bodies.mapTo(HashSet(their.bodies.size)) { BodyId(it.id) }
+        bodiesSorted += their.bodies.size
+    }
+
+    /** These with each part of [changed] sorted again from its bodies as they were to those it has now: the rest as they are. */
+    fun with(changed: List<Pair<TheirBodies, TheirBodies>>): OthersSorted = OthersSorted(HashMap(bodies), HashMap(parts)).also { sorted ->
+        changed.forEach { (was, now) ->
+            was.bodies.forEach { sorted.bodies.remove(it.id) }
+            sorted.sort(now)
         }
-        ofBody = bodies
-        byPart = parts
+    }
+
+    companion object {
+        /** How many bodies have been sorted by their part: work, counted and never timed. */
+        var bodiesSorted = 0L
+            private set
     }
 }
 

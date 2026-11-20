@@ -126,16 +126,17 @@ internal class Straight(override val before: Transform, private val offset: Vec3
     override fun surfaceOf(piece: ProfilePiece, section: Frame, tolerance: Tolerance): Surface {
         val centre = piece.centre
         val curve = piece.curve
-        return if (curve != null) {
-            // Ruled along the leg: along the curve in u, along the leg in v.
-            val placed = curveEdge(curve, section::place)
+        val square = (offset.normalized() cross section.z).length <= tolerance.angular
+        return if (curve != null || (centre != null && !square)) {
+            // Ruled along the leg: along the piece in u, along the leg in v; an arc carried aslant sweeps no cylinder.
+            val placed = piece.across(section)
             BSplineSurface(
-                curve.degree,
+                placed.degree,
                 1,
-                curve.knots,
+                placed.knots,
                 listOf(0.0, 0.0, 1.0, 1.0),
                 placed.points.map { listOf(it, it + offset) },
-                curve.weights?.map { listOf(it, it) },
+                placed.weights?.map { listOf(it, it) },
             )
         } else if (centre == null) {
             Plane(Frame.fromZ(section.place(piece.from), offset cross (section.place(piece.to) - section.place(piece.from)), offset))

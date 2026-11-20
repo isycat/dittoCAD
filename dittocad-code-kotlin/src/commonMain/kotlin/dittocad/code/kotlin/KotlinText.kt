@@ -117,7 +117,36 @@ private fun extrusionOf(solid: Solid.Extrusion): String {
     return if (solid.origin == Point.ORIGIN) drawn else "$drawn.move(${solid.origin.coordinates.joinToString { kotlinOf(it) }})"
 }
 
+/** A gear as a script writes it, `gear(2.mm, 20, 10.mm, helix = 20.deg)`: each size it is not made with as nothing named. */
+private fun gearOf(solid: Solid.Gear): String {
+    val (function, size) = when (solid.kind) {
+        Solid.Gear.GearKind.EXTERNAL -> "gear" to "bore"
+        Solid.Gear.GearKind.INTERNAL -> "internalGear" to "rim"
+        Solid.Gear.GearKind.RACK -> "rack" to "back"
+    }.let { (function, size) -> (if (solid.herringbone) "herringbone${function.replaceFirstChar(Char::uppercase)}" else function) to size }
+    val given = listOf(kotlinOf(solid.module), kotlinOf(solid.teeth), kotlinOf(solid.width)) +
+        listOfNotNull(kotlinOf(solid.helix).takeIf { solid.herringbone })
+    val named = listOf(
+        size to solid.size,
+        "pressureAngle" to solid.pressureAngle,
+        "helix" to solid.helix.takeUnless { solid.herringbone },
+        "shift" to solid.shift.takeUnless { solid.kind == Solid.Gear.GearKind.RACK },
+        "backlash" to solid.backlash,
+    ).mapNotNull { (name, value) -> value?.let(::kotlinOf)?.takeUnless { it in GEAR_DEFAULTS[name].orEmpty() }?.let { "$name = $it" } }
+    return "$function(${(given + named).joinToString()})"
+}
+
+/** How a gear's sizes are written when it is not made with them, each left out of its call. */
+private val GEAR_DEFAULTS = mapOf(
+    "bore" to setOf("0.mm", "0"),
+    "pressureAngle" to setOf("20.deg"),
+    "helix" to setOf("0.deg", "0"),
+    "shift" to setOf("0", "0.0"),
+    "backlash" to setOf("0.mm", "0"),
+)
+
 internal fun kotlinOf(solid: Solid): String = when (solid) {
+    is Solid.Gear -> gearOf(solid)
     is Solid.Revolution -> revolutionOf(solid)
     is Solid.Extrusion -> extrusionOf(solid)
     is Solid.Sphere -> "sphere(${kotlinOf(solid.radius)})".let { ball ->

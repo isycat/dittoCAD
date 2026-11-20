@@ -166,8 +166,11 @@ private class BooleanOperation(
         val within = (targetPieces.map { it.first }.filter { targetSides.getValue(it) == Side.INSIDE }) +
             toolPieces.map { it.first }.filter { toolSides.getValue(it) == Side.INSIDE }
         taken = Body(within).shells.filter { lump -> lump.any { targetSides[it] == Side.INSIDE } }.map(::Body)
-        val fromTarget = targetPieces.filter { (piece, _) -> keepsTargetFace(targetSides.getValue(piece)) }
-        val fromTool = toolPieces.mapNotNull { (piece, parent) -> toolFace(piece, toolSides.getValue(piece))?.let { it to parent } }
+        val thin = slivers(targetPieces.map { it.first }) + slivers(toolPieces.map { it.first })
+        val fromTarget = targetPieces.filter { (piece, _) -> piece !in thin && keepsTargetFace(targetSides.getValue(piece)) }
+        val fromTool = toolPieces.mapNotNull { (piece, parent) ->
+            toolFace(piece, toolSides.getValue(piece))?.takeIf { piece !in thin }?.let { it to parent }
+        }
         val kept = withParentNames(fromTarget + fromTool)
         if (kept.isEmpty()) return Body.EMPTY
         val manifold = separateAtSharedEdges(kept)
@@ -419,6 +422,21 @@ private class BooleanOperation(
             else -> Side.SHARED_OPPOSITE
         }
     }
+
+    /**
+     * The pieces among [pieces], all of one operand, that come in pairs bounded by the same edges and lying within the
+     * tolerance of each other all over: the two sides of a sliver of the operand thinner than the tolerance, which holds
+     * no material at it, so that neither is a face of the result. Where a round's fill runs into a wall within the
+     * tolerance of it, a hole's rim on the wall cuts its cylinder and its wall side alike into such a pair: both were
+     * kept, and three faces met at the rim.
+     */
+    private fun slivers(pieces: List<Face>): Set<Face> = pieces.filter { it.edges.isNotEmpty() }.groupBy { it.edges.toSet() }.values
+        .filter { it.size == 2 && within(it[0], it[1]) && within(it[1], it[0]) }.flatten().toSet()
+
+    /** Whether each point sampled of [one], along its edges and inside it, lies within the tolerance of [other]'s surface. */
+    private fun within(one: Face, other: Face): Boolean =
+        (one.edges.flatMap { it.samples(STRADDLE_STEPS) } + one.interiorPoints().take(SAMPLE_LIMIT))
+            .all { abs(other.surface.signedDistance(it)) <= tolerance.linear }
 
     /** The side of each of [pieces] that lies on one face of [other] all over ([lyingOn]). */
     private fun lyingOnTheirFaces(pieces: List<Face>, other: Body): Map<Face, Side> =

@@ -24,6 +24,15 @@ internal object MeshWork {
     fun measured() {
         strays++
     }
+
+    /** How many points of an edge were measured against another loop's edge for the gap between them: counted, never timed. */
+    @Volatile
+    var gaps = 0L
+        private set
+
+    fun gapMeasured() {
+        gaps++
+    }
 }
 
 /**

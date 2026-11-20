@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.conicArc
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -160,5 +161,20 @@ internal fun ProfileLoop.asPath(): ProfileLoop.Path = when (this) {
         val near = Vec2(centre.x - radius, centre.y)
         val far = Vec2(centre.x + radius, centre.y)
         ProfileLoop.Path(far, listOf(Segment.ArcTo(near, centre, counterclockwise), Segment.ArcTo(far, centre, counterclockwise)))
+    }
+}
+
+/** [this] placed in [section], as a B-spline: a line straight, an arc a rational quadratic, a curve as it is. */
+internal fun ProfilePiece.across(section: Frame): BSplineCurve {
+    curve?.let { return curveEdge(it, section::place) }
+    val round = centre ?: return BSplineCurve(1, listOf(0.0, 0.0, 1.0, 1.0), listOf(section.place(from), section.place(to)))
+    val radius = round.distanceTo(from)
+    val begin = atan2(from.y - round.y, from.x - round.x)
+    val (x, y) = section.x * radius to section.y * radius
+    // A clockwise arc is the anticlockwise one seen with its y the other way.
+    return if (sweep >= 0.0) {
+        conicArc(section.place(round), x, y, begin, begin + sweep)
+    } else {
+        conicArc(section.place(round), x, y * -1.0, -begin, -begin - sweep)
     }
 }

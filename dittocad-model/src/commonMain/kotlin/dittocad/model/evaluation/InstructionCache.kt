@@ -16,6 +16,10 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.GearForm
+import dittocad.kernel.construct.GearSpan
+import dittocad.kernel.construct.GearTeeth
+import dittocad.kernel.construct.Gears
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
@@ -116,6 +120,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
                 sketchRevolved(scope, solid, it, sketches(it.input), measure(solid.angle, Dimension.ANGLE, "angle", values))
             } ?: revolution(scope, solid, ::length) { measure(it, Dimension.ANGLE, "angle", values) }
             is Solid.Sphere -> sphere(scope, solid, ::length)
+            is Solid.Gear -> gear(scope, solid, ::length) { expression, dimension, what -> measure(expression, dimension, what, values) }
             is Solid.Moved -> part(solid.solid).transformed(
                 Transform.translation(Vec3(length(solid.offset.x, "x"), length(solid.offset.y, "y"), length(solid.offset.z, "z"))),
             )
@@ -167,6 +172,37 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         val frame = Frame(centre, Vec3.X, Vec3.Z)
         return kernel(null, Solids.revolve(half, frame, Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)), TWO_PI, scope + solid.name, tolerance))
     }
+
+    /**
+     * An involute gear or rack as [solid] says, on the XY plane and up its width along Z, its teeth leaning at its helix
+     * ([Gears.solid]).
+     */
+    private fun gear(
+        scope: String,
+        solid: Solid.Gear,
+        length: (Expression, String) -> Double,
+        measure: (Expression, Dimension, String) -> Double,
+    ): Body {
+        val teeth = GearTeeth(
+            length(solid.module, "module"),
+            wholeTeeth(solid, measure(solid.teeth, Dimension.NONE, "teeth")),
+            measure(solid.pressureAngle, Dimension.ANGLE, "pressure angle"),
+            measure(solid.shift, Dimension.NONE, "shift"),
+            length(solid.backlash, "backlash"),
+        )
+        val size = length(solid.size, "size")
+        val form = when (solid.kind) {
+            Solid.Gear.GearKind.EXTERNAL -> GearForm.External(size)
+            Solid.Gear.GearKind.INTERNAL -> GearForm.Internal(size)
+            Solid.Gear.GearKind.RACK -> GearForm.Rack(size)
+        }
+        val span = GearSpan(length(solid.width, "width"), measure(solid.helix, Dimension.ANGLE, "helix"), solid.herringbone)
+        return kernel(null, Gears.solid(teeth, form, span, scope + solid.name, tolerance))
+    }
+
+    private fun wholeTeeth(solid: Solid.Gear, count: Double): Int =
+        count.takeIf { it == kotlin.math.floor(it) && it <= Int.MAX_VALUE }?.toInt()
+            ?: throw InstructionFailure("a gear has a whole number of teeth, not '${solid.teeth.toMaths()}'")
 
     /**
      * The regions of [sketch] that [profile] picks, or all, swept [solid]'s distance along the sketch's normal, one solid

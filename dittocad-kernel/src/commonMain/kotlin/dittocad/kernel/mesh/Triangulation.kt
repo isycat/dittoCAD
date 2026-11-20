@@ -39,6 +39,10 @@ internal class Triangulation(initial: List<Vec2>) {
     private var cavity = IntArray(INITIAL_SLOTS)
     private var rim = IntArray(INITIAL_SLOTS)
 
+    /** The triangles waiting to be tested for a point a walk did not come to ([searchedFrom]). */
+    private var queue = IntArray(INITIAL_SLOTS)
+    private var gaps = DoubleArray(INITIAL_SLOTS)
+
     init {
         val minX = initial.minOf { it.x }
         val maxX = initial.maxOf { it.x }
@@ -281,17 +285,113 @@ internal class Triangulation(initial: List<Vec2>) {
 
     /**
      * The live triangle holding [p]: walked to from [start], crossing each time the first edge with [p] beyond it, or
-     * found by a scan where the walk leaves the triangulation or circles, as it can in a constrained one. -1 for none.
+     * where the walk leaves the triangulation or circles, as it can in one with holes taken out, found among the
+     * triangles about the last it stood in, the nearest first ([searchedFrom]). -1 for none.
      */
     private fun locate(p: Vec2, start: Int): Int {
         var t = start
+        var last = NONE
         var steps = 0
         while (alive(t) && steps++ < count) {
             val exit = exitOf(t, p)
             if (exit < 0) return t
+            last = t
             t = beyond[t * VERTICES + exit]
         }
-        return (0 until count).firstOrNull { alive(it) && exitOf(it, p) < 0 } ?: NONE
+        return searchedFrom(last, p)
+    }
+
+    /** How many triangles have been tested for a point a walk did not come to: work, counted and never timed. */
+    internal var searched = 0L
+        private set
+
+    /**
+     * The live triangle holding [p], tested for among the triangles reached from [from] across their sides, the one with
+     * a corner nearest [p] first, then among any the triangulation holds apart from it: a walk that leaves a face's mesh at a hole or a bay of its
+     * outline stops beside the triangle it went for, and every triangle was tested, from the first, for each such point
+     * (5.6 million triangles a mesh of MiniSB's solids, 2026-11-20). -1 for none.
+     */
+    private fun searchedFrom(from: Int, p: Vec2): Int {
+        round++
+        val waiting = Waiting(this)
+        if (alive(from)) {
+            waiting.add(from, gapTo(from, p))
+            marked[from] = round
+        }
+        while (waiting.size > 0) {
+            val t = waiting.take()
+            searched++
+            if (exitOf(t, p) < 0) return t
+            for (side in 0 until VERTICES) {
+                val across = beyond[t * VERTICES + side]
+                if (alive(across) && marked[across] != round) {
+                    marked[across] = round
+                    waiting.add(across, gapTo(across, p))
+                }
+            }
+        }
+        for (t in 0 until count) {
+            if (!alive(t) || marked[t] == round) continue
+            searched++
+            if (exitOf(t, p) < 0) return t
+        }
+        return NONE
+    }
+
+    /** How far, squared, [p] lies from the nearest corner of triangle [t]: the nearer, the sooner it is tested. */
+    private fun gapTo(t: Int, p: Vec2): Double {
+        var least = Double.POSITIVE_INFINITY
+        for (side in 0 until VERTICES) {
+            val corner = points[corners[t * VERTICES + side]]
+            val dx = corner.x - p.x
+            val dy = corner.y - p.y
+            least = minOf(least, dx * dx + dy * dy)
+        }
+        return least
+    }
+
+    /** Triangles waiting to be tested, the nearest taken first: a heap, its storage kept from one search to the next. */
+    private class Waiting(private val of: Triangulation) {
+        var size = 0
+            private set
+
+        fun add(t: Int, gap: Double) {
+            if (of.queue.size <= size) {
+                of.queue = of.queue.copyOf(of.queue.size * 2)
+                of.gaps = of.gaps.copyOf(of.gaps.size * 2)
+            }
+            var at = size++
+            while (at > 0) {
+                val parent = (at - 1) / 2
+                if (of.gaps[parent] <= gap) break
+                of.queue[at] = of.queue[parent]
+                of.gaps[at] = of.gaps[parent]
+                at = parent
+            }
+            of.queue[at] = t
+            of.gaps[at] = gap
+        }
+
+        fun take(): Int {
+            val first = of.queue[0]
+            val t = of.queue[--size]
+            val gap = of.gaps[size]
+            var at = 0
+            while (true) {
+                var child = at * 2 + 1
+                if (child >= size) break
+                if (child + 1 < size && of.gaps[child + 1] < of.gaps[child]) child++
+                if (of.gaps[child] >= gap) break
+                of.queue[at] = of.queue[child]
+                of.gaps[at] = of.gaps[child]
+                at = child
+            }
+            if (size > 0) {
+                of.queue[at] = t
+                of.gaps[at] = gap
+            }
+            return first
+        }
     }
 
     /** The first side of triangle [t] with [p] beyond it, or -1 where [p] lies in the triangle. */

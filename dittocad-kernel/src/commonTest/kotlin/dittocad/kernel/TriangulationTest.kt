@@ -93,6 +93,38 @@ class TriangulationTest {
         }
     }
 
+    /**
+     * A point put in a face with holes, sought from a triangle across a hole from it, as refinement seeks one from the
+     * last triangle made: the walk stops at the hole, and the triangle holding the point is found among those about where
+     * it stopped, not by testing every triangle from the first. Counted in triangles tested, never timed.
+     */
+    @Test
+    fun aPointSoughtAcrossAHoleIsFoundNearWhereTheWalkStopped() {
+        val random = Random(7)
+        val holes = holes(4, 0.3) { 2.0 to 24 }
+        val loops = listOf(outline(random, Vec2(0.0, 0.0), 60, 12.0, 14.0)) + holes
+        val meshed = meshed(loops)
+        val triangulation = meshed.triangulation
+        repeat(2) {
+            triangulation.live.forEach { index ->
+                val corners = triangulation.triangle(index)?.map(triangulation.points::get) ?: return@forEach
+                triangulation.insert(Vec2(corners.sumOf { it.x } / 3, corners.sumOf { it.y } / 3), index)
+            }
+        }
+        val before = triangulation.searched
+        var put = 0
+        // Each point on the far side of the origin from the last, so each walk has a hole or the middle's bay to cross.
+        repeat(POINTS) { k ->
+            val angle = PI * k * 0.618
+            val radius = HOLES_OUT + if (k % 2 == 0) 3.0 else -3.0
+            if (triangulation.insert(Vec2(cos(angle), sin(angle)) * (if (k % 2 == 0) radius else -radius)) >= 0) put++
+        }
+        assertCovers(meshed, loops, "points sought across holes")
+        val tested = triangulation.searched - before
+        assertTrue(put > POINTS / 2, "$put points put in")
+        assertTrue(tested <= POINTS * MOST_TESTED, "$tested triangles tested for $POINTS points among ${triangulation.live.size}")
+    }
+
     @Test
     fun aGridOfPointsOnCommonCirclesIsCoveredOnce() {
         listOf(2, 5, 17, 40).forEach { side ->
@@ -126,5 +158,9 @@ class TriangulationTest {
     private companion object {
         /** How far from the origin the holes' centres lie: clear of each other and of the outline. */
         const val HOLES_OUT = 5.0
+
+        /** Points sought across holes, and the triangles tested for each at most, the walk apart. */
+        const val POINTS = 200
+        const val MOST_TESTED = 40L
     }
 }

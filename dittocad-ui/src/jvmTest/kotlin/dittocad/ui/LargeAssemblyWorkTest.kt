@@ -168,6 +168,8 @@ class LargeAssemblyWorkTest {
                 frame()
             }
             session.endGesture()
+            // The engine's work for each step too, and its tasks': where an edit's wait goes.
+            everyThread = true
         }
     }
 

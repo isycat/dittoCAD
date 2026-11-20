@@ -165,7 +165,7 @@ internal fun Curve.asCubic(from: Double, to: Double, tolerance: Double): BSpline
  * direction there at each: a span halved until it lies within [tolerance] of the curve at its middle and quarters, or
  * it is [SMALLEST_SPAN] of the whole long.
  */
-private fun hermiteThrough(
+internal fun hermiteThrough(
     point: (Double) -> Vec3,
     derivative: (Double) -> Vec3,
     from: Double,

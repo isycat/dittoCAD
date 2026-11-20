@@ -70,6 +70,31 @@ sealed interface Solid {
     /** A ball of [radius] about [centre]. Its faces are named after [name]. */
     data class Sphere(val name: String, val radius: Expression, val centre: Point = Point.ORIGIN) : Solid
 
+    /**
+     * An involute gear of [kind], cut by the standard rack: [teeth] of [module] at [pressureAngle], [width] up from the XY
+     * plane, an external or internal gear about the Z axis and a rack along X with its teeth along Y. Its teeth lean
+     * [helix] at the pitch circle, right-handed for a positive angle, and turn back halfway up where it is a
+     * [herringbone]. [size] is an external gear's bore radius, 0 for none, an internal gear's rim radius or a rack's
+     * depth below its roots; [shift] is the profile shift in modules, [backlash] the thickness taken off each tooth.
+     * Its faces are named after [name].
+     */
+    data class Gear(
+        val name: String,
+        val kind: GearKind,
+        val module: Expression,
+        val teeth: Expression,
+        val width: Expression,
+        val pressureAngle: Expression,
+        val helix: Expression,
+        val herringbone: Boolean,
+        val size: Expression,
+        val shift: Expression,
+        val backlash: Expression,
+    ) : Solid {
+        /** What a gear's teeth are cut into, and what its [size] is. */
+        enum class GearKind { EXTERNAL, INTERNAL, RACK }
+    }
+
     data class Moved(val solid: Solid, val offset: Point) : Solid
 
     data class Rotated(val solid: Solid, val axis: Axis, val angle: Expression) : Solid
@@ -157,7 +182,7 @@ sealed interface Solid {
 /** The solids this one is made from directly. */
 val Solid.parts: List<Solid>
     get() = when (this) {
-        is Solid.Extrusion, is Solid.Revolution, is Solid.Sphere -> emptyList()
+        is Solid.Extrusion, is Solid.Revolution, is Solid.Sphere, is Solid.Gear -> emptyList()
         is Solid.Moved -> listOf(solid)
         is Solid.Rotated -> listOf(solid)
         is Solid.Pattern -> listOf(solid)
@@ -177,6 +202,7 @@ val Solid.expressions: List<Expression>
         is Solid.Extrusion -> listOf(distance) + origin.coordinates + profile.sizes
         is Solid.Revolution -> listOf(x, y, angle) + profile.sizes
         is Solid.Sphere -> listOf(radius) + centre.coordinates
+        is Solid.Gear -> listOf(module, teeth, width, pressureAngle, helix, size, shift, backlash)
         is Solid.Moved -> offset.coordinates
         is Solid.Rotated -> listOf(angle)
         is Solid.Pattern -> listOf(count) + when (step) {

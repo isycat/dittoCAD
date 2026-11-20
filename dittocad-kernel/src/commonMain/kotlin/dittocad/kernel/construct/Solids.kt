@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -23,6 +24,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.numbers.Message
+import kotlin.math.abs
 import kotlin.math.atan2
 
 /** The roles of the faces an extrusion makes; a face is named `<prefix>.<role>`. */
@@ -129,6 +131,104 @@ object Solids {
             }
             PathSweep(frame, CourseReader(frame, path, tolerance).read(), name, tolerance).build(profile)
         }
+
+    /**
+     * [profile], drawn in [frame]'s xy plane, carried along the frame's z axis by each of [stretches] in turn, each
+     * [Twist.distance] along it while turning [Twist.turn] radians right-handed about it, evenly: a helical gear is one
+     * stretch, a herringbone gear two that turn opposite ways. An arc round the axis sweeps a cylinder, any other piece a
+     * screwed B-spline surface; a stretch that does not turn sweeps planes and cylinders as an extrusion does. The faces
+     * are named as a sweep's ([SweepRoles]), a leg to each stretch.
+     */
+    fun twisted(
+        profile: Profile,
+        frame: Frame,
+        stretches: List<Twist>,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+    ): Outcome<Body> = outcomeOf {
+        val course = carried(profile, frame, stretches, tolerance) { before, (distance, turn) ->
+            if (abs(turn) <= tolerance.angular) {
+                Straight(before, frame.z * distance)
+            } else {
+                Screw(before, frame.origin, frame.z, distance, turn, Screw.rowsFor(turn, reach(profile), tolerance))
+            }
+        }
+        PathSweep(frame, course, name, tolerance).build(profile)
+    }
+
+    /**
+     * [profile], drawn in [frame]'s xy plane, carried along the frame's z axis by each of [stretches] in turn, each
+     * [Lean.distance] along it while sliding [Lean.across] in the plane, evenly: a helical rack is one stretch, a
+     * herringbone rack two that slide opposite ways. A line sweeps a plane, any other piece a ruled B-spline surface; the
+     * faces are named as a sweep's ([SweepRoles]), a leg to each stretch.
+     */
+    fun leaning(
+        profile: Profile,
+        frame: Frame,
+        stretches: List<Lean>,
+        name: String,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+    ): Outcome<Body> = outcomeOf {
+        val course = carried(profile, frame, stretches, tolerance) { before, (distance, across) ->
+            Straight(before, frame.z * distance + frame.x * across.x + frame.y * across.y)
+        }
+        PathSweep(frame, course, name, tolerance).build(profile)
+    }
+
+    /**
+     * The course [profile] is swept along: the legs [leg] makes of each of [stretches] along [frame]'s z axis, each leg
+     * starting where the one before ends.
+     */
+    private fun <S : Stretch> carried(
+        profile: Profile,
+        frame: Frame,
+        stretches: List<S>,
+        tolerance: Tolerance,
+        leg: (Transform, S) -> Leg,
+    ): Course {
+        val finite = stretches.all(Stretch::isFinite) && profile.loops.all { it.isFinite }
+        if (stretches.isEmpty() || !finite) {
+            fail(
+                FailureKind.INVALID_INPUT,
+                "an extrusion's stretches or profile are not finite numbers",
+                at = listOf(frame.origin),
+                remedy = "check its sizes",
+            )
+        }
+        stretches.firstOrNull { it.distance <= tolerance.linear }?.let {
+            fail(
+                FailureKind.INVALID_INPUT,
+                Message.say("a stretch of an extrusion of {} has no length", Message.Size.Length(it.distance)),
+                fix = Message.say("use a distance larger than {}", Message.Size.Length(tolerance.linear)),
+            )
+        }
+        val legs = stretches.fold(emptyList<Leg>()) { legs, stretch ->
+            legs + leg(legs.lastOrNull()?.motion(1.0) ?: Transform.IDENTITY, stretch)
+        }
+        return Course(legs, false, true, emptyMap(), legs.last().motion(1.0))
+    }
+
+    /** As far from its frame's origin as any corner, circle or control point of [profile], which bounds all of it. */
+    private fun reach(profile: Profile): Double = profile.loops.maxOf { loop ->
+        (loop.points() + ((loop as? ProfileLoop.Path)?.segments?.flatMap(Segment::places)).orEmpty()).maxOf { it.length }
+    }
+}
+
+/** A stretch of a twisted extrusion: [distance] along its axis, turning [turn] radians about it. */
+data class Twist(override val distance: Double, val turn: Double) : Stretch {
+    override val isFinite: Boolean get() = distance.isFinite() && turn.isFinite()
+}
+
+/** A stretch of a leaning extrusion: [distance] along its axis, sliding [across] in its profile's plane. */
+data class Lean(override val distance: Double, val across: Vec2) : Stretch {
+    override val isFinite: Boolean get() = distance.isFinite() && across.x.isFinite() && across.y.isFinite()
+}
+
+/** A stretch of an extrusion that moves its profile as it goes: [distance] along the extrusion's axis. */
+sealed interface Stretch {
+    val distance: Double
+
+    val isFinite: Boolean
 }
 
 /** A line in a profile's plane, in its frame's xy coordinates: through [point], along [direction]. */

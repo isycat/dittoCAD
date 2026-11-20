@@ -1128,13 +1128,23 @@ data class BSplineSurface(
     private val crossFloor: Double by lazy { crossFloor() }
 
     /** The surface at each of a spread of its parameters, `[i * rows + j]`, evaluated the first time it is asked for. */
-    private var spreadKnown: Array<Value?>? = null
+    private var spreadKnown: Spread? = null
+
+    /**
+     * The spread's parameters each way, as numbers, and the surface at each once worked out. Every search reads the
+     * spread point by point: each point read its parameters through two lists made the first time each is asked for,
+     * a third of every search for a point's parameters (meshing MiniSB's solids, 2026-11-20).
+     */
+    private class Spread(val alongU: DoubleArray, val alongV: DoubleArray) {
+        val known = arrayOfNulls<Value>(alongU.size * alongV.size)
+    }
 
     /** The surface at the [i]-th of its spread of parameters along u and the [j]-th along v, kept once worked out. */
     private fun spreadAt(i: Int, j: Int): Value {
-        val known = spreadKnown ?: arrayOfNulls<Value>(basisU.samples.size * basisV.samples.size).also { spreadKnown = it }
-        val at = i * basisV.samples.size + j
-        return known[at] ?: evaluated(Vec2(basisU.samples[i], basisV.samples[j]), beforeU = false, beforeV = false).also { known[at] = it }
+        val spread = spreadKnown ?: Spread(basisU.samples.toDoubleArray(), basisV.samples.toDoubleArray()).also { spreadKnown = it }
+        val at = i * spread.alongV.size + j
+        return spread.known[at]
+            ?: evaluated(Vec2(spread.alongU[i], spread.alongV[j]), beforeU = false, beforeV = false).also { spread.known[at] = it }
     }
 
     /**

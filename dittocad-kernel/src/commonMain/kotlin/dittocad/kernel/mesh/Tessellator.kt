@@ -258,11 +258,27 @@ class Tessellator(
                 other !== edge && other.startVertex !in corners && other.endVertex !in corners && other.bounds.overlaps(edge.bounds, reach)
             }
             if (others.isEmpty()) return Fineness(chordTolerance, longestSide)
+            // Only a sample within the reach of the other edge's box can come nearer it than the reach, and a gap as far
+            // as that is no gap: a face's outline edge whose box holds its holes had each of its samples measured
+            // against each hole's edge, and theirs against it (the most of meshing a file's faces outside their charts).
             val mine = sampled(edge)
-            val gap = others.minOf { other -> minOf(mine.minOf(other::distanceTo), sampled(other).minOf(edge::distanceTo)) }
+            val gap = others.minOf { other ->
+                minOf(gapFrom(mine, other, reach), gapFrom(sampled(other), edge, reach))
+            }
             // Loops that touch, or all but, are not parted by any chords: a file's own, they are left to the mesh to refuse.
             if (gap >= reach || gap * GAP_SHARE < chordTolerance * FINEST_CHORD) return Fineness(chordTolerance, longestSide)
             return Fineness(gap * GAP_SHARE, minOf(gap * GAP_CHORDS, longestSide))
+        }
+
+        /** How near [samples] come to [edge], or [reach] where none comes nearer: those outside its box grown so not measured. */
+        private fun gapFrom(samples: List<Vec3>, edge: Edge, reach: Double): Double {
+            var least = reach
+            for (p in samples) {
+                if (!edge.bounds.contains(p, reach)) continue
+                MeshWork.gapMeasured()
+                least = minOf(least, edge.distanceTo(p))
+            }
+            return least
         }
 
         private fun sampled(edge: Edge): List<Vec3> = List(GAP_SAMPLES + 1) {
@@ -863,27 +879,50 @@ internal class Placed(val triangulation: Triangulation, val chart: Chart, privat
  */
 private class Welds(points: List<Vec3>, private val gap: Double) {
     private val cell = gap * CELL_GAPS
-    private val cells = if (gap > WELDED) points.groupBy { key(it, 0, 0, 0) } else emptyMap()
 
-    private fun key(p: Vec3, dx: Int, dy: Int, dz: Int) = Triple(
-        floor(p.x / cell).toLong() + dx,
-        floor(p.y / cell).toLong() + dy,
-        floor(p.z / cell).toLong() + dz,
-    )
+    // Each cell's points by one number made of the cell's place, no key or list made for a point looked up: the welds
+    // made a key for each of 27 cells about each boundary point, and a list of their points, a twelfth of meshing
+    // MiniSB's solids (2026-11-20). Cells whose numbers meet share a list: a point of another cell lies beyond the
+    // reach of a weld, or is passed over as further than the one nearest.
+    private val cells = HashMap<Long, MutableList<Vec3>>().also { cells ->
+        if (gap > WELDED) points.forEach { p -> cells.getOrPut(key(at(p.x), at(p.y), at(p.z))) { ArrayList(1) }.add(p) }
+    }
+
+    private fun at(coordinate: Double): Long = floor(coordinate / cell).toLong()
+
+    private fun key(x: Long, y: Long, z: Long): Long = (x * MIX_X) xor (y * MIX_Y) xor z
 
     /** The edges' point that [p], the surface's point for a boundary point of the chart, stands for; [p] where the edges lie on the surface. */
     fun onEdge(p: Vec3): Vec3 {
         if (cells.isEmpty()) return p
-        return NEIGHBOURS.flatMap { dx -> NEIGHBOURS.flatMap { dy -> NEIGHBOURS.flatMap { dz -> cells[key(p, dx, dy, dz)].orEmpty() } } }
-            .minByOrNull { it.distanceTo(p) }
-            ?.takeIf { it.distanceTo(p) <= gap * REACH }
-            ?: p
+        val x = at(p.x)
+        val y = at(p.y)
+        val z = at(p.z)
+        var nearest: Vec3? = null
+        var least = Double.POSITIVE_INFINITY
+        for (around in 0 until AROUND) {
+            val held = cells[key(x + around / 9 - 1, y + around / 3 % 3 - 1, z + around % 3 - 1)] ?: continue
+            for (q in held) {
+                val distance = q.distanceTo(p)
+                if (distance < least) {
+                    least = distance
+                    nearest = q
+                }
+            }
+        }
+        return nearest?.takeIf { least <= gap * REACH } ?: p
     }
 
     private companion object {
         const val CELL_GAPS = 4.0
         const val REACH = 1.001
-        val NEIGHBOURS = listOf(-1, 0, 1)
+
+        // A cell and the 26 about it, numbered x, then y, then z, each from one below to one above.
+        const val AROUND = 27
+
+        // Large odd numbers that spread the cells' places over a key's bits.
+        const val MIX_X = 73_856_093L
+        const val MIX_Y = 19_349_663L
     }
 }
 

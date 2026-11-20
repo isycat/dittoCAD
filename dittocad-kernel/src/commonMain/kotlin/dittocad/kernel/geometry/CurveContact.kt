@@ -181,45 +181,69 @@ private fun certifiedRoots(
         return when {
             (s0 > 0.0) == (s1 > 0.0) && min(abs(s0), abs(s1)) > (hessian + curvature) * arc ->
                 if (changes) listOf(Met.Root(monotoneRoot(distance, from, to))) else emptyList()
-            arc <= tolerance.linear -> listOfNotNull(Met.Near(from, to).takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
+            arc <= tolerance.linear -> listOfNotNull(Met.Near(listOf(from, to)).takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
             else -> ((from + to) / 2).let { middle -> span(from, middle, curvature) + span(middle, to, curvature) }
         }
     }
     val met = breaks.zipWithNext { from, to -> span(from, to, bendAt((from + to) / 2)) }.flatten()
-    val runs = met.fold(emptyList<Met>()) { kept, next ->
-        val last = kept.lastOrNull()
-        if (last is Met.Near && next is Met.Near && last.to == next.from) kept.dropLast(1) + Met.Near(last.from, next.to) else kept + next
-    }
-    return runs.flatMap { run ->
+    return met.joined().flatMap { run ->
         when (run) {
             is Met.Root -> listOf(run.t)
-            is Met.Near -> contactOf(run, curve, distance, slope, tolerance)
+            is Met.Near -> stretchOf(run, breaks, point, distance, tolerance) ?: contactOf(run, distance, slope)
         }
     }.fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
+}
+
+/** These, with each run of [Met.Near] spans side by side joined into one. */
+private fun List<Met>.joined(): List<Met> = fold(emptyList()) { kept, next ->
+    val last = kept.lastOrNull()
+    if (last is Met.Near && next is Met.Near && last.to == next.from) kept.dropLast(1) + last.then(next) else kept + next
 }
 
 /** What a span of a curve says of its contact with a surface: a proven [Root], or a run of spans [Near] it that prove none. */
 private sealed interface Met {
     class Root(val t: Double) : Met
 
-    class Near(val from: Double, val to: Double) : Met
+    /** Spans side by side, by their ends in order. */
+    class Near(val places: List<Double>) : Met {
+        val from: Double get() = places.first()
+        val to: Double get() = places.last()
+
+        /** These spans and the [next] beside them after them. */
+        fun then(next: Near) = Near(places + next.places.drop(1))
+    }
 }
 
 /**
- * The contact a [run] of spans near the surface stands for. Where the curve turns towards the surface and away again
- * along it, it touches, at the turn: where its slope to the surface is nought. Where it does not turn, it crosses where
- * its distance changes sign, or comes nearest at the end of the run nearer the surface. A run longer than [TOUCH_REACH]
- * tolerances is a stretch the curve runs along the surface, met where it comes onto it and where it leaves it.
+ * Where a curve comes onto a surface along a [run] of spans near it and where it leaves it, where those lie further
+ * apart than [TOUCH_REACH] tolerances: a stretch the curve runs along the surface, met at both; else none. It comes onto
+ * it and leaves it at the first and last ends of its spans it does not only pass on its way ([passedBy]). Beyond the run
+ * the curve lies further off than at its ends; the curve's own ends, first and last of [breaks], have nothing beyond
+ * them, and stay. A curve that touches a surface and curves slowly away from it comes onto it and leaves it at one
+ * place, however long the run.
  */
-private fun contactOf(
+private fun stretchOf(
     run: Met.Near,
-    curve: Curve,
+    breaks: List<Double>,
+    point: (Double) -> Vec3,
     distance: (Double) -> Double,
-    slope: (Double) -> Double,
     tolerance: Tolerance,
-): List<Double> {
+): List<Double>? {
+    val beyond = { t: Double -> if (t == breaks.first() || t == breaks.last()) distance(t) else 2.0 * distance(t) }
+    val marks = listOf(run.from to beyond(run.from)) + run.places.map { it to distance(it) } + (run.to to beyond(run.to))
+    val passed = passedBy(marks, tolerance).toSet()
+    val (onto, off) = run.places.filter { it !in passed }.let { it.first() to it.last() }
+    return listOf(onto, off).takeIf { point(onto).distanceTo(point(off)) > tolerance.linear * TOUCH_REACH }
+}
+
+/**
+ * The contact a [run] of spans near the surface stands for, one where the curve comes onto the surface and leaves it
+ * at places within [TOUCH_REACH] tolerances of each other. Where the curve turns towards the surface and away again
+ * along it, it touches, at the turn: where its slope to the surface is nought. Where it does not turn, it crosses where
+ * its distance changes sign, or comes nearest at the end of the run nearer the surface.
+ */
+private fun contactOf(run: Met.Near, distance: (Double) -> Double, slope: (Double) -> Double): List<Double> {
     val (from, to) = run.from to run.to
-    if (curve.point(from).distanceTo(curve.point(to)) > tolerance.linear * TOUCH_REACH) return listOf(from, to)
     val (g0, g1) = distance(from) to distance(to)
     return listOf(
         when {
@@ -438,6 +462,7 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
         (leaving > 0.0).takeIf { turns }?.let { placed(knots[span], knots[span + 1], it) }
     }
     val extremes = (between + atEnds).distinctBy { it.first }
+    val passed = passedAmong(values.map { (index, value) -> knots[index] to value }, extremes, Span(start, end, emptySet()), tolerance)
     val roots = near.flatMap { index ->
         val within = extremes.filter { it.first > knots[index] && it.first < knots[index + 1] }.sortedBy { it.first }
         rootsBetween(
@@ -447,7 +472,7 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
             rate,
             tolerance,
         )
-    }.distinct()
+    }.distinct().filter { it !in passed }
         // The signed distance jumps from one sheet of a coil to the next, and past a patch's border runs on in its tangent
         // plane: a sign changed there, or a nought met there, is no root. One is kept only where the curve lies on the surface.
         .filter { t -> curve.point(t).let { p -> p.distanceTo(surface.point(surface.parameters(p))) } <= tolerance.linear }
@@ -469,6 +494,39 @@ private fun stretchEnds(roots: List<Double>, distance: (Double) -> Double, toler
     // A root is kept unless the curve lies on the surface on both sides of it.
     return roots.filterIndexed { index, _ -> index == 0 || index == roots.lastIndex || !(alongBetween[index - 1] && alongBetween[index]) }
 }
+
+/**
+ * The places of [marks], a curve's signed distances from a surface at places in order along it, that the curve only
+ * passes on its way onto the surface or away from it: within the tolerance of it, with the places either side on the
+ * same side of it, one nearer and one further. A curve meets a surface where it comes nearest it, crosses it or lies on
+ * it, not at each place on the way there that lies within the tolerance. So a curve that touches a surface and curves
+ * away from it slowly is met at the touch alone, however far along it stays within the tolerance; and one that runs
+ * along a surface and leaves it is met where it leaves, at the last place it lies on it, not at the last place the
+ * tolerance still holds. A file's spline edge that touched a wall at its start and stayed within the tolerance of it
+ * for a fifth of a millimetre was otherwise met again there too, and split at a point a micron off the wall.
+ */
+private fun passedBy(marks: List<Pair<Double, Double>>, tolerance: Tolerance): List<Double> =
+    marks.windowed(AROUND).filter { (before, at, after) -> passes(before.second, at.second, after.second, tolerance) }.map { it[1].first }
+
+/**
+ * The places among the distances asked at [knots] and the [extremes] found between them that the curve only passes
+ * ([passedBy]): neither an extreme, nor an end of the [span], where a corner is.
+ */
+private fun passedAmong(
+    knots: List<Pair<Double, Double>>,
+    extremes: List<Pair<Double, Double>>,
+    span: Span,
+    tolerance: Tolerance,
+): Set<Double> = passedBy((knots + extremes).distinctBy { it.first }.sortedBy { it.first }, tolerance)
+    .filterTo(HashSet()) { t -> t != span.start && t != span.end && extremes.none { it.first == t } }
+
+/** A place along a curve and the places either side of it. */
+private const val AROUND = 3
+
+/** Whether a curve whose signed distance from a surface is [before], [at] and [after] at three places in turn only nears it or only leaves it at the middle one, within the tolerance. */
+private fun passes(before: Double, at: Double, after: Double, tolerance: Tolerance): Boolean =
+    at != 0.0 && abs(at) <= tolerance.linear && before * at >= 0.0 && after * at >= 0.0 &&
+        (abs(before) - abs(at)) * (abs(at) - abs(after)) > 0.0
 
 /** At how many places between two roots the curve is asked whether it lies on the surface all the way. */
 private const val STRETCH_SAMPLES = 4
