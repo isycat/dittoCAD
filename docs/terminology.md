@@ -248,7 +248,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 
 ## Numbers
 
-- **mm**, **deg**: lengths and angles as the document's units say; values are kept exactly as typed.
+- **mm**, **deg**, **°**: lengths and angles as the document's units say; values are kept exactly as typed. An angle
+  reads with the degree sign, 90°; deg is how it is typed and kept, and 90° may be typed too.
 - **count**: how many, always a whole number.
 
 ## Open
@@ -257,3 +258,5 @@ Questions not yet decided by the owner:
 
 - Whether "feature" may appear anywhere a user reads (the inspector's kind words, for example), or only "element".
 - Whether "profile" or "region" is the word shown on an extrusion's input row.
+- **Dismiss**: the answer that closes a question or a card and changes nothing, everywhere the same word (owner,
+  2026-11-20); never "Keep locked", "Cancel" or "Close" for that.

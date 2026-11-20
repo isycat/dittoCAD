@@ -1,26 +1,26 @@
 package dittocad.model.document
 
 /**
- * The name of the locked element or volume [next] changes from this part, where it changes one (report 487; volumes,
+ * The locked element or volume [next] changes from this part, where it changes one (report 487; volumes,
  * owner 2026-11-20): an element locked in both whose features or elements, however deep, or whose own place, are not as
  * they were; a volume locked in both that is not as it was, or whose sketches are not. Locking and unlocking change
  * nothing a lock guards, and nor does a rename. Null where every locked one is as it was.
  */
-fun Part.lockedChanged(next: Part): String? = elements.filter { it.locked }.firstOrNull { element ->
+fun Part.lockedChanged(next: Part): LockedThing? = elements.filter { it.locked }.firstOrNull { element ->
     val after = next.elementsById[element.id]
     when {
         after == null -> true
         !after.locked -> false
         else -> guarded(element.id) != next.guarded(element.id)
     }
-}?.name ?: features.filter { it.locked }.firstOrNull { feature ->
+}?.let { LockedThing.OfElement(id, it.id, it.name) } ?: features.filter { it.locked }.firstOrNull { feature ->
     val after = next.featureOrNull(feature.id)
     when {
         after == null -> true
         !after.locked -> false
         else -> guarded(feature) != next.guarded(after)
     }
-}?.name
+}?.let { LockedThing.OfVolume(id, it.id, it.name) }
 
 /** What a lock on volume [feature] keeps as it is: the feature but for its name and lock, and the sketches it is made from. */
 private fun Part.guarded(feature: Feature): Pair<Feature, List<Feature?>> =
@@ -48,11 +48,11 @@ fun Part.locking(feature: FeatureId, locked: Boolean): Part =
 fun Part.isLocked(feature: FeatureId): Boolean = featureOrNull(feature)?.let { it.locked || it.element?.let(::isLocked) == true } == true
 
 /**
- * The name of the locked part [next] changes from this document, where it changes one (owner, 2026-11-20): a part locked
+ * The locked part [next] changes from this document, where it changes one (owner, 2026-11-20): a part locked
  * in both that holds anything but as it did, or stands anywhere but where it stood. Locking and unlocking it change nothing
  * its lock guards, and nor does a rename. Null where every locked part is as it was.
  */
-fun Document.lockedPartChanged(next: Document): String? = parts.filter { it.locked }.firstOrNull { part ->
+fun Document.lockedPartChanged(next: Document): LockedThing? = parts.filter { it.locked }.firstOrNull { part ->
     val after = next.partsById[part.id]
     when {
         after == null -> true
@@ -60,7 +60,7 @@ fun Document.lockedPartChanged(next: Document): String? = parts.filter { it.lock
         else -> part.copy(name = "", locked = false) != after.copy(name = "", locked = false) ||
             placesByPart[part.id] != next.placesByPart[part.id]
     }
-}?.name
+}?.let { LockedThing.OfPart(it.id, it.name) }
 
 /** The document with part [part] locked or, where [locked] is false, unlocked. */
 fun Document.lockingPart(part: PartId, locked: Boolean): Document = updatingPart(part) { it.copy(locked = locked) }

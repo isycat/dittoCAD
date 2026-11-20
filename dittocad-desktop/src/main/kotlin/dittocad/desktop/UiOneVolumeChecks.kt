@@ -7,7 +7,6 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.makerOf
 import dittocad.ui.DRAG_HANDLE
-import dittocad.ui.LOCK_BUTTON
 import dittocad.ui.LOCK_MARK
 import dittocad.ui.Selection
 import dittocad.ui.Session
@@ -15,6 +14,7 @@ import dittocad.ui.StandardView
 import dittocad.ui.change
 import dittocad.ui.frame
 import dittocad.ui.holdsPick
+import dittocad.ui.runKeys
 import dittocad.viewport.FaceKey
 import java.awt.event.KeyEvent
 
@@ -58,23 +58,26 @@ internal fun UiRun.compositeOneVolume(): String {
 }
 
 /**
- * `lock-rows` (owner, 2026-11-20): a block picked shows an open lock on its row, which locks it; its closed lock then
- * unlocks it. The part picked locks the same way.
+ * `lock-rows` (owner, 2026-11-20): a block picked keeps its row's size, with no lock button on it; Ctrl+L locks it and
+ * its row is marked locked; Ctrl+L again unlocks it. The part picked locks the same way.
  */
 internal fun UiRun.lockRows(): String {
     val (session, _) = boxDocument()
     val block = step("the block") { session.part.features.first().id }
     step("picking the block") { session.view.select(Selection.Feature(block)) }
-    clickTagged(LOCK_BUTTON, "the block's open lock")
-    if (!settles("the block locked") { session.part.feature(block).locked }) fail("$name: the open lock did not lock the block")
-    clickTagged(LOCK_MARK, "the block's closed lock")
-    if (!settles("the block unlocked") { !session.part.feature(block).locked }) fail("$name: the closed lock did not unlock the block")
-    step("picking the part") { session.view.select(Selection.Part(session.active)) }
-    clickTagged(LOCK_BUTTON, "the part's open lock")
-    if (!settles("the part locked") { session.document.partsById.getValue(session.active).locked }) {
-        fail("$name: the open lock did not lock the part")
+    if (step("a lock on the row") { nodesTagged(LOCK_MARK).isNotEmpty() }) fail("$name: picked, the block's row shows a lock")
+    step("Ctrl+L, the block locked") { workspace.runKeys("Ctrl+L") }
+    if (!settles("the block locked") { session.part.feature(block).locked && nodesTagged(LOCK_MARK).isNotEmpty() }) {
+        fail("$name: Ctrl+L did not lock the block and mark its row")
     }
-    return "a block's and a part's row lock and unlock them"
+    step("Ctrl+L, the block unlocked") { workspace.runKeys("Ctrl+L") }
+    if (!settles("the block unlocked") { !session.part.feature(block).locked }) fail("$name: Ctrl+L again did not unlock the block")
+    step("picking the part") { session.view.select(Selection.Part(session.active)) }
+    step("Ctrl+L, the part locked") { workspace.runKeys("Ctrl+L") }
+    if (!settles("the part locked") { session.document.partsById.getValue(session.active).locked }) {
+        fail("$name: Ctrl+L did not lock the part")
+    }
+    return "Ctrl+L locks and unlocks a block and a part; a picked row shows no lock button"
 }
 
 /**
@@ -137,12 +140,6 @@ private fun UiRun.sideOf(session: Session): FaceKey = session.scene.faces.firstO
     makerOf(face.face.name) == session.part.features.first().id && face.face.surface is Plane &&
         face.face.normalAt(face.face.edges.first().startVertex.position).x < -SQUARE_TO
 } ?: fail("$name: the first block has no side square to X")
-
-/** A click on the one node tagged [tag], as [what]. */
-private fun UiRun.clickTagged(tag: String, what: String) {
-    if (!settles("$what shown") { nodesTagged(tag).isNotEmpty() }) fail("$name: no $what")
-    clickAt(step("where $what is") { nodesTagged(tag).first().boundsInRoot.center }, what)
-}
 
 private const val PAIR = "pair"
 private const val FIRST = "blockz"

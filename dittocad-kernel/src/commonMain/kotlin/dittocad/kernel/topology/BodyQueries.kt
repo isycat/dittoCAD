@@ -182,19 +182,22 @@ private fun Body.rayCrossings(p: Vec3, direction: Vec3, tolerance: Tolerance): I
     facesCrossed(p, direction, tolerance)?.sumOf { it.second }
 
 /**
- * Each face near the ray from [p] with how many times the ray passes through it, or null when it grazes an edge or a
- * surface, or where its crossings do not alternate between leaving and entering the solid ([alternate]).
+ * Each face near the ray from [p] with how many times the ray passes through it, or null when the line the ray lies on
+ * grazes an edge or a surface, or where its crossings, behind [p] as well as ahead of it, do not pass into the solid as
+ * often as out of it ([throughAndOut]).
  */
 private fun Body.facesCrossed(p: Vec3, direction: Vec3, tolerance: Tolerance): List<Pair<Face, Int>>? {
     val reach = bounds.size.length + p.distanceTo(bounds.center) + 1.0
-    val ray = Line(p, direction)
-    val crossed = faceTree.meeting(p, direction, reach, tolerance.linear).map(faces::get).map { face ->
-        val (from, to) = spanNear(face.extent, p, direction, reach, tolerance) ?: return@map face to emptyList()
-        if (!face.mayMeet(p, direction, from to to, tolerance)) return@map face to emptyList()
-        face to (face.rayHits(ray, curveSurfaceContact(ray, from, to, face.surface, tolerance), tolerance) ?: return null)
+    val from = p - direction * reach
+    val line = Line(from, direction)
+    val crossed = faceTree.meeting(from, direction, 2.0 * reach, tolerance.linear).map(faces::get).map { face ->
+        val (near, far) = spanNear(face.extent, from, direction, 2.0 * reach, tolerance) ?: return@map face to emptyList()
+        if (!face.mayMeet(from, direction, near to far, tolerance)) return@map face to emptyList()
+        val hits = face.rayHits(line, curveSurfaceContact(line, near, far, face.surface, tolerance), tolerance) ?: return null
+        face to hits.map { RayHit(it.t - reach, it.leaving) }
     }
-    if (!alternate(crossed.flatMap { it.second })) return null
-    return crossed.map { (face, hits) -> face to hits.size }
+    if (!throughAndOut(crossed.flatMap { it.second })) return null
+    return crossed.map { (face, hits) -> face to hits.count { it.t > 0.0 } }
 }
 
 /**
@@ -234,6 +237,18 @@ private fun alternate(hits: List<RayHit>): Boolean {
     val inOrder = hits.sortedBy { it.t }
     return inOrder.zipWithNext().all { (one, next) -> one.leaving != next.leaving }
 }
+
+/**
+ * Whether [hits] along a whole line, from beyond every face to beyond them again, pass into the solid's closed shells as
+ * often as out of them, and those ahead of [p], at positive distances, by turns ([alternate]). A crack the line passes
+ * through is seen wherever along it the crack lies: a crossing missed among the line's first or last is no less missed
+ * than one between, and leaves the line passing in once more than out, or out once more than in. A ray from a point beside
+ * a coupler passed into it through the crack between two thread faces and out through the flank beyond, and so seemed to
+ * start inside: a fifth of the points sampled in its overlap with a cowling's thread were taken to lie in the overlap.
+ * Behind [p] crossings need not alternate: a line through a body whose moved face has passed through another passes in
+ * twice before it passes out, and a point beside that face is still told by the ray ahead of it.
+ */
+private fun throughAndOut(hits: List<RayHit>): Boolean = hits.count { it.leaving } * 2 == hits.size && alternate(hits.filter { it.t > 0.0 })
 
 /** Where a ray passes through a face: at its parameter [t], [leaving] the solid there or entering it. */
 private class RayHit(val t: Double, val leaving: Boolean)

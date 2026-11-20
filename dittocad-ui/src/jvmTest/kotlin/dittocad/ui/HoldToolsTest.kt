@@ -120,21 +120,21 @@ class HoldToolsTest {
     }
 
     @Test
-    fun aConstructionToolWithNothingPickedHasNoMarkAndAHeldPressOpensTheTool() = uiTest {
+    fun aConstructionToolWithNothingPickedHasItsMarkAndAHeldPressOpensItsMenu() = uiTest {
         sample.view.select(Selection.Empty)
         setContent { App(workspace) }
-        onNodeWithTag(HOLD_MARK).assertDoesNotExist()
+        assertTrue(onAllNodesWithTag(HOLD_MARK).fetchSemanticsNodes().size >= HoldTools.ALL.size, "each construction tool shows its mark")
         val plane = workspace.commands.first { it.id == Commands.ADD_PLANE }
         val before = sample.part.features.size
         onNodeWithContentDescription(plane.title + keysOf(workspace, plane.id)).performTouchInput { longClick() }
         waitForIdle()
-        assertNull(workspace.holdMenus.open, "nothing inferred: no menu")
-        assertIs<OpenTool.Construct>(sample.openTool(), "the press opens the tool, as a click does")
-        assertEquals(before, sample.part.features.size, "and makes nothing")
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "nothing picked: the menu of every method (owner, 2026-11-20)")
+        assertNull(sample.openTool(), "no tool")
+        assertEquals(before, sample.part.features.size, "and nothing made")
     }
 
     @Test
-    fun theMenuOfAWayInferredListsItAndTheToolAndEscapeClosesIt() = uiTest {
+    fun theMenuListsEveryWayAndTheToolAndEscapeClosesIt() = uiTest {
         setContent { App(workspace) }
         val bottom = corners.filter { it.position.z == 0.0 }.take(3)
         sample.view.select(Selection.Vertices(bottom.map { VertexKey("F1", it, emptySet()) }))
@@ -142,8 +142,8 @@ class HoldToolsTest {
         waitForIdle()
         onNodeWithTag("Plane from 3 points").assertIsEnabled()
         onNodeWithTag("Create plane from ...").assertIsEnabled()
-        onNodeWithTag("Plane on face").assertDoesNotExist()
-        assertEquals(1, workspace.holdMenus.lit, "Create plane from ... is lit")
+        onNodeWithTag("Plane on face").assertIsEnabled()
+        assertEquals("Create plane from ...", workspace.holdRows(HoldTools.PLANE)[workspace.holdMenus.lit].title, "lit")
         workspace.popups.closeNewest()
         waitForIdle()
         assertNull(workspace.holdMenus.open, "Escape closes it")

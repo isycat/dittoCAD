@@ -97,7 +97,19 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // Found the first time a ray comes to it: a picking made for a large file's every part found each part's.
         private var back: Transform? = null
 
-        val bounds: Aabb? = faces.bounds?.let { box -> moved?.let { movedBox(box, it) } ?: box }
+        // Bounded the first time a ray comes, as the tree of the bodies is made: a picking is made for each drawing, and
+        // each placed part's box was made with it, nothing picked meanwhile (the RC buggy's, 4 MB over a chamfer edited).
+        private var boundsFound = false
+        private var boundsMade: Aabb? = null
+
+        val bounds: Aabb?
+            get() {
+                if (!boundsFound) {
+                    boundsMade = faces.bounds?.let { box -> moved?.let { movedBox(box, it) } ?: box }
+                    boundsFound = true
+                }
+                return boundsMade
+            }
 
         /** [ray] as it passes the faces where they lie in the mesh they were bounded in. */
         fun rayFor(ray: Ray): Ray {

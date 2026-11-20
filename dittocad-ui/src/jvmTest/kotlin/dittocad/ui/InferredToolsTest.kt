@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
@@ -22,10 +23,10 @@ import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §2 and §3: the construction tools infer their way. A tap runs the way what is picked places, or
- * opens the tool where none does; the hold menu is there only while a way is inferred, and lists the inferred ways and
- * "Create ... from ..."; the tool's key held opens the tool; in the tool, a way's letter chooses it, and with none
- * chosen, the way is the one the picks place: L, R and a click on a circle; L, two points and Enter; L, a circle and
- * Enter.
+ * opens the tool where none does; the hold menu is always there, by the key or the button held, and lists every way and
+ * then "Create ... from ..."; a hold is one input, its key's repeats doing nothing; in the tool, a way's letter chooses
+ * it, and with none chosen, the way is the one the picks place: L, R and a click on a circle; L, two points and Enter;
+ * L, a circle and Enter.
  */
 @OptIn(ExperimentalTestApi::class)
 class InferredToolsTest {
@@ -46,12 +47,12 @@ class InferredToolsTest {
     private fun construct() = assertIs<OpenTool.Construct>(sample.openTool(), "the tool is open").tool
 
     @Test
-    fun aTapWithAWayInferredRunsItAndItsMenuListsTheInferredWaysAndTheTool() {
+    fun aTapWithAWayInferredRunsItAndItsMenuListsEveryWayAndTheTool() {
         view.select(Selection.Vertices(listOf(corner(0), corner(1))))
-        assertTrue(workspace.hasHoldMenu(HoldTools.LINE), "two points infer a line: it has a hold menu")
+        assertTrue(workspace.hasHoldMenu(HoldTools.LINE), "it has a hold menu")
         val rows = workspace.holdRows(HoldTools.LINE)
-        assertEquals(listOf("Line from 2 points", "Create line from ..."), rows.map { it.title }, "the inferred way, then the tool")
-        assertEquals(listOf('2', 'L'), rows.map { it.letter }, "each with its letter")
+        assertEquals(HoldTools.LINE.ways + checkNotNull(HoldTools.LINE.opener), rows, "every way, then the tool")
+        assertEquals(rows.size, rows.map { it.letter }.toSet().size, "each with its own letter")
         val before = sample.part.features.size
         workspace.runCommand(Commands.ADD_LINE)
         assertEquals(before + 1, sample.part.features.size, "a tap runs it")
@@ -66,7 +67,7 @@ class InferredToolsTest {
         val before = sample.part.features.size
         workspace.holdMenus.open(HoldTools.LINE, workspace)
         assertEquals(HoldTools.LINE, workspace.holdMenus.open)
-        assertEquals(1, workspace.holdMenus.lit, "Create line from ... is lit")
+        assertEquals("Create line from ...", workspace.holdRows(HoldTools.LINE)[workspace.holdMenus.lit].title, "lit")
         workspace.holdMenus.keys(workspace, "Enter")
         assertNull(workspace.holdMenus.open)
         val tool = construct()
@@ -78,15 +79,18 @@ class InferredToolsTest {
     }
 
     @Test
-    fun withNoWayInferredATapOpensTheToolAndThereIsNoMenu() {
+    fun withNothingPickedTheMenuListsEveryWayAndATapOpensTheTool() {
         HoldTools.ALL.forEach { tool ->
             view.select(Selection.Empty)
             val before = sample.part.features.size
-            assertFalse(workspace.hasHoldMenu(tool), "${tool.tool}: no method inferred, no hold mark")
+            assertTrue(workspace.hasHoldMenu(tool), "${tool.tool}: nothing picked, still a hold mark")
             workspace.holdMenus.open(tool, workspace)
-            assertNull(workspace.holdMenus.open, "${tool.tool}: Create ... from ... alone: no menu")
-            assertEquals(tool, construct().tool, "${tool.tool}: the tool opens at once")
-            sample.cancelTool()
+            assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu")
+            assertEquals(tool.ways + checkNotNull(tool.opener), workspace.holdRows(tool), "${tool.tool}: every way, then the tool")
+            assertTrue(workspace.holdRows(tool).all { workspace.available(it.id) }, "${tool.tool}: every row can be chosen")
+            assertEquals(checkNotNull(tool.opener).title, workspace.holdRows(tool)[workspace.holdMenus.lit].title, "lit")
+            assertNull(sample.openTool(), "${tool.tool}: no tool open behind it")
+            workspace.holdMenus.close()
             workspace.runCommand(tool.tool)
             assertNull(workspace.holdMenus.open)
             assertEquals(tool, construct().tool, "${tool.tool}: the tap opens the tool")
@@ -97,7 +101,7 @@ class InferredToolsTest {
     }
 
     @Test
-    fun theKeyHeldOpensTheToolAndLetGoUnusedOpensTheMenuWithCreateFromLit() {
+    fun theKeyHeldOpensTheMenuWithCreateFromLitAndLetGoItStays() {
         val keys = workspace.heldKeys
         val picked = Selection.Vertices(listOf(corner(0), corner(1)))
         view.select(picked)
@@ -105,71 +109,102 @@ class InferredToolsTest {
         keys.down(workspace, "L", Commands.ADD_LINE)
         keys.recognise(workspace, checkNotNull(keys.held))
         assertTrue(keys.holding(Commands.ADD_LINE), "held: its button lights")
-        assertEquals(HoldTools.LINE, construct().tool, "held: the tool opens, to repeat")
+        assertEquals(HoldTools.LINE, workspace.holdMenus.open, "held: its hold menu opens at once")
+        assertNull(sample.openTool(), "and no tool")
         keys.up(workspace, "L")
-        assertNull(sample.openTool(), "let go unused: the tool ends")
-        assertEquals(HoldTools.LINE, workspace.holdMenus.open, "and its hold menu opens")
+        assertEquals(HoldTools.LINE, workspace.holdMenus.open, "let go: the menu stays, to choose from")
         assertEquals("Create line from ...", workspace.holdRows(HoldTools.LINE)[workspace.holdMenus.lit].title, "lit")
         assertEquals(picked, view.selection, "what was picked is picked still")
         assertEquals(before, sample.part.features.size, "nothing made")
     }
 
     @Test
-    fun theKeyHeldAndLetGoUnusedWithNothingPickedLeavesTheToolOpen() {
-        val keys = workspace.heldKeys
-        view.select(Selection.Empty)
-        keys.down(workspace, "O", Commands.ADD_POINT)
-        keys.recognise(workspace, checkNotNull(keys.held))
-        keys.up(workspace, "O")
-        assertNull(workspace.holdMenus.open, "Create point from ... alone: no menu")
-        assertEquals(HoldTools.POINT, construct().tool, "the tool is open")
-        assertFalse(construct().repeats, "for one")
-    }
-
-    @Test
-    fun everyConstructionToolHeldAndLetGoUnusedOffersItsMenuOrItsTool() {
-        val keys = workspace.heldKeys
-        val opened = HoldTools.ALL.map { tool ->
-            view.select(Selection.Vertices(listOf(corner(0), corner(1))))
-            val rows = workspace.holdRows(tool).size
+    fun theKeyHeldWithNothingPickedOpensTheMenuOfEveryWay() {
+        HoldTools.ALL.forEach { tool ->
+            val keys = workspace.heldKeys
+            view.select(Selection.Empty)
             keys.down(workspace, "K", tool.tool)
             keys.recognise(workspace, checkNotNull(keys.held))
             keys.up(workspace, "K")
-            if (rows > 1) {
-                assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu")
-                workspace.holdMenus.close()
-            } else {
-                assertEquals(tool, construct().tool, "${tool.tool}: its tool")
-                sample.cancelTool()
-            }
-            rows > 1
+            assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu, every way and Create ... from ...")
+            assertEquals(checkNotNull(tool.opener).title, workspace.holdRows(tool)[workspace.holdMenus.lit].title)
+            assertNull(sample.openTool(), "${tool.tool}: no tool, no way chosen")
+            workspace.holdMenus.close()
         }
-        assertTrue(opened.any { it }, "two points infer some tool's method")
     }
 
     @Test
-    fun whileItsKeyIsHeldTheToolOpensAgainAfterEachOneMade() {
+    fun aHeldKeysRepeatsDoNothing() {
+        // P held, with nothing picked: the platform sends P down again and again while it is held. One hold is one
+        // input: no way is chosen by the repeats, as "Plane parallel through point" by its letter P was (owner, 2026-11-20).
         val keys = workspace.heldKeys
         view.select(Selection.Empty)
         val before = sample.part.features.size
-        keys.down(workspace, "L", Commands.ADD_LINE)
+        assertTrue(workspace.keysTaken("P", "P"), "P goes down")
+        assertTrue(workspace.keysTaken("P", "P"), "a repeat before the hold time is taken")
         keys.recognise(workspace, checkNotNull(keys.held))
-        sample.wayKey("2")
-        listOf(0 to 1, 1 to 2).forEachIndexed { made, (a, b) ->
-            view.constructClicked(Pick.OnVertex(corner(a)))
-            view.constructClicked(Pick.OnVertex(corner(b)))
-            sample.applyTool()
-            assertEquals(before + made + 1, sample.part.features.size, "held: one line after another")
-            assertEquals("Line from 2 points", construct().chosen?.title, "the tool opens again, its way kept")
-            assertEquals(Selection.Empty, view.selection, "with nothing picked")
+        repeat(REPEATS) { assertTrue(workspace.keysTaken("P", "P"), "each repeat is taken, doing nothing") }
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "the menu is still open")
+        assertEquals("Create plane from ...", workspace.holdRows(HoldTools.PLANE)[workspace.holdMenus.lit].title, "nothing else lit")
+        assertNull(sample.openTool(), "no tool, no way chosen")
+        keys.up(workspace, "P")
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "let go, the menu stays")
+        assertEquals(before, sample.part.features.size, "nothing made")
+        // Let go, P pressed again is its row's letter in the menu.
+        assertTrue(workspace.keysTaken("P", "P"))
+        assertNull(workspace.holdMenus.open)
+        assertEquals("Plane parallel through point", construct().chosen?.title)
+    }
+
+    @Test
+    fun everyConstructionToolHeldOffersItsMenuWhateverIsPicked() {
+        val keys = workspace.heldKeys
+        HoldTools.ALL.forEach { tool ->
+            view.select(Selection.Vertices(listOf(corner(0), corner(1))))
+            keys.down(workspace, "K", tool.tool)
+            keys.recognise(workspace, checkNotNull(keys.held))
+            keys.up(workspace, "K")
+            assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu")
+            assertNull(sample.openTool(), "${tool.tool}: no tool")
+            workspace.holdMenus.close()
         }
-        keys.up(workspace, "L")
-        assertEquals(HoldTools.LINE, construct().tool, "let go, it stays open for one more")
-        view.constructClicked(Pick.OnVertex(corner(2)))
-        view.constructClicked(Pick.OnVertex(corner(3)))
+    }
+
+    @Test
+    fun aVertexAloneOffersThePlaneToolToGoOnPickingIn() {
+        // A vertex is a start on a plane from 3 points, through a line and a point, and the rest, but places none yet:
+        // the bar offers the plane tool, and the vertex is its first pick (owner, 2026-11-20).
+        view.select(Selection.Vertices(listOf(corner(0))))
+        val bar = workspace.commands.filter { it.onBar(workspace) }.map { it.title }
+        assertTrue("Create plane from ..." in bar, "a vertex offers the plane tool: $bar")
+        assertFalse("Create line from ..." in bar, "Line through point places a line from it, offered itself: $bar")
+        val before = sample.part.features.size
+        workspace.runCommand(checkNotNull(HoldTools.PLANE.opener).id)
+        assertEquals(HoldTools.PLANE, construct().tool)
+        assertEquals(Selection.Vertices(listOf(corner(0))), view.selection, "the vertex is its first pick")
+        // Off the line through the first two: a corner of the plate's other side.
+        val (a, b) = corner(0).vertex.position to corner(1).vertex.position
+        val third = (2 until cornerKeys.size).first { at ->
+            val c = corner(at).vertex.position
+            ((b - a) cross (c - a)).distanceTo(Vec3(0.0, 0.0, 0.0)) > OFF_LINE
+        }
+        view.constructClicked(Pick.OnVertex(corner(1)))
+        view.constructClicked(Pick.OnVertex(corner(third)))
+        assertEquals("Plane from 3 points", construct().shown?.title)
         sample.applyTool()
-        assertEquals(before + 3, sample.part.features.size)
-        assertNull(sample.openTool(), "and then ends")
+        assertEquals(before + 1, sample.part.features.size, "one plane through the three")
+    }
+
+    @Test
+    fun whatIsPickedStartsAToolOnlyWhereNoWayOfItPlacesAndEveryWaySaysWhatItReads() {
+        HoldTools.ALL.forEach { tool -> tool.ways.forEach { assertTrue(it.takes.isNotEmpty(), "${it.title} says what it reads") } }
+        view.select(Selection.Empty)
+        assertFalse(HoldTools.ALL.any { workspace.startsOn(it) }, "nothing picked starts nothing")
+        view.select(Selection.Vertices(listOf(corner(0), corner(1))))
+        assertTrue(workspace.startsOn(HoldTools.PLANE), "two points: a start on a plane from 3 points")
+        assertFalse(workspace.startsOn(HoldTools.LINE), "Line from 2 points places one")
+        view.select(Selection.Edges(listOf(rim)))
+        assertFalse(HoldTools.ALL.any { workspace.startsOn(it) }, "a circle places a plane, a line and a point")
     }
 
     @Test
@@ -261,3 +296,9 @@ class InferredToolsTest {
         const val HOLE_RADIUS = 8.0
     }
 }
+
+// How many times a held key repeats in the test: more than once, as a platform repeats it.
+private const val REPEATS = 5
+
+// How far off the line through two corners a third must be to make a plane with them.
+private const val OFF_LINE = 1e-6

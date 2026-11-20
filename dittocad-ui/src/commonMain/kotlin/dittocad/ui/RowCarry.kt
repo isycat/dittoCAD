@@ -7,11 +7,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import dittocad.model.document.BodyId
+import dittocad.model.document.Carrying
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
+import dittocad.model.document.PartId
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.OrderStep
@@ -27,9 +29,9 @@ import dittocad.model.evaluation.unreached
 /**
  * Where a row carried in the elements panel goes: into [element], or to the part's own level where that is null; a
  * sketch's row taking a sketch carried, into [sketch]; an assembly's row taking a part or an assembly carried, into
- * [members]' level.
+ * [members]' level; another part's row taking an element or a volume carried, into that [part]'s own level (report 650).
  */
-data class Into(val element: ElementId?, val sketch: FeatureId? = null, val members: AssemblyLevel? = null)
+data class Into(val element: ElementId?, val sketch: FeatureId? = null, val members: AssemblyLevel? = null, val part: PartId? = null)
 
 /** Where a carried row would go if let go now. */
 sealed interface Drop {
@@ -74,6 +76,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
     // The places last asked about while carrying, and the answers, so moves of the pointer over them ask nothing anew.
     private var asked: Pair<Drop.Beside, RowPlace?>? = null
     private var askedInto: Pair<Into, String?>? = null
+    private var askedAcross: Pair<Into, Carrying?>? = null
 
     // Where each row that can take something into it, and each row that can be carried, stands in the window.
     private val takers = HashMap<Into, Rect>()
@@ -109,6 +112,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
         heldAt = null
         asked = null
         askedInto = null
+        askedAcross = null
     }
 
     /** Pulls the carried row [by] from where it stands, the pointer being at [pointer] in the window. */
@@ -130,6 +134,18 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
         heldAt = held?.let { taker?.value?.bottomLeft ?: line?.first }
     }
 
+    // An element or a volume held over another part's row: into that part, where it can go, else why it cannot.
+    private fun pulledAcross(item: Selection, pointer: Offset): Boolean {
+        val (into, bounds) = takers.entries.firstOrNull { (into, bounds) -> into.part != null && pointer in bounds } ?: return false
+        val known = askedAcross?.takeIf { it.first == into } ?: (into to into.part?.let { session.across(item, it) })
+        askedAcross = known
+        over = Drop.Inside(into).takeIf { known.second is Carrying.To }
+        line = null
+        held = (known.second as? Carrying.Held)?.why
+        heldAt = held?.let { bounds.bottomLeft }
+        return true
+    }
+
     // A part or an assembly carried: into an assembly's row at its middle, else beside another part's or assembly's row.
     private fun pullMember(item: Selection, pointer: Offset) {
         val taker = takers.entries.firstOrNull { (into, bounds) ->
@@ -144,13 +160,13 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
         heldAt = null
     }
 
-    // A part, an assembly or a piece carried, each of which goes by its own rules; false for any other row.
+    // A part, an assembly or a piece carried, or a row held over another part's, each going by its own rules; else false.
     private fun pulledApart(item: Selection, pointer: Offset): Boolean = when {
         memberOf(item) != null -> true.also { pullMember(item, pointer) }
         item is Selection.Body || item is Selection.Bodies -> true.also { pullPiece(item, pointer) }
         // A half of a blend stands under its blend, as a piece under its cut.
         item is Selection.Faces -> true.also { pullPiece(item, pointer, HALF_HELD) }
-        else -> false
+        else -> pulledAcross(item, pointer)
     }
 
     // A piece goes nowhere, and says why wherever it is held over another row.
@@ -194,7 +210,9 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
                 session.view.select(item)
             }
         } else {
-            when (val drop = over) {
+            val across = (over as? Drop.Inside)?.into?.part
+            if (across != null) session.carryAcross(item, across)
+            when (val drop = over?.takeIf { across == null }) {
                 is Drop.Inside -> moved(item, drop.into)?.also { drop.into.element?.let(opened) }
                 is Drop.Beside -> session.placing(item, drop)
                 null -> null
@@ -211,12 +229,13 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
         heldAt = null
         asked = null
         askedInto = null
+        askedAcross = null
     }
 
     // An element's or a sketch's row takes things into it at its middle, leaving its top and bottom for going beside it;
     // the part's row, which nothing goes beside, takes them anywhere on it.
     private fun Rect.middle(into: Into): Rect = when {
-        into.element == null && into.sketch == null && into.members == null -> this
+        (into.element == null && into.sketch == null && into.members == null) || into.part != null -> this
         else -> Rect(left, top + height / EDGE_SHARE, right, bottom - height / EDGE_SHARE)
     }
 
@@ -230,7 +249,7 @@ class RowCarry(private val session: Session, private val opened: (ElementId) -> 
      * sketch in another, let go on the part's row, out to the part's own level as well; anything else into an element.
      */
     private fun moved(item: Selection, into: Into): Part? {
-        if (into.members != null) return null
+        if (into.members != null || into.part != null) return null
         val sketch = (item as? Selection.Feature)?.id?.takeIf { sketchOf(session, it) != null }
         val parent = sketch?.let { sketchOf(session, it)?.parent }
         return when {

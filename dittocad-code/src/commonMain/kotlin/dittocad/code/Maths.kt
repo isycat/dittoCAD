@@ -61,6 +61,8 @@ private class MathsReader(private val text: String) {
             text[at].isLetter() || text[at] == '_' -> MathsToken.NAME.also {
                 while (at < text.length && (text[at].isLetterOrDigit() || text[at] == '_')) at++
             }
+            // The degree sign is the unit it reads as, typed as 90° as well as 90 deg.
+            text[at] == DEGREE_SIGN -> MathsToken.NAME.also { at++ }
             text[at] in SYMBOLS -> MathsToken.SYMBOL.also { at++ }
             else -> sourceError("unexpected character '${text[at]}'", Span(at, at + 1))
         }
@@ -156,3 +158,5 @@ private class MathsReader(private val text: String) {
         const val SYMBOLS = "+-*/(),"
     }
 }
+
+private const val DEGREE_SIGN = '°'

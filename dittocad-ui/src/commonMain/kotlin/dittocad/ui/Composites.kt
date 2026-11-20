@@ -31,8 +31,13 @@ fun Session.compositeOf(body: BodyId): ElementId? {
     }
 }
 
-/** [compositeOf] the body [face] lies on. */
-fun Session.compositeOf(face: FaceKey): ElementId? = compositeOf(BodyId(face.body))
+/**
+ * [compositeOf] the body [face] lies on, where the composite's children made the face. A face something after the
+ * composite made, as the wall of a hole cut through it, is that feature's own to size, as on any normal solid.
+ */
+fun Session.compositeOf(face: FaceKey): ElementId? = compositeOf(BodyId(face.body))?.takeIf { composite ->
+    part.featureOrNull(makerOf(face))?.let { part.isWithin(it.element, composite) } ?: true
+}
 
 /**
  * The feature that made [face] as the view sees it: its maker, but for a face of a composite seen as one solid, which
@@ -69,7 +74,7 @@ fun Session.picksInComposite(selection: Selection): Boolean = anyInComposite(
 internal fun Session.faceMoveLevel(face: FaceName): ElementId? {
     val made = part.featureOrNull(makerOf(face))?.element
     val onComposite = evaluation.joins.values.any { joined ->
-        joined.any { id -> compositeOf(id) != null && evaluation.bodies[id]?.faces?.any { it.name == face } == true }
+        joined.keys.any { id -> compositeOf(id) != null && evaluation.bodies[id]?.faces?.any { it.name == face } == true }
     }
     return if (onComposite) part.levelFor(FaceMoveFeature(FaceReference(face.value), "0 mm"), made, evaluation) else made
 }

@@ -1596,7 +1596,13 @@ private fun faceMoveOf(
 ): Handle? {
     val values = session.evaluation.parameters.inScope
     val shown = session.view.shown.body(face.body)?.body ?: return null
-    val before = session.view.beforeMoves.of(session.evaluation, session.part, face.face.name, BodyId(face.body), moving?.id)
+    // A new move goes where pressing or pulling the face puts it: after a composite whose one solid the face is of.
+    val level = if (moving == null) session.faceMoveLevel(moves) else moving.element
+    val before = session.view.beforeMoves.of(
+        session.evaluation,
+        session.part,
+        BeforeMoves.Asked(face.face.name, BodyId(face.body), moving?.id, level),
+    )
     // Before the move its face is where it started; as shown, the move has taken it its distance already.
     val written = (moving?.definition as? FaceMoveFeature)?.distance?.let { lengthOf(it, values) } ?: 0.0
     val distance = if (before != null) 0.0 else written
@@ -1750,8 +1756,9 @@ private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<Drive
         // Those that a value typed sets stand with the sizes to edit.
         2 -> {
             val related = drawnRelations(session)
+            // One that a value typed sets, as the angle between faces sharing an edge, is drawn once, as that size.
             mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(MOST_SIZES - related.size) +
-                related.filter { it.move == null }.mapNotNull { it.drawn }
+                related.filter { it.move == null }.mapNotNull { it.drawn }.filterNot { drawn -> driven.any { it.annotation == drawn } }
         }
         // Their main sizes, one for each size two of them share by an edge.
         else -> mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(MOST_SIZES)

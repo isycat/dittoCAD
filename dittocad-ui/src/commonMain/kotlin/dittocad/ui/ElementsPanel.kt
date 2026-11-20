@@ -155,11 +155,11 @@ const val ELEMENTS_LIST = "elements-list"
 const val PART_ROW = "part-row"
 const val ASSEMBLY_ROW = "assembly-row"
 
-/** The tag of a locked element's lock on its row. */
+/** The tag of a locked element's lock mark on its row. */
 const val LOCK_MARK = "lock-mark"
 
-/** The tag of an unlocked element's open lock on its row, which locks it. */
-const val LOCK_BUTTON = "lock-button"
+/** What a locked row's lock mark says. */
+const val LOCKED_TIP = "Locked: unlock it to change it"
 const val IMPORT_MARK = "import-mark"
 
 /** What an imported part's mark says: where it came from, and where it is changed. */
@@ -436,7 +436,7 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
         },
         toggle,
         opens = opens,
-        takes = Into(null).takeIf { editing },
+        takes = if (editing) Into(null) else Into(null, part = id),
     ) {
         RowName(session, Selection.Part(id), name, Modifier.weight(1f), dim = hidden) { session.renamePart(id, it) }
         // An instance is a part as its source is, marked only as linked to it.
@@ -450,7 +450,7 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
             }
         }
         val locked = remember(session, id) { derivedStateOf { session.document.partsById[id]?.locked == true } }.value
-        LockButton(session, Selection.Part(id), locked)
+        LockMark(locked)
         if (!editing && row.imported == null) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
@@ -1066,7 +1066,7 @@ private fun ElementRow(session: Session, row: ListRow.OfElement) {
                 RowIcon(Icons.Outlined.Link, MaterialTheme.colorScheme.onSurfaceVariant, instanceCaption(source))
             }
         }
-        LockButton(session, Selection.Element(element.id), state.locked)
+        LockMark(state.locked)
         PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
@@ -1167,7 +1167,7 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
         }
         // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
         state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
-        LockButton(session, Selection.Feature(feature.id), feature.locked)
+        LockMark(feature.locked)
         Caption(kindOf(feature, way))
         RowEnd {
             val holds = feature.definition as? FaceConstraintFeature
@@ -1380,21 +1380,15 @@ private fun FoldButton(open: Boolean, toggle: () -> Unit) {
 }
 
 /**
- * The lock on a row of anything lockable, an element, a volume or a part, the same on each (report 487; owner,
- * 2026-11-20): closed where it is locked, a click unlocking it; open on the row selected where it is not, a click
- * locking it, so every row is not crowded with locks.
+ * The mark of a locked row: a closed lock, with its tooltip, never a button and never there for being selected, so a row
+ * stands the same size picked or not (owner, 2026-11-20). Lock and Unlock are on the right button's menu, the action
+ * bar and Ctrl+L.
  */
 @Composable
-private fun LockButton(session: Session, row: Selection, locked: Boolean) {
-    val selected = remember(session, row) { derivedStateOf { session.view.selection == row } }.value
-    if (!locked && !selected) return
-    PanelButton(
-        if (locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
-        if (locked) UNLOCK_TITLE else LOCK_TITLE,
-        modifier = Modifier.testTag(if (locked) LOCK_MARK else LOCK_BUTTON),
-    ) {
-        session.view.select(row)
-        session.toggleLock()
+private fun LockMark(locked: Boolean) {
+    if (!locked) return
+    HoverTooltip(tooltip = { Tip(LOCKED_TIP) }) {
+        Box(Modifier.testTag(LOCK_MARK)) { RowIcon(Icons.Outlined.Lock, MaterialTheme.colorScheme.onSurfaceVariant, LOCKED_TIP) }
     }
 }
 

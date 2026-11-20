@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
 import com.isycat.compose.components.outerShadow
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -120,9 +121,12 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
                         Modifier.padding(top = 8.dp),
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        OutlinedButton(onClick = reporting::cancel, modifier = Modifier.pointerTarget()) { Text("$CANCEL (Escape)") }
-                        Button(onClick = save, modifier = Modifier.pointerTarget().testTag(BUG_REPORT_SAVE)) {
-                            Text("Save report (Ctrl+Enter)")
+                        // Each button its word alone; the keys that do it in its tooltip (owner, 2026-11-20).
+                        HoverTooltip(tooltip = { Tip(withKeys(CANCEL, "Escape")) }) {
+                            OutlinedButton(onClick = reporting::cancel, modifier = Modifier.pointerTarget()) { Text(CANCEL) }
+                        }
+                        HoverTooltip(tooltip = { Tip(withKeys(SAVE_REPORT, "Ctrl+Enter")) }) {
+                            Button(onClick = save, modifier = Modifier.pointerTarget().testTag(BUG_REPORT_SAVE)) { Text(SAVE_REPORT) }
                         }
                     }
                 }
@@ -201,3 +205,5 @@ private val CAPTION_ROW = 36.dp
 private val CROP_EDGE = 2.dp
 private const val SCRIM = 0.4f
 private const val OUTSIDE_CROP = 0.55f
+
+private const val SAVE_REPORT = "Save report"

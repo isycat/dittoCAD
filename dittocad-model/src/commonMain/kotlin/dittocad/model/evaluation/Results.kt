@@ -269,9 +269,10 @@ class Evaluation(
     val spaceSketches: Map<FeatureId, SolvedSpaceSketch> = emptyMap(),
     /**
      * By composite element, the volumes its Combine children made of several: each exists only once the element is
-     * made, so what acts on one comes after the element, as on one normal solid.
+     * made, so what acts on one comes after the element, as on one normal solid. Each is kept under the first of their
+     * ids, with the ids of those it took in.
      */
-    val joins: Map<ElementId, Set<BodyId>> = emptyMap(),
+    val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
 ) {
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {

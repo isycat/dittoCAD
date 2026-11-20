@@ -14,7 +14,7 @@ class MessageTest {
         assertEquals("an edge of 50.8 mm at (25.4, 0, -12.7 mm)", said.toString(), "the default notation, in millimetres")
         assertEquals("an edge of 2 in at (1, 0, -0.5 in)", said.written(inches))
         assertEquals("a volume of 1 in³", Message.say("a volume of {}", Message.Size.Volume(16387.064)).written(inches))
-        assertEquals("a turn of 90 deg", Message.say("a turn of {}", Message.Size.Angle(kotlin.math.PI / 2)).toString())
+        assertEquals("a turn of 90°", Message.say("a turn of {}", Message.Size.Angle(kotlin.math.PI / 2)).toString())
     }
 
     @Test

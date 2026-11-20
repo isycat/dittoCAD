@@ -45,10 +45,13 @@ object Units {
      * so what is written is what is shown, trailing zeros trimmed.
      */
     val written: Notation get() =
-        shown.copy(precision = Precision(decimals = Document.DECIMALS, significant = 1, finest = Document.DECIMALS, ofMillimetres = true))
+        shown.copy(
+            precision = Precision(decimals = Document.DECIMALS, significant = 1, finest = Document.DECIMALS, ofMillimetres = true),
+            forTyping = true,
+        )
 
     /** How a value is written back as typed, in the units shown: to the 15 significant digits a double holds. */
-    private val typedNotation: Notation get() = shown.copy(precision = Precision.TYPED)
+    private val typedNotation: Notation get() = shown.copy(precision = Precision.TYPED, forTyping = true)
 
     /** [value] written as a value is typed, as `25.4 mm`; null for a kind of value typing has no unit for, an area. */
     fun typed(value: ExactQuantity): String? = value.takeIf { it.dimension in TYPED_DIMENSIONS }?.written(typedNotation)

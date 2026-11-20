@@ -23,8 +23,9 @@ class ClimbingTest {
         scene.faces.first { makerOf(it.face.name) == part.features.first { f -> f.name == feature }.id }
 
     @Test
-    fun aDoubleClickOnAFaceOpensTheFeatureThatMadeItWhereverItWasMade() {
-        // Every feature that made a face, of each model, the boss's disc inside an element among them (report 647).
+    fun aDoubleClickOnAFaceSelectsItsWholeFirstThenOpensTheFeatureThatMadeIt() {
+        // Every feature that made a face, of each model, the boss's disc inside an element among them (report 647). The
+        // first double click selects what the face belongs to, whole; only the next opens it (owner, 2026-11-20).
         listOf(BracketModel.document() to BracketModel.TITLE, SampleModel.document() to SampleModel.TITLE).forEach { (document, title) ->
             val makers = Session(document, title).let { session -> session.scene.faces.groupBy { makerOf(it.face.name) } }
             makers.forEach { (maker, faces) ->
@@ -32,8 +33,12 @@ class ClimbingTest {
                 val face = Pick.OnFace(faces.first())
                 session.view.select(face)
                 val composite = session.compositeOf(faces.first())
-                climb(session, face, before = Selection.Empty)
                 val made = session.part.feature(maker)
+                climb(session, face, before = Selection.Empty)
+                val whole = wholeOf(session, face)
+                assertEquals(whole, session.view.selection, "${made.name}: the first double click selects it whole")
+                assertEquals(null, session.view.operation, "${made.name}: and opens nothing")
+                climb(session, face, before = whole!!)
                 if (composite != null) {
                     // A face of a composite seen as one solid opens the composite (owner, 2026-11-20).
                     assertEquals(composite, session.view.editing, "${made.name}'s composite opened")
@@ -41,15 +46,35 @@ class ClimbingTest {
                     assertEquals(maker, session.view.operation, "${made.name} opened")
                     assertEquals(made.element, session.view.editing, "${made.name} opened where it was made")
                 } else {
-                    assertEquals(wholeOf(session, face), session.view.selection, "${made.name}, with no context, selected whole")
+                    assertEquals(whole, session.view.selection, "${made.name}, with no context, stays selected whole")
                 }
             }
         }
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
+        val disc = Pick.OnFace(bracket.faceOf("disc"))
+        climb(bracket, disc, before = Selection.Empty)
+        assertEquals(Selection.Element(boss), bracket.view.selection, "the boss, one solid outside it, is selected first")
+        climb(bracket, disc, before = bracket.view.selection)
+        assertEquals(boss, bracket.view.editing, "then opened")
         climb(bracket, Pick.OnFace(bracket.faceOf("disc")), before = Selection.Empty)
-        assertEquals(boss, bracket.view.editing, "the boss, one solid outside it, opens at once")
-        climb(bracket, Pick.OnFace(bracket.faceOf("disc")), before = Selection.Empty)
-        assertEquals(FeatureId("F2"), bracket.view.operation, "inside it, the disc opens")
+        climb(bracket, Pick.OnFace(bracket.faceOf("disc")), before = bracket.view.selection)
+        assertEquals(FeatureId("F2"), bracket.view.operation, "inside it, the disc is selected, then opens")
+    }
+
+    @Test
+    fun aDoubleClickOnACodeBlocksFaceSelectsItAndOnlyTheNextOpensIt() {
+        val (part, code) = dittocad.model.document.Part().adding(
+            "b",
+            dittocad.model.document.CodeFeature("volume(\"b\", box(40.mm, 30.mm, 20.mm))\n"),
+        )
+        val session = Session(part, "code")
+        val face = Pick.OnFace(session.view.shown.faces.first { makerOf(it) == code })
+        session.view.select(face)
+        climb(session, face, before = Selection.Empty)
+        assertEquals(Selection.Feature(code), session.view.selection, "selected")
+        assertEquals(null, session.view.operation, "not opened")
+        climb(session, face, before = session.view.selection)
+        assertEquals(code, session.view.operation, "the next double click opens it")
     }
 
     @Test

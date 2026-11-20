@@ -245,6 +245,7 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
                 else -> {
                     answers[pair] = Kept(madeOf(pair), placedOf(pair), threshold, answer, drawn(answer))
                     published = LinkedHashMap(answers)
+                    if ((answer as? ClashAnswer.Compared)?.clash != null) clashesFound++
                 }
             }
         }
@@ -266,7 +267,22 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
          * is asked; else null, and nothing is drawn anew. A clash shows as soon as it is found, never only once every
          * pair has been asked once: on the RC buggy that was most of a minute after opening.
          */
-        fun toShow(shown: Clashing?): Clashing? = found().takeIf { done || it.clashes != shown?.clashes }
+        fun toShow(shown: Clashing?): Clashing? {
+            // Nothing found to show since [shown] was last looked at: an answer with no clash changes no clash shown, and
+            // all that is found is not made anew for each pair asked, every pair's answer looked over each time (the RC
+            // buggy's, on the window's thread, after each of its pairs).
+            if (!done && shown === comparedWith && clashesFound == comparedAt) return null
+            return found().takeIf { done || it.clashes != shown?.clashes }.also {
+                comparedWith = it ?: shown
+                comparedAt = clashesFound
+            }
+        }
+
+        // How many clashes the pairs asked have found, and what was shown and how many were found when it was last looked at.
+        @Volatile
+        private var clashesFound = 0
+        private var comparedWith: Clashing? = null
+        private var comparedAt = -1
 
         /**
          * [found], asked from any thread, as the last answer left it: what a later search starts from, so a pair this one
@@ -276,7 +292,12 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
          */
         fun soFar(): Clashing? = published?.let(::foundOf) ?: before
 
+        /** How many times what is found was made from every pair's answer: work, counted. */
+        internal var looked = 0
+            private set
+
         private fun foundOf(answers: Map<Pair<PartId, PartId>, Kept>): Clashing {
+            looked++
             val pairs = candidates.pairs.filter { it in answers }.associateWith { answers.getValue(it) }
             before?.takeIf { pairs.size == candidates.pairs.size && it.holds(pairs) }?.let { return it }
             val uncompared = candidates.pairs.mapNotNull { pair ->

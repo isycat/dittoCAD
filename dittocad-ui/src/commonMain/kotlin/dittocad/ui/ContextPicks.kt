@@ -93,8 +93,9 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
 }
 
 /**
- * Adds [input] to what [feature] acts on, or takes it away where it has it, as one change. The last of a blend's edges
- * and faces, a profile's regions or a path's curves stays: a feature acting on none of them would make nothing.
+ * Adds [input] to what [feature] acts on, or takes it away where it has it, as one change. A blend's last edge, face or
+ * volume can be taken out: nothing picked is a state the tool passes through (owner, 2026-11-20). A profile's last
+ * region or a path's last curve stays.
  */
 fun Session.toggleInput(feature: FeatureId, input: Input) {
     val on = has(feature, input)
@@ -163,7 +164,9 @@ private fun toggled(blend: BlendFeature, input: Input, on: Boolean): BlendFeatur
         is Input.Volume -> blend.copy(bodies = if (on) blend.bodies - input.body else blend.bodies + input.body)
         else -> blend
     }
-    return next.takeUnless { it.isEmpty } ?: blend
+    // The last taken out leaves it acting on nothing, which is fine while it is open: it makes nothing until picked
+    // again (owner, 2026-11-20). Applied so, it is not made (applyOperation).
+    return next
 }
 
 // Kept out whatever the geometry where taken away, kept in whatever it is where added.

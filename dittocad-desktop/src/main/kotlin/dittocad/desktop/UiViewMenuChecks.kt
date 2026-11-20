@@ -12,6 +12,7 @@ import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchPlane
 import dittocad.ui.ALL_LINKS
+import dittocad.ui.Commands
 import dittocad.ui.LINK_CHOICE
 import dittocad.ui.ORBIT_CHOICE
 import dittocad.ui.OrbitAbout
@@ -72,7 +73,7 @@ private fun UiRun.choose(about: OrbitAbout) {
 
 /**
  * `unlink-choices` (docs/ux-standards.md §10, Unlink): a new document's element holding a block that runs up to a plane
- * and its mirror in that plane: three links. The element picked, Ctrl+Shift+G opens the list of its links, nothing cut
+ * and its mirror in that plane: three links. The element picked, Unlink's keys, as the keymap binds them, open the list of its links, nothing cut
  * yet; the block's clicked cuts that link alone, the mirror's kept.
  */
 internal fun UiRun.unlinkChoices(): String {
@@ -90,13 +91,19 @@ internal fun UiRun.unlinkChoices(): String {
     settled(session, "the block and its mirror").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
     fun linked(feature: String) =
         step("whether $feature is linked") { session.isLinked(session.part.features.single { it.name == feature }.id) }
-    ctrlHeld = true
-    shiftHeld = true
-    key(KeyEvent.VK_G, what = "Ctrl+Shift+G, Unlink")
-    shiftHeld = false
+    // Unlink's keys as the keymap binds them now, never written here: Ungroup took Ctrl+Shift+G.
+    val keys = workspace.keymap.keysFor(Commands.UNLINK) ?: fail("$name: Unlink has no keys")
+    val parts = keys.split("+")
+    val letter = parts.last().singleOrNull() ?: fail("$name: Unlink's keys $keys do not end in a letter")
+    ctrlHeld = "Ctrl" in parts
+    shiftHeld = "Shift" in parts
+    altHeld = "Alt" in parts
+    key(KeyEvent.getExtendedKeyCodeForChar(letter.lowercaseChar().code), what = "$keys, Unlink")
     ctrlHeld = false
+    shiftHeld = false
+    altHeld = false
     if (!settles("the list of links") { session.view.choosingLink && nodesTagged("$LINK_CHOICE:$ALL_LINKS").isNotEmpty() }) {
-        fail("$name: Ctrl+Shift+G on an element of several links opened no list")
+        fail("$name: $keys (Unlink) on an element of several links opened no list")
     }
     if (!linked(BLOCK)) fail("$name: opening the list cut the block's link")
     val choice = step("the block's link") { nodesTagged("$LINK_CHOICE:$BLOCK_LINK").firstOrNull()?.boundsInRoot }
@@ -104,7 +111,7 @@ internal fun UiRun.unlinkChoices(): String {
     clickAt(choice.center, BLOCK_LINK)
     if (!settles("the block's link cut") { !linked(BLOCK) && !session.view.choosingLink }) fail("$name: $BLOCK_LINK clicked cut nothing")
     if (!linked(IMAGE)) fail("$name: cutting the block's link cut the mirror's too")
-    return "Ctrl+Shift+G on an element of three links listed them with $ALL_LINKS; the block's clicked cut it alone"
+    return "$keys (Unlink) on an element of three links listed them with $ALL_LINKS; the block's clicked cut it alone"
 }
 
 private val ORDER = listOf(OrbitAbout.SELECTION, OrbitAbout.CURSOR, OrbitAbout.CENTRE)

@@ -37,6 +37,21 @@ class RayThroughACrackTest {
     }
 
     /**
+     * A ray from a point between the blocks that passes into the far one through the crack and out through its top
+     * crosses one face, and its crossings alternate: it seems to start inside. Only the line it lies on shows the miss,
+     * leaving the near block and then the far one with no entry between. A point beside a coupler was taken to lie inside
+     * it so, and a fifth of the points sampled in the coupler's overlap with a cowling's thread were taken to lie in it.
+     */
+    @Test
+    fun aRayIntoASolidThroughACrackProvesNothing() {
+        val near = box(10.0, 6.0, 4.0)
+        val far = cracked(box(10.0, 6.0, 4.0, Vec3(CORNER.x, 0.0, CORNER.z)))
+        val solid = Body(near.faces + far.faces)
+        val between = CORNER - FIRST_RAY * 1.5
+        assertEquals(Containment.OUTSIDE, solid.locate(between, Tolerance.DEFAULT), "a point between the blocks, $between")
+    }
+
+    /**
      * [block] with its two faces either side of its lower edge along y at its least x drawn on patches that stop [STRAY]
      * short of the edge, as a file's patches stop short of the edges it writes between them.
      */

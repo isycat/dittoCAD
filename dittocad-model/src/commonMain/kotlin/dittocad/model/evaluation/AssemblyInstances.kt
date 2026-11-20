@@ -31,8 +31,8 @@ fun Document.followingInstances(): Document = generateSequence(this) { it.follow
     .zipWithNext().firstOrNull { (before, after) -> before == after }?.first
     ?: error("assembly instances do not settle")
 
-/** One pass of [followingInstances]: each linked assembly's own level made to match its source's. */
-private fun Document.followedOnce(): Document = assemblies.filter { it.link != null }.fold(this) { document, instance ->
+/** One pass of [followingInstances]: each linked assembly's own level made to match its source's; itself where all do. */
+internal fun Document.followedOnce(): Document = assemblies.filter { it.link != null }.fold(this) { document, instance ->
     document.assemblies.firstOrNull { it.id == instance.id }?.let { document.following(it) } ?: document
 }
 
@@ -49,17 +49,26 @@ private fun Document.following(instance: Assembly): Document {
     val goneParts = heldParts.filter { held -> wantedParts.none { it.id == held.link?.source } }.map { it.id }.toSet()
     val goneAssemblies = heldAssemblies.filter { held -> wantedAssemblies.none { it.id == held.link?.source } }
         .flatMap { assembliesWithin(it.id) }.toSet()
-    val trimmed = goneAssemblies.fold(copy(assemblies = assemblies.filterNot { it.id in goneAssemblies })) { document, gone ->
-        document.copy(parts = document.parts.filterNot { it.assembly == gone })
-    }.let { document -> goneParts.fold(document) { next, part -> next.removingPart(part) } }
-        .let { document -> document.copy(places = document.places.filter { place -> place.part in document.partsById }) }
+    // Nothing gone, nothing taken out: the document itself, not a copy of it, so an instance that already holds what its
+    // source does leaves the document as it was, and every edit's pass over the instances makes nothing anew (the RC
+    // buggy's every part looked up again for each instance at each step of a chamfer edited, 2026-11-20).
+    val trimmed = if (goneAssemblies.isEmpty() && goneParts.isEmpty()) {
+        this
+    } else {
+        goneAssemblies.fold(copy(assemblies = assemblies.filterNot { it.id in goneAssemblies })) { document, gone ->
+            document.copy(parts = document.parts.filterNot { it.assembly == gone })
+        }.let { document -> goneParts.fold(document) { next, part -> next.removingPart(part) } }
+            .let { document -> document.copy(places = document.places.filter { place -> place.part in document.partsById }) }
+    }
     val withParts = wantedParts.fold(trimmed) { document, wanted ->
         document.holdingInstanceOf(instance.id, wanted, moved after Joining.placementOf(this, wanted.id), moved.reflects)
     }
     return wantedAssemblies.fold(withParts) { document, wanted ->
         val nested = linkOf(wanted.id, moved)
         val held = document.assemblies.firstOrNull { it.parent == instance.id && it.link?.source == wanted.id }
-        if (held != null) {
+        if (held?.link == nested) {
+            document
+        } else if (held != null) {
             document.copy(assemblies = document.assemblies.map { if (it.id == held.id) it.copy(link = nested) else it })
         } else {
             val (added, id) = document.addingAssembly(wanted.name, instance.id)

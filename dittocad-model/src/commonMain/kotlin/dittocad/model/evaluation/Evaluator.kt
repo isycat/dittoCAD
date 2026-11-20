@@ -1295,6 +1295,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         /** Rounds or bevels the edges the feature names, those round the faces it names and those of its volumes. */
         private fun blend(definition: BlendFeature): Computed {
+            // Acting on nothing, as while its tool is open with every pick taken out, it changes nothing: no failure.
+            if (definition.isEmpty) return NOTHING_MADE
             val size = length(definition.size, definition.shape.sizeWord)
             val blending = bodies.blending(definition)
             if (blending.isEmpty()) {
@@ -2262,8 +2264,8 @@ private fun Ledger.addingAll(element: Element, part: Part, tolerance: Tolerance)
  * The volumes as [all] joined them: those taken into another gone, each kept one as joined, known by what all of
  * them were, since any of them changing changes it. Returns the kept ones that took others in.
  */
-private fun Ledger.joined(all: JoinedAll): Set<BodyId> {
-    if (all.absorbed.isEmpty()) return emptySet()
+private fun Ledger.joined(all: JoinedAll): Map<BodyId, Set<BodyId>> {
+    if (all.absorbed.isEmpty()) return emptyMap()
     val taking = all.kept.filter { (id, body) -> bodies[id] !== body }.keys
     val identity = "joined:" + bodies.keys.sorted().joinToString(",") { identities[it].orEmpty() }
     all.absorbed.forEach {
@@ -2278,7 +2280,7 @@ private fun Ledger.joined(all: JoinedAll): Set<BodyId> {
             identities[id] = "$identity:$id"
         }
     }
-    return taking
+    return taking.associateWith { all.took[it].orEmpty() }
 }
 
 /**
@@ -2359,6 +2361,9 @@ private fun standingOf(feature: Feature): String? = if (feature.moved) {
 } else {
     null
 }
+
+/** What a feature that makes and changes nothing computes, as a blend acting on nothing. */
+private val NOTHING_MADE = Computed(emptyMap(), emptyList(), FeatureOutcome.Done(modified = emptyList()))
 
 /** What one feature does to the model, kept in the cache. */
 private class Computed(
@@ -2517,8 +2522,8 @@ private data class Model(
     /** Whether every step applied in its place in the order: not where a drag under way held cuts back. */
     val inOrder: Boolean,
     val leads: Leads = Leads(),
-    /** By composite element, the volumes its Combine children made of several ([Evaluation.joins]). */
-    val joins: Map<ElementId, Set<BodyId>> = emptyMap(),
+    /** By composite element, the volumes its Combine children made of several, each with those it took in ([Evaluation.joins]). */
+    val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
 )
 
 /**
@@ -2543,7 +2548,7 @@ private class Ledger(private val lineage: Lineage) {
     private val derived = LinkedHashMap<BodyId, Derivation>()
     val colours = LinkedHashMap<BodyId, BodyColours>()
     val givens = HashMap<FeatureId, String>()
-    val joins = LinkedHashMap<ElementId, Set<BodyId>>()
+    val joins = LinkedHashMap<ElementId, Map<BodyId, Set<BodyId>>>()
 
     /** Whether every step so far applied in its place in the order. */
     var inOrder = true

@@ -53,7 +53,7 @@ enum class Unit(val symbol: String, val dimension: Dimension, val exact: Real) {
     val size: Double = exact.toDouble()
 
     companion object {
-        fun bySymbol(symbol: String): Unit? = entries.firstOrNull { it.symbol == symbol }
+        fun bySymbol(symbol: String): Unit? = if (symbol == "°") DEGREE else entries.firstOrNull { it.symbol == symbol }
     }
 }
 

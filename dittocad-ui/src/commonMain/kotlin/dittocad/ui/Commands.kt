@@ -396,7 +396,7 @@ object Commands {
             "Look under the tool",
             VIEW,
             Icons.Outlined.Layers,
-            available = { it.front?.view?.let { view -> view.inPart && view.operation != null } == true },
+            available = { it.front?.view?.peekable == true },
         ) { it.session.view.peeking = !it.session.view.peeking },
         Command(PALETTE, "Command palette", VIEW, Icons.Outlined.Search) {
             it.paletteOpen = !it.paletteOpen || it.paletteList != null

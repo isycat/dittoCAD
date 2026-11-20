@@ -233,6 +233,12 @@ class ClashTest {
         val first = assertNotNull(search.toShow(null), "the first clash, shown at once")
         assertEquals(1, first.clashes.size)
         assertNull(search.toShow(first), "nothing new to show for what is shown")
+        // Asked again with no pair answered since, it looks over no pair's answer: the window asks after each pair.
+        val looked = search.looked
+        repeat(3) { assertNull(search.toShow(first), "still nothing new") }
+        assertEquals(looked, search.looked, "nothing found since: what is found is not made again")
+        search.step()
+        assertEquals(2, assertNotNull(search.toShow(first), "the second clash, shown once found").clashes.size)
     }
 
     /** A search dropped stops, the pair it is in the middle of included, and a later one stands for it. */

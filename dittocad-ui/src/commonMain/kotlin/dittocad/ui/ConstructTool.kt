@@ -21,10 +21,6 @@ class ConstructTool(val tool: HoldTool, chosen: Way?, val before: Selection) {
         internal set
     var made: FeatureId? by mutableStateOf(null)
 
-    /** Whether it opens again, its way kept, each time it is applied: while its key is held (docs/ux-standards.md §2). */
-    var repeats: Boolean by mutableStateOf(false)
-        internal set
-
     /** The way it places by: the one chosen, or the one the picks place. */
     val way: Way? get() = chosen ?: shown
 
@@ -110,17 +106,6 @@ fun Session.applyConstruct() {
     // Applied, it is done: it is not opened again as a tool.
     view.lastMade = null
     view.announce(datum?.let { way.says(way.title, it) } ?: way.title)
-    // Its key still held, it opens again for the next, its way kept, nothing picked yet.
-    if (tool.repeats) {
-        view.select(Selection.Empty)
-        openConstruct(tool.tool, tool.chosen)
-        view.construct?.repeats = true
-    }
-}
-
-/** The key of the construction tool open was let go: the tool stays open for one more, and no longer opens again. */
-internal fun Session.stopRepeating() {
-    view.construct?.repeats = false
 }
 
 /** Takes back all the open operation showed, closes it and picks again what was picked as it opened. */

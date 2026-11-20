@@ -497,8 +497,9 @@ object BodyCheck {
         return shells.mapIndexedNotNull { index, (shell, sample) ->
             val (at, outward) = checkNotNull(sample)
             // A void faces in, one shell holding it whole; a lump in a void faces out again, two holding it.
-            val holding =
-                alone?.let { lumps -> lumps.indices.count { it != index && encloses(lumps[it], lumps[index], at, tolerance) } } ?: 0
+            val holding = alone?.let { lumps ->
+                lumps.indices.count { it != index && encloses(lumps[it], lumps[index], at, outward, tolerance) }
+            } ?: 0
             val held = holding % 2 == 1
             Finding("a shell is inside out", at, shell.map(Face::name)).takeIf { outward == held }
         }
@@ -510,15 +511,32 @@ object BodyCheck {
      * it: [at], or where that lies on them, as a bearing's ball touches the races of the cavity round it, the first of
      * its faces' points that does not. A shell is told outward by its own faces alone, and a void faces in: the faces
      * of another lump it overlaps, as a bearing's shield pressed into its ring, are none of its own, and the shield is
-     * no void of the ring however far into it it is pressed (RC buggy file, report 405).
+     * no void of the ring however far into it it is pressed (RC buggy file, report 405). A point no ray can place, as in a
+     * shell whose face's boundary crosses itself and leaves a line passing in more often than out, tells nothing.
+     * Where every point sampled of [inner]'s faces lies on [outer]'s, as a ball seated in races of its own radius lies on
+     * them all along the band where they meet, and a ball is one face, sampled at a few points, each point is taken a
+     * little way into [inner], the way [outward] says its faces turn: a point within a shell [outer] holds whole lies
+     * within [outer], wherever the two touch.
      */
-    private fun encloses(outer: Body, inner: Body, at: Vec3, tolerance: Tolerance): Boolean = edgesBox(inner).let { box ->
-        outer.bounds.contains(box.min, tolerance.linear) && outer.bounds.contains(box.max, tolerance.linear)
-    } &&
-        inner.vertices.none { outer.locate(it.position, tolerance) == Containment.OUTSIDE } &&
-        (sequenceOf(at) + inner.faces.asSequence().flatMap { it.interiorPoints().take(SAMPLED_POINTS) })
-            .map { outer.locate(it, tolerance) }
+    private fun encloses(outer: Body, inner: Body, at: Vec3, outward: Boolean, tolerance: Tolerance): Boolean {
+        val box = edgesBox(inner)
+        if (!outer.bounds.contains(box.min, tolerance.linear) || !outer.bounds.contains(box.max, tolerance.linear)) return false
+        if (inner.vertices.any { outcomeOf { outer.locate(it.position, tolerance) }.orNull() == Containment.OUTSIDE }) return false
+        val onFaces = inner.faces.asSequence().flatMap { it.interiorPoints().take(SAMPLED_POINTS) }
+        return (sequenceOf(at) + onFaces + within(inner, outward, tolerance))
+            .mapNotNull { outcomeOf { outer.locate(it, tolerance) }.orNull() }
             .firstOrNull { it != Containment.BOUNDARY } == Containment.INSIDE
+    }
+
+    /** Points a little way into the shell [inner] from its faces' sampled points, its faces turned out of it where [outward]. */
+    private fun within(inner: Body, outward: Boolean, tolerance: Tolerance): Sequence<Vec3> {
+        val depth = STEP_IN * tolerance.linear * if (outward) -1.0 else 1.0
+        return inner.faces.asSequence().flatMap { face ->
+            face.interiorPoints().take(SAMPLED_POINTS).asSequence().mapNotNull { p ->
+                outcomeOf { p + face.normalAt(p) * depth }.orNull()
+            }
+        }
+    }
 
     /**
      * The box of [body]'s edges. Shells that do not cross hold each other whole or not at all, which the points below
@@ -536,4 +554,7 @@ object BodyCheck {
 
     private const val HALF = 0.5
     private const val SAMPLED_POINTS = 4
+
+    /** How many tolerances into a shell a point is taken where its faces' own points all lie on another's. */
+    private const val STEP_IN = 10.0
 }

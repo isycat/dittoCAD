@@ -108,7 +108,7 @@ class VolumeSizesTest {
         assertEquals(0.0, angle.vertex.z, 1e-9)
         val body = quarter.view.shown.bodies.single().body
         assertTrue(body.bounds.contains(angle.at(0.5), 1e-6), "round the way it turned: ${angle.at(0.5)}")
-        assertEquals("90 deg", angle.text)
+        assertEquals("90°", angle.text)
         val whole = sizesOf(swept, turned("360 deg")).single().annotation as Annotation.Angle
         assertEquals(2 * PI, whole.turn, 1e-9)
     }

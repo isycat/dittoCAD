@@ -428,7 +428,7 @@ private suspend fun AwaitPointerEventScope.holdAlong(
         session.view.dragging = LiveDrag(pressed, if (pressed.locked != null) start else length, snap)
         setting.to(if (length == start || pressed.locked != null) null else pressed.drag(length))
     } ?: return
-    if (moved && pressed.locked != null) session.view.unlockOffer = pressed.locked
+    if (moved && pressed.locked != null) session.view.unlockOffer = Unlocking.OfParameter(pressed.locked)
     // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
     if (clicked(moved, down, letGo, actions)) actions.pick(listOf(pressed))
 }

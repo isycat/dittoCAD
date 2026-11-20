@@ -17,7 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Ctrl+G groups what is selected into a new element and Ctrl+Alt+G ungroups (owner report 323; Ctrl+Shift+G unlinks, the owner's key for it): rows picked together
+ * Ctrl+G groups what is selected into a new element and Ctrl+Shift+G ungroups (owner report 323; owner, 2026-11-20; Ctrl+Alt+G unlinks): rows picked together
  * with Ctrl, under one element or several, each action one undo step, every volume where it stood.
  */
 @OptIn(ExperimentalTestApi::class)
@@ -45,7 +45,7 @@ class GroupCommandsTest {
         waitForIdle()
         assertEquals(Selection.Rows(listOf(Selection.Feature(plate), Selection.Element(boss))), bracket.view.selection)
         onNode(hasContentDescription("Combine (Ctrl+G)")).assertExists()
-        onNode(hasContentDescription("Ungroup (Ctrl+Alt+G)")).assertExists()
+        onNode(hasContentDescription("Ungroup (Ctrl+Shift+G)")).assertExists()
         assertTrue(workspace.runKeys("Ctrl+G"))
         waitForIdle()
         val group = bracket.part.elements.single { it.id != boss }
@@ -71,7 +71,7 @@ class GroupCommandsTest {
         bracket.change(nested.updating(FeatureId("F3")) { it.copy(element = inner) })
         val before = bounds(bracket)
         bracket.view.select(Selection.Rows(listOf(Selection.Element(inner), Selection.Feature(disc))))
-        assertTrue(workspace.runKeys("Ctrl+Alt+G"))
+        assertTrue(workspace.runKeys("Ctrl+Shift+G"))
         assertTrue(bracket.part.elements.none { it.id == inner }, "the element dissolved")
         assertEquals(boss, bracket.part.feature(FeatureId("F3")).element, "what it held in its place")
         assertNull(bracket.part.feature(disc).element, "the volume carried out of the boss")
@@ -87,8 +87,8 @@ class GroupCommandsTest {
     fun bothShortcutsAreInCommandsAndCanBeChanged() {
         val workspace = Workspace(Session(BracketModel.document(), BracketModel.TITLE))
         assertEquals("Ctrl+G", workspace.keymap.keysFor(Commands.GROUP))
-        assertEquals("Ctrl+Alt+G", workspace.keymap.keysFor(Commands.UNGROUP))
-        assertEquals("Ctrl+Shift+G", workspace.keymap.keysFor(Commands.UNLINK), "the owner's key for breaking a link")
+        assertEquals("Ctrl+Shift+G", workspace.keymap.keysFor(Commands.UNGROUP))
+        assertEquals("Ctrl+Alt+G", workspace.keymap.keysFor(Commands.UNLINK))
         assertTrue(Commands.STANDARD.any { it.id == Commands.GROUP } && Commands.STANDARD.any { it.id == Commands.UNGROUP })
         workspace.front?.view?.select(Selection.Element(boss))
         assertTrue(Commands.GROUP in menuGroups(workspace).flatten().map { it.id }, "in the element's menu")

@@ -118,7 +118,7 @@ class FaceRelationsTest {
         val round = checkNotNull(roundOf(rod.side))
         assertEquals(0.0, round.centre.distanceTo(Vec3(6.0, 2.0, 3.0)), 1e-9, "on its axis, halfway along it")
         assertEquals(1.0, kotlin.math.abs(checkNotNull(round.axis) dot Vec3.X), 1e-12)
-        assertEquals("X 0 deg  Y 90 deg  Z 90 deg", axisAnglesText(round.axis!!, notation))
+        assertEquals("X 0°  Y 90°  Z 90°", axisAnglesText(round.axis!!, notation))
         val cap = checkNotNull(roundOf(rod.flat(Vec3.X)))
         assertEquals(0.0, cap.centre.distanceTo(Vec3(11.0, 2.0, 3.0)), 1e-9, "a flat round face's centre is its circle's")
         assertEquals("1, 2, 3", pointText(Vec3(1.0, 2.0, 3.0), notation))

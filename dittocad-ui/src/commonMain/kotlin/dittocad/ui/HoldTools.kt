@@ -41,6 +41,16 @@ class Way(
      */
     internal var makes: Datum? = null
 
+    /**
+     * What it reads from the selection, at most, of each kind: what is picked is a start on it where it is a part of
+     * one of these, so its tool is offered for that selection to go on picking in (owner, 2026-11-20).
+     */
+    internal var takes: List<Takes> = emptyList()
+        private set
+
+    /** Sets what it reads, [takes], one set or each of several it reads either of. */
+    internal fun taking(vararg takes: Takes): Way = also { this.takes = takes.toList() }
+
     /** Whether the way can run now, for a way that places nothing from the selection: a sketch tool's, which draws. */
     internal var usable: ((Workspace) -> Boolean)? = null
 
@@ -57,8 +67,8 @@ enum class HoldKind {
     EVERY_WAY,
 
     /**
-     * A tap runs the way the selection infers, or opens the tool, its way chosen in it; its hold menu is there only while
-     * a way is inferred, and lists the inferred ways and the tool; holding its key opens the tool: the construction tools.
+     * A tap runs the way the selection infers, or opens the tool, its way chosen in it; its hold menu, by its key or its
+     * button held, lists every way and then the tool, "Create ... from ...": the construction tools.
      */
     INFERRED,
 }
@@ -111,51 +121,60 @@ object HoldTools {
         Commands.ADD_PLANE,
         listOf(
             Way(Commands.PLANE_ON_FACE, "Plane on &face", PLANE_BASE, "Pick a flat face", SurfaceWays::planeOnFace)
-                .also { it.makes = Samples.ON_FACE },
+                .also { it.makes = Samples.ON_FACE }
+                .taking(Takes(planes = 1)),
             Way(Commands.PLANE_THROUGH_POINTS, "Plane from &3 points", PLANE_BASE, "Pick 3 points") { session ->
                 session.constructionInputs().takeIf { it.only(points = 3) }?.points?.let(ConstructionPicks::planeThrough)?.let { fixed ->
                     LinkedConstruction.throughCorners(session, PLANE_PLACES) ?: fixed
                 }
-            },
+            }.taking(Takes(points = PLANE_PLACES)),
             Way(PLANE_THROUGH_LINE_AND_POINT, "Plane through &line and point", PLANE_BASE, "Pick a line and a point off it") { session ->
                 ConstructionWays.planeThroughLineAndPoint(session)?.let { fixed -> LinkedConstruction.throughEdge(session) ?: fixed }
-            },
+            }.taking(Takes(lines = 1, points = 1)),
             Way(
                 PLANE_THROUGH_LINES,
                 "Plane through &2 lines",
                 PLANE_BASE,
                 "Pick 2 lines in one plane",
                 ConstructionWays::planeThrough2Lines,
-            ),
+            ).taking(Takes(lines = 2)),
             Way(
                 PLANE_NORMAL_TO_LINE,
                 "Plane &normal to line at point",
                 PLANE_BASE,
                 "Pick a line and a point",
                 ConstructionWays::planeNormalToLine,
-            ),
+            ).taking(Takes(lines = 1, points = 1)),
             Way(
                 PLANE_PARALLEL_THROUGH_POINT,
                 "Plane parallel through &point",
                 PLANE_BASE,
                 "Pick a plane or flat face and a point",
                 ConstructionWays::planeParallelThroughPoint,
-            ),
+            ).taking(Takes(planes = 1, points = 1)),
             Way(
                 PLANE_MIDWAY,
                 "Plane &midway between 2 planes",
                 PLANE_BASE,
                 "Pick 2 parallel planes or flat faces",
                 ConstructionWays::planeMidway,
-            ),
+            ).taking(Takes(planes = 2)),
             Way(PLANE_AT_ANGLE, "Plane at &angle about line", PLANE_BASE, "Pick a line or a straight edge", PlaneAtAngle::of).also {
                 it.says = PlaneAtAngle::says
                 it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
-            },
+            }.taking(Takes(lines = 1)),
             Way(PLANE_OFFSET, "Plane &offset from plane", PLANE_BASE, "Pick a construction plane", SurfaceWays::planeOffset)
-                .also { it.makes = Samples.OFFSET },
-            Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent),
-            Way(PLANE_OF_CIRCLE, "Plane of &circle", PLANE_BASE, "Pick a circle or an arc edge", SurfaceWays::planeOfCircle),
+                .also { it.makes = Samples.OFFSET }
+                .taking(Takes(planes = 1)),
+            Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent)
+                .taking(Takes(round = 1, points = 1)),
+            Way(
+                PLANE_OF_CIRCLE,
+                "Plane of &circle",
+                PLANE_BASE,
+                "Pick a circle or an arc edge",
+                SurfaceWays::planeOfCircle,
+            ).taking(Takes(round = 1)),
         ),
         HoldKind.INFERRED,
         "plane",
@@ -173,14 +192,17 @@ object HoldTools {
                 LINE_FROM_POINTS,
             ),
         ) + listOf(
-            Way(LINE_NORMAL, "Line &normal to plane at point", LINE_BASE, "Pick a plane or flat face and a point", SurfaceWays::lineNormal),
+            Way(LINE_NORMAL, "Line &normal to plane at point", LINE_BASE, "Pick a plane or flat face and a point", SurfaceWays::lineNormal)
+                .taking(Takes(planes = 1, points = 1)),
             Way(LINE_NORMAL_TO_LINE, "Line normal to l&ine at point", LINE_BASE, "Pick a line and a point", PlaneAtAngle::lineNormal)
                 .also {
                     it.says = PlaneAtAngle::says
                     it.makes = Samples.atAngle(PlaneAtAngle.LINE_START, line = true)
-                },
-            Way(LINE_PARALLEL, "Line parallel through poin&t", LINE_BASE, "Pick a line and a point", SurfaceWays::lineParallel),
-            Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway),
+                }.taking(Takes(lines = 1, points = 1)),
+            Way(LINE_PARALLEL, "Line parallel through poin&t", LINE_BASE, "Pick a line and a point", SurfaceWays::lineParallel)
+                .taking(Takes(lines = 1, points = 1)),
+            Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway)
+                .taking(Takes(lines = 2)),
         ),
         HoldKind.INFERRED,
         "line",
@@ -191,24 +213,26 @@ object HoldTools {
         listOf(
             Way(Commands.POINT_AT_CORNER, "Point at &vertex", POINT_BASE, "Pick a vertex") { session ->
                 session.pickedPoints().singleOrNull()?.let(ConstructionPicks::pointAt)
-            },
+            }.taking(Takes(points = 1)),
             Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", POINT_BASE, "Pick 2 points or a straight edge") {
                 LinkedConstruction.linkedMidpointOf(it)
-            },
+            }.taking(Takes(points = 2), Takes(lines = 1)),
             Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE, "Pick a round face, a circle or an arc") {
                 ConstructionPicks.centreOf(it)?.let(ConstructionPicks::pointAt)
-            }.also { it.offered = ConstructionOffers::centreOffered },
+            }.also { it.offered = ConstructionOffers::centreOffered }.taking(Takes(round = 1)),
             Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE, "Pick 3 or more points, or faces") {
                 LinkedConstruction.linkedCentroidOf(it)
-            }.also { it.offered = ConstructionOffers::centroidOffered },
+            }.also { it.offered = ConstructionOffers::centroidOffered }
+                .taking(Takes(points = Takes.ANY), Takes(planes = Takes.ANY, round = Takes.ANY)),
             Way(POINT_WHERE_LINE_MEETS_PLANE, "Point where &line meets plane", POINT_BASE, "Pick a line and a plane") {
                 ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
-            },
+            }.taking(Takes(lines = 1, planes = 1)),
             Way(POINT_WHERE_PLANES_MEET, "Point where &3 planes meet", POINT_BASE, "Pick 3 planes or flat faces") {
                 ConstructionWays.pointWhere3PlanesMeet(it)?.let(ConstructionPicks::pointAt)
-            },
+            }.taking(Takes(planes = THREE)),
             Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong)
-                .also { it.makes = Samples.ALONG },
+                .also { it.makes = Samples.ALONG }
+                .taking(Takes(lines = 1), Takes(round = 1)),
         ),
         HoldKind.INFERRED,
         "point",
@@ -237,8 +261,17 @@ object HoldTools {
     val COMMANDS: List<Command> = ALL.flatMap { tool ->
         val icon = checkNotNull(iconOfTool(tool.tool))
         val opener = checkNotNull(tool.opener)
-        // The tool itself, its way chosen in it or inferred from what is picked.
-        val opens = Command(opener.id, opener.title, CREATE, icon, available = { it.front?.opensConstructTool == true }) {
+        // The tool itself, its way chosen in it or inferred from what is picked; offered beside a selection that is a
+        // start on one of its ways where none places anything yet: a vertex alone, for a plane (owner, 2026-11-20).
+        val opens = Command(
+            opener.id,
+            opener.title,
+            CREATE,
+            icon,
+            forSelection = true,
+            available = { it.front?.opensConstructTool == true },
+            offeredFor = { it.startsOn(tool) },
+        ) {
             it.front?.openConstruct(tool, null)
         }
         listOf(opens) + tool.ways.map { way ->
@@ -264,18 +297,20 @@ object HoldTools {
             session.pickedEdge()?.let { ConstructionPicks.lineAlong(it, Direction.BOTH) }?.let { fixed ->
                 LinkedConstruction.throughEdge(session) ?: fixed
             }
-        },
+        }.taking(Takes(lines = 1)),
         Way(ids.throughPoint, "Line through &point", LINE_BASE, "Pick a point") { session ->
             session.constructionInputs().takeIf { it.only(points = 1) }?.points?.single()?.let(ConstructionPicks::lineThrough)
-        },
+        }.taking(Takes(points = 1)),
         Way(ids.fromPoints, "Line from &2 points", LINE_BASE, "Pick 2 points") { session ->
             ConstructionWays.lineThrough2(session)?.let { fixed -> LinkedConstruction.throughCorners(session, 2) ?: fixed }
-        },
-        Way(ids.wherePlanesMeet, "Line where 2 planes &meet", LINE_BASE, "Pick 2 planes or flat faces", ConstructionPicks::lineWhereMeet),
+        }.taking(Takes(points = 2)),
+        Way(ids.wherePlanesMeet, "Line where 2 planes &meet", LINE_BASE, "Pick 2 planes or flat faces", ConstructionPicks::lineWhereMeet)
+            .taking(Takes(planes = 2)),
         Way(ids.fromCylinder, "Line from &cylinder", LINE_BASE, "Pick a cylinder, a cone or a hole") { session ->
             session.lineFromRoundFace()
-        },
-        Way(ids.fromCircle, "Line from ci&rcle", LINE_BASE, "Pick a circle or an arc edge") { session -> session.lineFromCircle() },
+        }.taking(Takes(round = 1)),
+        Way(ids.fromCircle, "Line from ci&rcle", LINE_BASE, "Pick a circle or an arc edge") { session -> session.lineFromCircle() }
+            .taking(Takes(round = 1)),
     )
 
     private fun iconOfTool(tool: String): ImageVector? = when (tool) {
@@ -301,19 +336,35 @@ private fun Workspace.places(way: Way): Boolean = way.usable?.invoke(this) ?: (
     front?.let { it.view.sketch.feature == null && (way.offered?.invoke(it) ?: (way.datum(it) != null)) } == true
     )
 
+/**
+ * Whether what is picked is a start on a way of [tool], its first picks, and no way of it places anything from them yet:
+ * the tool is offered for it, to go on picking in it (owner, 2026-11-20). One vertex is a start on a plane from 3 points,
+ * through a line and a point, parallel through a point and the rest.
+ */
+fun Workspace.startsOn(tool: HoldTool): Boolean {
+    val session = front ?: return false
+    if (session.view.sketch.feature != null || session.view.selection == Selection.Empty || tool.ways.any { places(it) }) return false
+    val inputs = session.constructionInputs()
+    return tool.ways.any { way -> way.takes.any(inputs::startOn) }
+}
+
 /** The ways of [tool] what is picked places, in the tool's order: none with nothing picked. */
 fun Workspace.inferredWays(tool: HoldTool): List<Way> =
     if (front?.view?.selection == Selection.Empty) emptyList() else tool.ways.filter { places(it) }
 
-/** Whether [tool] has a hold menu now: one of every way always; one of inferred ways while what is picked infers one. */
-fun Workspace.hasHoldMenu(tool: HoldTool): Boolean =
-    tool.kind == HoldKind.EVERY_WAY || (front?.view?.selection != Selection.Empty && tool.ways.any { places(it) })
+/**
+ * Whether [tool] has a hold menu now: always, whatever is picked, nothing included (owner, 2026-11-20). Kept as a
+ * question so a tool without one says so in one place.
+ */
+@Suppress("UnusedReceiverParameter")
+fun Workspace.hasHoldMenu(tool: HoldTool): Boolean = tool.ways.isNotEmpty()
 
-/** The rows of [tool]'s hold menu: every way, or the ways inferred and then the tool itself. */
-fun Workspace.holdRows(tool: HoldTool): List<Way> = when (tool.kind) {
-    HoldKind.EVERY_WAY -> tool.ways
-    HoldKind.INFERRED -> inferredWays(tool) + listOfNotNull(tool.opener)
-}
+/**
+ * The rows of [tool]'s hold menu: every way, in the tool's order, so no row moves, vanishes or greys out with what is
+ * picked; an inferred tool's then "Create ... from ...", which opens the tool.
+ */
+@Suppress("UnusedReceiverParameter")
+fun Workspace.holdRows(tool: HoldTool): List<Way> = tool.ways + listOfNotNull(tool.opener)
 
 /**
  * A tap on [tool] (docs/ux-standards.md §3): the one method what is picked places runs at once and says so at the
@@ -347,19 +398,11 @@ class HoldMenus {
     /** The tools whose buttons are on a bar now, a menu of theirs opening under the button. */
     val onBar = mutableStateListOf<HoldTool>()
 
-    /**
-     * Opens [tool]'s menu: every method's, its first row that can run lit; or the inferred methods' with "Create ... from
-     * ..." lit, which, where no method is inferred and it is the only row, opens at once.
-     */
+    /** Opens [tool]'s menu: an inferred tool's with "Create ... from ..." lit; every method's with its first row the picks place lit. */
     fun open(tool: HoldTool, workspace: Workspace) {
         val rows = workspace.holdRows(tool)
-        if (tool.kind == HoldKind.INFERRED && rows.size == 1) {
-            close()
-            workspace.runCommand(rows.single().id)
-            return
-        }
         open = tool
-        lit = if (tool.kind == HoldKind.INFERRED) rows.lastIndex else rows.indexOfFirst(workspace::places).coerceAtLeast(0)
+        lit = if (tool.opener != null) rows.lastIndex else rows.indexOfFirst(workspace::places).coerceAtLeast(0)
     }
 
     fun close() {
@@ -401,6 +444,7 @@ private const val OPENER = ".from"
 private const val PLANE_BASE = "plane"
 private const val LINE_BASE = "line"
 private const val POINT_BASE = "point"
+private const val THREE = 3
 private const val UP = "Up"
 private const val DOWN = "Down"
 private const val ENTER = "Enter"

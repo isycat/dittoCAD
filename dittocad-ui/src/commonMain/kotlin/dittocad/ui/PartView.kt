@@ -256,7 +256,7 @@ class PartView(internal val session: Session) {
         val fromView = session.viewFrame().inverse()
         val placements = session.joined().placements
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
-        val theirs = session.document.parts.filter { it.id != session.seenAs }.flatMap { part ->
+        val theirs = session.document.parts.filter { it.id != session.seenAs }.map { part ->
             // Each where its joints place it, seen from the part being edited; a part neither made anew nor moved since
             // the last drawing is drawn as it was, so a drag moves the meshes of the parts it moves alone.
             val placed = fromView after (placements[part.id] ?: Transform.IDENTITY)
@@ -269,9 +269,9 @@ class PartView(internal val session: Session) {
                         ?: placedAmongOthers(part.id, result, placed) { meshesMoved++ }
                     )
                     .also { theirsDrawn[part.id] = Triple(result.scene, placed, it) }
-            bodies.map { it to part.id }
+            TheirBodies(part.id, result.scene, bodies)
         }
-        val all = own + theirs.map { it.first }
+        val all = own + theirs.flatMap { it.bodies }
         // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
         // in red over them.
         val shownTools = if (inPart) {
@@ -282,10 +282,33 @@ class PartView(internal val session: Session) {
         return Drawing(
             Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + shownTools),
             all,
-            theirs.associate { (body, part) -> body.id to part },
+            othersOf(theirs),
+            own,
             session.seenAs,
             shownTools,
         )
+    }
+
+    // The other parts' bodies sorted by part, kept while each part's result is the one they were sorted from.
+    private var othersSorted: Pair<List<TheirBodies>, OthersSorted>? = null
+
+    /** How many times the other parts' bodies were sorted by part: again only where a part or its result changed. */
+    internal var sortedOthers = 0
+        private set
+
+    /**
+     * Which part each of [theirs]' bodies is of, and each part's bodies: sorted out again only where a part or its result
+     * changed, not for each drawing (the RC buggy's every body at each step of a chamfer edited, 7 MB over sixty frames,
+     * 2026-11-20). A body's id is its part's and its own, and stays as the part is moved.
+     */
+    private fun othersOf(theirs: List<TheirBodies>): OthersSorted {
+        othersSorted?.let { (was, sorted) ->
+            if (was.size == theirs.size && was.indices.all { was[it].part == theirs[it].part && was[it].scene === theirs[it].scene }) {
+                return sorted
+            }
+        }
+        sortedOthers++
+        return OthersSorted(theirs).also { othersSorted = theirs to it }
     }
 
     // The part opened's volumes, [bodies] of [drawn], looked at whole and placed at [placed].
@@ -369,7 +392,14 @@ class PartView(internal val session: Session) {
      * Whether the drawing shows the volumes under the tool open now: [peeking], in a part, with a tool open, and no drag
      * under way, where Ctrl snaps to larger steps.
      */
-    val peeksUnder: Boolean get() = peeking && inPart && operation != null && !session.gesturing
+    val peeksUnder: Boolean get() = peeking && peekable && !session.gesturing
+
+    /**
+     * Whether there is anything to look under: a tool open in a part that acts on volumes already there, as a blend, a
+     * shell or a face move does. One that makes volumes of its own, as a code block or an extrusion does, has nothing
+     * under it but what it makes, and Ctrl held never hides what is being edited.
+     */
+    val peekable: Boolean get() = inPart && operation?.let { open -> session.evaluation.bodies.keys.none { it.creator == open } } == true
 
     /** What is being renamed in place, in its row in the elements panel; null where nothing is. */
     var renaming: Selection? by mutableStateOf(null)
@@ -557,8 +587,8 @@ class PartView(internal val session: Session) {
     /** A delete that waits to be told what to do with what builds on what it deletes (report 652), until answered or moot. */
     var deleteOffer: DeleteOffer? by mutableStateOf(null)
 
-    /** The locked parameter a handle was just dragged on, which the heads-up place offers to unlock, until answered. */
-    var unlockOffer: String? by mutableStateOf(null)
+    /** What locked an edit just tried to change, which the heads-up place offers to unlock, until answered. */
+    var unlockOffer: Unlocking? by mutableStateOf(null)
 
     /** Whether the Parameters button showed the inspector with nothing picked, until the next pick. */
     var parametersShown: Boolean by mutableStateOf(false)
@@ -1012,10 +1042,11 @@ private const val HISTORY_STEPS = 50
  * What the viewport draws: the [scene] painted, [every] body before the hidden are left out, and the part each body of a
  * part other than [active], the one being edited, is of, by its id in the scene.
  */
-class Drawing(
+class Drawing internal constructor(
     val scene: Scene,
     val every: List<SceneBody>,
-    private val others: Map<String, PartId>,
+    private val others: OthersSorted,
+    private val own: List<SceneBody>,
     private val active: PartId,
     /** The tool volume of an operation shown: painted see-through, and picked like any body. */
     val tools: List<SceneBody> = emptyList(),
@@ -1024,23 +1055,36 @@ class Drawing(
     fun seeThrough(body: String): Boolean = tools.any { it.id == body }
 
     /** The part the body [body] of the scene is of. */
-    fun partOf(body: String): PartId = others[body] ?: active
+    fun partOf(body: String): PartId = others.ofBody[body] ?: active
 
     /** Whether the body [body] of the scene is of a part other than the one being edited. */
-    fun ofAnother(body: String): Boolean = body in others
+    fun ofAnother(body: String): Boolean = body in others.ofBody
 
-    /** How many times the bodies were sorted by part: once a drawing, however many rows ask (each eye asks per step). */
-    internal var sorted = 0
-        private set
-
-    // Each part's bodies, sorted out once: every part's row asks for its own on each step of a drag or an edit.
-    private val byPart: Map<PartId, Set<BodyId>> by lazy {
-        sorted++
-        every.groupBy({ partOf(it.id) }, { BodyId(it.id) }).mapValues { (_, bodies) -> bodies.toSet() }
-    }
+    // The bodies of the part being edited, found once: every part's row asks for its own on each step of a drag or an edit.
+    private val ownBodies: Set<BodyId> by lazy { own.mapTo(HashSet(own.size)) { BodyId(it.id) } }
 
     /** The bodies of [part], hidden or not. */
-    fun bodiesOf(part: PartId): Set<BodyId> = byPart[part].orEmpty()
+    fun bodiesOf(part: PartId): Set<BodyId> = if (part == active) ownBodies else others.byPart[part].orEmpty()
+}
+
+/** A part other than the one being edited, the [scene] of its result, and its [bodies] as drawn. */
+internal class TheirBodies(val part: PartId, val scene: Scene, val bodies: List<SceneBody>)
+
+/** Which part each body of [theirs] is of, by the body's id, and each part's bodies. */
+internal class OthersSorted(theirs: List<TheirBodies>) {
+    val ofBody: Map<String, PartId>
+    val byPart: Map<PartId, Set<BodyId>>
+
+    init {
+        val bodies = HashMap<String, PartId>()
+        val parts = HashMap<PartId, Set<BodyId>>()
+        for (their in theirs) {
+            their.bodies.forEach { bodies[it.id] = their.part }
+            parts[their.part] = their.bodies.mapTo(HashSet(their.bodies.size)) { BodyId(it.id) }
+        }
+        ofBody = bodies
+        byPart = parts
+    }
 }
 
 /**

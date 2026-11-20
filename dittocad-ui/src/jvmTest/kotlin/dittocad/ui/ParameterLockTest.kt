@@ -98,7 +98,7 @@ class ParameterLockTest {
         sample.setShownSize(null, plate, size, "30 mm")
         assertEquals("20 mm", sample.part.parameters.first { it.name == "thickness" }.expression)
         assertEquals("thickness", (sample.part.feature(plate).definition as ExtrudeFeature).distance.trim())
-        assertEquals("thickness is locked: unlock it to change it here", sample.view.announced?.name)
+        assertEquals("thickness is locked", sample.question()?.text, "asked as every lock is")
     }
 
     /** The buttons that come under the pointer open beside the lock, never moving it from under the click. */

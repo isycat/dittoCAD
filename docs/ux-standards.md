@@ -144,6 +144,13 @@ different. In the elements panel that means:
 - **Parts and assemblies are carried like any row** (report 578). Let go on an assembly row's middle third, a part or
   assembly goes into it; on another part's or assembly's top or bottom third, beside it at its level, in one order of
   parts and assemblies together (format 111). Undo takes it back.
+- **An element or a volume carried onto another part's row goes into that part** (report 650), at its own level,
+  standing in the world where it stood: a volume with what is its own (its sketches and what acts on it alone, as a
+  copy takes), an element with all it holds, the parameters they read going with them where that part has none of the
+  name. Where the parts stand apart, a volume goes inside an element named for it that stands it where it was. It goes
+  with every link it has or not at all: where anything left builds on it, it builds on anything left, a joint or a snap
+  holds it, or either part cannot change (locked, an instance, imported), the row says why while held there and
+  nothing changes. One step to undo (`RowsAcrossTest`, window check `row-across`).
 
 ### Hidden and selected is seen
 
@@ -223,12 +230,15 @@ the pointer.
   recognised. While the key is held:
   - the tool can be used again and again: a circle, then another circle, without pressing anything;
   - releasing the key ends the tool, as a tapped tool ends after its one use.
-- **Hold, unused, then release**, on any tool with a hold menu ([§3](#3-hold-menus)), every tool alike, by one path
-  (`HeldKeys`): the hold menu opens when the key is released, so a method can be chosen. If the tool was used while the
-  key was held (a curve drawn or begun, a construction made, shown or picked for), the menu does not open. Held, the
-  tool repeats: a held sketch tool draws again, and a held construction tool (P, L, O) opens at once and opens again
-  after each one made (Enter or a click on empty space), its method kept and nothing picked; let go after use, it stays
-  open for one more (InferredToolsTest, ToolKeysTest).
+- **A construction tool's key held** (P, L, O) opens its hold menu at once, as its button held does, whatever is
+  picked, nothing included: every method and then "Create plane from ..." (owner, 2026-11-20). Let go, the menu stays
+  open to choose from (InferredToolsTest, ToolKeysTest).
+- **A sketch tool's key held, unused, then released**, on any sketch tool with a hold menu ([§3](#3-hold-menus)), by
+  one path (`HeldKeys`): the hold menu opens when the key is released, so a method can be chosen. If the tool was used
+  while the key was held (a curve drawn or begun), the menu does not open. Held, a sketch tool draws again.
+- **A hold is one input.** The key's repeats while it is held (the platform sends the key down again and again) do
+  nothing at all: they never choose a row of the menu the hold opened or a method of an open tool by their letter, and
+  never run the tool again (owner, 2026-11-20; `HeldKeys.repeats`, InferredToolsTest).
 - **No sticky input.** Nothing stays in effect after the input that made it has ended, unless the user turned it on
   where they can see it (a setting, a toggle that shows lit). A held key's effect ends with its release; a modifier is
   read while held, never latched; a tool does not stay armed after its key is released; a text field does not keep
@@ -268,9 +278,9 @@ click on the button's corner round the mark (14 dp; the report of 2026-11-17, th
     every method, the first the picks place lit.
   - **Inferred** (the construction plane, line and point): a tap runs the one method what is picked places, and says
     which it chose ([§5](#5-inferred-actions-say-what-they-did)); where several do, or none, nothing picked included,
-    the tap opens the tool. The hold menu lists the methods what is picked places, each with its letter, then "Create
-    line from ..." (plane, point), which is lit and opens the tool. With no method inferred that row would be alone, so
-    the hold opens the tool at once, and the button shows no hold mark.
+    the tap opens the tool. The hold menu is always there, its hold mark always shown: it lists every method in the
+    tool's order, each with its letter, then "Create line from ..." (plane, point), which is lit and opens the tool
+    (owner, 2026-11-20). A method chosen with its picks not all there opens as an operation, as above.
 - **The construction tool** opens as an operation ([§11](#11-tools-open-set-up-show-confirm)) with its inspector's
   **Method** field listing Automatic and every method, each with its underlined letter. Pressed in the tool, a method's
   letter chooses it (L, R, a click on a circle: a line from the circle). With Automatic, the method is the first the
@@ -608,7 +618,9 @@ Already built, each held by its test:
 - whatever a command makes opens as a tool, however the command was started: Enter applies it, Escape takes it back; a tool still waiting for picks says what it waits for (report 658): EveryToolEndsTest. What is made waiting for a pick of its own it can do without, as a pattern made without its line waits for one, is open as its tool all the while: Enter applies it as it stands, Escape takes it back (RepeatCommandTest);
 - a key for the selection that cannot act on what is picked says why and what to pick, never nothing; M moves whatever is picked: one face in the move tool, its own location and rotation; several faces as Move face (report 649): SelectionKeysTest;
 - a double click on a face, a vertex or a construction item selects what it belongs to whole, and a second one opens
-  that, one edit context at a time: ClimbingTest (report 292);
+  that, one edit context at a time: ClimbingTest (report 292). This holds for a face too: a double click on a face of
+  what is not selected (a code block, a volume, a composite) selects it and opens nothing; only a double click on it once
+  selected opens the feature that made the face (report 647; owner, 2026-11-20);
 - a double click on an edge selects its chain of linked edges: on through each corner while the next edge leaves it
   within 30° of the reference plane, that of a face next to the edge selected before, else of the edge's face the view
   sees more squarely; a box's face comes as one chain, its upright edges left out: EdgeChainTest (owner, 2026-11-16). A
@@ -654,9 +666,9 @@ Already built, each held by its test:
   keyboard with the window unless it lands in a text field, so no button, row or card keeps it, and Space or Enter held
   with a modifier never presses one (ShortcutsTest: a press on a card cancelled by moving off it, then Ctrl+Space, opens
   the palette and nothing else).
-- Unlink, by its button or Ctrl+Shift+G, cuts the one link of what is selected at once; an element or a feature with
+- Unlink, by its button or Ctrl+Alt+G, cuts the one link of what is selected at once; an element or a feature with
   several links, which is valid, opens the list of them, each named by what it follows, to pick which to cut, or All
-  links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Alt+G: GroupCommandsTest. A pattern's copies are its
+  links: UnlinkChoiceTest (owner, 2026-11-16). Ungroup is Ctrl+Shift+G, as Ctrl+G groups (owner, 2026-11-20): GroupCommandsTest. A pattern's copies are its
   links: Unlink on a copy's volume makes it a feature of its own at once, standing where it stood, and on the pattern
   lists its copies: CopyUnlinkTest.
 - A row of the elements panel shows an eye only where it holds something of its own to hide; a hold between faces
@@ -743,13 +755,27 @@ Already built, each held by its test:
   what a click does. The open lock is in the main accent and the closed one in the standard text colour (no
   colour of its own, never yellow; owner 2026-11-19), larger than the field's other icons without making the field taller. A size a parameter gives always shows its arrow;
   dragged, the heads-up place says "name = value". Locked, the size stays as it is however far it is dragged, the
-  heads-up place showing the closed lock, and on letting go it asks "name is locked" with Unlock (Enter) and Keep locked
-  (Escape), one line under it saying "Unlock it so dragging changes name", the card spaced as every floating
-  card is (room round it, its lines and answers apart); a sketch being solved never moves it. Drivable, the value follows the drag live. Editing the parameter itself
+  heads-up place showing the closed lock, and on letting go it asks the unlock question. **Every lock asks one
+  question, one card** (owner, 2026-11-20): a locked parameter dragged or typed over, and an element, a volume or a part
+  an edit would change, each ask "name is locked" at the heads-up place, the closed lock and "Unlock it to change it"
+  under it, with Unlock (Enter) and Dismiss (Escape); never a "That was not done" card, never "Keep locked"
+  (UnlockQuestionTest). The card is spaced as every floating card is (room round it, its lines and answers apart); a sketch being solved never moves it. Drivable, the value follows the drag live. Editing the parameter itself
   always changes it. A lock is an attribute of the parameter (Model: attributes), never a row: ParameterLockTest.
 - **The Parameters button.** Beside the plus at the top of the elements panel, a Parameters button (icon and tooltip)
   shows in the inspector the parameters of where the work is: the part or assembly picked, else the part being edited,
   else the document.
+- **Every size on the model looks alike.** A size measured and a size a number drives, a length and an angle, are drawn
+  in the same colour, each once: a size that can be typed into is not drawn a second time beside it (owner, 2026-11-20;
+  RelationEditsTest). An angle reads with the degree sign, 90°, wherever an angle is read (on the model, in the
+  inspector, in messages); typing takes 90° and 90 deg alike, and what is kept in a file stays as typed.
+- **No key in a button's label.** A button says its word alone, Apply, Cancel, Save report; the keys that do it are in
+  its tooltip, as the keymap binds them now, so they follow the user's own keys (owner, 2026-11-20; ToolButtonWordsTest).
+- **A row never changes size for being picked or pointed at.** Nothing comes onto a row when it is selected or hovered:
+  no lock button. A locked row carries a lock mark, an icon with its tooltip, never a button; Lock and Unlock are on the
+  right button's menu, the action bar and Ctrl+L (owner, 2026-11-20; LockVolumesAndPartsTest).
+- **Ctrl held looks under a tool only where there is something under it** (report 648): a blend, a shell, a face move
+  acting on volumes already there. In the edit context of what makes its own volumes, a code block or an extrusion,
+  Ctrl hides nothing (PeekMakesNothingVanishTest).
 - **No time limits on user interactions.** Nothing the user is doing ends because time passed: a value box, a drag, a
   menu or a tool stays until the user ends it. A value typed in a box on the model is taken live once typing pauses and
   the box stays open and focused; only Enter closes it, all it took one undo step. Escape cancels the whole edit: the
@@ -893,6 +919,10 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
 10. **No fault reaches the user bare**. Whatever nothing
    else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
    notice says what failed and where (`Workspace.caught`, FaultsTest).
+11. **Nothing is a state a tool passes through** (owner, 2026-11-20). Nothing picked is no failure: a Ctrl or Shift
+   click takes out a tool's last pick as any other (a fillet's or chamfer's last edge), and the tool stays open. Every tool that works on picked geometry shows how many are
+   picked and a small × beside them that lets go of them all without closing it, one shared row (`ToolPicksRow`,
+   `Session.clearToolPicks`). Applied with nothing picked, a tool makes nothing (ToolPicksTest, BlendTest).
 
 ## 12. Checklist for anything new
 
@@ -1003,32 +1033,32 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 
 | Selection | Offers |
 |---|---|
-| 1 vertex | Frame selection, Line through point, Point at vertex |
-| 2 vertices | Frame selection, Line from 2 points, Point at midpoint, Move point to point, Swap roles |
+| 1 vertex | Frame selection, Line through point, Point at vertex, Create plane from ... |
+| 2 vertices | Frame selection, Line from 2 points, Point at midpoint, Move point to point, Swap roles, Create plane from ... |
 | 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
 | 4 vertices | Frame selection, Point at centroid |
-| 1 construction point | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Line through point |
-| 2 construction points | Frame selection, Line from 2 points, Point at midpoint |
+| 1 construction point | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Line through point, Create plane from ..., Create point from ... |
+| 2 construction points | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
-| vertex and construction point | Frame selection, Line from 2 points, Point at midpoint |
+| vertex and construction point | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
 | 1 straight edge | Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line, Point along edge |
-| 2 straight edges meeting | Frame selection, Fillet, Chamfer, Plane through 2 lines |
-| 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer |
+| 2 straight edges meeting | Frame selection, Fillet, Chamfer, Plane through 2 lines, Create line from ... |
+| 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
-| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate |
-| 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut |
-| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut |
+| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ... |
+| 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ... |
+| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ... |
 | 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
-| cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut |
+| cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
 | flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
-| construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane |
-| 2 construction planes meeting | Frame selection, Line where 2 planes meet |
-| 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
+| construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane, Create line from ..., Create point from ... |
+| 2 construction planes meeting | Frame selection, Line where 2 planes meet, Create plane from ..., Create point from ... |
+| 2 parallel construction planes | Frame selection, Plane midway between 2 planes, Create line from ..., Create point from ... |
 | 3 construction planes meeting | Frame selection, Point where 3 planes meet |
-| construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Cut |
-| construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Plane at angle about line |
+| construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Cut, Create plane from ..., Create point from ... |
+| construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Plane at angle about line, Create line from ..., Create point from ... |
 | construction line and plane | Frame selection, Point where line meets plane |
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |

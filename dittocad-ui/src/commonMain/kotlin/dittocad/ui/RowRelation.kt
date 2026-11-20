@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.OrderStep
 import dittocad.model.evaluation.ScopeOrder
+import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.orderOf
 
 /** How a row stands to the one selected in the elements panel, in the dependency graph. */
@@ -27,12 +28,17 @@ fun Session.relations(scope: ElementId?): Map<Selection, RowRelation> {
     } ?: return emptyMap()
     // The order the evaluation went by is the same one while a size is dragged: what it says of the row is read once.
     return related.of(evaluation.orders[scope] ?: part.orderOf(scope, evaluation), step) { order ->
-        val needs = order.needs
+        // What a step waits for only in case it reaches the same volume, and did not, is no dependency of it.
+        val needs = order.needs.mapValues { (at, needed) -> needed.filterTo(HashSet()) { builtOn(at, it) } }
         val neededBy = needs.entries.flatMap { (other, needed) -> needed.map { it to other } }.groupBy({ it.first }, { it.second })
         reached(step) { needs[it].orEmpty() }.associate { rowOf(it) to RowRelation.BUILT_ON } +
             reached(step) { neededBy[it].orEmpty() }.associate { rowOf(it) to RowRelation.BUILDS_ON }
     }
 }
+
+/** Whether [step] builds on [needed] in fact, where both apply features; an element taken in as one step always does. */
+private fun Session.builtOn(step: OrderStep, needed: OrderStep): Boolean =
+    step !is OrderStep.Apply || needed !is OrderStep.Apply || part.buildsOn(step.feature, needed.feature, evaluation)
 
 /** How the rows of a level stand to the one selected, kept while that level's order and the row are the ones they were. */
 internal class Related {

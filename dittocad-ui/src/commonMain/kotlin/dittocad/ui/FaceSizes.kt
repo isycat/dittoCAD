@@ -255,7 +255,7 @@ internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, express
     val plain = parseMaths(expression).valueOrNull()?.readNames()?.isEmpty() == true
     if (parameter != null && plain) {
         if (parameter in lockedParameters()) {
-            view.announce("$parameter is locked: unlock it to change it here")
+            view.unlockOffer = Unlocking.OfParameter(parameter)
             return
         }
         if (evaluation.owns(feature, parameter, part)) {

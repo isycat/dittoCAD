@@ -5,11 +5,15 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.evaluation.Joining
 import dittocad.ui.Commands
+import dittocad.ui.PART_ROW
 import dittocad.ui.ROW_HELD
 import dittocad.ui.Selection
 import dittocad.ui.Session
@@ -20,6 +24,7 @@ import dittocad.viewport.EdgeKey
 import java.awt.event.KeyEvent
 
 internal const val ROW_PRIORITY_CHECK = "row-priority"
+internal const val ROW_ACROSS_CHECK = "row-across"
 
 /**
  * `row-priority` (the brief's feature list, owner priority 2: priority set by dragging a row, refused with a reason where
@@ -48,6 +53,44 @@ internal fun UiRun.rowPriority(): String {
     }
     if (step("the problems") { session.evaluation.problems }.isNotEmpty()) fail("$name: reordered, ${session.evaluation.problems}")
     return "the Fillet's row carried above the block it builds on said why and changed nothing; above the post it went there, one step"
+}
+
+/**
+ * `row-across` (owner report 650: things dragged between parts): a block in the part being edited and a second part,
+ * Lid, standing 50 mm along X. The block's row carried onto Lid's row goes into Lid, standing where it stood (inside an
+ * element Lid's place is taken off by), one step to undo, and the model has no problem; undo takes it back.
+ */
+internal fun UiRun.rowAcross(): String {
+    val session = step("a new document with a block and a second part") {
+        workspace.newDocument()
+        val session = workspace.front ?: fail("$name: a new document opened no part")
+        val first = session.active
+        session.change(session.part.adding(BLOCK, ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first)
+        val (added, lid) = session.document.addingPart(LID)
+        session.changeDocument(Joining.placing(added, mapOf(lid to Transform.translation(Vec3(LID_AT, 0.0, 0.0)))))
+        session.view.enterPart(first)
+        session
+    }
+    settled(session, "the block made").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
+    val lid = step("the second part") { session.document.parts.single { it.name == LID }.id }
+    val steps = step("the steps to undo") { session.undoSteps.size }
+    val start = row(BLOCK)
+    val target = step("finding $LID's row") {
+        nodesTagged(PART_ROW).firstOrNull { node -> nodesUnderNode(node).any { textOf(it)?.contains(LID) == true } }?.boundsInRoot
+    } ?: fail("$name: no row $LID in the elements panel")
+    clickAt(start.center, "the block's row, carried onto $LID's", dragTo = target.center)
+    if (!settles("the block in $LID") { session.document.part(lid).features.any { it.name == BLOCK } }) {
+        fail("$name: let go on $LID's row, the block stayed: ${session.document.part(lid).features.map { it.name }}")
+    }
+    val holder = step("where it stands") { session.document.part(lid).let { it.elementsById[it.features.single().element]?.location } }
+    if (holder != listOf("-50 mm", "0 mm", "0 mm")) fail("$name: in $LID the block stands at $holder, not where it stood")
+    if (step("the steps") { session.undoSteps.size } != steps + 1) fail("$name: the move made ${session.undoSteps.size - steps} steps")
+    settled(session, "the block moved").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
+    step("undo") { session.undo() }
+    if (!settles("the block back") { session.document.parts.first().features.any { it.name == BLOCK } }) {
+        fail("$name: undo did not take the block back")
+    }
+    return "the block's row carried onto $LID's went into $LID where it stood, one step; undo took it back"
 }
 
 /** A new document of a block, a post apart from it and a fillet on one of the block's upright edges, made by Fillet. */
@@ -110,3 +153,5 @@ private const val POST = "post"
 private const val FILLET = "Fillet"
 private const val HELD = "\"Fillet\" comes after \"block\", which it builds on"
 private const val NEAR_TOP = 0.15f
+private const val LID = "Lid"
+private const val LID_AT = 50.0

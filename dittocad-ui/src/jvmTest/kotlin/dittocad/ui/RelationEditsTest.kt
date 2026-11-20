@@ -5,6 +5,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.rotationsHeld
+import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -67,6 +68,18 @@ class RelationEditsTest {
         assertEquals("80 deg", relationSizes(sample).single { it.first.label == RelationKind.ANGLE.label }.first.expression)
         val turns = sample.part.features.flatMap { it.rotationsHeld }
         assertEquals(1, turns.size, "one rotation of the top, edited again: $turns")
+    }
+
+    @Test
+    fun theAngleBetweenTwoFacesIsDrawnOnceAsTheSizeToTypeWithItsDegreeSign() {
+        sample.view.select(Selection.Faces(listOf(flat(-Vec3.Y), sample.view.shown.faces.first { it.face.name == top.face.name })))
+        val driven = relationSizes(sample).map { it.first }
+        val angle = driven.single { it.label == RelationKind.ANGLE.label }
+        assertTrue(annotationsOf(sample, driven).none { it is Annotation.Angle }, "drawn once, as the size to type, not again beside it")
+        assertEquals("90°", angle.annotation.text)
+        val value = assertNotNull(dittocad.model.evaluation.evaluateExpression(angle.expression, emptyMap()).valueOrNull())
+        assertEquals("90°", sizeLabel(angle.expression, value), "90 deg as typed reads 90°, not 90 deg = 90°")
+        assertEquals(Math.PI / 2, assertNotNull(dittocad.model.evaluation.evaluateExpression("90°", emptyMap()).valueOrNull()).value, 1e-12)
     }
 
     private val top by lazy { flat(Vec3.Z) }

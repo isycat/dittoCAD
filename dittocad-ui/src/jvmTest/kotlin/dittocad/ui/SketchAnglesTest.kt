@@ -83,7 +83,7 @@ class SketchAnglesTest {
         val drawn = shown().map { it.shown }.single { it.annotation is Annotation.Angle }
         assertEquals(Dimension.ANGLE, drawn.dimension)
         val arc = assertIs<Annotation.Angle>(drawn.annotation)
-        assertEquals("45 deg", arc.text)
+        assertEquals("45°", arc.text)
         assertEquals(0.0, arc.vertex.distanceTo(Vec3.ZERO), 1e-9, "where the lines meet")
         assertEquals(PI / 4, solvedAngle(), 1e-9)
         val names = SketchNames(definition(), part.evaluation.sketches.getValue(sketch))

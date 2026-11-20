@@ -438,5 +438,6 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     LOCK_ROWS_CHECK to UiRun::lockRows,
     PASTE_INSTANCE_COPY_CHECK to UiRun::pasteInstanceCopy,
     TANGENT_PICK_CHECK to UiRun::tangentPick,
+    ROW_ACROSS_CHECK to UiRun::rowAcross,
     BALL_ONE_FACE_CHECK to UiRun::ballOneFace,
 )

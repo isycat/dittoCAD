@@ -1,8 +1,8 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
@@ -38,7 +38,7 @@ class LockVolumesAndPartsTest {
         val before = session.part
         session.change(before.updating(id) { it.copy(definition = plate.copy(distance = "30 mm")) })
         assertEquals(before, session.part, "not changed")
-        assertTrue("plate is locked" in "${session.view.refused?.said}", "${session.view.refused?.said}")
+        assertEquals("plate is locked", session.question()?.text, "asked as every lock is")
         session.update(id) { it.copy(name = "base") }
         assertEquals("base", session.part.feature(id).name, "a rename is no change a lock keeps")
         assertTrue(workspace.runCommand(LOCK))
@@ -57,7 +57,8 @@ class LockVolumesAndPartsTest {
         val feature = session.part.features.single().id
         session.change(session.part.updating(feature) { it.copy(definition = plate.copy(distance = "30 mm")) })
         assertEquals(before, session.document, "what it holds is kept")
-        assertTrue("is locked" in "${session.view.refused?.said}")
+        assertEquals("Part 1 is locked", session.question()?.text)
+        assertEquals(null, session.view.refused, "never a That was not done card")
         session.changeDocument(before.copy(places = listOf(PartPlace(id, origin = listOf(9.0, 0.0, 0.0)))))
         assertEquals(before.places, session.document.places, "and where it stands")
     }
@@ -74,16 +75,23 @@ class LockVolumesAndPartsTest {
     }
 
     @Test
-    fun theOpenLockOnTheSelectedVolumesRowLocksIt() = uiTest {
+    fun aRowStandsTheSameSizePickedOrNotAndCtrlLLocksIt() = uiTest {
         val (session, workspace) = session()
         val id = session.part.features.single().id
-        session.view.select(Selection.Feature(id))
         setContent { App(workspace) }
-        onNodeWithTag(LOCK_BUTTON).performClick()
+        waitForIdle()
+        val row = { onNodeWithTag(VOLUME_ROW).fetchSemanticsNode().boundsInRoot }
+        val unpicked = row()
+        session.view.select(Selection.Feature(id))
+        waitForIdle()
+        assertEquals(unpicked, row(), "picked, the row keeps its size: no lock button comes (owner, 2026-11-20)")
+        assertTrue(onAllNodesWithTag(LOCK_MARK, useUnmergedTree = true).fetchSemanticsNodes().isEmpty(), "nothing locked, no mark")
+        assertEquals("Ctrl+L", workspace.keymap.keysFor(LOCK))
+        assertTrue(workspace.runKeys("Ctrl+L"))
         waitForIdle()
         assertTrue(session.part.feature(id).locked)
-        onNodeWithTag(LOCK_MARK).performClick()
-        waitForIdle()
-        assertFalse(session.part.feature(id).locked)
+        onNodeWithTag(LOCK_MARK, useUnmergedTree = true).assertExists()
+        assertTrue(workspace.runKeys("Ctrl+L"))
+        assertFalse(session.part.feature(id).locked, "Ctrl+L again unlocks")
     }
 }

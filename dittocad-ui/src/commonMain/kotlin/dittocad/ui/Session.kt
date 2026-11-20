@@ -25,6 +25,7 @@ import dittocad.model.document.Document
 import dittocad.model.document.DrawingId
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.LockedThing
 import dittocad.model.document.Operation
 import dittocad.model.document.Parameter
 import dittocad.model.document.Part
@@ -707,7 +708,7 @@ class Session(
      * it holds and where it stands (owner report 487), a locked volume itself and its sketches, and a locked part all it
      * holds and where it stands (owner, 2026-11-20). Null where it changes nothing locked.
      */
-    private fun lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): String? =
+    private fun lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): LockedThing? =
         changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) } ?: document.lockedPartChanged(proposed)
 
     private fun edit(proposed: Document, refreshing: Boolean = false) {
@@ -718,7 +719,11 @@ class Session(
         // parts went through them all three times a step, 2026-11-19).
         val changed = proposed.parts.mapNotNull { next -> document.partsById[next.id]?.takeIf { it !== next }?.let { it to next } }
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
-        lockedBy(changed, proposed)?.let { locked -> return refuse(Problem("$locked is locked: unlock it to change it")) }
+        // Refused, it is offered to unlock at the heads-up place, as a locked parameter is: one question for every lock.
+        lockedBy(changed, proposed)?.let { locked ->
+            view.unlockOffer = Unlocking.OfThing(locked)
+            return
+        }
         // A part imported from another document is that document's to change, but for its parameters' values (report 516).
         if (!refreshing) {
             changed.firstNotNullOfOrNull { (was, next) -> was.importChanged(next) }?.let { why -> return refuse(Problem(why)) }
@@ -1305,8 +1310,14 @@ private fun movedMeshOf(body: Body, kept: Map<Body, BodyMesh>, sources: MutableM
     return mesh.movedTo(body)
 }
 
-/** What holds of each part [made], else what held of it before, [held]. */
-private fun heldGood(made: Map<PartId, Session.PartResult>, held: Map<PartId, Session.PartResult>) = made.mapNotNull { (id, now) ->
-    val holds = now.evaluation.problems.isEmpty() && now.evaluation.outcomes.values.none { it is FeatureOutcome.Failed }
-    (if (holds) now else held[id])?.let { id to it }
-}.toMap()
+/**
+ * What holds of each part [made], else what held of it before, [held]: [made] itself where every part holds, as it does
+ * but beside a failure. A part's result held before holds still, and is not looked over again: each result taken in looked
+ * over every part's every outcome (the RC buggy's 642, at each step of a chamfer edited, 2026-11-20).
+ */
+private fun heldGood(made: Map<PartId, Session.PartResult>, held: Map<PartId, Session.PartResult>): Map<PartId, Session.PartResult> {
+    fun holds(id: PartId, now: Session.PartResult) = held[id] === now ||
+        (now.evaluation.problems.isEmpty() && now.evaluation.outcomes.values.none { it is FeatureOutcome.Failed })
+    if (made.all { (id, now) -> holds(id, now) }) return made
+    return made.mapNotNull { (id, now) -> (if (holds(id, now)) now else held[id])?.let { id to it } }.toMap()
+}

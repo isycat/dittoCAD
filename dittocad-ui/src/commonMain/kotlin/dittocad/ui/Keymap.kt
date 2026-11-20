@@ -266,8 +266,10 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             SketchCommands.CIRCULAR_PATTERN to "Shift+P",
             Commands.EDIT_ELEMENT to "Enter",
             Commands.GROUP to "Ctrl+G",
-            Commands.UNGROUP to "Ctrl+Alt+G",
-            Commands.UNLINK to "Ctrl+Shift+G",
+            LOCK to "Ctrl+L",
+            // Ungroup is Ctrl+Shift+G, as Ctrl+G groups (owner, 2026-11-20); Unlink, which breaks links, takes Ctrl+Alt+G.
+            Commands.UNGROUP to "Ctrl+Shift+G",
+            Commands.UNLINK to "Ctrl+Alt+G",
             RowCommands.MOVE_UP to "Alt+Up",
             RowCommands.MOVE_DOWN to "Alt+Down",
             Commands.RENAME to "F2",

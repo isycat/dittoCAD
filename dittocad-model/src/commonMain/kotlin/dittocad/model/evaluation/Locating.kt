@@ -9,6 +9,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.Located
 import dittocad.model.document.Part
+import kotlin.concurrent.Volatile
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asin
@@ -30,7 +31,29 @@ object Locating {
     }
 
     /** Where the scope [element] of [part] stands in the part, its numbers read with [parameters]; null for the part's own. */
-    fun frameOf(part: Part, element: ElementId?, parameters: Map<String, Quantity>): Transform = Placements.of(part, parameters).of(element)
+    fun frameOf(part: Part, element: ElementId?, parameters: Map<String, Quantity>): Transform {
+        val last = placed
+        val placements = if (last != null && last.part === part && last.parameters === parameters) {
+            last.placements
+        } else {
+            placementsMade++
+            Placements.of(part, parameters).also { placed = Placed(part, parameters, it) }
+        }
+        return placements.of(element)
+    }
+
+    // Every element of the part asked last placed, with what it was placed from: each handle drawn asks on each frame of
+    // a turning view, and each asking read every element's every number again (a chamfer edited on a 31-part file, a
+    // quarter of the window's bytes, 2026-11-20). Parts and parameters are not changed but replaced, so the same two
+    // objects place alike; a thread asking for another part places it anew.
+    private class Placed(val part: Part, val parameters: Map<String, Quantity>, val placements: Placements)
+
+    @Volatile
+    private var placed: Placed? = null
+
+    /** How many times a part's elements have been placed for [frameOf]: work, counted. */
+    internal var placementsMade = 0
+        private set
 
     /** The move that takes [origin] to [location], turned by [rotation], in radians, through it. */
     fun transformOf(location: Vec3, rotation: Vec3, origin: Vec3 = Vec3.ZERO): Transform =

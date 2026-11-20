@@ -337,15 +337,16 @@ private fun keyDown(workspace: Workspace, event: KeyEvent): Boolean {
     val escapes = event.key == Key.Escape && !workspace.typing
     if (workspace.keysOwned && !passesFields(event) && !escapes) return false
     // A size typed while a sketch tool draws takes the keys it types first; a heads-up question's letters come next.
-    return workspace.front?.let { typedSize(it, event) } == true || keysOf(event)?.let { workspace.keysTaken(it, event) } == true
+    return workspace.front?.let { typedSize(it, event) } == true ||
+        keysOf(event)?.let { workspace.keysTaken(it, keyName(event.key)) } == true
 }
 
 /**
- * [keys], as [event] presses them, taken by the first that takes them: an open hold menu, a question, the open tool's
- * way, a tool's key, the keymap.
+ * [keys], their key [name], taken by the first that takes them: the held tool's key repeating, which does nothing (a
+ * hold is one input, owner 2026-11-20), an open hold menu, a question, the open tool's way, a tool's key, the keymap.
  */
-private fun Workspace.keysTaken(keys: String, event: KeyEvent): Boolean = holdMenus.keys(this, keys) || answerQuestion(keys) ||
-    front?.wayKey(keys) == true || pressTool(keys, event) || runKeys(keys)
+internal fun Workspace.keysTaken(keys: String, name: String?): Boolean = name?.let(heldKeys::repeats) == true ||
+    holdMenus.keys(this, keys) || answerQuestion(keys) || front?.wayKey(keys) == true || pressTool(keys, name) || runKeys(keys)
 
 /**
  * A part as it is worked on: the viewport under everything, the selection's actions beside the selection, the panels
@@ -765,9 +766,9 @@ private fun Status(session: Session, modifier: Modifier) {
     }
 }
 
-/** A tool's [keys] pressed, as [event] presses them, taken by [Workspace.heldKeys] where they are a tool's; returns whether they were. */
-private fun Workspace.pressTool(keys: String, event: KeyEvent): Boolean {
-    val name = keyName(event.key) ?: return false
+/** A tool's [keys] pressed, by its key [name], taken by [Workspace.heldKeys] where they are a tool's; returns whether they were. */
+private fun Workspace.pressTool(keys: String, name: String?): Boolean {
+    name ?: return false
     return keymap.commandFor(keys, keyScopes())?.let { heldKeys.down(this, name, it) } == true
 }
 

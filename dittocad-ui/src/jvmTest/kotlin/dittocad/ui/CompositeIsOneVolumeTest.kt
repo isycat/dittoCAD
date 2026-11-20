@@ -76,7 +76,10 @@ class CompositeIsOneVolumeTest {
         assertEquals(listOf<Mover>(Mover.Element(session.composite())), session.moversOf(Selection.Faces(listOf(side))), "Move takes it")
         session.view.select(side)
         climb(session, Pick.OnFace(side), session.view.selection)
-        assertEquals(session.composite(), session.view.editing, "a double click opens the composite, as a volume's face opens its tool")
+        assertEquals(Selection.Element(session.composite()), session.view.selection, "a double click selects the composite whole")
+        assertNull(session.view.editing, "and opens nothing yet (owner, 2026-11-20)")
+        climb(session, Pick.OnFace(side), session.view.selection)
+        assertEquals(session.composite(), session.view.editing, "the next opens the composite, as a volume's face opens its tool")
         assertNull(session.view.operation, "and no child's tool")
     }
 

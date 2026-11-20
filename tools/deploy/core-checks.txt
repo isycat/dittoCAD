@@ -23,3 +23,6 @@ parameter-lock
 assembly-parameters
 inherited-material
 paste-instance-copy
+tangent-pick
+ball-one-face
+row-across

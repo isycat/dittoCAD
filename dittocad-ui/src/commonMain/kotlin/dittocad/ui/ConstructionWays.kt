@@ -92,12 +92,33 @@ internal data class LineAt(val origin: Vec3, val direction: Vec3)
 /**
  * What is picked, read as construction reads it: [points] (vertices and construction points), straight [lines] (straight
  * edges and construction lines), flat [planes] (flat faces and construction planes), and how many picks are [others],
- * none of those, as a round face or a volume.
+ * none of those, as a round face or a volume; of those, [round] are faces or edges that are not flat or straight.
  */
-internal class ConstructionInputs(val points: List<Vec3>, val lines: List<LineAt>, val planes: List<Frame>, val others: Int) {
+internal class ConstructionInputs(
+    val points: List<Vec3>,
+    val lines: List<LineAt>,
+    val planes: List<Frame>,
+    val others: Int,
+    val round: Int = 0,
+) {
     /** Whether exactly these are picked, and nothing else. */
     fun only(points: Int = 0, lines: Int = 0, planes: Int = 0): Boolean =
         others == 0 && this.points.size == points && this.lines.size == lines && this.planes.size == planes
+
+    /** Whether something is picked and all of it is a start on what [takes] reads: its first picks, in any order. */
+    fun startOn(takes: Takes): Boolean = points.size + lines.size + planes.size + others > 0 && others == round &&
+        points.size <= takes.points && lines.size <= takes.lines && planes.size <= takes.planes && round <= takes.round
+}
+
+/**
+ * What a construction way reads, at most, of each kind of pick: [points], straight [lines], flat [planes] and [round]
+ * faces or edges (round, curved: neither flat nor straight). A way that reads either of two sets has a [Takes] for each.
+ */
+class Takes(val points: Int = 0, val lines: Int = 0, val planes: Int = 0, val round: Int = 0) {
+    companion object {
+        /** As many as are picked: a centroid's points or faces. */
+        const val ANY = Int.MAX_VALUE
+    }
 }
 
 /**
@@ -127,6 +148,7 @@ internal fun Session.constructionInputs(): ConstructionInputs {
             datums.filterIsInstance<DatumGeometry.Line>().map { LineAt(it.origin, it.direction.normalized()) },
         planes = flat.map { (it.face.surface as Plane).frame } + datums.filterIsInstance<DatumGeometry.Plane>().map { it.frame },
         others = picks.faces.size - flat.size + picks.edges.size - straight.size + datums.count { it == null } + whole,
+        round = picks.faces.size - flat.size + picks.edges.size - straight.size,
     )
 }
 

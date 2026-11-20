@@ -10,9 +10,6 @@ import dittocad.model.document.Document
  * tell whether the tool was used while held, and whether the hold has been recognised.
  */
 class HeldKey(val key: String, val command: String, internal val before: Document?) {
-    /** The construction tool the hold opened, to tell whether it was used before the key was let go. */
-    internal var opened: ConstructTool? = null
-
     /** Whether the key was still down at the long-press time, so it is a hold and not a tap. */
     var recognised: Boolean by mutableStateOf(false)
         internal set
@@ -21,13 +18,16 @@ class HeldKey(val key: String, val command: String, internal val before: Documen
 /**
  * Tap, hold and release for tools' keys (docs/ux-standards.md §2). A sketch tool starts as its key goes down, for one
  * use; a construction tool acts as its key is let go when tapped, as a click on it does. Held to the long-press time,
- * its button lit, a tool stays while the key is held, used as often as wanted: a sketch tool that places points draws
- * again, a construction tool opens again after each one made. Let go, it ends; and where it was not used while held, a
- * tool with a hold menu opens its menu, every tool alike. A key's repeats while it is held run nothing again.
+ * its button lit: a construction tool's hold menu opens at once, as a held button's does (owner, 2026-11-20); a sketch
+ * tool stays while the key is held, drawing again, and let go unused opens its menu. A hold is one input: the key's
+ * repeats while it is held do nothing at all ([repeats]), never a letter in the menu or the tool it opened.
  */
 class HeldKeys {
     var held: HeldKey? by mutableStateOf(null)
         private set
+
+    /** Whether [key], by its name, going down is the held key repeating: one hold, so it does nothing (owner, 2026-11-20). */
+    fun repeats(key: String): Boolean = held?.key == key
 
     /** Key [key], by its name, went down bound to [command] where it acts; returns whether this takes it, as a tool's key. */
     fun down(workspace: Workspace, key: String, command: String): Boolean {
@@ -45,11 +45,9 @@ class HeldKeys {
     fun recognise(workspace: Workspace, key: HeldKey) {
         if (held !== key) return
         key.recognised = true
-        // Held, a construction tool opens at once, its method inferred from what is picked in it, and opens again after
-        // each one made while it is held, as a held sketch tool draws again.
-        HoldTools.of(key.command)?.opener?.let {
-            workspace.runCommand(it.id)
-            key.opened = workspace.front?.view?.construct?.also { tool -> tool.repeats = true }
+        // Held, a construction tool's hold menu opens at once, to choose a method (owner, 2026-11-20).
+        HoldTools.of(key.command)?.let {
+            workspace.holdMenus.open(it, workspace)
             return
         }
         if (placingTool(key.command) != null) workspace.front?.view?.sketch?.holding()
@@ -60,32 +58,30 @@ class HeldKeys {
         val letGo = held?.takeIf { it.key == key } ?: return false
         held = null
         val construction = HoldTools.of(letGo.command) != null
-        if (!letGo.recognised) {
-            if (construction) workspace.runCommand(letGo.command)
-            return true
-        }
-        val session = workspace.front ?: return true
-        val unused = unused(session, letGo)
-        // What the hold kept going ends: a construction tool used stays open for one more; one unused, or a sketch tool,
-        // ends with nothing left of it.
+        val session = workspace.front
         when {
-            construction && unused -> session.cancelTool()
-            construction -> session.stopRepeating()
-            else -> session.view.sketch.letGo()
+            // Tapped, a construction tool acts as it is let go, as a click on it does.
+            !letGo.recognised -> if (construction) workspace.runCommand(letGo.command)
+            // A construction tool's hold opened its menu, which stays open to choose from.
+            construction || session == null -> Unit
+            else -> letGoSketchTool(workspace, session, letGo)
         }
-        // Held and let go without being used, a tool with a hold menu opens it, to choose a method.
-        HoldTools.menuFor(letGo.command)?.takeIf { unused }?.let { workspace.holdMenus.open(it, workspace) }
         return true
+    }
+
+    // What a sketch tool's hold kept going ends, with nothing left of it; let go without being used, a tool with a hold
+    // menu opens it, to choose a method.
+    private fun letGoSketchTool(workspace: Workspace, session: Session, letGo: HeldKey) {
+        val unused = unused(session, letGo)
+        session.view.sketch.letGo()
+        HoldTools.menuFor(letGo.command)?.takeIf { unused }?.let { workspace.holdMenus.open(it, workspace) }
     }
 
     /** Whether [command]'s key is held now and recognised as a hold, for its button to light. */
     fun holding(command: String): Boolean = held?.let { it.command == command && it.recognised } == true
 
-    // Nothing done while it was held: the document as it was and no curve begun, or the construction tool it opened
-    // still open as it opened, nothing made, picked or chosen in it.
-    private fun unused(session: Session, key: HeldKey): Boolean = key.opened?.let { opened ->
-        session.view.construct === opened && opened.chosen == null && session.view.selection == opened.before
-    } ?: (session.document === key.before && session.view.sketch.placed.isEmpty())
+    // Nothing done while it was held: the document as it was and no curve begun.
+    private fun unused(session: Session, key: HeldKey): Boolean = session.document === key.before && session.view.sketch.placed.isEmpty()
 
     private fun placingTool(command: String): SketchTool? =
         SketchTool.entries.firstOrNull { it.places && SketchCommands.toolCommand(it) == command }

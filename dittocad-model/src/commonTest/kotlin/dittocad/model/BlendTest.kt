@@ -89,6 +89,16 @@ class BlendTest {
     }
 
     @Test
+    fun aBlendActingOnNothingChangesNothingAndIsNoProblem() {
+        // Every pick taken out in its tool is a state passed through, as 0 is for a size: no failure (owner, 2026-11-20).
+        val (empty, blend) = block.adding("round", BlendFeature(emptyList(), "2 mm"))
+        val evaluation = Evaluator().evaluate(empty)
+        assertIs<FeatureOutcome.Done>(evaluation.outcomes[blend])
+        assertEquals(emptyList(), evaluation.problems)
+        assertEquals(volume(Evaluator().evaluate(block)), volume(evaluation), "the block as it was")
+    }
+
+    @Test
     fun edgesThatAreNotThereAreAProblemAndABlendReadsBackAsWritten() {
         val (missing, blend) = block.adding(
             "round",

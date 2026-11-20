@@ -529,7 +529,9 @@ private fun labelOf(expression: String, parameters: Map<String, Quantity>): Stri
 internal fun sizeLabel(expression: String, value: Quantity): String {
     val typed = expression.trim()
     val shown = value.written(Units.onModel)
-    return if (typed == shown || typed == value.written(Units.shown)) shown else "$typed = $shown"
+    // A plain number reads as itself, however its unit was typed: 90 deg as 90°.
+    val plain = typed == shown || typed == value.written(Units.shown) || typed == Units.typed(value)
+    return if (plain) shown else "$typed = $shown"
 }
 
 /** [definition] with the number [field] stands for written as [expression]. */

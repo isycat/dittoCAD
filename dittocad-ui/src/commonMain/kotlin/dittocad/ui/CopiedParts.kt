@@ -96,7 +96,7 @@ fun Session.copyPiece(picked: Selection = view.selection): Copied? = when (picke
  * What is [volume]'s own, at its level: the sketches it is made from, and each feature after it that acts on its volumes
  * alone, adding nothing of its own (a fillet, a shell, a face's extension or cut, a cut of it alone).
  */
-private fun Session.ownedBy(volume: Feature): List<Feature> {
+internal fun Session.ownedBy(volume: Feature): List<Feature> {
     val order = evaluation.order
     val at = order.indexOf(volume.id).takeIf { it >= 0 } ?: return emptyList()
     val sketches = volume.definition.sketchesRead.mapNotNull(part::featureOrNull)

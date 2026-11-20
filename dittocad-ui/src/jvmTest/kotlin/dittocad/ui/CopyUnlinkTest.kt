@@ -13,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * A pattern's copy is unlinked into a feature of its own as any link is: by Unlink or Ctrl+Shift+G on its volume at
+ * A pattern's copy is unlinked into a feature of its own as any link is: by Unlink or Ctrl+Alt+G on its volume at
  * once, or picked from the pattern's list of copies; it stays where it stood, as one undo step.
  */
 class CopyUnlinkTest {
@@ -31,7 +31,7 @@ class CopyUnlinkTest {
         val copy = BodyId.of(pattern, "3")
         val bounds = session.evaluation.bodies.getValue(copy).bounds
         session.view.select(Selection.Body(copy))
-        assertTrue(workspace.runKeys("Ctrl+Shift+G"))
+        assertTrue(workspace.runKeys("Ctrl+Alt+G"))
         val made = session.part.features.last { it.id != pattern }.takeIf { it.name == "cube 3" }
         val id = BodyId.of(checkNotNull(made) { "the copy is a feature of its own" }.id)
         assertEquals(bounds, session.evaluation.bodies.getValue(id).bounds, "it stands where it stood")
@@ -47,7 +47,7 @@ class CopyUnlinkTest {
         val (workspace, session, pattern) = row()
         session.view.select(Selection.Feature(pattern))
         assertEquals(listOf("row: copy 2", "row: copy 3"), session.linkChoices(pattern).map { it.label })
-        assertTrue(workspace.runKeys("Ctrl+Shift+G"))
+        assertTrue(workspace.runKeys("Ctrl+Alt+G"))
         assertTrue(session.view.choosingLink, "the list is open, nothing cut yet")
         session.view.choosingLink = false
         session.unlink(pattern)

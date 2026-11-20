@@ -40,8 +40,8 @@ const val HOLD_MARK_AREA = "hold-mark-area"
  * A tool's button with a hold menu (docs/ux-standards.md §3): a click taps it ([tapTool]); a right click, or a press
  * held past the long-press time, opens its menu of ways, the first the picks place lit. The hold mark,
  * a small dim triangle on its lower right edge in the border's tone, apart from its icon, says it has one: it indicates,
- * and does not set the button apart (owner, 2026-11-16); a click on that corner opens the menu at once. A tool whose
- * ways are inferred has its menu, and its mark, only while what is picked infers a way.
+ * and does not set the button apart (owner, 2026-11-16); a click on that corner opens the menu at once. Every such
+ * tool has its menu and its mark whatever is picked, nothing included (owner, 2026-11-20).
  */
 @Composable
 fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, description: String, enabled: Boolean, lit: Boolean = false) {

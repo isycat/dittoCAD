@@ -32,7 +32,7 @@ object Names {
      * declares by its element's name as it is now, a copy's or a renamed one's alike, never the name in its script.
      */
     fun ofBody(part: Part, id: BodyId, derived: Map<BodyId, Derivation> = emptyMap(), evaluation: Evaluation? = null): String {
-        evaluation?.joins?.entries?.firstOrNull { id in it.value }?.key
+        evaluation?.joins?.entries?.firstOrNull { id in it.value.keys }?.key
             ?.let { element -> part.elements.firstOrNull { it.id == element }?.name }?.let { return it }
         val declared = id.value.substringAfter(BODY, "")
         val piece = declared.substringAfterLast(PIECE, "")

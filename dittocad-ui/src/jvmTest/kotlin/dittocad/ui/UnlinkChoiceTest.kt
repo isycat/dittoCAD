@@ -19,7 +19,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * An element with several links is valid, and Unlink, by its button or Ctrl+Shift+G, lists them to pick which to cut;
+ * An element with several links is valid, and Unlink, by its button or Ctrl+Alt+G, lists them to pick which to cut;
  * with one it cuts it at once (owner, 2026-11-16).
  */
 @OptIn(ExperimentalTestApi::class)
@@ -47,7 +47,7 @@ class UnlinkChoiceTest {
         assertEquals(listOf("block: follows plane top", "image: follows plane top", "image: reflects block"), choices.map { it.label })
         setContent { App(workspace) }
         waitForIdle()
-        assertTrue(workspace.runKeys("Ctrl+Shift+G"), "Unlink's key")
+        assertTrue(workspace.runKeys("Ctrl+Alt+G"), "Unlink's key")
         waitForIdle()
         assertTrue(session.view.choosingLink, "the list is open, nothing cut yet")
         assertTrue(session.isLinked(session.part.features.single { it.name == "block" }.id))
@@ -82,7 +82,7 @@ class UnlinkChoiceTest {
         val workspace = Workspace(session)
         session.view.select(Selection.Element(session.part.elements.single().id))
         assertEquals(listOf("image: reflects block"), session.linkChoices(session.part.elements.single().id).map { it.label })
-        assertTrue(workspace.runKeys("Ctrl+Shift+G"))
+        assertTrue(workspace.runKeys("Ctrl+Alt+G"))
         assertFalse(session.view.choosingLink, "no list for one link")
         assertTrue(session.part.feature(image).definition is ExtrudeFeature, "the mirror a reflected copy of its own")
     }

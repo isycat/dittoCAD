@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
 import dittocad.model.document.ElementId
+import dittocad.model.document.LockedThing
 import dittocad.model.document.isLocked
 import dittocad.model.document.locking
 import dittocad.model.document.lockingPart
@@ -74,3 +75,31 @@ internal fun lockCommand(category: String) = Command(
 const val LOCK = "element.lock"
 const val LOCK_TITLE = "Lock"
 const val UNLOCK_TITLE = "Unlock"
+
+/**
+ * What is locked that an edit just tried to change, which the heads-up place offers to unlock, one question for every
+ * kind (owner, 2026-11-20: one card, one look, one wording): a parameter a handle or a typed size would change, or an
+ * element, a volume or a part.
+ */
+sealed interface Unlocking {
+    val name: String
+
+    data class OfParameter(override val name: String) : Unlocking
+
+    data class OfThing(val thing: LockedThing) : Unlocking {
+        override val name: String get() = thing.name
+    }
+}
+
+/** Unlocks what [offer] names, one undo step, and stops offering it. */
+fun Session.unlock(offer: Unlocking) {
+    view.unlockOffer = null
+    when (offer) {
+        is Unlocking.OfParameter -> unlockParameter(offer.name)
+        is Unlocking.OfThing -> when (val thing = offer.thing) {
+            is LockedThing.OfElement -> changeDocument(document.updatingPart(thing.part) { it.locking(thing.id, false) })
+            is LockedThing.OfVolume -> changeDocument(document.updatingPart(thing.part) { it.locking(thing.id, false) })
+            is LockedThing.OfPart -> changeDocument(document.lockingPart(thing.part, false))
+        }
+    }
+}

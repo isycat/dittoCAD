@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -11,7 +12,7 @@ import kotlin.test.assertTrue
 /**
  * What a step of an edit makes again on the window's thread, counted: the edges kept picked are found again in what
  * the viewport looks picks up in, made once for the scene (never a second, fresh one for the whole scene), and each
- * part's bodies are sorted out once a drawing, however many rows ask (the RC buggy, editing a chamfer while turning,
+ * part's bodies are sorted out once, however many rows ask and while only the part edited changes (the RC buggy, editing a chamfer while turning,
  * ran at 50 frames a second).
  */
 class EditStepWorkTest {
@@ -30,7 +31,7 @@ class EditStepWorkTest {
     }
 
     @Test
-    fun eachPartsBodiesAreSortedOutOnceADrawing() {
+    fun eachPartsBodiesAreSortedOutOnceAndNotAgainForAnEditOfAnother() {
         val session = Session(Part().adding("a", box(0)).first, "doc").apply {
             repeat(3) { n ->
                 addPart()
@@ -39,7 +40,21 @@ class EditStepWorkTest {
             view.enterPart(null)
         }
         val drawing = session.view.drawing
+        val sorted = session.view.sortedOthers
         repeat(5) { session.document.parts.forEach { part -> drawing.bodiesOf(part.id) } }
-        assertEquals(1, drawing.sorted)
+        assertEquals(sorted, session.view.sortedOthers, "asking for each part's bodies sorts nothing again")
+        session.document.parts.forEach { part ->
+            assertEquals(
+                session.view.drawing.every.filter {
+                    drawing.partOf(it.id) == part.id
+                }.map { BodyId(it.id) }.toSet(),
+                drawing.bodiesOf(part.id),
+            )
+        }
+        // An edit of the part being edited makes it anew alone: the other parts' bodies are not sorted out again.
+        val feature = session.part.features.last().id
+        session.update(feature) { it.copy(definition = box(80, 12)) }
+        assertTrue(session.view.drawing !== drawing, "the edit drew anew")
+        assertEquals(sorted, session.view.sortedOthers, "the other parts' bodies sorted out once, not again for the edit")
     }
 }

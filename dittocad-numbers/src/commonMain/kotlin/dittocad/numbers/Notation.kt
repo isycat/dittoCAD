@@ -5,13 +5,15 @@ package dittocad.numbers
  * correctly rounded from its exact value (a double's exact binary value, a rational, or a real's certified enclosure),
  * halves away from zero, with no exponent notation, no trailing zeros and no sign on zero. Values arrive in the model's
  * units, millimetres and radians, and are written in this notation's. Where [lengthUnitShown] is false a length goes
- * without its unit, as on a drawing whose unit is stated once; areas and volumes keep theirs.
+ * without its unit, as on a drawing whose unit is stated once; areas and volumes keep theirs. An angle reads with its
+ * sign, as 90°, unless it is written [forTyping], as an expression is typed and kept, 90 deg.
  */
 data class Notation(
     val lengthUnit: LengthUnit = LengthUnit.MILLIMETRE,
     val angleUnit: AngleUnit = AngleUnit.DEGREE,
     val precision: Precision = Precision.DEFAULT,
     val lengthUnitShown: Boolean = true,
+    val forTyping: Boolean = false,
 ) {
     /** A plain number, with no unit. */
     fun number(value: Double): String = decimalOf(value, Rational.ONE, precision)
@@ -27,7 +29,7 @@ data class Notation(
     fun angle(radians: Double): String {
         val size = angleUnit.radians.rational
         val text = if (size != null) decimalOf(radians, size, precision) else decimalOf(Real.of(radians) / angleUnit.radians, precision)
-        return "$text ${angleUnit.symbol}"
+        return angled(text)
     }
 
     fun number(value: Real): String = decimalOf(value, precision)
@@ -43,7 +45,10 @@ data class Notation(
     fun volume(cubicMillimetres: Real): String =
         measured(decimalOf(cubicMillimetres / Real.of(lengthUnit.millimetres.pow(VOLUME_POWER)), precision), VOLUME_POWER)
 
-    fun angle(radians: Real): String = "${decimalOf(radians / angleUnit.radians, precision)} ${angleUnit.symbol}"
+    fun angle(radians: Real): String = angled(decimalOf(radians / angleUnit.radians, precision))
+
+    // [text], a number of [angleUnit], with its unit: as typed, or as read.
+    private fun angled(text: String): String = if (forTyping) "$text ${angleUnit.symbol}" else "$text${angleUnit.sign}"
 
     /** [text] with the length unit raised to [power]: mm, mm², mm³. */
     private fun measured(text: String, power: Int): String =
@@ -54,7 +59,7 @@ data class Notation(
         val DEFAULT = Notation()
 
         /** Values someone typed, written back as typed: see [Precision.TYPED]. */
-        val TYPED = Notation(precision = Precision.TYPED)
+        val TYPED = Notation(precision = Precision.TYPED, forTyping = true)
 
         /** Sizes drawn on the model: lengths without the part's unit, which the status line states once. */
         val ON_MODEL = Notation(lengthUnitShown = false)

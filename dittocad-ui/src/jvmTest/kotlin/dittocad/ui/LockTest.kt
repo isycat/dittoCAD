@@ -2,7 +2,6 @@ package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
@@ -42,7 +41,7 @@ class LockTest {
         val plateId = before.features.single().id
         session.change(before.updating(plateId) { it.copy(definition = plate.copy(distance = "30 mm")) })
         assertEquals(before, session.part, "a feature two elements deep is not changed")
-        assertTrue("outer is locked" in "${session.view.refused?.said}", "and says why: ${session.view.refused?.said}")
+        assertEquals("outer is locked", session.question()?.text, "and asks to unlock it")
         session.change(
             before.copy(
                 elements = before.elements.map {
@@ -70,12 +69,14 @@ class LockTest {
     }
 
     @Test
-    fun theLockOnARowUnlocksIt() = uiTest {
+    fun aLockedRowIsMarkedAndCtrlLUnlocksIt() = uiTest {
         val (session, workspace) = session()
         val outer = session.part.elements.first { it.name == "outer" }.id
         session.change(session.part.copy(elements = session.part.elements.map { if (it.id == outer) it.copy(locked = true) else it }))
         setContent { App(workspace) }
-        onNodeWithTag(LOCK_MARK).performClick()
+        onNodeWithTag(LOCK_MARK, useUnmergedTree = true).assertExists()
+        session.view.select(Selection.Element(outer))
+        assertTrue(workspace.runKeys("Ctrl+L"))
         waitForIdle()
         assertFalse(session.part.element(outer).locked)
     }

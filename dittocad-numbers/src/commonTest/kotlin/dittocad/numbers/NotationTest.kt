@@ -34,9 +34,10 @@ class NotationTest {
     fun areasVolumesAndAnglesHaveTheirUnits() {
         assertEquals("2286.9026 mm²", notation.area(2286.90265))
         assertEquals("24000 mm³", notation.volume(24000.0))
-        assertEquals("30 deg", notation.angle(PI / 6))
-        assertEquals("30 deg", notation.angle(Real.PI / Real.of(6)))
-        assertEquals("57.2958 deg", notation.angle(1.0))
+        assertEquals("30°", notation.angle(PI / 6))
+        assertEquals("30°", notation.angle(Real.PI / Real.of(6)))
+        assertEquals("57.2958°", notation.angle(1.0))
+        assertEquals("30 deg", notation.copy(forTyping = true).angle(PI / 6), "as typed and kept")
         assertEquals("1 rad", Notation(angleUnit = AngleUnit.RADIAN).angle(1.0))
     }
 

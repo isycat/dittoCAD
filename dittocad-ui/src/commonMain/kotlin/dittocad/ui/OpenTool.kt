@@ -9,6 +9,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import dittocad.model.document.BlendFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.FeatureOutcome
@@ -178,6 +179,12 @@ private fun Session.applyOperation() {
     // What cannot be made is not applied: the tool stays open, its values there to change and its picks to make, the
     // reason said (report 637).
     (evaluation.outcomes[feature] as? FeatureOutcome.Failed)?.let { return view.announce(Units.written(it.problem.said)) }
+    // A blend with every pick taken out makes nothing: applied so, it is not made, as a tool with nothing to apply.
+    if ((definitionOf(feature) as? BlendFeature)?.isEmpty == true) {
+        val kind = part.featureOrNull(feature)?.let(::kindOf)
+        cancelOperation()
+        return view.announce("Nothing picked: no $kind made")
+    }
     endOwnWait(feature)
     view.enter(view.editing)
     view.select(Selection.Feature(feature))
@@ -219,27 +226,35 @@ internal fun ToolHead(session: Session, tool: OpenTool) {
         Heading(tool.title, Modifier.testTag(TOOL_PANEL))
         Caption(tool.says, Modifier.padding(vertical = 4.dp))
     }
+    ToolPicksRow(session)
     ToolButtons(session, tool)
     // How a click on an edge picks, in a tool that picks edges: never a value of what the tool makes.
     if (session.picksEdges) TangentPickSwitch(session)
 }
 
-/** Apply and Cancel of [tool], named with their keys: "Apply (Enter)", "Cancel (Escape)". */
+/**
+ * Apply and Cancel of [tool]: each button says its word alone, the keys that do it, as the keymap binds them, in its
+ * tooltip (owner, 2026-11-20: no key in a button's label).
+ */
 @Composable
 internal fun ToolButtons(session: Session, tool: OpenTool) {
     val keys = LocalKeys.current
-    // A pick waited for is let go of by a step back; a tool that changes the document is cancelled whole.
-    val waitsOnly = tool == OpenTool.Reach || tool == OpenTool.PickFace || tool == OpenTool.PickCurves
-    val cancelKeys = if (waitsOnly) Commands.BACK else MoveCommands.TOOL_CANCEL
+    val (apply, cancel) = toolButtons(tool, keys)
     InspectorButtons {
-        InspectorAction(withKeys(APPLY, keys(MoveCommands.TOOL_APPLY)), Icons.Outlined.CheckCircle, enabled = tool.applies) {
-            session.applyTool()
-        }
-        InspectorAction(withKeys(CANCEL, keys(cancelKeys)), Icons.Outlined.Close) { session.cancelTool() }
+        InspectorAction(apply.first, Icons.Outlined.CheckCircle, enabled = tool.applies, tip = apply.second) { session.applyTool() }
+        InspectorAction(cancel.first, Icons.Outlined.Close, tip = cancel.second) { session.cancelTool() }
     }
 }
 
-/** [title] with the keys that do it, "Apply (Enter)", or alone where none do. */
+/** Apply's and Cancel's words and tooltips for [tool], the keys [keys] finds for each in the tooltip alone. */
+internal fun toolButtons(tool: OpenTool, keys: (String) -> String?): Pair<Pair<String, String>, Pair<String, String>> {
+    // A pick waited for is let go of by a step back; a tool that changes the document is cancelled whole.
+    val waitsOnly = tool == OpenTool.Reach || tool == OpenTool.PickFace || tool == OpenTool.PickCurves
+    val cancelKeys = if (waitsOnly) Commands.BACK else MoveCommands.TOOL_CANCEL
+    return (APPLY to withKeys(APPLY, keys(MoveCommands.TOOL_APPLY))) to (CANCEL to withKeys(CANCEL, keys(cancelKeys)))
+}
+
+/** [title] with the keys that do it, "Apply (Enter)", or alone where none do: for a tooltip, never a label. */
 fun withKeys(title: String, keys: String?): String = keys?.let { "$title ($it)" } ?: title
 
 /** Marks the head of an open tool's panel. */

@@ -87,18 +87,15 @@ fun Session.question(told: (Notice) -> Unit = {}): Question? {
                 Answer(answer.marked, escape = answer == LinkAnswer.NO, default = answer == LinkAnswer.YES) { answerLink(answer) }
             },
         )
-        view.unlockOffer != null -> checkNotNull(view.unlockOffer).let { name ->
+        view.unlockOffer != null -> checkNotNull(view.unlockOffer).let { offer ->
             Question(
-                "$name is locked",
+                "${offer.name} is locked",
                 UNLOCK_QUESTION,
                 listOf(
-                    Answer(UNLOCK_MARKED, default = true) {
-                        view.unlockOffer = null
-                        unlockParameter(name)
-                    },
-                    Answer(KEEP_LOCKED_MARKED, escape = true) { view.unlockOffer = null },
+                    Answer(UNLOCK_MARKED, default = true) { unlock(offer) },
+                    Answer(DISMISS_MARKED, escape = true) { view.unlockOffer = null },
                 ),
-                detail = { LockedDetail(name) },
+                detail = { LockedDetail() },
             )
         }
         joint != null -> Question(
@@ -151,15 +148,18 @@ fun HeadsUpQuestion(question: Question, modifier: Modifier) {
 /** Marks the question a handle of a locked parameter let go asks, and its answers, each marked by its letter. */
 const val UNLOCK_QUESTION = "unlock-question"
 const val UNLOCK_MARKED = "&Unlock"
-const val KEEP_LOCKED_MARKED = "&Keep locked"
+const val DISMISS_MARKED = "&Dismiss"
+
+/** What every unlock question says under its title. */
+const val UNLOCK_DETAIL = "Unlock it to change it"
 
 /** Under the unlock question: the closed lock, and what unlocking does. */
 @Composable
-private fun LockedDetail(name: String) {
+private fun LockedDetail() {
     Row(horizontalArrangement = Arrangement.spacedBy(DETAIL_GAP), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.Lock, null, Modifier.size(DETAIL_ICON), tint = MaterialTheme.colorScheme.onSurface)
         Text(
-            "Unlock it so dragging changes $name",
+            UNLOCK_DETAIL,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

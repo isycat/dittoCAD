@@ -20,7 +20,8 @@ data class TargetsBefore(private val before: Map<FeatureId, List<BodyId>> = empt
         if (now === previous) return this
         // Read once per feature, unsorted: each step of a drag asks this.
         val changed = now.outcomes.keys.filter { feature ->
-            now.targetsOf(feature)?.targets.orEmpty() != previous.targetsOf(feature)?.targets.orEmpty()
+            now.seen(now.targetsOf(feature)?.targets.orEmpty(), previous) !=
+                now.seen(previous.targetsOf(feature)?.targets.orEmpty(), previous)
         }
         if (changed.isEmpty() && before.isEmpty()) return this
         val next = HashMap(before)
@@ -31,7 +32,7 @@ data class TargetsBefore(private val before: Map<FeatureId, List<BodyId>> = empt
             val was = previousPart.featureOrNull(feature)
             val current = part.featureOrNull(feature)
             val edited = current == null || was == null || was.definition != current.definition || was.suppressed != current.suppressed
-            !edited && now.targetsOf(feature)?.targets.orEmpty() != next[feature]
+            !edited && now.seen(now.targetsOf(feature)?.targets.orEmpty(), previous) != now.seen(next[feature].orEmpty(), previous)
         }
         return if (next == before) this else TargetsBefore(next)
     }
@@ -39,10 +40,23 @@ data class TargetsBefore(private val before: Map<FeatureId, List<BodyId>> = empt
     /** How the volumes [feature] acts on in [now] differ from those it acted on before edits elsewhere; null where they do not. */
     fun changeOf(feature: FeatureId, now: Evaluation): TargetChange? {
         val was = before[feature] ?: return null
-        val acts = now.targetsOf(feature)?.targets.orEmpty()
-        return TargetChange(feature, acts - was.toSet(), was - acts.toSet()).takeIf { it.gained.isNotEmpty() || it.lost.isNotEmpty() }
+        val acts = now.seen(now.targetsOf(feature)?.targets.orEmpty())
+        val had = now.seen(was)
+        return TargetChange(feature, (acts - had).toList(), (had - acts).toList()).takeIf { it.gained.isNotEmpty() || it.lost.isNotEmpty() }
     }
 
     /** Whether no feature's volumes were changed by an edit elsewhere. */
     fun isEmpty(): Boolean = before.isEmpty()
 }
+
+/**
+ * [bodies] as one composite's Combine children see them: each taken into another, in this evaluation or in [also], as
+ * the one it was taken into. Grouping volumes that meet joins them; what acted on them acts on the one solid, which is
+ * no change of what it acts on.
+ */
+private fun Evaluation.seen(bodies: List<BodyId>, also: Evaluation? = null): Set<BodyId> =
+    bodies.mapTo(HashSet()) { id -> keeperOf(id) ?: also?.keeperOf(id) ?: id }
+
+/** The volume [id] was taken into by a composite's Combine children; null where it was not. */
+private fun Evaluation.keeperOf(id: BodyId): BodyId? =
+    joins.values.firstNotNullOfOrNull { kept -> kept.entries.firstOrNull { id in it.value }?.key }

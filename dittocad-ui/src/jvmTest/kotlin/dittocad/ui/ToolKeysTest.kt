@@ -99,9 +99,10 @@ class ToolKeysTest {
         keys.down(workspace, "P", Commands.ADD_PLANE)
         keys.recognise(workspace, checkNotNull(keys.held))
         assertTrue(keys.holding(Commands.ADD_PLANE), "held: its button lights")
-        assertIs<OpenTool.Construct>(part.openTool(), "and the tool opens")
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "and its hold menu opens at once")
+        assertNull(part.openTool(), "no tool behind it")
         keys.up(workspace, "P")
-        assertNull(workspace.holdMenus.open, "no menu as it is let go")
+        assertEquals(HoldTools.PLANE, workspace.holdMenus.open, "let go, the menu stays to choose from")
         assertEquals(before, part.part.features.size)
     }
 

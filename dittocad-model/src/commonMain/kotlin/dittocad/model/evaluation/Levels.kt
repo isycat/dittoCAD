@@ -54,7 +54,7 @@ fun Part.levelFor(definition: FeatureDefinition, asked: ElementId?, evaluation: 
     // A volume a composite's Combine children made of several is there only once the composite is made: what acts on
     // it comes after the composite, as on one normal solid.
     val path = levels.map(::pathTo).reduce(::sharedStart)
-    val joining = path.indexOfFirst { element -> evaluation.joins[element].orEmpty().any(bodies::contains) }
+    val joining = path.indexOfFirst { element -> evaluation.joins[element].orEmpty().keys.any(bodies::contains) }
     return (if (joining < 0) path else path.take(joining)).lastOrNull()
 }
 

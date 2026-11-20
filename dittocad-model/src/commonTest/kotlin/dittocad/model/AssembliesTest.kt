@@ -13,6 +13,7 @@ import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.addingAssembly
 import dittocad.model.evaluation.assembliesHolding
+import dittocad.model.evaluation.followedOnce
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.instancingAssembly
 import dittocad.model.evaluation.instancingPart
@@ -29,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -120,6 +122,9 @@ class AssembliesTest {
         val nested = withLeaf.updatingPart(leaf) { it.adding("leaf", plate("15 mm")).first }.followingInstances()
         val subCopy = nested.assemblies.single { it.parent == copy && it.link?.source == sub }
         assertTrue(nested.parts.any { it.assembly == subCopy.id && it.link?.source == leaf }, "the leaf's plate is in the leaf's instance")
+        // An edit of a part's features changes nothing an instance holds: the document followed is the very document.
+        val edited = nested.updatingPart(leaf) { it.adding("more", plate("5 mm")).first }
+        assertSame(edited, edited.followedOnce(), "nothing to follow: the document itself, nothing made anew")
     }
 
     @Test

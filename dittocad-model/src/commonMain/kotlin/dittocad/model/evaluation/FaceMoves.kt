@@ -37,15 +37,21 @@ fun Part.pressingOrPulling(
  * a new face move of [face] would: what the features ordered before it left, from this evaluation's own results, so
  * those after it, a blend round its edges, a draft, a shell, follow the move rather than limit it (report 311). A new
  * face move takes its place by the part's order as dependencies, priorities and effects give it, the faces sketches lie
- * on aside. Null where nothing before it left the body.
+ * on aside, made at [level]: where the new face move goes, which for a face of a composite's one solid is after the
+ * composite, never among the pieces it joins. Null where nothing before it left the body.
  */
-fun Evaluation.bodyBeforeFaceMove(part: Part, face: FaceName, on: BodyId, moving: FeatureId?): Body? {
+fun Evaluation.bodyBeforeFaceMove(
+    part: Part,
+    face: FaceName,
+    on: BodyId,
+    moving: FeatureId?,
+    level: ElementId? = part.featureOrNull(makerOf(face))?.element,
+): Body? {
     val before: Set<FeatureId> = if (moving != null) {
         order.takeWhile { it != moving }.toSet()
     } else {
-        val maker = part.features.firstOrNull { it.id == makerOf(face) }
-        val (with, id) = part.pressingOrPulling(face, "0 mm", maker?.element, on.takeIf { it in derived })
-        val steps = with.orderOf(maker?.element, this).steps
+        val (with, id) = part.pressingOrPulling(face, "0 mm", level, on.takeIf { it in derived })
+        val steps = with.orderOf(level, this).steps
         steps.takeWhile { it != OrderStep.Apply(id) }.flatMap { step ->
             when (step) {
                 is OrderStep.Apply -> listOf(step.feature)
@@ -55,7 +61,21 @@ fun Evaluation.bodyBeforeFaceMove(part: Part, face: FaceName, on: BodyId, moving
             }
         }.toSet()
     }
-    return order.asReversed().firstNotNullOfOrNull { id -> featureBodies[id]?.get(on)?.takeIf { id in before } }
+    val last = order.asReversed().firstOrNull { id -> id in before && featureBodies[id]?.containsKey(on) == true } ?: return null
+    return joinedBefore(part, on, last, before) ?: featureBodies[last]?.get(on)
+}
+
+/**
+ * The one solid a composite's Combine children made [on] into, where the move comes after that composite whole and
+ * [last], the last feature before the move to leave [on], is one of its pieces: a feature's own body there is only its
+ * piece, before the pieces were joined, and a face of the one solid moves on the one solid.
+ */
+private fun Evaluation.joinedBefore(part: Part, on: BodyId, last: FeatureId, before: Set<FeatureId>): Body? {
+    val composite = joins.entries.firstOrNull { on in it.value.keys }?.key ?: return null
+    val inside = part.within(composite)
+    val pieces = part.features.filter { it.element in inside }
+    if (part.featureOrNull(last)?.element !in inside || pieces.any { it.id !in before }) return null
+    return elementBodies[composite]?.get(on)
 }
 
 /** Whether this face move cuts, the face pushed in: its distance is written negative. */

@@ -10,9 +10,9 @@ internal const val EDIT_IN_PLACE_CHECK = "edit-in-place"
 
 /**
  * `edit-in-place` (milestone M2, editing elements in place): a new document's box made in an element, Boss. Boss
- * combines its children, so from the part it is one solid: a double click on the box opens Boss, nothing in it. A
- * second double click, Boss open, opens the box's feature in Boss (report 647), its depth open to type over with the
- * keyboard; Escape cancels the edit back to Boss, and Escape again goes back to the part. A double click on Boss's
+ * combines its children, so from the part it is one solid: a double click on the box selects Boss, and the next opens
+ * Boss, nothing in it. Boss open, a double click selects the box and the next opens its feature (report 647; owner,
+ * 2026-11-20: the first double click only selects), its depth open to type over with the keyboard; Escape cancels the edit back to Boss, and Escape again goes back to the part. A double click on Boss's
  * row opens Boss in place; Boss picked, Enter opens it too; each time Escape goes back.
  */
 internal fun UiRun.editInPlace(): String {
@@ -23,11 +23,16 @@ internal fun UiRun.editInPlace(): String {
     if (boss == null) fail("$name: the box is in no element")
     val (_, onBox) = grabPoint(session, session.part.id)
     clickAt(onBox, "the box, twice", clicks = 2)
-    opened(session, boss, "a double click on the box on the model")
+    if (!settles("Boss selected, nothing opened") { session.view.selection == Selection.Element(boss) && session.view.editing == null }) {
+        fail("$name: a first double click on the box left ${session.view.selection} selected in ${session.view.editing}, not Boss")
+    }
+    clickAt(onBox, "the box, twice again", clicks = 2)
+    opened(session, boss, "a second double click on the box on the model")
     if (!settles("Boss open as one solid") { session.view.operation == null }) {
         fail("$name: a double click on Boss's solid opened ${session.view.operation}, not Boss alone")
     }
     clickAt(onBox, "the box, twice, Boss open", clicks = 2)
+    clickAt(onBox, "the box, twice again, selected", clicks = 2)
     if (!settles("the box's feature open") { session.view.operation == box }) {
         fail("$name: a double click on the box opened ${session.view.operation ?: "no feature"}, not the box's own")
     }

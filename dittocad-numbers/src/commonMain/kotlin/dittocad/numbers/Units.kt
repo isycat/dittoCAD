@@ -21,10 +21,13 @@ enum class LengthUnit(val symbol: String, val millimetres: Rational) {
     }
 }
 
-/** A unit angles are written in, and its size in radians, the model's unit of angle, exactly. */
-enum class AngleUnit(val symbol: String, val radians: Real) {
-    DEGREE("deg", Real.PI / Real.of(DEGREES_PER_HALF_TURN)),
-    RADIAN("rad", Real.ONE),
+/**
+ * A unit angles are written in, and its size in radians, the model's unit of angle, exactly: [symbol] as it is typed,
+ * [sign] as it is read after a number.
+ */
+enum class AngleUnit(val symbol: String, val radians: Real, val sign: String) {
+    DEGREE("deg", Real.PI / Real.of(DEGREES_PER_HALF_TURN), "°"),
+    RADIAN("rad", Real.ONE, " rad"),
 }
 
 private const val MM_PER_CM = 10L

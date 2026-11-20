@@ -123,12 +123,11 @@ fun Dimensions(
     val density = LocalDensity.current
     val text = MaterialTheme.typography.labelMedium.copy(shadow = halo(colors.background))
     val style = Style(colors.primary, text.copy(color = colors.primary), measurer)
-    // What the geometry measures, where nothing drives it yet, is drawn muted: it is information, not a dimension.
-    val muted = Style(colors.outline, text.copy(color = colors.onSurfaceVariant), measurer)
     val project = { p: Vec3 -> camera.project(p, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
     val clear = with(density) { Clear(avoid, CLEAR.toPx(), HANDLE_REACH.toPx(), sightOf(camera)) }
     val all = annotations + driven.map { it.annotation }
-    val styles = annotations.map { style } + driven.map { if (it.measured) muted else style }
+    // Every size on the model is drawn alike, measured or driven, length or angle: one look, one kind (owner, 2026-11-20).
+    val styles = all.map { style }
     // A value that follows another, a parameter or a link, is marked so before its text (report 629's batch).
     val names = LocalParameterNames.current
     val linked = driven.map { it.drive != null || NAME.findAll(it.expression).any { name -> name.value in names } }

@@ -96,6 +96,19 @@ internal val Feature.extrudedFace: FaceLink? get() = ((definition as? ExtrudeFea
  */
 internal fun Feature.dependencies(): Set<FeatureId> = builds().flatMapTo(HashSet()) { it.second } - id
 
+/**
+ * Whether [feature] of this part, needing [other] before it, builds on it in fact, as [evaluation] made them: it reads
+ * [other] by name, or [other] made or changed a volume [feature] made or changed. An order may hold a blend after every
+ * cut made before it that might reach its volume; one that reached another volume is no dependency of it.
+ */
+fun Part.buildsOn(feature: FeatureId, other: FeatureId, evaluation: Evaluation): Boolean {
+    if (other in (featureOrNull(feature)?.dependencies() ?: return true)) return true
+    val touched = { id: FeatureId ->
+        (evaluation.outcomes[id] as? FeatureOutcome.Done)?.let { it.created + it.modified + it.removed }.orEmpty()
+    }
+    return touched(other).any(touched(feature)::contains)
+}
+
 /** What this feature reads of others, each way it reads them with the features it reads that way ([dependencies]). */
 internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listOfNotNull(
     scope?.include?.takeIf { it.isNotEmpty() }?.let { listed -> Builds.ACTS_ON to listed.map { it.creator } },
