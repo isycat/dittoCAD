@@ -1,0 +1,149 @@
+package dittocad.kernel.topology
+
+import dittocad.kernel.boolean.RegionTracer
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.TWO_PI
+import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.monotoneRoot
+import dittocad.kernel.geometry.wrapped
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.hypot
+
+/**
+ * Whether [face], a face of a torus with loops, goes all the way round the tube and so lies in no one span of the
+ * torus's parameters: a loop of it runs round the tube, as the ends of a ring turned part of a turn or cut through do,
+ * or it has holes alone, as a ring with a notch cut in it does. Such a face is one face, worked out of its tiles
+ * ([tubeTilesOf]).
+ */
+internal fun goesRoundTheTube(face: Face): Boolean {
+    val torus = face.surface as? Torus ?: return false
+    if (face.loops.isEmpty() || torus.major <= torus.minor) return false
+    val drawn = face.loops.map { loop -> unwrapped(torus, loop.coedges.flatMap { use -> samples(use).dropLast(1) }) }
+    if (drawn.any { abs(it.last().y - it.first().y) > PI }) return true
+    // Round neither way: a hole where the face lies on its right, as drawn with the face facing the way the torus does.
+    val sign = if (face.forward) 1.0 else -1.0
+    return drawn.all { abs(it.last().x - it.first().x) < PI && sign * it.zipWithNext { a, b -> a cross b }.sum() < 0.0 }
+}
+
+/** [points] on [torus] in its parameters, each step between them taken the short way round, the first again at the end. */
+private fun unwrapped(torus: Torus, points: List<Vec3>): List<Vec2> {
+    val laid = (points + points.first()).map(torus::parameters)
+    return laid.drop(1).runningFold(laid.first()) { previous, uv ->
+        Vec2(wrapped(uv.x, previous.x - PI, TWO_PI), wrapped(uv.y, previous.y - PI, TWO_PI))
+    }
+}
+
+/**
+ * The tiles of a face that goes round its torus's tube ([goesRoundTheTube]): the face parted by the plane square to the
+ * axis at a height its edges stand clear of, along the two circles the plane cuts the torus in, into what lies above
+ * the plane and what below. Each part lies on the torus with the tube's seam off it, below the tube for the part
+ * above and above it for the part below, as a whole torus's tiles do; a part in pieces is a tile for each.
+ */
+internal fun tubeTilesOf(face: Face): List<Face> {
+    val torus = face.surface as Torus
+    val frame = torus.frame
+    val heightOf = { p: Vec3 -> (p - frame.origin) dot frame.z }
+    val level = levelClearOf(face.edges, heightOf, torus.minor)
+    val reach = torus.minor * cos(asin(level / torus.minor))
+    val (outer, inner) = listOf(reach, -reach).map { Circle(frame.copy(origin = frame.origin + frame.z * level), torus.major + it) }
+    val offset = { p: Vec3 -> heightOf(p) - level }
+    // Each edge in its pieces either side of the plane, the vertex at each crossing marked on the circle it lies on.
+    val parted = face.edges.associateWith { edge ->
+        val cuts = crossingsOf(edge, offset)
+        val vertices = cuts.map { Vertex(edge.curve.point(it)) }
+        val ends = listOf(edge.start) + cuts + edge.end
+        val corners = listOf(edge.startVertex) + vertices + edge.endVertex
+        ends.indices.drop(1).map { Edge(edge.curve, ends[it - 1], ends[it], corners[it - 1], corners[it]) }
+    }
+    val sign = if (face.forward) 1.0 else -1.0
+    val marks = face.loops.flatMap(Loop::coedges).flatMap { use ->
+        parted.getValue(use.edge).dropLast(1).map { piece ->
+            val at = piece.endVertex
+            val along = use.edge.curve.derivative(piece.end) * (if (use.forward) 1.0 else -1.0)
+            val circle = if ((at.position - frame.origin).let { hypot(it dot frame.x, it dot frame.y) } > torus.major) outer else inner
+            val left = (torus.normal(torus.parameters(at.position)) * sign) cross along
+            circle to (at to ((circle.derivative(circle.parameter(at.position)) dot left) > 0.0))
+        }
+    }.groupBy({ it.first }, { it.second })
+    val arcs = listOf(outer, inner).associateWith { arcsWithin(it, marks[it].orEmpty()) }
+    val uses = face.loops.flatMap(Loop::coedges).flatMap { use ->
+        parted.getValue(use.edge).let {
+            if (use.forward) it.map { piece -> Coedge(piece, true) } else it.asReversed().map { piece -> Coedge(piece, false) }
+        }
+    }
+    val (above, below) = uses.partition { offset(it.edge.curve.point((it.edge.start + it.edge.end) / 2)) > 0.0 }
+    // Seen from outside, the outer circle run the way u rises has the part above on its left, the inner one the part below.
+    val rims = { up: Boolean ->
+        arcs.getValue(outer).map { Coedge(it, up == face.forward) } +
+            arcs.getValue(inner).map { Coedge(it, up != face.forward) }
+    }
+    return listOf(above + rims(true) to -PI / 2, below + rims(false) to PI / 2).flatMap { (boundary, seam) ->
+        val tile = torus.copy(seam = seam)
+        RegionTracer(tile, face.forward, Tolerance.DEFAULT).trace(boundary, emptyList()).map { loops ->
+            Face(tile, face.forward, loops, face.name, face.origins)
+        }
+    }
+}
+
+/**
+ * A height to part a face round a tube of [minor] radius at, of a few tried: the one [edges] stand clearest of, their
+ * ends and the heights they turn back at, so the plane crosses each edge cleanly or not at all.
+ */
+private fun levelClearOf(edges: List<Edge>, heightOf: (Vec3) -> Double, minor: Double): Double {
+    val heights = edges.flatMap { edge ->
+        val along = (0..EDGE_STEPS).map { heightOf(edge.curve.point(edge.start + (edge.end - edge.start) * it / EDGE_STEPS)) }
+        val turns = (1 until EDGE_STEPS).filter { (along[it] - along[it - 1]) * (along[it + 1] - along[it]) <= 0.0 }.map { along[it] }
+        listOf(heightOf(edge.startVertex.position), heightOf(edge.endVertex.position)) + turns
+    }
+    return LEVELS.map { it * minor }.maxBy { level -> heights.minOfOrNull { abs(it - level) } ?: minor }
+}
+
+/** Where along [edge] [offset] changes sign, in order. */
+private fun crossingsOf(edge: Edge, offset: (Vec3) -> Double): List<Double> {
+    val at = { t: Double -> offset(edge.curve.point(t)) }
+    val ts = (0..EDGE_STEPS).map { edge.start + (edge.end - edge.start) * it / EDGE_STEPS }
+    val values = ts.mapIndexed { index, t ->
+        when (index) {
+            0 -> offset(edge.startVertex.position)
+            ts.lastIndex -> offset(edge.endVertex.position)
+            else -> at(t)
+        }
+    }
+    return (1..ts.lastIndex).filter { (values[it - 1] > 0.0) != (values[it] > 0.0) }.map { monotoneRoot(at, ts[it - 1], ts[it]) }
+}
+
+/**
+ * The arcs of [circle] within a face whose boundary crosses it at [marks], each crossing with whether the circle, run
+ * the way u rises, goes into the face there: from each such crossing to the next. A circle crossed nowhere lies in the
+ * face whole, since no hole of a face round a tube reaches round it.
+ */
+private fun arcsWithin(circle: Circle, marks: List<Pair<Vertex, Boolean>>): List<Edge> {
+    if (marks.isEmpty()) return listOf(Vertex(circle.point(0.0)).let { Edge(circle, 0.0, TWO_PI, it, it) })
+    val sorted = marks.sortedBy { wrapped(circle.parameter(it.first.position), 0.0, TWO_PI) }
+    return sorted.indices.filter { sorted[it].second }.map { index ->
+        val (from, to) = sorted[index].first to sorted[(index + 1) % sorted.size].first
+        val start = wrapped(circle.parameter(from.position), 0.0, TWO_PI)
+        val end = wrapped(circle.parameter(to.position), start, TWO_PI).let { if (it - start < SMALL_TURN) it + TWO_PI else it }
+        Edge(circle, start, end, from, to)
+    }
+}
+
+/** Points along [use], the way it runs, its ends among them. */
+private fun samples(use: Coedge): List<Vec3> = (0..EDGE_STEPS).map {
+    use.edge.curve.point(use.startParameter + (use.endParameter - use.startParameter) * it / EDGE_STEPS)
+}
+
+/** Into how many steps an edge is looked at along. */
+private const val EDGE_STEPS = 64
+
+/** The heights a face round a tube may be parted at, as shares of the tube's radius. */
+private val LEVELS = listOf(0.0, 0.17, -0.17, 0.33, -0.33, 0.5, -0.5, 0.67, -0.67)
+
+/** An arc from a crossing round to itself, shorter than this, is the whole circle. */
+private const val SMALL_TURN = 1e-12

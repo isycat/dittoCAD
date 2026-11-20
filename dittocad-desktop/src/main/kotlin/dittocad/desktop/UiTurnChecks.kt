@@ -50,7 +50,7 @@ private const val TURN_ROW = "Turn"
 internal const val TURN_SECONDS = 30L
 
 /** A frame's time, waited between frames while the GPU draws. */
-private const val FRAME_MILLIS = 16L
+internal const val FRAME_MILLIS = 16L
 
 /** Places along an edge, as shares of it, a click to pick it is tried at: clear of its corners and the rings between. */
 internal val ALONG_EDGE = listOf(0.5, 0.3, 0.7, 0.2, 0.8)

@@ -44,12 +44,15 @@ internal fun Part.appliedAt(scope: ElementId?, steps: List<OrderStep>): List<Sel
 }
 
 /**
- * The rows of level [scope] in the order the list shows them, [applied] as they apply: those then the rest by priority,
+ * The rows of level [scope] in the order the list shows them, [given] as they apply: those then the rest by priority,
  * and each row solved before any applies right after what it builds on, the top where it builds on nothing there, and
  * before what builds on it, its priority putting it after rows of a lower one; one that lies in another such row, as a
  * sketch in a sketch, right after that one.
  */
-internal fun Part.rowsAt(scope: ElementId?, applied: List<Selection>): List<Selection> {
+internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>): List<Selection> {
+    // What this part solves first is placed below, never as an applied step: an order made for the part as it was, as
+    // one whose plane cut before an undo took the cut back, can still hold it, and the row would be listed twice.
+    val applied = given.filterNot(::solvedFirst)
     val children = elements.filter { it.parent == scope }
     val childOf = children.flatMap { child -> within(child.id).map { it to child.id } }.toMap()
     val own = features.filter { it.element == scope }

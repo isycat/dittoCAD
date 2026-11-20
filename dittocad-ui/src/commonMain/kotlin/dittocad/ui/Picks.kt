@@ -300,10 +300,19 @@ fun PartView.select(pick: Pick?, adding: Boolean = false) {
         // A face as faces are picked, the whole part while the document is looked at whole; an edge or a vertex as itself
         // wherever it is, to measure or place by from outside its part (report 592).
         is Pick.OnFace -> select(pick.key, adding)
-        is Pick.OnEdge -> select(
-            pick.key.takeIf { adding }?.let(::besidePart)
-                ?: if (adding) picked(now.faces, now.edges.toggled(pick.key), now.vertices, datums) else Selection.Edges(listOf(pick.key)),
-        )
+        is Pick.OnEdge -> {
+            // With "Select tangent edges" on in a tool that picks edges, the edges it runs on into smoothly come with it.
+            val run = session.edgesClicked(pick.key)
+            val edges = when {
+                !adding -> run
+                pick.key in now.edges -> now.edges - run.toSet()
+                else -> (now.edges + run).distinct()
+            }
+            select(
+                pick.key.takeIf { adding }?.let(::besidePart)
+                    ?: if (adding) picked(now.faces, edges, now.vertices, datums) else Selection.Edges(edges),
+            )
+        }
         is Pick.OnVertex -> select(
             if (adding) {
                 picked(now.faces, now.edges, now.vertices.toggled(pick.key), datums)

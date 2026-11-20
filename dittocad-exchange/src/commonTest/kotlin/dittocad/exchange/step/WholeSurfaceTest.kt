@@ -7,6 +7,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.isWhole
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
@@ -19,8 +20,9 @@ private const val MINOR = 1.5
 
 /**
  * A ball or a ring written as one face that only seams bound, as an assembly's balls and O-rings come (24 of them in a
- * public RC buggy file, which failed to read for them): the kernel's faces hold no seam, so it holds each as two
- * halves, parted along whole circles, and the solid has its whole volume and meshes.
+ * public RC buggy file, which failed to read for them): the seams are the surface's parameters', not edges, so it is
+ * read as one whole face with no loops and no edges, and the solid has its whole volume and meshes. Written out again,
+ * the face is bounded by its surface's seams once more, as other systems read it, and reads back as one face.
  */
 class WholeSurfaceTest {
     /** A file of one solid, its one face on [surface] bounded by [loop], with [entities] its edges. */
@@ -61,15 +63,18 @@ ENDSEC;
 END-ISO-10303-21;
 """
 
-    private fun assertWhole(text: String, volume: Double, area: Double, what: String, pieces: Int = 2) {
+    private fun assertWhole(text: String, volume: Double, area: Double, what: String) {
         val read = StepImport.read(text).single()
         assertEquals(emptyList(), read.findings, what)
-        assertEquals(pieces, read.body.faces.size, "$what: its pieces")
+        assertTrue(read.body.faces.single().isWhole && read.body.edges.isEmpty(), "$what: one whole face, no edge")
         val properties = MassProperties.of(read.body)
         assertTrue(abs(properties.volume - volume) <= volume * 1e-9, "$what: ${properties.volume} mm³, $volume")
         assertTrue(abs(properties.area - area) <= area * 1e-9, "$what: ${properties.area} mm², $area")
         val mesh = Tessellator(0.01).mesh(read.body).orThrow()
-        assertEquals(pieces, mesh.faces.count { it.triangles.isNotEmpty() }, "$what: every piece meshed")
+        assertTrue(mesh.faces.single().triangles.isNotEmpty(), "$what: meshed")
+        val again = StepImport.read(StepExport.write("again", listOf(StepSolid("again", read.body)), "2026-11-20T00:00:00")).single()
+        assertTrue(again.findings.isEmpty() && again.body.faces.single().isWhole, "$what: written and read again, one whole face")
+        assertTrue(abs(MassProperties.of(again.body).volume - volume) <= volume * 1e-9, "$what: written and read again, its volume")
         val drawn = mesh.faces.sumOf { half ->
             half.triangles.toList().chunked(3).sumOf { (a, b, c) ->
                 ((half.positions[b] - half.positions[a]) cross (half.positions[c] - half.positions[a])).length / 2
@@ -101,7 +106,6 @@ END-ISO-10303-21;
             4 * PI * RADIUS * RADIUS * RADIUS / 3,
             4 * PI * RADIUS * RADIUS,
             "a ball",
-            pieces = 3,
         )
     }
 
@@ -154,7 +158,6 @@ END-ISO-10303-21;
             4 * PI * RADIUS * RADIUS * RADIUS / 3,
             4 * PI * RADIUS * RADIUS,
             "a ball bound at its pole",
-            pieces = 3,
         )
     }
 
@@ -180,7 +183,7 @@ END-ISO-10303-21;
      * A ring so read is cut as any solid is. It was held as two halves parted along two of its tube's circles, each
      * running the whole way round the tube: 42 of 330 pockets tried over such a ring were refused, "a hole of a split
      * face lies in no region" or "no interior point of whole could be classified", as a public RC buggy file's rings
-     * were. It is held now as the kernel's own turned rings are, top and bottom.
+     * were. A cut works on it in the pieces the kernel cuts every whole face in, top and bottom.
      */
     @Test
     fun aRingBoundOnlyByItsSeamsIsCutLikeAnySolid() {
@@ -198,5 +201,29 @@ END-ISO-10303-21;
     fun aRingBoundOnlyByItsSeamsReadsWhole() {
         val volume = 2 * PI * PI * MAJOR * MINOR * MINOR
         assertWhole(seamBoundRing(), volume, 4 * PI * PI * MAJOR * MINOR, "a ring")
+    }
+
+    /**
+     * A ring so read and cut keeps one face of its torus, round its tube: notched, or cut through. Written, that face
+     * goes out as its tiles, each within one span of the torus as every reader takes a face to be, and reads back the same solid.
+     */
+    @Test
+    fun aCutRingIsOneFaceOfItsTorusAndWritesOut() {
+        val ring = StepImport.read(seamBoundRing()).single().body
+        val tools = listOf(
+            Vec3(MAJOR - 0.5, -0.5, MINOR - 0.5) to Vec3(1.0, 1.0, 1.0),
+            Vec3(MAJOR - 2 * MINOR, -0.5, -2 * MINOR) to Vec3(4 * MINOR, 1.0, 4 * MINOR),
+        )
+        tools.forEach { (corner, size) ->
+            val cut = Booleans.subtract(ring, Solids.box(size, "tool", Frame.WORLD.copy(origin = corner)).orThrow()).orThrow()
+            assertEquals(1, cut.faces.count { it.surface is dittocad.kernel.geometry.Torus }, "cut at $corner: one face of its torus")
+            val volume = MassProperties.of(cut).volume
+            val again = StepImport.read(StepExport.write("again", listOf(StepSolid("again", cut)), "2026-11-20T00:00:00")).single()
+            assertEquals(emptyList(), again.findings, "cut at $corner, written and read again")
+            assertTrue(
+                abs(MassProperties.of(again.body).volume - volume) <= volume * 1e-9,
+                "cut at $corner, written and read again: its volume",
+            )
+        }
     }
 }

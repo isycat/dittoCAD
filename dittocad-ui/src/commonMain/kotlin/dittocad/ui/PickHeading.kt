@@ -12,6 +12,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 import dittocad.model.document.BodyId
+import dittocad.model.document.ElementId
 import dittocad.model.evaluation.makerOf
 
 /**
@@ -22,9 +23,10 @@ import dittocad.model.evaluation.makerOf
 fun pickHeading(session: Session): (@Composable RowScope.() -> Unit)? {
     val (words, parent) = when (val selection = session.view.selection) {
         is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
-            session.part.featureOrNull(makerOf(face))?.let { maker ->
-                faceWords(face) to Parent(maker.name, Selection.Feature(maker.id))
-            }
+            session.compositeOf(face)?.let { faceWords(face) to compositeParent(session, it) }
+                ?: session.part.featureOrNull(makerOf(face))?.let { maker ->
+                    faceWords(face) to Parent(maker.name, Selection.Feature(maker.id))
+                }
         }
         is Selection.Edges -> selection.edges.singleOrNull()?.let { edgeWords(session, it) to parentOf(session, it.body) }
         is Selection.Vertices -> selection.vertices.singleOrNull()?.let { vertexWords(session, it) to parentOf(session, it.body) }
@@ -54,6 +56,11 @@ private data class Parent(val name: String, val selection: Selection)
 /** The volume [body] as a parent: the feature that made it, or whose tool it is, where there is one; else the volume. */
 private fun parentOf(session: Session, body: String): Parent {
     val id = BodyId(body)
+    session.compositeOf(id)?.let { return compositeParent(session, it) }
     val selection = session.part.featureOrNull(toolOf(body) ?: id.creator)?.let { Selection.Feature(it.id) } ?: Selection.Body(id)
     return Parent(bodyName(session, body), selection)
 }
+
+/** A composite seen as one solid as a parent: what its faces, edges and vertices belong to, by its name. */
+private fun compositeParent(session: Session, composite: ElementId): Parent =
+    Parent(session.part.element(composite).name, Selection.Element(composite))

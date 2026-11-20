@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.isWhole
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -13,7 +14,8 @@ import kotlin.test.assertTrue
 
 /**
  * A cylinder as tall as it is wide, both its ends filleted by its own radius: a ball. Each end's fillet is half the
- * ball round its whole rim, and the side between them is gone. It was refused as a fillet round an arc of its own radius
+ * ball round its whole rim, and the side between them is gone: the two halves are one whole face of the ball, which
+ * answers to both fillets' names. It was refused as a fillet round an arc of its own radius
  * turning half way round or more; a taller cylinder, whose side stays, came out a capsule already.
  */
 class CylinderToBallTest {
@@ -26,8 +28,9 @@ class CylinderToBallTest {
         assertEquals(4.0 / 3.0 * PI * RADIUS * RADIUS * RADIUS, properties.volume, 1e-9, "the ball's volume")
         assertEquals(4 * PI * RADIUS * RADIUS, properties.area, 1e-9, "the ball's area")
         assertTrue(properties.centroid.distanceTo(Vec3(0.0, 0.0, RADIUS)) < 1e-9, "the ball's centre: ${properties.centroid}")
-        assertEquals(2, ball.faces.size, "two halves: ${ball.faces.map { it.name }}")
-        assertTrue(ball.faces.all { it.surface is Sphere }, "both halves on the ball: ${ball.faces.map { it.surface }}")
+        val face = ball.faces.single()
+        assertTrue(face.surface is Sphere && face.isWhole, "one whole face of the ball: ${face.surface}")
+        assertEquals(2, face.origins.count { it.value.startsWith("f[") }, "both fillets' names: ${face.origins}")
     }
 
     @Test

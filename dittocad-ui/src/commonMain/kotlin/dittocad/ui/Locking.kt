@@ -6,18 +6,51 @@ import androidx.compose.material.icons.outlined.LockOpen
 import dittocad.model.document.ElementId
 import dittocad.model.document.isLocked
 import dittocad.model.document.locking
-
-/** The element selected, which Lock or Unlock acts on. */
-private fun Session.lockable(): ElementId? = (view.selection as? Selection.Element)?.id?.takeIf { it in part.elementsById }
+import dittocad.model.document.lockingPart
 
 /**
- * Locks the element selected, or unlocks it where it is locked (report 487):
- * locked, nothing it holds, however deep, nor where it stands, can be changed until it is unlocked. One undo step.
+ * What Lock or Unlock acts on: each element, volume and part selected, one or several (docs/ux-standards.md, "Every
+ * action takes the whole selection"); null where anything else is selected with them.
+ */
+private fun Session.lockable(): List<Selection>? = view.selection.items.takeIf { it.isNotEmpty() }?.takeIf { items ->
+    items.all { picked ->
+        when (picked) {
+            is Selection.Element -> picked.id in part.elementsById
+            is Selection.Feature -> part.featureOrNull(picked.id) != null
+            is Selection.Part -> picked.id in document.partsById
+            else -> false
+        }
+    }
+}
+
+/** Whether [picked] is locked itself. */
+private fun Session.lockedItself(picked: Selection): Boolean = when (picked) {
+    is Selection.Element -> part.element(picked.id).locked
+    is Selection.Feature -> part.featureOrNull(picked.id)?.locked == true
+    is Selection.Part -> document.partsById[picked.id]?.locked == true
+    else -> false
+}
+
+/** Whether Lock would unlock what is selected: every one of them is locked. */
+private fun Session.unlocks(): Boolean = lockable()?.all(::lockedItself) == true
+
+/**
+ * Locks each element, volume and part selected, or unlocks them where every one is locked (report 487; volumes and
+ * parts, owner 2026-11-20): locked, nothing it holds, however deep, nor where it stands, can be changed until it is
+ * unlocked. One undo step.
  */
 fun Session.toggleLock() {
-    val element = lockable() ?: return
-    val locked = part.element(element).locked
-    change(part.locking(element, !locked))
+    val picked = lockable() ?: return
+    val locked = !unlocks()
+    val next = picked.fold(document) { made, one ->
+        when (one) {
+            is Selection.Element -> made.updatingPart(active) { it.locking(one.id, locked) }
+            is Selection.Feature -> made.updatingPart(active) { it.locking(one.id, locked) }
+            is Selection.Part -> made.lockingPart(one.id, locked)
+            else -> made
+        }
+    }
+    changeDocument(next)
 }
 
 /** Whether [element] is locked, itself or by an element round it, as its row shows. */
@@ -32,8 +65,8 @@ internal fun lockCommand(category: String) = Command(
     forSelection = true,
     available = { workspace -> workspace.front?.let { it.view.sketch.feature == null && it.lockable() != null } == true },
     looks = { workspace ->
-        workspace.front?.lockable()?.let { element ->
-            if (workspace.front?.part?.element(element)?.locked == true) Look(UNLOCK_TITLE, Icons.Outlined.LockOpen) else null
+        workspace.front?.let { session ->
+            Look(UNLOCK_TITLE, Icons.Outlined.LockOpen).takeIf { session.unlocks() }
         }
     },
 ) { it.front?.toggleLock() }

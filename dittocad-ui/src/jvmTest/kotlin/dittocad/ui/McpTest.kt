@@ -103,7 +103,7 @@ class McpTest {
         }
         val fillet = listed.getValue(toolName(workspace.commands.first { it.id == Commands.FILLET })).getValue("inputSchema").jsonObject
         val filletInputs = fillet.getValue("properties").jsonObject
-        assertEquals(listOf("picks", "shape", "radius", "tangent_edges", "distance"), filletInputs.keys.toList())
+        assertEquals(listOf("picks", "shape", "radius", "distance"), filletInputs.keys.toList())
         assertTrue(
             filletInputs.getValue(
                 "distance",

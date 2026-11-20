@@ -40,8 +40,8 @@ class FailurePathTest {
             // The likeliest fix first, then the feature's own actions; no Undo, and no fix that only opens its value,
             // which Edit does already.
             listOf(
+                // A box's edge runs on into none: no tangent edges to add.
                 LARGEST to FixRole.FIX,
-                INCLUDE_TANGENT to FixRole.FIX,
                 "Edit ${chamfer.name}" to FixRole.EDIT,
                 "Suppress ${chamfer.name}" to FixRole.SUPPRESS,
                 "Delete ${chamfer.name}" to FixRole.DELETE,

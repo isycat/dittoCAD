@@ -17,6 +17,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.Upgrades
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,12 +103,12 @@ class BlendFacesTest {
     }
 
     /**
-     * A blend with its tangent chain (format 69) picked on one straight edge of a top rounded at one corner: it goes on
-     * round the corner's arc to the next straight edge, as picking all three would; without it the edge alone is blended
-     * (report 396).
+     * A blend saved with the tangent switch files kept until format 134 (report 396), picked on one straight edge of a
+     * top rounded at one corner: it went on round the corner's arc to the next straight edge. Opened now, it names those
+     * three edges, blends what it blended, and is written with no switch (owner, 2026-11-20).
      */
     @Test
-    fun aBlendWithItsChainFollowsTheEdgesItRunsOnInto() {
+    fun aBlendSavedWithTheTangentSwitchOpensNamingTheEdgesItTook() {
         val rounded = block.adding(
             "corner",
             BlendFeature(listOf(EdgeReference(FaceReference("F1.side0"), FaceReference("F1.side1"))), "5 mm"),
@@ -115,12 +116,25 @@ class BlendFacesTest {
         val arcFace = evaluate(rounded).bodies.getValue(BodyId("F1")).faces.single { it.name.value.startsWith("F2") }.name.value
         val first = EdgeReference(FaceReference("F1.side0"), top)
         val three = listOf(first, EdgeReference(FaceReference("F1.side1"), top), EdgeReference(FaceReference(arcFace), top))
-        val chained = rounded.blending(BlendFeature(listOf(first), "1 mm", chain = true))
-        assertNear(volume(rounded.blending(BlendFeature(three, "1 mm"))), volume(chained), "the edge and those it runs on into")
-        val alone = volume(rounded.blending(BlendFeature(listOf(first), "1 mm")))
-        assertTrue(volume(chained) < alone, "the chain takes more than the edge alone: ${volume(chained)}, $alone")
-        val text = DocumentFormat.encode(Document.of(chained))
-        assertTrue("\"chain\"" in text, "a chain is written")
-        assertEquals(chained, DocumentFormat.decode(text).parts.single())
+        // As a file of format 133 wrote it, with the switch on.
+        val old = rounded.blending(BlendFeature(listOf(first), "1 mm", tangentFromOldFile = true))
+        val text = DocumentFormat.encode(Document.of(old))
+        assertTrue("\"chain\"" in text, "as the old file had it")
+        val written = Regex("\"version\":\\s*${Document.VERSION}").replace(text, "\"version\": 133")
+        val opened = DocumentFormat.decode(written)
+        assertEquals(133, opened.upgradeFrom, "an old file with the switch is written anew once evaluated")
+        val read = opened.parts.single()
+        val upgraded = Upgrades.of(read, evaluate(read), 133)
+        val blend = upgraded.features.last().definition as BlendFeature
+        assertEquals(
+            three.map {
+                setOf(it.first, it.second)
+            }.toSet(),
+            blend.edges.map { setOf(it.first, it.second) }.toSet(),
+            "each edge named",
+        )
+        assertNear(volume(rounded.blending(BlendFeature(three, "1 mm"))), volume(read), "the old file blends the three")
+        assertNear(volume(read), volume(upgraded), "and blends them still")
+        assertTrue("\"chain\"" !in DocumentFormat.encode(Document.of(upgraded)), "no switch is written")
     }
 }

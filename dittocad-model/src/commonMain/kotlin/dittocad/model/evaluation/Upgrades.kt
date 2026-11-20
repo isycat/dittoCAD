@@ -37,7 +37,8 @@ object Upgrades {
     fun of(part: Part, evaluation: Evaluation, from: Int): Part {
         val turned = if (from < LINES_IN_ELEMENTS) Lines(part, evaluation).upgraded() else part
         val looped = if (from < CHAINS) Loops(turned, evaluation).upgraded() else turned
-        return if (from < AFTER_COMPOSITES) afterComposites(looped, evaluation) else looped
+        val named = if (from < TANGENTS_NAMED) TangentsNamed(looped, evaluation).upgraded() else looped
+        return if (from < AFTER_COMPOSITES) afterComposites(named, evaluation) else named
     }
 
     /**
@@ -54,6 +55,23 @@ object Upgrades {
     private const val AFTER_COMPOSITES = 128
     private const val LINES_IN_ELEMENTS = 121
     private const val CHAINS = 119
+    private const val TANGENTS_NAMED = 134
+}
+
+/**
+ * Blends saved with the switch that took every edge their own run on into smoothly (format 134 ended it, owner
+ * 2026-11-20): each written with those edges named ([TangentEdges]), so it blends the edges it blended.
+ */
+private class TangentsNamed(private val part: Part, private val evaluation: Evaluation) {
+    fun upgraded(): Part = part.copy(
+        features = part.features.map { feature ->
+            val blend = (feature.definition as? BlendFeature)?.takeIf { it.tangentFromOldFile }
+            val named = blend?.let {
+                it.copy(edges = it.edges + TangentEdges.of(part, evaluation, feature, it), tangentFromOldFile = false)
+            }
+            named?.let { feature.copy(definition = it) } ?: feature
+        },
+    )
 }
 
 /**

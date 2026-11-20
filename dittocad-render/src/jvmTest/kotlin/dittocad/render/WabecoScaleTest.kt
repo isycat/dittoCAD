@@ -14,16 +14,9 @@ import dittocad.viewport.ModelFrame
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
-import org.jetbrains.skia.ColorAlphaType
-import org.jetbrains.skia.ColorType
-import org.jetbrains.skia.ImageInfo
-import org.jetbrains.skia.Surface
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.measureTime
 
 /** The owner's Wabeco support, as the viewport sees it: 58 bodies. */
 private const val BODIES = 58
@@ -33,15 +26,9 @@ private const val WIDTH = 3840
 private const val HEIGHT = 2160
 
 /**
- * The longest a 4K frame of a model of Wabeco's size may take on the readback display, drawn and read back into the
- * frame's pixels: ten times the 12 ms the machine this was written on measures, so a slower machine passes and a
- * return of per-frame meshing or sorting, which takes seconds, does not.
- */
-private val FRAME_BUDGET = 120.milliseconds
-
-/**
- * The GPU view on a model of Wabeco's size: 58 bodies with curved faces, over 360,000 triangles. Turning the view or
- * lighting a face draws again without uploading a mesh; changing one body uploads that body's alone.
+ * The GPU view on a model of Wabeco's size: 58 bodies with curved faces, over 350,000 triangles. Turning the view or
+ * lighting a face draws again without uploading a mesh; changing one body uploads that body's alone. The work is
+ * counted, never timed: a return of per-frame meshing or slot writing shows in the counts on any machine.
  */
 class WabecoScaleTest {
     private fun part(index: Int): SceneBody {
@@ -63,8 +50,6 @@ class WabecoScaleTest {
     private fun frame(scene: Scene, camera: Camera, look: Look) =
         ModelFrame(scene, emptyList(), look, Framing(camera, WIDTH, HEIGHT), Backdrop(BACKGROUND, null), emptyList())
 
-    private fun median(times: List<Duration>) = times.sorted()[times.size / 2]
-
     @Test
     fun turningLightingAndChangingOneBodyUploadOnlyWhatChanged() {
         assertTrue(triangles > 300_000, "the model has only $triangles triangles")
@@ -72,36 +57,48 @@ class WabecoScaleTest {
         view.imageOf(frame(scene, camera, plain))
         assertEquals(BODIES, view.uploads, "the first frame uploads each body once")
 
-        val turns = (1..9).map { step ->
-            measureTime { view.imageOf(frame(scene, camera.orbited(0.01 * step, 0.0), plain)) }
+        // The GPU's own work, counted: what it is given, what is written for it and how many draws the bodies take.
+        val gpu = OffscreenView().apply { drawOnly(frame(scene, camera, plain)) }
+        val draws = gpu.bodyDraws
+        assertTrue(draws < BODIES, "the $BODIES bodies take $draws draws a frame: one a body or more")
+        val first = Counted.of(gpu)
+
+        repeat(TURNS) { step ->
+            val turned = frame(scene, camera.orbited(0.01 * (step + 1), 0.0), plain)
+            view.imageOf(turned)
+            gpu.drawOnly(turned)
         }
         assertEquals(BODIES, view.uploads, "turning the view uploads nothing")
+        assertEquals(first, Counted.of(gpu), "turning the view $TURNS times gives the GPU nothing new and writes nothing for it")
+        assertEquals(draws, gpu.bodyDraws, "a turned view takes the draws it took")
 
         val lit = Look(List(scene.faces.size + 1) { if (it == 5) Mark(Rgb(80, 140, 230), 0.4) else null }, Rgb(14, 15, 18), 1.5)
-        val lighting = measureTime { view.imageOf(frame(scene, camera, lit)) }
+        view.imageOf(frame(scene, camera, lit))
+        gpu.drawOnly(frame(scene, camera, lit))
         assertEquals(BODIES, view.uploads, "lighting a face uploads nothing")
+        assertEquals(
+            first.copy(faceStateWrites = first.faceStateWrites + 1, stateUploads = first.stateUploads + 1),
+            Counted.of(gpu),
+            "lighting a face writes that face's state alone and gives the states to the GPU once",
+        )
 
         val changed = Scene(listOf(part(BODIES)) + bodies.drop(1))
-        val changing = measureTime { view.imageOf(frame(changed, camera, plain)) }
+        view.imageOf(frame(changed, camera, plain))
         assertEquals(BODIES + 1, view.uploads, "changing one body uploads that body alone")
 
         val again = view.frames
         view.imageOf(frame(changed, camera, plain))
         assertEquals(again, view.frames, "the same frame asked again is not drawn again")
+        println("GPU view, $BODIES bodies, $triangles triangles, ${WIDTH}x$HEIGHT: $draws draws a frame for the bodies")
+    }
 
-        // What the readback display adds to the GPU's own drawing, and what showing the frame on a canvas costs.
-        val drawing = (1..5).map { step -> measureTime { view.imageOf(frame(changed, camera.orbited(-0.01 * step, 0.0), plain)) } }
-        val image = view.imageOf(frame(changed, camera, plain))
-        val canvas = Surface.makeRaster(ImageInfo(WIDTH, HEIGHT, ColorType.BGRA_8888, ColorAlphaType.PREMUL))
-        val showing = (1..5).map { measureTime { canvas.canvas.drawImage(image, 0f, 0f) } }
-        val gpu = OffscreenView().apply { drawOnly(frame(changed, camera, plain)) }
-        val gpuOnly = (1..5).map { step -> measureTime { gpu.drawOnly(frame(changed, camera.orbited(0.02 * step, 0.0), plain)) } }
-        println(
-            "GPU view, $BODIES bodies, $triangles triangles, ${WIDTH}x$HEIGHT: turn ${median(turns)} (median of ${turns.size}), " +
-                "light a face $lighting, change one body $changing, frames again ${median(drawing)}, " +
-                "of which the GPU without readback ${median(gpuOnly)}, frame drawn on a CPU canvas ${median(showing)}",
-        )
-        assertTrue(median(turns) < FRAME_BUDGET, "a turn takes ${median(turns)}, over $FRAME_BUDGET")
-        assertTrue(lighting < FRAME_BUDGET, "lighting a face takes $lighting, over $FRAME_BUDGET")
+    /** What a view has given the GPU and written for it so far: meshes, slots, faces' states and their uploads. */
+    private data class Counted(val uploads: Int, val slotWrites: Int, val faceStateWrites: Int, val stateUploads: Int) {
+        companion object {
+            fun of(view: OffscreenView) = Counted(view.uploads, view.slotWrites, view.faceStateWrites, view.stateUploads)
+        }
     }
 }
+
+/** How many times the view is turned. */
+private const val TURNS = 9

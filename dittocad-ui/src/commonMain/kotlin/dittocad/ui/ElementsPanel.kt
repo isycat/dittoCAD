@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -156,6 +157,9 @@ const val ASSEMBLY_ROW = "assembly-row"
 
 /** The tag of a locked element's lock on its row. */
 const val LOCK_MARK = "lock-mark"
+
+/** The tag of an unlocked element's open lock on its row, which locks it. */
+const val LOCK_BUTTON = "lock-button"
 const val IMPORT_MARK = "import-mark"
 
 /** What an imported part's mark says: where it came from, and where it is changed. */
@@ -445,6 +449,8 @@ private fun PartRow(session: Session, row: ListRow.OfPart) {
                 openFile(from.file)
             }
         }
+        val locked = remember(session, id) { derivedStateOf { session.document.partsById[id]?.locked == true } }.value
+        LockButton(session, Selection.Part(id), locked)
         if (!editing && row.imported == null) PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enterPart(id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
@@ -520,7 +526,7 @@ internal sealed interface ListRow {
         // A part holds what makes it, always: it folds, and opening one not being edited opens it for editing.
         override val fold: Boolean = false,
     ) : ListRow {
-        override val key get() = "part:${id.value}"
+        override val key = "part:${id.value}"
         override val stands get() = Selection.Part(id)
     }
 
@@ -536,12 +542,12 @@ internal sealed interface ListRow {
         val source: String?,
         val editing: Boolean = false,
     ) : ListRow {
-        override val key get() = "assembly:${id.value}"
+        override val key = "assembly:${id.value}"
         override val stands get() = Selection.Assembly(id)
     }
 
     data class OfDrawing(val drawing: Drawing) : ListRow {
-        override val key get() = "drawing:${drawing.id}"
+        override val key = "drawing:${drawing.id}"
         override val stands: Selection? get() = null
         override val depth get() = 0
         override val fold: Boolean? get() = null
@@ -552,7 +558,7 @@ internal sealed interface ListRow {
      * for the source's, as an edit of the instance is made on the source.
      */
     data class Proxied(val row: ListRow, val via: ElementId) : ListRow {
-        override val key get() = "via:${via.value}:${row.key}"
+        override val key = "via:${via.value}:${row.key}"
         override val stands get() = row.stands
         override val depth get() = row.depth
         override val fold get() = row.fold
@@ -569,7 +575,7 @@ internal sealed interface ListRow {
      * nothing.
      */
     data class InPart(val row: ListRow, val part: PartId) : ListRow {
-        override val key get() = "in:${part.value}:${row.key}"
+        override val key = "in:${part.value}:${row.key}"
         override val stands: Selection? get() = null
         override val depth get() = row.depth
         override val fold get() = row.fold
@@ -578,14 +584,14 @@ internal sealed interface ListRow {
     }
 
     data class OfElement(val element: Element, override val depth: Int, override val fold: Boolean?) : ListRow {
-        override val key get() = "element:${element.id.value}"
+        override val key = "element:${element.id.value}"
         override val stands get() = Selection.Element(element.id)
     }
 
     /** A volume's row, a sketch's among them, [depth] steps in; [lines], the sketch open, lists what it is drawn of. */
     data class OfVolume(val id: FeatureId, override val depth: Int, val lines: Boolean = false, override val fold: Boolean? = null) :
         ListRow {
-        override val key get() = "volume:${id.value}"
+        override val key = "volume:${id.value}"
         override val stands get() = Selection.Feature(id)
 
         override fun folding(open: Boolean) = copy(fold = open)
@@ -599,7 +605,7 @@ internal sealed interface ListRow {
         val side: String,
         override val fold: Boolean? = null,
     ) : ListRow {
-        override val key get() = "pieces:$side"
+        override val key = "pieces:$side"
         override val stands get() = Selection.Bodies(pieces)
 
         override fun folding(open: Boolean) = copy(fold = open)
@@ -617,13 +623,13 @@ internal sealed interface ListRow {
         override val stands: Selection.Faces,
         override val depth: Int,
     ) : ListRow {
-        override val key get() = "half:${blend.value}:${at.value}"
+        override val key = "half:${blend.value}:${at.value}"
         override val fold: Boolean? get() = null
     }
 
     /** A derived volume, one piece of a split, named [name]. */
     data class OfPiece(val piece: BodyId, val name: String, override val depth: Int, override val fold: Boolean? = null) : ListRow {
-        override val key get() = "piece:${piece.value}"
+        override val key = "piece:${piece.value}"
         override val stands get() = Selection.Body(piece)
 
         override fun folding(open: Boolean) = copy(fold = open)
@@ -849,29 +855,57 @@ private fun assemblyLevel(
     depth: Int,
     // A part's rows, [depth] deep: the one edited's, or another's, read only.
     partLevel: (ListedPart, Int) -> List<ListRow>,
-): List<ListRow> = listing.members[at].orEmpty().flatMap { member ->
-    when (member) {
-        is ListedPart -> {
-            val editing = member.id == listing.editing
-            val key = "part:${member.id.value}"
-            // The part edited stands open until folded; every other folded until opened, its rows then read only.
-            val open = if (editing) folds.folded[key] != true else folds.openedIn[key] == true
-            listOf(ListRow.OfPart(member.id, member.name, editing, depth, member.source, member.imported, open)) +
-                if (open) partLevel(member, depth + 1) else emptyList()
-        }
-        is ListedAssembly -> {
-            val open = folds.folded["assembly:${member.id.value}"] != true
-            listOf(
-                ListRow.OfAssembly(
-                    member.id,
-                    member.name,
-                    depth,
-                    open,
-                    member.source,
-                    member.id == listing.assembly && listing.editing == null,
-                ),
-            ) +
-                if (open) assemblyLevel(listing, folds, member.id, depth + 1, partLevel) else emptyList()
+): List<ListRow> {
+    val made = HashMap<ListedPart, ListRow.OfPart>()
+    return ArrayList<ListRow>().also { rows ->
+        assemblyLevelInto(rows, LevelAsked(listing, folds, partLevel, partRowsMade, made), at, depth)
+        partRowsMade = made
+    }
+}
+
+/** What every level of [assemblyLevel] is listed with, and the part rows listed last and now. */
+private class LevelAsked(
+    val listing: Listing,
+    val folds: Folds,
+    val partLevel: (ListedPart, Int) -> List<ListRow>,
+    val before: Map<ListedPart, ListRow.OfPart>,
+    val made: MutableMap<ListedPart, ListRow.OfPart>,
+)
+
+// Each part's row as last listed: a part listed as it was is listed by the same row, its key made once, not once an
+// edit (the RC buggy's 642, each step of a drag, 2026-11-20). Read and written on the window's thread alone.
+private var partRowsMade: Map<ListedPart, ListRow.OfPart> = emptyMap()
+
+private fun assemblyLevelInto(rows: MutableList<ListRow>, asked: LevelAsked, at: AssemblyId?, depth: Int) {
+    val (listing, folds) = asked.listing to asked.folds
+    for (member in listing.members[at].orEmpty()) {
+        when (member) {
+            is ListedPart -> {
+                val editing = member.id == listing.editing
+                val was = asked.before[member]
+                val key = was?.key ?: "part:${member.id.value}"
+                // The part edited stands open until folded; every other folded until opened, its rows then read only.
+                val open = if (editing) folds.folded[key] != true else folds.openedIn[key] == true
+                val row = was?.takeIf { it.editing == editing && it.depth == depth && it.fold == open }
+                    ?: ListRow.OfPart(member.id, member.name, editing, depth, member.source, member.imported, open)
+                asked.made[member] = row
+                rows.add(row)
+                if (open) rows.addAll(asked.partLevel(member, depth + 1))
+            }
+            is ListedAssembly -> {
+                val open = folds.folded["assembly:${member.id.value}"] != true
+                rows.add(
+                    ListRow.OfAssembly(
+                        member.id,
+                        member.name,
+                        depth,
+                        open,
+                        member.source,
+                        member.id == listing.assembly && listing.editing == null,
+                    ),
+                )
+                if (open) assemblyLevelInto(rows, asked, member.id, depth + 1)
+            }
         }
     }
 }
@@ -1032,13 +1066,7 @@ private fun ElementRow(session: Session, row: ListRow.OfElement) {
                 RowIcon(Icons.Outlined.Link, MaterialTheme.colorScheme.onSurfaceVariant, instanceCaption(source))
             }
         }
-        // A locked element says so on its row, and the lock unlocks it (owner report 487).
-        if (state.locked) {
-            PanelButton(Icons.Outlined.Lock, UNLOCK_TITLE, modifier = Modifier.testTag(LOCK_MARK)) {
-                session.view.select(Selection.Element(element.id))
-                session.toggleLock()
-            }
-        }
+        LockButton(session, Selection.Element(element.id), state.locked)
         PanelButton(Icons.Outlined.Edit, "Edit") { session.view.enter(element.id) }
         RowEnd { Visibility(session, shown, hidden) }
     }
@@ -1139,6 +1167,7 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
         }
         // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
         state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
+        LockButton(session, Selection.Feature(feature.id), feature.locked)
         Caption(kindOf(feature, way))
         RowEnd {
             val holds = feature.definition as? FaceConstraintFeature
@@ -1348,6 +1377,25 @@ private fun FoldButton(open: Boolean, toggle: () -> Unit) {
         modifier = Modifier.testTag(ROW_FOLD),
         onClick = toggle,
     )
+}
+
+/**
+ * The lock on a row of anything lockable, an element, a volume or a part, the same on each (report 487; owner,
+ * 2026-11-20): closed where it is locked, a click unlocking it; open on the row selected where it is not, a click
+ * locking it, so every row is not crowded with locks.
+ */
+@Composable
+private fun LockButton(session: Session, row: Selection, locked: Boolean) {
+    val selected = remember(session, row) { derivedStateOf { session.view.selection == row } }.value
+    if (!locked && !selected) return
+    PanelButton(
+        if (locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+        if (locked) UNLOCK_TITLE else LOCK_TITLE,
+        modifier = Modifier.testTag(if (locked) LOCK_MARK else LOCK_BUTTON),
+    ) {
+        session.view.select(row)
+        session.toggleLock()
+    }
 }
 
 /**

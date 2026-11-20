@@ -1,18 +1,30 @@
 package dittocad.model.document
 
 /**
- * The locked element [next] changes from this part, where it changes one (report 487): an element locked in both whose
- * features or elements, however deep, or whose own place, are not as they were. Locking and unlocking change nothing it
- * guards, and nor does a rename. Null where every locked element is as it was.
+ * The name of the locked element or volume [next] changes from this part, where it changes one (report 487; volumes,
+ * owner 2026-11-20): an element locked in both whose features or elements, however deep, or whose own place, are not as
+ * they were; a volume locked in both that is not as it was, or whose sketches are not. Locking and unlocking change
+ * nothing a lock guards, and nor does a rename. Null where every locked one is as it was.
  */
-fun Part.lockedChanged(next: Part): Element? = elements.filter { it.locked }.firstOrNull { element ->
+fun Part.lockedChanged(next: Part): String? = elements.filter { it.locked }.firstOrNull { element ->
     val after = next.elementsById[element.id]
     when {
         after == null -> true
         !after.locked -> false
         else -> guarded(element.id) != next.guarded(element.id)
     }
-}
+}?.name ?: features.filter { it.locked }.firstOrNull { feature ->
+    val after = next.featureOrNull(feature.id)
+    when {
+        after == null -> true
+        !after.locked -> false
+        else -> guarded(feature) != next.guarded(after)
+    }
+}?.name
+
+/** What a lock on volume [feature] keeps as it is: the feature but for its name and lock, and the sketches it is made from. */
+private fun Part.guarded(feature: Feature): Pair<Feature, List<Feature?>> =
+    feature.copy(name = "", locked = false) to feature.definition.sketchesRead.map(::featureOrNull)
 
 /** What a lock on [element] keeps as it is: the element but for its name and lock, and all it holds, however deep. */
 private fun Part.guarded(element: ElementId): Pair<List<Element>, List<Feature>> {
@@ -27,3 +39,28 @@ fun Part.locking(element: ElementId, locked: Boolean): Part =
 
 /** Whether [element] is locked, itself or by an element round it. */
 fun Part.isLocked(element: ElementId): Boolean = (listOf(element) + ancestors(element)).any { elementsById[it]?.locked == true }
+
+/** The part with volume [feature] locked or, where [locked] is false, unlocked. */
+fun Part.locking(feature: FeatureId, locked: Boolean): Part =
+    copy(features = features.map { if (it.id == feature) it.copy(locked = locked) else it })
+
+/** Whether volume [feature] is locked, itself or by an element round it. */
+fun Part.isLocked(feature: FeatureId): Boolean = featureOrNull(feature)?.let { it.locked || it.element?.let(::isLocked) == true } == true
+
+/**
+ * The name of the locked part [next] changes from this document, where it changes one (owner, 2026-11-20): a part locked
+ * in both that holds anything but as it did, or stands anywhere but where it stood. Locking and unlocking it change nothing
+ * its lock guards, and nor does a rename. Null where every locked part is as it was.
+ */
+fun Document.lockedPartChanged(next: Document): String? = parts.filter { it.locked }.firstOrNull { part ->
+    val after = next.partsById[part.id]
+    when {
+        after == null -> true
+        !after.locked -> false
+        else -> part.copy(name = "", locked = false) != after.copy(name = "", locked = false) ||
+            placesByPart[part.id] != next.placesByPart[part.id]
+    }
+}?.name
+
+/** The document with part [part] locked or, where [locked] is false, unlocked. */
+fun Document.lockingPart(part: PartId, locked: Boolean): Document = updatingPart(part) { it.copy(locked = locked) }

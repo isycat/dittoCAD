@@ -77,6 +77,9 @@ private const val FRAME_NANOS = 16_000_000L
 /** The longest one step may take: a frame, a click, a hover or a drag step. Longer is a freeze. */
 private const val STEP_SECONDS = 10L
 
+// How many places beside the model the orbit tries before every one is found on a handle.
+private const val HANDLE_TRIES = 40
+
 /** The longest opening a file may take. */
 private const val OPEN_SECONDS = 120L
 
@@ -327,7 +330,14 @@ internal class UiRun(
         // The orbit goes down beside the model, never on it: the face the click picked has a handle there, and a drag
         // from it pulls the face, which on a large model the engine takes seconds over, instead of turning the view
         // (the RC buggy's check failed so, now and then, as the edit came in late or not at all).
-        val from = step("a point beside the model") { emptyPoint(before) } ?: fail("$name: no pixel beside the model to orbit from")
+        // Nor on a handle: the part the click picked shows its move handle, whose plane squares stand beside it, over
+        // the background, and a press there takes hold of the handle and turns nothing.
+        val beside = step("the points beside the model") { emptyPoints(before) }
+        val from = beside.take(HANDLE_TRIES).firstOrNull { point ->
+            step("pointing at $point") { move(point, pressed = false) }
+            frame("the frame pointing at $point")
+            step("what is under $point") { workspace.front?.view?.overHandle } == null
+        } ?: fail("$name: no pixel beside the model, off every handle, to orbit from")
         val camera = step("the camera before the orbit") { workspace.front?.view?.camera }
         step("the orbit's press") { press(from) }
         repeat(DRAG_STEPS) { i ->
@@ -853,15 +863,15 @@ private fun covered(image: Image): Double {
     return looked.count { (x, y) -> coloured(pixels.getColor(x, y)) }.toDouble() / looked.size
 }
 
-/** A pixel of the model view beside the model, nearest the window's middle, in [image]: see [emptyPoint]. */
-private fun UiRun.emptyPoint(image: Image): Offset? {
+/** The pixels of the model view beside the model, nearest the window's middle first, in [image]: see [emptyPoints]. */
+private fun UiRun.emptyPoints(image: Image): Sequence<Offset> {
     val pixels = pixelsOf(image)
-    val session = workspace.front ?: return null
+    val session = workspace.front ?: return emptySequence()
     val bounds = modelViewBounds()
     val (width, height) = bounds.width.toInt() to bounds.height.toInt()
     val picking = Picking(session.view.drawing.scene)
     val camera = session.view.camera
-    return emptyPoint(
+    return emptyPoints(
         middle().map { (x, y) -> Offset(x.toFloat(), y.toFloat()) },
         Offset(UI_WIDTH / 2f, UI_HEIGHT / 2f),
         onModel = { at ->
@@ -873,13 +883,17 @@ private fun UiRun.emptyPoint(image: Image): Offset? {
 }
 
 /**
- * Of [points], the one nearest [centre] that [onModel] says no face of the model is under and [plain] says shows no
+ * Of [points], those, nearest [centre] first, that [onModel] says no face of the model is under and [plain] says shows no
  * colour of its own, as the view's background beside the model does. What the model is under is asked of its geometry,
  * never guessed from its colour: a dark, metallic material's shaded side is as grey as the background (the default
  * material of 2026-11-19 made the orbit press land on the RC buggy, which pulled a face instead of turning the view).
  */
+internal fun emptyPoints(points: List<Offset>, centre: Offset, onModel: (Offset) -> Boolean, plain: (Offset) -> Boolean): Sequence<Offset> =
+    points.sortedBy { (it - centre).getDistanceSquared() }.asSequence().filter { plain(it) && !onModel(it) }
+
+/** The one of [emptyPoints] nearest [centre]. */
 internal fun emptyPoint(points: List<Offset>, centre: Offset, onModel: (Offset) -> Boolean, plain: (Offset) -> Boolean): Offset? =
-    points.sortedBy { (it - centre).getDistanceSquared() }.firstOrNull { plain(it) && !onModel(it) }
+    emptyPoints(points, centre, onModel, plain).firstOrNull()
 
 /** A pixel of the model nearest the window's middle. */
 private fun modelPoint(image: Image): Offset? {

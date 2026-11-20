@@ -17,8 +17,11 @@ sealed interface Copied {
     /** Whether it can be pasted where [workspace] is now. */
     fun pastesIn(workspace: Workspace): Boolean
 
-    /** Pastes it where [workspace] is now, and picks what was pasted. */
+    /** Pastes it where [workspace] is now, and picks what was pasted: a linked instance wherever one can stand. */
     fun pasteIn(workspace: Workspace)
+
+    /** Pastes it where [workspace] is now as a copy of its own, linked to nothing, and picks what was pasted. */
+    fun pasteCopyIn(workspace: Workspace) = pasteIn(workspace)
 }
 
 /**

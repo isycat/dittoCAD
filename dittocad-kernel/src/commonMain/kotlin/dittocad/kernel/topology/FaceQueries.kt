@@ -193,25 +193,6 @@ private fun Face.swollen(rim: Aabb, points: List<Vec3>): Aabb {
     }.fold(rim, Aabb::including)
 }
 
-/**
- * Whether the face holds the point its surface closes to at [closing], a cone's apex or a sphere's pole: whether it
- * holds the surface beside it, a little way off it round the axis. The point itself has no u of its own, and is
- * found on no face: a drill point's cone, whole, was boxed from its rim alone, and a ray from under the point passed
- * through it uncounted, so a block drilled blind was found to hold nothing below its hole (report 405).
- */
-private fun Face.holds(closing: Closing, rim: Aabb): Boolean {
-    val step = (if (surface is Cone) rim.size.length else 1.0) * CLOSING_STEP * (if (closing.highest == true) -1.0 else 1.0)
-    return (0 until CLOSING_SIDES).any { k ->
-        locate(surface.point(Vec2(TWO_PI * k / CLOSING_SIDES, closing.level + step)), Tolerance.DEFAULT) == Containment.INSIDE
-    }
-}
-
-/** How far off a point a surface closes to, as a share of its face's size or in radians, the surface is looked at beside it. */
-private const val CLOSING_STEP = 1e-4
-
-/** How many places round the axis the surface is looked at beside such a point. */
-private const val CLOSING_SIDES = 4
-
 /** Where the torus turns back along [axis]: its highest and lowest points along it and the two saddles between. */
 private fun Torus.turningPoints(axis: Vec3): List<Vec3> {
     val along = axis dot frame.z
@@ -223,6 +204,7 @@ private fun Torus.turningPoints(axis: Vec3): List<Vec3> {
 
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
 fun Face.locate(p: Vec3, tolerance: Tolerance): Containment = when {
+    isWhole -> Containment.INSIDE
     edges.any { it.bounds.contains(p, tolerance.linear) && it.distanceTo(p) <= tolerance.linear } -> Containment.BOUNDARY
     holds(p, tolerance) -> Containment.INSIDE
     else -> Containment.OUTSIDE
@@ -233,6 +215,8 @@ fun Face.locate(p: Vec3, tolerance: Tolerance): Containment = when {
  * cross a line through it across the face, counted beyond it.
  */
 internal fun Face.holds(p: Vec3, tolerance: Tolerance): Boolean {
+    if (isWhole) return true
+    if (tiled) return tiles.any { it.locate(p, tolerance) != Containment.OUTSIDE }
     val uv = surface.parameters(p)
     // A set-back corner's face is its whole patch.
     (surface as? SetbackPatch)?.let { return it.inside(uv) }
@@ -272,6 +256,7 @@ private fun Face.heldPole(): Closing? {
  * across the face, then its thirds, so a face whose middles all lie on one line still has points off it.
  */
 internal fun Face.interiorPoints(): List<Vec3> {
+    if (tiled) return tiles.flatMap { it.interiorPoints() }
     (surface as? SetbackPatch)?.let { return it.interior() }
     if (surface.splineBase != null) return rim.interior()
     val (low, high) = scanRange()
@@ -351,12 +336,12 @@ internal class ParameterRim(
     /** Whether the face holds the side of the surface its v rises to, so that a line up from a point leaves it there. */
     val heldAbove: Boolean get() = held != null && held >= reach.second.y
 
-    private val low = pieces.minOf { minOf(it.start.x, it.end.x) }
-    private val high = pieces.maxOf { maxOf(it.start.x, it.end.x) }
+    private val low = pieces.minOfOrNull { minOf(it.start.x, it.end.x) } ?: 0.0
+    private val high = pieces.maxOfOrNull { maxOf(it.start.x, it.end.x) } ?: 0.0
 
-    /** The least u and v the boundary is drawn at, and the greatest. */
-    val reach: Pair<Vec2, Vec2> =
-        Vec2(low, pieces.minOf { minOf(it.start.y, it.end.y) }) to Vec2(high, pieces.maxOf { maxOf(it.start.y, it.end.y) })
+    /** The least u and v the boundary is drawn at, and the greatest: none for a whole face, which has no boundary. */
+    val reach: Pair<Vec2, Vec2> = Vec2(low, pieces.minOfOrNull { minOf(it.start.y, it.end.y) } ?: 0.0) to
+        Vec2(high, pieces.maxOfOrNull { maxOf(it.start.y, it.end.y) } ?: 0.0)
 
     /** Each loop on a surface that repeats: the v it closes at, where it began, and the whole turns it closes on. */
     val closes: List<Pair<Double, Int>> get() = pieces.mapNotNull { piece -> piece.closing?.let { piece.end.y to it.turns } }

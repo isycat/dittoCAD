@@ -862,6 +862,8 @@ data class Feature(
     val faceRotations: List<FaceRotation> = emptyList(),
     /** The locations of faces it makes, attributes of what it makes, applied before their rotations. Format 126. */
     val faceLocations: List<FaceLocation> = emptyList(),
+    /** Where locked, it, the sketches it is made from and where it stands are kept until it is unlocked. Format 133. */
+    val locked: Boolean = false,
 ) : Located {
     override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Feature =
         copy(location = location, rotation = rotation, origin = origin)
@@ -934,6 +936,8 @@ data class Part(
     // Whether where it overlaps other parts is meant, as a press fit or a spring is: no warning says so (report 573).
     val ignoreOverlaps: Boolean = false,
     val place: Int = 0,
+    // Where locked, all it holds and where it stands are kept until it is unlocked (owner, 2026-11-20). Format 133.
+    val locked: Boolean = false,
 ) {
     // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
     // and per face.
@@ -1188,8 +1192,10 @@ data class Document(
         // joined solid made after the composite. Version 129 a blend's halves a cut
         // divided, each linked to its size or unlinked with its own. Version 130 a material's emissive intensity, its glow
         // that many times its colour, 1 where it does not say. Version 131 a sweep's path either a sketch's curves or the
-        // part's edges, said by its kind; one before it was a sketch's curves.
-        const val VERSION = 131
+        // part's edges, said by its kind; one before it was a sketch's curves. Version 133 a volume and a part lockable,
+        // as an element is; unlocked where it does not say. Version 134 no blend with a switch for the edges its own run on
+        // into smoothly: each such edge named.
+        const val VERSION = 134
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

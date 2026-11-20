@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentPaste
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
@@ -109,9 +111,9 @@ private fun Session.ownedBy(volume: Feature): List<Feature> {
 }
 
 /**
- * A part, an assembly or an element copied (owner, 2026-11-18): pasted in the
- * document it was copied from, as a linked instance of it beside it, as Copy as instance places one; pasted anywhere
- * else, where it cannot be linked, as [copy], a copy of its own. Duplicate stays a copy of its own everywhere.
+ * A part, an assembly or an element copied (owner, 2026-11-18): Paste, in the document it was copied from, places a
+ * linked instance of it beside it, as Copy as instance places one; pasted anywhere else, where it cannot be linked, and
+ * by Paste as copy everywhere (owner, 2026-11-20), it is [copy], a copy of its own. Duplicate stays a copy of its own.
  */
 class CopiedForInstance(private val from: Session, private val picked: Selection, private val copy: Copied?) : Copied {
     private fun instances(workspace: Workspace) = workspace.front === from && from.canInstance(picked)
@@ -119,6 +121,8 @@ class CopiedForInstance(private val from: Session, private val picked: Selection
     override fun pastesIn(workspace: Workspace) = instances(workspace) || copy?.pastesIn(workspace) == true
 
     override fun pasteIn(workspace: Workspace) = if (instances(workspace)) from.instanceOf(picked) else copy?.pasteIn(workspace) ?: Unit
+
+    override fun pasteCopyIn(workspace: Workspace) = copy?.pasteIn(workspace) ?: Unit
 }
 
 /** What Copy keeps of what is picked where [this] is: what can be placed again as an instance, as one, else [copyPicked]'s copy. */
@@ -147,6 +151,11 @@ class CopiedSeveral(private val from: Session, private val each: List<Copied>) :
         val session = workspace.front ?: from
         session.eachPicking(each) { it.pasteIn(workspace) }
     }
+
+    override fun pasteCopyIn(workspace: Workspace) {
+        val session = workspace.front ?: from
+        session.eachPicking(each) { it.pasteCopyIn(workspace) }
+    }
 }
 
 /**
@@ -163,3 +172,18 @@ internal fun <T> Session.eachPicking(things: List<T>, act: (T) -> Unit) {
     view.renaming = null
     view.select(made.singleOrNull() ?: Selection.Rows(made.flatMap { it.rows }))
 }
+
+/** The id of Paste as copy. */
+const val PASTE_AS_COPY = "edit.paste-as-copy"
+
+/**
+ * Paste as copy, listed under [category]: what was copied pasted as copies of their own, linked to nothing, where Paste
+ * places linked instances wherever they can stand (owner, 2026-11-20).
+ */
+internal fun pasteAsCopyCommand(category: String) = Command(
+    PASTE_AS_COPY,
+    "Paste as copy",
+    category,
+    Icons.Outlined.ContentPaste,
+    available = { !it.keysOwned && it.copied?.pastesIn(it) == true },
+) { checkNotNull(it.copied).pasteCopyIn(it) }

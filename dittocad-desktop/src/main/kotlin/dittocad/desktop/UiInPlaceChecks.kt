@@ -9,8 +9,9 @@ import java.awt.event.KeyEvent
 internal const val EDIT_IN_PLACE_CHECK = "edit-in-place"
 
 /**
- * `edit-in-place` (milestone M2, editing elements in place): a new document's box made in an element, Boss. A double
- * click on the box on the model opens the box's feature in Boss (report 647), its depth open to type over with the
+ * `edit-in-place` (milestone M2, editing elements in place): a new document's box made in an element, Boss. Boss
+ * combines its children, so from the part it is one solid: a double click on the box opens Boss, nothing in it. A
+ * second double click, Boss open, opens the box's feature in Boss (report 647), its depth open to type over with the
  * keyboard; Escape cancels the edit back to Boss, and Escape again goes back to the part. A double click on Boss's
  * row opens Boss in place; Boss picked, Enter opens it too; each time Escape goes back.
  */
@@ -23,6 +24,10 @@ internal fun UiRun.editInPlace(): String {
     val (_, onBox) = grabPoint(session, session.part.id)
     clickAt(onBox, "the box, twice", clicks = 2)
     opened(session, boss, "a double click on the box on the model")
+    if (!settles("Boss open as one solid") { session.view.operation == null }) {
+        fail("$name: a double click on Boss's solid opened ${session.view.operation}, not Boss alone")
+    }
+    clickAt(onBox, "the box, twice, Boss open", clicks = 2)
     if (!settles("the box's feature open") { session.view.operation == box }) {
         fail("$name: a double click on the box opened ${session.view.operation ?: "no feature"}, not the box's own")
     }
@@ -44,7 +49,8 @@ internal fun UiRun.editInPlace(): String {
     key(KeyEvent.VK_ENTER, '\n', "Enter, Boss picked")
     opened(session, boss, "Enter on Boss picked")
     backOut(session)
-    return "a double click on the box opened its feature in Boss, its depth to type, Escape stepping out a level at a time; " +
+    return "a double click on the box opened Boss, a second its feature in Boss, its depth to type, " +
+        "Escape stepping out a level at a time; " +
         "Boss opened in place by a double click on its row and by Enter; Escape went back each time"
 }
 

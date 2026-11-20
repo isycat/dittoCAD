@@ -63,7 +63,7 @@ class DomeTest {
         val pockets = listOf(Vec3(-4.0, 0.0, 16.0) to Vec3(6.0, 4.8, 8.0), Vec3(0.0, -2.0, 4.0) to Vec3(6.0, 4.8, 20.0))
         listOf(true, false).forEach { up ->
             val dome = StepImport.read(sphereDome(up)).single().body
-            assertEquals(3, dome.faces.size, "the base, the dome's cap and the rest of it")
+            assertEquals(2, dome.faces.size, "the base and the dome, one face holding its pole")
             assertCutLikeItsMirror(dome, up, pockets)
         }
     }

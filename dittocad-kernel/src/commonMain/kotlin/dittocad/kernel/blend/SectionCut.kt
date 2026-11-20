@@ -29,7 +29,6 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
-import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.renamed
@@ -157,34 +156,10 @@ internal class SectionCut private constructor(
         val start = (circle.point(from) - circle.frame.origin).normalized()
         val corner = blendName(arc)
         val turned = made(Solids.revolve(section, Frame(centre, start, up), UPRIGHT, turn, corner.value, tolerance))
-        // A turn makes the ball in two faces, a cap round the axis and the band below it, each read about its own
-        // axis. They are one face here, the fillet's, read about an axis that leaves its poles and its seam off it.
-        val (ball, rest) = turned.faces.partition { it.surface is Sphere }
-        if (whole) return Body(rest + capped(ball, Sphere(Frame(centre, start, up cross start), size), corner))
-        return Body(rest + joined(ball, ballAbout(centre, arc.edge, size), corner))
-    }
-
-    /**
-     * A ball's cap and the band below it, turned whole round the axis, as one face on [surface], named [name]: the band's
-     * loop round its widest, the circle the two shared left out. Its pole, on the axis at the top, lies inside it: a
-     * cylinder's end rounded by its own radius is half a ball.
-     */
-    private fun capped(faces: List<Face>, surface: Sphere, name: FaceName): Face {
-        val (cap, band) = faces.partition { it.loops.size == 1 }.let { (one, two) -> one.single() to two.single() }
-        val shared = cap.loops.single().coedges.single().edge
-        return Face(surface, band.forward, band.loops.filter { loop -> loop.coedges.none { it.edge === shared } }, name)
-    }
-
-    /** The two [faces] that share one edge as one face on [surface], named [name]: their loops joined where that edge was. */
-    private fun joined(faces: List<Face>, surface: Sphere, name: FaceName): Face {
-        val (one, other) = faces.also { check(it.size == 2 && it[0].forward == it[1].forward) { "a ball's cap and band: $it" } }
-        val shared = one.edges.single { it in other.edges }
-        val round = { face: Face ->
-            val loop = face.loops.single().coedges
-            val at = loop.indexOfFirst { it.edge === shared }
-            loop.drop(at + 1) + loop.take(at)
-        }
-        return Face(surface, one.forward, listOf(Loop(round(one) + round(other))), name)
+        // The ball is the fillet's face, read about an axis that leaves its poles and its seam off it.
+        val (ball, rest) = turned.faces.partition { it.surface is Sphere }.let { (balls, others) -> balls.single() to others }
+        val surface = if (whole) Sphere(Frame(centre, start, up cross start), size) else ballAbout(centre, arc.edge, size)
+        return Body(rest + Face(surface, ball.forward, ball.loops, corner))
     }
 
     /**

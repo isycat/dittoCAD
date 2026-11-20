@@ -230,6 +230,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.ROW_DOWN to "Down",
             Commands.COPY to "Ctrl+C",
             Commands.PASTE to "Ctrl+V",
+            PASTE_AS_COPY to "Ctrl+Shift+V",
             Commands.PALETTE to "Ctrl+Space",
             Commands.PEEK to "Ctrl",
             Commands.FRAME_ALL to "F",

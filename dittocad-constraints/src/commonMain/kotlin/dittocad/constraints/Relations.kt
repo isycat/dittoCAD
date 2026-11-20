@@ -45,16 +45,13 @@ sealed interface Reference {
          * The reference a selected face offers: a planar face its plane, a cylindrical face its axis, a spherical face its
          * centre; a pipe, swept round a curved path, a chamfer on a curved edge and a set-back corner offer none.
          */
-        fun of(part: PartId, face: Face): Reference? {
-            val sample = face.edges.first().midpoint
-            return when (val surface = face.surface) {
-                is Plane -> PlaneFace(part, surface.frame.origin, face.normalAt(sample))
-                is Cylinder -> Axis(part, surface.frame.origin, surface.frame.z)
-                is Sphere -> Point(part, surface.frame.origin)
-                is Torus -> Axis(part, surface.frame.origin, surface.frame.z)
-                is Cone -> Axis(part, surface.frame.origin, surface.frame.z)
-                is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
-            }
+        fun of(part: PartId, face: Face): Reference? = when (val surface = face.surface) {
+            is Plane -> PlaneFace(part, surface.frame.origin, face.normalAt(face.edges.first().midpoint))
+            is Cylinder -> Axis(part, surface.frame.origin, surface.frame.z)
+            is Sphere -> Point(part, surface.frame.origin)
+            is Torus -> Axis(part, surface.frame.origin, surface.frame.z)
+            is Cone -> Axis(part, surface.frame.origin, surface.frame.z)
+            is Pipe, is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> null
         }
     }
 }

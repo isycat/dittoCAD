@@ -229,7 +229,7 @@ class LargeAssemblyWorkTest {
         const val KB = 1000L
         const val ALLOCATIONS = "jdk.ObjectAllocationSample"
         const val SAMPLES = "jdk.ExecutionSample"
-        const val SHOWN = 30
+        const val SHOWN = 50
         const val QUIET_FRAMES = 30
         const val LIMIT_NANOS = 600_000_000_000L
         const val FRAMES = 60

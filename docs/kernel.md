@@ -42,6 +42,18 @@ boundary as `Loop`s of `Coedge`s. A coedge is one face's use of an `Edge`, forwa
 one `Curve` between two parameters, with a `Vertex` at each end; a closed edge has one vertex. Every edge of a valid
 body is used exactly twice, once each way.
 
+A face with no loops is the whole of a surface that closes every way round: a ball's sphere, a ring's torus, a B-spline
+surface closed both ways (`WholeFaces.kt`). A seam is the surface's parameters' alone, never an edge: a ball is one face
+with no edges, as is a ring. A face of a sphere may hold one of its poles, as a dome does, and keeps its edges off them
+(`poledClear`). What is worked out of a boundary is worked out of a whole face's tiles, pieces of it each within one span
+of its surface's parameters: its mesh and its measures. A Boolean cuts every face that holds a pole or a whole surface in
+such pieces (`cutTilesOf`), and joins again what of them it does not part: pieces that bound each other on every side
+are one whole face again, and a sphere's pieces join on the sphere framed with a pole in a loop of what bounds them.
+A face of a torus that goes round its tube, as a bent pipe's wall or a ring cut or notched, lies in no one span of the
+torus's parameters and is one face all the same (`RoundTheTube.kt`): its tiles are what lies above and below a plane
+square to the axis that its edges stand clear of. A ring turned part of a turn, and a ring a Boolean cuts, keep one face
+of their torus for each region left of it.
+
 Three things about it are decisions rather than conventions:
 
 - **It is immutable.** No operation changes a body. Each returns a new one that shares every face, edge and vertex it
@@ -196,6 +208,12 @@ Every other pair is traced (`geometry/Tracing.kt`). The region is divided into c
 surface than its own half-diagonal holds no point of the curve and is dropped. A cell small enough that both surfaces
 are nearly flat in it, and whose normals cannot become parallel, holds the curve only as arcs that cross it, and gives
 a seed. Each seed is marched both ways in steps whose bend is bounded, until the branch closes or leaves the region.
+A surface that answers by a formula meets a spline, and two splines meet, over the spline's (the first one's) own
+parameters instead: a cell is a patch of them, the other's distance asked at its middle. A patch between two splines that
+is not nearly flat still holds only arcs across it where each normal's turn across the patch, summed shell by shell out
+from its middle as each surface bends within that shell, leaves the normals apart, and its seed is found: a thread's
+flank met just past the side of its nut's rounded crest then takes patches as wide as the rounding's sliver of each
+allows, not a few microns along every turn (`FlankBesideARoundTest`).
 Cells where the normals cannot be told apart are where the surfaces may touch; the touching point is found by Newton's
 method and the branches leaving it are started along the directions the two curvatures leave open.
 

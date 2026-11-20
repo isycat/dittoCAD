@@ -733,7 +733,8 @@ object Commands {
                 workspace.session.mirror(repeated, plane)
             }
         },
-    ) + slicerCommands(FILE) + copyAsInstanceCommand(CREATE) + suppressCommands(EDIT) + partMaterialCommand(CREATE) +
+    ) + slicerCommands(FILE) + copyAsInstanceCommand(CREATE) + pasteAsCopyCommand(EDIT) + suppressCommands(EDIT) +
+        partMaterialCommand(CREATE) +
         patternPartsCommand(CREATE) +
         mirrorPartsCommand(CREATE) +
         Primitive.entries.map { primitive ->

@@ -1,0 +1,89 @@
+package dittocad.ui
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.Part
+import dittocad.model.document.PartPlace
+import dittocad.model.document.ProfileDefinition
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * A volume and a part lock as an element does (owner, 2026-11-20): Lock on one selected, or its row's open lock, keeps
+ * it, and a part where it stands, until it is unlocked; an edit that would change it is refused and says why.
+ */
+@OptIn(ExperimentalTestApi::class)
+class LockVolumesAndPartsTest {
+    private val plate = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), "10 mm")
+
+    private fun session(): Pair<Session, Workspace> {
+        val session = Session(Document.of(Part().adding("plate", plate).first), "lock")
+        return session to Workspace(session)
+    }
+
+    @Test
+    fun aLockedVolumeKeepsItselfUntilUnlocked() {
+        val (session, workspace) = session()
+        val id = session.part.features.single().id
+        session.view.select(Selection.Feature(id))
+        assertTrue(workspace.runCommand(LOCK))
+        assertTrue(session.part.feature(id).locked)
+        assertEquals(UNLOCK_TITLE, workspace.commands.single { it.id == LOCK }.lookIn(workspace).title)
+        val before = session.part
+        session.change(before.updating(id) { it.copy(definition = plate.copy(distance = "30 mm")) })
+        assertEquals(before, session.part, "not changed")
+        assertTrue("plate is locked" in "${session.view.refused?.said}", "${session.view.refused?.said}")
+        session.update(id) { it.copy(name = "base") }
+        assertEquals("base", session.part.feature(id).name, "a rename is no change a lock keeps")
+        assertTrue(workspace.runCommand(LOCK))
+        session.change(session.part.updating(id) { it.copy(definition = plate.copy(distance = "30 mm")) })
+        assertEquals("30 mm", (session.part.feature(id).definition as ExtrudeFeature).distance, "unlocked, it changes")
+    }
+
+    @Test
+    fun aLockedPartKeepsAllItHoldsAndWhereItStands() {
+        val (session, workspace) = session()
+        val id = session.active
+        session.view.select(Selection.Part(id))
+        assertTrue(workspace.runCommand(LOCK))
+        assertTrue(session.document.partsById.getValue(id).locked)
+        val before = session.document
+        val feature = session.part.features.single().id
+        session.change(session.part.updating(feature) { it.copy(definition = plate.copy(distance = "30 mm")) })
+        assertEquals(before, session.document, "what it holds is kept")
+        assertTrue("is locked" in "${session.view.refused?.said}")
+        session.changeDocument(before.copy(places = listOf(PartPlace(id, origin = listOf(9.0, 0.0, 0.0)))))
+        assertEquals(before.places, session.document.places, "and where it stands")
+    }
+
+    @Test
+    fun aLockIsSavedAndAnOldFileOpensUnlocked() {
+        val (session, workspace) = session()
+        session.view.select(Selection.Feature(session.part.features.single().id))
+        assertTrue(workspace.runCommand(LOCK))
+        val read = DocumentFormat.decode(DocumentFormat.encode(session.document))
+        assertTrue(read.parts.single().features.single().locked, "kept in the file")
+        val old = DocumentFormat.encode(Document.of(Part().adding("plate", plate).first))
+        assertFalse(DocumentFormat.decode(old).parts.single().features.single().locked)
+    }
+
+    @Test
+    fun theOpenLockOnTheSelectedVolumesRowLocksIt() = uiTest {
+        val (session, workspace) = session()
+        val id = session.part.features.single().id
+        session.view.select(Selection.Feature(id))
+        setContent { App(workspace) }
+        onNodeWithTag(LOCK_BUTTON).performClick()
+        waitForIdle()
+        assertTrue(session.part.feature(id).locked)
+        onNodeWithTag(LOCK_MARK).performClick()
+        waitForIdle()
+        assertFalse(session.part.feature(id).locked)
+    }
+}

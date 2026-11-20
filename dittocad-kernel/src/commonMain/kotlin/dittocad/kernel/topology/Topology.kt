@@ -315,6 +315,10 @@ internal class FaceWork(face: Face) {
 
     val rim: ParameterRim by cached { ParameterRim.of(face) }
 
+    val tiles: List<Face> by cached { tilesOf(face) }
+
+    val roundTheTube: Boolean by cached { goesRoundTheTube(face) }
+
     val strays: Map<Edge, Double> by cached { straysOf(face) }
 
     val swept: Swept? by cached {
@@ -330,7 +334,8 @@ internal class FaceWork(face: Face) {
 
 /**
  * A bounded region of [surface]. The outward normal is the surface's natural normal when [forward], else its opposite.
- * [origins] holds every name this face answers to, [name] among them: merged faces keep all of theirs.
+ * [origins] holds every name this face answers to, [name] among them: merged faces keep all of theirs. A face with no
+ * loops is the whole of a surface that closes every way round, as a ball's sphere is ([isWhole]).
  */
 class Face internal constructor(
     private val made: Lazy<Surface>,
@@ -357,8 +362,10 @@ class Face internal constructor(
 
     val edges: List<Edge> by cached { loops.flatMap { loop -> loop.coedges.map(Coedge::edge) }.distinct() }
 
-    /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]). */
-    val bounds: Aabb by cached { boxFrom(edges.map(Edge::bounds).reduce(Aabb::union)) }
+    /** Tight bounds: its edges' and, on a surface that swells beyond them, where it does ([boxFrom]); a whole face's, its tiles'. */
+    val bounds: Aabb by cached {
+        if (tiled) tiles.map(Face::bounds).reduce(Aabb::union) else boxFrom(edges.map(Edge::bounds).reduce(Aabb::union))
+    }
 
     /** What is worked out of the face's surface and loops: its own, or that of the face it was made again from ([withLoops]). */
     @Volatile
@@ -373,6 +380,15 @@ class Face internal constructor(
 
     /** A box holding the face whole ([extentOf]), worked out once: a pipe's asks where its points lie along the spine. */
     internal val extent: Aabb get() = work.extent
+
+    /**
+     * Whether the face is worked out of its tiles ([tilesOf]): it is whole ([isWhole]), or goes round its torus's tube
+     * and so lies in no one span of the torus's parameters ([goesRoundTheTube]).
+     */
+    val tiled: Boolean get() = isWhole || work.roundTheTube
+
+    /** The pieces a face is worked out in ([tilesOf]); the face itself, where it is not [tiled]. */
+    val tiles: List<Face> get() = work.tiles
 
     /** The boundary in the surface's parameters, by which a face on a surface no plane scans is located. */
     internal val rim: ParameterRim get() = work.rim

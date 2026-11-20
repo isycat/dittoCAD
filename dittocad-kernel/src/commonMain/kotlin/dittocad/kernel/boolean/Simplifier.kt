@@ -22,8 +22,12 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.chained
+import dittocad.kernel.topology.closesWhole
+import dittocad.kernel.topology.goesRoundTheTube
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.parameterPolyline
+import dittocad.kernel.topology.poledClear
 
 /**
  * Removes boundary that separates nothing: an edge between two faces on one surface facing one way merges the faces,
@@ -95,25 +99,43 @@ internal class Simplifier(
         val count = uses.groupingBy(Coedge::edge).eachCount()
         if (group.size == 1 && count.values.all { it == 1 }) return null
         val boundary = uses.filter { count.getValue(it.edge) == 1 }
-        val surface = surfaceFor(group, first.surface) ?: return null
-        return surface to RegionTracer(surface, first.forward, tolerance).trace(boundary, emptyList(), group.flatMap(Face::loops))
+        // Faces that bound one another on every side are the whole of their surface, where it closes every way round.
+        return when {
+            boundary.isEmpty() && closesWhole(first.surface) -> first.surface to listOf(emptyList())
+            else -> surfaceFor(group, first.surface, boundary)?.let { surface ->
+                surface to RegionTracer(surface, first.forward, tolerance).trace(boundary, emptyList(), group.flatMap(Face::loops))
+            } ?: roundTheTube(first, boundary)
+        }
     }
 
     /**
      * The surface a face merged from [group] lies on: [own], or for a torus the same torus wrapping its tube in the
      * widest room the faces leave round it, since a face does not cross where its torus wraps. Null where the faces
-     * together go all the way round the tube: no one face does, so they stay as they are. For a sphere, the sphere as
-     * one of the faces turns it, with both its poles off every face, since a face does not hold a pole of its sphere;
-     * where each face's sphere has a pole on another of them, as a whole ball's faces do, they stay as they are.
+     * together go all the way round the tube: the face they make is worked out of its tiles ([Face.tiled]). For a sphere, the sphere as
+     * one of the faces turns it, with both its poles off every face; where each face's sphere has a pole on another of
+     * them, as the pieces a Boolean cuts a ball in do, the sphere framed with its poles clear of the faces' [boundary]
+     * ([poledClear]): the face they make holds a pole, as a dome does.
      */
-    private fun surfaceFor(group: List<Face>, own: Surface): Surface? = when {
+    private fun surfaceFor(group: List<Face>, own: Surface, boundary: List<Coedge>): Surface? = when {
         group.size == 1 -> own
         own is Torus -> tubeFor(group, own)
         own is Sphere -> group.sortedBy { it.name }.map { it.surface }.filterIsInstance<Sphere>().firstOrNull { sphere ->
             listOf(sphere.frame.z, -sphere.frame.z).map { sphere.frame.origin + it * sphere.radius }
                 .all { pole -> group.all { it.locate(pole, tolerance) == Containment.OUTSIDE } }
-        }
+        } ?: poledClear(own, chained(boundary), kept = false)
         else -> own
+    }
+
+    /**
+     * Faces of a torus that together go round its tube lie in no one span of its parameters: they make one face as their
+     * [boundary] bounds it, worked out of its tiles ([goesRoundTheTube]). Where the boundary meets itself at a corner,
+     * which way on it runs there is not told, and they stay as they are.
+     */
+    private fun roundTheTube(first: Face, boundary: List<Coedge>): Pair<Surface, List<List<Loop>>>? {
+        val torus = first.surface as? Torus ?: return null
+        if (boundary.groupingBy(Coedge::startVertex).eachCount().values.any { it > 1 }) return null
+        val loops = chained(boundary)
+        return (torus to listOf(loops)).takeIf { goesRoundTheTube(Face(torus, first.forward, loops, first.name)) }
     }
 
     private fun tubeFor(group: List<Face>, own: Torus): Surface? {

@@ -613,6 +613,12 @@ Already built, each held by its test:
   within 30° of the reference plane, that of a face next to the edge selected before, else of the edge's face the view
   sees more squarely; a box's face comes as one chain, its upright edges left out: EdgeChainTest (owner, 2026-11-16). A
   fillet or chamfer blends its edges as picked, never their tangent chain on its own: BlendCommandTest (report 501);
+  no blend holds a setting for edges that run on smoothly. **Select tangent edges** is a way of picking, shown in a
+  tool that picks edges (a fillet or chamfer waiting for picks, or a blend in its edit context) and nowhere else, not
+  in the inspector: with it on, a click on an edge picks every edge it runs on into smoothly with it, and the pointer
+  over the edge lights that whole run first. It acts only on
+  that click: switching it changes nothing already picked, and it is no edit, so undo and redo pass it by
+  (TangentPickTest, owner 2026-11-20);
   edges picked that make a whole chain are kept as that chain, found again on what the features before the blend
   leave, so moving a feature above or below the blend, editing it or putting one in makes what picking the chain then
   would: a corner round dragged above a fillet of a loop adds its edge to the loop (report 642, ChainReorderTest,
@@ -623,7 +629,9 @@ Already built, each held by its test:
 - construction geometry is clicked where it is seen, a point before an edge or a vertex it lies on; one hidden behind
   the model is drawn faint (a ring alone), is not clicked, the face in front is, and is listed by the hold menu:
   ConstructionPickingTest (owner, 2026-11-16);
-- Ctrl+C and Ctrl+V copy and paste: CopyPiecesTest;
+- Ctrl+C and Ctrl+V copy and paste; Ctrl+V pastes a linked instance of an element, a part or an assembly wherever one
+  can stand (in the document copied from), and Ctrl+Shift+V (Paste as copy) pastes a copy of its own, linked to
+  nothing (owner, 2026-11-20). Both take the whole selection copied, and both are rebindable: CopyPiecesTest;
 - On the model and in a sketch, Shift, Ctrl or Cmd held with a click adds what it picks to the selection, or takes it
   out again (owner, 2026-11-16): MixedPicksTest. In a list such
   as the hierarchy, Shift picks the range from the last pick to this row, and Ctrl or Cmd adds or takes out this one
@@ -662,7 +670,10 @@ Already built, each held by its test:
   its element's own coordinates, so it goes wherever the element goes (report 653): FaceTurnsFollowTheirElementTest.
   Inside a composite element's own edit context its children are pieces of their own; everywhere else the one solid
   they combine into: CombinedElementTest. Outside its edit context a composite is one normal solid for every feature
-  applied after it (CompositeAsOneSolidTest). The edges where its children meet are real edges of the solid, named the
+  applied after it (CompositeAsOneSolidTest), and for every pick, handle, size, inspector, double click and Move: a
+  face of it picked lights the composite's row, never a child's; its handle moves that face alone, as a face move made
+  after the composite, never a child's number (owner, 2026-11-20). One check, `compositeOf`, decides it for all of them:
+  CompositeIsOneVolumeTest. The edges where its children meet are real edges of the solid, named the
   same at every rebuild, so a chamfer or fillet across a join, even of children turned to one another, works and makes
   the same solid each time; the children are added together once a rebuild: CompositeJoinBlendTest.
 - The view menu (the eye at the status line's end) holds how the view looks now: the projection, ortho when face-on,
@@ -996,7 +1007,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 vertices | Frame selection, Line from 2 points, Point at midpoint, Move point to point, Swap roles |
 | 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
 | 4 vertices | Frame selection, Point at centroid |
-| 1 construction point | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Line through point |
+| 1 construction point | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Line through point |
 | 2 construction points | Frame selection, Line from 2 points, Point at midpoint |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Point at midpoint |
@@ -1012,29 +1023,29 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut |
 | flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
-| construction plane | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane |
+| construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet |
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
 | 3 construction planes meeting | Frame selection, Point where 3 planes meet |
 | construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Cut |
-| construction line | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Plane at angle about line |
+| construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Plane at angle about line |
 | construction line and plane | Frame selection, Point where line meets plane |
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
 | construction plane and point | Frame selection, Plane parallel through point, Line normal to plane at point |
 | volume | Delete, Frame selection, Combine, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
-| extrusion | Delete, Suppress, Frame selection, Edit, Combine, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
+| extrusion | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
 | volume and flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Cut, Pattern, Mirror |
 | volume and cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
 | volume and straight edge | Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
-| volume and construction plane | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Cut, Mirror |
-| volume and construction line | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Pattern |
-| 2 volumes | Delete, Suppress, Frame selection, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
+| volume and construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Cut, Mirror |
+| volume and construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Pattern |
+| 2 volumes | Delete, Suppress, Frame selection, Lock, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
 | flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Sweep |
-| sketch | Delete, Suppress, Frame selection, Edit, Combine, Extrude, Cut, Revolve |
+| sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve |
 | element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
-| fillet across elements | Delete, Suppress, Frame selection, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
-| part | Frame selection, Hide, Isolated view, Move, Rotate, Cut, Scale |
+| fillet across elements | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
+| part | Frame selection, Lock, Hide, Isolated view, Move, Rotate, Cut, Scale |
 | assembly | Frame selection, Edit, Hide, Isolated view |
 
 A part imported from another document, or an assembly of them (report 516), offers what a part or an assembly does, and Open its document on its menu. Its row is marked with the open-in-new mark, which opens its document, and so does its inspector's title, "Imported from …". Only its name, its place and its parameters change here.

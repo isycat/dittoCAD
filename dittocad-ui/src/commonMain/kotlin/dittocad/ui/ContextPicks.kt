@@ -13,6 +13,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
 import dittocad.model.document.TargetMode
 import dittocad.model.evaluation.makerOf
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 
 /**
@@ -22,6 +23,9 @@ import dittocad.viewport.FaceKey
  */
 sealed interface Input {
     data class Edge(val edge: EdgeReference) : Input
+
+    /** An edge and those it runs on into smoothly, as a click picks them with "Select tangent edges" on. */
+    data class Edges(val edges: List<EdgeReference>) : Input
 
     data class Face(val face: FaceReference) : Input
 
@@ -73,6 +77,7 @@ fun Session.has(feature: FeatureId, input: Input): Boolean {
     val definition = definitionOf(feature)
     return when (input) {
         is Input.Edge -> (definition as? BlendFeature)?.edgesNamed.orEmpty().contains(input.edge)
+        is Input.Edges -> (definition as? BlendFeature)?.edgesNamed.orEmpty().containsAll(input.edges)
         is Input.Face -> definition?.let(::facesOf).orEmpty().contains(input.face)
         is Input.Volume -> (definition as? BlendFeature)?.bodies.orEmpty().contains(input.body)
         is Input.Source -> definition?.let(::sourceOf) == input
@@ -103,7 +108,7 @@ fun Session.toggleInput(feature: FeatureId, input: Input) {
  * curves, which are picked as a path is.
  */
 internal fun Session.withInput(definition: FeatureDefinition, input: Input, on: Boolean): FeatureDefinition? = when (input) {
-    is Input.Edge, is Input.Volume -> (definition as? BlendFeature)?.let { toggled(it, input, on) }
+    is Input.Edge, is Input.Edges, is Input.Volume -> (definition as? BlendFeature)?.let { toggled(it, input, on) }
     is Input.Face -> (definition as? BlendFeature)?.let { toggled(it, input, on) } ?: withFace(definition, input.face, on)
     is Input.Target -> definition.targets?.let { definition.withTargets(toggled(it, input.body, on)) }
     is Input.Region -> profileOf(definition)?.let { profile -> withProfile(definition, toggled(profile, input.region, on)) }
@@ -149,6 +154,11 @@ private fun toggled(blend: BlendFeature, input: Input, on: Boolean): BlendFeatur
         } else {
             blend.copy(edges = blend.edges + input.edge)
         }
+        is Input.Edges -> if (on) {
+            input.edges.fold(blend) { made, edge -> toggled(made, Input.Edge(edge), on = true) }
+        } else {
+            blend.copy(edges = (blend.edges + (input.edges - blend.edgesNamed.toSet())).distinct())
+        }
         is Input.Face -> blend.copy(faces = if (on) blend.faces - input.face else blend.faces + input.face)
         is Input.Volume -> blend.copy(bodies = if (on) blend.bodies - input.body else blend.bodies + input.body)
         else -> blend
@@ -180,7 +190,7 @@ private fun Session.blendInputAt(feature: FeatureId, blend: BlendFeature, pick: 
     // An edge along a round the blend made stands for what the round blends, as the round does: the blend never names
     // its own faces.
     is Pick.OnEdge -> pick.key.faces.firstOrNull { makerOf(it) == feature }?.let { roundInput(feature, blend, BodyId(pick.key.body), it) }
-        ?: edgeReferenceOf(pick.key)?.let { edge -> blend.edgesNamed.firstOrNull { it == edge } ?: edge }?.let(Input::Edge)
+        ?: edgeInput(feature, blend, pick.key)
     is Pick.OnFace -> {
         val face = pick.key.face
         when {
@@ -189,6 +199,13 @@ private fun Session.blendInputAt(feature: FeatureId, blend: BlendFeature, pick: 
         }
     }
     else -> null
+}
+
+/** What a click on [key] adds to or takes from blend [feature]: the edge, or with "Select tangent edges" on, its run. */
+private fun Session.edgeInput(feature: FeatureId, blend: BlendFeature, key: EdgeKey): Input? {
+    val run = edgesClicked(key, feature).mapNotNull(::edgeReferenceOf)
+    if (run.size > 1) return Input.Edges(run)
+    return run.singleOrNull()?.let { edge -> blend.edgesNamed.firstOrNull { it == edge } ?: edge }?.let(Input::Edge)
 }
 
 /** The input a face [name] blend [feature] made on [body] stands for: the edge it rounds, or the face it was blended round. */

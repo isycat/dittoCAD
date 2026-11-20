@@ -8,9 +8,10 @@ import kotlinx.serialization.Serializable
  * Rounds or bevels [edges] of the volumes they lie on, every edge round each of [faces], and every edge of each of
  * [bodies]: a fillet of radius [size], or a chamfer [size] back along each face. Each edge is named by the two faces
  * it lies between, so every piece of it those faces share is blended, however the features after them split it; a
- * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287). With [chain],
- * every edge one of them runs on into smoothly is blended with it, round a rounded outline to its corners (report 396);
- * blends saved before format 69 have none. Held [on] some volumes, as each copy Clone for each interaction makes is,
+ * face and a volume are kept as themselves, so the edges blended follow them as they change (report 287). Edges that run
+ * on smoothly are named each, as "Select tangent edges" picks them: no blend holds a setting for them (owner,
+ * 2026-11-20). [tangentFromOldFile] is read only from files before format 134, which kept such a switch, and is
+ * written out as the edges it took as the file opens ([dittocad.model.evaluation.Upgrades]). Held [on] some volumes, as each copy Clone for each interaction makes is,
  * only their edges are blended (format 114). Each of [chains] is a chain of linked edges picked whole, as a double click
  * picks a loop: blended as the chain is on the volume the features before the blend leave, so a feature put before it,
  * as a corner round, adds the edges it makes to the chain, as picking the chain then would have (report 642, format 119).
@@ -24,7 +25,7 @@ data class BlendFeature(
     val shape: BlendShape = BlendShape.FILLET,
     val faces: List<FaceReference> = emptyList(),
     val bodies: List<BodyId> = emptyList(),
-    val chain: Boolean = false,
+    @SerialName("chain") internal val tangentFromOldFile: Boolean = false,
     val on: List<BodyId> = emptyList(),
     val chains: List<EdgeChain> = emptyList(),
     val forks: List<BlendFork> = emptyList(),

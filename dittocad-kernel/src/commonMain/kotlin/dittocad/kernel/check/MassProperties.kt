@@ -37,6 +37,7 @@ import dittocad.kernel.topology.Kept
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Summing
+import dittocad.kernel.topology.holds
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -70,9 +71,13 @@ data class MassProperties(val volume: Double, val area: Double, val centroid: Ve
  * boundary runs the wrong way round it, or once round a surface that closes on itself with no second ring to bound a
  * band with, comes out less than nothing.
  */
-internal fun Face.boundedArea(): Double = boundaryIntegral(areaAlone = true).let { round ->
-    // Round a cylinder, which closes to no point, a ring with no second ring bounds no band: u runs on a whole turn.
-    if (surface is Cylinder && abs(round.sweep) > PI) Double.NEGATIVE_INFINITY else -round.area
+internal fun Face.boundedArea(): Double = if (tiled) {
+    tiles.sumOf { it.boundedArea() }
+} else {
+    boundaryIntegral(areaAlone = true).let { round ->
+        // Round a cylinder, which closes to no point, a ring with no second ring bounds no band: u runs on a whole turn.
+        if (surface is Cylinder && abs(round.sweep) > PI) Double.NEGATIVE_INFINITY else -round.area
+    }
 }
 
 /** The area of [this] face: what its loops bound on its surface. */
@@ -92,7 +97,11 @@ fun Face.areaMoments(): Pair<Double, Vec3> = measure.let { -it.area to -it.surfa
  * joint measured 2021.40 mm³ at its own origin and 2011.89 in place). Each face is carried out to its edges themselves
  * by the ruled strip between the two ([stripAt]), so its solid's faces close as its edges do, wherever it stands.
  */
-internal fun measureOf(face: Face): Integrals = face.boundaryIntegral(areaAlone = false).also { facesMeasured++ }
+internal fun measureOf(face: Face): Integrals = if (face.tiled) {
+    face.tiles.fold(Integrals.ZERO) { sum, tile -> sum + measureOf(tile) }
+} else {
+    face.boundaryIntegral(areaAlone = false).also { facesMeasured++ }
+}
 
 // How near its face's surface an edge lies on it, along all of it, for its strip to be nothing.
 private const val ON_SURFACE = 1e-9
@@ -215,6 +224,9 @@ private fun Cone.widthsTo(level: Double): Double = (radius + slope * level).let 
  */
 private fun Face.baseLevel(): Double {
     val closings = surface.closings()
+    // A face that holds a point the surface closes to, as a dome holds its pole, with no edge there, is integrated from
+    // it: its box holds the other pole too where it is near all of its sphere.
+    closings.singleOrNull { holds(it) }?.let { return it.level }
     // A face reaches such a point where its edges come to it, or where its rings round the axis leave one unpaired.
     val reached = {
         closings.isNotEmpty() && (closings.any { bounds.contains(it.point, Tolerance.DEFAULT.linear) } || turnsRound() != 0)

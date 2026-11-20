@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -28,7 +29,12 @@ fun PickedEdges(session: Session, pickables: Pickables, aimOf: () -> Aim, hovere
     val edges = picked.picks.edges + session.underToolEdges(pickables).filter { it !in picked.picks.edges }
     val vertices = picked.picks.vertices
     // Each with whether it is picked, rather than only under the pointer.
-    val shownEdges = edges.map { it to true } + listOfNotNull((hovered as? Pick.OnEdge)?.key?.takeIf { it !in edges }?.let { it to false })
+    // Under the pointer, what a click there picks: with "Select tangent edges" on, the edge's whole run.
+    val under = (hovered as? Pick.OnEdge)?.key
+    val run = remember(under, session.view.selectTangentEdges, session.picksEdges, session.view.inContext, session.view.shown) {
+        under?.let(session::edgesUnder).orEmpty()
+    }
+    val shownEdges = edges.map { it to true } + run.filter { it !in edges }.map { it to false }
     val shownVertices = vertices.map { it to true } +
         listOfNotNull((hovered as? Pick.OnVertex)?.key?.takeIf { it !in vertices }?.let { it to false })
     if (shownEdges.isEmpty() && shownVertices.isEmpty()) return

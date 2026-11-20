@@ -218,8 +218,11 @@ internal class RollingBall(
         val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map { if (it in handed) 0.0 else margin }
         val period = path.period
             ?: return if (from <= to) at(p) in from - atStart..to + atEnd else at(p) in to - atEnd..from + atStart
-        // Round a closed path the stretch is the way from one end to the other that passes the edge's middle.
-        val forward = wrapped(middle - from, 0.0, period) <= wrapped(to - from, 0.0, period)
+        // Round a closed path the stretch is the way from one end to the other that the edge runs, from its start past its
+        // middle: where the corners end the ball short of the edge's own ends, as on an edge shorter than their set-backs,
+        // the ends so given may both lie before its middle.
+        val (start, end) = at(edge.startVertex.position) to at(edge.endVertex.position)
+        val forward = wrapped(middle - start, 0.0, period) <= wrapped(end - start, 0.0, period)
         val (low, high) = if (forward) from to to else to to from
         val (before, after) = if (forward) atStart to atEnd else atEnd to atStart
         return wrapped(at(p) - low, -before, period) <= wrapped(high - low, 0.0, period) + after

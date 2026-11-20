@@ -434,4 +434,9 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     VOLUME_NAMES_CHECK to UiRun::volumeNames,
     PARAMETER_HOVER_CHECK to UiRun::parameterHover,
     COMBINE_CHECK to UiRun::combineCommand,
+    COMPOSITE_ONE_VOLUME_CHECK to UiRun::compositeOneVolume,
+    LOCK_ROWS_CHECK to UiRun::lockRows,
+    PASTE_INSTANCE_COPY_CHECK to UiRun::pasteInstanceCopy,
+    TANGENT_PICK_CHECK to UiRun::tangentPick,
+    BALL_ONE_FACE_CHECK to UiRun::ballOneFace,
 )

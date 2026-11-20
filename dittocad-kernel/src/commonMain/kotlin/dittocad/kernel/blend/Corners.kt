@@ -49,6 +49,8 @@ internal class Joint(
     val blendEnds: Map<Edge, List<Edge>>,
     val corners: List<Face> = emptyList(),
     val past: Past? = null,
+    /** Edges at the vertex that the blends cover whole, as a short edge two blends meet over ([PartedCorner]). */
+    val gone: Set<Edge> = emptySet(),
 )
 
 /**
@@ -145,7 +147,10 @@ internal class Corners(
             edges.single { edge -> turns.count { it.touches(edge) && (it.face === a || it.face === b) } == 2 }
         }
         return when (blended.size) {
-            1 -> if (faces.size == CORNER_FACES) end(vertex, blended.single(), faces, between) else fan(vertex, blended.single(), turns)
+            1 -> when {
+                faces.size != CORNER_FACES -> fan(vertex, blended.single(), turns)
+                else -> partedAt(vertex, blended.single(), edges)?.joint(vertex) ?: end(vertex, blended.single(), faces, between)
+            }
             2 -> if (faces.size > CORNER_FACES && blended[0].shares(blended[1])) {
                 fanMitre(vertex, blended[0], blended[1], faces, between)
             } else if (faces.size > CORNER_FACES) {
@@ -162,6 +167,43 @@ internal class Corners(
             }
         }
     }
+
+    /** Each corner come apart in two, by the short edge between them ([PartedCorner]), worked out once for both its ends. */
+    private val parted = HashMap<Edge, PartedCorner?>()
+
+    /**
+     * The corner come apart in two that [vertex] is one end of, where [sweep] ends there and another blend like it ends
+     * at the far end of a short edge left sharp from [vertex], sharing no face with it, the short edge between a face of
+     * each, and either blend ended on its own corner would run on past the short edge's far end; null otherwise.
+     */
+    private fun partedAt(vertex: Vertex, sweep: Sweep, edges: List<Edge>): PartedCorner? = edges.asSequence()
+        .filter { it !== sweep.edge && it.curve is Line }
+        .mapNotNull { short -> parted.getOrPut(short) { partedOver(short, vertex, sweep) } }
+        .firstOrNull()
+
+    private fun partedOver(short: Edge, vertex: Vertex, sweep: Sweep): PartedCorner? {
+        val far = if (short.startVertex === vertex) short.endVertex else short.startVertex
+        val farTurns = turnsAt(far)
+        val farEdges = farTurns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
+        val other = farEdges.filter { it in sweeps }.singleOrNull()?.let(sweeps::getValue) ?: return null
+        val shortFaces = farTurns.filter { it.touches(short) }.map { it.face }.toSet()
+        if (farTurns.size != CORNER_FACES || farEdges.size != CORNER_FACES || !partsWith(sweep, other, shortFaces)) return null
+        val runsPast = { s: Sweep, from: Vertex ->
+            val to = if (from === vertex) far else vertex
+            val way = (to.position - from.position).normalized()
+            val reach = (meet(s.contact(shortFaces.single { it in s.faces() }), lineOf(short), tolerance) - from.position) dot way
+            reach !in -tolerance.linear..from.position.distanceTo(to.position) + tolerance.linear
+        }
+        return PartedCorner(this, short, sweep, other).takeIf { runsPast(sweep, vertex) || runsPast(other, far) }
+    }
+
+    /** Whether [other] is a blend like [sweep], sharing no face with it, and the short edge lies between [shortFaces], one of each. */
+    private fun partsWith(sweep: Sweep, other: Sweep, shortFaces: Set<Face>): Boolean =
+        other !== sweep && other.section == sweep.section && other.convex == sweep.convex &&
+            other.faces().none { it in sweep.faces() } && shortFaces.size == 2 &&
+            shortFaces.count { it in sweep.faces() } == 1 && shortFaces.count { it in other.faces() } == 1
+
+    private fun Sweep.faces() = setOf(forward, backward)
 
     /** Blends on curved edges or of varying radius, or three where any is an arc, meet as curved blends do. */
     private fun meetsAsCurved(edges: List<Edge>): Boolean =

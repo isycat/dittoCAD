@@ -65,9 +65,10 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   a part: STEP and F3D open each product or component as a part, each sub-assembly as an assembly inside its
   assembly, and each further use of a product as an instance of its part. **Add assembly** (the elements panel's +)
   adds one in the assembly selected, else at the document's level. Never an element and never a composite element.
-- **lock**: an element locked keeps all it holds, however deep, and where it stands: an edit that would change any
-  of it is refused, saying the element is locked, until it is **Unlock**ed (owner report 487). Its row shows a lock,
-  which unlocks it. A rename changes nothing a lock keeps. Never "freeze", "fix", "pin".
+- **lock**: an element, a volume or a part locked keeps all it holds, however deep, and where it stands (a volume, the
+  sketches it is made from too): an edit that would change any of it is refused, saying it is locked, until it is
+  **Unlock**ed (owner report 487; volumes and parts, owner 2026-11-20). Its row shows a closed lock, which unlocks it;
+  the row selected of one unlocked shows an open lock, which locks it. A rename changes nothing a lock keeps. Never "freeze", "fix", "pin".
 - **volume**: a closed piece of space an element makes, shown shaded; what is cut, added to, measured and exported.
   In scripts, `volume(...)` makes a `Volume`. Never "body", "solid" (see below), "shape", "mesh".
 - **solid**, **solid volume** (rare): a volume that is filled, as opposed to a tool volume, when the two must be told
@@ -88,6 +89,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   drawn larger.
 - **profile**, **region**: a closed area a sketch's curves bound, the thing extruded, revolved or swept. "Region" is
   one such area; "profile" is what an operation takes (one or more regions).
+- **Select tangent edges**: the switch, in a tool that picks edges, that has a click on an edge pick the edges it runs
+  on into smoothly too. A way of picking, never a value of a feature: never "Include tangent edges".
 - **tangent arc**: an arc drawn on from the end of a line or an arc, leaving it smoothly; it is held **touching** it
   there, the constraint's word. Never "fillet arc", "continuing arc".
 - **path**: the curves a sweep or a pattern follows.
@@ -152,7 +155,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   elements and features however deep, every volume the same as the source's but for where it stands, and an edit made on
   it is made on the source. Never a kind of its own: an instance is an element, as its source is, marked as linked
   (owner, 2026-11-16). An assembly's instance holds an instance of each part
-  and assembly its source holds. **Copy as instance** makes one of what is selected; **Make independent** (owner, 2026-11-18)
+  and assembly its source holds. **Copy as instance** makes one of what is selected, and **Paste** (Ctrl+V) one of what
+  was copied; **Paste as copy** (Ctrl+Shift+V) pastes a copy of its own instead; **Make independent** (owner, 2026-11-18)
   makes any instance, a clone of a feature too, a thing of its own, holding a copy of what it held where it stood;
   **Unlink** is for links a thing follows, never for being an instance. Never
   "reference", "linked copy". **Clone for each interaction** (report 451) makes a linked copy of a

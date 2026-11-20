@@ -350,12 +350,13 @@ object BodyCheck {
      * so a chamfer's cone came out when it was pulled until its rim on the wall had risen past a pocket cut into it, the
      * pocket's loop left hanging below the rim, and was drawn (owner report 381). Corners that lie on another loop say
      * nothing; where all of a loop's do, its edges' middles are asked: a hole whose two corners lie on the outline's edge
-     * may bulge out across it between them, as a bore's rim did past a fillet's rail once the fillet was rolled anew. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each. A loop
+     * may bulge out across it between them, as a bore's rim did past a fillet's rail once the fillet was rolled anew. A face of one loop is not asked, nor one on a searched surface, whose points cost a search each, nor one worked out of its tiles ([Face.tiled]). A loop
      * is held against those a point of it may lie within or on ([Lay.near]), and not at all where a face of [before]
      * was found sound with it among the same ([knownApart]): [CheckWork.loops] counts those that are.
      */
     private fun loopsApart(face: Face, tolerance: Tolerance, before: List<Body>): Finding? {
-        if (face.loops.size < 2 || face.surface.isSearched) return null
+        // A face round a torus's tube is no region of its surface's parameters: its loops lie apart where its tiles trace.
+        if (face.loops.size < 2 || face.surface.isSearched || face.tiled) return null
         val lays = face.loops.map { lay(it, face) }
         val known = knownApart(face, lays, tolerance, before)
         return face.loops.indices.filterNot(known::get).firstNotNullOfOrNull { at ->
@@ -522,9 +523,10 @@ object BodyCheck {
     /**
      * The box of [body]'s edges. Shells that do not cross hold each other whole or not at all, which the points below
      * tell; this only spares them where the edges already lie outside. A face's own box may reach well past its edges,
-     * an offset drawn over a B-spline's parameters as far as the distance every way, past a shell that holds it.
+     * an offset drawn over a B-spline's parameters as far as the distance every way, past a shell that holds it. A shell
+     * of whole faces alone, as a ball is, has no edge: its faces' box serves.
      */
-    private fun edgesBox(body: Body): Aabb = body.edges.map { it.bounds }.reduce(Aabb::union)
+    private fun edgesBox(body: Body): Aabb = body.edges.map { it.bounds }.reduceOrNull(Aabb::union) ?: body.bounds
 
     private fun volume(body: Body): List<Finding> {
         val volume = MassProperties.of(body).volume

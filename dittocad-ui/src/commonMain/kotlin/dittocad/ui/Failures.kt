@@ -46,6 +46,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.TangentEdges
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Camera
 import kotlin.math.roundToInt
@@ -165,17 +166,20 @@ private fun Session.fixesOf(problem: Problem): List<Fix> {
     val suppress = Fix("Suppress ${feature.name}", FixRole.SUPPRESS) { update(feature.id) { it.copy(suppressed = true) } }
     val delete = Fix("Delete ${feature.name}", FixRole.DELETE) { delete(feature.id) }
     val farthest = farthestMoveFix(feature) ?: farthestTurnFix(feature) ?: largestBlendFix(feature)
-    // A blend of edges picked alone may end where the edge it runs on into smoothly starts: taking those in mends it.
-    val tangent = (feature.definition as? BlendFeature)?.takeIf { !it.chain && it.edgesNamed.isNotEmpty() }?.let { blend ->
-        Fix(INCLUDE_TANGENT) { update(feature.id) { it.copy(definition = blend.copy(chain = true)) } }
+    // A blend of edges picked alone may end where the edge it runs on into smoothly starts: naming those too mends it,
+    // each edge added as a pick of it adds it, in one edit.
+    val tangent = (feature.definition as? BlendFeature)?.takeIf { it.edgesNamed.isNotEmpty() }?.let { blend ->
+        TangentEdges.of(part, evaluation, feature, blend).takeIf { it.isNotEmpty() }?.let { more ->
+            Fix(ADD_TANGENT) { update(feature.id) { it.copy(definition = blend.copy(edges = blend.edges + more)) } }
+        }
     }
     // Each once, however many of what it reads are gone (report 588).
     return (restore + replaceFaceFixes(feature) + listOfNotNull(farthest, tangent, parameter, edit, suppress, delete))
         .distinctBy { it.label }
 }
 
-/** The fix that has a blend take in the edges its edges run on into smoothly. */
-const val INCLUDE_TANGENT = "Include the tangent edges"
+/** The fix that adds to a blend the edges its edges run on into smoothly, each named. */
+const val ADD_TANGENT = "Add the tangent edges"
 
 /** Refuses an edit the model cannot take: [problem] says why, until the next pick. */
 fun Session.refuse(problem: Problem) {

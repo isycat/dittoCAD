@@ -96,4 +96,31 @@ class CopyPiecesTest {
         assertEquals(listOf("plate", "slots"), inside.map { it.name.substringBefore(" ") })
         assertTrue(bracket.evaluation.problems.isEmpty(), "${bracket.evaluation.problems}")
     }
+
+    @Test
+    fun pasteAsCopyPastesAnElementAsACopyOfItsOwn() {
+        val boss = bracket.part.elements.single()
+        bracket.view.select(Selection.Element(boss.id))
+        assertTrue(workspace.runCommand(Commands.COPY), "copied")
+        assertTrue(workspace.runKeys("Ctrl+Shift+V"), "pasted as a copy")
+        val made = bracket.part.elements.single { it.id != boss.id }
+        assertNull(made.link, "not linked")
+        assertEquals(Selection.Element(made.id), bracket.view.selection)
+        assertEquals(2, bracket.part.features.count { it.element == made.id }, "the disc and the bore, copied")
+        assertTrue(bracket.evaluation.problems.isEmpty(), "${bracket.evaluation.problems}")
+        assertTrue(workspace.runKeys("Ctrl+V"), "then pasted as an instance")
+        assertEquals(ElementLink(boss.id), bracket.part.elements.last().link, "Ctrl+V links")
+    }
+
+    @Test
+    fun pasteAsCopyPastesAPartAsAPartOfItsOwn() {
+        val source = bracket.active
+        bracket.view.select(Selection.Part(source))
+        assertTrue(workspace.runCommand(Commands.COPY), "copied")
+        assertTrue(workspace.runCommand(PASTE_AS_COPY), "pasted as a copy")
+        val copy = bracket.document.parts.last()
+        assertTrue(copy.id != source, "a part more")
+        assertNull(copy.link, "a part of its own")
+        assertEquals(Selection.Part(copy.id), bracket.view.selection)
+    }
 }

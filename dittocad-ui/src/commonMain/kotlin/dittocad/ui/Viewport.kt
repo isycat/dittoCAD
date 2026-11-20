@@ -642,9 +642,10 @@ private fun waitingOrigin(session: Session, aim: Aim, labelPixels: Float): List<
 private fun sizedFeature(session: Session): Feature? {
     val id = when (val selection = session.view.selection) {
         is Selection.Feature -> selection.id
-        is Selection.Faces -> selection.faces.singleOrNull()?.let { makerOf(it) }
-        // Edges and vertices the feature that made them, as a double click climbs to it.
-        is Selection.Edges, is Selection.Vertices -> lastMaker(session, linePicksFaces(selection)).takeIf { session.view.inPart }
+        is Selection.Faces -> selection.faces.singleOrNull()?.let { session.seenMakerOf(it) }
+        // Edges and vertices the feature that made them, as a double click climbs to it; none on a composite seen whole.
+        is Selection.Edges, is Selection.Vertices ->
+            lastMaker(session, linePicksFaces(selection)).takeIf { session.view.inPart && !session.picksInComposite(selection) }
         else -> null
     }
     return session.part.featureOrNull(id)
@@ -1256,7 +1257,10 @@ private class ViewportGestures(private val session: Session, private val picture
      */
     private fun toggleSelected(pick: Pick?): Boolean {
         val feature = (session.view.selection as? Selection.Feature)?.id?.takeIf { session.definitionOf(it)?.let(::facesOf) != null }
-        val input = feature?.let { session.inputAt(it, Under(pick)) }?.takeIf { it is Input.Edge || it is Input.Face || it is Input.Volume }
+        val input = feature?.let { session.inputAt(it, Under(pick)) }?.takeIf {
+            it is Input.Edge || it is Input.Edges || it is Input.Face ||
+                it is Input.Volume
+        }
         input?.let { session.toggleInput(checkNotNull(feature), it) }
         return input != null
     }
@@ -1481,7 +1485,26 @@ private fun ownHandlesOn(face: FaceKey, handles: List<Handle>, blend: Boolean): 
  * face a cut split, or that a tool volume's face sizes; else the face move of it, an extension or a cut, which moves it
  * alone, on its own body where that is a piece a cutting plane left, the one face move it has edited from then on.
  */
-private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
+private fun faceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? =
+    if (session.compositeOf(face) != null &&
+        toolOf(face.body) == null
+    ) {
+        compositeFaceHandles(session, face)
+    } else {
+        madeFaceHandles(session, face, of)
+    }
+
+/**
+ * The handle of [face], a face of a composite seen as one solid: it moves alone, as any face of one volume no size of
+ * its own maker moves; none of the composite's children's numbers is its to set (owner, 2026-11-20).
+ */
+private fun compositeFaceHandles(session: Session, face: FaceKey): Pair<FeatureId?, List<Handle>>? {
+    val moving = session.part.faceMoving(face.face.name, null)?.let(session.part::feature)
+    return faceMoveOf(session, face, session.view.shown.meshOf(face), moving, null)?.let { (moving?.id) to listOf(it) }
+}
+
+/** The handles of [face] as the feature that made it sizes it, else a face move of it. */
+private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> List<Handle>): Pair<FeatureId?, List<Handle>>? {
     val original = session.part.originalOf(face.face.name)
     if (original != face.face.name) return copyHandles(session, face, original, of)
     val maker = makerOf(face)

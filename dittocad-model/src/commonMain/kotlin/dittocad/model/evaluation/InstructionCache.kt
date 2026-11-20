@@ -153,7 +153,7 @@ internal class InstructionCache(private val tolerance: Tolerance) {
         return kernel(null, Solids.extrude(profile, start, abs(distance), scope + solid.name, tolerance))
     }
 
-    /** A ball turned from a half disc about the upright through its centre: two caps round the poles and the band between. */
+    /** A ball turned from a half disc about the upright through its centre: one whole face of its sphere, with no edge. */
     private fun sphere(scope: String, solid: Solid.Sphere, length: (Expression, String) -> Double): Body {
         val radius = length(solid.radius, "radius")
         if (radius <= tolerance.linear) throw InstructionFailure("the radius '${solid.radius.toMaths()}' makes no ball")

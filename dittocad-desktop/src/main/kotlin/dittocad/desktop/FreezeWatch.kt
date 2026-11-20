@@ -62,8 +62,11 @@ internal class FreezeWatch(
     @Volatile var told: Int = 0
         private set
 
+    // Ahead of the engine's threads: a large file meshed on every core starved it, and a 507 ms hold was sampled 3 times
+    // in place of some 80 (the RC buggy opened, 2026-11-20).
     private val watch = Thread({ run() }, "dittoCAD freeze watch").apply {
         isDaemon = true
+        priority = Thread.MAX_PRIORITY
         start()
     }
 

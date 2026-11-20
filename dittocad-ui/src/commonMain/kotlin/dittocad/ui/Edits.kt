@@ -48,7 +48,6 @@ import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.isWithin
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.made
-import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.model.evaluation.removing
 import dittocad.viewport.EdgeKey
@@ -164,9 +163,7 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
         ?: part.pressingOrPulling(
             target.face,
             expression,
-            part.features.firstOrNull {
-                it.id == makerOf(target.face)
-            }?.element,
+            faceMoveLevel(target.face),
             target.body,
         ).first
     is Target.Control -> part.updating(checkNotNull(feature)) { current ->

@@ -17,6 +17,8 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.sideAlongU
+import dittocad.kernel.geometry.transposed
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
@@ -27,7 +29,9 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.isWhole
 import dittocad.kernel.topology.locate
+import kotlin.math.PI
 import kotlin.math.atan
 
 /** A solid to exchange: a body under the name it is known by, in its [colour] and its faces in theirs, where it has them. */
@@ -263,7 +267,9 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         val (outer, voids) = shells.partition { MassProperties.of(Body(it)).volume > 0.0 }
         return outer.map { shell ->
             val inside = voids.filter { void ->
-                Body(shell).locate(void.first().edges.first().startVertex.position, tolerance) ==
+                // A void that is one whole face, as a ball's hollow, has no edge: any point of its surface is on it.
+                val at = void.first().let { face -> face.edges.firstOrNull()?.startVertex?.position ?: face.surface.point(Vec2(0.0, 0.0)) }
+                Body(shell).locate(at, tolerance) ==
                     Containment.INSIDE
             }
             val closed = w.add("CLOSED_SHELL", "''", list(shell.map { face(it, solid, turned = false) }))
@@ -283,7 +289,7 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
 
     private fun face(face: Face, solid: StepSolid, turned: Boolean): String {
         val loops = face.loops.map { if (turned) it.reversed() else it }
-        val bounds = seamed(face.surface, loops) ?: loops.map(::bound)
+        val bounds = if (face.isWhole) wholeBounds(face.surface) else seamed(face.surface, loops) ?: loops.map(::bound)
         val (surface, against) = surface(face.surface, face, solid.name)
         val sense = (face.forward != turned) != against
         return w.add("ADVANCED_FACE", text(face.name.value), list(bounds), surface, flag(sense))
@@ -343,6 +349,37 @@ private class Writing(private val w: StepWriter, private val tolerance: Toleranc
         val (first, second) = rims.map { it.coedges.single().let { c -> use(edge(c.edge), c.forward) } }
         // Begun at the second rim, so a reader cutting the loop at its seams finds the rims in the face's own order.
         return listOf(bound(listOf(second, use(seam, false), first, use(seam, true)))) + others.map(::bound)
+    }
+
+    /**
+     * The bounds of a whole face ([isWhole]), which has none of its own: its surface's seams, each used once each way in
+     * one loop, as readers that build pcurves expect a ball or a ring. A sphere's seam runs
+     * from pole to pole where its u starts; a torus's two, round its tube and round its axis, meet where both its u and
+     * its v start; a B-spline surface's two, along u and along v, where both start.
+     */
+    private fun wholeBounds(surface: Surface): List<String> {
+        val seams = when (surface) {
+            is Sphere -> {
+                val frame = surface.frame
+                val (south, north) = listOf(-1.0, 1.0).map { Vertex(frame.origin + frame.z * (it * surface.radius)) }
+                listOf(Edge(Circle(Frame(frame.origin, frame.x, frame.z), surface.radius), -PI / 2, PI / 2, south, north))
+            }
+            is Torus -> {
+                val frame = surface.frame
+                val at = Vertex(surface.point(Vec2(0.0, 0.0)))
+                listOf(
+                    Edge(Circle(Frame(frame.origin + frame.x * surface.major, frame.x, frame.z), surface.minor), 0.0, 2 * PI, at, at),
+                    Edge(Circle(frame, surface.major + surface.minor), 0.0, 2 * PI, at, at),
+                )
+            }
+            is BSplineSurface -> {
+                val (alongU, alongV) = surface.sideAlongU(atStart = true) to surface.transposed().sideAlongU(atStart = true)
+                val at = Vertex(alongU.point(alongU.from))
+                listOf(Edge(alongU, alongU.from, alongU.to, at, at), Edge(alongV, alongV.from, alongV.to, at, at))
+            }
+            else -> error("a whole face on a surface that does not close every way round")
+        }
+        return listOf(bound(seams.map { use(edge(it), true) } + seams.map { use(edge(it), false) }))
     }
 
     private fun edge(edge: Edge): String = edges.getOrPut(edge) {

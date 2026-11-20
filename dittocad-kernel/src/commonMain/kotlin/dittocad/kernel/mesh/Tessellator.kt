@@ -350,6 +350,7 @@ class Tessellator(
         if (tolerance >= radius) maxTurn else minOf(maxTurn, QUARTERS * asin(sqrt(tolerance / (2.0 * radius))))
 
     private fun meshFace(face: Face, edges: Rims): FaceMesh {
+        if (face.tiled) return wholeMesh(face)
         apexFan(face, edges)?.let { return it }
         requireWithinBudget(face, face.edges.sumOf(edges::steps), "on its boundary")
         val rims = loopPoints(face, edges::points)
@@ -376,6 +377,17 @@ class Tessellator(
         val positions = used.map { index -> placed[index].let { if (index < boundary) welds.onEdge(it) else it } }
         val normals = normalsAt(face, placed, used, positions)
         return FaceMesh(face, positions, normals, indices, passing = false, laid(chart, unwrapped, triangulation, used))
+    }
+
+    /**
+     * The mesh of a face worked out of its tiles ([Face.tiled]): its tiles' meshes as one, each tile meshed as a face of its own, the circles
+     * they meet along divided alike for both.
+     */
+    private fun wholeMesh(face: Face): FaceMesh {
+        val tiles = mesh(Body(face.tiles)).orFail().faces
+        val starts = tiles.runningFold(0) { start, tile -> start + tile.positions.size }
+        val triangles = tiles.flatMapIndexed { k, tile -> tile.triangles.map { it + starts[k] } }.toIntArray()
+        return FaceMesh(face, tiles.flatMap { it.positions }, tiles.flatMap { it.normals }, triangles, passing = false, laid = null)
     }
 
     /**

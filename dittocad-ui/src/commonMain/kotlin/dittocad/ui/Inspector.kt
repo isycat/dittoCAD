@@ -1064,7 +1064,7 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
         return
     }
     // Read so that an edit of another feature, as each frame of a drag elsewhere, composes none of this again.
-    val maker = watched(session, selection) { featureOf(selection)?.let { id -> session.part.featureOrNull(id) } } ?: return
+    val maker = watched(session, selection) { session.featureShownFor(selection)?.let { id -> session.part.featureOrNull(id) } } ?: return
     val face = selection.faces.singleOrNull() ?: return
     // A face is not its element: the element's own actions, kind and profile are the element's, picked by the link
     // in the title (report 531). Only the element's numbers that

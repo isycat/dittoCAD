@@ -274,9 +274,17 @@ fun Session.holdsPick(item: Selection): Boolean {
                 picked.vertices.map { BodyId(it.body).creator }
         else -> return false
     }.toSet()
+    // A composite seen as one solid holds what is picked on it; none of its children does (owner, 2026-11-20).
+    val composites = view.selection.picks.let {
+        it.faces.map { f -> f.body } + it.edges.map { e -> e.body } +
+            it.vertices.map { v -> v.body }
+    }
+        .mapNotNullTo(HashSet()) { compositeOf(BodyId(it)) }
+    val hidden = { element: ElementId? -> element != null && composites.any { it != element && element in part.within(it) } }
     return when (item) {
-        is Selection.Feature -> item.id in makers
-        is Selection.Element -> part.within(item.id).let { inside -> part.features.any { it.id in makers && it.element in inside } }
+        is Selection.Feature -> item.id in makers && composites.none { part.featureOrNull(item.id)?.element in part.within(it) }
+        is Selection.Element -> !hidden(item.id) &&
+            part.within(item.id).let { inside -> part.features.any { it.id in makers && it.element in inside } }
         else -> false
     }
 }

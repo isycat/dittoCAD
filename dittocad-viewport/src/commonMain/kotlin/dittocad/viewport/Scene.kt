@@ -132,7 +132,12 @@ class Scene(val bodies: List<SceneBody>) {
 
     /** The faces of the bodies of id [body], in order: looked up, never found by asking every face of the scene. */
     fun facesOf(body: String): List<FaceKey> = placesById[body].orEmpty().flatMap { at ->
-        faces.subList(firsts[at], firsts[at] + bodies[at].mesh.faces.size)
+        val mesh = bodies[at].mesh
+        // The body's own keys, never every face of the scene's named to find them: a size drawn on a picked edge asked
+        // after one volume's faces each frame of a turning view, and the RC buggy's every face was named for each new
+        // drawing, 9 MB over sixty frames of a chamfer's drag (2026-11-20).
+        keysOfMeshes[mesh]?.takeIf { it.size == mesh.faces.size && (it.isEmpty() || it.first().body == body) }
+            ?: mesh.faces.map { FaceKey(body, it.face) }.also { work.add(it.size) }
     }
 
     /** The first body of id [id], or null where none is. */

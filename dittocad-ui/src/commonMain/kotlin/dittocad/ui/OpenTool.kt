@@ -220,6 +220,8 @@ internal fun ToolHead(session: Session, tool: OpenTool) {
         Caption(tool.says, Modifier.padding(vertical = 4.dp))
     }
     ToolButtons(session, tool)
+    // How a click on an edge picks, in a tool that picks edges: never a value of what the tool makes.
+    if (session.picksEdges) TangentPickSwitch(session)
 }
 
 /** Apply and Cancel of [tool], named with their keys: "Apply (Enter)", "Cancel (Escape)". */

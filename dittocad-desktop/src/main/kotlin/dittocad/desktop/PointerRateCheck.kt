@@ -1,9 +1,11 @@
 package dittocad.desktop
 
 import dittocad.ui.Session
+import dittocad.ui.cameFromBehind
 import dittocad.ui.composedSoFar
 import dittocad.ui.pointerWork
 import dittocad.ui.shownFromBehind
+import dittocad.ui.workingBehind
 import org.jetbrains.skiko.SkiaLayer
 import java.awt.EventQueue
 import java.awt.Toolkit
@@ -26,13 +28,19 @@ internal fun pointerRateCheck(layer: SkiaLayer, session: Session, middle: Pair<I
     // Both made while nothing came from behind: a clash found, or an evaluation done, during one motion and not the other
     // recomposed the interface for it, and Support Wabeco's faster motion counted 13% more compositions than its slower
     // as the clash search went on (2026-11-19). Made again where something came, as the search may run for minutes.
+    // What works behind let finish first, as far as it does in [SETTLE_MOST]: a search that goes on longer still leaves
+    // pairs quiet between its clashes.
+    val settling = System.nanoTime()
+    while (onWindow { session.workingBehind() } && System.nanoTime() - settling < SETTLE_MOST) Thread.sleep(LOOK_MILLIS)
+    var came = emptyList<String>()
     val (slow, fast) = (1..QUIET_TRIES).firstNotNullOfOrNull {
         val shown = onWindow { session.shownFromBehind() }
         val slow = motion(layer, session, middle, BASE_RATE, pace)
         val fast = motion(layer, session, middle, BASE_RATE * FASTER, pace)
-        val quiet = onWindow { session.shownFromBehind() }.zip(shown).all { (now, was) -> now === was }
-        (slow to fast).takeIf { quiet }
-    } ?: return "something came from behind the window during each of $QUIET_TRIES pairs of motions"
+        came = onWindow { session.cameFromBehind(shown) }
+        (slow to fast).takeIf { came.isEmpty() }
+    } ?: return "something came from behind the window during each of $QUIET_TRIES pairs of motions, the last: " +
+        came.joinToString() + (if (onWindow { session.workingBehind() }) "; still at work behind" else "")
     // The view as it was, for the steps after.
     onWindow { session.view.camera = camera }
     println("Window check: pointer rate, $BASE_RATE Hz: ${slow.work}, ${slow.handed} of ${slow.came} pointer events handed on")
@@ -119,6 +127,8 @@ private const val NOTCHES = 4.0
 private const val SWEEP = 150
 private const val SETTLE_MILLIS = 300L
 private const val QUIET_TRIES = 6
+private const val SETTLE_MOST = 180_000_000_000L
+private const val LOOK_MILLIS = 100L
 
 // The faster motion may land a frame or two differently; more than that is work that grew with the events.
 private const val SLACK = 1.1

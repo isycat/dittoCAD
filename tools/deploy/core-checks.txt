@@ -22,3 +22,4 @@ split-circle
 parameter-lock
 assembly-parameters
 inherited-material
+paste-instance-copy

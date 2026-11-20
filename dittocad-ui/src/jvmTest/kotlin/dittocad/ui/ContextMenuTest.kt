@@ -84,8 +84,13 @@ class ContextMenuTest {
         val disc = FeatureId("F2")
         val face = bracket.scene.faces.first { dittocad.model.evaluation.makerOf(it.face.name) == disc }
         bracket.view.select(Selection.Faces(listOf(face)))
-        assertTrue(bracket.holdsPick(Selection.Feature(disc)), "its volume")
-        assertTrue(bracket.holdsPick(Selection.Element(boss)), "and the element it is in")
+        // Outside it, the boss is one solid: it holds the pick, none of its children does (owner, 2026-11-20).
+        assertTrue(!bracket.holdsPick(Selection.Feature(disc)), "not its child")
+        assertTrue(bracket.holdsPick(Selection.Element(boss)), "the element it is one solid of")
         assertTrue(!bracket.holdsPick(Selection.Feature(FeatureId("F1"))), "not another volume")
+        bracket.view.enter(boss)
+        val inside = bracket.scene.faces.first { dittocad.model.evaluation.makerOf(it.face.name) == disc }
+        bracket.view.select(Selection.Faces(listOf(inside)))
+        assertTrue(bracket.holdsPick(Selection.Feature(disc)), "inside it, its volume")
     }
 }

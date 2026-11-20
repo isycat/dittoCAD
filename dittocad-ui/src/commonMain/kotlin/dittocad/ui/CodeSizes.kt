@@ -14,7 +14,6 @@ import dittocad.code.units.Dimension
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
-import dittocad.model.evaluation.makerOf
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
@@ -27,7 +26,7 @@ import kotlin.math.abs
  * was drawn on.
  */
 internal fun Session.codeDriven(face: FaceKey, size: Annotation): DrivenSize? {
-    val feature = makerOf(face)
+    val feature = seenMakerOf(face) ?: return null
     val script = evaluation.scripts[feature] ?: return null
     val extrusion = extrusionOf(face, feature, script)
     val measured = extrusion?.let { measureOf(size, axesOf(it.plane)) }

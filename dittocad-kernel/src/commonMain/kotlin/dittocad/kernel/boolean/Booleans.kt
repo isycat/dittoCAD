@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.crossedFrom
+import dittocad.kernel.topology.cutTilesOf
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -152,12 +153,16 @@ private class BooleanOperation(
 
     fun run(): Body {
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
-        val arrangement = Arrangement(target, tool, tolerance, asked, going)
+        // Each face is cut in pieces that hold no pole and no whole surface ([cutTilesOf]); the result joins them again.
+        val (cutTarget, cutTool) = listOf(target, tool).map { body ->
+            body.faces.flatMap(::cutTilesOf).let { pieces -> if (pieces.size == body.faces.size) body else Body(pieces) }
+        }
+        val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going)
         BooleanWork.count(arrangement.pairs)
-        val targetPieces = target.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
-        val toolPieces = tool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
-        val targetSides = sides(targetPieces.map { it.first }, target, tool, arrangement)
-        val toolSides = sides(toolPieces.map { it.first }, tool, target, arrangement)
+        val targetPieces = cutTarget.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
+        val toolPieces = cutTool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
+        val targetSides = sides(targetPieces.map { it.first }, cutTarget, cutTool, arrangement)
+        val toolSides = sides(toolPieces.map { it.first }, cutTool, cutTarget, arrangement)
         val within = (targetPieces.map { it.first }.filter { targetSides.getValue(it) == Side.INSIDE }) +
             toolPieces.map { it.first }.filter { toolSides.getValue(it) == Side.INSIDE }
         taken = Body(within).shells.filter { lump -> lump.any { targetSides[it] == Side.INSIDE } }.map(::Body)

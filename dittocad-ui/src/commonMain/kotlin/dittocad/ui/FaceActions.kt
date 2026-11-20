@@ -16,7 +16,6 @@ import dittocad.model.document.rotatingFace
 import dittocad.model.document.rotationHolderOf
 import dittocad.model.evaluation.followedOriginalOf
 import dittocad.model.evaluation.levelFor
-import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.middleOf
 import dittocad.model.evaluation.pressingOrPulling
 import dittocad.viewport.FaceKey
@@ -33,7 +32,7 @@ internal fun Session.facesToMove(): List<FaceKey>? =
 internal fun Session.pressOrPull(faces: List<FaceKey>) {
     // A copy's face is pressed or pulled on the original where every copy follows it.
     val moved = faces.map { part.followedOriginalOf(it.face.name) ?: it.face.name }.distinct()
-    val element = part.features.firstOrNull { it.id == makerOf(moved.first()) }?.element
+    val element = faceMoveLevel(moved.first())
     val (next, id) = part.pressingOrPulling(moved.first(), PRESS_DISTANCE, element, others = moved.drop(1))
     change(next)
     made(id)

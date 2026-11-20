@@ -1,6 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.blend.closedLoop
+import dittocad.kernel.boolean.withSplitEdgesJoined
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.BSplineCurve
@@ -25,6 +26,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.chained
+import dittocad.kernel.topology.poledClear
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -48,18 +51,22 @@ object RevolutionRoles {
 internal class Turning(private val around: (Double) -> Frame, private val tolerance: Tolerance) {
     fun onAxis(p: Vec2) = abs(p.x) <= tolerance.linear
 
+    /** Whether [piece] is a line along the axis, which sweeps nothing. */
+    fun alongAxis(piece: ProfilePiece) = piece.centre == null && piece.curve == null && onAxis(piece.from) && onAxis(piece.to)
+
     /**
-     * Where [piece] is split before it turns: an arc centred on the axis 45° above and below its centre, so the caps
-     * round the axis keep the sphere's own poles off them, square to the axis; any other arc where its circle touches
-     * the axis, where its torus closes to a point. A line is not split.
+     * Where [piece] is split before it turns: an arc centred off the axis where its circle touches the axis, where its
+     * torus closes to a point. An arc centred on the axis turns into one face of its sphere, which may hold the sphere's
+     * poles, and a line is not split.
      */
     fun splits(piece: ProfilePiece): List<Vec2> {
         val centre = piece.centre ?: return emptyList()
-        val radius = centre.distanceTo(piece.from)
-        return when {
-            onAxis(centre) -> listOf(CAP_REACH, -CAP_REACH).map { centre + Vec2(cos(it), sin(it)) * radius }
-            abs(centre.x - radius) <= tolerance.linear -> listOf(Vec2(0.0, centre.y))
-            else -> emptyList()
+        return if (!onAxis(centre) &&
+            abs(centre.x - centre.distanceTo(piece.from)) <= tolerance.linear
+        ) {
+            listOf(Vec2(0.0, centre.y))
+        } else {
+            emptyList()
         }
     }
 
@@ -85,9 +92,6 @@ internal class Turning(private val around: (Double) -> Frame, private val tolera
     }
 
     private companion object {
-        /** How far from the axis, as an angle from a sphere's middle, its caps round the axis reach: 45°. */
-        const val CAP_REACH = PI / 4
-
         /** A whole turn as a rational spline is drawn in quarters. */
         const val QUARTERS = 4
     }
@@ -107,7 +111,7 @@ internal class Turning(private val around: (Double) -> Frame, private val tolera
             return revolved(curve)
         }
         return when {
-            centre == null && onAxis(from) && onAxis(to) -> null
+            alongAxis(piece) -> null
             centre == null && abs(from.y - to.y) <= tolerance.linear -> Plane(around(from.y))
             centre == null && abs(from.x - to.x) <= tolerance.linear -> Cylinder(around(0.0), from.x)
             centre == null -> {
@@ -115,10 +119,7 @@ internal class Turning(private val around: (Double) -> Frame, private val tolera
                 Cone(around(from.y - from.x / slope), 0.0, slope)
             }
             onAxis(centre) -> {
-                val level = around(centre.y)
-                val pole = listOf(from, to).firstOrNull(::onAxis)?.let { if (it.y > centre.y) level.z else -level.z }
-                // A cap round the axis has the sphere's own poles square to the axis, and the axis half a turn from its seam.
-                Sphere(if (pole == null) level else Frame(level.origin, -pole, level.x), centre.distanceTo(from))
+                Sphere(around(centre.y), centre.distanceTo(from))
             }
             else -> {
                 val start = atan2(from.y - centre.y, from.x - centre.x)
@@ -140,10 +141,16 @@ internal class Revolution(
     private val tolerance: Tolerance,
 ) {
     private val whole = angle >= TWO_PI - tolerance.angular
+
+    private companion object {
+        /** Where above and below its centre an arc centred on the axis was parted, as an angle: 45°. */
+        const val FORMER_SPLIT = PI / 4
+    }
     private val axis = frame.y
 
     /** The frame about the axis at a height whose angle is the turn's: its x the profile's, its z the axis. */
-    private val turning = Turning({ y -> Frame(frame.origin + axis * y, frame.x, -frame.z) }, tolerance)
+    private val turningAt = { y: Double -> Frame(frame.origin + axis * y, frame.x, -frame.z) }
+    private val turning = Turning(turningAt, tolerance)
 
     /** Where the profile's x axis points after turning [phi]: the frame's x, turning towards its −z. */
     private fun radial(phi: Double): Vec3 = frame.x * cos(phi) - frame.z * sin(phi)
@@ -151,14 +158,58 @@ internal class Revolution(
     private fun place(p: Vec2, phi: Double): Vec3 = frame.origin + axis * p.y + radial(phi) * p.x
 
     fun build(profile: Profile): Body {
-        val loops = profile.loops.mapIndexed { index, loop -> piecesOf(loop, index) }
+        val rings = profile.loops.withIndex().filter { (_, loop) ->
+            whole && loop is ProfileLoop.Round &&
+                loop.centre.x - loop.radius > tolerance.linear
+        }
+        val loops = profile.loops.withIndex().filterNot { it in rings }.map { (index, loop) -> piecesOf(loop, index) }
         loops.flatten().forEach(::requireBeside)
-        val sides = loops.flatten().mapNotNull(::sideOf)
         val caps = if (whole) emptyList() else listOf(cap(loops, 0.0, RevolutionRoles.START), cap(loops, angle, RevolutionRoles.END))
-        return Body(sides + caps)
+        val capUses = caps.flatMap { cap -> cap.loops.flatMap(Loop::coedges) }.associate { it.edge to it.forward }
+        val circles = profile.loops.withIndex().filterNot { it in rings }.map { (_, loop) ->
+            loop is ProfileLoop.Round &&
+                loop.centre.x - loop.radius > tolerance.linear
+        }
+        val sides = loops.zip(circles).flatMap { (pieces, circle) ->
+            pieces.mapNotNull { sideOf(it, capUses) }.let { faces -> if (circle) listOf(joined(faces)) else faces }
+        } + rings.map { (index, loop) -> ringOf(loop as ProfileLoop.Round, index) }
+        // A circle's arcs where it bounds one face round the tube, between it and an end, are the circle.
+        return Body(sides + caps).let { if (circles.any { it } && !whole) it.withSplitEdgesJoined(tolerance) else it }
     }
 
-    /** The loop's pieces: a circle as two arcs, and an arc centred on the axis split 45° either side of its centre. */
+    /**
+     * The face a whole circle clear of the axis sweeps a whole turn: all of a torus, with no edge ([isWhole]). Its outward
+     * normal points out of the tube round an outline, into it round a hole.
+     */
+    private fun ringOf(circle: ProfileLoop.Round, index: Int): Face {
+        val torus = Torus(turningAt(circle.centre.y), circle.centre.x, circle.radius)
+        // Files know it by the names of the two halves of the circle too, as it was made in two faces.
+        val names = (0 until 2).map { FaceName("$prefix.${ExtrusionRoles.side(index, it)}") }
+        return Face(torus, index == 0, emptyList(), names.first(), names.toSet())
+    }
+
+    /**
+     * The faces a circle clear of the axis sweeps part of a turn, one for each of its arcs, as one: the face round the
+     * torus's tube ([Face.tiled]) that the circle at each end of the turn bounds. It answers to each arc's name.
+     */
+    private fun joined(faces: List<Face>): Face {
+        val uses = faces.flatMap { face -> face.loops.flatMap(Loop::coedges) }
+        val count = uses.groupingBy { it.edge }.eachCount()
+        val first = faces.first()
+        return Face(
+            first.surface,
+            first.forward,
+            chained(
+                uses.filter {
+                    count.getValue(it.edge) == 1
+                },
+            ),
+            first.name,
+            faces.flatMapTo(HashSet()) { it.origins },
+        )
+    }
+
+    /** The loop's pieces: a circle as two arcs, and an arc where its circle touches the axis. */
     private fun piecesOf(loop: ProfileLoop, index: Int): List<ProfilePiece> {
         // The material lies left of travel round a counterclockwise outer loop, and outside a hole.
         val materialLeft = loop.isCounterclockwise == (index == 0)
@@ -215,24 +266,47 @@ internal class Revolution(
     private val profileEdges = HashMap<Pair<ProfilePiece, Boolean>, Edge>()
 
     private fun profileEdge(piece: ProfilePiece, atEnd: Boolean): Edge =
-        profileEdges.getOrPut(piece to (atEnd && !(turning.onAxis(piece.from) && turning.onAxis(piece.to)))) {
+        profileEdges.getOrPut(piece to (atEnd && !turning.alongAxis(piece))) {
             val phi = if (atEnd) angle else 0.0
             val pick = { p: Vec2 -> turnedAt(p).let { if (atEnd) it.last else it.first } }
             piece.edgeIn(Frame(frame.origin, radial(phi), axis), pick(piece.from), pick(piece.to))
         }
 
     /** The face [piece] sweeps, its outward normal pointing away from the profile's material. */
-    private fun sideOf(piece: ProfilePiece): Face? {
-        val surface = turning.surfaceOf(piece) ?: return null
+    private fun sideOf(piece: ProfilePiece, capUses: Map<Edge, Boolean>): Face? {
+        val turned = turning.surfaceOf(piece) ?: return null
         val phi = if (whole) 0.0 else angle / 2
         val middle = piece.midpoint
         val outward = piece.outwardAt(middle).let { radial(phi) * it.x + axis * it.y }
-        val forward = (surface.normal(surface.parameters(place(middle, phi))) dot outward) > 0.0
+        val forward = (turned.normal(turned.parameters(place(middle, phi))) dot outward) > 0.0
         val name = FaceName("$prefix.${piece.name}")
         val circles = listOf(piece.from, piece.to).mapNotNull { turnedAt(it).arc }
-        if (whole) return Face(surface, forward, wholeLoops(piece, circles, surface, forward), name)
-        val edges = circles + listOf(profileEdge(piece, false), profileEdge(piece, true))
-        return Face(surface, forward, listOf(closedLoop(edges, surface, forward)), name)
+        // Each end of the turn bounds the side the other way to the profile there: so the side's loop runs round it,
+        // where the side holds a pole of its sphere and its loop's run alone does not say which side it bounds.
+        val loops = if (whole) {
+            wholeLoops(piece, circles, turned, forward)
+        } else {
+            val edges = circles + listOf(profileEdge(piece, false), profileEdge(piece, true))
+            listOf(
+                closedLoop(edges, turned, forward).let { loop ->
+                    if (loop.coedges.any { capUses[it.edge] == it.forward }) loop.reversed() else loop
+                },
+            )
+        }
+        // A ball's face holds a pole of its sphere where it reaches the axis, and keeps its edges off the poles.
+        val surface = (turned as? Sphere)?.let { poledClear(it, loops) } ?: turned
+        return Face(surface, forward, loops, name, formerNames(piece))
+    }
+
+    /**
+     * The names files know a face of a sphere by besides its own: those of the pieces of its arc 45° above and below the
+     * arc's centre, `side0~1` to `side0~3`, where the arc reaches past them, as the face was made in such pieces.
+     */
+    private fun formerNames(piece: ProfilePiece): Set<FaceName> {
+        val centre = piece.centre?.takeIf(turning::onAxis) ?: return emptySet()
+        val radius = centre.distanceTo(piece.from)
+        val pieces = piece.split(listOf(FORMER_SPLIT, -FORMER_SPLIT).map { centre + Vec2(cos(it), sin(it)) * radius })
+        return if (pieces.size > 1) pieces.mapTo(HashSet()) { FaceName("$prefix.${it.name}") } else emptySet()
     }
 
     /**

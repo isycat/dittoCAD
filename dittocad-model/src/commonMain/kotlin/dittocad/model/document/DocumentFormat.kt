@@ -59,8 +59,9 @@ object DocumentFormat {
             decimals = resolved.decimals.coerceIn(Document.DECIMALS, Document.MOST_DECIMALS),
             // Loops picked before chains were kept, turns about lines in numbers written before they were read in their
             // element's coordinates, and faces constrained to faces before those were links, are made as they were once
-            // the document is evaluated, as are features saved inside a composite that act on its joined solid.
-            upgradeFrom = written.takeIf { it < AFTER_COMPOSITES },
+            // the document is evaluated, as are features saved inside a composite that act on its joined solid, and the
+            // edges a blend's old tangent switch took.
+            upgradeFrom = written.takeIf { upgrades(it, resolved) },
         )
     }
 
@@ -266,6 +267,17 @@ object DocumentFormat {
     private const val LOCATIONS = 113
     private const val ROTATIONS = 123
     private const val AFTER_COMPOSITES = 128
+
+    /** The version from which a blend names each edge that runs on smoothly, never a switch that takes them. */
+    private const val TANGENTS_NAMED = 134
+
+    // Whether [document], written at version [written], has what only its evaluation can write as files write it now.
+    private fun upgrades(written: Int, document: Document) =
+        written < AFTER_COMPOSITES || (written < TANGENTS_NAMED && document.switchesTangents)
+
+    // Whether a blend in it has the switch that took the edges its own run on into smoothly.
+    private val Document.switchesTangents: Boolean
+        get() = parts.any { part -> part.features.any { (it.definition as? BlendFeature)?.tangentFromOldFile == true } }
 
     // A sweep's path says whether it is a sketch's curves or the part's edges.
     private const val EDGE_PATHS = 131

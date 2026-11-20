@@ -53,6 +53,8 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "element.lock" to listOf("Freeze", "Protect"),
     "edit.delete" to listOf("Delete face", "Remove", "Erase"),
     "edit.duplicate" to listOf("Clone", "Copy and paste"),
+    "edit.paste" to listOf("Paste instance", "Paste linked"),
+    "edit.paste-as-copy" to listOf("Paste special", "Paste independent", "Paste unlinked"),
     "document.export" to listOf("STEP", "STL", "Save as STEP", "3MF"),
     "document.open" to listOf("Import STEP", "Load"),
     "app.settings" to listOf("Preferences", "Options", "Keybindings", "Shortcuts", "Hotkeys"),

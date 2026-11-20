@@ -2807,8 +2807,8 @@ private fun forkedBlend(
 /** [body] with [edges] rounded or bevelled as this blend does, [size] wide, its faces named after [name]. */
 private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: Double, name: String, tolerance: Tolerance): Outcome<Body> =
     when (shape) {
-        BlendShape.FILLET -> Blends.fillet(body, edges, size, name, tolerance, chain)
-        BlendShape.CHAMFER -> Blends.chamfer(body, edges, size, name, tolerance, chain)
+        BlendShape.FILLET -> Blends.fillet(body, edges, size, name, tolerance, tangentFromOldFile)
+        BlendShape.CHAMFER -> Blends.chamfer(body, edges, size, name, tolerance, tangentFromOldFile)
     }
 
 private val BlendShape.sizeWord: String get() = if (this == BlendShape.FILLET) "radius" else "distance"
@@ -2822,7 +2822,7 @@ private fun Map<BodyId, Body>.blending(definition: BlendFeature): Map<BodyId, Li
  * The edges of [body], [id], that [definition] blends: those it names, each of its chains as the body has it, every edge
  * round each face it names, any piece of it, and every edge of the body where it names the volume.
  */
-private fun blendedEdges(definition: BlendFeature, id: BodyId, body: Body): List<Edge> {
+internal fun blendedEdges(definition: BlendFeature, id: BodyId, body: Body): List<Edge> {
     if (definition.on.isNotEmpty() && id !in definition.on) return emptyList()
     if (id in definition.bodies) return body.edges
     val named = definition.edges.flatMap { Blends.edgesBetween(body, FaceName(it.first.value), FaceName(it.second.value)) }

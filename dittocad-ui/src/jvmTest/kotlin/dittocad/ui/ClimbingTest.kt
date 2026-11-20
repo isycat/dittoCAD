@@ -31,9 +31,13 @@ class ClimbingTest {
                 val session = Session(document, title)
                 val face = Pick.OnFace(faces.first())
                 session.view.select(face)
+                val composite = session.compositeOf(faces.first())
                 climb(session, face, before = Selection.Empty)
                 val made = session.part.feature(maker)
-                if (session.hasContext(maker)) {
+                if (composite != null) {
+                    // A face of a composite seen as one solid opens the composite (owner, 2026-11-20).
+                    assertEquals(composite, session.view.editing, "${made.name}'s composite opened")
+                } else if (session.hasContext(maker)) {
                     assertEquals(maker, session.view.operation, "${made.name} opened")
                     assertEquals(made.element, session.view.editing, "${made.name} opened where it was made")
                 } else {
@@ -43,7 +47,9 @@ class ClimbingTest {
         }
         val bracket = Session(BracketModel.document(), BracketModel.TITLE)
         climb(bracket, Pick.OnFace(bracket.faceOf("disc")), before = Selection.Empty)
-        assertEquals(boss, bracket.view.editing, "the disc, in the boss, opens in it at once")
+        assertEquals(boss, bracket.view.editing, "the boss, one solid outside it, opens at once")
+        climb(bracket, Pick.OnFace(bracket.faceOf("disc")), before = Selection.Empty)
+        assertEquals(FeatureId("F2"), bracket.view.operation, "inside it, the disc opens")
     }
 
     @Test

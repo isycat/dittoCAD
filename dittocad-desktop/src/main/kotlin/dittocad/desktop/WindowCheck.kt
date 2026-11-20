@@ -29,6 +29,7 @@ import dittocad.ui.Session
 import dittocad.ui.Tab
 import dittocad.ui.Workspace
 import dittocad.ui.caught
+import dittocad.ui.pointerWork
 import org.jetbrains.skiko.SkiaLayer
 import java.awt.Component
 import java.awt.Container
@@ -264,13 +265,14 @@ internal fun findLayer(component: Component): SkiaLayer? = when (component) {
     else -> null
 }
 
-private fun <T : Any> waitFor(what: String, seconds: Long, value: () -> T?): T {
+/** Waits for [value]; where it does not come, the failure says what came and, after it, [standing]: where things stood. */
+private fun <T : Any> waitFor(what: String, seconds: Long, standing: () -> String = { "" }, value: () -> T?): T {
     val until = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds)
     while (System.nanoTime() < until) {
         value()?.let { return it }
         Thread.sleep(PAUSE_MILLIS)
     }
-    stop("$what did not come within ${seconds}s")
+    stop("$what did not come within ${seconds}s" + standing().takeIf { it.isNotEmpty() }?.let { ". $it" }.orEmpty())
 }
 
 private class WindowRun(
@@ -349,7 +351,7 @@ private class WindowRun(
     private fun presents(what: String) {
         val before = presented()
         onWindowThread { layer.needRedraw() }
-        waitFor(what, SHOW_LIMIT_SECONDS) { presented().takeIf { it > before } }
+        waitFor(what, SHOW_LIMIT_SECONDS, ::presenting) { presented().takeIf { it > before } }
     }
 
     /**
@@ -412,7 +414,13 @@ private class WindowRun(
         if (onWindowThread { session.view.camera } == camera) {
             stop("$name: a drag from $from did not turn the view (selection ${onWindowThread { session.view.selection }})")
         }
-        waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS) { presented().takeIf { it > before } }
+        waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS, ::presenting) { presented().takeIf { it > before } }
+    }
+
+    /** Where presenting stands: how often the viewport drew the model, what Compose renders with, and the surface. */
+    private fun presenting(): String {
+        val draws = onWindowThread { workspace.tabs.firstNotNullOfOrNull { (it as? Tab.Part)?.session?.pointerWork()?.get("model draws") } }
+        return "The viewport drew its model $draws times; Compose renders with ${layer.renderApi}; ${surface.standing}"
     }
 
     /**

@@ -33,6 +33,7 @@ import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
 import kotlin.math.abs
 import kotlin.math.acos
@@ -89,6 +90,9 @@ data class Arc(val radius: Double, val sweep: Double, val convex: Boolean)
  * run smoothly into each other, and the balls of that radius where they meet, are one chain.
  */
 object Rounds {
+    /** The most edges a parted corner leaves between two fillets that ran on into each other ([partedBy]). */
+    private const val PARTED_EDGES = 3
+
     /** The fillets of [body]. */
     fun of(body: Body, tolerance: Tolerance = Tolerance.DEFAULT): List<Round> =
         Seen(facesOfEdges(body), tolerance, swept = false).let { seen -> body.faces.mapNotNull { roundOf(seen, it) } }
@@ -846,9 +850,9 @@ object Rounds {
             val (from, to) = corners(into(a)) to corners(into(b))
             made.edges.any { (it.startVertex in from && it.endVertex in to) || (it.startVertex in to && it.endVertex in from) }
         }
-        val edges = chain.flatMap { round ->
+        val picked = chain.associateWith { round ->
             round.pairs().flatMap { (a, b) -> Blends.edgesBetween(made, into(a), into(b)) }.ifEmpty {
-                if (chain.size > 1 && round.pairs().any { (a, b) -> across(a, b) }) return@flatMap emptyList()
+                if (chain.size > 1 && round.pairs().any { (a, b) -> across(a, b) }) return@associateWith emptyList()
                 val beside = (round.sides.first + round.sides.second).toList()
                 fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
@@ -856,7 +860,8 @@ object Rounds {
                     faces = listOf(round.face) + beside,
                 )
             }
-        }.distinct()
+        }
+        val edges = (picked.values.flatten() + partedBy(made, was, chain, into, picked)).distinct()
         val name = chain.first().face.value
         val before = made.faces.mapTo(HashSet()) { it.name }
         val filleted = Blends.fillet(made, edges, radius, name, tolerance).orFail()
@@ -879,6 +884,64 @@ object Rounds {
             },
             filleted.motion,
         )
+    }
+
+    /**
+     * The edges of [made] that part two fillets of [chain] where they ran on into each other: once a face beside them
+     * has moved, a corner where the faces each rounds ran on smoothly into the other's can come apart, and the fillets
+     * run on from one to the other along the edges the parted corner leaves between their faces, as they ran on through
+     * the corner. Each such run joins an end the [picked] edges of one leave open to an end those of the other leave
+     * open, by no more than [PARTED_EDGES] edges, each between two faces the chain's fillets round. The two ran on into
+     * each other directly, or through a fillet left with no edge of its own (between two fillets of another chain that
+     * now end apart on the parted corner). Where one edge joins two open ends through a face no fillet rounds, the ball
+     * rolls across it instead ([dittocad.kernel.blend.RunAcross]).
+     */
+    private fun partedBy(
+        made: Body,
+        was: Body,
+        chain: List<Round>,
+        into: (FaceName) -> FaceName,
+        picked: Map<Round, List<Edge>>,
+    ): List<Edge> {
+        val all = picked.values.flatten().toSet()
+        val open = all.flatMap { listOf(it.startVertex, it.endVertex) }.groupingBy { it }.eachCount().filterValues { it == 1 }.keys
+        if (open.size < 2) return emptyList()
+        val beside = facesOfEdges(made)
+        val sides = chain.associateWith { round -> (round.sides.first + round.sides.second).mapTo(HashSet(), into) }
+        val rounded = sides.values.flatten().toSet()
+        val endsAt = chain.flatMap { round ->
+            picked.getValue(round).flatMap { listOf(it.startVertex, it.endVertex) }.filter { it in open }.map { it to round }
+        }.groupBy({ it.first }, { it.second })
+        val linked = ranOnThrough(was, chain, picked)
+        val names = { edge: Edge -> beside[edge].orEmpty().map { it.name } }
+        val walks = EdgeWalks(made) { edge -> edge !in all && names(edge).let { it.size == 2 && it.all { name -> name in rounded } } }
+        val joins = { run: List<Edge>, one: Round, other: Round ->
+            one !== other && linked(one, other) && names(run.first()).any { it in sides.getValue(one) } &&
+                names(run.last()).any { it in sides.getValue(other) }
+        }
+        return open.flatMap { from ->
+            walks.runs(from, open, PARTED_EDGES).filter { run ->
+                val to = walks.end(from, run)
+                (run.size == 1 || !walks.joined(from, to)) &&
+                    endsAt[from].orEmpty().any { one -> endsAt[to].orEmpty().any { other -> joins(run, one, other) } }
+            }
+        }.flatten().distinct()
+    }
+
+    /**
+     * Whether two of [chain]'s fillets ran on into each other in [was], directly or through one of them that has no edge
+     * [picked] now. Fillets mitred into each other met at a crease, not running on: they part at the corner as the faces
+     * under them do.
+     */
+    private fun ranOnThrough(was: Body, chain: List<Round>, picked: Map<Round, List<Edge>>): (Round, Round) -> Boolean {
+        val wasFaces = was.faces.associateBy { it.name }
+        val ranOn = { one: Round, other: Round ->
+            val (a, b) = wasFaces[one.face] to wasFaces[other.face]
+            a != null && b != null && a.edges.any { edge -> edge in b.edges && smooth(a, b, edge) }
+        }
+        return { one, other ->
+            ranOn(one, other) || chain.any { mid -> picked.getValue(mid).isEmpty() && ranOn(one, mid) && ranOn(mid, other) }
+        }
     }
 
     /**

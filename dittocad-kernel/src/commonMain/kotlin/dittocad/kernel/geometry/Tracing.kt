@@ -261,13 +261,20 @@ private class Cover(
     /** Whether a seed lies on a branch followed already, which no one need ask whether it is followed as far as. */
     var passed: (Found.Seed) -> Boolean = { false }
 
-    /** The cells of the region the curve crosses, and the smallest that it may touch in, none yet asked for a seed. */
-    fun cells(): List<Found> = meeting.drawn?.let { (formed, surface) -> overParameters(formed, surface) } ?: cell(region)
+    /**
+     * The cells of the region the curve crosses, and the smallest that it may touch in, none yet asked for a seed. Two
+     * splines are met over the first one's parameters: a search in space fills cells along every millimetre of a curve
+     * as small as the sharpest bend anywhere within reach asks, as along a thread's flank beside its crest's rounding,
+     * where a patch of the flank itself bends no more than the flank does.
+     */
+    fun cells(): List<Found> = meeting.drawn?.let { (formed, surface) -> overParameters(formed, surface) }
+        ?: a.takeIf { it.splineBase != null && b.splineBase != null }?.let { overParameters(b, it) }
+        ?: cell(region)
 
     /**
-     * The cells where [formed], a surface that answers by a formula, crosses [surface], found over the surface's own
-     * parameters: a cell is a patch of them, its middle a point of the surface, so no nearest point is searched for, and
-     * the other's distance from it has a closed form. The patch reaches no further from its middle than its corners lie
+     * The cells where [formed] crosses [surface], found over the surface's own parameters: a cell is a patch of them,
+     * its middle a point of the surface, so no nearest point of it is searched for, and the other's distance from it
+     * has a closed form where [formed] answers by a formula. The patch reaches no further from its middle than its corners lie
      * and as much again as it bends over that far; where it bends more than [TRUSTED] over its reach it is left only
      * for a surface [FAR] times its reach off.
      * The patches start as the pieces between the B-spline's knots, each in as many as its degree each way. Past each
@@ -430,14 +437,16 @@ private class Cover(
         if (at == null || centre == null) return emptyList()
         val reach = at.furthestFrom(centre)
         count(centre)
-        val clear = maxOf(abs(formed.signedDistance(centre)), outside(centre))
+        // How far the patch's middle lies from where a curve is sought: off the other, out of the region, or past the
+        // border of [formed] by more than curves are sought out there.
+        val clear = maxOf(abs(formed.signedDistance(centre)), outside(centre), formed.beyond(centre) - soughtPast)
         val bend = when {
             clear > reach * FAR -> Double.POSITIVE_INFINITY
             else -> sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
         }
         val radius = if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
         if (clear > radius) return emptyList()
-        val turn = bend + formed.curvatureBound(centre, radius)
+        val turn = bend + formed.bendAbout(centre, radius)
         val spread = PI * turn * radius
         val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
         // The other's distance changes over the patch by no more than its slope along the patch and the patch's bend allow.
@@ -445,11 +454,13 @@ private class Cover(
         val change = sin(angle) * radius + turn * radius * radius
         val level = gap + change <= smallest * LEVEL_WITH
         val levelDrawn = drawn(level, sheet)
+        val turned by lazy { turnedCrossing(formed, sheet, middle to centre, radius, bend) }
         return when {
             gap > change -> emptyList()
             radius * turn <= FLAT && angle > spread && angle < PI - spread ->
-                listOf(Found.Crossing(cube(centre, radius), seedOf(sheet, middle, radius)))
-            sheet.seed != null && aboutClosing(surface, centre, reach) -> emptyList()
+                listOf(Found.Crossing(cube(centre, radius), seedOf(formed, sheet, middle, radius)))
+            turned != null -> listOfNotNull(turned)
+            sheet.seed != null && aboutClosing(surface, formed, centre, reach) -> emptyList()
             level && alongBorder(surface, sheet, low, high) -> emptyList()
             // Level with the other all over and along a curve they touch along: it holds that curve and no crossing.
             touchingOnly(levelDrawn, centre, reach, sought, middle) -> emptyList()
@@ -460,7 +471,50 @@ private class Cover(
         }
     }
 
-    private fun seedOf(sheet: Sheet, middle: Vec2, radius: Double): (() -> List<Found>?)? = when {
+    /**
+     * A patch of [radius] about a point, at the sheet's parameters and the point, that crosses [formed], another
+     * spline, though it is not flat:
+     * its seed, where the turn of each surface's normal across it, summed out from its middle shell by shell as each
+     * bends within that shell's reach ([turnWithin]), leaves their normals apart by more than [PI] times the sum and
+     * the curve is found in it. The surface's slope of the other's distance then stays within a right angle of its
+     * slope at the middle all over the patch, so the distance rises one way across it throughout, and the curve
+     * crosses the patch as arcs that the turn of the normals bounds as a flat patch's are. A thread's flank beside its
+     * crest's rounding bends as little as the flank does but for the rounding's sliver of the patch, and its sharpest
+     * bend times its reach would halve it to a few microns along every turn. Null where the normals' turns leave them
+     * nearer than that, or where no seed is found: the patch may hold no arc, or one Newton's steps from its middle miss.
+     */
+    private fun turnedCrossing(formed: Surface, sheet: Sheet, at: Pair<Vec2, Vec3>, radius: Double, bend: Double): Found? {
+        if (formed.splineBase == null) return null
+        val (middle, centre) = at
+        val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
+        val own = sheet.bend?.let { bending -> turnWithin(radius, bend * radius) { bending(centre, middle, it) } } ?: (bend * radius)
+        val other = turnWithin(radius, formed.bendAbout(centre, radius) * radius) { formed.bendAbout(centre, it) }
+        val spread = PI * (own + other)
+        if (angle <= spread || angle >= PI - spread) return null
+        val found = seedOf(formed, sheet, middle, radius)?.invoke()?.takeIf { all -> all.any { it is Found.Seed } } ?: return null
+        return Found.Crossing(cube(centre, radius)) { found }
+    }
+
+    /**
+     * How far a surface's normal turns within [radius] of a point, at most [whole], the sharpest bend within the
+     * whole radius times it: summed over shells out from the point, [TURN_SHELLS] of them halving inwards, each as
+     * sharply as the surface bends within its outer reach ([within]), the innermost from the point itself.
+     */
+    private fun turnWithin(radius: Double, whole: Double, within: (Double) -> Double): Double {
+        var inner = radius / (1 shl TURN_SHELLS)
+        var turn = within(inner) * inner
+        while (inner < radius && turn < whole) {
+            val outer = inner * 2
+            turn += within(outer) * (outer - inner)
+            inner = outer
+        }
+        return minOf(turn, whole)
+    }
+
+    private fun seedOf(formed: Surface, sheet: Sheet, middle: Vec2, radius: Double): (() -> List<Found>?)? = when {
+        // A seed past the border of another spline is followed no further than any is ([followed]).
+        sheet.seed != null && formed.splineBase != null ->
+            { -> sheet.seed.invoke(middle, radius).filter { it !is Found.Seed || followed(it.point) }.takeIf { it.isNotEmpty() } }
         sheet.seed != null -> { -> sheet.seed.invoke(middle, radius).takeIf { it.isNotEmpty() } }
         sheet.carried != null -> { -> sheet.carried.invoke(middle, radius) }
         else -> null
@@ -480,11 +534,15 @@ private class Cover(
 
     /**
      * Whether a patch about [centre] of [reach] lies about a point [surface] closes to that lies on the other: what the
-     * surfaces share there is a branch's end, or the point alone. About such a point off the other the cut is refused.
+     * surfaces share there is a branch's end, or the point alone. About such a point off the other the cut is refused,
+     * as it is about one [formed] closes to where that is another spline, whose points it closes to are not among those
+     * a formula's curve is followed to.
      */
-    private fun aboutClosing(surface: Surface, centre: Vec3, reach: Double): Boolean = when {
+    private fun aboutClosing(surface: Surface, formed: Surface, centre: Vec3, reach: Double): Boolean = when {
         reach <= closing && closed.any { it.distanceTo(centre) <= closing } -> true
-        reach <= drawnClosing && surface.closesWithin(centre, drawnClosing) -> throughClosing(centre)
+        reach > drawnClosing -> false
+        surface.closesWithin(centre, drawnClosing) -> throughClosing(centre)
+        formed.splineBase != null && formed.closesWithin(centre, drawnClosing) -> throughClosing(centre)
         else -> false
     }
 
@@ -724,6 +782,9 @@ private class Cover(
 
     private companion object {
         const val FLAT = 0.05
+
+        /** How many shells, each half as wide as the next out, a patch's turn is summed over, the innermost from its middle. */
+        const val TURN_SHELLS = 6
 
         /** How many times smaller than the last a level patch is before it is asked again for a curve the surfaces touch along. */
         const val LEVEL_RETRY = 16.0

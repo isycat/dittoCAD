@@ -36,6 +36,15 @@ class FrameDriver<T : Any>(
     var failures = 0
         private set
 
+    /** Where the driver stands, for a check that waited on it in vain: what waits, and whether a frame is being presented. */
+    val standing: String
+        get() = synchronized(this) {
+            "presented $presents of $changes changes, $failures failed; " +
+                (if (draining) "a frame being presented or due" else "none being presented") +
+                (if (waiting != null) ", a state waiting" else "") +
+                (if (unpresented) ", the latest not presented" else "")
+        }
+
     /** [state] failed as it was presented: it counts as not presented, and the states waiting are taken up again. */
     private fun failed(state: T) {
         val more = synchronized(this) {

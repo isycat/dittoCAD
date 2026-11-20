@@ -75,6 +75,10 @@ internal fun ModelSurface.picture(): SurfacePicture? = (this as? WindowSurface)?
 
 /** How the window's surface presents frames: Fifo, or Mailbox where asked for and offered. */
 internal val ModelSurface.presentMode: String get() = (this as? WindowSurface)?.view?.presentMode ?: ""
+
+/** Where presenting on the window's surface stands: what --window-check says when a frame it waited on never came. */
+internal val ModelSurface.standing: String get() = (this as? WindowSurface)?.view?.standing ?: "no view on the window's surface"
+
 internal val ModelSurface.lastRefusal: String? get() = (this as? WindowSurface)?.view?.lastRefusal
 
 private class WindowSurface(private val window: () -> Window?) : ModelSurface {

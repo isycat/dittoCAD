@@ -166,6 +166,16 @@ class SurfaceView(private val surface: Component) {
     fun again() = driver.again()
 
     /**
+     * Where presenting stands, for a check that waited on a frame in vain: the driver, the frame being made and where its
+     * thread is, whether the surface is showing, and what the GPU last said of it.
+     */
+    val standing: String
+        get() = "${driver.standing}; ${watch.standing()}; " +
+            "showing ${surface.isShowing} at ${surface.width}x${surface.height}, $tries tries left, warm-up pending $warmPending; " +
+            "last frame presented ${backend?.isLastFramePresented}, $skipped skipped, $refusals refused (last: $lastRefusal), " +
+            "surface $asked"
+
+    /**
      * Draws [shown] and presents it; false where the surface is not showing, has no size yet, or gave nothing to draw
      * into, as it does while its window is changing size. Such a frame is shown again by itself shortly after, a few
      * times at most: a window that has stopped changing size gives its texture again, and one made visible or given a
@@ -341,6 +351,13 @@ private class SlowFrames {
         }, "slow frames").apply { isDaemon = true }.start()
     }
 
+    /** The frame being made now, if any: for how long, and where its thread stands. */
+    fun standing(): String {
+        val now = making ?: return "no frame being made"
+        val millis = (System.nanoTime() - now.second) / NANOS_PER_MILLI
+        return "a frame being made for $millis ms, at " + now.first.stackTrace.take(SHOWN_FRAMES).joinToString(" < ")
+    }
+
     /** Runs [frame], watched. */
     fun <T> over(frame: () -> T): T {
         making = Thread.currentThread() to System.nanoTime()
@@ -355,6 +372,8 @@ private class SlowFrames {
         const val SLOW_SECONDS = 5L
         const val LOOK_MILLIS = 1000L
         const val NANOS = 1_000_000_000L
+        const val NANOS_PER_MILLI = 1_000_000L
+        const val SHOWN_FRAMES = 12
     }
 }
 

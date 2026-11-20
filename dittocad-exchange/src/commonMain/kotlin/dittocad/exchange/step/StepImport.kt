@@ -34,9 +34,11 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.closesWhole
 import dittocad.kernel.topology.facingAlike
 import dittocad.kernel.topology.facingIn
 import dittocad.kernel.topology.facingOut
+import dittocad.kernel.topology.poledClear
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.withEdgesOnTheirFaces
 import dittocad.numbers.Message
@@ -263,23 +265,20 @@ private class Reading(private val file: StepFile, private val tolerance: Toleran
     }
 
     /**
-     * The surfaces a face is held on, each with its loops: one, or the pieces of a whole surface. A whole sphere or torus,
-     * its seams or a lone point at its pole all its bounds, is held in pieces ([halves]): the kernel's faces hold no seam,
-     * and a face with no loop at all is no face. A whole B-spline surface closed both ways round is held as two bands.
+     * The surfaces a face is held on, each with its loops: one. A whole sphere, torus or B-spline surface closed both ways
+     * round, its seams or a lone point at its pole all its bounds, is one whole face with no loops ([isWhole]). A torus
+     * face has its tube's seam off it ([seamed]); a sphere face its poles off its edges, and off the face where a frame
+     * keeps them so ([poled], [poledClear]): it may hold one, as a dome does.
      */
     private fun parts(shared: Surface, bounded: List<Loop>, loops: List<Loop>, forward: Boolean): List<Pair<Surface, List<Loop>>> {
-        wholeSpline(shared, bounded, forward)?.let { return it }
-        loops.takeIf { it.isEmpty() }?.let { halves(shared, forward) }?.let { return it }
+        val whole = (if (shared is BSplineSurface) onlySeams(bounded) else loops.isEmpty()) && closesWhole(shared)
+        if (whole) return listOf(shared to emptyList())
         return when (shared) {
             is Torus -> listOf(seamed(shared, loops, forward) to loops)
-            is Sphere -> capped(poled(shared, loops, forward), loops, forward)
+            is Sphere -> listOf(poledClear(poled(shared, loops, forward), loops) to loops)
             else -> listOf(shared to loops)
         }
     }
-
-    /** A face of all of a B-spline surface closed both ways round, bounded by its seams alone, as two bands ([closedBothWays]). */
-    private fun wholeSpline(surface: Surface, bounded: List<Loop>, forward: Boolean): List<Pair<BSplineSurface, List<Loop>>>? =
-        (surface as? BSplineSurface)?.takeIf { onlySeams(bounded) }?.let { closedBothWays(it, forward) }
 
     /**
      * A face bounded at a lone point, a VERTEX_LOOP, as a cone's apex or a sphere's pole: where the surface's parameters

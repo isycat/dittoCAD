@@ -83,7 +83,8 @@ private class Abutting(solids: List<Body>, private val tolerance: Tolerance) {
     private fun walls(): List<Wall>? {
         val found = faces.indices.groupBy { at ->
             faces[at].edges.flatMapTo(HashSet(), ::endsOf)
-        }.values.filter { it.size > 1 }.flatMap { alike ->
+            // A whole face, a ball's or a ring's, has no edge and is no wall two solids share.
+        }.filterKeys { it.isNotEmpty() }.values.filter { it.size > 1 }.flatMap { alike ->
             alike.flatMapIndexed { at, wall ->
                 alike.drop(at + 1).filter {
                     solidOf[it] != solidOf[wall]

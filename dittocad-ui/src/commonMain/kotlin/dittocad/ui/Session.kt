@@ -33,6 +33,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.importChanged
 import dittocad.model.document.keepingImportValues
 import dittocad.model.document.lockedChanged
+import dittocad.model.document.lockedPartChanged
 import dittocad.model.document.parametersAbove
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
@@ -42,6 +43,7 @@ import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.TargetChange
 import dittocad.model.evaluation.TargetsBefore
+import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
@@ -700,6 +702,14 @@ class Session(
         this.place = place
     }
 
+    /**
+     * The name of what is locked that [proposed], changing the parts [changed], would change: a locked element keeps all
+     * it holds and where it stands (owner report 487), a locked volume itself and its sketches, and a locked part all it
+     * holds and where it stands (owner, 2026-11-20). Null where it changes nothing locked.
+     */
+    private fun lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): String? =
+        changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) } ?: document.lockedPartChanged(proposed)
+
     private fun edit(proposed: Document, refreshing: Boolean = false) {
         // What changes nothing is no edit, and nothing to undo; nor is what a drag taken back would still change.
         if (proposed == document || dragDropped) return
@@ -708,9 +718,7 @@ class Session(
         // parts went through them all three times a step, 2026-11-19).
         val changed = proposed.parts.mapNotNull { next -> document.partsById[next.id]?.takeIf { it !== next }?.let { it to next } }
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
-        changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) }?.let { locked ->
-            return refuse(Problem("${locked.name} is locked: unlock it to change it"))
-        }
+        lockedBy(changed, proposed)?.let { locked -> return refuse(Problem("$locked is locked: unlock it to change it")) }
         // A part imported from another document is that document's to change, but for its parameters' values (report 516).
         if (!refreshing) {
             changed.firstNotNullOfOrNull { (was, next) -> was.importChanged(next) }?.let { why -> return refuse(Problem(why)) }
@@ -1130,8 +1138,10 @@ class Session(
         if (part.featureOrNull(sketch) == null) return null
         val order = previous.evaluation.order
         // From the first step that sweeps or reads the sketch on, all is left to the engine: none of it moves the sketch.
-        val first = order.indexOfFirst { part.featureOrNull(it)?.definition?.sketchesRead?.contains(sketch) == true }
-            .takeIf { it >= 0 } ?: return null
+        // A sketch nothing reads is solved here all the same, after the last step it is drawn on, never left to the
+        // engine alone: what reads it at once, as each step of Fully define, finds it as it is now.
+        val reads = order.indexOfFirst { part.featureOrNull(it)?.definition?.sketchesRead?.contains(sketch) == true }
+        val first = reads.takeIf { it >= 0 } ?: (part.feature(sketch).buildsOn().maxOfOrNull(order::indexOf)?.plus(1) ?: 0)
         val held = order.drop(first).toSet()
         val drawn = part.copy(features = part.features.filter { it.id !in held })
         val sketched = sketching.evaluate(document.copy(parts = document.parts.map { if (it.id == part.id) drawn else it }), part.id, true)

@@ -74,8 +74,8 @@ object Snapping {
     /** The faces of [body] of [part] a joint can snap to, placed by [at]: flat, round and ball faces. */
     private fun seen(part: PartId, body: Body, at: Transform): List<Seen> = body.faces.mapNotNull { face ->
         if (face.surface !is Plane && face.surface !is Cylinder && face.surface !is Sphere) return@mapNotNull null
-        val points = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
-        if (points.isEmpty()) return@mapNotNull null
+        // A whole face, a ball's, has no corner: its box's middle and corners stand for it.
+        val points = face.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }.ifEmpty { face.bounds.corners }
         val middle = points.reduce { all, next -> all + next } * (1.0 / points.size)
         val extent = points.maxOf { it.distanceTo(middle) }
         Seen(PartFace(part, FaceReference(face.name.value)), face, face.surface.transformed(at), at.point(middle), extent)

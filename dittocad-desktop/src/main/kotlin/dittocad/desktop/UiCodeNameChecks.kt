@@ -5,6 +5,7 @@ import dittocad.model.document.CodeFeature
 import dittocad.ui.CONVERT
 import dittocad.ui.Selection
 import dittocad.ui.Session
+import dittocad.ui.available
 import kotlin.math.abs
 
 internal const val CODE_NAMES_CHECK = "code-names"
@@ -24,7 +25,10 @@ internal fun UiRun.codeNames(): String {
     settled(session, "the box renamed").takeIf { it.isNotEmpty() }?.let { fail("$name: ${it.joinToString("; ")}") }
     val before = step("the box's volume") { volumeOf(session) }
     step("the box picked") { session.view.select(Selection.Feature(feature)) }
-    if (!step("Convert to code") { workspace.runCommand(CONVERT) }) fail("$name: Convert to code is not offered for the box")
+    // Whether the box has a code form is worked out beside the engine, its script run there (report 481): the command is
+    // offered once that answer is in.
+    if (!settles("Convert to code offered") { workspace.available(CONVERT) }) fail("$name: Convert to code is not offered for the box")
+    if (!step("Convert to code") { workspace.runCommand(CONVERT) }) fail("$name: Convert to code did not run on the box")
     val source = step("its script") { (session.part.featureOrNull(feature)?.definition as? CodeFeature)?.source }
         ?: fail("$name: Convert to code made no script of the box: ${session.part.features.map { it.definition::class.simpleName }}")
     if (!Regex("""\bval\s+$VALUE\b""").containsMatchIn(source)) fail("$name: \"$NAMED\" became a script without `val $VALUE`:\n$source")

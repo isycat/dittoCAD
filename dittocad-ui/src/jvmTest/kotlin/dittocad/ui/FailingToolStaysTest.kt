@@ -123,9 +123,8 @@ class FailingToolStaysTest {
         assertEquals(round, failed.view.operation, "Edit opens it")
         assertEquals(Opening(round, SizeField.RADIUS), failed.view.opening, "with its radius open to type over")
         failed.cancelTool()
-        // Edges picked alone take in the edges they run on into smoothly in a click (report 637).
-        failed.failures().single { it.feature == round }.fixes.single { it.label == INCLUDE_TANGENT }.apply()
-        assertTrue((failed.part.feature(round).definition as BlendFeature).chain, "the tangent edges included")
+        // Where the edges picked run on into others smoothly, those are named too, in one click (report 637).
+        assertTrue(failed.failures().single { it.feature == round }.fixes.none { it.label == ADD_TANGENT }, "a block's edge runs into none")
     }
 }
 

@@ -215,6 +215,12 @@ object Blends {
         edges.filter { edge -> radiusOf(edge)?.let { it < section.size - tolerance.linear } == true }
             .filter { edge -> body.faces.filter { edge in it.edges }.let { it.size == 2 && SectionCut.turnsRoundBody(it[0], it[1]) } }
 
+    /**
+     * [edges] with every edge of [body] each runs on into smoothly, through corners where it carries on tangent, as a
+     * click on one with "Select tangent edges" on picks them ([tangentChains]); none past an edge [joins] refuses.
+     */
+    fun tangentEdges(body: Body, edges: List<Edge>, joins: (Edge) -> Boolean = { true }): List<Edge> = tangentChains(body, edges, joins)
+
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {
         val users = body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
@@ -313,7 +319,7 @@ private class BlendBuild(
             )
         }
     }
-    private val gone: Set<Edge> = past.values.flatMap { it.gone }.toSet()
+    private val gone: Set<Edge> = past.values.flatMap { it.gone }.toSet() + joints.values.flatMap { it.gone }
     private val reEndings: Map<Edge, Stretch> =
         (joints.values.flatMap { it.ends.keys } + past.values.flatMap { it.ends.keys }).distinct().associateWith(::reEnd)
 
@@ -537,13 +543,22 @@ private class BlendBuild(
         if (!touched(face)) return face
         // An edge whose blend touches the face at an apex only leaves no edge on it, but the links at its end still follow
         // on from the apex, as where a blend eases down to it ([EasedCorner]).
-        val loops = face.loops.map { loop -> loop.coedges.filterNot { it.edge in gone } }
-            .filter { kept -> kept.any { !touchesAtApex(it.edge, face) } }
-            .map { kept ->
-                val start = kept.indexOfFirst { !touchesAtApex(it.edge, face) }
+        // An edge two blends meet over leaves none, but the links at its end still follow on, whichever way the loop runs
+        // along it: a face either side of it may reach its far end first.
+        val kept = { use: Coedge -> use.edge !in gone && !touchesAtApex(use.edge, face) }
+        val loops = face.loops.map { loop -> loop.coedges }
+            .filter { coedges -> coedges.any(kept) }
+            .map { coedges ->
+                val start = coedges.indexOfFirst(kept)
                 Loop(
-                    (kept.drop(start) + kept.take(start)).fold(emptyList()) { made, use ->
+                    (coedges.drop(start) + coedges.take(start)).fold(emptyList()) { made, use ->
                         val links = (joints[use.endVertex]?.links?.get(face) ?: past[use.endVertex]?.links?.get(face)).orEmpty()
+                        // An edge a blend rolls on across leaves nothing to follow; one two blends meet over ([PartedCorner]) leaves
+                        // the cut at its far end.
+                        if (use.edge in gone) {
+                            val over = joints[use.endVertex]?.gone?.contains(use.edge) == true
+                            return@fold if (over) made + walk(made.last().endVertex, links) else made
+                        }
                         if (touchesAtApex(use.edge, face)) return@fold made + walk(made.last().endVertex, links)
                         val blended = contactEdges[use.edge to face] ?: rims[use.edge]?.takeIf { it.edge.isClosed }?.contactOn(face)
                         val replaced =

@@ -251,11 +251,15 @@ class PartView(internal val session: Session) {
             placedOwn != Transform.IDENTITY -> ownBodies.map { it.movedBy(placedOwn).also { meshesMoved++ } }
             else -> ownBodies
         }
+        // Where the view stands, undone once for every part, not once a part ([seenFromActive]): the RC buggy's 642 each
+        // undid it at each step of a drag, 15 MB over sixty frames (2026-11-20).
+        val fromView = session.viewFrame().inverse()
+        val placements = session.joined().placements
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
         val theirs = session.document.parts.filter { it.id != session.seenAs }.flatMap { part ->
             // Each where its joints place it, seen from the part being edited; a part neither made anew nor moved since
             // the last drawing is drawn as it was, so a drag moves the meshes of the parts it moves alone.
-            val placed = session.seenFromActive(part.id)
+            val placed = fromView after (placements[part.id] ?: Transform.IDENTITY)
             val result = session.resultOf(part.id)
             // Placed with the evaluation, off the window's thread, where it placed them as they stand now: a large file
             // opened placed every part's volumes in the one frame that took its result in (the RC buggy's, 327 MB).
@@ -610,6 +614,12 @@ class PartView(internal val session: Session) {
 
     /** How the edges between faces that meet smoothly are drawn. */
     var tangentEdges: TangentEdges by mutableStateOf(TangentEdges.VISIBLE)
+
+    /**
+     * Whether a click on an edge in a tool that picks edges picks the edges it runs on into smoothly with it ("Select
+     * tangent edges"): a way of picking, read as the click comes, never part of the document nor an edit to undo.
+     */
+    var selectTangentEdges: Boolean by mutableStateOf(false)
 
     /** How the model's picture is smoothed. */
     var smoothing: Smoothing by mutableStateOf(Smoothing.FAST)

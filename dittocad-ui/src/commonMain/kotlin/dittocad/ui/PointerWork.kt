@@ -22,3 +22,18 @@ fun composedSoFar(): Map<String, Int> = HashMap(PanelWork.by)
  * Where it differs after a motion, what the motion counted includes what that recomposed, not only the pointer's work.
  */
 fun Session.shownFromBehind(): List<Any?> = document.parts.map { resultOf(it.id) } + clashing
+
+/** Whether anything is still at work behind the window for [Session]: an evaluation, or the search for clashes. */
+fun Session.workingBehind(): Boolean = evaluating || clashSearch != null
+
+/**
+ * What of [shownFromBehind] differs from [was], one taken before: the parts whose result came anew, by name, and the
+ * clashes; empty where nothing did.
+ */
+fun Session.cameFromBehind(was: List<Any?>): List<String> {
+    val now = shownFromBehind()
+    val parts = document.parts
+    return now.indices.filter { now[it] !== was.getOrNull(it) }.map { at ->
+        parts.getOrNull(at)?.let { "the result of ${it.name}" } ?: "the clashes found"
+    }
+}

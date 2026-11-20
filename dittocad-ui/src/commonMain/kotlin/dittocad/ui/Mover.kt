@@ -39,9 +39,9 @@ internal fun Session.moversOf(selection: Selection = view.selection): List<Mover
     else -> view.bodiesOf(selection).filter { toolOf(it.value) == null && it in evaluation.bodies }.sorted().map(::moverOf).distinct()
 }
 
-/** What moves volume [body]: the instance it stands in, or the feature that makes it. */
-private fun Session.moverOf(body: BodyId): Mover =
-    part.elementMaking(body)?.takeIf { part.elementsById[it]?.link != null }?.let { Mover.Element(it) } ?: Mover.Volume(body.creator)
+/** What moves volume [body]: the composite it is one solid of, the instance it stands in, or the feature that makes it. */
+private fun Session.moverOf(body: BodyId): Mover = compositeOf(body)?.let { Mover.Element(it) }
+    ?: part.elementMaking(body)?.takeIf { part.elementsById[it]?.link != null }?.let { Mover.Element(it) } ?: Mover.Volume(body.creator)
 
 /**
  * Whether part [id] moves on its own: any part, the first too (owner report 654), but a pattern's copy, and the part

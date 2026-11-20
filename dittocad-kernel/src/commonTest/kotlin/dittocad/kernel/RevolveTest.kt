@@ -16,6 +16,7 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.isWhole
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -65,7 +66,7 @@ class RevolveTest {
     }
 
     @Test
-    fun aHalfDiscOnTheAxisTurnsIntoABallAndADiscOffItIntoARing() {
+    fun aHalfDiscOnTheAxisTurnsIntoABallAndADiscOffItIntoARingEachOneWholeFace() {
         val half =
             Profile(
                 ProfileLoop.Path(
@@ -74,12 +75,12 @@ class RevolveTest {
                 ),
             )
         val ball = turned(half)
-        assertSolid(ball, 4.0 / 3 * PI * 125.0, 4 * PI * 25.0)
-        assertTrue(ball.faces.all { it.surface is Sphere })
+        assertSolid(ball, 4.0 / 3 * PI * 125.0, 4 * PI * 25.0, faces = 1)
+        assertTrue(ball.faces.single().let { it.surface is Sphere && it.isWhole && ball.edges.isEmpty() })
         assertMeshAgrees(ball)
         val ring = turned(Profile(ProfileLoop.Round(Vec2(10.0, 0.0), 3.0)))
-        assertSolid(ring, 2 * PI * 10.0 * PI * 9.0, 4 * PI * PI * 10.0 * 3.0, faces = 2)
-        assertTrue(ring.faces.all { it.surface is Torus })
+        assertSolid(ring, 2 * PI * 10.0 * PI * 9.0, 4 * PI * PI * 10.0 * 3.0, faces = 1)
+        assertTrue(ring.faces.single().let { it.surface is Torus && it.isWhole && ring.edges.isEmpty() })
         assertMeshAgrees(ring)
     }
 

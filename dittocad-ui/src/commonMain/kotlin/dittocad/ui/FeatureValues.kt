@@ -59,8 +59,6 @@ fun FeatureDefinition.values(session: Session? = null, feature: FeatureId? = nul
     is BlendFeature -> listOf(
         choice("Shape", BlendShape.entries, shape, ::shapeWord) { copy(shape = it) },
         ToolInput.Size(if (shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE, size, shared = true),
-        // Edges are blended as picked; the edges they run on into smoothly can be included at any time (report 637).
-        ToolInput.OnOff("tangent_edges", TANGENT_SWITCH, chain, TANGENT_SWITCH_TIP) { copy(chain = it) },
     )
     is ShellFeature -> listOf(ToolInput.Size(SizeField.THICKNESS, thickness, shared = true))
     is DraftFeature -> listOf(
@@ -673,8 +671,6 @@ private const val CUT_WORD = "Cut"
 /** What the switch that keeps a feature's pieces that do not touch as volumes of their own is called, and what it does. */
 internal const val SEPARATE_VOLUMES = "Separate volumes"
 internal const val SEPARATE_TIP = "Pieces that do not touch become volumes of their own."
-private const val TANGENT_SWITCH = "Include tangent edges"
-private const val TANGENT_SWITCH_TIP = "The edges the picked ones run into smoothly are rounded with them."
 private const val TURN_WITH_PATH = "Turn with path"
 private const val TURN_WITH_PATH_TIP = "Each copy turns as the path turns, rather than keeping the way the first one faces."
 private const val ALONG_NORMAL = "Along the normal"
