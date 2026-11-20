@@ -45,5 +45,13 @@ class ReadAheadTest {
         assertEquals(solids.size, tasks.calls.firstOrNull(), "all of them handed to the tasks in one call: ${tasks.calls}")
         document.parts.forEach { evaluator.evaluate(document, it.id) }
         assertEquals(solids.size, evaluator.filesRead, "evaluating the parts reads no file again")
+        // An edit of one part, as each step of a drag is evaluated, looks over that part's files alone.
+        val looked = evaluator.partsLookedOver
+        val edited = document.parts.first()
+        val next = document.copy(parts = listOf(edited.copy(name = "${edited.name} edited")) + document.parts.drop(1))
+        evaluator.readAhead(next)
+        evaluator.readAhead(next)
+        assertEquals(looked + 1, evaluator.partsLookedOver, "parts looked over for an edit of one, read ahead twice")
+        assertEquals(solids.size, evaluator.filesRead, "nothing read again")
     }
 }

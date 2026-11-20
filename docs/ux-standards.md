@@ -1045,6 +1045,13 @@ offer Move, Rotate, Scale and Cut, and two points Move point to point. A volume 
 geometry picked beside it offers what takes both: Mirror in a flat face or plane, Pattern along an edge, a line or an
 axis, Cut with a flat face or plane; Move, Group and Delete, which would leave the pick beside it out, are not offered.
 
+**Profiles picked together offer every sweep that takes them** (owner, 2026-11-20). Sketches whole, regions of them and
+flat faces of the model are profiles however each was picked: a face or an edge clicked with Ctrl beside a sketch, or a
+sketch's row or region clicked with Ctrl beside faces, is kept with the rest. Several of them offer Extrude, Revolve
+and Sweep, each made of every profile in one step to undo. The tool asks for what is missing: a straight edge picked
+with them is the axis they revolve about and edges picked the path they sweep along; with none, each revolves about its
+own axis, and a sweep waits for the path clicked next, which every profile then takes. Held by ProfilesTogetherTest.
+
 **Every action takes the whole selection** (owner, 2026-11-19). An action that acts on one thing picked acts on several
 picked together, however they were picked: rows of the elements panel, volumes or faces on the model, parts of the
 document; done to each, it is one step to undo (`Session.oneStep`). Actions read the selection one thing at a time
@@ -1095,9 +1102,9 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
 | flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve |
-| 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ... |
-| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ... |
-| 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
+| 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
+| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep |
+| 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut, Extrude, Revolve, Sweep |
 | cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
 | flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
@@ -1119,7 +1126,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume and construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Cut, Mirror |
 | volume and construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Pattern |
 | 2 volumes | Delete, Suppress, Frame selection, Lock, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
-| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Revolve, Sweep |
+| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Extrude, Revolve, Sweep |
 | sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve, Sweep |
 | element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
 | fillet across elements | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |

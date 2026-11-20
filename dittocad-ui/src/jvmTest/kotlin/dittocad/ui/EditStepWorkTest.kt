@@ -75,4 +75,21 @@ class EditStepWorkTest {
         }
         assertEquals(placed, session.view.placesWorked, "other parts placed again for edits of the part edited")
     }
+
+    @Test
+    fun anEditOfASizeListsNoLevelOfThePartAgain() {
+        val session = Session(Part().adding("a", box(0)).first.adding("b", box(40)).first, "two boxes")
+        val feature = session.part.features.last().id
+        session.listRows(emptyMap(), emptyMap(), emptyMap())
+        val listed = session.listings.work.count
+        repeat(3) { step ->
+            session.update(feature) { it.copy(definition = box(40, 12 + step)) }
+            session.listRows(emptyMap(), emptyMap(), emptyMap())
+        }
+        assertEquals(listed, session.listings.work.count, "levels listed again for edits of a size")
+        // A volume taken away is listed so at once.
+        session.delete(feature)
+        val rows = session.listRows(emptyMap(), emptyMap(), emptyMap())
+        assertTrue(rows.none { (it as? ListRow.OfVolume)?.id == feature }, "the volume gone")
+    }
 }

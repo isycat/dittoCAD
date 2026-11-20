@@ -4,15 +4,20 @@ package dittocad.model.document
  * The parameters [part]'s expressions read beside its own: its document's, each overridden by one of the same name of an
  * assembly the part is in, the assembly nearest the part deciding.
  */
-fun Document.parametersAbove(part: PartId): List<Parameter> = parametersIn(parts.firstOrNull { it.id == part }?.assembly)
+fun Document.parametersAbove(part: PartId): List<Parameter> = partsById[part]?.assembly.let { assembly ->
+    parametersByLevel[assembly] ?: parametersIn(assembly)
+}
 
 /**
  * The parameters what stands in [assembly], or at the document's own level where null, reads: the document's, each
  * overridden by one of the same name of [assembly] or of an assembly it is in, the innermost deciding.
  */
-fun Document.parametersIn(assembly: AssemblyId?): List<Parameter> = holding(assembly).reversed().fold(parameters) { outer, id ->
-    val inner = assemblies.firstOrNull { it.id == id }?.parameters.orEmpty()
-    outer.filter { o -> inner.none { it.name == o.name } } + inner
+fun Document.parametersIn(assembly: AssemblyId?): List<Parameter> {
+    LevelsRead.count++
+    return holding(assembly).reversed().fold(parameters) { outer, id ->
+        val inner = assemblies.firstOrNull { it.id == id }?.parameters.orEmpty()
+        outer.filter { o -> inner.none { it.name == o.name } } + inner
+    }
 }
 
 /** [assembly] and the assemblies it is in, the nearest first. */
@@ -52,4 +57,10 @@ fun Document.lockedIn(part: Part): Set<String> {
     val own = part.parameters.map { it.name }.toSet()
     val above = if (parts.any { it.id == part.id }) parametersAbove(part.id) else parameters
     return (part.parameters + above.filter { it.name !in own }).filterNot { it.drivable }.map { it.name }.toSet()
+}
+
+/** How many times the parameters a level reads have been worked out: work, counted and never timed. */
+object LevelsRead {
+    var count = 0L
+        internal set
 }

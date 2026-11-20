@@ -43,13 +43,17 @@ fun Document.followingInstances(followed: Document?): Document =
 private fun Document.sameInstancing(other: Document): Boolean =
     assemblies == other.assemblies && places == other.places && parts.size == other.parts.size &&
         parts.indices.all { at ->
-            val (one, two) = parts[at] to other.parts[at]
+            // Read one by one: a pair of them was made for each part.
+            val one = parts[at]
+            val two = other.parts[at]
             one === two || (one.id == two.id && one.assembly == two.assembly && one.link == two.link && one.name == two.name)
         }
 
 /** One pass of [followingInstances]: each linked assembly's own level made to match its source's; itself where all do. */
 internal fun Document.followedOnce(): Document = assemblies.filter { it.link != null }.also { InstancesFollowed.count() }
-    .fold(this) { document, instance -> document.assemblies.firstOrNull { it.id == instance.id }?.let { document.following(it) } ?: document }
+    .fold(this) { document, instance ->
+        document.assemblies.firstOrNull { it.id == instance.id }?.let { document.following(it) } ?: document
+    }
 
 /** How many passes over the instances have been made to have them follow their sources: work, counted and never timed. */
 object InstancesFollowed {

@@ -346,7 +346,9 @@ internal class SectionCut private constructor(
      */
     private fun lessRings(cut: Body, rims: List<List<Wedge>>): Body {
         if (rims.isEmpty()) return cut
-        val rings = rims.map { ring(it.first()) }
+        val rings = rims.map { pieces ->
+            ring(pieces.first()).let { ring -> pieces.singleOrNull()?.let { endedAtLines(ring, it) } ?: ring }
+        }
         val gap = { i: Int, j: Int -> gapBetween(rims[i].first(), rings[i], rims[j].first(), rings[j]) }
         if (radius != null) {
             rims.indices.forEach { i ->
@@ -583,6 +585,28 @@ internal class SectionCut private constructor(
             listOf(line.edge.startVertex, line.edge.endVertex).any { it === end }
         val tangent = circle.derivative(circle.parameter(end.position)).normalized()
         return meets && !arc.concave && !arc.edge.isClosed && (tangent cross straight.direction).length <= JOINED
+    }
+
+    /**
+     * [ring], the section of [arc] turned the whole way round, ended on the plane square to the arc at each end where
+     * the arc runs on smoothly into a straight edge blended with it: past there the line's own cutter takes over, and the
+     * whole ring would lie along it, touching its cylinder round a circle and crossing it beside. Null where neither
+     * end does.
+     */
+    private fun endedAtLines(ring: Body, arc: Wedge): Body? {
+        val circle = arc.edge.curve as Circle
+        val reach = ring.bounds.size.length
+        val ends = listOf(arc.edge.startVertex to (arc.edge.start to 1.0), arc.edge.endVertex to (arc.edge.end to -1.0))
+            .filter { (end, _) -> wedges.any { line -> line !== arc && joins(arc, line, end) } }
+        if (ends.isEmpty()) return null
+        return ends.foldIndexed(ring) { index, held, (_, side) ->
+            val (at, into) = side
+            val frame = Frame.fromZ(circle.point(at), circle.derivative(at).normalized() * into)
+            val origin = frame.origin - (frame.x + frame.y) * reach
+            val size = Vec3(2 * reach, 2 * reach, 2 * reach)
+            val box = made(Solids.box(size, "${blendName(arc).value}.end$index", Frame(origin, frame.x, frame.y), tolerance))
+            made(Booleans.intersect(held, box, tolerance))
+        }
     }
 
     /** Whether each end of [arc] runs on smoothly into a straight edge blended with it. */

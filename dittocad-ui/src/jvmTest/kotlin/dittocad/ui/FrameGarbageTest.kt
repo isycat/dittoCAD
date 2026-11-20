@@ -46,6 +46,7 @@ class FrameGarbageTest {
         val befores = session.view.beforeMoves.found
         val fields = PanelWork.by[FACE_SIZE_FIELDS]
         val sets = session.view.highlighted.setsMade
+        val places = session.view.placesKept.found
         val each = perFrame {
             session.view.camera = camera.orbited(ORBIT * ++step, 0.0)
             mainClock.advanceTimeByFrame()
@@ -62,6 +63,9 @@ class FrameGarbageTest {
         // What the picked faces are, as a set, is the same whichever way the view looks (report 628): never made again
         // as it turns.
         assertEquals(sets, session.view.highlighted.setsMade, "the picked faces were made a set again as the view turned")
+        // Where the picked face's volume stands, and its holders, read from their expressions once (the RC buggy's 5 MB
+        // of 18 while a chamfer's sizes followed the view, 2026-11-20).
+        assertEquals(places, session.view.placesKept.found, "places were worked out again as the view turned")
         println("turning the view of $VOLUMES volumes, a face picked $picked: $each bytes a frame")
         assertTrue(each < budget, "a frame of the view turning, a face picked $picked, allocates $each bytes, over $budget")
     }

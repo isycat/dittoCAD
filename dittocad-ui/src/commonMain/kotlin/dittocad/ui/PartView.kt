@@ -45,6 +45,8 @@ import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
 import dittocad.viewport.reframed
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * How [session]'s document is looked at and what in it is picked: whether a part is being edited, and the element of it
@@ -226,7 +228,8 @@ class PartView(internal val session: Session) {
     private var lastDrawing: Pair<List<Any?>, Drawing>? = null
 
     // Each other part's volumes as last drawn: the scene they were drawn from, where they stood, and them as drawn there.
-    private val theirsDrawn = HashMap<PartId, TheirsDrawn>()
+    // By the part's id's text: looked up by the id, every part of a large file boxed its id at each drawing.
+    private val theirsDrawn = HashMap<String, TheirsDrawn>()
 
     /**
      * Another part's bodies as last drawn: for [scene], placed at [placed], which is [placement] seen [from] where the
@@ -235,9 +238,10 @@ class PartView(internal val session: Session) {
     private class TheirsDrawn(
         val scene: Scene,
         val from: Transform,
+        val placements: Map<PartId, Transform>,
         val placement: Transform?,
         val placed: Transform,
-        val bodies: List<SceneBody>,
+        val theirs: TheirBodies,
     )
 
     /** How many times another part's place was worked out for a drawing: again only where it or the view's moved. */
@@ -272,8 +276,15 @@ class PartView(internal val session: Session) {
         val fromView = session.viewFrame().inverse()
         val placements = session.joined().placements
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
-        val theirs = session.document.parts.filter { it.id != session.seenAs }.map { theirBodiesOf(it.id, fromView, placements[it.id]) }
-        val all = own + theirs.flatMap { it.bodies }
+        // Listed straight into lists of their size: a list of every part made on the way to each was made again.
+        val seenAs = session.seenAs
+        val parts = session.document.parts
+        val theirs = ArrayList<TheirBodies>(parts.size)
+        parts.forEach { if (it.id != seenAs) theirs.add(theirBodiesOf(it.id, fromView, placements)) }
+        val all = ArrayList<SceneBody>(own.size + theirs.sumOf { it.bodies.size }).apply {
+            addAll(own)
+            theirs.forEach { addAll(it.bodies) }
+        }
         // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
         // in red over them.
         val shownTools = if (inPart) {
@@ -281,8 +292,9 @@ class PartView(internal val session: Session) {
         } else {
             tools.map { if (placedOwn == Transform.IDENTITY) it else it.movedBy(placedOwn) } + session.clashBodies()
         }
+        val unhidden = if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }
         return Drawing(
-            Scene((if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }) + shownTools),
+            Scene(if (shownTools.isEmpty()) unhidden else unhidden + shownTools),
             all,
             othersOf(theirs),
             own,
@@ -292,23 +304,27 @@ class PartView(internal val session: Session) {
     }
 
     /**
-     * Part [part]'s bodies where its joints place it, [placement], seen [from] where the view stands: as last drawn where
+     * Part [part]'s bodies where its joints place it, among [placements], seen [from] where the view stands: as last drawn where
      * neither it nor its result nor the view moved since, so a drag moves the meshes of the parts it moves alone, and its
      * place is worked out again only then (each edit step of one part placed all the RC buggy's 642 again).
      */
-    private fun theirBodiesOf(part: PartId, from: Transform, placement: Transform?): TheirBodies {
+    private fun theirBodiesOf(part: PartId, from: Transform, placements: Map<PartId, Transform>): TheirBodies {
         val result = session.resultOf(part)
-        val drawn = theirsDrawn[part]?.takeIf { it.scene === result.scene }
-        if (drawn != null && drawn.placement == placement && drawn.from == from) return TheirBodies(part, result.scene, drawn.bodies)
+        val drawn = theirsDrawn[part.value]?.takeIf { it.scene === result.scene }
+        // Where its joints place it, as last found while the joints were placed so: looked up by its id, boxed, only
+        // where they were placed again.
+        val placement = if (drawn != null && drawn.placements === placements) drawn.placement else placements[part]
+        if (drawn != null && drawn.placement == placement && drawn.from == from) return drawn.theirs
         placesWorked++
         val placed = from after (placement ?: Transform.IDENTITY)
         // Placed with the evaluation, off the window's thread, where it placed them as they stand now: a large file
         // opened placed every part's volumes in the one frame that took its result in (the RC buggy's, 327 MB).
-        val bodies = drawn?.takeIf { it.placed == placed }?.bodies
+        val bodies = drawn?.takeIf { it.placed == placed }?.theirs?.bodies
             ?: session.placedAhead(part, result.scene, placed)?.also { meshesMoved += it.moved }?.bodies
             ?: placedAmongOthers(part, result, placed) { meshesMoved++ }
-        theirsDrawn[part] = TheirsDrawn(result.scene, from, placement, placed, bodies)
-        return TheirBodies(part, result.scene, bodies)
+        return TheirBodies(part, result.scene, bodies).also {
+            theirsDrawn[part.value] = TheirsDrawn(result.scene, from, placements, placement, placed, it)
+        }
     }
 
     // The other parts' bodies sorted by part, kept while each part's result is the one they were sorted from.
@@ -360,7 +376,9 @@ class PartView(internal val session: Session) {
     private val ghosted: Scene by derivedStateOf(referentialEqualityPolicy()) {
         val base = drawing
         val drawn = ghosts
-        if (drawn.isEmpty()) base.scene else Scene(base.scene.bodies + base.every.filter { BodyId(it.id) in drawn })
+        // Each body asked after by its id's text: as a body's id, every body of every part was boxed to ask.
+        val ids = drawn.mapTo(HashSet(drawn.size)) { it.value }
+        if (drawn.isEmpty()) base.scene else Scene(base.scene.bodies + base.every.filter { it.id in ids })
     }
 
     /**
@@ -557,6 +575,9 @@ class PartView(internal val session: Session) {
 
     /** The faces each selection lights, worked out for the scene and part as they are. */
     internal val highlighted = HighlightedFaces()
+
+    /** Where each element and volume of the part worked in stands, found once a document and its parameters. */
+    internal val placesKept = PlacesKept()
 
     /** The box about what a selection picks as last worked out, with what it was worked out for: see `pickedBounds`. */
     internal var boundsLast: Pair<Triple<Scene, Part, Selection>, Aabb?>? = null
@@ -823,6 +844,7 @@ class PartView(internal val session: Session) {
         fun toggled(held: Selection.Mixed) =
             picked(if (key in held.faces) held.faces - key else held.faces + key, held.edges, held.vertices, held.datums)
         if (session.volumeHeld(selection) != null) return session.besideVolume(selection, ::toggled)
+        session.besideProfiles(selection, ::toggled)?.let { return it }
         return toggled(selection.picks.copy(datums = session.pickedDatums()))
     }
 
@@ -983,8 +1005,11 @@ class PartView(internal val session: Session) {
         if (operation?.let { open -> session.part.features.none { it.id == open } } == true) operation = null
         if (sketch.feature?.let { open -> session.part.features.none { it.id == open } } == true) sketch.open(null)
         val scene = shown
-        val bodies = drawing.every.map { BodyId(it.id) }.toSet()
-        hiding = hiding.within(bodies, session.evaluation.datums.keys)
+        // Every body drawn, listed only where something hidden or picked by body asks: every part's, for nothing, at
+        // each step of a drag (the RC buggy's 642, 2026-11-20).
+        val drawn = drawing
+        val bodies = lazy { drawn.every.mapTo(HashSet()) { BodyId(it.id) } }
+        if (hiding != Hiding()) hiding = hiding.within(bodies.value, session.evaluation.datums.keys)
         selection = stillThere(selection, scene, bodies)
         groups.follow(session.active) { stillThere(it, scene, bodies) }
         findGroups()
@@ -992,15 +1017,15 @@ class PartView(internal val session: Session) {
     }
 
     // [picked] as an edit left it: picks found again in [scene], and anything else kept where it is still there.
-    private fun stillThere(picked: Selection, scene: Scene, bodies: Set<BodyId>): Selection = when (picked) {
+    private fun stillThere(picked: Selection, scene: Scene, bodies: Lazy<Set<BodyId>>): Selection = when (picked) {
         // Found in what the viewport looks up picks in for this scene, made once and kept: never made again for this.
         is Selection.Mixed -> foundAgain(picked.copy(datums = picked.datums.filter { it in session.evaluation.datums }), scene) {
             picks.pickablesOf(scene)
         }
         is Selection.Faces, is Selection.Edges, is Selection.Vertices ->
             foundAgain(picked, scene) { picks.pickablesOf(scene) }
-        is Selection.Body -> if (picked.id in bodies) picked else Selection.Empty
-        is Selection.Bodies -> picked.ids.filter { it in bodies }.let { kept ->
+        is Selection.Body -> if (picked.id in bodies.value) picked else Selection.Empty
+        is Selection.Bodies -> picked.ids.filter { it in bodies.value }.let { kept ->
             when (kept.size) {
                 0 -> Selection.Empty
                 picked.ids.size -> picked
@@ -1013,7 +1038,7 @@ class PartView(internal val session: Session) {
         is Selection.Part -> if (session.document.parts.any { it.id == picked.id }) picked else Selection.Empty
         is Selection.Assembly -> if (session.document.assemblies.any { it.id == picked.id }) picked else Selection.Empty
         // A volume's row with faces, edges or vertices picked beside it keeps those found again.
-        is Selection.Rows -> if (session.volumeHeld(picked) != null) {
+        is Selection.Rows -> if (session.volumeHeld(picked) != null || session.profileRows(picked).isNotEmpty()) {
             rowsOf(picked.rows.map { stillThere(it, scene, bodies) }.filter { it != Selection.Empty })
         } else {
             session.stillThere(picked)
@@ -1191,30 +1216,76 @@ internal fun Session.everyPartsBounds(): Aabb? = seenNow().let { seen ->
 /**
  * What [parts] take up, each where [placements] put it, seen as [seen] sees them: where the view stands found once, not
  * once a part, and each part's box moved by its middle and half-widths, no corner of it made (the RC buggy's 642
- * parts', 2.5 MB on the window's thread as it opened, 2026-11-19).
+ * parts', 2.5 MB on the window's thread as it opened, 2026-11-19). Where a part is placed so in [placed] its placing is
+ * taken from there, and no box is made but the one returned: each edit of one part of the buggy worked out where every
+ * part stands again, and made boxes for each (2026-11-20).
  */
-internal fun boundsSeen(parts: Map<PartId, Session.PartResult>, placements: Map<PartId, Transform>, seen: SeenFrom): Aabb? {
+internal fun boundsSeen(
+    parts: Map<PartId, Session.PartResult>,
+    placements: Map<PartId, Transform>,
+    seen: SeenFrom,
+    placed: Map<PartId, PlacedAhead> = emptyMap(),
+): Aabb? {
     val (frame, seenAs, active) = seen
-    val from = (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse()
+    val from = lazy { (frame ?: placements[seenAs] ?: Transform.IDENTITY).inverse() }
     val own = ownPlacedFrom(frame, placements[seenAs])
-    var all: Aabb? = null
+    val all = BoxesReach()
     for ((part, result) in parts) {
         val bounds = result.bounds ?: continue
-        val placed = if (part == active) own else from after (placements[part] ?: Transform.IDENTITY)
-        val moved = if (placed == Transform.IDENTITY) bounds else bounds.movedBy(placed)
-        all = all?.union(moved) ?: moved
+        val move = when {
+            part == active -> own
+            else -> placed[part]?.takeIf { it.scene === result.scene }?.at ?: (from.value after (placements[part] ?: Transform.IDENTITY))
+        }
+        all.take(bounds, move)
     }
-    return all
+    return all.box()
 }
 
-/** [this] box's contents moved by [move], bounded again: about the moved middle, as far as its half-widths reach. */
-private fun Aabb.movedBy(move: Transform): Aabb {
-    val centre = move.point((min + max) * HALF)
-    val half = (max - min) * HALF
-    val reach = { row: Vec3 -> abs(row.x) * half.x + abs(row.y) * half.y + abs(row.z) * half.z }
-    val out = Vec3(reach(move.row0), reach(move.row1), reach(move.row2))
-    return Aabb(centre - out, centre + out)
+/** How far boxes taken reach, each moved, kept as numbers: no point or box made for each. */
+private class BoxesReach {
+    private val low = DoubleArray(AXES) { Double.POSITIVE_INFINITY }
+    private val high = DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
+    private var any = false
+
+    private val middle = DoubleArray(AXES)
+    private val half = DoubleArray(AXES)
+
+    /** [bounds]' contents moved by [move], bounded again about the moved middle, as far as its half-widths reach. */
+    fun take(bounds: Aabb, move: Transform) {
+        any = true
+        val (bottom, top) = bounds
+        if (move == Transform.IDENTITY) {
+            low[0] = min(low[0], bottom.x)
+            low[1] = min(low[1], bottom.y)
+            low[2] = min(low[2], bottom.z)
+            high[0] = max(high[0], top.x)
+            high[1] = max(high[1], top.y)
+            high[2] = max(high[2], top.z)
+            return
+        }
+        middle[0] = (bottom.x + top.x) * HALF
+        middle[1] = (bottom.y + top.y) * HALF
+        middle[2] = (bottom.z + top.z) * HALF
+        half[0] = (top.x - bottom.x) * HALF
+        half[1] = (top.y - bottom.y) * HALF
+        half[2] = (top.z - bottom.z) * HALF
+        reach(0, move.row0, move.translation.x)
+        reach(1, move.row1, move.translation.y)
+        reach(2, move.row2, move.translation.z)
+    }
+
+    private fun reach(axis: Int, row: Vec3, shift: Double) {
+        val centre = row.x * middle[0] + row.y * middle[1] + row.z * middle[2] + shift
+        val out = abs(row.x) * half[0] + abs(row.y) * half[1] + abs(row.z) * half[2]
+        low[axis] = min(low[axis], centre - out)
+        high[axis] = max(high[axis], centre + out)
+    }
+
+    fun box(): Aabb? = if (any) Aabb(Vec3(low[0], low[1], low[2]), Vec3(high[0], high[1], high[2])) else null
 }
+
+// A box's axes.
+private const val AXES = 3
 
 // Half a box's width, from its middle.
 private const val HALF = 0.5

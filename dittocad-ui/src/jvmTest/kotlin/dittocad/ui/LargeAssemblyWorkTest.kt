@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
 import dittocad.exchange.fileText
 import dittocad.model.document.BlendFeature
+import dittocad.model.document.Document
+import dittocad.model.document.DocumentFormat
 import dittocad.model.document.FeatureId
 import dittocad.model.exchange.StepDocuments
 import dittocad.viewport.FaceKey
@@ -41,41 +43,94 @@ class LargeAssemblyWorkTest {
         val path = System.getProperty("dittocad.assemblyFile")
         assumeTrue(!path.isNullOrBlank(), "no file given")
         val file = File(path)
-        val document = StepDocuments.read(fileText(file.readBytes()), file.name).document
+        val reading = System.nanoTime()
+        val document = if (file.name.endsWith(".dittocad")) {
+            DocumentFormat.decode(file.readText())
+        } else {
+            StepDocuments.read(fileText(file.readBytes()), file.name).document
+        }
+        val read = (System.nanoTime() - reading) / NANOS_PER_MILLI
+        val report = StringBuilder("# The window's work using ${file.name}, ${document.parts.size} parts\n\n")
+        report.appendLine("Read into a document in $read ms, before the window opened it.\n")
+        report.append(worked(document, file.nameWithoutExtension, openingOnly = false))
+        if (!file.name.endsWith(".dittocad")) report.append(reopened(document, file.nameWithoutExtension))
+        File("build/large-assembly-work.md").writeText(report.toString())
+        println(report)
+    }
+
+    /**
+     * [document] saved as a .dittocad and that file opened, as the owner opens what she saved: how long saving and reading
+     * took, and the opening phase's report. In the same run as the STEP file's, so what the run made ready, its code
+     * compiled included, is ready for it too.
+     */
+    private fun reopened(document: Document, title: String): String = buildString {
+        val saved = Files.createTempFile(title, ".dittocad")
+        try {
+            val saving = System.nanoTime()
+            saved.toFile().writeText(DocumentFormat.encode(document))
+            val save = (System.nanoTime() - saving) / NANOS_PER_MILLI
+            val reading = System.nanoTime()
+            val read = DocumentFormat.decode(saved.toFile().readText())
+            val took = (System.nanoTime() - reading) / NANOS_PER_MILLI
+            appendLine("# Saved as a .dittocad of ${Files.size(saved) / KB} KB and opened again\n")
+            appendLine("Saved in $save ms; read into a document in $took ms, before the window opened it.\n")
+            append(worked(read, title, openingOnly = true))
+        } finally {
+            Files.deleteIfExists(saved)
+        }
+    }
+
+    /** The window's work on [document], opened in a window of its own: its opening alone where [openingOnly], else every phase. */
+    private fun worked(document: Document, title: String, openingOnly: Boolean): String {
         val handed = ConcurrentLinkedQueue<() -> Unit>()
         val engine = EngineThread(deliver = { handed.add(it) })
-        val report = StringBuilder("# The window's work using ${file.name}, ${document.parts.size} parts\n\n")
+        val report = StringBuilder()
         uiTest {
-            val session = Session(document, file.nameWithoutExtension, null, engine)
-            session.view.enterPart(null)
-            Workspace(session).let { workspace -> setContent { App(workspace) } }.also { waitForIdle() }
             val counter = Counter(this, handed)
             val recording = Recording().apply {
                 enable(ALLOCATIONS).with("throttle", "100000/s")
                 enable(SAMPLES).withPeriod(Duration.ofMillis(1))
                 start()
             }
-            val phases = listOfNotNull(opening(counter, session), clickingFaces(counter), chamferWhileTurning(counter, session))
-            if (phases.size < PHASES) report.appendLine("No chamfer: no part took one on an edge of its first faces.\n")
+            lateinit var session: Session
+            // Timed from the window taking the document: the session starts evaluating it as it is made.
+            val opened = opening(counter, { session }) {
+                session = Session(document, title, null, engine)
+                session.view.enterPart(null)
+                Workspace(session).let { workspace -> setContent { App(workspace) } }.also { waitForIdle() }
+            }
+            val phases = if (openingOnly) {
+                listOf(opened)
+            } else {
+                listOfNotNull(opened, clickingFaces(counter), chamferWhileTurning(counter, session)).also {
+                    if (it.size < PHASES) report.appendLine("No chamfer: no part took one on an edge of its first faces.\n")
+                }
+            }
             recording.stop()
             val sampled = Files.createTempFile("large", ".jfr").also { recording.dump(it) }.also { recording.close() }
             val events = RecordingFile.readAllEvents(sampled)
             Files.deleteIfExists(sampled)
             val windows = counter.windowIds.toSet()
             phases.forEach { report.append(it.reported(events, windows)) }
-            File("build/large-assembly-work.md").writeText(report.toString())
-            println(report)
         }
+        return report.toString()
     }
 
     /** Frames until the file has opened and what it evaluates has settled. */
-    private fun opening(counter: Counter, session: Session) = counter.phase("opening") {
+    private fun opening(counter: Counter, session: () -> Session, open: () -> Unit) = counter.phase("opening") {
         var quiet = 0
         val start = System.nanoTime()
+        open()
+        var shown: Long? = null
         while (quiet < QUIET_FRAMES && System.nanoTime() - start < LIMIT_NANOS) {
             frame()
-            quiet = if (!handing && !session.evaluating && session.scene.faces.isNotEmpty()) quiet + 1 else 0
+            if (shown == null && session().scene.faces.isNotEmpty()) shown = System.nanoTime() - start
+            quiet = if (!handing && !session().evaluating && session().scene.faces.isNotEmpty()) quiet + 1 else 0
         }
+        // Timed, as a report of where opening goes, never as a test: what the owner waits for.
+        note = "The model first drawn ${(shown ?: 0) / NANOS_PER_MILLI} ms after the window took the document; settled after " +
+            "${(System.nanoTime() - start) / NANOS_PER_MILLI} ms, the last $QUIET_FRAMES frames quiet.\n"
+        everyThread = true
     }
 
     /** The pointer swept over the model, a click every [CLICK_FRAMES] frames, as the orbit check sweeps it. */
@@ -139,20 +194,35 @@ class LargeAssemblyWorkTest {
             return bytes
         }
 
+        /** What the phase run says of itself, written first in its report. */
+        var note = ""
+
+        /** Whether the phase's report tallies the samples of every thread, the engine's and its tasks' too. */
+        var everyThread = false
+
         fun phase(name: String, run: Counter.() -> Unit): Phase {
             frames = mutableListOf()
+            note = ""
+            everyThread = false
             val began = Instant.now()
             run()
-            return Phase(name, checkNotNull(frames), began to Instant.now()).also { frames = null }
+            return Phase(name, checkNotNull(frames), began to Instant.now(), note, everyThread).also { frames = null }
         }
     }
 
     /** A phase's frames, each's bytes and when it began and ended, and when the phase did. */
-    private class Phase(val name: String, val frames: List<Pair<Long, Pair<Instant, Instant>>>, val span: Pair<Instant, Instant>) {
+    private class Phase(
+        val name: String,
+        val frames: List<Pair<Long, Pair<Instant, Instant>>>,
+        val span: Pair<Instant, Instant>,
+        val note: String,
+        val everyThread: Boolean,
+    ) {
         fun reported(events: List<RecordedEvent>, windows: Set<Long>): String = buildString {
             val bytes = frames.map { it.first }.sorted()
             appendLine("## $name")
             appendLine()
+            if (note.isNotEmpty()) appendLine(note)
             if (bytes.isEmpty()) {
                 appendLine("No frames.\n")
                 return@buildString
@@ -180,6 +250,16 @@ class LargeAssemblyWorkTest {
             }
             appendLine("### Where the window's thread was found working over the phase: ${worked.size} samples, one a millisecond")
             append(tally(worked) { 1 })
+            if (everyThread) {
+                // Every thread's, the engine's and its tasks' with the window's: where the wait for the file went.
+                val all = events.filter { it.eventType.name == SAMPLES && it.within(span) }
+                appendLine("### Where every thread was found working over the phase: ${all.size} samples, each a millisecond of one thread")
+                append(tally(all) { 1 })
+                val byThread = all.groupingBy { it.getThread("sampledThread")?.javaName ?: "?" }.eachCount()
+                val busiest = byThread.entries.sortedByDescending { it.value }.take(SHOWN)
+                appendLine("By thread: " + busiest.joinToString { "${it.key} ${it.value}" })
+                appendLine()
+            }
         }
 
         fun RecordedEvent.within(span: Pair<Instant, Instant>) = !startTime.isBefore(span.first) && !startTime.isAfter(span.second)
@@ -227,6 +307,7 @@ class LargeAssemblyWorkTest {
 
     private companion object {
         const val KB = 1000L
+        const val NANOS_PER_MILLI = 1_000_000L
         const val ALLOCATIONS = "jdk.ObjectAllocationSample"
         const val SAMPLES = "jdk.ExecutionSample"
         const val SHOWN = 50

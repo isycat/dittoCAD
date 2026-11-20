@@ -482,6 +482,6 @@ internal fun branchToward(meeting: Meeting, touch: Touch, toward: Vec3, region: 
 }
 
 /** A slot of 2^[bits] for a key's [hash], from the high bits of its product with the golden ratio: round numbers' hashes share their low bits. */
-private fun slotFor(hash: Int, bits: Int): Int = (hash * GOLDEN) ushr (Int.SIZE_BITS - bits)
+internal fun slotFor(hash: Int, bits: Int): Int = (hash * GOLDEN) ushr (Int.SIZE_BITS - bits)
 
 private const val GOLDEN = -0x61c88647

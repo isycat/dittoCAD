@@ -232,7 +232,8 @@ private class BooleanOperation(
      * and the solid they would make is the whole operand or nothing of it. That is said with the faces the side was
      * passed along from one to the other, what was found where the one [other] passes through meets it, and where a
      * cut ends with nothing to carry it on. A piece no point of its own proves, as one narrower than twice the tolerance
-     * between two such cuts, lies the other way from a proven piece across one of them ([acrossACut]).
+     * between two such cuts, lies the other way from a proven piece across one of them ([acrossACut]), or as the face of
+     * [other] it lies on all over ([lyingOn]).
      */
     private fun sides(pieces: List<Face>, whole: Body, other: Body, arrangement: Arrangement): Map<Face, Side> {
         val cuts = arrangement.cutEdges
@@ -269,6 +270,7 @@ private class BooleanOperation(
             }
         }
         generateSequence { acrossACut(unproven, sides, byEdge, arrangement) }.forEach { (piece, side) -> give(piece, side) }
+        sides += lyingOnTheirFaces(unproven.filter { it !in sides }, other)
         unproven.firstOrNull { it !in sides }?.let(::unclassifiable)
         unpartedAt(arrangement, byEdge, sides)?.let { unparted(it, passedAlong(it, passedFrom), arrangement, whole, other) }
         return sides
@@ -415,6 +417,31 @@ private class BooleanOperation(
             abs(alignment) < PARALLEL -> null
             alignment > 0.0 -> Side.SHARED_SAME
             else -> Side.SHARED_OPPOSITE
+        }
+    }
+
+    /** The side of each of [pieces] that lies on one face of [other] all over ([lyingOn]). */
+    private fun lyingOnTheirFaces(pieces: List<Face>, other: Body): Map<Face, Side> =
+        pieces.mapNotNull { piece -> lyingOn(piece, other)?.let { piece to it } }.toMap()
+
+    /**
+     * The side of [piece], which no point of its own proves, where it lies on one face of [other] all over, within the
+     * tolerance: each point along its edges and inside it lies on that face's surface and not outside the face. It is
+     * shared with that face, the same way where their normals agree. A piece narrower than twice the tolerance has no
+     * point clear of the other solid's boundary: where a hole passes a ball's touch with a plane, the crescent of the
+     * plane between the two is parted at the hole two microns wide.
+     */
+    private fun lyingOn(piece: Face, other: Body): Side? {
+        val on = piece.edges.flatMap { it.samples(STRADDLE_STEPS) } + piece.interiorPoints().take(SAMPLE_LIMIT)
+        val probe = on.first()
+        val shared = other.faceTree.holding(probe, tolerance.linear).map(other.faces::get).firstOrNull { face ->
+            on.all { abs(face.surface.signedDistance(it)) <= tolerance.linear && face.locate(it, tolerance) != Containment.OUTSIDE }
+        } ?: return null
+        val alignment = piece.normalAt(probe) dot shared.normalAt(probe)
+        return when {
+            alignment > 0.0 -> Side.SHARED_SAME
+            alignment < 0.0 -> Side.SHARED_OPPOSITE
+            else -> null
         }
     }
 

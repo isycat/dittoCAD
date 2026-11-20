@@ -17,7 +17,9 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Anchor
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.evaluation.point
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureDefinition
@@ -163,10 +165,11 @@ class DatumPickingTest {
         onNode(hasContentDescription("Add construction point") and hasAnyAncestor(hasTestTag(ACTION_BAR))).assertDoesNotExist()
         onNode(hasContentDescription("Point at vertex", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
         waitForIdle()
-        assertEquals(
-            Datum.Point(listOf("0 mm", "0 mm", "20 mm")),
-            (sample.part.features.last().definition as ConstructionFeature).datum,
-        )
+        // Linked to the faces meeting at the corner, so it follows the corner as edits move it (owner, 2026-11-20).
+        val point = assertIs<Datum.Between>((sample.part.features.last().definition as ConstructionFeature).datum)
+        val anchor = assertIs<Anchor.Corner>(point.ends.single())
+        assertEquals(listOf(0.0, 0.0, 20.0), anchor.near)
+        assertTrue(checkNotNull(anchor.point(sample.evaluation.bodies)).distanceTo(Vec3(0.0, 0.0, 20.0)) < 1e-9, "found at the corner")
         assertEquals(Selection.Feature(sample.part.features.last().id), sample.view.selection, "the new point is selected")
     }
 }

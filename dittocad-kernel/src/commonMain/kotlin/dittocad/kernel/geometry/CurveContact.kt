@@ -146,7 +146,13 @@ private fun contactRoots(curve: ContactCurve, start: Double, end: Double, surfac
     }
 }
 
-/** Roots of the signed distance along [curve] between consecutive [breaks], each span's curvature bound given by [bendAt]. */
+/**
+ * Roots of the signed distance along [curve] between consecutive [breaks], each span's curvature bound given by [bendAt].
+ * Where halving stops at spans no longer than the tolerance, each within the tolerance of the surface, the curve touches
+ * the surface or crosses it so shallowly that no span proves which: a run of such spans side by side is one contact
+ * ([contactOf]), not one at each span. A curve on a round touching a ball along their common circle lies within a micron
+ * of the ball for ten microns either side of the touch, and was met there at a dozen points a span apart, each a vertex.
+ */
 private fun certifiedRoots(
     curve: Curve,
     breaks: List<Double>,
@@ -161,7 +167,7 @@ private fun certifiedRoots(
     val point = { t: Double -> points.getOrPut(t) { curve.point(t) } }
     val distance = { t: Double -> distances.getOrPut(t) { surface.signedDistance(point(t)) } }
     val slope = { t: Double -> slopes.getOrPut(t) { surface.gradient(point(t)) dot curve.derivative(t).normalized() } }
-    fun span(from: Double, to: Double, curvature: Double): List<Double> {
+    fun span(from: Double, to: Double, curvature: Double): List<Met> {
         val (p, q) = point(from) to point(to)
         val (g0, g1) = distance(from) to distance(to)
         val arc = p.distanceTo(q) * ARC_PER_CHORD
@@ -174,16 +180,55 @@ private fun certifiedRoots(
         val changes = (g0 <= 0.0) != (g1 <= 0.0)
         return when {
             (s0 > 0.0) == (s1 > 0.0) && min(abs(s0), abs(s1)) > (hessian + curvature) * arc ->
-                if (changes) listOf(monotoneRoot(distance, from, to)) else emptyList()
-            arc <= tolerance.linear -> {
-                val closer = if (abs(g0) <= abs(g1)) from else to
-                listOfNotNull(closer.takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
-            }
+                if (changes) listOf(Met.Root(monotoneRoot(distance, from, to))) else emptyList()
+            arc <= tolerance.linear -> listOfNotNull(Met.Near(from, to).takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
             else -> ((from + to) / 2).let { middle -> span(from, middle, curvature) + span(middle, to, curvature) }
         }
     }
-    return breaks.zipWithNext { from, to -> span(from, to, bendAt((from + to) / 2)) }.flatten()
-        .fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
+    val met = breaks.zipWithNext { from, to -> span(from, to, bendAt((from + to) / 2)) }.flatten()
+    val runs = met.fold(emptyList<Met>()) { kept, next ->
+        val last = kept.lastOrNull()
+        if (last is Met.Near && next is Met.Near && last.to == next.from) kept.dropLast(1) + Met.Near(last.from, next.to) else kept + next
+    }
+    return runs.flatMap { run ->
+        when (run) {
+            is Met.Root -> listOf(run.t)
+            is Met.Near -> contactOf(run, curve, distance, slope, tolerance)
+        }
+    }.fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
+}
+
+/** What a span of a curve says of its contact with a surface: a proven [Root], or a run of spans [Near] it that prove none. */
+private sealed interface Met {
+    class Root(val t: Double) : Met
+
+    class Near(val from: Double, val to: Double) : Met
+}
+
+/**
+ * The contact a [run] of spans near the surface stands for. Where the curve turns towards the surface and away again
+ * along it, it touches, at the turn: where its slope to the surface is nought. Where it does not turn, it crosses where
+ * its distance changes sign, or comes nearest at the end of the run nearer the surface. A run longer than [TOUCH_REACH]
+ * tolerances is a stretch the curve runs along the surface, met where it comes onto it and where it leaves it.
+ */
+private fun contactOf(
+    run: Met.Near,
+    curve: Curve,
+    distance: (Double) -> Double,
+    slope: (Double) -> Double,
+    tolerance: Tolerance,
+): List<Double> {
+    val (from, to) = run.from to run.to
+    if (curve.point(from).distanceTo(curve.point(to)) > tolerance.linear * TOUCH_REACH) return listOf(from, to)
+    val (g0, g1) = distance(from) to distance(to)
+    return listOf(
+        when {
+            (slope(from) > 0.0) != (slope(to) > 0.0) -> monotoneRoot(slope, from, to)
+            (g0 <= 0.0) != (g1 <= 0.0) -> monotoneRoot(distance, from, to)
+            abs(g0) <= abs(g1) -> from
+            else -> to
+        },
+    )
 }
 
 private const val HALF_WAY = 0.5

@@ -35,15 +35,25 @@ fun rowsOf(rows: List<Selection>): Selection = when (rows.size) {
 /**
  * [current] with [row] added, or taken out where it is already picked: a click with Ctrl in the elements panel. A row of
  * construction geometry, which [isDatum] tells, joins faces, edges and vertices picked on the model, as a click on it in
- * the view does (owner report 520: a face and a plane, for where they meet).
+ * the view does (owner report 520: a face and a plane, for where they meet). A profile, which [isProfile] tells, joins the
+ * other profiles picked and the faces and edges picked on the model beside them, to sweep together (owner, 2026-11-20).
  */
-fun toggledRow(current: Selection, row: Selection, isDatum: (FeatureId) -> Boolean = { false }): Selection {
+fun toggledRow(
+    current: Selection,
+    row: Selection,
+    isDatum: (FeatureId) -> Boolean = { false },
+    isProfile: (Selection) -> Boolean = { false },
+): Selection {
     val picks = current.picks
     val datum = (row as? Selection.Feature)?.id?.takeIf(isDatum)
     val onModel = picks.faces.size + picks.edges.size + picks.vertices.size
     if (datum != null && onModel > 0) {
         val datums = if (datum in picks.datums) picks.datums - datum else picks.datums + datum
         return picked(picks.faces, picks.edges, picks.vertices, datums)
+    }
+    if (isProfile(row) && current.rows.any { isProfile(it) || it.picks.each().isNotEmpty() }) {
+        val kept = current.rows.filter { isProfile(it) || it.picks.each().isNotEmpty() }
+        return rowsOf(if (row in kept) kept - row else kept + row)
     }
     val now = current.rows.filter { pickedTogether(it, row) }
     return rowsOf(if (row in now) now - row else now + row)

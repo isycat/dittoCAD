@@ -42,7 +42,15 @@ internal fun Session.seenNow() = SeenFrom(view.frame, seenAs, active)
  * A part's volumes made as [scene], placed where [at] puts them among the other parts ([placedAmongOthers]), [moved] of
  * their meshes moved there.
  */
-internal class PlacedAhead(val scene: Scene, val at: Transform, val bodies: List<SceneBody>, val moved: Int)
+internal class PlacedAhead(
+    val scene: Scene,
+    val at: Transform,
+    val bodies: List<SceneBody>,
+    val moved: Int,
+    /** Where the view was put back from and where the part stood, that [at] was found from; null where not kept. */
+    val from: Transform? = null,
+    val placement: Transform? = null,
+)
 
 /**
  * The parts of [order], each's volumes in [parts] placed as the window draws them from where the view stood
@@ -51,7 +59,7 @@ internal class PlacedAhead(val scene: Scene, val at: Transform, val bodies: List
  * from, looked at whole from where the view was put ([ownPlaced]), is placed too, as the part edited's volumes.
  */
 internal fun placedAhead(
-    order: List<PartId>,
+    order: Collection<PartId>,
     parts: Map<PartId, Session.PartResult>,
     placements: Map<PartId, Transform>,
     seen: SeenFrom,
@@ -64,22 +72,32 @@ internal fun placedAhead(
             ?: PlacedAhead(result.scene, at, result.scene.bodies.map(place), result.scene.bodies.size)
     // What the window frames the parts by, and picks their volumes by, found here, off its thread.
     parts.values.forEach { it.bounds }
-    val others = order.filter { it != seenAs }.mapNotNull { part ->
-        val result = parts[part] ?: return@mapNotNull null
-        val at = from after (placements[part] ?: Transform.IDENTITY)
-        part to (
-            before?.get(part)?.takeIf { it.scene === result.scene && it.at == at } ?: run {
-                var moved = 0
-                PlacedAhead(result.scene, at, placedAmongOthers(part, result, at) { moved++ }, moved)
-            }
-            )
+    val all = HashMap<PartId, PlacedAhead>(order.size * 2)
+    for (part in order) {
+        if (part == seenAs) continue
+        val result = parts[part] ?: continue
+        all[part] = placedOther(part, result, placements[part], from, before?.get(part)?.takeIf { it.scene === result.scene })
     }
     // Looked at in its part, or whole from where it stands, the part opened is drawn where it is made.
-    val own = parts[active]?.let { result ->
-        val at = ownPlaced(frame, placements[seenAs]) ?: return@let null
-        seenAs to placed(seenAs, result, at) { result.painting.outsideContext(it).movedBy(at) }
+    parts[active]?.let { result ->
+        val at = ownPlaced(frame, placements[seenAs]) ?: return@let
+        all[seenAs] = placed(seenAs, result, at) { result.painting.outsideContext(it).movedBy(at) }
     }
-    return (others + listOfNotNull(own)).toMap()
+    return all
+}
+
+/**
+ * Part [part]'s volumes made as [result], placed among the others where [placement] puts it seen [from] where the view
+ * was put back from. A part made and standing as it [was], the view put back from where it was, is placed as it was:
+ * nothing of it worked out again, as every part of a large file was at each step of an edit of one (the RC buggy's 642,
+ * 2026-11-20).
+ */
+private fun placedOther(part: PartId, result: Session.PartResult, placement: Transform?, from: Transform, was: PlacedAhead?): PlacedAhead {
+    if (was != null && was.from == from && was.placement == placement) return was
+    val at = from after (placement ?: Transform.IDENTITY)
+    if (was != null && was.at == at) return PlacedAhead(was.scene, at, was.bodies, was.moved, from, placement)
+    var moved = 0
+    return PlacedAhead(result.scene, at, placedAmongOthers(part, result, at) { moved++ }, moved, from, placement)
 }
 
 /** Part [part]'s volumes placed by the last evaluation of [scene] where [at] puts them, if it placed them so; null else. */

@@ -1,8 +1,8 @@
 package dittocad.model.evaluation
 
-import dittocad.kernel.diagnostics.withCause
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.diagnostics.withCause
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
@@ -174,7 +174,10 @@ internal fun Part.movedFaces(
                 // As far as the faces round it allow: past that, the face named, and why the kernel stopped.
                 is Outcome.Failed -> refuse(
                     Problem(
-                        withCause("${Names.ofFace(this, face.name.value)} cannot move ${definition.distance} that way", "${moved.failure.said}"),
+                        withCause(
+                            "${Names.ofFace(this, face.name.value)} cannot move ${definition.distance} that way",
+                            "${moved.failure.said}",
+                        ),
                         at = moved.failure.at,
                         faces = listOf(face.name),
                         remedy = "extend or cut it less far",

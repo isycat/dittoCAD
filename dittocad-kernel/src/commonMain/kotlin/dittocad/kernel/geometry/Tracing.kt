@@ -232,6 +232,14 @@ object TracingWork {
     /** How many branches were followed alone from a point of them ([branchNear]), not found by searching a region. */
     var followed: Long = 0L
         internal set
+
+    /** How many surface pairs' intersections were worked out, not found among those the thread worked out lately. */
+    var meetings: Long = 0L
+        internal set
+
+    /** How many points of traced curves were found by projecting onto both surfaces ([IntersectionCurve.point]), not kept from before. */
+    var curvePoints: Long = 0L
+        internal set
 }
 
 private class Cover(

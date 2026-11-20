@@ -1586,7 +1586,9 @@ private fun TreeRow(
                     }
                     toggling && pickable -> {
                         lastPress = null
-                        session.view.select(toggledRow(session.view.selection, stands) { it in session.evaluation.datums })
+                        session.view.select(
+                            toggledRow(session.view.selection, stands, { it in session.evaluation.datums }, session::isProfileRow),
+                        )
                     }
                     again && opens != null -> {
                         lastPress = null

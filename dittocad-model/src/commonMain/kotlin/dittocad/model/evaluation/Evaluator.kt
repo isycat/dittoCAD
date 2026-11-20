@@ -212,16 +212,35 @@ class Evaluator(
      * part as each is evaluated, which finds its files read.
      */
     fun readAhead(document: Document) {
-        val wanted = document.parts.map { document.sourceOf(it.id) }.distinct().map(document::part).flatMap { part ->
+        // A part found with every file it holds read is not looked at again while it is the same part: an edit of one
+        // part looked at the files of every other, as each step of a drag is evaluated (the RC buggy's 642, 2026-11-20).
+        val unread = document.parts.mapNotNull { at ->
+            val part = if (at.link == null) at else document.part(document.sourceOf(at.id))
+            part.takeIf { allRead[it.id.value] !== it }
+        }.distinctBy { it.id.value }
+        partsLookedOver += unread.size
+        if (unread.isEmpty()) return
+        val wanted = unread.flatMap { part ->
             val evaluator = evaluatorOf(part.id)
             evaluator.stepFiles.unreadOf(part).map { step -> step to evaluator.stepFiles }
         }.groupBy({ it.first }, { it.second })
-        val reader = wanted.values.firstOrNull()?.first() ?: return
-        val found = tasks.all(wanted.keys.map { step -> { reader.readable(step) } })
-        wanted.entries.zip(found).forEach { (holders, solids) ->
-            holders.value.forEachIndexed { index, files -> files.keep(holders.key, solids, counted = index == 0) }
+        wanted.values.firstOrNull()?.first()?.let { reader ->
+            val found = tasks.all(wanted.keys.map { step -> { reader.readable(step) } })
+            wanted.entries.zip(found).forEach { (holders, solids) ->
+                holders.value.forEachIndexed { index, files -> files.keep(holders.key, solids, counted = index == 0) }
+            }
         }
+        if (allRead.size > document.parts.size * 2) allRead.clear()
+        // A file that could not be read is looked for again, as it was.
+        unread.filter { evaluatorOf(it.id).stepFiles.unreadOf(it).isEmpty() }.forEach { allRead[it.id.value] = it }
     }
+
+    // Each part, by its id's text, as it was when every file it holds was found read.
+    private val allRead = HashMap<String, Part>()
+
+    /** How many parts reading ahead has looked over for files to read. */
+    internal var partsLookedOver = 0L
+        private set
 
     /** Evaluates [document]'s part [part] with the document's parameters in scope; [passing] as [evaluate] takes it for a part alone. */
     fun evaluate(document: Document, part: PartId, passing: Boolean = false): Evaluation =

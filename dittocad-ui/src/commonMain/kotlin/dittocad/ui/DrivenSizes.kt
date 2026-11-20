@@ -168,8 +168,9 @@ fun drivenSizes(
 ): List<DrivenSize> {
     val view = SizeView(camera, onFace, visible, over)
     val choosing = Choosing(view) { labelOf(it, parameters) }
-    // What sizes stand on: the scene's bodies, and the prism the feature adds or takes away.
-    val bodies = scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool)
+    // What sizes stand on: the scene's bodies, and the prism the feature adds or takes away. Listed only for the sizes
+    // that ask: a blend's, each frame its sizes follow the view, listed every body of the RC buggy for none (2026-11-20).
+    val bodies by lazy { scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool) }
     val sizes = when (val definition = feature.definition) {
         // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
         is ExtrudeFeature -> extrusionSizes(feature, parameters, bodies, choosing, scope).let { sizes ->

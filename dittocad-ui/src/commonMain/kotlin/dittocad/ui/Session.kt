@@ -714,7 +714,7 @@ class Session(
         // Each part changed, with what it was: a part the edit leaves as it was is asked nothing, and each found by its
         // id at once, not by going through every part for each (a chamfer's size changed in one of the RC buggy's 642
         // parts went through them all three times a step, 2026-11-19).
-        val changed = proposed.parts.mapNotNull { next -> document.partsById[next.id]?.takeIf { it !== next }?.let { it to next } }
+        val changed = changedParts(document, proposed)
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
         // Refused, it is offered to unlock at the heads-up place, as a locked parameter is: one question for every lock.
         lockedBy(changed, proposed)?.let { locked ->
@@ -725,15 +725,12 @@ class Session(
         if (!refreshing) {
             changed.firstNotNullOfOrNull { (was, next) -> was.importChanged(next) }?.let { why -> return refuse(Problem(why)) }
         }
-        val keptValues = changed.associate { (was, next) -> next.id to was.keepingImportValues(next) }
-        val kept = if (refreshing || keptValues.all { (id, part) -> part === proposed.partsById[id] }) {
+        // Each part changed as it keeps its imports' values, found by the part it replaces, never by a map of every part.
+        val keptValues = changed.map { (was, next) -> next to was.keepingImportValues(next) }
+        val kept = if (refreshing || keptValues.all { (next, part) -> part === next }) {
             proposed
         } else {
-            proposed.copy(
-                parts = proposed.parts.map { next ->
-                    keptValues[next.id]?.takeIf { proposed.partsById[next.id] === next } ?: next
-                },
-            )
+            proposed.copy(parts = proposed.parts.map { next -> keptValues.firstOrNull { it.first === next }?.second ?: next })
         }
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
         val next = instancesFollowing(kept)
@@ -822,7 +819,7 @@ class Session(
     private fun shown(next: Document, asked: Int, result: Evaluated, dragging: Boolean) {
         follows = 0
         solidShown = asked
-        targetsBefore = targetsAfter(targetsBefore, evaluated.parts, result.parts)
+        targetsBefore = targetsAfter(targetsBefore, evaluated, result)
         // A solid of an earlier step of a sketch drag shows with the sketch as the newest step left it.
         evaluated = if (asked == revision) result else result.sketchedAs(evaluated)
         lastGood = heldGood(result.parts, lastGood)
@@ -918,7 +915,7 @@ class Session(
     internal val placings = Placings()
 
     /** What evaluating part [part] found, and its bodies as the viewport draws them. */
-    fun resultOf(part: PartId): PartResult = evaluated.parts[part] ?: unevaluated
+    fun resultOf(part: PartId): PartResult = evaluated.resultOf(part) ?: unevaluated
 
     /** The parts as the last evaluation placed them, so their joints hold; null before the first. */
     internal val placing: JointPlacing? get() = evaluated.placing
@@ -1045,11 +1042,14 @@ class Session(
         return next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }.associate { (index, part) ->
             // A part renamed, moved to another assembly or coloured anew as parts before it come and go is made as it was:
             // it is shown again from what it made, never evaluated or meshed again.
-            val kept = previous?.parts?.get(part.id)?.takeIf {
+            // Looked up by the id's text, and compared as the very part first: each of a large file's parts was boxed
+            // to look up and copied to compare, at each step of a drag.
+            val before = previous?.resultOf(part.id)
+            val kept = before?.takeIf {
                 !it.reflected && it.shared == next.parametersAbove(part.id) && (dragging || it.atRest) &&
-                    it.part.copy(name = part.name, assembly = part.assembly) == part
-            }?.let { if (it.part == part && it.colours == index) it else reshown(it, part, index) }
-            part.id to (kept ?: evaluatePart(next, part, index, dragging, previous?.parts?.get(part.id)).also { partsEvaluated++ })
+                    (it.part === part || it.part.copy(name = part.name, assembly = part.assembly) == part)
+            }?.let { if ((it.part === part || it.part == part) && it.colours == index) it else reshown(it, part, index) }
+            part.id to (kept ?: evaluatePart(next, part, index, dragging, before).also { partsEvaluated++ })
         }
     }
 
@@ -1259,18 +1259,36 @@ data class Loading(val meshed: Int, val of: Int?) {
 /** How the volumes [feature] of the part being edited acts on changed with edits elsewhere; null where they did not. */
 internal fun Session.targetChangeOf(feature: FeatureId): TargetChange? = targetsBefore[active]?.changeOf(feature, evaluation)
 
-/** [held], what each part's features acted on before edits elsewhere, after the edit that made [shown] into [next]. */
-private fun targetsAfter(
-    held: Map<PartId, TargetsBefore>,
-    shown: Map<PartId, Session.PartResult>,
-    next: Map<PartId, Session.PartResult>,
-): Map<PartId, TargetsBefore> = next.mapNotNull { (id, now) ->
-    val was = shown[id] ?: return@mapNotNull null
-    // A part evaluated as it was holds what it held: each of a large file's parts was looked over again at each step.
-    if (was === now) return@mapNotNull held[id]?.let { id to it }
-    val after = (held[id] ?: TargetsBefore()).after(was.part, was.evaluation, now.part, now.evaluation)
-    (id to after).takeUnless { after.isEmpty() }
-}.toMap()
+/**
+ * [held], what each part's features acted on before edits elsewhere, after the edit that made [shown] into [next]. A
+ * part evaluated as it was holds what it held: each of a large file's parts was looked over again at each step, and
+ * each looked up by its id, boxed, in maps of every part (the RC buggy's 642, 2026-11-20).
+ */
+private fun targetsAfter(held: Map<PartId, TargetsBefore>, shown: Evaluated, next: Evaluated): Map<PartId, TargetsBefore> {
+    val after = HashMap<PartId, TargetsBefore>()
+    for ((id, before) in held) {
+        val was = shown.resultOf(id)
+        if (was != null && was === next.resultOf(id)) after[id] = before
+    }
+    for ((id, now) in next.parts) {
+        val was = shown.resultOf(id)
+        if (was == null || was === now) continue
+        val moved = (held[id] ?: TargetsBefore()).after(was.part, was.evaluation, now.part, now.evaluation)
+        if (!moved.isEmpty()) after[id] = moved
+    }
+    return after
+}
+
+/**
+ * Each part of [proposed] that is not the part of [before] it replaces, with that part: found where it stood first, as
+ * an edit keeps the parts' order, and by its id only where it moved, never by a map of every part made for each
+ * document (the RC buggy's 642 at each step of a drag, 2026-11-20). A part new to [proposed] is not among them.
+ */
+private fun changedParts(before: Document, proposed: Document): List<Pair<Part, Part>> = proposed.parts.indices.mapNotNull { at ->
+    val next = proposed.parts[at]
+    val was = before.parts.getOrNull(at)?.takeIf { it === next || it.id == next.id } ?: before.partsById[next.id]
+    was?.takeIf { it !== next }?.let { it to next }
+}
 
 /** This evaluation as a mirror image shows it, where [reflected]; else as it is. */
 private fun Evaluation.reflectedWhere(reflected: Boolean): Evaluation = if (reflected) movedBy(MIRROR_IMAGE) else this

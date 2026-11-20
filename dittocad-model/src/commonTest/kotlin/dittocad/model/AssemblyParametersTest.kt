@@ -3,6 +3,7 @@ package dittocad.model
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.LevelsRead
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.lockedIn
@@ -14,6 +15,7 @@ import dittocad.model.evaluation.addingAssembly
 import dittocad.model.evaluation.movingPart
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** An assembly's parameters: every part in it, however deep, reads them, the nearest giving a name deciding. */
 class AssemblyParametersTest {
@@ -50,5 +52,17 @@ class AssemblyParametersTest {
         assertEquals(setOf("t", "u"), read.lockedIn(read.parts.last()))
         val inner = read.assemblies.last().id
         assertEquals(setOf("t"), read.withAssemblyParameterDrivable(inner, "u", true).let { it.lockedIn(it.parts.last()) })
+    }
+
+    @Test
+    fun manyPartsReadEachLevelOnceAndNotOncePerPart() {
+        // Each part's parameters were worked out anew, going over every part and assembly: the buggy's 642 at each step.
+        val many = (1..60).fold(document) { at, i -> at.addingPart("P$i", at.assemblies[i % 2].id).first }
+        val before = LevelsRead.count
+        many.parts.forEach { many.parametersAbove(it.id) }
+        many.parts.forEach { many.parametersAbove(it.id) }
+        val read = LevelsRead.count - before
+        assertTrue(read <= many.assemblies.size + 1, "levels read $read for ${many.parts.size} parts")
+        assertEquals(mapOf("t" to "10 mm", "u" to "20 mm"), many.parametersAbove(block).associate { it.name to it.expression })
     }
 }

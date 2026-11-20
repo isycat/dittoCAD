@@ -46,6 +46,17 @@ private const val TEN = 10
 /** How many places on the model a construction plane through them is fixed by. */
 const val PLANE_PLACES = 3
 
+// How many parts a document looks for along its parts before it makes a map of them all.
+private const val FEW_LOOKED = 4
+
+/**
+ * The first part [id], looked for along the parts while few are asked for and [Document.partsById] is not made: an
+ * edit's document asked once for the part edited, and made a map of every part to answer it (the RC buggy's 642 at each
+ * step of a drag, 2026-11-20). Past a few, the map.
+ */
+fun Document.partFound(id: PartId): Part? =
+    if (partsMapped || ++partsLooked > FEW_LOOKED) partsById[id] else parts.firstOrNull { it.id == id }
+
 /** A part's identity in its document: assigned once, never reused, kept through every edit and every save. */
 @Serializable
 @JvmInline
@@ -1050,7 +1061,24 @@ data class Document(
     @Transient val upgradeFrom: Int? = null,
 ) {
     /** The parts by id, found once a document however many are looked up: an assembly of hundreds asks per part; the first of an id. */
-    val partsById: Map<PartId, Part> by lazy { parts.asReversed().associateBy { it.id } }
+    @Transient private val partsByIdMade = lazy { parts.asReversed().associateBy { it.id } }
+
+    val partsById: Map<PartId, Part> by partsByIdMade
+
+    /**
+     * The parameters each level reads, the document's own by null, found once a document: each part asked for its own,
+     * going through every part to find it and every assembly it is in, at each evaluation (the RC buggy's 642 parts,
+     * each step of a drag, 2026-11-20).
+     */
+    val parametersByLevel: Map<AssemblyId?, List<Parameter>> by lazy {
+        (assemblies.map { it.id } + null).associateWith { parametersIn(it) }
+    }
+
+    /** Whether [partsById] has been made. */
+    internal val partsMapped: Boolean get() = partsByIdMade.isInitialized()
+
+    // How many parts were looked for by [partFound] before [partsById] was made.
+    @Transient internal var partsLooked = 0
 
     fun part(id: PartId): Part = partsById[id] ?: throw NoSuchElementException("no part $id")
 

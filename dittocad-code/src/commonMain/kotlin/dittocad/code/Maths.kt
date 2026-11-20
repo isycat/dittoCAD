@@ -1,12 +1,39 @@
 package dittocad.code
 
 import dittocad.code.units.Unit
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 
 /**
  * Reads maths: an expression of numbers with units, parameter names, `+ - * /`, parentheses and the shared functions
  * and constants, as `40 mm`, `width / 2`, `sqrt(area)` or `2 * PI`. It is how the window writes parameters and dimensions.
  */
-fun parseMaths(text: String): Checked<Expression> = checked { MathsReader(text).whole() }
+fun parseMaths(text: String): Checked<Expression> = MathsRead.of(text)
+
+/**
+ * The texts read last, each in a slot by its hash, with what each read as: a text read again is answered at once. Every
+ * size, handle and field reads its expressions as it is drawn, each frame the view turns, and the same few texts were
+ * read anew each time (the RC buggy's chamfer edited while turning, 2.3 MB of its 18, 2026-11-20). What is read never
+ * changes, so any thread may take it; two threads storing at once keep either.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+object MathsRead {
+    private const val SLOTS = 512
+    private val slots = Array(SLOTS) { AtomicReference<Pair<String, Checked<Expression>>?>(null) }
+    private val reads = AtomicLong(0)
+
+    /** How many texts have been read rather than found read. */
+    val count: Long get() = reads.load()
+
+    internal fun of(text: String): Checked<Expression> {
+        val slot = slots[(text.hashCode() and Int.MAX_VALUE) % SLOTS]
+        slot.load()?.let { (was, read) -> if (was == text) return read }
+        reads.incrementAndFetch()
+        return checked { MathsReader(text).whole() }.also { slot.store(text to it) }
+    }
+}
 
 /**
  * [text] with every parameter name [from] it reads written [to], the rest as written; [text] itself where it does not

@@ -25,7 +25,7 @@ fun selectedSketches(session: Session): List<FeatureId> {
     val selected = when (val selection = session.view.selection) {
         is Selection.Feature -> listOf(selection.id)
         is Selection.Regions -> listOf(selection.sketch)
-        is Selection.Rows -> selection.rows.filterIsInstance<Selection.Feature>().map { it.id }
+        is Selection.Rows -> selection.rows.mapNotNull { (it as? Selection.Feature)?.id ?: (it as? Selection.Regions)?.sketch }
         else -> emptyList()
     }.filter { session.part.featureOrNull(it)?.definition is SketchFeature }
     val features = session.part.features

@@ -9,6 +9,7 @@ import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Located
+import dittocad.model.document.PartId
 import dittocad.model.document.UNSCALED
 import dittocad.model.document.isNothing
 import dittocad.model.evaluation.Evaluation
@@ -25,10 +26,55 @@ internal fun Session.placeOf(mover: Mover, document: Document = this.document): 
     return when (mover) {
         is Mover.Part -> (view.frame ?: Joining.placementOf(document, seenAs)).inverse() after Joining.placementOf(document, mover.part)
         is Mover.Face -> facePlaceOf(mover, document)
-        is Mover.Element, is Mover.Volume -> {
-            val part = document.partsById[active] ?: return Transform.IDENTITY
-            val thing = locatedOf(document, mover) ?: return Transform.IDENTITY
+        is Mover.Element, is Mover.Volume -> view.placesKept.of(document, active, values).place(mover) {
+            val part = document.partsById[active] ?: return@place Transform.IDENTITY
+            val thing = locatedOf(document, mover) ?: return@place Transform.IDENTITY
             Locating.frameOf(part, holderOf(document, mover), values) after Locating.transformOf(thing, values)
+        }
+    }
+}
+
+/**
+ * Where each element and volume stands, and how each feature's own place carries what it makes, as found for one
+ * document, part worked in and parameters: found once for those, never again each frame the view turns. Every size
+ * and handle of a feature picked read its place and its holders' anew each frame, each expression of them read and
+ * worked out again (the RC buggy's chamfer edited while turning, 5 MB of its 18, 2026-11-20).
+ */
+internal class PlacesKept {
+    private var document: Document? = null
+    private var active: String? = null
+    private var values: Map<String, Quantity>? = null
+    private val places = HashMap<Mover, Transform>()
+
+    // By the feature's id's text: as an id, it was boxed to ask.
+    private val motions = HashMap<String, Transform?>()
+
+    /** How many places and motions have been found rather than kept. */
+    var found = 0L
+        private set
+
+    /** This, kept for [document], its part [active] worked in and [values], and emptied for others. */
+    fun of(document: Document, active: PartId, values: Map<String, Quantity>): PlacesKept {
+        if (document !== this.document || active.value != this.active || values !== this.values) {
+            places.clear()
+            motions.clear()
+            this.document = document
+            this.active = active.value
+            this.values = values
+        }
+        return this
+    }
+
+    fun place(mover: Mover, find: () -> Transform): Transform = places[mover] ?: find().also {
+        found++
+        places[mover] = it
+    }
+
+    fun motion(feature: FeatureId, find: () -> Transform?): Transform? {
+        if (feature.value in motions) return motions[feature.value]
+        return find().also {
+            found++
+            motions[feature.value] = it
         }
     }
 }
@@ -61,13 +107,13 @@ internal fun Session.locatedOf(document: Document, mover: Mover): Located? {
  * How [feature]'s own location and rotation carry what it makes, in the part's coordinates: from where it is made, as
  * what comes after it acts on it, to where it stands. Null where it is grown or reflected too, which no turn survives.
  */
-internal fun Session.ownMotionOf(feature: FeatureId): Transform? {
-    val made = part.featureOrNull(feature) ?: return null
-    if (made.scale.trim() != UNSCALED || made.mirroredIn != null) return null
-    val mover = Mover.Volume(feature)
-    val holder = Locating.frameOf(part, made.element, evaluation.parameters.inScope)
-    return placeOf(mover) after holder.inverse()
-}
+internal fun Session.ownMotionOf(feature: FeatureId): Transform? =
+    view.placesKept.of(document, active, evaluation.parameters.inScope).motion(feature) {
+        val made = part.featureOrNull(feature) ?: return@motion null
+        if (made.scale.trim() != UNSCALED || made.mirroredIn != null) return@motion null
+        val holder = Locating.frameOf(part, made.element, evaluation.parameters.inScope)
+        placeOf(Mover.Volume(feature)) after holder.inverse()
+    }
 
 /**
  * The element whose place [mover] stands in, in the part being worked in as [locatedOf] finds it, null for the part

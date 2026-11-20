@@ -65,18 +65,23 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
         }
     }
 
-    /** The last parameter asked for and the curve's point there: a point and its tangent are most often asked together. */
-    private var last: Pair<Double, Vec3>? = null
+    /**
+     * Points found, each in a slot by its parameter: a point and its tangent are most often asked together, and the
+     * faces an edit leaves alone are measured and checked again at the same parameters along the same curves.
+     */
+    private val found = arrayOfNulls<Pair<Double, Vec3>>(1 shl FOUND_SLOT_BITS)
 
     /** The curve's point in the plane through the guide's point at [at], square to the guide there. */
     private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 {
-        last?.takeIf { it.first == t }?.let { return it.second }
+        val slot = slotFor(t.hashCode(), FOUND_SLOT_BITS)
+        found[slot]?.takeIf { it.first == t }?.let { return it.second }
         val knot = knots.binarySearch(t).takeIf { it >= 0 }
         knot?.let { atKnots[it] }?.let { return it }
+        TracingWork.curvePoints += 1
         return meeting.projectOnto(piece.position(at), piece.velocity(at), piece.start.point, starts.getValue(piece).value)
-            .also { found ->
-                last = t to found
-                knot?.let { atKnots[it] = found }
+            .also { point ->
+                found[slot] = t to point
+                knot?.let { atKnots[it] = point }
             }
     }
 
@@ -225,6 +230,7 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
 
         /** How many points' parameters are kept: a point's distance and normal, and the point stepped to after it. */
         const val FEET = 2
+        const val FOUND_SLOT_BITS = 6
 
         /** The cosine of [RUN_TURN]. */
         val RUN_COSINE = cos(RUN_TURN)

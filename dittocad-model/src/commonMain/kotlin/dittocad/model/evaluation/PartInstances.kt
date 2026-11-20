@@ -6,9 +6,10 @@ import dittocad.model.document.AssemblyId
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.document.PartLink
+import dittocad.model.document.partFound
 
 /** The part [part] is made as: its source where it is a linked instance, through instances of instances; else itself. */
-fun Document.sourceOf(part: PartId): PartId = linkChain(part).last()
+fun Document.sourceOf(part: PartId): PartId = if (partFound(part)?.link == null) part else linkChain(part).last()
 
 /** [part] and each part it is linked to in turn, to its source; never longer than the parts there are. */
 private fun Document.linkChain(part: PartId): Sequence<PartId> =
@@ -18,7 +19,12 @@ private fun Document.linkChain(part: PartId): Sequence<PartId> =
  * Whether [part] is made reflected: its [source][sourceOf] made as its features make it, then reflected, where an odd
  * number of the links from it to the source are mirrored, the source itself made reflected counting as one more.
  */
-fun Document.isMirrorImage(part: PartId): Boolean = linksMirror(part) != (partsById[sourceOf(part)]?.reflected == true)
+fun Document.isMirrorImage(part: PartId): Boolean {
+    // A part linked to none is its own source: no chain of links followed, twice, for each part of a large file.
+    val found = partsById[part]
+    if (found != null && found.link == null) return found.reflected
+    return linksMirror(part) != (partsById[sourceOf(part)]?.reflected == true)
+}
 
 /** Whether an odd number of the links from [part] to its source are mirrored. */
 private fun Document.linksMirror(part: PartId): Boolean = linkChain(part).count { partsById[it]?.link?.mirrored == true } % 2 == 1

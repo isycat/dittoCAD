@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import dittocad.model.document.EdgeReference
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
@@ -27,9 +28,10 @@ data class SketchCurveKey(val sketch: FeatureId, val curve: SketchCurveId)
 
 /**
  * A field of [feature]'s waiting for curves picked in the view, any sketch's, open or not: a sweep's path, a pattern's.
- * What it holds now is the [feature]'s own path; a pick sets it.
+ * What it holds now is the [feature]'s own path; a pick sets it, and the same path on every feature [also] waiting with
+ * it, as profiles picked together are swept along one path (owner, 2026-11-20).
  */
-class CurvePicking(val feature: FeatureId) {
+class CurvePicking(val feature: FeatureId, val also: List<FeatureId> = emptyList()) {
     /** The curve under the pointer, lit. */
     var hovered: SketchCurveKey? by mutableStateOf(null)
 }
@@ -41,19 +43,25 @@ fun Session.pathOf(feature: FeatureId): PathReference? = when (val definition = 
     else -> null
 }
 
-/** [feature] running along [path] instead, its other choices kept. */
-private fun Session.settingPath(feature: FeatureId, path: PathReference) = update(feature) { current ->
-    current.copy(
-        definition = when (val definition = current.definition) {
-            is SweepFeature -> definition.copy(path = path)
-            // A pattern runs along a sketch's curves alone.
-            is PatternFeature -> (definition.placement as? Placement.Path)?.takeIf { path is PathReference.Curves }
-                ?.let { definition.copy(placement = it.copy(sketch = (path as PathReference.Curves).sketch, curves = path.curves)) }
-                ?: definition
-            else -> definition
-        },
-    )
+/**
+ * [feature] running along [path] instead, its other choices kept; and every feature waiting with it for the same path,
+ * all in one edit.
+ */
+private fun Session.settingPath(feature: FeatureId, path: PathReference) {
+    val together = view.pickingCurves?.takeIf { it.feature == feature }?.also.orEmpty()
+    change((listOf(feature) + together).fold(part) { next, id -> next.updating(id) { runningAlong(it, path) } })
 }
+
+// [current] running along [path] instead: a sweep's path, or a pattern's curves, which run along a sketch's alone.
+private fun runningAlong(current: Feature, path: PathReference) = current.copy(
+    definition = when (val definition = current.definition) {
+        is SweepFeature -> definition.copy(path = path)
+        is PatternFeature -> (definition.placement as? Placement.Path)?.takeIf { path is PathReference.Curves }
+            ?.let { definition.copy(placement = it.copy(sketch = (path as PathReference.Curves).sketch, curves = path.curves)) }
+            ?: definition
+        else -> definition
+    },
+)
 
 /**
  * Picks [curve] for the field waiting: alone, or with [adding] added to or taken from the curves of its sketch already

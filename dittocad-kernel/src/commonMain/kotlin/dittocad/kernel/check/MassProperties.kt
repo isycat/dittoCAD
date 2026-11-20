@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Passing
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Recent
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.Run
 import dittocad.kernel.geometry.SetbackPatch
@@ -25,6 +26,7 @@ import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.monotoneRoot
+import dittocad.kernel.geometry.perThread
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
@@ -293,9 +295,32 @@ private fun Face.keptIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Cros
         Kept.count()
         return it
     }
+    val edge = coedge.edge
+    val (from, to) = coedge.startParameter to coedge.endParameter
+    val asked = Summed(surface, forward, areaAlone, base, edge.curve, from, to, coedge.startVertex.position, coedge.endVertex.position)
+    val sums = summedLately.get()
     val formula = areaAlone && surface.areaAcross(base, Vec2(0.0, base)) != null
-    return coedgeIntegral(coedge, areaAlone, null, base).also { coedge.edge.keep(summing, EdgeSum(base, it, it.sweep.takeIf { formula })) }
+    return (sums[asked]?.also { Kept.count() } ?: coedgeIntegral(coedge, areaAlone, null, base).also { sums[asked] = it })
+        .also { edge.keep(summing, EdgeSum(base, it, it.sweep.takeIf { formula })) }
 }
+
+/** What a coedge sums to on a face, by all it turns on: its surface and way, its curve's span and its ends' places. */
+private data class Summed(
+    val surface: Surface,
+    val forward: Boolean,
+    val areaAlone: Boolean,
+    val base: Double,
+    val curve: Curve,
+    val from: Double,
+    val to: Double,
+    val start: Vec3,
+    val end: Vec3,
+)
+
+/** What coedges summed to on each thread lately: the faces a cut makes anew are bounded mostly by the curves they were before. */
+private val summedLately = perThread { Recent<Summed, Integrals>(SUMS_KEPT) }
+
+private const val SUMS_KEPT = 1024
 
 /** What [kept] gives from [base]: itself from its own base, shifted where its sweep of u is known; null otherwise. */
 private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base == base) {

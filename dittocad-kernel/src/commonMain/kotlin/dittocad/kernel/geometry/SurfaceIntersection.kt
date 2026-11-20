@@ -50,15 +50,33 @@ fun intersect(
     region: Aabb? = null,
     past: Double? = null,
     going: () -> Boolean = { true },
-): SurfaceIntersection = when {
-    b is Plane && a !is Plane -> intersect(b, a, tolerance, region, past, going)
-    a is Plane -> withPlane(a, b, tolerance, region, going, past)
-    a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
-    a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
-    a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
-    a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
-    a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-    else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going, past)
+): SurfaceIntersection {
+    val asked = Meet(a, b, tolerance, region, past)
+    val memory = meetings.get()
+    memory[asked]?.let { return it }
+    TracingWork.meetings += 1
+    return worked(asked, going).also { if (going()) memory[asked] = it }
+}
+
+/** One surface pair's intersection as asked: the surfaces are values, so a pair asked again by an edit that left them alone is the same ask. */
+private data class Meet(val a: Surface, val b: Surface, val tolerance: Tolerance, val region: Aabb?, val past: Double?)
+
+/** The intersections each thread worked out lately: an edit's every step meets again the surfaces it left alone. */
+private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) }
+
+private const val MEETINGS_KEPT = 512
+
+private fun worked(asked: Meet, going: () -> Boolean): SurfaceIntersection = with(asked) {
+    when {
+        b is Plane && a !is Plane -> worked(Meet(b, a, tolerance, region, past), going)
+        a is Plane -> withPlane(a, b, tolerance, region, going, past)
+        a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
+        a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
+        a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
+        a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
+        a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
+        else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going, past)
+    }
 }
 
 /**

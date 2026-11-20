@@ -303,7 +303,9 @@ private fun Aim.pixelsFrom(point: Vec3, pixel: Offset): Float? =
  */
 fun PartView.select(pick: Pick?, adding: Boolean = false) {
     // Beside a volume picked, what is clicked with Ctrl is kept with it: the edge or the line to repeat it along, say.
-    if (adding && pick != null) besideVolume(pick)?.let { return select(it) }
+    // Beside a sketch or its regions picked, so too: a face to sweep with them, the edge to turn them about or run them
+    // along (owner, 2026-11-20).
+    if (adding && pick != null) (besideVolume(pick) ?: besideProfiles(pick))?.let { return select(it) }
     val now = selection.picks
     val datums = session.pickedDatums()
     when (pick) {
@@ -354,6 +356,20 @@ private fun PartView.besideVolume(pick: Pick): Selection? {
             is Pick.OnVertex -> picked(held.faces, held.edges, held.vertices.toggled(pick.key), held.datums)
             is Pick.OnDatum -> picked(held.faces, held.edges, held.vertices, held.datums.toggled(pick.feature))
             is Pick.OnFace -> held
+        }
+    }
+}
+
+// What is picked with [pick] clicked with Ctrl beside the profiles picked, kept with them; null where none is picked.
+private fun PartView.besideProfiles(pick: Pick): Selection? = if (!inPart) {
+    null
+} else {
+    session.besideProfiles(selection) { held ->
+        when (pick) {
+            is Pick.OnFace -> picked(held.faces.toggled(pick.key), held.edges, held.vertices, held.datums)
+            is Pick.OnEdge -> picked(held.faces, held.edges.toggled(pick.key), held.vertices, held.datums)
+            is Pick.OnVertex -> picked(held.faces, held.edges, held.vertices.toggled(pick.key), held.datums)
+            is Pick.OnDatum -> picked(held.faces, held.edges, held.vertices, held.datums.toggled(pick.feature))
         }
     }
 }

@@ -217,6 +217,19 @@ object SketchCommands {
         session.faceToSweep()?.takeIf { (face, edges) -> revolvable(face, edges) }?.let { session to it }
     }
 
+    /**
+     * The profiles picked together that [sweep] can be made of, each one: sketches, their regions and flat faces, with the
+     * edges beside them (owner, 2026-11-20: a face and a profile picked offer Extrude, Revolve and Sweep).
+     */
+    private fun Workspace.profilesFor(sweep: Sweep) = front?.let { session ->
+        session.profilesPicked()?.takeIf { session.sweepsAll(it, sweep) }?.let { session to it }
+    }
+
+    /** Makes [sweep] of every profile picked together. */
+    private fun Workspace.sweepProfiles(sweep: Sweep) = checkNotNull(profilesFor(sweep)).let { (session, picked) ->
+        session.sweepProfiles(picked, sweep)
+    }
+
     private fun Workspace.placingAllowed() = front?.let { it.view.sketch.feature == null } == true
 
     private fun sweep(sweep: Sweep, icon: ImageVector, id: String) = Command(
@@ -263,12 +276,13 @@ object SketchCommands {
             CREATE,
             Icons.Outlined.Upload,
             forSelection = true,
-            available = { it.sketchToSweep() != null || it.faceToExtrude() != null },
+            available = { it.sketchToSweep() != null || it.faceToExtrude() != null || it.profilesFor(Sweep.EXTRUDE) != null },
             inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), "Pick a sketch or a flat face")),
             makes = startOf(Sweep.EXTRUDE),
         ) { workspace ->
             workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.EXTRUDE) }
-                ?: checkNotNull(workspace.faceToExtrude()).let { (part, face) -> part.extrudeFrom(face) }
+                ?: workspace.faceToExtrude()?.let { (part, face) -> part.extrudeFrom(face) }
+                ?: workspace.sweepProfiles(Sweep.EXTRUDE)
         },
         sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
         // A sketch about its axis; or a flat face picked about the straight edge picked with it, else one of its own.
@@ -278,15 +292,16 @@ object SketchCommands {
             CREATE,
             Icons.Outlined.Autorenew,
             forSelection = true,
-            available = { it.sketchToSweep() != null || it.faceToRevolve() != null },
+            available = { it.sketchToSweep() != null || it.faceToRevolve() != null || it.profilesFor(Sweep.REVOLVE) != null },
             inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), PICK_SKETCH_OR_FACE)),
             makes = startOf(Sweep.REVOLVE),
         ) { workspace ->
             workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.REVOLVE) }
-                ?: checkNotNull(workspace.faceToRevolve()).let { (part, picked) ->
+                ?: workspace.faceToRevolve()?.let { (part, picked) ->
                     val (face, edges) = picked
                     part.revolveFrom(face, checkNotNull(part.revolveAxisOf(face, edges)))
                 }
+                ?: workspace.sweepProfiles(Sweep.REVOLVE)
         },
         // A sketch along the path of another sketch's curves, or, with none, those clicked next; or a flat face picked along
         // the edges picked with it, or those clicked next.
@@ -297,13 +312,14 @@ object SketchCommands {
             Icons.Outlined.Timeline,
             forSelection = true,
             available = { workspace ->
-                workspace.sketchToSweep() != null || workspace.faceToSweepFrom() != null
+                workspace.sketchToSweep() != null || workspace.faceToSweepFrom() != null || workspace.profilesFor(Sweep.SWEEP) != null
             },
             inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), PICK_SKETCH_OR_FACE)),
             makes = startOf(Sweep.SWEEP),
         ) { workspace ->
             workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.SWEEP) }
-                ?: checkNotNull(workspace.faceToSweepFrom()).let { (part, face) -> part.sweepFrom(face.first, face.second) }
+                ?: workspace.faceToSweepFrom()?.let { (part, face) -> part.sweepFrom(face.first, face.second) }
+                ?: workspace.sweepProfiles(Sweep.SWEEP)
         },
         // The curves picked moved into a sketch of their own, inside the one open, which opens.
         Command(SPLIT, "Split into a sketch", SKETCH, Icons.AutoMirrored.Outlined.CallSplit, forSelection = true, available = {
