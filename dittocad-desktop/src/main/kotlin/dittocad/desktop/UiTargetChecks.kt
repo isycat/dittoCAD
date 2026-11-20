@@ -20,7 +20,7 @@ internal const val CUT_REASONS_CHECK = "cut-reasons"
 /**
  * `cut-reasons` (the brief's feature list, owner priority 2, gaps 1 and 2): two blocks 10 mm apart, a cut standing
  * across the gap 5 mm into each, and a third block resting on the cut's top. The cut picked, the inspector lists the two
- * blocks it meets, each "Meets its tool volume", and the block on top, which it only touches, switched off. A click on
+ * blocks it meets, each "Overlaps", and the block on top, which it only touches, switched off. A click on
  * the right block's switch keeps it out, whole again, and a second lets it in; a click on the touching block's switch
  * lets it in, and a second lets it go.
  */
@@ -111,8 +111,8 @@ private const val LEFT = "Left"
 private const val RIGHT = "Right"
 private const val TOP = "On top"
 private const val CUT = "Cut"
-private const val MEETS = "Meets its tool volume"
-private const val KEPT_OUT = "Kept out by you"
-private const val LET_IN = "Let in by you"
+private const val MEETS = "Overlaps"
+private const val KEPT_OUT = "Switched off by you"
+private const val LET_IN = "Switched on by you"
 private const val TOUCHES_PREFIX = "On top"
 private const val SAME_VOLUME = 1e-6

@@ -415,7 +415,7 @@ internal fun Handle.lockedBy(locked: Set<String>): Handle {
     val terms = (moves as? Moves.Numbers)?.terms ?: return this
     val parameter = terms.firstNotNullOfOrNull { term -> (term.number as? Target.Parameter)?.name?.takeIf { it in locked } }
         ?: return this
-    return Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked = parameter)
+    return Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked = parameter, of = of)
 }
 
 /**
@@ -436,6 +436,6 @@ internal fun Handle.owning(owns: (FeatureId?, String) -> Boolean): Handle {
     ) {
         this
     } else {
-        Handle(name, at, direction, length, Moves.Numbers(kept), axis, start, lying, free, gizmoAxis, reach, says, ring)
+        copying(moves = Moves.Numbers(kept))
     }
 }

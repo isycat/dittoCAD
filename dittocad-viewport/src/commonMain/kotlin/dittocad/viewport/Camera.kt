@@ -21,6 +21,20 @@ import kotlin.math.tan
  */
 data class Ray(val origin: Vec3, val direction: Vec3, val from: Double = 0.0)
 
+/** How far along the view from the eye [point] lies. */
+fun Camera.depthOf(point: Vec3): Double = (point - eye) dot forward
+
+/**
+ * The same view, the eye where it is and looking the same way, its target [point]'s foot on the line of sight: so the
+ * target is what the view looks at, never a point left behind by how the view came where it is. A parallel view, whose
+ * distance is its size on the screen, and a point behind the eye leave it as it is.
+ */
+fun Camera.lookingAt(point: Vec3): Camera {
+    val depth = depthOf(point)
+    if (orthographic || depth <= Camera.NEAR) return this
+    return copy(target = eye + forward * depth, distance = depth)
+}
+
 /** How a view projects the model onto the screen. */
 enum class Projection {
     /** Parallel: sizes do not shrink with distance, and parallel edges stay parallel. */
@@ -128,19 +142,21 @@ data class Camera(
         return turned.copy(target = eye + turned.forward * distance)
     }
 
-    /** Moved across the view as a drag of [dx], [dy] pixels in a view [height] pixels tall moves what is at the target. */
-    fun panned(dx: Double, dy: Double, height: Int): Camera {
-        val perPixel = 2.0 * tan(fieldOfView / 2) * distance / height
+    /**
+     * Moved across the view as a drag of [dx], [dy] pixels in a view [height] pixels tall moves what lies [depth] along
+     * the view from the eye ([depthOf]): what was grabbed stays under the pointer. A parallel view moves as its size says.
+     */
+    fun panned(dx: Double, dy: Double, height: Int, depth: Double = distance): Camera {
+        val perPixel = 2.0 * tan(fieldOfView / 2) * (if (orthographic) distance else depth) / height
         return copy(target = target - right * (dx * perPixel) + up * (dy * perPixel))
     }
 
     /**
-     * [factor] times as far away, keeping what is under pixel ([x], [y]) on the plane through the target there, as a
-     * wheel zooms towards the pointer.
+     * [factor] times as far from [under], what is under pixel ([x], [y]), which stays there, as a wheel zooms towards
+     * the pointer; with nothing under it, towards the plane through the target there.
      */
-    fun zoomed(factor: Double, x: Double, y: Double, width: Int, height: Int): Camera {
-        val ray = ray(x, y, width, height)
-        val point = ray.origin + ray.direction * (distance / (ray.direction dot forward))
+    fun zoomed(factor: Double, x: Double, y: Double, width: Int, height: Int, under: Vec3? = null): Camera {
+        val point = under ?: ray(x, y, width, height).let { ray -> ray.origin + ray.direction * (distance / (ray.direction dot forward)) }
         return copy(target = point + (target - point) * factor, distance = distance * factor)
     }
 

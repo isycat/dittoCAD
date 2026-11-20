@@ -26,8 +26,16 @@ import kotlin.test.assertTrue
 class PartOpenedPlacedBehindTest {
     // The window's work handed aside, run when the test says, as the measures' thread runs it.
     private val aside = ArrayDeque<() -> Unit>()
+
+    // Evaluations held till the test says, where it asks for that, as the engine's come when they come.
+    private val held = ArrayDeque<() -> Unit>()
+    private var holding = false
     private val evaluations = object : Evaluations {
-        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = done(Result.success(work()))
+        override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = if (holding) {
+            held.addLast { done(Result.success(work())) }
+        } else {
+            done(Result.success(work()))
+        }
 
         override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
             aside.addLast { done(work()) }
@@ -93,6 +101,33 @@ class PartOpenedPlacedBehindTest {
         assertEquals(0L, shown.work.count, "faces named for nothing picked, or to mark the faces drawn")
         val pixelThere = session.view.camera.project(session.viewFrame().inverse().point(target), WIDTH, HEIGHT)?.pixel
         assertEquals(0.0, checkNotNull(pixelThere).distanceTo(checkNotNull(pixel)), 1e-6, "every point on its pixel")
+    }
+
+    /**
+     * The view put elsewhere while the file opened is evaluated, as an assembly opens looked at whole: what the engine
+     * placed comes placed for where the view stood, and is placed again behind the window before the window takes it in,
+     * never by the window (the RC buggy's 642 parts, 74 MB in the frame its result came in, 2026-11-19).
+     */
+    @Test
+    fun anEvaluationPlacedForWhereTheViewStoodIsPlacedAgainBehindTheWindowBeforeItIsTakenIn() {
+        holding = true
+        val session = Session(checkNotNull(assemblyOf(StepSplit.of(text, "three"), "three.step")), "three", evaluations = evaluations)
+        session.view.enterPart(null)
+        runAside()
+        while (held.isNotEmpty()) held.removeFirst()()
+        assertTrue(session.evaluated.parts.isEmpty(), "placed for where the view stood: not taken in yet")
+        // Placed again, taken in; then the view goes to where the part it is seen from stands, the others placed so.
+        repeat(2) {
+            runAside()
+            assertEquals(session.seenNow(), session.evaluated.framing?.first, "placed for where the view stands")
+            val drawing = session.view.drawing
+            val others = drawing.every.filter { ofAnotherPart(it.id) }
+            assertTrue(others.isNotEmpty(), "the other parts drawn")
+            others.forEach {
+                val placed = session.placedAhead[drawing.partOf(it.id)]?.bodies.orEmpty()
+                assertTrue(placed.any { body -> body.mesh === it.mesh }, "${it.id} placed behind the window")
+            }
+        }
     }
 
     private companion object {

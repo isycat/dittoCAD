@@ -462,29 +462,36 @@ class Session(
         val notation = Units.onModel
         val seen = seenNow()
         evaluations.run({ evaluate(opened, previous = null, emptySet(), notation, dragging = false).placedFrom(seen) }) { ended ->
-            if (asked != revision) return@run
-            val result = ended.getOrElse { return@run stopped(it) }
-            opening?.let { open ->
-                val volumes = result.parts.values.distinct().sumOf { it.meshes.byBody.size }
-                open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
-            }
-            evaluated = result
-            lastGood = heldGood(result.parts, lastGood)
-            // What fails as the document opens is where edits are measured from: none of it is new.
-            newFailures.seen(opened, result.parts.mapValues { it.value.evaluation.problems })
-            findClashes(opened)
-            evaluating = false
-            loading = null
-            // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
-            val held = opened.joints.isNotEmpty() || opened.assemblies.isNotEmpty() || opened.places.isNotEmpty()
-            if (opened.parts.size > 1 && held) {
-                view.enterPart(null)
-            }
-            view.findGroups()
-            view.framedOnce()
-            // A file from an older version is made as it was, as part of opening it: nothing to undo, nothing to save.
-            upgradedOnOpen()?.let { upgraded -> show(upgraded.also { saved = it }) }
+            ended.fold({ placedForNow(it) { placed -> openedCame(asked, placed, opening) } }) { if (asked == revision) stopped(it) }
         }
+    }
+
+    /**
+     * The evaluation of the document opened, asked for as edit [asked] as [opening] began, come: taken in, unless a later
+     * one stands for it.
+     */
+    private fun openedCame(asked: Int, result: Evaluated, opening: OpenStart?) {
+        if (asked != revision) return
+        opening?.let { open ->
+            val volumes = result.parts.values.distinct().sumOf { it.meshes.byBody.size }
+            open.done(OpenTime(open.name, open.read, result.making, result.time - result.making, volumes, open.asked.elapsedNow()))
+        }
+        evaluated = result
+        lastGood = heldGood(result.parts, lastGood)
+        // What fails as the document opens is where edits are measured from: none of it is new.
+        newFailures.seen(opened, result.parts.mapValues { it.value.evaluation.problems })
+        findClashes(opened)
+        evaluating = false
+        loading = null
+        // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
+        val held = opened.joints.isNotEmpty() || opened.assemblies.isNotEmpty() || opened.places.isNotEmpty()
+        if (opened.parts.size > 1 && held) {
+            view.enterPart(null)
+        }
+        view.findGroups()
+        view.framedOnce()
+        // A file from an older version is made as it was, as part of opening it: nothing to undo, nothing to save.
+        upgradedOnOpen()?.let { upgraded -> show(upgraded.also { saved = it }) }
     }
 
     /**
@@ -774,7 +781,9 @@ class Session(
         val seen = seenNow()
         val evaluating = { evaluate(made, before, drawn, notation, dragging).placedFrom(seen, before) }
         running({ evaluating().also { measurePicked(it.parts.values, picked) } }) { ended ->
-            evaluated(next, asked, ended, dragging, sketchDrag = sketched != null)
+            ended.fold({ placedForNow(it) { placed -> evaluated(next, asked, Result.success(placed), dragging, sketched != null) } }) {
+                evaluated(next, asked, ended, dragging, sketchDrag = sketched != null)
+            }
         }
     }
 

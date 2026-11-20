@@ -85,14 +85,20 @@ class FlightTest {
         assertNear(camera.flown(zoom, 0.04, pivot), twice)
     }
 
+    /** What the view turns about moves as far across the screen however far it is, and wherever the camera's target was left. */
     @Test
-    fun panningMovesAsFarAcrossTheScreenWhateverTheDistance() {
+    fun panningMovesThePivotAsFarAcrossTheScreenWhateverTheDistance() {
         val near = camera.flown(SixAxis(tx = 0.5), 0.1, pivot)
         val farCamera = camera.copy(distance = 1000.0)
-        val far = farCamera.flown(SixAxis(tx = 0.5), 0.1, pivot)
-        val nearShift = near.pixelOf(camera.target).x - camera.pixelOf(camera.target).x
-        val farShift = far.pixelOf(farCamera.target).x - farCamera.pixelOf(farCamera.target).x
+        val farPivot = farCamera.eye + (pivot - camera.eye)
+        val far = farCamera.flown(SixAxis(tx = 0.5), 0.1, farPivot)
+        val nearShift = near.pixelOf(pivot).x - camera.pixelOf(pivot).x
+        val farShift = far.pixelOf(farPivot).x - farCamera.pixelOf(farPivot).x
         assertEquals(nearShift, farShift, 1e-6)
+        // The same view, its target left far behind: the same pan.
+        val leftBehind = camera.copy(target = camera.eye - camera.facing * 900.0, distance = 900.0)
+        val same = leftBehind.flown(SixAxis(tx = 0.5), 0.1, pivot)
+        assertEquals(nearShift, same.pixelOf(pivot).x - leftBehind.pixelOf(pivot).x, 1e-6)
     }
 
     private fun assertNear(expected: Camera, actual: Camera) {

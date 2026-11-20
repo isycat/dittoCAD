@@ -11,6 +11,7 @@ import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.TouchingBranch
+import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
@@ -85,6 +86,9 @@ internal class Arrangement(
 
     /** How far each of a file's loose edges strays off its faces ([Body.looseness]). */
     private val strays = target.looseness + tool.looseness
+
+    /** How far each face reaches past its surface's border ([reachPast]), found once each. */
+    private val reachesPast = HashMap<Face, Double>()
 
     /**
      * The vertices where an edge crosses a face shallowly, with how far along the edge where it lies off its own faces
@@ -296,12 +300,18 @@ internal class Arrangement(
         overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
             .flatMap { (edge, face) -> crossings(edge, face) }
 
-    /** Where [edge] meets [face]: the edge splits there, and so does any edge of the face it meets on the boundary. */
+    /**
+     * Where [edge] meets [face]: the edge splits there, and so does any edge of the face it meets on the boundary. A face's
+     * boundary is known only as nearly as its loose edges stray: a point of its surface just past one, within that, is on
+     * it. A cowling's thread edge lying in a collet's bottom crosses the collet's thread face 36 nanometres past the
+     * edge where that face meets the bottom, which strays 87: it leaves the bottom there, and was cut nowhere.
+     */
     private fun crossings(edge: Edge, face: Face): List<Split> =
         curveSurfaceContact(edge.curve, edge.start, edge.end, face.surface, tolerance).parameters.flatMap { t ->
             val point = edge.curve.point(t)
             val where = face.locate(point, tolerance)
-            if (where == Containment.OUTSIDE) return@flatMap emptyList()
+            val loosely = { face.edges.any { it in strays && it.distanceTo(point) <= reachAlong(it) } }
+            if (where == Containment.OUTSIDE && !loosely()) return@flatMap emptyList()
             val vertex = endAt(edge, t) ?: vertices.find(point) ?: cornerAt(point) ?: vertices.at(point)
             val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
             val along =
@@ -374,8 +384,29 @@ internal class Arrangement(
         return if (coincident(face, other, tolerance)) {
             SurfaceIntersection.Coincident
         } else {
-            intersect(face.surface, other.surface, tolerance, overlap(face.extent, other.extent), going)
+            intersect(
+                face.surface,
+                other.surface,
+                tolerance,
+                overlap(face.extent, other.extent),
+                maxOf(reachPast(face), reachPast(other)),
+                going,
+            )
         }
+    }
+
+    /**
+     * How far [face] reaches past its surface's border, if it has one: its edges as far as they lie out there and stray
+     * off it, and the tolerance. A curve of its surface further out than that is no curve of the face, and is not sought.
+     */
+    private fun reachPast(face: Face): Double = reachesPast.getOrPut(face) {
+        val out = face.edges.maxOfOrNull { edge ->
+            (0..REACH_SAMPLES).maxOf { k ->
+                face.surface.beyond(edge.curve.point(edge.start + (edge.end - edge.start) * k / REACH_SAMPLES))
+            } +
+                (strays[edge] ?: 0.0)
+        } ?: 0.0
+        out + tolerance.linear
     }
 
     /**
@@ -606,26 +637,28 @@ internal class Arrangement(
         val near = curve.point(t)
         val off = near.distanceTo(vertex.position)
         val from = heldAt(vertex).takeIf { off <= it } ?: heldFrom(vertex, curve, near)
-        val reached = off <= from || onBoth(curve, vertex, from, near, off)
+        val reached = off <= from || onBoth(face.surface, other.surface, vertex, from, near)
         val onItsFaces = off <= tolerance.linear || onTheirSurfaces(vertex, from, face, other)
         return listOfNotNull(Stop(t, vertex, off).takeIf { reached && onItsFaces })
     }
 
     /**
-     * Whether [vertex], [off] from [curve]'s nearest point [near], lies on both surfaces the curve is where they meet, as
-     * nearly as [held]: a point that near each surface lies as near the curve as the angle they cross at allows, which
+     * Whether [vertex], off the nearest point [near] of the curve where [first] and [second] meet, lies on both
+     * surfaces as nearly as [held], whatever the curve is, a line of two planes as much as a traced one: a point that near each surface lies as near the curve as the angle they cross at allows, which
      * at a shallow crossing is further than [held] itself. A file's edge a fraction of a micron off its face, crossing a
      * surface beside its end, is split at the end's vertex, which lies on its face and within the tolerance of the
      * surface: the curve where the two meet, crossing at a fifth of a right angle, passes it three times as far off as
      * it lies from the surface (a nut's chamfer against a round of its copy). No further than twice [held]: surfaces
      * that all but touch lie that near each other a long way along their curve, and a vertex beside them there is
-     * passed by, not reached.
+     * passed by, not reached. A coupler's round meets its thread's flat root band at a tangent along an edge the file
+     * writes a third of a micron off the band, and a cowling's side, crossing the band at 13 degrees, meets the band in
+     * a line that passes that edge's crossing 1.5 microns off: the line stops there as the round's curve does.
      */
-    private fun onBoth(curve: Curve, vertex: Vertex, held: Double, near: Vec3, off: Double): Boolean {
-        val meeting = curve as? IntersectionCurve ?: return false
+    private fun onBoth(first: Surface, second: Surface, vertex: Vertex, held: Double, near: Vec3): Boolean {
         val at = vertex.position
-        if (off > 2 * held || listOf(meeting.first, meeting.second).any { abs(it.signedDistance(at)) > held }) return false
-        val sine = (meeting.first.gradient(near).normalized() cross meeting.second.gradient(near).normalized()).length
+        val off = near.distanceTo(at)
+        if (off > 2 * held || listOf(first, second).any { abs(it.signedDistance(at)) > held }) return false
+        val sine = (first.gradient(near).normalized() cross second.gradient(near).normalized()).length
         return off * sine <= held
     }
 
@@ -731,3 +764,6 @@ private const val CORNER_REACH = 64.0
 private const val NEAREST_TURNS = 24
 
 private fun pointBox(vertex: Vertex): Aabb = Aabb(vertex.position, vertex.position)
+
+/** How many points along each edge of a face are asked how far past its surface's border they lie. */
+private const val REACH_SAMPLES = 8

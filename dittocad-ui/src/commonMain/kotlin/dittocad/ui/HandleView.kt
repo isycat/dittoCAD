@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,9 +18,13 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -106,7 +112,8 @@ fun DragHandles(
     }
     val drawnNow = { projected.of(camera()) }
     val nearness = with(density) { Nearness(NEAR_FULL.toPx(), NEAR_GONE.toPx()) }
-    val waiting = view.reaching?.handle?.name
+    val waiting = view.reaching?.handle?.key
+    val lock = rememberVectorPainter(Icons.Outlined.Lock)
     Canvas(Modifier.fillMaxSize()) {
         val drawn = drawnNow()
         val pointer = if (held != null) pressedAt else view.pointer
@@ -133,7 +140,7 @@ fun DragHandles(
                 is Grab.Ring -> GIZMO_COLOURS.getOrElse(checkNotNull(grab.handle.gizmoAxis)) { colors.tertiary }
                 is Grab.Centre -> colors.onSurface
                 is Grab.Along -> when {
-                    grab.handle.name == waiting -> colors.tertiary
+                    grab.handle.key == waiting -> colors.tertiary
                     // An arrow along a plane's own normal, whichever way it faces, in the accent the plane is drawn in.
                     grab.handle.gizmoAxis != null -> GIZMO_COLOURS.getOrElse(grab.handle.gizmoAxis) { colors.primary }
                     else -> colors.primary
@@ -145,6 +152,9 @@ fun DragHandles(
             // too; the move handle's parts and rings have none.
             if (outlined(handle)) outline(handle, Color.Black.copy(alpha = shown.alpha), handle.key == lit, OVERLAY_OUTLINE.toPx() * 2)
             draw(handle, shown, handle.key == lit)
+            // A handle whose size a locked parameter gives shows the closed lock beside its head, always, so it is
+            // seen to be locked before it is dragged; in the standard text colour, outlined as text on the model is.
+            if ((handle.grab as? Grab.Along)?.handle?.locked != null) drawLock(lock, handle, colors.onSurface, shown.alpha)
         }
         // The origin the move handle stands on.
         // The origin the move handle stands on, where its point does not show.
@@ -157,15 +167,51 @@ fun DragHandles(
     // Each handle, named where a press takes it, for whatever reads the view without seeing it: which are drawn read by
     // value, so the view turned composes them again only where one comes into view or leaves it; where, as laid out.
     val keys = remember(projected) { derivedStateOf(structuralEqualityPolicy()) { drawnNow().map { it.key } } }.value
+    val lockedKeys = handles.filter { it.locked != null }.map { it.key }.toSet()
     val grip = with(density) { GRIP.toPx() }
     keys.forEach { key ->
         val place = {
             val at = drawnNow().firstOrNull { it.key == key }?.grip
             at?.let { IntOffset((it.x - grip / 2).roundToInt(), (it.y - grip / 2).roundToInt()) } ?: IntOffset(OFF_VIEW, OFF_VIEW)
         }
-        Box(Modifier.offset { place() }.size(GRIP).testTag("$DRAG_HANDLE:$key").semantics { contentDescription = key })
+        val locked = key in lockedKeys
+        Box(
+            Modifier.offset { place() }.size(GRIP).testTag("$DRAG_HANDLE:$key")
+                .semantics { contentDescription = if (locked) "$key$LOCKED_SAYS" else key },
+        )
     }
 }
+
+/**
+ * The closed lock beside [handle]'s head, [colour] at [alpha], with a black edge a pixel wide round it so it reads on
+ * any face, as text on the model has.
+ */
+private fun DrawScope.drawLock(lock: Painter, handle: DrawnHandle, colour: Color, alpha: Float) {
+    val (from, to) = handle.shaft ?: return
+    val side = LOCK_SIDE.toPx()
+    val way = (to - from).let { if (it.getDistance() == 0f) Offset(0f, -1f) else it / it.getDistance() }
+    // Square to the arrow, on its right as seen, a little past the head.
+    val beside = Offset(-way.y, way.x).let { if (it.x < 0f) -it else it }
+    val centre = to + beside * (side * LOCK_BESIDE) + way * (side / 2)
+    val corner = centre - Offset(side / 2, side / 2)
+    val edge = OVERLAY_OUTLINE.toPx()
+    val black = ColorFilter.tint(Color.Black.copy(alpha = alpha))
+    listOf(Offset(edge, 0f), Offset(-edge, 0f), Offset(0f, edge), Offset(0f, -edge)).forEach { nudge ->
+        translate(corner.x + nudge.x, corner.y + nudge.y) {
+            with(lock) { draw(androidx.compose.ui.geometry.Size(side, side), colorFilter = black) }
+        }
+    }
+    translate(corner.x, corner.y) {
+        with(lock) { draw(androidx.compose.ui.geometry.Size(side, side), colorFilter = ColorFilter.tint(colour.copy(alpha = alpha))) }
+    }
+}
+
+/** What a locked handle's description says after its key: that it is drawn with the closed lock. */
+const val LOCKED_SAYS = ", locked"
+
+// The lock beside a locked handle: this big, its middle this many of its sides off the arrow's head.
+private val LOCK_SIDE = 14.dp
+private const val LOCK_BESIDE = 0.9f
 
 /** Whether [handle] is a part of the move handle, which the model view draws: an arrow, a square or its cube. */
 internal fun inGizmo(handle: DrawnHandle): Boolean = when (val grab = handle.grab) {
@@ -519,7 +565,7 @@ private class PlaneSeen(val origin: Vec3, val normal: Vec3, val seen: Seen) {
 /** The key of what [drag] holds: its arrow's name, or for two arrows held together, their square's. */
 internal fun keyOf(drag: LiveDrag): String {
     if (drag.all.size == AXES_COUNT) return HandleName.ORIGIN_POINT
-    val across = drag.across ?: return drag.handle.name
+    val across = drag.across ?: return drag.handle.key
     return HandleName.MOVE_IN[AXES_COUNT - checkNotNull(drag.handle.gizmoAxis) - checkNotNull(across.handle.gizmoAxis)]
 }
 
@@ -630,7 +676,7 @@ private fun ring(handle: Handle, seen: Seen, radius: Float): DrawnHandle? {
     }
     // A ring some of which the eye cannot see is not drawn.
     val centre = pixel(handle.at)?.takeIf { line.size == RING_POINTS } ?: return null
-    return DrawnHandle(Grab.Ring(handle), handle.name, centre, null, emptyList(), line[0], ring = line)
+    return DrawnHandle(Grab.Ring(handle), handle.key, centre, null, emptyList(), line[0], ring = line)
 }
 
 /**
@@ -668,7 +714,7 @@ private fun Density.faceHandle(handle: Handle, screen: ScreenHandle, seen: Seen,
     val foot = footOf(handle, seen.camera, seen.width, seen.height, FOOT_SQUARE.toPx())
     return DrawnHandle(
         Grab.Along(handle, screen),
-        handle.name,
+        handle.key,
         screen.at,
         screen.at to tip,
         listOfNotNull(foot, head(tip, screen.along, head, head / 2)),
@@ -702,7 +748,7 @@ private fun Density.gizmoArrow(handle: Handle, screen: ScreenHandle, seen: Seen,
     val facing = abs(handle.direction dot camera.facing).toFloat()
     return DrawnHandle(
         Grab.Along(handle, screen),
-        handle.name,
+        handle.key,
         from,
         from + (to - from) * GIZMO_SHAFT_FROM to to,
         listOf(head(to, unit, (to - from).getDistance() * (1 - GIZMO_HEAD_FROM), GIZMO_HEAD_HALF_WIDTH.toPx())),
@@ -861,8 +907,8 @@ val GIZMO_LENGTH = 85.dp
 /** How far out, as a share of an arrow's length, a coordinate being typed stands: past its head. */
 const val GIZMO_LABEL_AT = 1.25f
 
-/** The colour a handle under the pointer, or held, lights whole in: moonshine's highlight. */
-internal val HANDLE_LIT = Color(0xFFFFD94C)
+/** The colour a handle under the pointer, or held, lights whole in: white, every handle alike (owner, 2026-11-20). */
+internal val HANDLE_LIT = Color.White
 internal const val LIT_WIDER = 1.3f
 
 // The arrows in the model's axes' colours, as the view cube draws them; faded where one points at the viewer within

@@ -39,19 +39,27 @@ private fun touchingAlong(curve: Curve) = SurfaceIntersection.Curves(listOf(curv
 
 /**
  * The intersection of two surfaces: in closed form where one exists, otherwise as traced branches, found within
- * [region], the box where the curves are wanted. A trace is dropped where [going] says it is wanted no more.
+ * [region], the box where the curves are wanted. A traced curve is sought no further than [past] beyond a surface's
+ * border, where one is given: a curve wanted only on two faces, which reach no further past their surfaces' borders,
+ * is no curve of theirs out there. A trace is dropped where [going] says it is wanted no more.
  */
-fun intersect(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb? = null, going: () -> Boolean = { true }): SurfaceIntersection =
-    when {
-        b is Plane && a !is Plane -> intersect(b, a, tolerance, region, going)
-        a is Plane -> withPlane(a, b, tolerance, region, going)
-        a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
-        a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
-        a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
-        a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
-        a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-        else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going)
-    }
+fun intersect(
+    a: Surface,
+    b: Surface,
+    tolerance: Tolerance,
+    region: Aabb? = null,
+    past: Double? = null,
+    going: () -> Boolean = { true },
+): SurfaceIntersection = when {
+    b is Plane && a !is Plane -> intersect(b, a, tolerance, region, past, going)
+    a is Plane -> withPlane(a, b, tolerance, region, going, past)
+    a is Cylinder && b is Cylinder -> cylinderCylinder(a, b, tolerance)
+    a is Sphere && b is Sphere -> sphereSphere(a, b, tolerance)
+    a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
+    a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
+    a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
+    else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going, past)
+}
 
 /**
  * Whether two pipes about one spine keep apart: one's balls the other's grown or shrunk by one size all along, as a
@@ -78,7 +86,7 @@ fun touchingCurves(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb, g
     val meeting = when {
         a is Plane && (b is Cone || b is Torus) -> withPlane(a, b, tolerance, null, going)
         b is Plane && (a is Cone || a is Torus) -> withPlane(b, a, tolerance, null, going)
-        else -> intersect(a, b, tolerance, region, going)
+        else -> intersect(a, b, tolerance, region, going = going)
     }
     return (meeting as? SurfaceIntersection.Curves)?.touching.orEmpty()
 }
@@ -140,10 +148,19 @@ internal fun tracedThrough(a: Surface, b: Surface, tolerance: Tolerance, region:
 private const val CROSSING = 0.05
 
 /** Branches traced within [region], for a pair with no closed form. */
-private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection = when {
+private fun traced(
+    a: Surface,
+    b: Surface,
+    tolerance: Tolerance,
+    region: Aabb?,
+    going: () -> Boolean,
+    past: Double? = null,
+): SurfaceIntersection = when {
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
-    else -> intersectionOrGap { tracedBySmoothPieces(a, b, tolerance, region, going) }
+    else -> intersectionOrGap {
+        tracedBySmoothPieces(a, b, tolerance, region) { one, other, within -> tracedBranches(one, other, within, going, past) }
+    }
 }
 
 /**
@@ -151,19 +168,19 @@ private fun traced(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?, 
  * along a crease it has two normals, and no curve is followed across one. Each piece's curve runs on past the crease,
  * off the surface, along the piece's own slope there; the points where the creases meet the other surface are given
  * as crossings, so a curve is parted there and only its stretch on the surface is kept. Each pair of pieces is traced
- * where both reach ([sharedReach]).
+ * where both reach ([sharedReach]), by [trace].
  */
 private fun tracedBySmoothPieces(
     a: Surface,
     b: Surface,
     tolerance: Tolerance,
     region: Aabb,
-    going: () -> Boolean,
+    trace: (Surface, Surface, Aabb) -> SurfaceIntersection.Curves,
 ): SurfaceIntersection.Curves {
     val (inA, inB) = smoothPieces(a) to smoothPieces(b)
-    if (inA.size == 1 && inB.size == 1) return tracedBranches(a, b, region, going)
+    if (inA.size == 1 && inB.size == 1) return trace(a, b, region)
     val found = inA.flatMap { pieceOfA ->
-        inB.mapNotNull { pieceOfB -> sharedReach(region, pieceOfA, pieceOfB)?.let { tracedBranches(pieceOfA, pieceOfB, it, going) } }
+        inB.mapNotNull { pieceOfB -> sharedReach(region, pieceOfA, pieceOfB)?.let { trace(pieceOfA, pieceOfB, it) } }
     }
     val atCreases = creasePoints(a, b, tolerance) + creasePoints(b, a, tolerance)
     return SurfaceIntersection.Curves(
@@ -228,24 +245,30 @@ private fun intersectionOrGap(find: () -> SurfaceIntersection.Curves): SurfaceIn
     is Outcome.Failed -> SurfaceIntersection.Unsupported(found.failure.message)
 }
 
-private fun withPlane(plane: Plane, other: Surface, tolerance: Tolerance, region: Aabb?, going: () -> Boolean): SurfaceIntersection =
-    when (other) {
-        is Plane -> planePlane(plane, other, tolerance)
-        is Cylinder -> planeCylinder(plane, other, tolerance)
-        is Sphere -> planeSphere(plane, other, tolerance)
-        is Torus -> when {
-            square(plane, other.frame.z, tolerance) -> planeTorus(plane, other, tolerance)
-            holdsAxis(plane, other.frame, tolerance) -> torusAcross(plane, other)
-            else -> intersectionOrGap { tubeBranches(plane, other, tolerance) }
-        }
-        is Cone -> when {
-            square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
-            throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
-            else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going)
-        }
-        is Pipe -> pipeOnPlane(plane, other, tolerance, region) ?: traced(plane, other, tolerance, region, going)
-        is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going)
+private fun withPlane(
+    plane: Plane,
+    other: Surface,
+    tolerance: Tolerance,
+    region: Aabb?,
+    going: () -> Boolean,
+    past: Double? = null,
+): SurfaceIntersection = when (other) {
+    is Plane -> planePlane(plane, other, tolerance)
+    is Cylinder -> planeCylinder(plane, other, tolerance)
+    is Sphere -> planeSphere(plane, other, tolerance)
+    is Torus -> when {
+        square(plane, other.frame.z, tolerance) -> planeTorus(plane, other, tolerance)
+        holdsAxis(plane, other.frame, tolerance) -> torusAcross(plane, other)
+        else -> intersectionOrGap { tubeBranches(plane, other, tolerance) }
     }
+    is Cone -> when {
+        square(plane, other.frame.z, tolerance) -> planeCone(plane, other, tolerance)
+        throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
+        else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going, past)
+    }
+    is Pipe -> pipeOnPlane(plane, other, tolerance, region) ?: traced(plane, other, tolerance, region, going, past)
+    is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past)
+}
 
 /**
  * Where every ball of [pipe] over [region] touches [plane], as a fillet's canal touches a face it rounds into: the two

@@ -32,12 +32,18 @@ import kotlin.math.sqrt
  * curves they touch along are told from the rest only once all are known, and every cell is asked for its seeds before
  * any branch is followed.
  */
-internal fun tracedBranches(a: Surface, b: Surface, region: Aabb, going: () -> Boolean = { true }): SurfaceIntersection.Curves {
+internal fun tracedBranches(
+    a: Surface,
+    b: Surface,
+    region: Aabb,
+    going: () -> Boolean = { true },
+    past: Double? = null,
+): SurfaceIntersection.Curves {
     RegionTraces.count()
     val meeting = Meeting(a, b)
     val closed = closedOn(meeting, region)
     val levels = LevelCurves(meeting, region, region.size.length * SMALLEST_CELL, region.size.length * SMALLEST_CELL * LEVEL_WITH, closed)
-    val cover = Cover(meeting, region, going, levels)
+    val cover = Cover(meeting, region, going, levels, past)
     val cells = cover.cells()
     val crossed = cells.filterIsInstance<Found.Crossing>()
     // Where the surfaces may touch is known of the cells before any is asked for a seed: the curves they touch along
@@ -233,6 +239,7 @@ private class Cover(
     private val region: Aabb,
     private val going: () -> Boolean,
     private val levels: LevelCurves,
+    past: Double? = null,
 ) {
     private val a = meeting.first
     private val b = meeting.second
@@ -241,6 +248,13 @@ private class Cover(
     private val drawnClosing = region.size.length * CLOSING_PATCH
     private val closed = closedOn(meeting, region)
     private val margin = region.size.length * PAST_BORDER
+
+    /**
+     * How far past a border a cell may lie, all of it, and be searched: as far as curves are followed, or no further
+     * than the faces they are wanted on reach, where that is given. A branch that comes nearer is found from a cell
+     * nearer and followed out to the margin all the same; one that comes no nearer lies on neither face.
+     */
+    private val soughtPast = past?.let { minOf(margin, maxOf(it, margin * NEAR_JUMP)) } ?: margin
     private var visited = 0
     private val walks = Marcher(meeting, region)
 
@@ -257,7 +271,7 @@ private class Cover(
      * and as much again as it bends over that far; where it bends more than [TRUSTED] over its reach it is left only
      * for a surface [FAR] times its reach off.
      * The patches start as the pieces between the B-spline's knots, each in as many as its degree each way. Past each
-     * border the surface is its border's points carried straight on across it, as far as curves are followed there: a
+     * border the surface is its border's points carried straight on across it, as far as curves are sought there: a
      * patch out there is one of a border's parameter and the distance past it.
      */
     private fun overParameters(formed: Surface, surface: Surface): List<Found> {
@@ -281,7 +295,7 @@ private class Cover(
             },
         ).flatten()
         val outside = borders.flatMap { (along, sheet) ->
-            along.flatMap { (from, to) -> patch(formed, surface, sheet, Vec2(from, 0.0) to Vec2(to, margin)) }
+            along.flatMap { (from, to) -> patch(formed, surface, sheet, Vec2(from, 0.0) to Vec2(to, soughtPast)) }
         }
         return inside + outside
     }
@@ -349,7 +363,7 @@ private class Cover(
         return when {
             at == null || seed == null || start == null -> null
             seed.distanceTo(start) > 2 * radius -> emptyList()
-            at.y in 0.0..margin -> listOfNotNull(
+            at.y in 0.0..soughtPast -> listOfNotNull(
                 Found.Seed(seed, radius).takeIf { passed(it) || known(seed, at).let { !walks.ends(seed) && followed(seed) } },
             )
             else -> null
@@ -594,8 +608,8 @@ private class Cover(
         val radius = box.size.length / 2
         val (toA, toB) = a.signedDistance(centre) to b.signedDistance(centre)
         if (abs(toA) > radius || abs(toB) > radius) return emptyList()
-        // Nor does it hold one a surface with a border reaches: the cell's every point is further past it than curves are followed.
-        if (meeting.beyond(centre) > radius + margin) return emptyList()
+        // Nor does it hold one a surface with a border reaches: the cell's every point is further past it than curves are sought.
+        if (meeting.beyond(centre) > radius + soughtPast) return emptyList()
         val ka = a.bendAbout(centre, radius)
         val kb = b.bendAbout(centre, radius)
         val flat = radius * max(ka, kb) <= FLAT
@@ -873,7 +887,8 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
 
     /**
      * The longest step, halving from an eighth of the region, whose bend is proven and whose end turns little from here;
-     * null where there is none past a surface's border, however short a step that matters there, and the curve ends.
+     * past a surface's border none shorter than [NEAR_JUMP] of the margin, that step itself the last tried, and null
+     * where there is none, and the curve ends.
      * One that comes to a crease of either surface ends there too, as a B-spline's piece does at its crease
      * ([creased]): no step across it is proven, and none is wanted, for each side is another surface.
      */
@@ -881,7 +896,10 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         val sine = meeting.crossingSine(here)
         val (outA, outB) = a.beyond(here) to b.beyond(here)
         val shortest = if (maxOf(outA, outB) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
-        return generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it >= shortest }.filter { length ->
+        // Past a border the halvings end on the shortest step itself: a seed out there is followed where that step is
+        // proven ([ends]), and the halvings alone stop short of it by up to half again.
+        val halvings = generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it > shortest }
+        return (if (shortest > 0.0) halvings + shortest else halvings).filter { length ->
             length * (a.bendAbout(here, length) { outA } + b.bendAbout(here, length) { outB }) <= PIECE_BEND * sine
         }.firstNotNullOfOrNull { length ->
             // A projection that lands back where the walk stands, as onto a crease it cannot pass, is no step.

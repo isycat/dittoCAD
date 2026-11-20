@@ -82,9 +82,10 @@ private fun Session.cutOf(feature: Selection.Feature): Pair<List<Body>, List<Bod
  * the work a test can count.
  */
 class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> Unit = { work, done -> done(work()) }) {
-    // Read and written on the window's thread alone; the work aside is handed copies.
-    private val single = HashMap<Body, Double>()
-    private val joined = HashMap<List<Body>, Double?>()
+    // Read and replaced on the window's thread alone, never changed: the work aside is handed them as they stand, so a
+    // step of a drag copies nothing (the RC buggy's, a megabyte a step on the window's thread, 2026-11-19).
+    private var single: Map<Body, Double> = emptyMap()
+    private var joined: Map<List<Body>, Double?> = emptyMap()
     private val totals = mutableStateMapOf<Asked, NetVolume>()
 
     /** The bodies asked about last, and the rows they stand for with what was shown of them last. */
@@ -121,14 +122,14 @@ class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> 
     private fun measure(question: Asked) {
         asked = question
         val ticket = ++latest
-        val singles = HashMap(single)
-        val joins = HashMap(joined)
+        val singles = single
+        val joins = joined
         aside({ if (latest == ticket) measuring(question, singles, joins) else Measured.Skipped }) { done ->
             if (done !is Measured.Done) return@aside
             measured += done.count
-            single.putAll(done.singles)
-            joined.putAll(done.joined)
-            prune(question.bodies.size)
+            single = kept(single, done.singles, question.bodies.size)
+            joined = kept(joined, done.joined, question.bodies.size)
+            if (totals.size > KEPT_LEAST) totals.clear()
             totals[question] = done.total
         }
     }
@@ -136,12 +137,12 @@ class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> 
     /** Bodies asked about: the space they take up, or, where the first [before] of them are what cuts cut, what they took away. */
     data class Asked(val bodies: List<Body>, val before: Int?)
 
-    // Kept to a few times the bodies asked about at once: older measures go with the evaluations that made them.
-    private fun prune(asked: Int) {
-        val most = KEPT * maxOf(asked, 1) + KEPT_LEAST
-        if (single.size > most) single.clear()
-        if (joined.size > most) joined.clear()
-        if (totals.size > KEPT_LEAST) totals.clear()
+    // [was] with [new], kept to a few times the [asked] bodies asked about at once: older measures go with the
+    // evaluations that made them.
+    private fun <K, V> kept(was: Map<K, V>, new: Map<K, V>, asked: Int): Map<K, V> = when {
+        new.isEmpty() -> was
+        was.size + new.size > KEPT * maxOf(asked, 1) + KEPT_LEAST -> new
+        else -> was + new
     }
 
     /** What measuring aside came to: the total, what it measured anew and how many, or skipped for later bodies. */

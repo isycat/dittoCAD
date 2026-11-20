@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.bending
 import dittocad.kernel.geometry.circleThrough
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.widened
@@ -121,6 +122,54 @@ object Rounds {
             !swept -> null
             face.edges.none { looseness(it) > Tolerance.DEFAULT.linear } -> face.swept
             else -> loosely.getOrPut(face) { Swept.of(face, ::looseness) }
+        }.let { read -> read?.takeIf { railsBeside(face, it) == RAILS } ?: rolled.getOrPut(face) { rolledOf(face) } ?: read }
+
+        private val rolled = HashMap<Face, Swept?>()
+
+        /** How many edges of [face], [read] so, are no ends and run smoothly into a face beside it, as a fillet's rails do. */
+        private fun railsBeside(face: Face, read: Swept): Int = face.edges.count { edge ->
+            edge !in read.ends && neighbours[edge].orEmpty().any { it !== face && fitted(face, it, edge) }
+        }
+
+        private fun fitted(a: Face, b: Face, edge: Edge): Boolean =
+            a.normalAt(edge.midpoint).distanceTo(b.normalAt(edge.midpoint)) <= FITTED
+
+        /**
+         * [face] as a round a ball rolled between two faces leaves, where it ends across at a slant and so on no section
+         * of the ball, as a file's round between a flared rim and a wall ends where the rounds of the corners meet it (cut
+         * bench cup): its two rails run along it, the way it bends least, each smoothly into a face beside it, and every
+         * point of it stands off the two by the radius it bends at across its middle as nearly as the file laid it
+         * against them. Its other edges are its ends. Null for any other face.
+         */
+        private fun rolledOf(face: Face): Swept? {
+            val surface = face.surface
+            val edges = face.loops.singleOrNull()?.takeIf { surface.splineBase != null }?.coedges?.map { it.edge } ?: return null
+            val onFace = { p: Vec3 -> surface.point(surface.parameters(p)) }
+            val middle = onFace(edges.map { it.midpoint }.reduce(Vec3::plus) / edges.size.toDouble())
+            val bend = surface.bending(middle).takeIf { it.runs && it.sharpest != 0.0 }
+            val rails = edges.mapNotNull { edge ->
+                val beside = neighbours[edge].orEmpty().firstOrNull { it !== face } ?: return@mapNotNull null
+                val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
+                (edge to beside).takeIf { fitted(face, beside, edge) && abs(way dot surface.bending(onFace(edge.midpoint)).along) >= ALONG }
+            }.takeIf { it.size == RAILS && it[0].second !== it[1].second }
+            if (bend == null || rails == null) return null
+            val (a, b) = rails.map { it.second.surface }
+            val within = maxOf(tolerance.linear, rails.maxOf { looseness(it.first) })
+            val points = edges.flatMap { edge ->
+                (0..ROLL_SAMPLES).map { onFace(edge.curve.point(edge.start + (edge.end - edge.start) * it / ROLL_SAMPLES)) }
+            } + middle
+            val radius = 1.0 / abs(bend.sharpest)
+            // A round on an outside edge has its middle line inside, against its normal.
+            val convex = abs(abs(a.signedDistance(middle - face.normalAt(middle) * radius)) - radius) <
+                abs(abs(a.signedDistance(middle + face.normalAt(middle) * radius)) - radius)
+            val rolls = { r: Double ->
+                points.all { p ->
+                    val centre = p - face.normalAt(p) * (if (convex) r else -r)
+                    abs(abs(a.signedDistance(centre)) - r) <= within && abs(abs(b.signedDistance(centre)) - r) <= within
+                }
+            }
+            val sweep = acos((face.normalAt(rails[0].first.midpoint) dot face.normalAt(rails[1].first.midpoint)).coerceIn(-1.0, 1.0))
+            return Swept(radius, (edges - rails.map { it.first }.toSet()).toSet(), sweep, convex, rolls).takeIf { rolls(radius) }
         }
 
         /**
@@ -141,11 +190,43 @@ object Rounds {
          * patch fitted to one, worked out once for the face ([Face.ball]).
          */
         fun ballOf(face: Face): Sphere? = face.surface as? Sphere ?: if (swept) face.ball else null
+
+        /**
+         * Whether [face] and [other], of [radius] and [otherRadius] as read, are of one radius: as nearly as a file writes
+         * an arc, or as nearly as either, a file's round or ball read as loosely as the file laid it, is of the other's: a round read by how it
+         * rolls rolls at it, and one read by its arcs, or a ball, has its arcs of about that radius each lying on a circle
+         * of it as nearly as the file laid them ([looseness]). A file's fitted arc reads a little off the radius it stands
+         * for, the more the more it sags.
+         */
+        fun alike(face: Face, radius: Double, other: Face, otherRadius: Double): Boolean =
+            abs(otherRadius - radius) <= RADII * radius || ofRadius(other, radius) || ofRadius(face, otherRadius)
+
+        /** Whether [face] is of [radius], as [alike] reads it. */
+        fun ofRadius(face: Face, radius: Double): Boolean {
+            val read = sweptOf(face)
+            read?.rolls?.let { return it(radius) }
+            val edges = read?.ends ?: face.edges.takeIf { ballOf(face) != null && face.surface !is Sphere }.orEmpty()
+            val arcs = edges.mapNotNull { edge -> arcOf(edge)?.takeIf { abs(it.radius - radius) <= radius * GREAT }?.let { edge to it } }
+            return arcs.isNotEmpty() && arcs.all { (edge, arc) -> Swept.ofRadius(edge, arc, radius, looseness(edge)) }
+        }
     }
 
     private fun roundOf(seen: Seen, face: Face): Round? {
         val chain = chainOf(seen, face)
-        return roundIn(seen, face, chain)?.takeIf { face in chain && !wallBetween(seen, face, it) }
+        return roundIn(seen, face, chain)?.takeIf { face in chain && !wallBetween(seen, face, it) }?.let { round ->
+            // A round read by how it rolls is of the radius of the rounds of its chain read exactly, where it rolls at that.
+            val exact = chain.filter { seen.sweptOf(it)?.rolls == null }
+                .firstNotNullOfOrNull { member ->
+                    (seen.sweptOf(member)?.radius ?: radiusOf(member.surface))?.takeIf { seen.ofRadius(face, it) }
+                }
+            if (seen.sweptOf(face)?.rolls == null ||
+                exact == null
+            ) {
+                round
+            } else {
+                Round(round.face, round.sides, round.arc.copy(radius = exact), round.rails, round.chain)
+            }
+        }
     }
 
     /**
@@ -276,7 +357,8 @@ object Rounds {
         val radiusOf = { other: Face -> seen.sweptOf(other)?.radius ?: radiusOf(other.surface) }
         val radius = radiusOf(face) ?: return setOf(face)
         val sameRadius = { other: Face ->
-            (radiusOf(other) ?: seen.ballOf(other)?.radius)?.let { abs(it - radius) <= RADII * radius } == true
+            (radiusOf(other) ?: seen.ballOf(other)?.radius)?.let { seen.alike(face, radius, other, it) } ==
+                true
         }
         val chain = generateSequence(setOf(face)) { found ->
             found + found.flatMap { member ->
@@ -315,6 +397,12 @@ object Rounds {
         seen.neighbours[edge].orEmpty().all { it === ball || it in chain || normal.distanceTo(it.normalAt(edge.midpoint)) <= FITTED }
     }
 
+    /** Whether one of [a] and [b] is a ball the other, a round, ends on across [edge], the two meeting smoothly there. */
+    private fun endsOnBall(seen: Seen, a: Face, b: Face, edge: Edge): Boolean {
+        val (balls, others) = listOf(a, b).partition { seen.ballOf(it) != null }
+        return balls.isNotEmpty() && others.all { endOf(seen, it, edge) } && fitted(seen, a, b, edge)
+    }
+
     /** Whether [member] of the chain [found] and [other], one of them along a curved edge, run on into each other across [edge]. */
     private fun sweptMeets(seen: Seen, member: Face, other: Face, edge: Edge, found: Set<Face>): Boolean {
         val both = listOf(member, other)
@@ -322,7 +410,8 @@ object Rounds {
             !fitted(seen, member, other, edge) && both.none { railOf(seen, it, edge) } &&
                 roundIn(seen, other, found + other) != null
         }
-        return both.all { endOf(seen, it, edge) } || mitre()
+        // A ball a round ends on meets it smoothly across that end.
+        return both.all { endOf(seen, it, edge) } || mitre() || endsOnBall(seen, member, other, edge)
     }
 
     /** Whether [a] and [b] are pieces of one cylinder or torus that meet smoothly across [edge], a line or circle of it along its rails. */
@@ -395,29 +484,34 @@ object Rounds {
 
     /** [remove] among the fillets [found] on a body, read anew on what each fillet taken off leaves. */
     private fun removeAmong(body: Body, faces: Set<FaceName>, tolerance: Tolerance, found: (Body) -> List<Round>): Outcome<Body> =
-        outcomeOf {
-            val all = found(body)
-            // A chain is listed from each of its fillets in turn: it is one chain however it is listed.
-            val chains = chainsOf(all, faces).distinctBy { chain -> chain.mapTo(HashSet()) { it.face } }
-            val asked = chains.flatten()
-            val named = { rounds: List<Round> -> rounds.mapTo(HashSet()) { it.face } }
-            // A fillet laid over another comes off before it, as it was put on after it: the one under it is then whole again.
-            val first = laterThan(all, asked).flatMapTo(HashSet()) { it.chain + it.face }
-            val over = asked.filter { it.face in first }
-            when {
-                over.isNotEmpty() && over.size < asked.size ->
-                    removeAmong(removeAmong(body, named(over), tolerance, found).orFail(), named(asked) - first, tolerance, found).orFail()
-                // Chains that will not come off at once come off one after another, each read anew on what the last left.
-                chains.size > 1 -> outcomeOf { removed(body, asked, tolerance) }.orNull()
-                    ?: removeAmong(
-                        removeAmong(body, named(chains.first()), tolerance, found).orFail(),
-                        named(chains.drop(1).flatten()),
-                        tolerance,
-                        found,
-                    ).orFail()
-                else -> removed(body, asked, tolerance)
-            }
+        outcomeOf { takenOff(body, faces, tolerance, found).body }
+
+    /**
+     * [body] with the fillets [faces] taken off as [removeAmong] does, and the chains that came off, in the order they go
+     * back: each as it was read when it came off, a chain under another read once that one was off, so that it holds
+     * the fillets it was one with under it, as the rounds of a bend's rim that meet in mitres once the round laid over
+     * their mitres is off (cut bench cup).
+     */
+    private fun takenOff(body: Body, faces: Set<FaceName>, tolerance: Tolerance, found: (Body) -> List<Round>): Sharp {
+        val all = found(body)
+        // A chain is listed from each of its fillets in turn: it is one chain however it is listed.
+        val chains = chainsOf(all, faces).distinctBy { chain -> chain.mapTo(HashSet()) { it.face } }
+        val asked = chains.flatten()
+        val named = { rounds: List<Round> -> rounds.mapTo(HashSet()) { it.face } }
+        // A fillet laid over another comes off before it, as it was put on after it: the one under it is then whole again.
+        val first = laterThan(all, asked).flatMapTo(HashSet()) { it.chain + it.face }
+        val over = asked.filter { it.face in first }
+        val after = { earlier: Sharp, rest: Set<FaceName> ->
+            takenOff(earlier.body, rest, tolerance, found).let { later -> Sharp(later.body, later.chains + earlier.chains) }
         }
+        return when {
+            over.isNotEmpty() && over.size < asked.size -> after(takenOff(body, named(over), tolerance, found), named(asked) - first)
+            // Chains that will not come off at once come off one after another, each read anew on what the last left.
+            chains.size > 1 -> outcomeOf { removed(body, asked, tolerance) }.orNull()?.let { Sharp(it, underFirst(chains)) }
+                ?: after(takenOff(body, named(chains.first()), tolerance, found), named(chains.drop(1).flatten()))
+            else -> Sharp(removed(body, asked, tolerance), chains)
+        }
+    }
 
     /**
      * The fillets named [faces], each with its chain, and with them every fillet made after one of them that lies over
@@ -563,10 +657,9 @@ object Rounds {
             (held + laterThan(all, held)).distinct().takeIf { it.size > held.size }
         }
             .last().ifEmpty { return null }
-        val chains = underFirst(chainsOf(all, over.mapTo(HashSet()) { it.face }))
-        val bare = removeAmong(body, chains.flatten().mapTo(HashSet()) { it.face }, tolerance) { withSwept(it, tolerance) }.orFail()
-        val resized = resize(bare.withSplitEdgesJoined(tolerance.over(body)), face, radius, tolerance).orFail()
-        return rounded(resized, body, chains, null, tolerance)
+        val taken = takenOff(body, over.mapTo(HashSet()) { it.face }, tolerance) { withSwept(it, tolerance) }
+        val resized = resize(taken.body.withSplitEdgesJoined(tolerance.over(body)), face, radius, tolerance).orFail()
+        return rounded(resized, body, taken.chains, null, tolerance)
     }
 
     /**
@@ -631,17 +724,24 @@ object Rounds {
     }
 
     /**
-     * [body] with the ball [face], where three of its fillets meet at a square corner, moved [distance] along its outward
-     * normal at its middle: the whole chain at the radius whose ball lies there, its middle standing a radius times
-     * `sqrt(3) - 1` from the corner. Null where [face] is no ball of a chain of fillets.
+     * [body] with the ball [face], where three of its fillets meet at a corner, moved [distance] along its outward normal
+     * at its middle: the whole chain at the radius whose ball lies there ([BallReach]). The ball is a sphere or a file's
+     * patch set off from one ([BallAnew.sphereOf]). Null where [face] is no ball of a chain of fillets.
      */
     fun moveBall(body: Body, face: FaceName, distance: Double, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body>? {
-        val ball = body.faces.firstOrNull { it.name == face && it.surface is Sphere } ?: return null
-        val chain = of(body, tolerance.over(body)).filter { face in it.chain }.takeIf { it.isNotEmpty() } ?: return null
+        val ball = body.faces.firstOrNull { it.name == face } ?: return null
+        val sphere = BallAnew.sphereOf(ball) ?: return null
+        val rounds = if (ball.surface is Sphere) of(body, tolerance.over(body)) else withSwept(body, tolerance)
+        val chain = rounds.filter { face in it.chain }.takeIf { it.isNotEmpty() } ?: return null
         return outcomeOf {
             val convex = chain.first().arc.convex
-            Wedges.cornerOf(ball, chain, body.faces.associateBy { it.name }, convex)
-            val radius = chain.first().radius + (if (convex) -distance else distance) / (sqrt(SQUARE_CORNER) - 1.0)
+            val reach = BallReach.of(ball, sphere, chain, body)
+                ?: fail(
+                    FailureKind.UNSUPPORTED_GEOMETRY,
+                    "moving a ball whose fillets do not round three faces meeting at one corner is not built yet",
+                    faces = listOf(face),
+                )
+            val radius = chain.first().radius + (if (convex) -distance else distance) / reach
             resize(body, chain.first().face, radius, tolerance).orFail()
         }
     }
@@ -676,13 +776,12 @@ object Rounds {
         // A fillet laid over one beside the faces rounds an edge of it: it comes off first, and goes back after it.
         val held = generateSequence(beside) { held -> (held + laterThan(all, held)).distinct().takeIf { it.size > held.size } }.last()
         val chains = underFirst(chainsOf(all, held.mapTo(HashSet()) { it.face }))
-        val asked = chains.flatten()
-        val bare = when {
-            held.size > beside.size ->
-                removeAmong(body, asked.mapTo(HashSet()) { it.face }, tolerance) { withSwept(it, tolerance) }.orFail()
-            else -> removed(body, asked, tolerance)
+        val taken = when {
+            held.size > beside.size -> takenOff(body, held.mapTo(HashSet()) { it.face }, tolerance) { withSwept(it, tolerance) }
+            else -> Sharp(removed(body, chains.flatten(), tolerance), chains)
         }
-        Sharp(bare, chains)
+        // An edge the fillets parted where pieces of one of them met is whole again under it, as it was before.
+        Sharp(taken.body.withSplitEdgesJoined(tolerance.over(body)), taken.chains)
     }
 
     /** [chains] ordered so that each comes after every chain one of its fillets rounds an edge of: as they were put on. */
@@ -831,9 +930,6 @@ object Rounds {
     /** The places of its section a face that is two fillets in one has rails at: either end of it and the middle. */
     private const val DOUBLE = 3
 
-    /** The square of how far a ball's centre stands from a square corner, in radii. */
-    private const val SQUARE_CORNER = 3.0
-
     /** Where round its spine a contact curve is asked for its place, to tell a circle round the axis from any other. */
     private val TURNS = listOf(0.0, 1.0, 2.0, 4.0)
 
@@ -849,6 +945,18 @@ object Rounds {
     /** How far apart two radii may be, as a share of either, for their fillets to be one: as nearly as a file writes an arc as a spline. */
     private const val RADII = 1e-5
 
+    /** How far off a radius, as a share of it, an arc of a file's round or ball may read and still be gauged as one of that radius. */
+    private const val GREAT = 1e-2
+
+    /** How many rails a fillet runs along. */
+    private const val RAILS = 2
+
+    /** How nearly, as a cosine, a rail of a round read by how it rolls runs the way the round bends least. */
+    private const val ALONG = 0.9
+
+    /** At how many places along each edge a round read by how it rolls is gauged. */
+    private const val ROLL_SAMPLES = 8
+
     /** How far apart two unit normals may be along an edge for its faces to run smoothly into each other. */
     private const val SMOOTH = 1e-4
 
@@ -863,7 +971,14 @@ object Rounds {
  * A face rolled along a curved edge, as a file holds a fillet there: no cylinder or torus, each of its [ends] an arc of
  * the ball's [radius] square to it, turning through [sweep] radians, round an outside edge where [convex].
  */
-internal class Swept(val radius: Double, val ends: Set<Edge>, val sweep: Double, val convex: Boolean) {
+internal class Swept(
+    val radius: Double,
+    val ends: Set<Edge>,
+    val sweep: Double,
+    val convex: Boolean,
+    /** Whether a round read by how it rolls between its faces ([Rounds]) rolls at a radius as nearly as the file laid it: null for one read by its arcs. */
+    val rolls: ((Double) -> Boolean)? = null,
+) {
     companion object {
         /**
          * [face] as one: a single loop on a surface of no closed form, its arcs all of one radius, each a section of the
@@ -892,7 +1007,7 @@ internal class Swept(val radius: Double, val ends: Set<Edge>, val sweep: Double,
          * Whether [edge], lying on [arc], is an arc of [radius]: its own radius that one, or, for a spline a file laid
          * no nearer than [within], its points within that of the circle of [radius] through its ends in its plane.
          */
-        private fun ofRadius(edge: Edge, arc: Circle, radius: Double, within: Double): Boolean {
+        fun ofRadius(edge: Edge, arc: Circle, radius: Double, within: Double): Boolean {
             if (abs(arc.radius - radius) <= RADII * radius) return true
             if (edge.curve is Circle || within <= 0.0) return false
             val points = pointsOf(edge)

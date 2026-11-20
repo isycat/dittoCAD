@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -119,13 +120,14 @@ private fun ParameterRow(
             Modifier.focusRequester(focus),
             name = { place -> ParameterName(session, scope, parameter, place) { renameProblem = it } },
             action = {
-                if (pointed && !isNumber(parameter.expression)) {
-                    InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}") { session.resolveParameter(scope, parameter.name) }
-                }
-                if (pointed) {
-                    InFieldButton(Icons.Outlined.Close, "Remove ${parameter.name}") {
-                        session.removeParameter(scope, parameter.name)
+                // Their room is kept while they are hidden, so the field never changes size as the pointer comes and goes.
+                if (!isNumber(parameter.expression)) {
+                    InFieldButton(Icons.Outlined.Calculate, "Resolve ${parameter.name}", pointed) {
+                        session.resolveParameter(scope, parameter.name)
                     }
+                }
+                InFieldButton(Icons.Outlined.Close, "Remove ${parameter.name}", pointed) {
+                    session.removeParameter(scope, parameter.name)
                 }
                 // Last, so the buttons that come under the pointer open to its left and it never moves from under it.
                 ParameterLock(session, scope, parameter)
@@ -272,7 +274,9 @@ const val PARAMETER_LOCK = "parameter-lock"
 
 /** A button small enough to sit inside a field without making it taller. */
 @Composable
-private fun InFieldButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+private fun InFieldButton(icon: ImageVector, description: String, shown: Boolean, onClick: () -> Unit) {
+    // Hidden, it keeps its room and is nothing to point at or click.
+    if (!shown) return Spacer(Modifier.padding(start = 4.dp).size(IN_FIELD))
     HoverTooltip(tooltip = { Tip(description) }) {
         Box(
             Modifier.padding(start = 4.dp).size(IN_FIELD).clip(CircleShape).pointerTarget().clickable(onClick = onClick)

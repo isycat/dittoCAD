@@ -161,10 +161,13 @@ see-through and picked like a tool volume, its construction geometry as when sho
   that can be rebound in Settings (Keys). No key is hard-wired into a view. Keys bound in a narrower scope (in a
   sketch) win over the same keys bound everywhere (report 366).
 - **No selection-order rituals.** An action that is symmetric takes its inputs in any order. Where roles matter (the
-  face that moves, the face it is linked to), the roles are shown on the model and can be swapped. Two faces picked, or
-  two points that Move point to point takes, are tagged on the model "Moves" and "Stays", and Swap roles in the action
-  bar swaps them (PickRolesTest): the face that moves is the one a link moves, a joint moves, a turn turns about the
-  edge they share and a typed angle or distance moves; the point that moves is the one put on the other.
+  face that moves, the face it is linked to), Swap roles in the action bar swaps them (PickRolesTest): the face that
+  moves is the one a link moves, a joint moves, a turn turns about the edge they share and a typed angle or distance
+  moves; the point that moves is the one put on the other. No word on the model names the roles (no "Moves" or
+  "Stays" tag): a typed value shows which moves as it moves it.
+- **Each picked face can be dragged.** Two or more faces picked each show their own arrow, as one picked alone does, so
+  either of two blocks moves by its face without picking it again; each arrow sets its own face's numbers and lights
+  on its own (TwoFacesPickedTest).
 - **Anything can be selected with anything.** Faces, edges, vertices, volumes, construction geometry (planes, lines,
   rays, points), sketch curves and points, and elements can be in one selection together. An action takes what it
   needs from the selection; a selection that holds the inputs of an action offers it. A face and a plane picked
@@ -666,6 +669,17 @@ Already built, each held by its test:
   what the view orbits about (also in Settings, View: the owner wants it at hand, 2026-11-19), the grid and Reset view.
   Orbit around offers Selection, Cursor and View in that order, each falling back to the next: nothing selected, the
   view turns about what is under the pointer; over nothing, about the view's centre (OrbitAboutTest).
+- **The view has no hidden state** (2026-11-20). How the view behaves hangs only on where the eye is, which way it
+  looks, and what it actually sees, never on how it was come to. A pan moves what was grabbed with the pointer; a wheel
+  zooms towards what is under the pointer (a volume, else the ground) as fast as that is far; the view's centre, which
+  it orbits about and the view cube turns about, is what is at the middle of the view once a pan, zoom or turn is let
+  go: ViewHoweverComeToTest, FlightTest.
+- **The grid lies on the world's ground**, its red and green axes on the world's X and Y, wherever the part the view
+  is drawn from stands (Support Wabeco looked sunk into a grid drawn through its first part; the RC buggy's grid turned
+  as it loaded): GridOnWorldGroundTest. Its spacing hangs only on the distance from the camera to the grid's plane along
+  the line of sight through the middle of the view, so orbiting about where that line meets the grid keeps it, and the
+  same view has the same grid however it was come to. A frame asks nothing of the model for the grid, and makes its
+  lines again only when the spacing or the cell it is centred in changes: GridTest.
   Every other preference kept between runs (which sizes a face shows, when handles show, edge smoothing, selection
   through objects) is in Settings, View, and not in the menu (report 499): WindowContentTest, ViewSettingsTest.
 - F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
@@ -779,7 +793,8 @@ for an answer is a bar across the window under the title bar (`NoticeBar`), its 
 window's chrome with a hairline under it. Every bar of that kind is a `NoticeBar` (the file types offer is one);
 FileTypesOfferTest checks the bar stays one line high.
 
-**A label is never cut short** (owner, 2026-11-19). No label of a row, in the settings, an inspector, a tool or a popup,
+**A label is never cut short** (owner, 2026-11-19). A menu row's title stays on one line, whole, and a menu is as wide as its
+widest row with its keys (`MenuRow`, MenuRowTest). No label of a row, in the settings, an inspector, a tool or a popup,
 ends in "…" or runs under what stands beside it. A row's label (`FieldLabel`, and a value row's label) takes the room its
 value leaves and wraps onto another line where it must. `LabelsWholeTest` checks every text of the settings and of the
 part's and document's inspectors.
@@ -808,6 +823,21 @@ made on the Quick actions page of the settings (each moved, taken out, or added 
 the command palette they stand first, numbered 1 to 9 then 0, a line under them; a number pressed there runs its action,
 and only there: once something is typed, a number is typed. One that cannot run where the window is stands greyed,
 keeping its number. `QuickActionsTest` and compose-lib's `CommandPaletteTest` check them.
+
+- **No word chips on the model.** Nothing is written on the model to explain what is picked or what a pick will do:
+  no tags such as "Moves" or "Stays", no volume or area labels. The model carries only sizes, measures and handles; a
+  state is an icon (a closed lock, a link symbol) beside what it is about, in the standard text colour with the black
+  edge text on the model has, and what it means is said in its tooltip or the inspector (TwoFacesPickedTest).
+- **Handles light white.** Every handle under the pointer or held, a face's arrow and the move handle's arrows,
+  squares, rings and point alike, lights white (`HANDLE_LIT`), never yellow (HandlePickingTest).
+- **Nothing moves or resizes on hover, focus or click.** A control's size and place never depend on whether the
+  pointer is over it, it has the keyboard or it is pressed: a button shown only under the pointer (a parameter's
+  Remove and Resolve) keeps its room while hidden, and a field's frame is always drawn, only its colour changing
+  (ParameterHoverTest).
+- **The pointer says what is under it.** Text to type shows the caret; a button, in a field or anywhere, shows the hand,
+  never the caret (ParameterHoverTest).
+- **A locked arrow shows its lock.** A handle whose size a locked parameter gives is drawn with the closed lock beside
+  its head, always, before it is pointed at or dragged (TwoFacesPickedTest, ParameterLockTest).
 
 ## 11. Tools: open, set up, show, confirm
 
@@ -966,7 +996,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 vertices | Frame selection, Line from 2 points, Point at midpoint, Move point to point, Swap roles |
 | 3 vertices | Frame selection, Plane from 3 points, Point at centroid |
 | 4 vertices | Frame selection, Point at centroid |
-| 1 construction point | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Line through point |
+| 1 construction point | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Line through point |
 | 2 construction points | Frame selection, Line from 2 points, Point at midpoint |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Point at midpoint |
@@ -982,28 +1012,28 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut |
 | flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
-| construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Sketch on it, Plane offset from plane |
+| construction plane | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet |
 | 2 parallel construction planes | Frame selection, Plane midway between 2 planes |
 | 3 construction planes meeting | Frame selection, Point where 3 planes meet |
 | construction plane and flat face | Frame selection, Hide, Isolated view, Line where 2 planes meet, Cut |
-| construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Plane at angle about line |
+| construction line | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Plane at angle about line |
 | construction line and plane | Frame selection, Point where line meets plane |
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
 | construction plane and point | Frame selection, Plane parallel through point, Line normal to plane at point |
-| volume | Delete, Frame selection, Group into a new element, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
-| extrusion | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
+| volume | Delete, Frame selection, Combine, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
+| extrusion | Delete, Suppress, Frame selection, Edit, Combine, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
 | volume and flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Cut, Pattern, Mirror |
 | volume and cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
 | volume and straight edge | Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
-| volume and construction plane | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Cut, Mirror |
-| volume and construction line | Delete, Suppress, Frame selection, Group into a new element, Hide, Isolated view, Pattern |
-| 2 volumes | Delete, Suppress, Frame selection, Group into a new element, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
+| volume and construction plane | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Cut, Mirror |
+| volume and construction line | Delete, Suppress, Frame selection, Combine, Hide, Isolated view, Pattern |
+| 2 volumes | Delete, Suppress, Frame selection, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
 | flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Sweep |
-| sketch | Delete, Suppress, Frame selection, Edit, Group into a new element, Extrude, Cut, Revolve |
-| element | Delete, Frame selection, Edit, Group into a new element, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
-| fillet across elements | Delete, Suppress, Frame selection, Edit, Group into a new element, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
+| sketch | Delete, Suppress, Frame selection, Edit, Combine, Extrude, Cut, Revolve |
+| element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
+| fillet across elements | Delete, Suppress, Frame selection, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
 | part | Frame selection, Hide, Isolated view, Move, Rotate, Cut, Scale |
 | assembly | Frame selection, Edit, Hide, Isolated view |
 

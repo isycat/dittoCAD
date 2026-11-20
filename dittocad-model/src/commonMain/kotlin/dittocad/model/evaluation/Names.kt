@@ -27,9 +27,13 @@ object Names {
     /**
      * What a user calls volume [id]: a piece of a split by what it came from and its side, `block behind`, `block in
      * front 2` where that side has more pieces, as [derived] counts them; a volume a script declared by the name it was
-     * declared under; any other by the feature that made it.
+     * declared under; any other by the feature that made it. With [evaluation], as the elements panel names what it is:
+     * the volume a composite element's Combine children made by that element's name, and the one volume a script
+     * declares by its element's name as it is now, a copy's or a renamed one's alike, never the name in its script.
      */
-    fun ofBody(part: Part, id: BodyId, derived: Map<BodyId, Derivation> = emptyMap()): String {
+    fun ofBody(part: Part, id: BodyId, derived: Map<BodyId, Derivation> = emptyMap(), evaluation: Evaluation? = null): String {
+        evaluation?.joins?.entries?.firstOrNull { id in it.value }?.key
+            ?.let { element -> part.elements.firstOrNull { it.id == element }?.name }?.let { return it }
         val declared = id.value.substringAfter(BODY, "")
         val piece = declared.substringAfterLast(PIECE, "")
         if (piece.isNotEmpty()) {
@@ -38,9 +42,11 @@ object Names {
             val count = derived[id]?.count
             val numbered = index != null && (count ?: index) > 1
             val word = if (side == APART) "" else " ${side.replace('-', ' ')}"
-            return "${ofBody(part, from, derived)}$word${if (numbered || side == APART) " $index" else ""}"
+            return "${ofBody(part, from, derived, evaluation)}$word${if (numbered || side == APART) " $index" else ""}"
         }
-        return declared.ifEmpty { of(part, id.creator) ?: VOLUME_GONE }
+        val alone = evaluation?.featureBodies?.get(id.creator)?.keys
+            ?.count { it.creator == id.creator && PIECE !in it.value } == 1
+        return declared.takeUnless { it.isEmpty() || alone } ?: of(part, id.creator) ?: declared.ifEmpty { VOLUME_GONE }
     }
 
     /** Volume [id] as a message names it: its name in quotes. */
@@ -50,9 +56,10 @@ object Names {
      * What a user calls the face [made] names: its place on the feature that made it, as `top of "block"`, `side 2 of
      * "block"` or `cut of "plane"`; a face of a volume a script declared on that volume, by the name it was declared
      * under, never by the script's own names for its primitives (`top of "block"` for `F1/block.box0.top`); a face
-     * whose feature is gone by its place alone.
+     * whose feature is gone by its place alone. With [evaluation], a face of the one volume a script declares is on
+     * that script's element, by its name now, as the elements panel names it.
      */
-    fun ofFace(part: Part, made: String): String {
+    fun ofFace(part: Part, made: String, evaluation: Evaluation? = null): String {
         val face = FaceName(made)
         val maker = makerOf(face)
         val rest = baseOf(face).value.removePrefix(maker.value)
@@ -76,7 +83,8 @@ object Names {
         val role = place.filter { it.isNotEmpty() }.joinToString(" ") { word ->
             SIDE.matchEntire(word)?.let { "${it.groupValues[1].replace(Regex("^r$"), "region")} ${it.groupValues[2].toInt() + 1}" } ?: word
         }
-        val owner = (declared ?: of(part, maker))?.let { "\"$it\"" }
+        val alone = evaluation?.featureBodies?.get(maker)?.keys?.count { it.creator == maker && PIECE !in it.value } == 1
+        val owner = (declared?.takeUnless { alone } ?: of(part, maker) ?: declared)?.let { "\"$it\"" }
         return listOfNotNull(role.ifEmpty { null }, owner).joinToString(" of ").ifEmpty { FACE }
     }
 

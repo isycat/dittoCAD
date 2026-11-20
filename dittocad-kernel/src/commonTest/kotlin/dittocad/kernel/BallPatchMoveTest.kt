@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.Shells
@@ -12,6 +13,7 @@ import dittocad.kernel.geometry.OffsetSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
@@ -27,6 +29,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 private const val LONG = 30.0
@@ -34,6 +37,9 @@ private const val DEEP = 20.0
 private const val HIGH = 10.0
 private const val ROUND = 2.0
 private const val UP = 1.5
+
+/** How far a ball is moved itself. */
+private const val BALL_MOVE = 0.05
 
 private const val LEAN = 0.2
 
@@ -177,6 +183,44 @@ class BallPatchMoveTest {
         val (asSphere, asPatch) = checkedProperties(sphered).volume to checkedProperties(patched).volume
         assertNear(asSphere, asPatch, 1e-6, "the block with its rounds made anew by its patch as by its sphere:")
         assertTrue(asPatch < checkedProperties(block).volume, "the rounds made larger take more of it")
+    }
+
+    /**
+     * A ball at a corner whose faces do not meet square, moved itself, takes its chain to the radius whose ball's middle,
+     * its point towards the corner, lies that much further out: as a sphere, as a file's patch, and as a patch set off
+     * from another, which closes to a point (cut bench cup "solid 15.face117", "face68", and the rim corner patch
+     * "face55": refused, the patch said to fold over itself at its point and the corner not square).
+     */
+    @Test
+    fun aBallAtACornerNotSquareMovedItselfTakesItsChainWhateverItIsWrittenAs() {
+        val block = block()
+        val corner = Vec3(LONG + LEAN * HIGH, DEEP, HIGH)
+        val towards = { body: Body -> body.faces.single { it.name == ballName(body) } }
+        for (by in listOf(BALL_MOVE, -BALL_MOVE)) {
+            val moved = listOf(block, asAFileWritesIt(block), asAFileWritesIt(block, SET_OFF)).map { body ->
+                val made = Shells.moveFace(body, towards(body).name, by).orThrow()
+                assertEquals(emptyList(), BodyCheck.findings(made).map { it.message }, "the ball moved $by is sound")
+                made
+            }
+            val spheres = moved.map { (towards(it).surface as Sphere) }
+            val reach = { sphere: Sphere -> corner.distanceTo(sphere.frame.origin) - sphere.radius }
+            val was = (block.faces.single { it.surface is Sphere }.surface as Sphere).let(reach)
+            spheres.forEach { assertNear(was - by, reach(it), 1e-9, "its middle moved $by out from the corner:") }
+            val volumes = moved.map { checkedProperties(it).volume }
+            volumes.drop(1).forEach { assertNear(volumes.first(), it, 1e-9, "the chain made anew alike from each:") }
+        }
+    }
+
+    /** The ball's name in [body]: its sphere, or the file's patch written for it. */
+    private fun ballName(body: Body) =
+        body.faces.single { it.surface is Sphere || it.surface is BSplineSurface || it.surface is OffsetSurface }.name
+
+    /** A file's ball patch closes to a point, where it has no normal of its own: moved a little either way, it folds nowhere. */
+    @Test
+    fun aBallPatchClosingToAPointMovedALittleFoldsNowhere() {
+        val patch = asAFileWritesIt(block()).faces.single { it.surface is BSplineSurface }.surface as BSplineSurface
+        assertTrue(listOf(BALL_MOVE, -BALL_MOVE).none { patch.foldsOffset(it) }, "a ball of $ROUND moved $BALL_MOVE does not fold")
+        assertTrue(patch.foldsOffset(ROUND * 1.5) || patch.foldsOffset(-ROUND * 1.5), "moved in past its radius, it folds")
     }
 
     /** The outside of a shell's corner a file writes as the inner corner's patch set off (cut bench cup "solid 15.face128"). */

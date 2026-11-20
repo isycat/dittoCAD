@@ -16,8 +16,10 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.FIT_MARGIN
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.LOOSEST_FIT
 import kotlin.math.abs
 
 /**
@@ -167,6 +169,14 @@ internal class BallAnew(
             return (uvs.minOf { it.x }..uvs.maxOf { it.x }) to (uvs.minOf { it.y }..uvs.maxOf { it.y })
         }
 
+        /**
+         * How far off its circle a spline [edge] of a file's patch [face] may lie and still be read as its arc: as far as
+         * the file laid it off the patch, a few points gauged ([FIT_MARGIN]); no further where it lies off the patch
+         * further than a file is held to ([LOOSEST_FIT]), which is not loose but wrong.
+         */
+        private fun laidWithin(face: Face, edge: Edge): Double =
+            (face.strays[edge] ?: 0.0).let { stray -> if (stray <= LOOSEST_FIT) stray * FIT_MARGIN else 0.0 }
+
         /** The share of a ball's radius below which an arc of its patch is no section of it, but where it runs out to nothing. */
         private const val RUN_OUT = 0.1
 
@@ -177,8 +187,9 @@ internal class BallAnew(
          * such a patch (cut bench cup: 0.005 mm off a ball of 3). Null for any other face.
          */
         fun sphereOf(face: Face): Sphere? = face.surface as? Sphere ?: face.surface.splineBase?.let {
-            // Its arcs, a file's splines among them; one too short to be any ball's section, where it runs out on a face, is none.
-            val circles = face.edges.mapNotNull { Swept.arcOf(it) }.sortedByDescending { it.radius }
+            // Its arcs, a file's splines among them, each read as nearly as the file laid it on the patch; one too short to be
+            // any ball's section, where it runs out on a face, is none.
+            val circles = face.edges.mapNotNull { Swept.arcOf(it, laidWithin(face, it)) }.sortedByDescending { it.radius }
             val (centre, radius) = circles.firstOrNull()?.let { it.frame.origin to it.radius } ?: return null
             val great = circles.filter { it.radius >= radius * RUN_OUT }
                 .all { it.frame.origin.distanceTo(centre) <= radius * FITTED && abs(it.radius - radius) <= radius * FITTED }

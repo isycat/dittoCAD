@@ -463,7 +463,7 @@ object Commands {
         // Elements and volumes, under one element or several: they go into a new element where they all are.
         Command(
             GROUP,
-            "Group into a new element",
+            "Combine",
             ELEMENT,
             Icons.Outlined.Category,
             forSelection = true,

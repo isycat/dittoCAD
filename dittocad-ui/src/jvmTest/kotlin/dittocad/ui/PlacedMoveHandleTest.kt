@@ -8,8 +8,11 @@ import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.CodeFeature
+import dittocad.model.document.Element
+import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.PartId
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.instancingPart
 import kotlin.test.Test
@@ -59,6 +62,30 @@ class PlacedMoveHandleTest {
         assertEquals(handles.map { it.at + Vec3(20.0, 0.0, 0.0) }, sample.scriptHandlesOf(block).map { it.at }, "its own handles with it")
         sample.undo()
         assertEquals(before, boundsOf(block), "one undo takes the whole drag back")
+    }
+
+    /**
+     * Ids are a part's own: another part listed first, with a feature of the same id inside an element of an id the part
+     * opened has too, moves neither the handle of the part opened's own feature, how its numbers place what it makes, nor where a move
+     * writes it stands.
+     */
+    @Test
+    fun aVolumesHandleStandsByItsOwnPartsElementsNotThoseOfAnotherWithTheSameIds() {
+        // The part opened has an element of the same id too, moved, holding none of it.
+        val held = ElementId("E9")
+        val moved = Element(held, "Moved", location = listOf("50 mm", "20 mm", "0 mm"))
+        val own = SampleModel.document().let { it.copy(elements = it.elements + moved) }
+        val alone = Session(own, SampleModel.TITLE)
+        val other = own.copy(id = PartId("P9"), name = "Other", features = own.features.map { it.copy(element = held) })
+        val beside = Session(alone.document.copy(parts = listOf(other) + alone.document.parts), SampleModel.TITLE)
+        beside.view.enterPart(own.id)
+        assertEquals(own.id, beside.active)
+        assertEquals(alone.handleOf(Mover.Volume(block)), beside.handleOf(Mover.Volume(block)), "where its handle stands")
+        assertEquals(alone.ownMotionOf(block), beside.ownMotionOf(block), "how its own numbers place what it makes")
+        val by = Transform.translation(Vec3(10.0, 0.0, 0.0))
+        val movedAlone = alone.moving(alone.document, listOf(Mover.Volume(block)), by).partsById.getValue(own.id).feature(block)
+        val movedBeside = beside.moving(beside.document, listOf(Mover.Volume(block)), by).partsById.getValue(own.id).feature(block)
+        assertEquals(movedAlone.location, movedBeside.location, "the location a move writes")
     }
 
     @Test

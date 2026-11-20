@@ -1,8 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onNodeWithTag
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
@@ -21,10 +18,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * docs/ux-standards.md §1, no selection-order rituals: where two picks take roles, which one moves is shown on the model,
- * and Swap roles swaps them, so the order they were picked in never has to be redone.
+ * docs/ux-standards.md §1, no selection-order rituals: where two picks take roles, Swap roles swaps them, so the order
+ * they were picked in never has to be redone.
  */
-@OptIn(ExperimentalTestApi::class)
 class PickRolesTest {
     // A 40 x 30 block from the origin, 20 tall.
     private val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
@@ -70,15 +66,5 @@ class PickRolesTest {
         session.view.select(Selection.Faces(listOf(session.flat(Vec3.Z))))
         assertNull(session.pickRoles())
         assertFalse(Workspace(session).available(RoleCommands.SWAP_ROLES))
-    }
-
-    @Test
-    fun theRolesAreTaggedOnTheModel() = uiTest {
-        val session = Session(block, "block")
-        session.view.select(Selection.Faces(listOf(session.flat(-Vec3.Z), session.flat(Vec3.Z))))
-        setContent { App(Workspace(session)) }
-        waitForIdle()
-        onNodeWithTag("$ROLE_TAG:${RoleCommands.MOVES}").assertIsDisplayed()
-        onNodeWithTag("$ROLE_TAG:${RoleCommands.STAYS}").assertIsDisplayed()
     }
 }

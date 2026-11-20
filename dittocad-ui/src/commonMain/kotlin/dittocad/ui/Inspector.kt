@@ -663,7 +663,7 @@ private fun FeatureReadings(session: Session, feature: Feature) {
             ImportProblems(session, feature.id)
         }
         is FaceDeleteFeature -> ReadOnlyRow("Faces", "${definition.faces.size}")
-        is FaceConstraintFeature -> ReadOnlyRow("Linked to", Names.ofFace(session.part, definition.held.value))
+        is FaceConstraintFeature -> ReadOnlyRow("Linked to", Names.ofFace(session.part, definition.held.value, session.evaluation))
         is PatternFeature -> ReadOnlyRow("Repeats", session.repeatedName(definition.source, definition.body))
         is MirrorFeature -> ReadOnlyRow("Reflects", session.repeatedName(definition.source, definition.body))
         is BlendFeature -> {
@@ -875,7 +875,7 @@ private fun FaceRotations(session: Session, holder: Feature, only: FaceReference
         }
         // Each an item of its own: deleted, its face stands unrotated (report 664).
         val deleted = { session.update(holder.id) { it.holding(it.rotationsHeld.filterIndexed { at, _ -> at != index }) } }
-        InspectorItem("Rotation of ${Names.ofFace(session.part, rotation.face.value)}", deleted) {
+        InspectorItem("Rotation of ${Names.ofFace(session.part, rotation.face.value, session.evaluation)}", deleted) {
             FaceRotationEditor(session, holder.id, rotation, set)
         }
     }
@@ -883,7 +883,9 @@ private fun FaceRotations(session: Session, holder: Feature, only: FaceReference
         if (only != null && location.face != only) return@forEachIndexed
         val placed = { next: List<FaceLocation> -> session.update(holder.id) { it.locating(next) } }
         // Deleted, its face stands where what made it put it.
-        InspectorItem("Location of ${Names.ofFace(session.part, location.face.value)}", { placed(holder.locationsHeld - location) }) {
+        InspectorItem("Location of ${Names.ofFace(session.part, location.face.value, session.evaluation)}", {
+            placed(holder.locationsHeld - location)
+        }) {
             XyzField("Location", location.location, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) {
                     axis,
                     written,
@@ -922,17 +924,21 @@ const val FACE_CHANGES = "Face changes"
 /** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
 internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (axis) {
     is RotationAxis.Edge -> "Edge"
-    is RotationAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value)}"
+    is RotationAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value, session.evaluation)}"
     is RotationAxis.Principal -> axis.axis.name
     is RotationAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
     is RotationAxis.Fixed -> "Fixed line"
-    is RotationAxis.OwnAxis -> "Own axis ${if (axis.which == 0) "U" else "V"} of ${Names.ofFace(session.part, axis.face.value)}"
+    is RotationAxis.OwnAxis -> "Own axis ${if (axis.which == 0) "U" else "V"} of ${Names.ofFace(
+        session.part,
+        axis.face.value,
+        session.evaluation,
+    )}"
 }
 
 /** Faces deleted from a solid, the gap healed: the faces it took out. */
 @Composable
 private fun FaceDeleteEditor(session: Session, definition: FaceDeleteFeature) {
-    Caption("Deleted ${definition.faces.joinToString { Names.ofFace(session.part, it.value) }}")
+    Caption("Deleted ${definition.faces.joinToString { Names.ofFace(session.part, it.value, session.evaluation) }}")
 }
 
 // Said of a joint the others already hold.
@@ -982,17 +988,17 @@ internal fun Targets(session: Session, feature: FeatureId, targets: TargetScope?
 /** Marks the words saying why a volume is acted on, or not, by the volume's id. */
 const val ACTS_ON_WHY = "acts-on-why"
 
-/** Why an element acts on a volume, or does not, as its row in the inspector says it. */
+/** Why an element acts on a volume, or does not, as its row in the inspector says it: of the volume, in a few plain words. */
 internal fun whyActsOn(reason: TargetReason): String = when (reason) {
-    TargetReason.OVERLAPS -> "Meets its tool volume"
-    TargetReason.CROSSES -> "The plane crosses it"
+    TargetReason.OVERLAPS -> "Overlaps"
+    TargetReason.CROSSES -> "Crossed by the plane"
     TargetReason.LISTED -> "Listed"
-    TargetReason.FORCED_IN -> "Let in by you"
-    TargetReason.EXCLUDED -> "Kept out by you"
+    TargetReason.FORCED_IN -> "Switched on by you"
+    TargetReason.EXCLUDED -> "Switched off by you"
     TargetReason.NOT_LISTED -> "Not listed"
-    TargetReason.APART -> "Clear of its tool volume"
-    TargetReason.SHARES_FACE -> "Shares a face with its tool volume"
-    TargetReason.TOUCHES_ONLY -> "Only touches its tool volume"
+    TargetReason.APART -> "Does not overlap"
+    TargetReason.SHARES_FACE -> "Shares a face"
+    TargetReason.TOUCHES_ONLY -> "Only touches"
 }
 
 @Composable

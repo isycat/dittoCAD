@@ -52,13 +52,18 @@ private const val TAKEN_ALIKE = 1e-3
 /** A file's edge straying further than a micron, the finest size a fit is taken within. */
 private const val LOOSER_STRAY = 1.5e-3
 
+/** How steeply the third tool's face crosses the block's top, falling along the edge: 13 degrees, as a cowling's side crosses a coupler's root band. */
+private const val SHALLOW = 13.0 * PI / 180
+
+/** How far that block's top front edge strays above its top, lying on its front as an edge lies on a round tangent to the top. */
+private const val BAND_STRAY = 2e-3
+
 /**
- * [block] with its edge along x at the top of its front moved [stray] out of both faces, as a file's fitted edge lies;
+ * [block] with its edge along x at the top of its front moved [stray] out of both faces, or by [off], as a file's fitted edge lies;
  * where [split] is given, in two at that x.
  */
-private fun loosened(block: Body, split: Double? = null, stray: Double = STRAY): Body {
+private fun loosened(block: Body, split: Double? = null, stray: Double = STRAY, off: Vec3 = Vec3(0.0, -stray, stray)): Body {
     val brow = block.edges.single { edge -> edge.midpoint.let { abs(it.y) < 1e-9 && abs(it.z - HIGH) < 1e-9 } }
-    val off = Vec3(0.0, -stray, stray)
     val line = brow.curve as Line
     val moved = Line(line.origin + off, line.direction)
     val pieces = split?.let { x ->
@@ -135,6 +140,25 @@ class LooseEdgeCrossingTest {
             val loosely = MassProperties.of(Booleans.intersect(loosened(box(LONG, DEEP, HIGH), stray = stray), tool).orThrow()).volume
             assertTrue(abs(truly - loosely) <= TAKEN_ALIKE * truly, "with the edge $stray off, $loosely is taken, of the true one $truly")
         }
+    }
+
+    /**
+     * A tool's face crossing the block's top at [SHALLOW], falling along the loose top front edge: the line where it meets
+     * the top passes the edge's crossing as far off as the edge strays over the sine of that angle, further than four
+     * times the stray (the edge lies on the front, as a round's edge lies on the round), and a line, unlike a traced
+     * curve, was never asked whether the crossing lies on both its planes.
+     * Not stopped there, the top's cut ran on into the front and was refused, as a cowling's side crossing a coupler's
+     * root band beside the band's tangent round was. It stops there, and takes what it takes of the true edge.
+     */
+    @Test
+    fun aFaceCrossingTheTopShallowlyStopsWhereItCrossesTheLooseEdge() {
+        val corner = Vec3(LONG / 2, 0.0, HIGH)
+        val tool = box(2 * TOOL, TOOL, TOOL, corner - Vec3(TOOL, TOOL / 2, 0.0)).transformed(Transform.rotation(Vec3.Y, SHALLOW, corner))
+        val truly = MassProperties.of(Booleans.intersect(box(LONG, DEEP, HIGH), tool).orThrow()).volume
+        val loosely = MassProperties.of(
+            Booleans.intersect(loosened(box(LONG, DEEP, HIGH), off = Vec3(0.0, 0.0, BAND_STRAY)), tool).orThrow(),
+        ).volume
+        assertTrue(abs(truly - loosely) <= TAKEN_ALIKE * truly, "the loose block gives $loosely, the true one $truly")
     }
 
     /**

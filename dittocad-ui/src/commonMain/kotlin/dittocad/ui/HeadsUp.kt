@@ -48,16 +48,21 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
             Readout(if (mirror) MIRROR_IN_FACE else ROUND_TO_REPEAT_ROUND, null, modifier)
         }
         view.pickingFace != null -> {
-            val text = view.replacingFace?.let { gone -> "The face to read in place of ${Names.ofFace(session.part, gone.value)}" }
-                ?: view.replacingLink?.let { gone -> "The face to follow in place of ${Names.ofFace(session.part, gone.made)}" }
-                ?: when (session.part.featureOrNull(view.pickingFace)?.definition) {
-                    is MirrorFeature -> MIRROR_IN_FACE
-                    is PlaneCutFeature -> CUT_WITH_FACE
-                    is CodeFeature -> "A flat face for '${view.pickingInput}'"
-                    is PatternFeature -> ROUND_TO_REPEAT_ROUND
-                    is RevolveFeature -> ROUND_TO_TURN_ABOUT
-                    else -> UP_TO_FACE
+            val text =
+                view.replacingFace?.let { gone ->
+                    "The face to read in place of ${Names.ofFace(session.part, gone.value, session.evaluation)}"
                 }
+                    ?: view.replacingLink?.let { gone ->
+                        "The face to follow in place of ${Names.ofFace(session.part, gone.made, session.evaluation)}"
+                    }
+                    ?: when (session.part.featureOrNull(view.pickingFace)?.definition) {
+                        is MirrorFeature -> MIRROR_IN_FACE
+                        is PlaneCutFeature -> CUT_WITH_FACE
+                        is CodeFeature -> "A flat face for '${view.pickingInput}'"
+                        is PatternFeature -> ROUND_TO_REPEAT_ROUND
+                        is RevolveFeature -> ROUND_TO_TURN_ABOUT
+                        else -> UP_TO_FACE
+                    }
             Readout(text, null, modifier)
         }
         // A locked parameter's handle held: its size stays, and the place says so with the lock.

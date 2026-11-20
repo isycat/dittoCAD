@@ -101,3 +101,14 @@ internal fun Session.placeAside(seen: SeenFrom, done: () -> Unit): Boolean {
     }
     return true
 }
+
+/**
+ * Calls [take] on the window with [result] placed for where the view stands now: at once where the engine placed it with
+ * the evaluation from where the view stands still, else placed again behind the window first, so the window never places
+ * every part's volumes itself (the RC buggy's 642, 74 MB in one frame as it opened, the view put elsewhere meanwhile).
+ */
+internal fun Session.placedForNow(result: Evaluated, take: (Evaluated) -> Unit) {
+    val seen = seenNow()
+    if (result.framing?.first == seen || !evaluations.hasBesides) return take(result)
+    evaluations.runAside({ result.placedFrom(seen, result) }) { placed -> placedForNow(placed, take) }
+}

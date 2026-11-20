@@ -6,6 +6,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Located
 import dittocad.model.document.UNSCALED
@@ -64,15 +65,19 @@ internal fun Session.ownMotionOf(feature: FeatureId): Transform? {
     val made = part.featureOrNull(feature) ?: return null
     if (made.scale.trim() != UNSCALED || made.mirroredIn != null) return null
     val mover = Mover.Volume(feature)
-    val holder = Locating.frameOf(part, holderOf(document, mover), evaluation.parameters.inScope)
+    val holder = Locating.frameOf(part, made.element, evaluation.parameters.inScope)
     return placeOf(mover) after holder.inverse()
 }
 
-/** The element whose place [mover] stands in, null for the part itself. */
-private fun holderOf(document: Document, mover: Mover): ElementId? = when (mover) {
-    is Mover.Element -> document.parts.firstNotNullOfOrNull { it.elementsById[mover.element] }?.parent
-    is Mover.Volume -> document.parts.firstNotNullOfOrNull { it.featureOrNull(mover.feature) }?.element
-    is Mover.Part, is Mover.Face -> null
+/**
+ * The element whose place [mover] stands in, in the part being worked in as [locatedOf] finds it, null for the part
+ * itself. Ids are a part's own, so every part may have the same one: only that part is asked (the RC buggy's 642 were
+ * searched for it, each drag handle on each frame of a turning view).
+ */
+private fun Session.holderOf(document: Document, mover: Mover): ElementId? = when (val thing = locatedOf(document, mover)) {
+    is dittocad.model.document.Element -> thing.parent
+    is Feature -> thing.element
+    else -> null
 }
 
 /**

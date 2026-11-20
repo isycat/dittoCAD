@@ -109,7 +109,11 @@ private fun Session.linkConcentric(to: FaceKey, moved: FaceKey) {
         // would leave the narrower's wall hanging in the wider's space.
         return refuse(
             Problem(
-                "${Names.ofFace(part, moved.face.name.value)} on the axis of ${Names.ofFace(part, to.face.name.value)} " +
+                "${Names.ofFace(
+                    part,
+                    moved.face.name.value,
+                    evaluation,
+                )} on the axis of ${Names.ofFace(part, to.face.name.value, evaluation)} " +
                     "would lie wholly inside the wider hole",
                 remedy = "link it to another axis, or remove the narrower hole",
             ),
@@ -184,7 +188,9 @@ private fun Session.linkPoint(moved: FaceKey, at: Vec3, anchor: Anchor, to: Face
 }
 
 private fun Session.refuseLoop(to: FaceKey) {
-    refuse(Problem("${Names.ofFace(part, to.face.name.value)} cannot be linked to without a loop: pick another face to link to"))
+    refuse(
+        Problem("${Names.ofFace(part, to.face.name.value, evaluation)} cannot be linked to without a loop: pick another face to link to"),
+    )
 }
 
 /** The body [face] is on, where it is a piece a cut split off: a link moves that piece's face alone. */

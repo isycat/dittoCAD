@@ -59,6 +59,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   "feature" is the code's name for what defines an element.
 - **composite element**: an element that holds other elements, opened and edited as one. Dissolving it puts its
   children in its place. Never "group" or "folder".
+- **Combine**: the command that puts what is selected into a new composite element (owner, 2026-11-20). One word,
+  never "Group" or "Group into a new element"; Ungroup takes it apart.
 - **assembly**: parts and other assemblies (sub-assemblies) held together and moved as one, as another app hold them (owner, 2026-11-16). A document is an assembly (owner, report 71). A part is never inside
   a part: STEP and F3D open each product or component as a part, each sub-assembly as an assembly inside its
   assembly, and each further use of a product as an instance of its part. **Add assembly** (the elements panel's +)
@@ -122,7 +124,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **add**: puts a tool volume's space into the volumes it meets. Never "join", "union", "merge", "combine".
 - **combine children**: a composite element's switch, on unless turned off: its volumes are added together wherever they
   meet, one solid. Off, each stays a volume of its own, as an imported file's solids do. The owner's name for it
-  (2026-11-16), and the one place "combine" is said; never "add all" or "join all".
+  (2026-11-16); with the Combine command, the only places "combine" is said; never "add all" or "join all".
 - **cut**: takes a tool volume's space out of the volumes it meets, whatever made the tool (an extrusion, a plane, a
   pushed face). A slice is a cut with a plane, not a different thing. Never "subtract", "difference", "remove material",
   "split" (for the act itself; the pieces it leaves are derived volumes).

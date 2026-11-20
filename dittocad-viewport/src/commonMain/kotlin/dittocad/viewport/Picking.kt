@@ -38,10 +38,12 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     // Where each body's faces start in the scene's order, and the bodies with faces in a tree of their boxes: a ray asks
-    // after the bodies it passes through, not after every body there is.
-    private val starts: IntArray = bodies.runningFold(0) { at, body -> at + body.faces.count }.toIntArray()
-    private val drawn: IntArray = bodies.indices.filter { bodies[it].bounds != null }.toIntArray()
-    private val bodyTree = BoxTree(drawn.map { checkNotNull(bodies[it].bounds) })
+    // after the bodies it passes through, not after every body there is. Made as the first ray comes, never as the
+    // picking is made: each step of a drag draws anew, and nothing is picked meanwhile (the RC buggy's thousands of
+    // volumes, half a megabyte a step on the window's thread, 2026-11-19).
+    private val starts: IntArray by lazy { bodies.runningFold(0) { at, body -> at + body.faces.count }.toIntArray() }
+    private val drawn: IntArray by lazy { bodies.indices.filter { bodies[it].bounds != null }.toIntArray() }
+    private val bodyTree by lazy { BoxTree(drawn.map { checkNotNull(bodies[it].bounds) }) }
 
     /**
      * A mesh's faces, each by its place in the mesh, bounded, in a tree a ray finds those it passes through by: bounded

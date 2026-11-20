@@ -169,6 +169,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
     // Where the text begins across the box: it stands at the box's end, as a value does.
     var box by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var text by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // A name lit under Ctrl shows the hand over the text's own caret; otherwise the buttons at the box's end keep theirs.
     val ctrlClicks = Modifier.pointerInput(Unit) {
         awaitPointerEventScope {
             while (true) {
@@ -181,7 +182,7 @@ internal fun ValueBox(edit: ValueEdit, modifier: Modifier, look: FieldLook) {
                 }
             }
         }
-    }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = true)
+    }.pointerHoverIcon(if (lit != null) PointerIcon.Hand else PointerIcon.Text, overrideDescendants = lit != null)
     edit.session = LocalValueSession.current
     // What is typed is taken live once typing pauses.
     LaunchedEffect(edit, edit.value.text, edit.focused) {

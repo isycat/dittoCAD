@@ -171,6 +171,10 @@ class LargeAssemblyWorkTest {
             val made = windowMade.filter { it !in firsts && it.within(costliest) }
             appendLine("### Where the costliest frame's bytes went, sampled: ${made.sumOf { it.getLong("weight") } / KB} KB")
             append(tally(made) { it.getLong("weight") / KB })
+            // Over the whole phase too: a frame's few samples weigh as much as each made, a phase's many tell more truly.
+            val phaseMade = windowMade.filter { it !in firsts && it.within(span) }
+            appendLine("### Where the phase's bytes went, sampled: ${phaseMade.sumOf { it.getLong("weight") } / KB} KB")
+            append(tally(phaseMade) { it.getLong("weight") / KB })
             val worked = events.filter {
                 it.eventType.name == SAMPLES && it.getThread("sampledThread")?.javaThreadId in windows && it.within(span)
             }

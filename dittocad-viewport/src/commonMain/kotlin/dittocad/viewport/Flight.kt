@@ -47,10 +47,12 @@ fun Camera.flown(motion: SixAxis, seconds: Double, pivot: Vec3, flight: Flight =
     val pan = sense * Flight.PAN_RATE * flight.panZoomSpeed * seconds
     val zoom = sense * Flight.ZOOM_RATE * flight.panZoomSpeed * seconds
     val turned = if (pushed.rz == 0.0 && pushed.rx == 0.0) this else orbitedAbout(pivot, pushed.rz * turn, pushed.rx * turn)
-    // Panned in view heights at the target, as a drag in a view one pixel tall: across the screen, and up and down the
-    // model's Z, never the tilted screen's up (owner, 2026-11-19).
-    val across = if (pushed.tx == 0.0) turned else turned.panned(pushed.tx * pan, 0.0, 1)
-    val panned = if (pushed.tz == 0.0) across else across.raised(pushed.tz * pan, 1)
+    // Panned in view heights at the pivot's depth, as a drag in a view one pixel tall: across the screen, and up and down
+    // the model's Z, never the tilted screen's up (owner, 2026-11-19). The pivot is what it turns and zooms about, so a
+    // push moves what is there as fast however the view came where it is.
+    val depth = turned.depthOf(pivot).takeIf { it > Camera.NEAR } ?: turned.distance
+    val across = if (pushed.tx == 0.0) turned else turned.panned(pushed.tx * pan, 0.0, 1, depth)
+    val panned = if (pushed.tz == 0.0) across else across.raised(pushed.tz * pan, 1, depth)
     if (pushed.ty == 0.0) return panned
     val factor = exp(-pushed.ty * zoom)
     return panned.copy(target = pivot + (panned.target - pivot) * factor, distance = panned.distance * factor)
@@ -75,7 +77,7 @@ private fun dominant(motion: SixAxis): SixAxis =
  * Moved along the world's vertical, not the screen's up, as far as a drag of [dy] pixels up a view [height] pixels tall
  * pans it: what is at the target goes up or down the model's Z however the view is tilted.
  */
-private fun Camera.raised(dy: Double, height: Int): Camera {
-    val perPixel = 2.0 * tan(fieldOfView / 2) * distance / height
+private fun Camera.raised(dy: Double, height: Int, depth: Double): Camera {
+    val perPixel = 2.0 * tan(fieldOfView / 2) * (if (orthographic) distance else depth) / height
     return copy(target = target + turned(turn, Vec3(0.0, 0.0, 1.0)) * (dy * perPixel))
 }

@@ -1,7 +1,11 @@
 package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.viewport.Ray
+import dittocad.viewport.lookingAt
+import kotlin.math.abs
 
 /** When the size handles of a selected volume or element show: always, only near the pointer, or never; the move handle always does. */
 enum class HandleShow { ALWAYS, NEAR, OFF }
@@ -30,3 +34,33 @@ private fun pointedAt(aim: Aim, at: Offset): Vec3? {
     val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
     return aim.picking.hitAt(ray)?.let { (_, distance) -> ray.origin + ray.direction * distance }
 }
+
+/**
+ * What the view shows under pixel [at]: where its ray first meets a volume, else where it meets the world's ground (the
+ * plane the grid lies on), the model drawn from where [session]'s view stands; null over neither. Pans, zooms and the
+ * view's own centre go by it, so the view behaves the same wherever it is, however it came there.
+ */
+internal fun lookedAt(session: Session, aim: Aim, at: Offset): Vec3? {
+    val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+    aim.picking.hitAt(ray)?.let { (_, along) -> return ray.origin + ray.direction * along }
+    return groundAlong(session.viewFrame(), ray)
+}
+
+/** Where [ray], in the frame the model is drawn in, carried into the world by [frame], meets the world's ground; null where it never does. */
+internal fun groundAlong(frame: Transform, ray: Ray): Vec3? {
+    val (origin, direction) = frame.point(ray.origin) to frame.direction(ray.direction)
+    val along = direction.z.takeIf { abs(it) > GRAZING }?.let { -origin.z / it }?.takeIf { it >= ray.from } ?: return null
+    return ray.origin + ray.direction * along
+}
+
+/**
+ * The view's camera, as it is, looking at what is at the middle of the view ([Camera.lookingAt]): its target is what is
+ * there, not a point a pan, a zoom or a turn left behind. Over nothing at all it is left as it is.
+ */
+internal fun Session.lookingAtMiddle(aim: Aim) {
+    val middle = Offset(aim.size.first / 2f, aim.size.second / 2f)
+    lookedAt(this, aim, middle)?.let { view.camera = view.camera.lookingAt(it) }
+}
+
+// How near level a line of sight may run and still meet the ground.
+private const val GRAZING = 1e-9

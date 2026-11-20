@@ -823,7 +823,7 @@ private fun piecesOf(
     edits: List<Feature>,
 ): List<ListRow> {
     // A piece is a volume, never a tool's: named as the model names volumes.
-    val bodyName = { body: String -> Names.ofBody(at.part, BodyId(body), at.evaluation.derived) }
+    val bodyName = { body: String -> Names.ofBody(at.part, BodyId(body), at.evaluation.derived, at.evaluation) }
     fun pieceRows(piece: BodyId, at: Int): List<ListRow> = listOf(ListRow.OfPiece(piece, bodyName(piece.value), at)) +
         edits.filter { pieceOf(it) == piece }.map { ListRow.OfVolume(it.id, at + 1) }
     return pieces.groupBy { (id, derivation) -> derivation.side?.let { derivation.from to it } ?: id }
@@ -1210,7 +1210,7 @@ internal fun Session.retargetedWords(feature: Feature, change: TargetChange): St
         null -> "splits"
         else -> "acts on"
     }
-    val names = { bodies: List<BodyId> -> bodies.joinToString { Names.quotedBody(part, it, evaluation.derived) } }
+    val names = { bodies: List<BodyId> -> bodies.joinToString { "\"${Names.ofBody(part, it, evaluation.derived, evaluation)}\"" } }
     return listOfNotNull(
         change.gained.takeIf { it.isNotEmpty() }?.let { "now $verb ${names(it)} too" },
         change.lost.takeIf { it.isNotEmpty() }?.let { "no longer $verb ${names(it)}" },

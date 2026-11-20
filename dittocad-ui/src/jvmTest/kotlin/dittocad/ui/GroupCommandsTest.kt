@@ -44,7 +44,7 @@ class GroupCommandsTest {
         }
         waitForIdle()
         assertEquals(Selection.Rows(listOf(Selection.Feature(plate), Selection.Element(boss))), bracket.view.selection)
-        onNode(hasContentDescription("Group into a new element (Ctrl+G)")).assertExists()
+        onNode(hasContentDescription("Combine (Ctrl+G)")).assertExists()
         onNode(hasContentDescription("Ungroup (Ctrl+Alt+G)")).assertExists()
         assertTrue(workspace.runKeys("Ctrl+G"))
         waitForIdle()

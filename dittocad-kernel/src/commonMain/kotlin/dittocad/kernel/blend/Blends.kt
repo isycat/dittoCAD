@@ -21,6 +21,7 @@ import dittocad.kernel.geometry.TWO_PI
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -325,7 +326,13 @@ private class BlendBuild(
         // An edge the ball rolls on across, or one blended itself, is no edge for a ball to run into: what is made is checked.
         val rolledAcross = past.values.flatMap { it.ends.keys }.toSet() + chosen + pastStrips.keys
         val handed = joints.filterValues { joint -> joint.contacts.keys.map { it.first }.distinct().size > 1 }.keys
-        balls.values.forEach { it.requireRoom(rolledAcross, handed) }
+        // A ball handed on at a corner rolls as far as the corner ends it, where it touches the faces there.
+        balls.values.forEach { ball ->
+            val endsAt = listOf(ball.edge.startVertex, ball.edge.endVertex).filter { it in handed }.associateWith { corner ->
+                joints.getValue(corner).contacts.filterKeys { it.first === ball.edge }.values.map { it.position }
+            }.filterValues { it.isNotEmpty() }.mapValues { (_, touching) -> touching.reduce(Vec3::plus) / touching.size.toDouble() }
+            ball.requireRoom(rolledAcross, handed, endsAt)
+        }
         // A face whose whole boundary closes to an apex is gone, and so is a ring a ball rolls over.
         val faces = body.faces.filter { face -> face !in buried }.filter { face ->
             !touched(face) ||

@@ -1,6 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ScrollWheel
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -19,13 +18,16 @@ class WheelZoomTest {
     fun aNotchZoomsTheViewOneStep() = uiTest {
         val session = Session(SampleModel.document(), SampleModel.TITLE)
         setContent { App(Workspace(session)) }
-        val before = session.view.camera.distance
+        val before = session.view.camera
         onNodeWithContentDescription("model view").performMouseInput {
-            moveTo(center + Offset(1f, 1f))
+            moveTo(center)
             scroll(1f, ScrollWheel.Vertical)
         }
         waitForIdle()
-        assertEquals(before * exp(STEP), session.view.camera.distance, before * 1e-9, "one notch, one step out")
+        // Away from what is under the pointer, at the middle of the view, which the view then looks at.
+        val after = session.view.camera
+        val was = before.eye.distanceTo(after.target)
+        assertEquals(was * exp(STEP), after.distance, was * 1e-6, "one notch, one step out")
     }
 
     private companion object {

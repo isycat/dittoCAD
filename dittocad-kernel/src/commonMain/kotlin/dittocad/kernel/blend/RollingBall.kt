@@ -166,17 +166,17 @@ internal class RollingBall(
      * contact, where it rolls on across them onto the next face. At an end [handed] on to another blend the ball goes no
      * further than the edge does: the other blend's has it from there.
      */
-    fun requireRoom(ended: Set<Edge> = emptySet(), handed: Set<Vertex> = emptySet()) {
+    fun requireRoom(ended: Set<Edge> = emptySet(), handed: Set<Vertex> = emptySet(), endsAt: Map<Vertex, Vec3> = emptyMap()) {
         val ends = setOf(edge.startVertex, edge.endVertex)
         val crowding = (first.edges + second.edges).filter {
             it !== edge && it !in ended && it.startVertex !in ends && it.endVertex !in ends
         }.filter { other ->
             curveSurfaceContact(other.curve, other.start, other.end, surface, tolerance).let { contact ->
                 if (contact.liesOnSurface) {
-                    liesWhereRolled(other, handed)
+                    liesWhereRolled(other, handed, endsAt)
                 } else {
                     contact.parameters.any {
-                        rolledOver(other.curve.point(it), handed)
+                        rolledOver(other.curve.point(it), handed, endsAt)
                     }
                 }
             }
@@ -197,20 +197,23 @@ internal class RollingBall(
      * runs along, lies anywhere the ball rolls: one of its ends does, or the edge passes the ball at the blended edge's
      * middle.
      */
-    private fun liesWhereRolled(other: Edge, handed: Set<Vertex>): Boolean {
-        if (listOf(other.startVertex, other.endVertex).any { rolledOver(it.position, handed) }) return true
+    private fun liesWhereRolled(other: Edge, handed: Set<Vertex>, endsAt: Map<Vertex, Vec3>): Boolean {
+        if (listOf(other.startVertex, other.endVertex).any { rolledOver(it.position, handed, endsAt) }) return true
         val passing = other.parameterOf(middle)
-        return passing > other.start && passing < other.end && rolledOver(other.curve.point(passing), handed)
+        return passing > other.start && passing < other.end && rolledOver(other.curve.point(passing), handed, endsAt)
     }
 
     /**
      * Whether [p], on the ball's tube, lies where the ball rolls: its centre's nearest point within the edge's stretch,
-     * or within a radius past either end, where the ball at the corner still reaches, but for an end [handed] on.
+     * or within a radius past either end, where the ball at the corner still reaches, but for an end [handed] on. An end
+     * handed on stops where the corner ends the ball, by where it touches the faces there ([endsAt]): a corner ball sets
+     * it back from the corner, short of where the ball would reach an edge below the corner.
      */
-    private fun rolledOver(p: Vec3, handed: Set<Vertex>): Boolean {
+    private fun rolledOver(p: Vec3, handed: Set<Vertex>, endsAt: Map<Vertex, Vec3>): Boolean {
         if (edge.isClosed) return true
         val at = { q: Vec3 -> path.parameter(q) }
-        val (from, to, middle) = Triple(at(edge.startVertex.position), at(edge.endVertex.position), at(this.middle))
+        val endOf = { corner: Vertex -> at(endsAt[corner] ?: corner.position) }
+        val (from, to, middle) = Triple(endOf(edge.startVertex), endOf(edge.endVertex), at(this.middle))
         val margin = size / maxOf(path.derivative(middle).length, tolerance.linear)
         val (atStart, atEnd) = listOf(edge.startVertex, edge.endVertex).map { if (it in handed) 0.0 else margin }
         val period = path.period

@@ -44,6 +44,7 @@ import dittocad.ui.chamferPickedEdge
 import dittocad.ui.dragPickedFace
 import dittocad.ui.editSketch
 import dittocad.ui.frame
+import dittocad.ui.handleKey
 import dittocad.ui.lifted
 import dittocad.ui.newSketch
 import dittocad.ui.selectedSketchCurves
@@ -725,7 +726,9 @@ internal class UiRun(
                         isAltPressed = altHeld,
                         nativeEvent = awt,
                     )
-                scene.sendKeyEvent(event)
+                // As the window does, a key nothing in its content took still reaches the keymap: one pressed in a menu
+                // open over it, say, which has the keyboard and takes only its own keys.
+                if (!scene.sendKeyEvent(event)) handleKey(workspace, event)
             }
             send(KeyEvent.KEY_PRESSED, KeyEventType.KeyDown)
             // As AWT hands a typed character to the window: a key event of its own, which text fields type from.

@@ -84,6 +84,7 @@ import dittocad.viewport.Picking
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
 import dittocad.viewport.annotate
+import dittocad.viewport.depthOf
 import dittocad.viewport.lockedAbout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -148,9 +149,11 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val sketching = session.view.sketch.feature
         val part = session.part
         val inPart = session.view.inPart
-        // While a sketch is open the part is its backdrop: faded, and out of the pointer's reach; so are the other parts
-        // while one is edited.
-        val reach = if (sketching == null) session.view.reacher() else PicksReach.ofBodies { false }
+        // While a sketch on a plane is open the part is its backdrop: faded, and out of the pointer's reach; so are the
+        // other parts while one is edited. A sketch in space is drawn on the model, its points held to the faces, edges and
+        // corners clicked, so the model stays in reach.
+        val inSpace = sketching != null && spaceOf(session, sketching) != null
+        val reach = if (sketching == null || inSpace) session.view.reacher() else PicksReach.ofBodies { false }
         val failed = session.failedFaces()
         val lineWidth = with(density) { EDGE_WIDTH.toPx().toDouble() }
         val pickedFeature = (session.view.selection as? Selection.Feature)?.id
@@ -231,7 +234,7 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
             session.view.modelDraws++
             val (w, h) = size.width.roundToInt().coerceAtLeast(1) to size.height.roundToInt().coerceAtLeast(1)
             val framing = Framing(session.view.camera, w, h)
-            val grid = if (session.view.grid) grids.of(framing, gridStyle) else null
+            val grid = if (session.view.grid) grids.of(framing, gridStyle, session.viewFrame()) else null
             val lit = session.view.dragging?.let(::keyOf) ?: session.view.overHandle
             val gizmo = moving.value?.takeIf { it.isNotEmpty() }?.let { gizmoOf(it, Seen(framing.camera, w, h), lit, centreColour) }
             val frame = ModelFrame(
@@ -267,7 +270,6 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         if (session.view.sketch.placing) PlacingOverlay(session.view.sketch.aimed, cameraNow, width, height)
         SizesAndHandles(session, aimNow, cameraNow, width to height, menu, grips, gestures::clickOnHandle)
         session.view.through?.let { ThroughList(session, it) }
-        RolesOverlay(session, cameraNow, width, height)
         FailureOverlay(session, cameraNow, width, height)
         if (shown.bodies.isEmpty() && sketching == null) {
             Caption(if (session.scene.bodies.isEmpty()) "Empty part" else "Every volume is hidden", Modifier.align(Alignment.Center))
@@ -726,6 +728,9 @@ private class ViewportGestures(private val session: Session, private val picture
     // The camera an orbit drag has turned to, before it locks face-on; null while none is under way.
     private var orbiting: Camera? = null
 
+    // How far along the view what a pan drag grabbed lies, found as it starts: it stays under the pointer.
+    private var grabbed: Double? = null
+
     // When the primary button went down, as the pointer's events count time, and whether it was then held still long
     // enough to list what is under it.
     private var pressedAt = 0L
@@ -844,6 +849,7 @@ private class ViewportGestures(private val session: Session, private val picture
         }
         pivot = null
         orbiting = null
+        grabbed = null
     }
 
     /**
@@ -935,7 +941,11 @@ private class ViewportGestures(private val session: Session, private val picture
         lastClickAt?.let { time - it <= configuration.doubleTapTimeoutMillis } == true &&
             (at - lastClickWhere).getDistance() <= configuration.touchSlop
 
+    // Whether the drag under way turns or moves the view, not a point, a box or a part.
+    private val movingView get() = dragging && !draggingPoint && !boxing && !sketching && draggingPart == null
+
     private fun released(button: PointerButton, at: Offset, adding: Boolean, time: Long, configuration: ViewConfiguration) {
+        val movedView = movingView
         if (draggingPoint) {
             actions.sketch()?.drop()
             draggingPoint = false
@@ -951,6 +961,8 @@ private class ViewportGestures(private val session: Session, private val picture
             if (it.begun) session.endGesture()
             if (dragging) session.offerJoint(it.part, it.snapped)
         }
+        // A view turned or moved looks at what is at its middle, whatever point the drag left the camera turning about.
+        if (movedView) session.lookingAtMiddle(picture().aim)
         draggingPart = null
         // A press held still and let go where it went down is a click as any other, to every tool (owner report 394);
         // the list of what was under it stays open, to pick something else there.
@@ -979,7 +991,12 @@ private class ViewportGestures(private val session: Session, private val picture
             orbiting = turned
             turned.lockedAbout(about)
         } else {
-            session.view.camera.panned(by.x.toDouble(), by.y.toDouble(), height)
+            val camera = session.view.camera
+            val depth = grabbed ?: run {
+                val aim = picture().aim
+                (lookedAt(session, aim, start)?.let(camera::depthOf)?.takeIf { it > 0 } ?: camera.distance).also { grabbed = it }
+            }
+            camera.panned(by.x.toDouble(), by.y.toDouble(), height, depth)
         }
     }
 
@@ -1263,7 +1280,11 @@ private class ViewportGestures(private val session: Session, private val picture
     private fun zoom(wheel: Float, at: Offset, width: Int, height: Int) {
         // 3DxWare turns a cap tilted in an app it has no profile for into wheel notches too: the cap moves the view already.
         if (actions.flying()) return
-        session.view.camera = session.view.camera.zoomed(exp(wheel.toDouble() * ZOOM_RATE), at.x.toDouble(), at.y.toDouble(), width, height)
+        // Towards what is under the pointer, as far as it truly is: the same view zooms the same however it came there.
+        val under = lookedAt(session, picture().aim, at)
+        val factor = exp(wheel.toDouble() * ZOOM_RATE)
+        session.view.camera = session.view.camera.zoomed(factor, at.x.toDouble(), at.y.toDouble(), width, height, under)
+        session.lookingAtMiddle(picture().aim)
     }
 }
 
@@ -1323,7 +1344,7 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
                 placeHandles(session, selection.id) + movedFaceHandles(session, selection.id)
         is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
             if (session.view.faceRings) null to session.faceRingsOf(face) else faceHandles(session, face, ::of)
-        }
+        } ?: facesHandles(session, selection.faces, locked, ::of)
         // An element, or a part among the document's parts, by its location, along its own axes from its origin.
         is Selection.Element, is Selection.Part -> null to session.locationHandlesOf(session.moversOf(selection))
         else -> null
@@ -1331,6 +1352,47 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     }?.let { (maker, handles) ->
         maker to handles.map { it.lockedBy(locked).ownedIn(session, maker) }.filter { it.drags }
     }?.takeIf { it.second.isNotEmpty() }
+}
+
+/**
+ * The handles of several picked faces together, each face's as picking it alone shows them, so any of them moves: two
+ * blocks' faces picked, either block's face drags. Where the faces have different makers, each handle names its own
+ * maker in what it sets, so no one maker is needed; one that cannot name it (a script's literal) is left out.
+ */
+private fun facesHandles(
+    session: Session,
+    faces: List<FaceKey>,
+    locked: Set<String>,
+    of: (FeatureId) -> List<Handle>,
+): Pair<FeatureId?, List<Handle>>? {
+    val each = faces.mapIndexedNotNull { index, face ->
+        faceHandles(session, face, of)?.let { (maker, handles) ->
+            Triple(index, maker, handles.map { it.lockedBy(locked).ownedIn(session, maker) }.filter { it.drags })
+        }
+    }
+    if (each.isEmpty()) return null
+    val maker = each.map { it.second }.distinct().singleOrNull()
+    return maker to each.flatMap { (index, own, handles) ->
+        handles.mapNotNull { handle -> (if (maker != null || own == null) handle else handle.naming(own))?.copying(of = "$index") }
+    }
+}
+
+/** [this] handle setting its numbers of [feature] by name, so it needs no feature of its own; null where one cannot be named so. */
+private fun Handle.naming(feature: FeatureId): Handle? {
+    val terms = (moves as? Moves.Numbers)?.terms ?: return this
+    val named = terms.map { term -> term.copy(number = term.number.of(feature) ?: return null) }
+    return copying(moves = Moves.Numbers(named))
+}
+
+/** [this] number named as [feature]'s where it is a number of the feature it is set on; itself where it names its own; null where it cannot be named. */
+private fun Target.of(feature: FeatureId): Target? = when (this) {
+    is Target.Size, is Target.Origin, is Target.Point, is Target.SketchSize, is Target.SketchPoint, is Target.SketchRadius,
+    is Target.Half,
+    -> Target.Of(feature, this)
+    is Target.Control, Target.Grow -> null
+    is Target.Parameter, is Target.Of, is Target.FaceMove, is Target.Along, is Target.Spin, is Target.Location,
+    is Target.Rotation, is Target.FaceSpin,
+    -> this
 }
 
 /** [this] handle setting a parameter only where the element it sizes owns it; a shared one stays as it is (report 281). */

@@ -97,7 +97,7 @@ internal fun Session.faceTurned(document: Document, mover: Mover.Face, about: Li
 }
 
 /** The face of [mover], as a list names it. */
-internal fun Session.faceMoverName(mover: Mover.Face): String = dittocad.model.evaluation.Names.ofFace(part, mover.face.value)
+internal fun Session.faceMoverName(mover: Mover.Face): String = dittocad.model.evaluation.Names.ofFace(part, mover.face.value, evaluation)
 
 /** The one face picked, of the model, not a tool's, where no tool is open: Move carries it in the move tool. */
 internal fun Session.faceToMove(): Mover.Face? {

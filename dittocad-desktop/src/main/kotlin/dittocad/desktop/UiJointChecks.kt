@@ -34,7 +34,7 @@ internal const val JOINT_OFFER_CHECK = "joint-offer"
 internal const val HINGE_CHECK = "hinge"
 
 /** A plate with a hole and a pin, [PIN], standing apart, opened and looked at whole from the iso view. */
-private fun UiRun.plateAndPin(): Session {
+internal fun UiRun.plateAndPin(): Session {
     val session = step("a plate with a hole and a pin apart") {
         val document = Document().updatingPart(PartId("P1")) { part ->
             part.adding("plate", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "10 mm")).first
@@ -95,7 +95,7 @@ private fun UiRun.round(session: Session, part: PartId): FaceKey = step("the rou
 private fun UiRun.pinAxis(session: Session): Vec3 = (round(session, PIN).face.surface as Cylinder).frame.origin
 
 /** [part]'s flat face named [face], as drawn. */
-private fun UiRun.flat(session: Session, part: PartId, face: String): FaceKey = step("${part.value}'s $face") {
+internal fun UiRun.flat(session: Session, part: PartId, face: String): FaceKey = step("${part.value}'s $face") {
     session.view.drawing.scene.faces.firstOrNull { it.face.name.value == face && session.view.drawing.partOf(it.body) == part }
 } ?: fail("$name: ${part.value} has no face $face")
 
@@ -191,7 +191,7 @@ internal fun UiRun.jointOffer(): String {
 }
 
 /** The last value box [field] of the inspector clicked, [typed] typed and Enter. */
-private fun UiRun.typeInto(field: String, typed: String) {
+internal fun UiRun.typeInto(field: String, typed: String) {
     val tag = "$NUMBER_FIELD:$field"
     if (!settles("the inspector's $field", INSPECTOR_WAIT_SECONDS) {
             nodesTagged(tag).isNotEmpty()
@@ -284,7 +284,7 @@ internal fun UiRun.hinge(): String {
 }
 
 /** The inspector's option or button showing [text] clicked, the inspector scrolled down until it shows it. */
-private fun UiRun.clickInInspector(text: String) {
+internal fun UiRun.clickInInspector(text: String) {
     if (!settles("the inspector's $text", INSPECTOR_WAIT_SECONDS) { boundsOfText(INSPECTOR_PANEL, text) != null }) {
         fail("$name: the inspector shows no $text")
     }
@@ -300,7 +300,7 @@ private fun UiRun.clickInInspector(text: String) {
     fail("$name: the inspector's $text cannot be scrolled into view")
 }
 
-private val PIN = PartId("P2")
+internal val PIN = PartId("P2")
 private const val FREEDOM = "Slides along Z, turns about Z"
 private const val HOLE_X = 20.0
 private const val HOLE_Y = 20.0

@@ -270,7 +270,7 @@ fun namesOf(session: Session, selection: Selection.Bodies): String = selection.i
  * by the name its program declared, the feature that made it, or for a piece of a split, what it came from and its side.
  */
 fun bodyName(session: Session, body: String): String = toolOf(body)?.let { Names.of(session.part, it) }
-    ?: Names.ofBody(session.part, BodyId(body), session.evaluation.derived)
+    ?: Names.ofBody(session.part, BodyId(body), session.evaluation.derived, session.evaluation)
 
 /**
  * The faces this definition changes in place, by name, which keep the names the features that made them gave them: a

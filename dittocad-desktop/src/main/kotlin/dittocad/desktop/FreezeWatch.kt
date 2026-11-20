@@ -25,6 +25,11 @@ private const val NANOS_IN_MILLI = 1_000_000L
  * Every [askEvery] it hands the window's thread ([ask]) a note to answer, which costs it nothing it would notice. When
  * one goes unanswered for [stalledAfter], the stacks are written; again each [againAfter] it stays so, [mostTold] times
  * at most for one freeze; and once it answers, how long it was held. Only looks at the threads while one is held.
+ *
+ * A hold too short for the stacks, as a frame of half a second, is sampled instead: from [sampleAfter] on, the window's
+ * thread's stack is read each [sampleEvery], and a hold of [sampledFrom] or more writes where those samples found it, by
+ * our own methods and by where it stood (2026-11-20, frames of 300 and 770 ms on the RC buggy left nothing: under a
+ * second, none was written).
  */
 internal class FreezeWatch(
     folder: Path,
@@ -33,6 +38,9 @@ internal class FreezeWatch(
     private val stalledAfter: Long = 1_000L,
     private val againAfter: Long = 5_000L,
     private val mostTold: Int = 6,
+    private val sampleAfter: Long = 100L,
+    private val sampleEvery: Long = 5L,
+    private val sampledFrom: Long = 250L,
 ) : AutoCloseable {
     private val file: File = folder.resolve(FREEZES).also {
         Files.createDirectories(folder)
@@ -75,26 +83,39 @@ internal class FreezeWatch(
                 )
             }
             if (handed.isFailure) return
-            // When the stacks are next written while the note waits.
-            var due = start + stalledAfter
-            var times = 0
-            var gcBefore = collected()
-            while (watching && answered < asked) {
-                if (times < mostTold && now() >= due) {
-                    val gc = collected()
-                    tell(now() - start, gc - gcBefore)
-                    gcBefore = gc
-                    due = now() + againAfter
-                    times++
-                }
-                sleep(askEvery / 2)
-            }
-            if (times > 0) {
-                val line = "window thread answered again after ${now() - start} ms"
-                append(line)
-                System.err.println("${Instant.now()} $line")
-            }
+            waitedOut(start)
             sleep(askEvery)
+        }
+    }
+
+    /** Waits until the note handed over at [start] is answered, telling of the hold while it lasts and once it ends. */
+    private fun waitedOut(start: Long) {
+        // When the stacks are next written while the note waits.
+        var due = start + stalledAfter
+        var times = 0
+        val gcAtAsk = collected()
+        var gcBefore = gcAtAsk
+        val samples = HeldSamples()
+        while (watching && answered < asked) {
+            if (times < mostTold && now() >= due) {
+                val gc = collected()
+                tell(now() - start, gc - gcBefore)
+                gcBefore = gc
+                due = now() + againAfter
+                times++
+            }
+            val sampling = now() - start >= sampleAfter
+            if (sampling) windowThread?.let { samples.take(it) }
+            sleep(if (sampling) sampleEvery else askEvery / 2)
+        }
+        val held = now() - start
+        if (times > 0) {
+            val line = "window thread answered again after $held ms"
+            append(line)
+            System.err.println("${Instant.now()} $line")
+        }
+        if (held >= sampledFrom && samples.count > 0) {
+            append(samples.told("=== ${Instant.now()} window thread held $held ms; collector ${collected() - gcAtAsk} ms of it"))
         }
     }
 
@@ -142,5 +163,35 @@ internal class FreezeWatch(
     private companion object {
         // How long closing waits for the watch to end, in milliseconds.
         const val CLOSING = 1_000L
+    }
+}
+
+/** Where a held window thread's stack was found, sample by sample: by each of our methods, and by the frame it stood in. */
+private class HeldSamples {
+    private val within = HashMap<String, Int>()
+    private val stood = HashMap<String, Int>()
+
+    var count = 0
+        private set
+
+    fun take(thread: Thread) {
+        val stack = thread.stackTrace.takeIf { it.isNotEmpty() } ?: return
+        count++
+        stood.merge("${stack[0].className}.${stack[0].methodName}", 1, Int::plus)
+        stack.filter { it.className.startsWith(OURS) }.map { "${it.className.substringAfterLast('.')}.${it.methodName}" }
+            .distinct().forEach { within.merge(it, 1, Int::plus) }
+    }
+
+    fun told(heading: String): String = buildString {
+        appendLine("$heading; sampled $count times")
+        appendLine("Ours, with all within each:")
+        within.entries.sortedByDescending { it.value }.take(SHOWN).forEach { appendLine("    ${it.value} ${it.key}") }
+        appendLine("Where it stood:")
+        stood.entries.sortedByDescending { it.value }.take(SHOWN).forEach { appendLine("    ${it.value} ${it.key}") }
+    }
+
+    private companion object {
+        const val OURS = "dittocad."
+        const val SHOWN = 20
     }
 }

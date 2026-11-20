@@ -26,7 +26,9 @@ internal fun BSplineSurface.foldsOffset(distance: Double): Boolean {
 private fun BSplineSurface.turnsAt(uv: Vec2): List<Double>? {
     val at = curved(uv)
     val cross = at.du cross at.dv
-    if (cross.length <= FLAT * at.du.length * at.dv.length) return null
+    // At a pole one derivative is gone: the net closes to a point there, whose turns are those of the points round it.
+    val (shorter, longer) = listOf(at.du.length, at.dv.length).sorted()
+    if (shorter <= FLAT * longer || cross.length <= FLAT * at.du.length * at.dv.length) return null
     val normal = cross.normalized()
     val (e, f, g) = Triple(at.du dot at.du, at.du dot at.dv, at.dv dot at.dv)
     val (l, m, n) = Triple(at.duu dot normal, at.duv dot normal, at.dvv dot normal)

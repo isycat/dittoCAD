@@ -67,7 +67,16 @@ class Handle(
     val ring: Boolean = false,
     /** The locked parameter it would set, where it sets one: shown and held, it changes nothing until that is unlocked. */
     val locked: String? = null,
+    /** Which of several picks it stands on, where each shows handles of its own that may share a [name]; null for one. */
+    val of: String? = null,
 ) {
+    /** What a press takes it by, and lights it by: its [name], told apart from another pick's handle of that name. */
+    val key: String get() = of?.let { "$name $it" } ?: name
+
+    /** The same handle, setting [moves] and standing on pick [of]. */
+    fun copying(moves: Moves = this.moves, of: String? = this.of): Handle =
+        Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of)
+
     /** The parameter it sets, where it sets one: what its size is shown as, "thickness = 20". */
     val parameter: String? get() = (moves as? Moves.Numbers)?.terms?.firstNotNullOfOrNull { (it.number as? Target.Parameter)?.name }
 
@@ -100,12 +109,12 @@ class Handle(
     fun carried(motion: Transform): Handle = Handle(
         name, motion.point(at), motion.direction(direction), length, moves,
         axis?.let { (on, along) -> motion.point(on) to motion.direction(along) }, start, lying?.let(motion::direction), free, gizmoAxis,
-        reach, says, ring,
+        reach, says, ring, of = of,
     )
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =
-        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring)
+        Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, of = of)
 }
 
 /**

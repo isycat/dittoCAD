@@ -67,12 +67,12 @@ private fun Session.suppressedMaker(face: String) = part.featureOrNull(makerOf(F
 
 /** The fixes that point [feature] at a face the user picks, in place of each face it reads, or is linked to, that is gone. */
 internal fun Session.replaceFaceFixes(feature: Feature): List<Fix> = goneFacesOf(feature).map { gone ->
-    Fix("Pick a face in place of ${Names.ofFace(part, gone.value)}") {
+    Fix("Pick a face in place of ${Names.ofFace(part, gone.value, evaluation)}") {
         view.pickingFace = feature.id
         view.replacingFace = gone
     }
 } + goneLinksOf(feature).map { gone ->
-    Fix("Pick a face in place of ${Names.ofFace(part, gone.made)}") {
+    Fix("Pick a face in place of ${Names.ofFace(part, gone.made, evaluation)}") {
         view.pickingFace = feature.id
         view.replacingLink = gone
     }
@@ -114,5 +114,5 @@ internal fun Session.pausedWhy(feature: Feature): String? {
     val gone = goneFacesOf(feature).map { it.value } + goneLinksOf(feature).map { it.made }
     val first = gone.firstOrNull() ?: return null
     val more = if (gone.size > 1) " and ${gone.size - 1} more" else ""
-    return "paused: ${Names.ofFace(part, first)}$more is gone"
+    return "paused: ${Names.ofFace(part, first, evaluation)}$more is gone"
 }

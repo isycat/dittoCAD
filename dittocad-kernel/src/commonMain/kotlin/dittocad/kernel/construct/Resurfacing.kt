@@ -1432,7 +1432,7 @@ private fun meetingIn(
     val followed = through?.let(::listOf)
         ?: fromCorner(edge, surfaces, start to end, within)?.let { listOfNotNull(it.takeIf(alone)?.also(within.followed::add)) }
     if (followed != null) return followed to emptySet()
-    val meeting = intersect(first, second, within.tolerance, within.region, within.going) as? SurfaceIntersection.Curves
+    val meeting = intersect(first, second, within.tolerance, within.region, going = within.going) as? SurfaceIntersection.Curves
     return meeting?.curves.orEmpty() to meeting?.touching.orEmpty().toSet()
 }
 
