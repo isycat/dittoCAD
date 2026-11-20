@@ -69,8 +69,9 @@ internal fun UiRun.featureRow(text: String): Rect = step("finding $text's row") 
 /** [node] and every node under it. */
 internal fun within(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::within)
 
-/** The text [node] shows, if any. */
+/** The text [node] shows, if any: its words, or for an icon alone the name it is read by, as its tooltip gives it. */
 internal fun textIn(node: SemanticsNode): String? = node.config.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+    ?: node.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
 
 private const val PLANE = "middle"
 private const val HALF_HEIGHT = 10

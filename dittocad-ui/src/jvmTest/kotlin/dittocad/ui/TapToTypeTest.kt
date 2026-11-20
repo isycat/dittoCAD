@@ -23,7 +23,8 @@ import kotlin.test.assertEquals
 /**
  * Owner report 629, a radius that could not be typed: a round face of
  * a solid read from a file, which no number sizes: a tap on its handle, or a click on its radius, opens the radius to
- * type, and the radius typed moves the face to it; a flat face's tap opens the distance to move it.
+ * type, and the radius typed moves the face to it; a flat face's tap opens the distance it stands from where the file
+ * put it, which moves the post's own top.
  */
 @OptIn(ExperimentalTestApi::class)
 class TapToTypeTest {
@@ -45,8 +46,8 @@ class TapToTypeTest {
 
     private fun height() = session.scene.bodies.maxOf { shown -> shown.body.vertices.maxOf { it.position.z } }
 
-    private fun ComposeUiTest.tapHandle() {
-        onNodeWithTag("$DRAG_HANDLE:${HandleName.FACE_MOVE}").performMouseInput {
+    private fun ComposeUiTest.tapHandle(name: String = HandleName.FACE_MOVE) {
+        onNodeWithTag("$DRAG_HANDLE:$name").performMouseInput {
             moveTo(center)
             press()
             release()
@@ -66,7 +67,7 @@ class TapToTypeTest {
     ) {
         SizeField.RADIUS.label
     } else {
-        HandleName.FACE_MOVE
+        HandleName.DISTANCE
     }
 
     @Test
@@ -99,9 +100,10 @@ class TapToTypeTest {
         session.view.select(Selection.Faces(listOf(top())))
         setContent { App(Workspace(session)) }
         waitForIdle()
-        tapHandle()
+        tapHandle(HandleName.DISTANCE)
         type("5")
         assertEquals(HIGH + 5.0, height(), 1e-6, "the top moved out by the distance typed")
+        assertEquals(1, session.part.features.size, "the post's own top moved, nothing added (report 470)")
     }
 
     private companion object {

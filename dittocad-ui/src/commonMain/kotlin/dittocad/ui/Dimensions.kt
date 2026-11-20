@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -87,7 +88,8 @@ const val SIZE_EDITOR = "size-editor"
 /**
  * Sizes drawn at the geometry they measure, as drawings dimension a part: a length beside its edge with extension
  * lines and arrows, a diameter across its circle, a radius from its centre, an area in its face. Each reads in the
- * colour of its arrows, with no chip behind it, parallel to its arrow and upright: in a gap in the middle of an arrow
+ * colour of its arrows, with no chip behind it: grey for [annotations], which only say what is there, the sizes' own
+ * colour for [live] ones, being set now by a drag or a tool, and [driven] ones, which are edited; parallel to its arrow and upright: in a gap in the middle of an arrow
  * long enough to hold it, beside a shorter one. Lengths go without the part's unit. A size that would lie under one of
  * [avoid]'s points is moved clear of it, and one whose text would stand under what [covered] holds, the panels over the
  * viewport, moved clear of them where it can be. The [driven] sizes, those a definition drives, are edited on the model: a
@@ -103,6 +105,7 @@ fun Dimensions(
     camera: Camera,
     width: Int,
     height: Int,
+    live: List<Annotation> = emptyList(),
     driven: List<DrivenSize> = emptyList(),
     check: (DrivenSize) -> (String) -> FieldCheck = { { text -> FieldCheck.Valid(null, text.trim()) } },
     onSet: (DrivenSize, String) -> Unit = { _, _ -> },
@@ -122,19 +125,24 @@ fun Dimensions(
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val text = MaterialTheme.typography.labelMedium.copy(shadow = halo(colors.background))
-    val style = Style(colors.primary, text.copy(color = colors.primary), measurer)
     val project = { p: Vec3 -> camera.project(p, width, height)?.pixel?.let { Offset(it.x.toFloat(), it.y.toFloat()) } }
-    val clear = with(density) { Clear(avoid, CLEAR.toPx(), HANDLE_REACH.toPx(), sightOf(camera)) }
-    val all = annotations + driven.map { it.annotation }
-    // Every size on the model is drawn alike, measured or driven, length or angle: one look, one kind (owner, 2026-11-20).
-    val styles = all.map { style }
+    val sight = sightOf(camera)
+    val clear = with(density) { Clear(avoid, CLEAR.toPx(), HANDLE_REACH.toPx(), sight) }
+    val shown = (annotations + live).map { seenSquare(it, sight) }
+    val all = shown + driven.map { seenSquare(it.annotation, sight) }
+    // One look for one kind: a size that can be typed into or dragged, or one being set now, in the sizes' colour; one
+    // that only says what is there, grey, the colour of what cannot be acted on.
+    val looks = SizeLook.entries.associateWith { look ->
+        Style(lineColour(look, colors), text.copy(color = textColour(look, colors)), measurer)
+    }
+    val styles = SizeLook.of(annotations.size, live.size, driven.size).map(looks::getValue)
     // A value that follows another, a parameter or a link, is marked so before its text (report 629's batch).
     val names = LocalParameterNames.current
     val linked = driven.map { it.drive != null || NAME.findAll(it.expression).any { name -> name.value in names } }
     val mark = with(density) { (SIZE_MARK + LINK_SPACE).roundToPx() }
     val sizes = all.mapIndexed { index, annotation ->
         styles[index].size(annotation.text).let {
-            if (linked.getOrNull(index - annotations.size) ==
+            if (linked.getOrNull(index - shown.size) ==
                 true
             ) {
                 IntSize(it.width + mark, it.height)
@@ -163,11 +171,11 @@ fun Dimensions(
         // own colour over that, so it reads on a light face, a dark one or one picked.
         val outline = OVERLAY_OUTLINE.toPx()
         listOf(styles.map { it.outlined(outline) }, styles).forEach { drawn ->
-            annotations.forEachIndexed { index, annotation -> places[index]?.let { drawLabel(annotation.text, it, drawn[index]) } }
+            shown.forEachIndexed { index, annotation -> places[index]?.let { drawLabel(annotation.text, it, drawn[index]) } }
         }
     }
     driven.forEachIndexed { index, size ->
-        val place = places[annotations.size + index] ?: return@forEachIndexed
+        val place = places[shown.size + index] ?: return@forEachIndexed
         val centre by rememberUpdatedState(place.centre)
         Centred(place.centre) {
             if (editing == size.key) {
@@ -177,14 +185,14 @@ fun Dimensions(
             } else if (passive) {
                 SizeText(
                     size.annotation.text,
-                    styles[annotations.size + index],
+                    styles[shown.size + index],
                     linked[index],
                     Modifier.rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").padding(horizontal = 2.dp),
                 )
             } else {
                 SizeText(
                     size.annotation.text,
-                    styles[annotations.size + index],
+                    styles[shown.size + index],
                     linked[index],
                     Modifier.then(size.move?.let { dragged(size.key, it) { centre } } ?: Modifier)
                         .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
@@ -207,6 +215,44 @@ fun Dimensions(
             }
         }
     }
+}
+
+/** How a size on the model looks, by what can be done with it. */
+enum class SizeLook {
+    /** Typed into or dragged where it is drawn, or being set now by a drag or a tool: in the sizes' own colour. */
+    INTERACTIVE,
+
+    /** Only says what is there: grey, the colour of what cannot be acted on. */
+    INFORMATION,
+    ;
+
+    companion object {
+        /** The looks of [shown] sizes that only say what is there, then [live] ones being set now, then [driven] ones to edit. */
+        fun of(shown: Int, live: Int, driven: Int): List<SizeLook> = List(shown) { INFORMATION } + List(live + driven) { INTERACTIVE }
+    }
+}
+
+/** The colour of the lines and arrows of a size that looks as [look] says, in [colors]. */
+internal fun lineColour(look: SizeLook, colors: ColorScheme): Color = when (look) {
+    SizeLook.INTERACTIVE -> colors.primary
+    SizeLook.INFORMATION -> colors.outline
+}
+
+/** The colour of the text of a size that looks as [look] says, in [colors]: grey that still reads, for one only shown. */
+internal fun textColour(look: SizeLook, colors: ColorScheme): Color = when (look) {
+    SizeLook.INTERACTIVE -> colors.primary
+    SizeLook.INFORMATION -> colors.onSurfaceVariant
+}
+
+/**
+ * [annotation] as it is drawn seen from [facing]: a whole circle's radius not put anywhere by hand runs to the side of
+ * the circle square to the view, so it shows its full length; anything else as it is.
+ */
+internal fun seenSquare(annotation: Annotation, facing: (Vec3) -> Vec3): Annotation {
+    val radius = annotation as? Annotation.Radius ?: return annotation
+    val axis = radius.round?.takeIf { radius.label == null } ?: return annotation
+    val sideways = (axis cross facing(radius.centre)).takeIf { it.length > SQUARE_LEAST } ?: return annotation
+    return radius.copy(to = radius.centre + sideways.normalized() * radius.centre.distanceTo(radius.to))
 }
 
 /** A driven size's [text] in [style], after a link mark where it is [linked]: it follows a parameter or a link. */
@@ -505,7 +551,7 @@ internal class SpanLine(
 
 /**
  * Where [span] is drawn, as [project] puts it on the screen and seen as [facing] says from where it is: on its
- * geometry, or set off beside it; null where its line is too short on the screen to read. A size is set off in the
+ * geometry, or set off beside it; null only where its ends are too near on the screen to tell apart. A size is set off in the
  * plane it lies in, turning square to its line as that plane is seen edge-on, to the side its set-off shows on; within
  * a sliver of edge-on, where that side no longer shows, it goes over, quickly but smoothly, to the side the plane faces
  * out of the part, so it lies neither on the part nor on its edge.
@@ -516,10 +562,10 @@ internal fun spanLine(span: Annotation.Span, project: (Vec3) -> Offset?, density
         val to = project(span.to) ?: return null
         val along = to - from
         val length = along.getDistance()
+        // Only a size whose ends cannot be told apart on the screen is left out: however far it is turned toward the
+        // line of sight, one that still shows its length is drawn, its arrows pointing in from outside where it is short.
         if (length < MIN_SPAN.toPx()) return null
-        // Seen nearly end on, a size is far shorter on the screen than it is, and says nothing: it is not drawn.
         val sight = facing((span.from + span.to) * HALF)
-        if (((span.to - span.from).normalized() cross sight.normalized()).length < END_ON) return null
         val square = Offset(-along.y, along.x) / length
         // Dragged, the line runs through where its text was put, set off as far from the geometry as that is.
         span.label?.let(project)?.let { label ->
@@ -956,11 +1002,12 @@ private const val DEGREES_PER_RADIAN = 180.0
 private const val QUARTER = 90f
 private const val HALF_TURN = 180f
 
-// A size whose line on the screen is so short its ends cannot be told apart is not drawn; so is one seen within this
-// of end on (the sine of the angle between it and the line of sight), whatever its length there. A line too short to
-// hold its two arrows this far apart has them point in from outside, each on a tail this long past it.
+// A size whose line on the screen is so short its ends cannot be told apart is not drawn. A line too short to hold its
+// two arrows this far apart has them point in from outside, each on a tail this long past it.
 private val MIN_SPAN = 4.dp
-private const val END_ON = 0.25
+
+// A circle seen this nearly along its axis (the sine between them) has no side square to the view to tell from another.
+private const val SQUARE_LEAST = 1e-9
 
 private val GAP = 28.dp
 

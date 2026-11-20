@@ -155,7 +155,7 @@ internal const val STATE_ROW = 4096
 
 /**
  * Texels each face has there: its own colour and opacity, its mark's colour and weight, the colour it glows in and how
- * metallic it is, then how rough, how much its mark tints its edges and how strong its glow is.
+ * metallic it is, then how rough, how much its mark tints its edges, how strong its glow is and how much its lines show.
  */
 internal const val TEXELS_PER_FACE = 4
 
@@ -445,8 +445,8 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     val slots = if (batched) texture2d(SLOTS, isUnfilterable = true) else null
     val lines = if (pulled) storage<KslFloat4>(LINES) else null
     val visible = if (pulled) storage<KslInt1>(VISIBLE) else null
-    val idA = interStageInt1()
-    val idB = interStageInt1()
+    // The faces the line is between.
+    val (idA, idB) = interStageInt1() to interStageInt1()
     val shows = interStageFloat1(interpolation = KslInterStageInterpolation.Flat)
     // Across the strip as the screen has it: a strip as wide in pixels at both ends is no flat strip in space.
     val across = interStageFloat1(interpolation = KslInterStageInterpolation.NoPerspective)
@@ -491,7 +491,8 @@ internal fun lineShader(batched: Boolean = false, pulled: Boolean = false) = Ksl
     }
     fragmentStage {
         main {
-            colorOutput(edgeColour(states, idA.output, idB.output, edges), cover(width, across.output) * shows.output)
+            val (a, b) = idA.output to idB.output
+            colorOutput(edgeColour(states, a, b, edges), cover(width, across.output) * shows.output * linesShown(states, a, b))
         }
     }
 }
@@ -547,6 +548,19 @@ private fun KslScopeBuilder.edgeColour(
     val mark = float4Var(mix(markA, markB, toB))
     val weight = float1Var(mix(edgeA, edgeB, toB))
     return floor(edges * LEVELS.const + (mark.rgb * LEVELS.const - edges * LEVELS.const) * weight) / LEVELS.const
+}
+
+/**
+ * How much the lines of faces [idA] and [idB] show, by [states]: the less of the two, a face fading out showing its lines
+ * as little as itself. None, id 0, shows them whole.
+ */
+private fun KslScopeBuilder.linesShown(states: KslExpression<KslColorSampler2d>, idA: KslExprInt1, idB: KslExprInt1): KslExprFloat1 {
+    fun shownOf(id: KslExprInt1): KslExprFloat1 {
+        val at = int1Var(id * TEXELS_PER_FACE.const)
+        val (x, y) = int1Var(at % STATE_ROW.const) to int1Var(at / STATE_ROW.const)
+        return float4Var(states.load(int2Value(x + 3.const, y), 0.const)).a
+    }
+    return float1Var(min(shownOf(idA), shownOf(idB)))
 }
 
 /** An end of a grid line: its place and the line's colour. */

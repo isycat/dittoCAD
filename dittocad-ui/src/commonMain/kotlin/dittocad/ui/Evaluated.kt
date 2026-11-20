@@ -3,6 +3,7 @@ package dittocad.ui
 import dittocad.kernel.math.Aabb
 import dittocad.model.document.DrawingId
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Problem
 import kotlin.time.Duration
 
 /** Every part's result, how long the run that made them took, and how much of it went on evaluating them, meshing apart. */
@@ -31,3 +32,7 @@ internal class Evaluated(
         seen to boundsSeen(parts, placing?.joined?.placements.orEmpty(), seen),
     )
 }
+
+/** Each part's failures in [result], shown: the part being edited's but those only paused, which are not filed (report 693). */
+internal fun Session.failedOf(result: Evaluated): Map<PartId, List<Problem>> =
+    result.parts.mapValues { (id, it) -> if (id == active && it.evaluation === evaluation) failedProblems() else it.evaluation.problems }

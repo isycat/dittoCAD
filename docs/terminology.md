@@ -234,6 +234,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   a spring). The document's **overlap warning threshold** is the thickness, as typed and read exactly, an overlap must be
   thicker than to be warned of: 0 mm, every overlap, until it is set. Never "interference",
   "collision", "clash" in a label.
+- **paused**: a feature that does nothing for now because a face it acts on is gone; its row says "paused: side 2 of
+  "plate" is gone". A warning, never a problem or a failure.
 - **hold menu**: the menu a long press opens: on the model, over everything that can be picked there; on a tool's
   button or key, the ways that tool can be done (for a construction tool, the ways what is picked places, and "Create
   line from ..."). A button with one carries the **hold mark**. Never "dropdown", "flyout".

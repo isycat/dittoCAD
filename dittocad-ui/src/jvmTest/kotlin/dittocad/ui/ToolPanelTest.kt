@@ -22,8 +22,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Every tool open shows its panel, with nothing selected as with something, its Apply and Cancel named with their keys
- * (owner, 2026-11-16); picking while the move tool is
+ * Every tool open shows its panel, with nothing selected as with something, its Apply and Cancel named without keys,
+ * which are in their tooltips (owner, 2026-11-20); picking while the move tool is
  * open changes what it moves, and picking nothing leaves it open and shown (docs/ux-standards.md §8).
  */
 @OptIn(ExperimentalTestApi::class)
@@ -87,17 +87,17 @@ class ToolPanelTest {
     )
 
     @Test
-    fun everyToolOpenShowsItsPanelWithApplyAndCancelNamedWithTheirKeys() = kinds.forEach { kind ->
+    fun everyToolOpenShowsItsPanelWithApplyAndCancel() = kinds.forEach { kind ->
         val fresh = ToolPanelTest()
         fresh.open(kind)
         uiTest {
             setContent { App(fresh.workspace) }
             waitForIdle()
             onNodeWithTag(TOOL_PANEL).assertIsDisplayed()
-            val apply = onNodeWithText("$APPLY (Enter)")
+            val apply = onNodeWithText(APPLY)
             apply.assertIsDisplayed()
             if (kind.applies) apply.assertIsEnabled() else apply.assertIsNotEnabled()
-            onNodeWithText("$CANCEL (Escape)").assertIsDisplayed().assertIsEnabled()
+            onNodeWithText(CANCEL).assertIsDisplayed().assertIsEnabled()
         }
         assertEquals(kind::class, fresh.sample.openTool()?.let { it::class }, "$kind is open")
         fresh.sample.cancelTool()

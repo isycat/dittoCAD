@@ -152,6 +152,26 @@ different. In the elements panel that means:
   holds it, or either part cannot change (locked, an instance, imported), the row says why while held there and
   nothing changes. One step to undo (`RowsAcrossTest`, window check `row-across`).
 
+### Grey means it cannot be used
+
+Grey is kept for what cannot be acted on. A size that can be typed into or dragged is drawn in the sizes' colour, and
+only a size that can be neither (one that is only read off the model) is drawn grey (`SizeLook`). A size measured off
+what is picked is typed into wherever a face can move to set it: a flat face's spans and radius, a straight edge's
+length, a round edge's radius, two corners' distance, several picked faces' main sizes (MeasuredSizesTypedTest,
+PickedSpansTest).
+
+### Sizes stay in sight
+
+A size is left out only where its ends fall too close together on the screen to tell apart (`MIN_SPAN`). How steeply
+it is seen never hides it on its own, and a whole circle's radius is drawn across the view, so a turn of the view never
+makes it vanish (SizeSidesTest).
+
+### Volumes without end fade out
+
+Every volume that runs on without end (an extrusion through all, the side a plane cuts away) is drawn whole as far as
+what it meets reaches, then fades out past that every way it runs on, with no hard cap or edge where its drawing ends;
+its edges stop where it stops acting (ThroughAllFadeTest, FadeTest).
+
 ### Hidden and selected is seen
 
 What is selected is always seen.
@@ -172,9 +192,17 @@ see-through and picked like a tool volume, its construction geometry as when sho
   moves is the one a link moves, a joint moves, a turn turns about the edge they share and a typed angle or distance
   moves; the point that moves is the one put on the other. No word on the model names the roles (no "Moves" or
   "Stays" tag): a typed value shows which moves as it moves it.
-- **Each picked face can be dragged.** Two or more faces picked each show their own arrow, as one picked alone does, so
-  either of two blocks moves by its face without picking it again; each arrow sets its own face's numbers and lights
-  on its own (TwoFacesPickedTest).
+- **Picked faces pull together.** Two or more faces picked each show their own arrow, as one picked alone does, on any
+  block, drawn or written as code. Dragging any arrow, or tapping it and typing its size, moves every picked face as
+  far along its own normal, parallel or not: each by what moves it alone (its block's size, its script's number, or
+  its own extension or cut), never one combined element, all one step to undo. The pull goes as far as every face can
+  and is locked where any face's size is (PulledTogetherTest, MultiFacePullTest, TwoFacesPickedTest).
+- **A tap on any handle opens its size.** Every handle, on every kind of face, takes a tap the one way
+  (`Session.tapped`): its size opens for typing with the keyboard in it, and what is typed moves the face
+  (EveryHandleTypedTest). In a tool's edit context a tap on a handle takes only the edge or face right under it that the
+  tool picks (report 345); a region of its sketch, a curve or a volume beneath stays the handle's, so an extrusion in
+  progress opens its distance (HandleTapInToolTest). A drag snaps the number the handle sets to whole steps, not the handle's travel: a fillet's
+  radius lands on a step as a block's height does (HandleStepsTest).
 - **Anything can be selected with anything.** Faces, edges, vertices, volumes, construction geometry (planes, lines,
   rays, points), sketch curves and points, and elements can be in one selection together. An action takes what it
   needs from the selection; a selection that holds the inputs of an action offers it. A face and a plane picked
@@ -231,7 +259,7 @@ the pointer.
   - the tool can be used again and again: a circle, then another circle, without pressing anything;
   - releasing the key ends the tool, as a tapped tool ends after its one use.
 - **A construction tool's key held** (P, L, O) opens its hold menu at once, as its button held does, whatever is
-  picked, nothing included: every method and then "Create plane from ..." (owner, 2026-11-20). Let go, the menu stays
+  picked, nothing included: "Create plane from ..." first, then every method (owner, 2026-11-20). Let go, the menu stays
   open to choose from (InferredToolsTest, ToolKeysTest).
 - **A sketch tool's key held, unused, then released**, on any sketch tool with a hold menu ([§3](#3-hold-menus)), by
   one path (`HeldKeys`): the hold menu opens when the key is released, so a method can be chosen. If the tool was used
@@ -278,9 +306,9 @@ click on the button's corner round the mark (14 dp; the report of 2026-11-17, th
     every method, the first the picks place lit.
   - **Inferred** (the construction plane, line and point): a tap runs the one method what is picked places, and says
     which it chose ([§5](#5-inferred-actions-say-what-they-did)); where several do, or none, nothing picked included,
-    the tap opens the tool. The hold menu is always there, its hold mark always shown: it lists every method in the
-    tool's order, each with its letter, then "Create line from ..." (plane, point), which is lit and opens the tool
-    (owner, 2026-11-20). A method chosen with its picks not all there opens as an operation, as above.
+    the tap opens the tool. The hold menu is always there, its hold mark always shown: its first row is "Create line
+    from ..." (plane, point), which is lit and opens the tool, then every method in the tool's order, each with its
+    letter (owner, 2026-11-20). A method chosen with its picks not all there opens as an operation, as above.
 - **The construction tool** opens as an operation ([§11](#11-tools-open-set-up-show-confirm)) with its inspector's
   **Method** field listing Automatic and every method, each with its underlined letter. Pressed in the tool, a method's
   letter chooses it (L, R, a click on a circle: a line from the circle). With Automatic, the method is the first the
@@ -298,7 +326,7 @@ menu when they are.
 
 | Tool | Ways |
 |---|---|
-| Plane | Plane on face (linked to the face, its offset out from it, 0 mm to start, open to type at once and dragged by an arrow); Plane offset from plane (a construction plane, 10 mm to start, typed or dragged the same); Plane tangent to cylinder at point (along the line of it nearest the point); Plane of circle (the plane a circle or arc edge lies in); Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614) |
+| Plane | Plane on face (linked to the face, its offset out from it, 0 mm to start, open to type at once and dragged by an arrow); Plane offset from plane (a construction plane, 0 mm to start, typed or dragged the same); Plane tangent to cylinder at point (along the line of it nearest the point); Plane of circle (the plane a circle or arc edge lies in); Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614) |
 | Line | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (pointing from the first to the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); Line normal to plane at point (a construction plane or flat face); Line normal to line at point (a straight edge or construction line: off the line, from it to the point; on it, its angle about the line open to type at once and dragged by a ring, from the face the edge bounds or the model's plane that holds the line; owner, 2026-11-18); Line parallel through point; Line midway between 2 lines (parallel) |
 | Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre); Polygon (regular, by its centre and a corner on a construction circle, sides held equal; its radius typed, and its sides after a comma, "20, 8"; 6 sides until another count is typed) |
 | Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
@@ -770,6 +798,24 @@ Already built, each held by its test:
   inspector, in messages); typing takes 90° and 90 deg alike, and what is kept in a file stays as typed.
 - **No key in a button's label.** A button says its word alone, Apply, Cancel, Save report; the keys that do it are in
   its tooltip, as the keymap binds them now, so they follow the user's own keys (owner, 2026-11-20; ToolButtonWordsTest).
+- **A main action looks like every main action.** The one action that does what a card or tool is for (a tool's Apply,
+  a failure's first fix, Unlock) is the filled accent button; the others beside it (Cancel, Dismiss) are plain ones.
+  One component draws both, `InspectorAction` with `main` (owner report 695; ToolButtonWordsTest).
+- **Edit, Suppress and Delete are icons.** Wherever they show (the inspector, a failure card, a list of constraints)
+  they are compact icon buttons named in their tooltips, never worded buttons (owner report 696; PausedIsNoFailureTest).
+- **A row's note is one line.** What a row says under its name (why it failed, is paused or dimmed, what it now cuts) is
+  one line, cut short where it is long, the whole of it in its tooltip; a row never grows with what it says. A failure
+  never says its reason twice (owner reports 694; PausedIsNoFailureTest, FailureCauseTest).
+- **Paused is not failed.** A feature left doing nothing because what it acts on is gone is often wanted or passing: its
+  row says "paused: ... is gone", dimmed; nothing is marked on the model, the status counts no problem, it is listed
+  behind the warning sign, and its inspector card is a warning, still offering to pick a face in place of the one gone
+  (owner report 693; PausedIsNoFailureTest).
+- **An edit context never changes the tree.** Entering an element's edit context lists every row as it was, at the same
+  depth and in the same order; the element, and those it is in, stand open, and rows outside it are dimmed. Nothing
+  moves, goes or comes (owner report 697; EditContextTreeTest).
+- **A volume or an element looks the same wherever it is listed.** The list under a held press offers what the nearest
+  face is in as the elements panel lists it: the volume once (never a volume and an element of one name), then each
+  element that holds it, each with its row's icon, name and grey kind (owner reports 698, 699; HoldListTest).
 - **A row never changes size for being picked or pointed at.** Nothing comes onto a row when it is selected or hovered:
   no lock button. A locked row carries a lock mark, an icon with its tooltip, never a button; Lock and Unlock are on the
   right button's menu, the action bar and Ctrl+L (owner, 2026-11-20; LockVolumesAndPartsTest).
@@ -919,7 +965,9 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
 10. **No fault reaches the user bare**. Whatever nothing
    else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
    notice says what failed and where (`Workspace.caught`, FaultsTest).
-11. **Nothing is a state a tool passes through** (owner, 2026-11-20). Nothing picked is no failure: a Ctrl or Shift
+11. **Nothing is a state a tool passes through** (owner, 2026-11-20). Every size a tool sets starts at 0 (an
+   extrusion's distance, a plane's offset), and 0 is no failure: it makes and changes nothing until dragged or typed.
+   Nothing picked is no failure either: a Ctrl or Shift
    click takes out a tool's last pick as any other (a fillet's or chamfer's last edge), and the tool stays open. Every tool that works on picked geometry shows how many are
    picked and a small × beside them that lets go of them all without closing it, one shared row (`ToolPicksRow`,
    `Session.clearToolPicks`). Applied with nothing picked, a tool makes nothing (ToolPicksTest, BlendTest).
@@ -1046,7 +1094,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
-| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ... |
+| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve |
 | 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ... |
 | 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ... |
 | 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut |
@@ -1071,8 +1119,8 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume and construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Cut, Mirror |
 | volume and construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Pattern |
 | 2 volumes | Delete, Suppress, Frame selection, Lock, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
-| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Sweep |
-| sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve |
+| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Revolve, Sweep |
+| sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve, Sweep |
 | element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
 | fillet across elements | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
 | part | Frame selection, Lock, Hide, Isolated view, Move, Rotate, Cut, Scale |
@@ -1108,8 +1156,9 @@ what it acts on, never at the bottom of the part because it came last:
    place, which opens.
 4. **A row's place stays the user's say.** A row dragged elsewhere afterwards stays where it was put.
 5. **Every row is placed alike** (owner report 458). A row that takes no place in the order, as a sketch, stands right
-   after what it builds on (a sketch on a face after the volume making it, one on a plane at the top of its level) and
-   before what builds on it; one lying in another, as a sketch in a sketch, right after it and a step in. A row dropped
+   after what it builds on (a sketch on a face after the volume making it) and before what builds on it; one that
+   builds on nothing listed, as a sketch on a base plane, right before what builds on it, else at the end of its
+   level, never at the top; one lying in another, as a sketch in a sketch, right after it and a step in. A row dropped
    on another row's top or bottom third goes beside it, as a sibling; only a row's middle third takes it in, and only
    where it can lie there (an element takes anything, a sketch a sketch). A drop that would put a row before what it
    builds on, or after what builds on it, is refused, and the place says why (RowsByDependencyTest).
@@ -1125,7 +1174,16 @@ what it acts on, never at the bottom of the part because it came last:
    as the feature did, so no geometry, face, edge or link changes (it changes nothing), and an edit of
    any is made on all. Unlink on a copy makes it a feature of its own, where it stood (CloneForEachTest,
    CloneChangesNothingTest).
-8. **A row's place speaks for itself** (owner report 529). No row carries words about where it stands ("placed
+8. **The hierarchy stays coherent** (2026-11-20). Every row added or moved stands right after the last of what it
+   builds on, with no unrelated row between them: an extension of a block right after the block, not after another
+   block made later. Where two rows have nothing to do with each other, the order they apply in is no dependency and
+   does not part a row from what it builds on. A row that acts on several still comes after all of them
+   (CoherentRowsTest). A construction made from picked model geometry (a point at a corner, a round face's centre or
+   where three faces meet, a line where two faces meet, a plane through two edges or of a circle) is linked to it,
+   follows it and stands after what made it (LinkedConstructionsTest). The setting "Rows that build on nothing at the
+   top" (Modelling, off by default) lists a row that builds on nothing there, as a sketch on a base plane, at the top
+   of its level instead of where it was made.
+9. **A row's place speaks for itself** (owner report 529). No row carries words about where it stands ("placed
    before ..."): its place in the list says that, and words give nothing to act on. A problem a row shows names
    something the user can see and says what to do about it; a drop that is refused says why at the drop.
 

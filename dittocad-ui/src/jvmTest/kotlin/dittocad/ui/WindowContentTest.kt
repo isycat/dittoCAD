@@ -71,7 +71,8 @@ class WindowContentTest {
         onNodeWithContentDescription("Edit").performClick()
         assertEquals(ElementId("E1"), bracket.view.editing)
         onNodeWithTag(EDITING_PATH).assertExists()
-        assertEquals(listOf("disc extrude", "bore extrude"), texts(VOLUME_ROW), "the panel shows what the element is composed of")
+        // The tree stands as it did; the context only dims what is outside it (owner report 697).
+        assertEquals(listOf("disc extrude", "bore extrude", "plate extrude", "slots extrude"), texts(VOLUME_ROW), "the tree unchanged")
         onNode(hasText("Part 1") and hasAnyAncestor(hasTestTag(EDITING_PATH))).performClick()
         assertEquals(null, bracket.view.editing, "the path goes back to the part")
         onNodeWithTag(EDITING_PATH).assertDoesNotExist()

@@ -55,7 +55,7 @@ class SketchAnglesTest {
         pointer().click(pixel(0.0, 0.0), adding = false)
         pointer().click(pixel(40.0, 0.0), adding = false)
         workspace.runKeys("Escape")
-        workspace.runKeys("L")
+        // The line tool is still taken: a chain ended, the next line starts at the next click.
         pointer().click(pixel(0.0, 0.0), adding = false)
         pointer().click(pixel(30.0, 30.0), adding = false)
         workspace.runKeys("Escape")

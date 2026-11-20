@@ -46,6 +46,7 @@ class SketchSnapTest {
         pointer().click(pixel(from.first, from.second), adding = false)
         pointer().click(pixel(to.first, to.second), adding = false)
         workspace.runKeys("Escape")
+        workspace.runKeys("Escape")
     }
 
     private fun where(point: SketchPointId) = part.evaluation.sketches.getValue(sketch).geometry.points.getValue(point)

@@ -258,6 +258,12 @@ class SketchMode(private val changed: () -> Unit = {}) {
         construction = false
     }
 
+    /**
+     * [next] chosen by its button or its key: taken for one use, or where it is the tool taken now, put down, back to
+     * picking (owner, 2026-11-20).
+     */
+    fun choose(next: SketchTool) = if (tool == next && next != SketchTool.SELECT) use(SketchTool.SELECT) else use(next, Taking.ONCE)
+
     /** Draws with [next] from here on, from its first click, as [taking] says: until another tool is taken unless it says otherwise. */
     fun use(next: SketchTool, taking: Taking = Taking.KEPT) {
         offsetting?.let {

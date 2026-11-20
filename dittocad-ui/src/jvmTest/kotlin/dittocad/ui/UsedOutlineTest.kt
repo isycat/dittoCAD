@@ -49,6 +49,7 @@ class UsedOutlineTest {
         assertNull(part.question(), "and the question is answered")
         assertEquals(0, part.evaluation.sketches.getValue(sketch).freedom.count, "the face holds the outline fully")
         part.sweepSketch(sketch, Sweep.EXTRUDE)
+        part.typeDepth()
         val raised = part.part.features.last().id
         fun volume() = MassProperties.of(
             part.evaluation.bodies.values.first {

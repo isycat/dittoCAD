@@ -110,6 +110,27 @@ internal fun Session.openTool(): OpenTool? = view.tool?.let(OpenTool::Move) ?: v
 }
 
 /**
+ * Whether the inspector shows what is picked under the open tool's head: not while a tool takes the picks as its own
+ * inputs, a construction tool or one waiting for its picks, whose clicks belong to it alone (owner, 2026-11-20). A
+ * feature open in its context is what is picked, its values shown.
+ */
+internal val Session.inspectsPicks: Boolean get() = openTool().let { it !is OpenTool.Construct && it !is OpenTool.Awaiting }
+
+/**
+ * Closes the tool open where [command] is the one that opens it, as choosing it again by its button or its key does
+ * (owner, 2026-11-20): what it made is kept and one waiting for picks is cancelled, as leaving it does. Returns whether it did.
+ */
+internal fun Session.closesTool(command: String): Boolean {
+    val opens = when (val tool = openTool()) {
+        is OpenTool.Construct -> command == tool.tool.tool.tool || command == tool.tool.tool.opener?.id
+        is OpenTool.Awaiting -> command == tool.tool.command.id
+        else -> false
+    }
+    if (opens) leaveTool()
+    return opens
+}
+
+/**
  * Whether a tool is open whose Apply and Cancel Enter and Escape do: the move or the cut tool, or a feature open in its
  * own context with no sketch open in it.
  */
@@ -234,24 +255,31 @@ internal fun ToolHead(session: Session, tool: OpenTool) {
 
 /**
  * Apply and Cancel of [tool]: each button says its word alone, the keys that do it, as the keymap binds them, in its
- * tooltip (owner, 2026-11-20: no key in a button's label).
+ * tooltip (owner, 2026-11-20: no key in a button's label). Apply is the main action, drawn as every main action is (a
+ * failure's first fix, Unlock); Cancel is a plain one, as Dismiss is (owner report 695).
  */
 @Composable
 internal fun ToolButtons(session: Session, tool: OpenTool) {
     val keys = LocalKeys.current
     val (apply, cancel) = toolButtons(tool, keys)
     InspectorButtons {
-        InspectorAction(apply.first, Icons.Outlined.CheckCircle, enabled = tool.applies, tip = apply.second) { session.applyTool() }
-        InspectorAction(cancel.first, Icons.Outlined.Close, tip = cancel.second) { session.cancelTool() }
+        InspectorAction(apply.word, Icons.Outlined.CheckCircle, enabled = tool.applies, tip = apply.tip, main = apply.main) {
+            session.applyTool()
+        }
+        InspectorAction(cancel.word, Icons.Outlined.Close, tip = cancel.tip, main = cancel.main) { session.cancelTool() }
     }
 }
 
-/** Apply's and Cancel's words and tooltips for [tool], the keys [keys] finds for each in the tooltip alone. */
-internal fun toolButtons(tool: OpenTool, keys: (String) -> String?): Pair<Pair<String, String>, Pair<String, String>> {
+/** A tool's button as drawn: its [word], its [tip], and whether it is the [main] action, filled in the accent. */
+internal data class ToolButtonLook(val word: String, val tip: String, val main: Boolean)
+
+/** Apply's and Cancel's looks for [tool], the keys [keys] finds for each in the tooltip alone. */
+internal fun toolButtons(tool: OpenTool, keys: (String) -> String?): Pair<ToolButtonLook, ToolButtonLook> {
     // A pick waited for is let go of by a step back; a tool that changes the document is cancelled whole.
     val waitsOnly = tool == OpenTool.Reach || tool == OpenTool.PickFace || tool == OpenTool.PickCurves
     val cancelKeys = if (waitsOnly) Commands.BACK else MoveCommands.TOOL_CANCEL
-    return (APPLY to withKeys(APPLY, keys(MoveCommands.TOOL_APPLY))) to (CANCEL to withKeys(CANCEL, keys(cancelKeys)))
+    return ToolButtonLook(APPLY, withKeys(APPLY, keys(MoveCommands.TOOL_APPLY)), main = true) to
+        ToolButtonLook(CANCEL, withKeys(CANCEL, keys(cancelKeys)), main = false)
 }
 
 /** [title] with the keys that do it, "Apply (Enter)", or alone where none do: for a tooltip, never a label. */

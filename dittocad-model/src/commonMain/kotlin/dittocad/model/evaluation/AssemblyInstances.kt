@@ -31,9 +31,34 @@ fun Document.followingInstances(): Document = generateSequence(this) { it.follow
     .zipWithNext().firstOrNull { (before, after) -> before == after }?.first
     ?: error("assembly instances do not settle")
 
+/**
+ * [followingInstances], given [followed], a document that already follows its instances: where this one differs from it
+ * only in what its parts hold (their elements, features and parameters), every instance already holds what its source
+ * does, so it is itself, and no part or place is looked up for any instance (the RC buggy's every edit step of a chamfer).
+ */
+fun Document.followingInstances(followed: Document?): Document =
+    if (followed != null && sameInstancing(followed)) this else followingInstances()
+
+/** Whether this and [other] hold the same assemblies and places, and the same parts in them, linked alike. */
+private fun Document.sameInstancing(other: Document): Boolean =
+    assemblies == other.assemblies && places == other.places && parts.size == other.parts.size &&
+        parts.indices.all { at ->
+            val (one, two) = parts[at] to other.parts[at]
+            one === two || (one.id == two.id && one.assembly == two.assembly && one.link == two.link && one.name == two.name)
+        }
+
 /** One pass of [followingInstances]: each linked assembly's own level made to match its source's; itself where all do. */
-internal fun Document.followedOnce(): Document = assemblies.filter { it.link != null }.fold(this) { document, instance ->
-    document.assemblies.firstOrNull { it.id == instance.id }?.let { document.following(it) } ?: document
+internal fun Document.followedOnce(): Document = assemblies.filter { it.link != null }.also { InstancesFollowed.count() }
+    .fold(this) { document, instance -> document.assemblies.firstOrNull { it.id == instance.id }?.let { document.following(it) } ?: document }
+
+/** How many passes over the instances have been made to have them follow their sources: work, counted and never timed. */
+object InstancesFollowed {
+    var passes = 0L
+        private set
+
+    internal fun count() {
+        passes++
+    }
 }
 
 /** The document with linked assembly [instance]'s own level holding an instance of each part and assembly its source's does. */

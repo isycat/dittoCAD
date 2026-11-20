@@ -72,6 +72,17 @@ fun Session.inputAt(feature: FeatureId, under: Under): Input? {
     return acyclic(feature, input)
 }
 
+/**
+ * The input of [feature] a click on one of its handles adds or takes away: an edge or a face on the model right under
+ * it, as a fillet's arrow stands on the edges it picks (report 345); never a region of its sketch, a curve, a copy or a
+ * volume beneath, which a tap on the handle leaves to the handle, to open its size for typing.
+ */
+fun Session.inputUnderHandle(feature: FeatureId, under: Under): Input? {
+    val definition = definitionOf(feature) ?: return null
+    val onModel = (definition as? BlendFeature)?.let { blendInputAt(feature, it, under.pick) } ?: faceInputAt(definition, under.pick)
+    return acyclic(feature, onModel)
+}
+
 /** Whether [feature] acts on [input] now. */
 fun Session.has(feature: FeatureId, input: Input): Boolean {
     val definition = definitionOf(feature)

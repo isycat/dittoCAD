@@ -128,13 +128,22 @@ internal fun Session.faceSpanSize(face: FaceKey, span: Annotation.Span, index: I
 
 /**
  * Sets [size], shown for picked [face], edge or corners, or for [feature], to [expression]: a face's own size, an edge's
- * length or two corners' distance by moving a face, else its number.
+ * length or radius, or two corners' distance by moving a face, else its number.
  */
 internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: DrivenSize, expression: String) {
     when {
         pickedSpan(size) -> setPickedSpan(size, expression)
         face != null && size.key.startsWith(FACE_SPAN) -> setFaceSpan(face, size, expression)
+        face != null && faceRound(size) -> setFaceRadius(face, size, expression)
         else -> feature?.let { setDrivenSize(it, size, expression) }
+    }
+}
+
+/** Sets the length [move] sets, now [current], named [label], to [expression]; refused saying why where it cannot. */
+internal fun Session.setMoved(move: SpanMove, label: String, expression: String, current: Double) {
+    val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return
+    setSpan(move, wanted, current)?.let { why ->
+        refuse(Problem("$label cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.face.name)))
     }
 }
 
@@ -142,10 +151,7 @@ internal fun Session.setShownSize(face: FaceKey?, feature: FeatureId?, size: Dri
 internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: String) {
     val span = size.annotation as? Annotation.Span ?: return
     val move = spanMoveOf(face, span) ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_MOVES"))
-    val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return
-    setSpan(move, wanted, span.from.distanceTo(span.to))?.let { why ->
-        refuse(Problem("${size.label} cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.face.name)))
-    }
+    setMoved(move, size.label, expression, span.from.distanceTo(span.to))
 }
 
 /**

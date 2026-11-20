@@ -22,9 +22,9 @@ import dittocad.model.evaluation.linkTo
  * to a plane at a point; a point part way along an edge, its portion typed at once.
  */
 internal object SurfaceWays {
-    /** What a plane on a face starts offset by, and one offset from a construction plane, which would lie on it at none. */
+    /** What a plane on a face starts offset by, and one offset from a construction plane: 0, as every size starts (owner, 2026-11-20). */
     const val ON_FACE = "0 mm"
-    const val FROM_PLANE = "10 mm"
+    const val FROM_PLANE = "0 mm"
 
     /** The share of an edge a point along it starts at. */
     const val PORTION = "0.5"

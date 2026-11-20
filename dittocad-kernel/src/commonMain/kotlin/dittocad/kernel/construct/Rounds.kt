@@ -23,7 +23,10 @@ import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.bending
 import dittocad.kernel.geometry.circleThrough
+import dittocad.kernel.geometry.partedAlongV
+import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.geometry.splineBase
+import dittocad.kernel.geometry.transposed
 import dittocad.kernel.geometry.widened
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -603,19 +606,52 @@ object Rounds {
      */
     private fun widenedBeside(body: Body, rounds: List<Round>, closing: Set<FaceName>): Body {
         val users = facesOfEdges(body)
-        val wider = HashMap<Face, Surface>()
+        val wider = HashMap<Face, BSplineSurface>()
         rounds.forEach { round ->
             round.rails.forEach { rail ->
                 val beside = users[rail].orEmpty().firstOrNull { it.name !in closing } ?: return@forEach
                 val swept = Swept.of(beside) ?: return@forEach
-                val surface = wider[beside] ?: beside.surface
-                val border = (surface as? BSplineSurface)?.let { borderAt(it, rail.midpoint) } ?: return@forEach
+                val (surface, border) = railBorder(wider[beside] ?: beside.surface, rail, beside) ?: return@forEach
                 val side = (if (swept.convex) -1.0 else 1.0) * (if (beside.forward) 1.0 else -1.0)
                 surface.widened(border, swept.radius, side, round.radius * WIDER)?.let { wider[beside] = it }
             }
         }
         if (wider.isEmpty()) return body
         return Body(body.faces.map { face -> wider[face]?.let { Face(it, face.forward, face.loops, face.name, face.origins) } ?: face })
+    }
+
+    /** [surface], cut back where it was run on past it, with the border of its that [rail] of [face] lies on; null where none. */
+    private fun railBorder(surface: Surface, rail: Edge, face: Face): Pair<BSplineSurface, Border>? = (surface as? BSplineSurface)?.let {
+        borderAt(it, rail.midpoint)?.let { border -> it to border } ?: cutBack(it, rail.midpoint, face)
+    }
+
+    /**
+     * [surface] cut back to the border of its file's own that [at], a point of a rail of [face], lies on, and that
+     * border: a wall beside a face moved is run on straight past where the file ended it ([runOnPastBorders]), the file's
+     * border left inside it as a knot written as often as the degree. Run on so, a fillet's surface leaves its ball; cut
+     * back, it is widened round the ball again. The part kept is the one [face] lies on. Null where [at] lies on no such knot.
+     */
+    private fun cutBack(surface: BSplineSurface, at: Vec3, face: Face): Pair<BSplineSurface, Border>? {
+        val uv = surface.parameters(at)
+        val inside = face.edges.map { surface.parameters(it.midpoint) }
+        return listOf(true, false).firstNotNullOfOrNull { alongU ->
+            val (degree, knots) = if (alongU) surface.degreeU to surface.knotsU else surface.degreeV to surface.knotsV
+            val span = knots.last() - knots.first()
+            val value = if (alongU) uv.x else uv.y
+            val knot =
+                knots.distinct().filter { knot -> knot > knots.first() && knot < knots.last() && knots.count { it == knot } >= degree }
+                    .firstOrNull { abs(it - value) <= ON_BORDER * span } ?: return@firstNotNullOfOrNull null
+            // The face lies past the knot where the most of its edges do: one of them is the rail, on it.
+            val after = inside.count { (if (alongU) it.x else it.y) > knot } > inside.count { (if (alongU) it.x else it.y) < knot }
+            val parted = if (alongU) {
+                surface.transposed().partedAlongV(knot).let { (a, b) ->
+                    a.transposed() to b.transposed()
+                }
+            } else {
+                surface.partedAlongV(knot)
+            }
+            (if (after) parted.second else parted.first) to Border(alongU, atEnd = !after)
+        }
     }
 
     /** The border of [surface] that [at], a point of a rail, lies on; null where it lies on none. */

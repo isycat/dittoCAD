@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -9,6 +10,9 @@ import dittocad.model.document.FaceLink
 import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RevolveAxis
+import dittocad.model.document.RevolveFeature
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.SweepFeature
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.extrudingFace
@@ -16,6 +20,7 @@ import dittocad.model.evaluation.isWithin
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.makerOf
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 
 /** The flat face of a body picked on its own, which a volume can be extruded from; null for anything else. */
@@ -48,6 +53,37 @@ fun Session.sweepFrom(face: FaceKey, edges: List<EdgeReference>) {
     // With nothing to run along yet it cannot be made, and stays, selected, to be given its path: not refused as made.
     view.select(Selection.Feature(id))
     view.pickingCurves = CurvePicking(id)
+}
+
+/** Whether [face] has a straight edge to revolve about: the one edge picked with it, else one of its own. */
+internal fun revolvable(face: FaceKey, picked: List<EdgeReference>) =
+    if (picked.isEmpty()) face.face.edges.any { it.curve is Line } else picked.size == 1
+
+/**
+ * The straight edge [face] is revolved about: the one picked with it, else the first straight edge bounding it, named
+ * by the face beside it there; null where neither is there. Read off the face's own edges, never every edge shown.
+ */
+internal fun Session.revolveAxisOf(face: FaceKey, picked: List<EdgeReference>): EdgeReference? {
+    if (picked.isNotEmpty()) return picked.singleOrNull()
+    val edge = face.face.edges.firstOrNull { it.curve is Line } ?: return null
+    val beside = scene.bodies.firstOrNull { it.id == face.body }?.body?.faces
+        ?.firstOrNull { it.name != face.face.name && edge in it.edges } ?: return null
+    return edgeReferenceOf(EdgeKey(face.body, edge, setOf(face.face.name, beside.name)))
+}
+
+/**
+ * Revolves [face] a full turn about [axis], a straight edge, as a new volume in the innermost element holding the face,
+ * linked to the face by how it was made so it follows the face through edits; selects it (owner, 2026-11-20: a face
+ * offers Revolve as a sketch's profile does).
+ */
+fun Session.revolveFrom(face: FaceKey, axis: EdgeReference) {
+    val link = linkTo(BodyId(face.body), face.face.name)
+    val definition = RevolveFeature(ProfileDefinition.Face(link), RevolveAxis.About(RotationAxis.Edge(axis)))
+    val level = part.levelFor(definition, view.editing, evaluation)
+    val (next, id) = part.made(freeName(Sweep.REVOLVE.noun, part.features.map { it.name }), definition, level)
+    change(next)
+    if (!part.isWithin(level, view.editing)) view.enter(level)
+    made(id)
 }
 
 /**

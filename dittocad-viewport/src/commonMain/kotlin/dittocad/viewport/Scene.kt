@@ -55,7 +55,8 @@ data class Finish(
 
 /**
  * A body as the viewport shows it: its exact geometry for picking and measuring, and its display mesh, in its [color]
- * and [finish], its faces named in [faceColors] in theirs and those named in [faceFinishes] finished as they say.
+ * and [finish], its faces named in [faceColors] in theirs and those named in [faceFinishes] finished as they say, each
+ * of its mesh's faces as much shown as [shown] says.
  */
 class SceneBody(
     val id: String,
@@ -65,7 +66,15 @@ class SceneBody(
     val faceColors: Map<FaceName, Rgb> = emptyMap(),
     val finish: Finish = Finish.PLAIN,
     val faceFinishes: Map<FaceName, Finish> = emptyMap(),
+    /**
+     * How much of each of [mesh]'s faces shows, by its place there, as a volume without end fades out past where it acts
+     * ([faded]); all of each where empty.
+     */
+    val shown: List<Double> = emptyList(),
 ) {
+    /** How much of the face at [index] in [mesh] shows, besides its finish: all of it but where it fades. */
+    fun shownAt(index: Int): Double = shown.getOrNull(index) ?: 1.0
+
     /** The colour [face] is drawn in. */
     fun colorOf(face: Face): Rgb = faceColors[face.name] ?: color
 
@@ -73,7 +82,7 @@ class SceneBody(
     fun finishOf(face: Face): Finish = faceFinishes[face.name] ?: finish
 
     /** Whether any of it is seen through by its own finish, whatever marks it. */
-    val seenThrough: Boolean = finish.opacity < 1.0 || faceFinishes.values.any { it.opacity < 1.0 }
+    val seenThrough: Boolean = finish.opacity < 1.0 || faceFinishes.values.any { it.opacity < 1.0 } || shown.any { it < 1.0 }
 }
 
 /** One face of one scene body: what a pick returns and a selection holds. */

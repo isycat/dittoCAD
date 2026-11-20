@@ -45,7 +45,7 @@ private fun Session.scopeOf(part: Part, mover: Mover.Face): ElementId? =
     part.locationHolderOf(mover.face, mover.body)?.element ?: part.levelFor(FaceMoveFeature(mover.face, "0 mm"), view.editing, evaluation)
 
 /** [mover]'s location in [document], in the view's coordinates. */
-private fun Session.faceLocationIn(document: Document, mover: Mover.Face): Vec3 {
+internal fun Session.faceLocationIn(document: Document, mover: Mover.Face): Vec3 {
     val part = document.partsById[active] ?: return Vec3.ZERO
     val values = evaluation.parameters.inScope
     val written = part.locationHolderOf(mover.face, mover.body)?.locationOf(mover.face)?.location ?: return Vec3.ZERO

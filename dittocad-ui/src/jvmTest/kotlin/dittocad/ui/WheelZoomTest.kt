@@ -30,6 +30,22 @@ class WheelZoomTest {
         assertEquals(was * exp(STEP), after.distance, was * 1e-6, "one notch, one step out")
     }
 
+    /**
+     * A notch zooms the view and has it look at what is then at its middle as one change of the camera: zooming, then
+     * looking, changed it twice a frame, and the pointer-rate check counted more camera changes than frames.
+     */
+    @Test
+    fun aNotchChangesTheCameraOnce() = uiTest {
+        val session = Session(SampleModel.document(), SampleModel.TITLE)
+        setContent { App(Workspace(session)) }
+        onNodeWithContentDescription("model view").performMouseInput { moveTo(center) }
+        waitForIdle()
+        val before = session.view.cameraChanges
+        onNodeWithContentDescription("model view").performMouseInput { scroll(1f, ScrollWheel.Vertical) }
+        waitForIdle()
+        assertEquals(1L, session.view.cameraChanges - before, "camera changes for one notch")
+    }
+
     private companion object {
         // A notch zooms by this, as the viewport's own rate.
         const val STEP = 0.12

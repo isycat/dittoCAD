@@ -23,8 +23,8 @@ import kotlin.test.assertTrue
 
 /**
  * docs/ux-standards.md §2 and §3: the construction tools infer their way. A tap runs the way what is picked places, or
- * opens the tool where none does; the hold menu is always there, by the key or the button held, and lists every way and
- * then "Create ... from ..."; a hold is one input, its key's repeats doing nothing; in the tool, a way's letter chooses
+ * opens the tool where none does; the hold menu is always there, by the key or the button held, and lists "Create ... from
+ * ..." first and then every way; a hold is one input, its key's repeats doing nothing; in the tool, a way's letter chooses
  * it, and with none chosen, the way is the one the picks place: L, R and a click on a circle; L, two points and Enter;
  * L, a circle and Enter.
  */
@@ -51,7 +51,7 @@ class InferredToolsTest {
         view.select(Selection.Vertices(listOf(corner(0), corner(1))))
         assertTrue(workspace.hasHoldMenu(HoldTools.LINE), "it has a hold menu")
         val rows = workspace.holdRows(HoldTools.LINE)
-        assertEquals(HoldTools.LINE.ways + checkNotNull(HoldTools.LINE.opener), rows, "every way, then the tool")
+        assertEquals(listOf(checkNotNull(HoldTools.LINE.opener)) + HoldTools.LINE.ways, rows, "Create line from ... first, then every way")
         assertEquals(rows.size, rows.map { it.letter }.toSet().size, "each with its own letter")
         val before = sample.part.features.size
         workspace.runCommand(Commands.ADD_LINE)
@@ -86,7 +86,11 @@ class InferredToolsTest {
             assertTrue(workspace.hasHoldMenu(tool), "${tool.tool}: nothing picked, still a hold mark")
             workspace.holdMenus.open(tool, workspace)
             assertEquals(tool, workspace.holdMenus.open, "${tool.tool}: its menu")
-            assertEquals(tool.ways + checkNotNull(tool.opener), workspace.holdRows(tool), "${tool.tool}: every way, then the tool")
+            assertEquals(
+                listOf(checkNotNull(tool.opener)) + tool.ways,
+                workspace.holdRows(tool),
+                "${tool.tool}: the tool first, then every way",
+            )
             assertTrue(workspace.holdRows(tool).all { workspace.available(it.id) }, "${tool.tool}: every row can be chosen")
             assertEquals(checkNotNull(tool.opener).title, workspace.holdRows(tool)[workspace.holdMenus.lit].title, "lit")
             assertNull(sample.openTool(), "${tool.tool}: no tool open behind it")

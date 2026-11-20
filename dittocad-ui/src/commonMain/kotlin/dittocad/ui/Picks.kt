@@ -50,8 +50,19 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
         val cornerTree: SightTree get() = found.cornerTree
         val pieceTree: SightTree get() = found.pieceTree
 
-        /** The box about its edges as drawn, which holds its corners too: lowest x, y, z, then highest; null without edges. */
-        val box: DoubleArray? get() = found.box
+        /**
+         * A box holding its edges as drawn, and so its corners: lowest x, y, z, then highest; null without edges. The
+         * mesh's own box where it has one, found once a mesh and moved with it, so the tree of bodies asks nothing of
+         * a body's edges: a large file's first hover found every body's edges and corners on the window's thread to
+         * bound them (the RC buggy's 70 MB, 2026-11-20).
+         */
+        val box: DoubleArray? by lazy {
+            if (body.mesh.edges.none { it.points.isNotEmpty() }) {
+                null
+            } else {
+                body.mesh.box?.let { doubleArrayOf(it.min.x, it.min.y, it.min.z, it.max.x, it.max.y, it.max.z) } ?: found.box
+            }
+        }
 
         /** The index in [edges] of the edge piece [piece] is of. */
         fun edgeOf(piece: Int): Int = found.pieceEdges[piece]
@@ -80,7 +91,7 @@ class Pickables(scene: Scene, previous: Pickables? = null) {
                 first
             }
 
-            val box: DoubleArray? = boxOf(edges)
+            val box: DoubleArray? by lazy { boxOf(edges) }
         }
     }
 

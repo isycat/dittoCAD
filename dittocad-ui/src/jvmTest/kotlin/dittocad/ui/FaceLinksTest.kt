@@ -38,6 +38,7 @@ class FaceLinksTest {
     private fun extruded(): FeatureId {
         sample.view.select(face("F1", "F1.top"))
         assertTrue(workspace.runCommand(SketchCommands.EXTRUDE), "a flat face offers to be extruded")
+        sample.typeDepth()
         return (sample.view.selection as Selection.Feature).id
     }
 

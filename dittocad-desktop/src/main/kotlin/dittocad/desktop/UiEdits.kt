@@ -385,6 +385,7 @@ private val OWN_MODEL_CHECKS: Map<String, UiRun.() -> String> = mapOf(
     ADD_PART_PLUS_CHECK to UiRun::addPartPlus,
     CONSTRUCTION_POINT_CHECK to UiRun::constructionPointClick,
     SIDE_FACE_DRAG_CHECK to UiRun::sideFaceDrag,
+    TAP_TYPE_CHECK to UiRun::tapType,
     FACE_DRAG_UNDO_CHECK to UiRun::faceDragUndo,
     PIN_JOINT_CHECK to UiRun::pinJoint,
     PIN_STOPS_CHECK to UiRun::pinStops,

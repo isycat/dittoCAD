@@ -31,6 +31,20 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
         parts.forEach(::applyTo)
     }
 
+    /**
+     * Whether rows that build on nothing listed, as a sketch on a base plane, stand at the top of their level rather than
+     * where they were made; off at first (owner, 2026-11-20).
+     */
+    var freeRowsFirst: Boolean by mutableStateOf(preferences[FREE_ROWS_FIRST] == "on")
+        private set
+
+    /** Lists rows that build on nothing at the top, or where they were made, in every one of [parts] and those opened after. */
+    fun freeRowsFirst(first: Boolean, parts: List<Session>) {
+        freeRowsFirst = first
+        preferences[FREE_ROWS_FIRST] = if (first) "on" else "off"
+        parts.forEach(::applyTo)
+    }
+
     /** Whether a snap asks to make a link, or makes one, or never does, in every part; it asks at first. */
     override var linking: SnapLinking by mutableStateOf(
         SnapLinking.entries.firstOrNull { it.name.lowercase() == preferences[SNAP_LINKS] } ?: SnapLinking.ASK,
@@ -47,12 +61,14 @@ class Modelling(private val preferences: Preferences) : SnapLinkChoice {
         session.splitsRegions = splitsRegions
         session.snapLinkChoice = this
         session.view.sketch.lineRepeats = lineRepeats
+        session.listings.freeFirst = freeRowsFirst
     }
 
     private companion object {
         const val SPLIT_REGIONS = "model.split-regions"
         const val SNAP_LINKS = "model.snap-links"
         const val LINE_REPEATS = "model.line-repeats"
+        const val FREE_ROWS_FIRST = "model.free-rows-first"
     }
 }
 

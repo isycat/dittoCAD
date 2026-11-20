@@ -738,14 +738,18 @@ internal fun Session.listRows(
 ): List<ListRow> {
     PanelWork.seen(LISTED)
     val listing = listing()
-    val edited = partLevel(part, evaluation, { opened[it] == true }, listed = ::listed, lines = ::listsLines, halves = ::halfRows)
+    // The whole part, as it is outside any edit context: the element whose context is open, and those it is in, stand
+    // open, and the rows outside it are dimmed; entering changes nothing of how the tree stands (owner report 697).
+    val context = listing.scope?.let { setOf(it) + part.ancestors(it) }.orEmpty()
+    val isOpen = { element: ElementId -> opened[element] == true || element in context }
+    val edited = partLevel(part, evaluation, isOpen, listed = ::listed, lines = ::listsLines, halves = ::halfRows)
     // A part not being edited lists its rows as they are, in its own order, read only.
     val other = { id: PartId, depth: Int ->
         val source = document.sourceOf(id)
         val evaluation = resultOf(source).evaluation
         document.partsById[source]?.let { part ->
             val opens = { element: ElementId -> openedIn["in:${id.value}:element:${element.value}"] == true }
-            val listed = { scope: ElementId? -> part.rowsAt(scope, part.appliedAt(scope, evaluation.order.map(OrderStep::Apply))) }
+            val listed = { scope: ElementId? -> part.listedAt(scope, evaluation, listings.freeFirst) }
             partLevel(part, evaluation, opens, listed, lines = { false })(null, depth).map { ListRow.InPart(it, id) }
         }.orEmpty()
     }
@@ -753,7 +757,7 @@ internal fun Session.listRows(
         if (member.id ==
             listing.editing
         ) {
-            edited(listing.scope, depth)
+            edited(null, depth)
         } else {
             other(member.id, depth)
         }
@@ -1055,10 +1059,10 @@ private fun ElementRow(session: Session, row: ListRow.OfElement) {
         relation = relation,
     ) {
         Column(Modifier.weight(1f)) {
-            RowName(session, Selection.Element(element.id), element.name, dim = hidden || empty) {
+            RowName(session, Selection.Element(element.id), element.name, dim = hidden || empty || state.outside) {
                 session.renameElement(element.id, it)
             }
-            problem?.takeIf { !open }?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
+            problem?.takeIf { !open }?.let { RowNote(it) }
         }
         // An instance is an element as its source is, marked only as linked to it.
         state.source?.let { source ->
@@ -1083,6 +1087,7 @@ private data class ElementRowState(
     val problem: String?,
     val source: String? = null,
     val locked: Boolean = false,
+    val outside: Boolean = false,
 )
 
 private fun Session.elementRowState(id: ElementId): ElementRowState {
@@ -1091,7 +1096,15 @@ private fun Session.elementRowState(id: ElementId): ElementRowState {
     val holder = part.sourceOf(id)
     val empty = part.within(holder).let { inside -> part.features.none { it.element in inside } }
     val source = holder.takeIf { it != id }?.let { part.element(it).name }
-    return ElementRowState(shown, view.isHidden(shown), empty, rowProblem(id), source, part.elementsById[id]?.locked == true)
+    return ElementRowState(
+        shown,
+        view.isHidden(shown),
+        empty,
+        rowProblem(id),
+        source,
+        part.elementsById[id]?.locked == true,
+        outsideContext(id),
+    )
 }
 
 /**
@@ -1160,10 +1173,10 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
         relation = relation,
     ) {
         Column(Modifier.weight(1f)) {
-            RowName(session, Selection.Feature(feature.id), shownName(feature, way), dim = why != null || hidden) { name ->
+            RowName(session, Selection.Feature(feature.id), shownName(feature, way), dim = why != null || hidden || state.outside) { name ->
                 session.update(feature.id) { it.copy(name = name) }
             }
-            (why ?: state.retargeted)?.let { Caption(it, Modifier.padding(bottom = 4.dp)) }
+            (why ?: state.retargeted)?.let { RowNote(it) }
         }
         // A linked copy, as Clone for each interaction makes, is marked as any instance is (owner, 2026-11-18).
         state.instanceOf?.let { source -> LinkMark(instanceCaption(source)) } ?: LinkMark(state.linked)
@@ -1186,13 +1199,6 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
 }
 
 /**
- * Whether [feature] is a cut, an intersection or a cutting plane that meets no volume where it stands, and so changes
- * nothing: its row says so, as a suppressed one does. An add that meets none is a volume of its own.
- */
-internal fun Session.meetsNothing(feature: Feature): Boolean = feature.definition.targets != null &&
-    feature.definition.operation !is Operation.Add && evaluation.targetsOf(feature.id)?.targets?.isEmpty() == true
-
-/**
  * What a volume's row says of [feature]: its problem, why it stands dimmed, what it shows and whether that is hidden,
  * whether it opens and whether it is linked; compared by value.
  */
@@ -1207,6 +1213,8 @@ private data class RowState(
     val instanceOf: String? = null,
     /** Where a face move took its face, as what it made says. */
     val way: FaceWay? = null,
+    /** Outside the edit context open, dimmed. */
+    val outside: Boolean = false,
 )
 
 private fun Session.rowState(feature: Feature): RowState {
@@ -1225,25 +1233,10 @@ private fun Session.rowState(feature: Feature): RowState {
     val opens = opening(this, Selection.Feature(feature.id)) != null
     val retargeted = if (why == null) targetChangeOf(feature.id)?.let { retargetedWords(feature, it) } else null
     val instanceOf = feature.link?.let { part.featureOrNull(it.source)?.name }
-    return RowState(problem, why, shown, view.isHidden(shown), opens, isLinked(feature.id), retargeted, instanceOf, wayOf(feature))
-}
-
-/**
- * What a row says of [feature] where an edit elsewhere changed the volumes it acts on, [change]: `now cuts "B" too`,
- * `no longer cuts "A"`, so a cut that a moved block now meets is never a surprise.
- */
-internal fun Session.retargetedWords(feature: Feature, change: TargetChange): String {
-    val verb = when (feature.definition.operation) {
-        is Operation.Cut -> "cuts"
-        is Operation.Add -> "adds to"
-        null -> "splits"
-        else -> "acts on"
-    }
-    val names = { bodies: List<BodyId> -> bodies.joinToString { "\"${Names.ofBody(part, it, evaluation.derived, evaluation)}\"" } }
-    return listOfNotNull(
-        change.gained.takeIf { it.isNotEmpty() }?.let { "now $verb ${names(it)} too" },
-        change.lost.takeIf { it.isNotEmpty() }?.let { "no longer $verb ${names(it)}" },
-    ).joinToString("; ")
+    return RowState(
+        problem, why, shown, view.isHidden(shown), opens, isLinked(feature.id), retargeted, instanceOf, wayOf(feature),
+        outside = outsideContext(feature.element),
+    )
 }
 
 /** The one piece of a split [feature] acts on alone, if it acts on one alone. */
@@ -1680,16 +1673,6 @@ private fun RowName(
     )
 }
 
-@Composable
-private fun RowText(text: String, modifier: Modifier = Modifier, dim: Boolean = false) = Text(
-    text,
-    style = MaterialTheme.typography.bodyMedium,
-    color = if (dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-    maxLines = 1,
-    overflow = TextOverflow.Ellipsis,
-    modifier = modifier,
-)
-
 private val ROW_HEIGHT = 32.dp
 private val ROW_ICON = 18.dp
 
@@ -1722,3 +1705,12 @@ private const val EDITED_LINK_TITLE = "Show what it edits"
 
 /** What [PanelWork] counts each time the rows are listed anew. */
 internal const val LISTED = "ListRows"
+
+/**
+ * Whether what stands in [element] (null: the part itself) is outside the edit context open: its row is dimmed, never
+ * left out, so the tree stands as it does outside any context (owner report 697).
+ */
+internal fun Session.outsideContext(element: ElementId?): Boolean {
+    val context = view.editing ?: return false
+    return element == null || element !in part.within(context)
+}

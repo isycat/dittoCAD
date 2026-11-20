@@ -32,7 +32,7 @@ class BSplineWideningTest {
 
     /** 1 where [surface]'s normal at the middle of its border points at the y axis, -1 where it points away. */
     private fun inward(surface: BSplineSurface, v: Double): Double {
-        val uv = Vec2(0.5, v)
+        val uv = Vec2((surface.spanU.start + surface.spanU.endInclusive) / 2, v)
         val at = surface.point(uv)
         return if ((Vec3(0.0, at.y, 0.0) - at) dot surface.normal(uv) > 0.0) 1.0 else -1.0
     }
@@ -63,6 +63,18 @@ class BSplineWideningTest {
                 assertEquals(if (atEnd) REACH / RADIUS else -REACH / RADIUS, turned, ON_BALL, "as far round as asked at $u")
             }
         }
+    }
+
+    @Test
+    fun alongKnotsWhoseMiddleFallsAHairOutsideTheSpanStillWiden() {
+        // A run-on wall's knots: the middle of the first three, worked out, is a hair below the first.
+        val start = -1.9834245269599173
+        val file = fitted().let { it.copy(knotsU = it.knotsU.map { knot -> knot + start }) }
+        assertTrue((start + start + start) / 3 < start, "the middle falls outside")
+        val rail = file.spanV.endInclusive
+        val wider = assertNotNull(file.widened(Border(alongU = false, atEnd = true), RADIUS, inward(file, rail), REACH))
+        val point = wider.point(Vec2(start + 0.5, wider.spanV.endInclusive))
+        assertEquals(RADIUS, hypot(point.x, point.z), ON_BALL, "on the ball past the rail")
     }
 
     @Test

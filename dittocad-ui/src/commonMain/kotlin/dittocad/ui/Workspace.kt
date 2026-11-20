@@ -228,6 +228,8 @@ class Workspace(
     /** Runs command [id] if it is available; returns whether it ran. */
     fun runCommand(id: String): Boolean {
         val command = commands.firstOrNull { it.id == id }?.takeIf { it.actsOnPicks(this) && it.available(this) } ?: return false
+        // The tool open, chosen again by its button or its key, closes, as leaving it does (owner, 2026-11-20).
+        if (front?.closesTool(id) == true) return true
         // Another tool started ends the one open first, as going anywhere else does (report 590), what is picked kept for
         // the new one.
         front?.takeIf { command.category == Commands.CREATE && it.openTool() != null }?.let { session ->

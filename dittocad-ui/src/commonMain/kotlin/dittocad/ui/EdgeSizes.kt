@@ -87,6 +87,7 @@ private fun edgeSize(key: EdgeKey, faces: List<FaceKey>, facing: Vec3, notation:
                 curve.frame.origin,
                 curve.frame.origin + sideways.normalized() * curve.radius,
                 "R ${notation.length(curve.radius)}",
+                round = curve.frame.z,
             )
         } else {
             Annotation.Radius(curve.frame.origin, edge.midpoint, "R ${notation.length(curve.radius)}")

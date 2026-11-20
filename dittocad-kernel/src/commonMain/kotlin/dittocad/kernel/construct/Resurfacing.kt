@@ -12,6 +12,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.diagnostics.whileWanted
+import dittocad.kernel.diagnostics.withCause
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Circle
@@ -1021,7 +1022,7 @@ internal class Resurfacing(
             listOf(edge.midpoint),
         )
         val between = (a.surface to b.surface) to (surfaces.getValue(a) to surfaces.getValue(b))
-        val (crossing, passed) = runOf(edge, between, found, start to end, tolerance)
+        val (crossing, passed) = runOf(edge, heldAs(move, a, b, between), found, start to end, tolerance)
         if (passed) closedUp(a, b, start)
         // An open edge runs from its start to its end; a closed one round the way it ran before.
         val along = when {
@@ -1323,7 +1324,7 @@ private class Change(
         val found = generateSequence(inner.message) { said ->
             refusals.firstNotNullOfOrNull { refusal -> said.removePrefix("$refusal: ").takeIf { it != said } }
         }.last()
-        val said = if (found in refusals) refusal else "$refusal: $found"
+        val said = if (found in refusals) refusal else withCause(refusal, found)
         fail(FailureKind.UNSUPPORTED_GEOMETRY, said, (at + inner.at).distinct(), (faces + inner.faces).distinct())
     }
 }
@@ -1515,6 +1516,21 @@ private fun crossingAlong(kept: Edge, from: Double, moving: Surface): Vec3? {
         .filter { (a, b) -> off(a) * off(b) <= 0.0 }
         .minByOrNull { (a, b) -> minOf(abs(a - from), abs(b - from)) }
         ?.let { (a, b) -> kept.curve.point(bisected(a, b, off)) }
+}
+
+/**
+ * The surfaces of [a] and [b], as they were and as they are moved ([between]), each pair in the order that holds the body
+ * as the faces hold it: a face [move] turns over holds the body on its surface's other side, so the line its offset
+ * meets the other's on runs the other way round them, as it does round the two taken the other way about.
+ */
+private fun heldAs(
+    move: SurfaceMove,
+    a: Face,
+    b: Face,
+    between: Pair<Pair<Surface, Surface>, Pair<Surface, Surface>>,
+): Pair<Pair<Surface, Surface>, Pair<Surface, Surface>> {
+    val turned = (move.forwardOf(a) != a.forward) != (move.forwardOf(b) != b.forward)
+    return if (turned) between.first to between.second.let { (first, second) -> second to first } else between
 }
 
 /**

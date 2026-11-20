@@ -28,23 +28,24 @@ internal const val ROW_ACROSS_CHECK = "row-across"
 
 /**
  * `row-priority` (the brief's feature list, owner priority 2: priority set by dragging a row, refused with a reason where
- * a row it builds on would come after it): a block, a post and a fillet on the block, listed block, post, Fillet. The
- * Fillet's row carried above the block's says, while carried, that it comes after the block it builds on, and let go
- * there changes nothing; carried above the post's, it goes there, one step to undo, and the model has no problem.
+ * a row it builds on would come after it): a block, a post and a fillet on the block, listed block, Fillet, post, the
+ * Fillet right after the block it builds on (2026-11-20). The Fillet's row carried above the block's says, while
+ * carried, that it comes after the block it builds on, and let go there changes nothing; the post's row carried above
+ * the Fillet's goes there, one step to undo, and the model has no problem.
  */
 internal fun UiRun.rowPriority(): String {
     val session = blockPostAndFillet()
-    if (names(session) != listOf(BLOCK, POST, FILLET)) fail("$name: the rows are listed ${names(session)}")
+    if (names(session) != listOf(BLOCK, FILLET, POST)) fail("$name: the rows are listed ${names(session)}")
     val steps = step("the steps to undo") { session.undoSteps.size }
     var said: List<String> = emptyList()
     carry(FILLET, BLOCK) { said = step("what the held place says") { nodesTagged(ROW_HELD).mapNotNull(::textOf).distinct() } }
     if (said != listOf(HELD)) fail("$name: carried above the block, the Fillet's row said $said, not \"$HELD\"")
-    if (step("after") { names(session) to session.undoSteps.size } != (listOf(BLOCK, POST, FILLET) to steps)) {
+    if (step("after") { names(session) to session.undoSteps.size } != (listOf(BLOCK, FILLET, POST) to steps)) {
         fail("$name: let go above the block, the rows are ${names(session)} with ${session.undoSteps.size - steps} steps more")
     }
-    carry(FILLET, POST) {}
-    if (!settles("the Fillet above the post") { names(session) == listOf(BLOCK, FILLET, POST) }) {
-        fail("$name: let go above the post, the rows are ${names(session)}")
+    carry(POST, FILLET) {}
+    if (!settles("the post above the Fillet") { names(session) == listOf(BLOCK, POST, FILLET) }) {
+        fail("$name: let go above the Fillet, the rows are ${names(session)}")
     }
     if (step("the steps to undo") { session.undoSteps.size } !=
         steps + 1
@@ -52,7 +53,7 @@ internal fun UiRun.rowPriority(): String {
         fail("$name: the reorder made ${session.undoSteps.size - steps} steps")
     }
     if (step("the problems") { session.evaluation.problems }.isNotEmpty()) fail("$name: reordered, ${session.evaluation.problems}")
-    return "the Fillet's row carried above the block it builds on said why and changed nothing; above the post it went there, one step"
+    return "the Fillet's row carried above the block it builds on said why and changed nothing; the post above it went there, one step"
 }
 
 /**

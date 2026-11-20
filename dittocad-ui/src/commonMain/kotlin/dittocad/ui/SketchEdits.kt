@@ -105,8 +105,9 @@ enum class Sweep(val title: String, val noun: String) {
  * or carried along the path of another sketch's curves ([pathFor]), where there is one.
  */
 fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
-    // A sweep runs along another sketch's curves: with none, there is nothing to sweep along.
-    val path = if (sweep == Sweep.SWEEP) pathFor(sketch) ?: return else null
+    // A sweep runs along another sketch's curves; with none there yet it waits, as a face's does, for the edges or
+    // curves clicked next (owner, 2026-11-20: a profile offers Sweep as a face does).
+    val path = if (sweep == Sweep.SWEEP) pathFor(sketch) ?: PathReference.Edges(emptyList()) else null
     // The regions picked in the sketch open, or on the model out of it (report 633), are what it sweeps; none picked, all.
     val open = view.sketch.picked.takeIf { view.sketch.feature == sketch }.orEmpty()
     val picked = open.filterIsInstance<SketchItem.Region>().map { it.name }.ifEmpty { regionsPicked(sketch) }
@@ -128,6 +129,11 @@ fun Session.sweepSketch(sketch: FeatureId, sweep: Sweep) {
     val (next, id) = part.made(name, definition, feature.element)
     val split = splitsRegions.takeIf { it }?.let { splitByRegions(next, id) }
     change(split?.first ?: next)
+    if (path is PathReference.Edges) {
+        view.select(Selection.Feature(id))
+        view.pickingCurves = CurvePicking(id)
+        return
+    }
     made(id)
     // Looked at square on, as a sketch is drawn, what it sweeps would show as its outline, its depth and the handle
     // that drags it pointing at the eye: the view turns three-quarters about the sketch, on the side it was seen from.
@@ -210,7 +216,8 @@ fun startingAngle(radians: Double): String = Units.written.angle(radians)
 
 // How deep a new extrusion starts, of a sketch or of a face, and the finest step a new dimension starts at, through the
 // one formatter.
-internal const val DEPTH = "10 mm"
+// It starts at 0, making nothing until dragged or typed, with no failure (owner, 2026-11-20).
+internal const val DEPTH = "0 mm"
 
 // A view this nearly along a sketch's normal looks at it square on.
 private const val SQUARE_ON = 0.97

@@ -21,14 +21,13 @@ import dittocad.model.evaluation.FeatureOutcome
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
  * Sweep in the window (report from the Kernel thread's K5): a sketch's profiles carried along another sketch's curves,
- * offered where there is a path, along the one that starts on the profile's plane; a path that cannot carry it is told
+ * along the one that starts on the profile's plane, or with none the path picked next; a path that cannot carry it is told
  * by name.
  */
 class SweepCommandTest {
@@ -54,12 +53,17 @@ class SweepCommandTest {
         return Session(part, "sweep") to profile
     }
 
+    /** A profile with no other sketch to run along offers Sweep as a face does, and waits for its path (owner, 2026-11-20). */
     @Test
-    fun noOtherSketchNoSweep() {
+    fun aSketchWithNoPathYetSweepsAndWaitsForItsPath() {
         val (session, profile) = session()
         val workspace = Workspace(session)
         session.view.select(Selection.Feature(profile))
-        assertFalse(workspace.commands.single { it.id == SketchCommands.SWEEP }.onPicks(workspace))
+        assertTrue(workspace.commands.single { it.id == SketchCommands.SWEEP }.onPicks(workspace), "offered with no path yet")
+        assertTrue(workspace.runCommand(SketchCommands.SWEEP))
+        val made = assertNotNull(session.view.pickingCurves, "it waits for its path").feature
+        assertIs<ProfileDefinition.Sketched>(assertIs<SweepFeature>(session.part.feature(made).definition).profile)
+        assertEquals(Selection.Feature(made), session.view.selection)
     }
 
     @Test

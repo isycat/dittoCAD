@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -16,8 +17,8 @@ class OpenSketchInspectorTest {
         session.newSketch()
         setContent { DittoTheme { InspectorContent(session) } }
         waitForIdle()
-        listOf("Name", SUPPRESS).forEach {
-            assertTrue(onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty(), "$it shown, selection ${session.view.selection}")
-        }
+        assertTrue(onAllNodes(hasText("Name")).fetchSemanticsNodes().isNotEmpty(), "Name shown, selection ${session.view.selection}")
+        // Suppress is an icon named in its tooltip (owner report 696).
+        assertTrue(onAllNodes(hasContentDescription(SUPPRESS)).fetchSemanticsNodes().isNotEmpty(), "Suppress shown")
     }
 }

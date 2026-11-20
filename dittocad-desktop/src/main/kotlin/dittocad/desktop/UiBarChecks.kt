@@ -26,9 +26,6 @@ private const val SHOW_SECONDS = 30L
 /** How near to parallel, as one less the cosine, a pattern's row must be to the edge picked for it. */
 private const val PARALLEL = 1e-6
 
-/** What the Sweep button says while it waits for a path, as its tooltip names it. */
-private const val SWEEP_WAITS = "draw its path in another sketch first"
-
 /**
  * What the window shows under the node tagged [tag], to be read within a [UiRun.step]: each button's description, as its
  * tooltip names it, and whether it is enabled, as the window draws it lit or dimmed.
@@ -40,8 +37,8 @@ private fun UiRun.buttonsUnder(tag: String): List<Pair<String, Boolean>> = nodes
 
 /**
  * A new sketch opened in the part being edited, or in the document's first part where it is looked at whole: its bar
- * shows Extrude, Cut, Revolve and Sweep (report 502), and, the part holding no other sketch to give it a path, Sweep
- * dimmed with its tooltip saying it waits for a path, the other three lit. The sketch is closed after.
+ * shows Extrude, Cut, Revolve and Sweep (report 502), all four lit: the part holding no other sketch to give it a path,
+ * Sweep is offered all the same and waits for its path to be picked (owner, 2026-11-20). The sketch is closed after.
  */
 internal fun UiRun.sketchBar(session: Session): String {
     step("entering a part") {
@@ -60,12 +57,12 @@ internal fun UiRun.sketchBar(session: Session): String {
     }
     if (!all) fail("$name: the open sketch's bar shows ${shown.map { it.first }}, not all of $wanted")
     fun button(title: String) = shown.first { it.first.startsWith(title) }
-    wanted.dropLast(1).filterNot { button(it).second }.takeIf { it.isNotEmpty() }?.let { fail("$name: $it dimmed on the sketch's bar") }
-    val sweep = button(Sweep.SWEEP.title)
-    if (sweep.second || SWEEP_WAITS !in sweep.first) fail("$name: with no path, Sweep shows as \"${sweep.first}\", enabled ${sweep.second}")
+    wanted.filterNot {
+        button(it).second
+    }.takeIf { it.isNotEmpty() }?.let { fail("$name: $it dimmed on the sketch's bar, with no path for Sweep") }
     step("closing the sketch") { session.view.sketch.open(null) }
     frame("the frame after closing the sketch")
-    return "opened a sketch in ${session.part.name}: its bar shows ${wanted.joinToString()}, Sweep dimmed (\"${sweep.first}\")"
+    return "opened a sketch in ${session.part.name}: its bar shows ${wanted.joinToString()}, all lit"
 }
 
 /**

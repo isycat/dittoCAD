@@ -59,7 +59,7 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
         val description = tool.title + keysOf(workspace, SketchCommands.toolCommand(tool))
         val ways = SketchWays.of(tool)
         if (ways == null) {
-            ToolButton(SketchCommands.toolIcon(tool), description, mode.tool == tool) { mode.use(tool, Taking.ONCE) }
+            ToolButton(SketchCommands.toolIcon(tool), description, mode.tool == tool) { mode.choose(tool) }
         } else {
             // Its other ways on its hold menu: a circle from 2 or 3 points, a centre rectangle, an arc from 3 points (report 503).
             HoldToolButton(
@@ -107,16 +107,11 @@ fun RowScope.SketchActions(workspace: Workspace, session: Session) {
     }
     Divider()
     // Made from the sketch or its picked regions: offered only where what is picked is regions, or nothing. All four
-    // ways a sketch makes a volume stand here, so none is hidden in a menu (report 502); Sweep is dimmed, saying why in
-    // its tooltip, until another sketch gives it a path.
+    // ways a sketch makes a volume stand here, so none is hidden in a menu (report 502); Sweep with no path yet waits
+    // for the curves or edges clicked next, as a face's does (owner, 2026-11-20).
     if (mode.picked.all { it is SketchItem.Region }) {
         SWEEP_BUTTONS.forEach { (sweep, id, icon) ->
-            val command = workspace.commands.firstOrNull { it.id == id }
-            val enabled = sweep != Sweep.SWEEP || command?.available?.invoke(workspace) == true
-            val title = if (enabled) sweep.title else "${sweep.title}: draw its path in another sketch first"
-            ToolButton(icon, title + keysOf(workspace, id), lit = false, enabled = enabled) {
-                session.sweepSketch(feature, sweep)
-            }
+            ToolButton(icon, sweep.title + keysOf(workspace, id), lit = false) { session.sweepSketch(feature, sweep) }
         }
     }
     ToolButton(Icons.Outlined.Check, "Finish" + keysOf(workspace, SketchCommands.FINISH), lit = false) { mode.open(null) }

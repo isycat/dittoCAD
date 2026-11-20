@@ -36,8 +36,13 @@ sealed interface Annotation {
         val label: Vec3? = null,
     ) : Annotation
 
-    /** An arc's radius: an arrow from its [centre] to the arc at [to]; with a [label], its text there, the arrow towards it. */
-    data class Radius(val centre: Vec3, val to: Vec3, override val text: String, val label: Vec3? = null) : Annotation
+    /**
+     * An arc's radius: an arrow from its [centre] to the arc at [to]; with a [label], its text there, the arrow towards it.
+     * The radius of a whole circle has its circle's axis, [round]: drawn, it runs to the side of the circle square to the
+     * view, so it shows its length from wherever the circle is seen.
+     */
+    data class Radius(val centre: Vec3, val to: Vec3, override val text: String, val label: Vec3? = null, val round: Vec3? = null) :
+        Annotation
 
     /**
      * A size with no line to draw, as a face's area, written at [at]; on a face, [along] the face's longest straight

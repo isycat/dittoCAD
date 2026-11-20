@@ -187,6 +187,15 @@ fun Session.bringTo(waiting: Reaching, reach: Reach) {
 }
 
 /**
+ * A tap on [arrows], [feature]'s: they wait for a click on the model to bring them there, and one arrow's size opens
+ * for typing, whatever kind of handle it is; the origin's three coordinates together have no one size.
+ */
+fun Session.tapped(feature: FeatureId?, arrows: List<Handle>) {
+    view.reaching = Reaching(feature, arrows.first(), arrows)
+    view.editingSize = arrows.singleOrNull()?.let(::tapKeyOf)
+}
+
+/**
  * Sets, as one change, what one step of a drag on a handle sets: [feature]'s numbers, or the parameters that give them,
  * or an element's or a part's origin, which a handle of no feature, [feature] null, sets.
  */

@@ -67,6 +67,8 @@ data class Failure(
     val feature: FeatureId? = null,
     val pressing: Boolean = false,
     val fault: Boolean = false,
+    /** Only paused, waiting on a face gone ([isPaused]): its card is a warning, not a failure (owner report 693). */
+    val paused: Boolean = false,
 )
 
 /**
@@ -93,7 +95,7 @@ enum class FixRole(val icon: ImageVector?) {
  */
 fun Session.failures(): List<Failure> =
     listOfNotNull(view.refused?.let { refusedFailure(it) }, letGoFailure(), conflictFailure(), stopping?.let { failureOf(it) }) +
-        evaluation.problems.map { failureOf(it) } + jointFailures()
+        failedProblems().map { failureOf(it) } + jointFailures()
 
 /** The faces the part's failures name: those a failing operation was working on. */
 fun Session.failedFaces(): Set<FaceName> = failing.flatMap { it.faces }.toSet()
@@ -104,7 +106,9 @@ fun Session.failedFaces(): Set<FaceName> = failing.flatMap { it.faces }.toSet()
  */
 fun Session.failureOf(problem: Problem, of: Part = part, fixing: Boolean = true): Failure {
     val feature = of.featureOrNull(problem.feature)
+    val paused = of === part && isPaused(problem)
     val what = when {
+        feature != null && paused -> "${feature.name} is paused"
         feature != null -> "${feature.name} failed"
         problem.parameter != null -> "Parameter ${problem.parameter} has no value"
         else -> "The part failed"
@@ -121,6 +125,7 @@ fun Session.failureOf(problem: Problem, of: Part = part, fixing: Boolean = true)
         if (fixing) conflicted?.let(::conflictFixes).orEmpty() + fixesOf(problem) else emptyList(),
         problem.feature,
         fault = problem.fault != null,
+        paused = paused,
     )
 }
 
@@ -141,7 +146,7 @@ internal fun Session.rowProblem(feature: Feature): String? =
 internal fun Session.rowProblem(element: ElementId): String? {
     if (evaluation.problems.isEmpty()) return null
     val inside = part.within(element)
-    return evaluation.problems.firstNotNullOfOrNull { problem ->
+    return failedProblems().firstNotNullOfOrNull { problem ->
         part.featureOrNull(problem.feature)?.takeIf { it.element in inside }?.let { "${it.name}: ${Units.written(problem.said)}" }
     }
 }
@@ -372,7 +377,12 @@ private fun FailureWords(failure: Failure, actions: Boolean, modifier: Modifier)
     val (fixes, featureActions) = (listOfNotNull(report) + failure.fixes).partition { it.role == FixRole.FIX }
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(failure.what, style = MaterialTheme.typography.titleSmall, color = colors.error, modifier = Modifier.weight(1f))
+            Text(
+                failure.what,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (failure.paused) WarningColour else colors.error,
+                modifier = Modifier.weight(1f),
+            )
             if (actions) {
                 featureActions.forEach { fix ->
                     InspectorAction(

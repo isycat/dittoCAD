@@ -1131,7 +1131,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
         private fun computed(): Computed = when (val definition = feature.definition) {
             is CodeFeature -> runScript(definition)
-            is ExtrudeFeature -> extrude(definition)
+            // A distance of 0 is where its tool starts, before it is dragged or typed: it makes and changes nothing, and
+            // is no failure (owner, 2026-11-20).
+            is ExtrudeFeature -> if (definition.runs0(::length)) nothingOf(definition, linkable, run.part) else extrude(definition)
             is SketchFeature -> error("a sketch is solved before features apply, never as one")
             is FaceMoveFeature -> modified(
                 run.part.movedFaces(definition, length(definition.distance, "distance"), bodies, tolerance) { throw FeatureFailure(it) }
@@ -2362,8 +2364,15 @@ private fun standingOf(feature: Feature): String? = if (feature.moved) {
     null
 }
 
-/** What a feature that makes and changes nothing computes, as a blend acting on nothing. */
+/** What a feature that makes and changes nothing computes, as an extrusion 0 long or a blend acting on nothing. */
 private val NOTHING_MADE = Computed(emptyMap(), emptyList(), FeatureOutcome.Done(modified = emptyList()))
+
+/** Whether [this] runs its distance and that is 0, as [length] reads it. */
+private fun ExtrudeFeature.runs0(length: (String, String) -> Double) = extent == Extent.Distance && length(distance, "distance") == 0.0
+
+/** What an extrusion 0 long computes: nothing, and for one of a face the outline it would sweep, for its arrow to stand on. */
+private fun nothingOf(extrusion: ExtrudeFeature, bodies: Map<BodyId, Body>, part: Part) =
+    outlineOf(extrusion.profile, "an extrusion sweeps", bodies, part)?.let(NOTHING_MADE::sweeping) ?: NOTHING_MADE
 
 /** What one feature does to the model, kept in the cache. */
 private class Computed(

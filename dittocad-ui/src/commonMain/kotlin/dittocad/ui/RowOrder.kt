@@ -7,7 +7,9 @@ import dittocad.model.document.Part
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.OrderStep
+import dittocad.model.evaluation.ScopeOrder
 import dittocad.model.evaluation.buildsOn
+import dittocad.model.evaluation.orderOf
 import dittocad.model.evaluation.reparentingSketch
 import dittocad.model.evaluation.solvedFirst
 
@@ -19,7 +21,8 @@ import dittocad.model.evaluation.solvedFirst
 fun Session.listed(scope: ElementId?): List<Selection> {
     val part = part
     val evaluation = evaluation
-    return listings.of(part, evaluation, scope) { part.rowsAt(scope, part.appliedAt(scope, evaluation.order.map(OrderStep::Apply))) }
+    val freeFirst = listings.freeFirst
+    return listings.of(part, evaluation, scope) { part.listedAt(scope, evaluation, freeFirst) }
 }
 
 /** The rows of level [scope] that [steps], a whole order or one level's, apply or take in, in that order. */
@@ -45,11 +48,11 @@ internal fun Part.appliedAt(scope: ElementId?, steps: List<OrderStep>): List<Sel
 
 /**
  * The rows of level [scope] in the order the list shows them, [given] as they apply: those then the rest by priority,
- * and each row solved before any applies right after what it builds on, the top where it builds on nothing there, and
- * before what builds on it, its priority putting it after rows of a lower one; one that lies in another such row, as a
- * sketch in a sketch, right after that one.
+ * and each row solved before any applies right after what it builds on, where it builds on nothing there right after
+ * the row made just before it, or at the top where [freeFirst], as the user may choose, and before what builds on it, its priority putting it after rows of a lower one; one
+ * that lies in another such row, as a sketch in a sketch, right after that one.
  */
-internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>): List<Selection> {
+internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>, freeFirst: Boolean = false): List<Selection> {
     // What this part solves first is placed below, never as an applied step: an order made for the part as it was, as
     // one whose plane cut before an undo took the cut back, can still hold it, and the row would be listed twice.
     val applied = given.filterNot(::solvedFirst)
@@ -78,9 +81,12 @@ internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>): List<Select
     inside[null].orEmpty().forEach { root ->
         val tree = subtree(root)
         val treeIds = tree.mapTo(HashSet()) { it.id }
-        val after = tree.flatMap { it.buildsOn() }.filterNot(treeIds::contains).mapNotNull(rowOf).map(ordered::indexOf).maxOrNull() ?: -1
         val before = tree.flatMap { readers[it.id].orEmpty() }.filterNot(treeIds::contains).mapNotNull(rowOf)
             .map(ordered::indexOf).filter { it >= 0 }.minOrNull() ?: ordered.size
+        // Building on nothing listed, as a sketch on a base plane, it stands where it was made: right after the row made
+        // just before it, never past what builds on it (owner, 2026-11-20).
+        val after = tree.flatMap { it.buildsOn() }.filterNot(treeIds::contains).mapNotNull(rowOf).map(ordered::indexOf).maxOrNull()
+            ?: if (freeFirst) -1 else minOf(madeBefore(root, rowOf, ordered), before - 1)
         val end = maxOf(before, after + 1)
         // Right after what it builds on, past the rows of a lower priority and those solved first of none higher.
         val at = (after + 1 until end).firstOrNull { index ->
@@ -91,6 +97,14 @@ internal fun Part.rowsAt(scope: ElementId?, given: List<Selection>): List<Select
         ordered.addAll(at, tree.map { Selection.Feature(it.id) })
     }
     return ordered
+}
+
+// Where in [ordered] the last row made before [feature] stands, by the order features were made; -1 where none was.
+private fun Part.madeBefore(feature: Feature, rowOf: (FeatureId) -> Selection?, ordered: List<Selection>): Int {
+    val made = features.indexOfFirst { it.id == feature.id }
+    return features.subList(0, maxOf(made, 0)).asReversed().firstNotNullOfOrNull { earlier ->
+        rowOf(earlier.id)?.let(ordered::indexOf)?.takeIf { it >= 0 }
+    } ?: -1
 }
 
 // The priority [item], a volume or an element, stands at.

@@ -45,9 +45,27 @@ internal fun pointerRateCheck(layer: SkiaLayer, session: Session, middle: Pair<I
     onWindow { session.view.camera = camera }
     println("Window check: pointer rate, $BASE_RATE Hz: ${slow.work}, ${slow.handed} of ${slow.came} pointer events handed on")
     println("Window check: pointer rate, ${BASE_RATE * FASTER} Hz: ${fast.work}, ${fast.handed} of ${fast.came} pointer events handed on")
+    return grewWithRate(slow, fast, pace.perSecond)
+}
+
+/**
+ * What of [fast]'s work grew with the pointer's rate over [slow]'s, null where none did. The pace hands the pointer on
+ * once a frame at most, whatever its rate: the faster mouse's, never over that. The slower mouse may land under the
+ * screen's rate, a frame now and then with no event in it, as on a heavy model whose frames come late (the RC buggy's
+ * 662 of 723 frames): its work is weighed as though it had come every frame the faster did. Work done for each event
+ * handed on grows with the rate; work for each frame does not. The interface composes for what a frame changed, the
+ * view turned or the pointer looked under, never for an event: compositions are weighed by those frames, so a run that
+ * happened to turn the view in more frames (Support Wabeco's 568 and 650 on 32eee8c, its picked face's sizes following
+ * each) is no growth, and eight events a frame composing more than one is (PointerRateWorkTest, in the window's code).
+ */
+internal fun grewWithRate(slow: Motion, fast: Motion, perSecond: Long): String? {
+    val frames = MOTION_SECONDS * perSecond + FRAMES_SLACK
+    if (fast.handed > frames) return "with $FASTER times the pointer events ${fast.handed} were handed on, more than once a frame ($frames)"
+    val behind = maxOf(1.0, fast.handed.toDouble() / maxOf(1L, slow.handed))
     val grew = fast.work.filter { (kind, count) ->
-        val framed = ONCE_A_FRAME[kind]?.let { seconds -> seconds * pace.perSecond + FRAMES_SLACK }
-        count > (slow.work[kind] ?: 0L) * SLACK + FRAMES_SLACK && (framed == null || count > framed)
+        val framed = ONCE_A_FRAME[kind]?.let { seconds -> seconds * perSecond + FRAMES_SLACK }
+        val changed = FOR_FRAMES[kind]?.let { causes -> framesChanged(slow, fast, causes) } ?: 1.0
+        count > (slow.work[kind] ?: 0L) * maxOf(behind, changed) * SLACK + FRAMES_SLACK && (framed == null || count > framed)
     }
     return grew.takeIf { it.isNotEmpty() }?.let { more ->
         "with $FASTER times the pointer events the same motion did more work: " +
@@ -58,7 +76,13 @@ internal fun pointerRateCheck(layer: SkiaLayer, session: Session, middle: Pair<I
     }
 }
 
-private class Motion(val work: Map<String, Long>, val came: Long, val handed: Long, val composed: Map<String, Int>)
+/** How many times as often [fast] did what [causes] count as [slow] did, at least once. */
+private fun framesChanged(slow: Motion, fast: Motion, causes: List<String>): Double {
+    val (before, after) = causes.sumOf { slow.work[it] ?: 0L } to causes.sumOf { fast.work[it] ?: 0L }
+    return maxOf(1.0, after.toDouble() / maxOf(1L, before))
+}
+
+internal class Motion(val work: Map<String, Long>, val came: Long, val handed: Long, val composed: Map<String, Int>)
 
 /** The motion, [rate] events a second: what work it did, and how many pointer events [pace] handed on of those that came. */
 private fun motion(layer: SkiaLayer, session: Session, middle: Pair<Int, Int>, rate: Int, pace: PointerPace): Motion {
@@ -136,4 +160,10 @@ private const val SLACK = 1.1
 /** The work done at most once a frame of the screen, by kind, and over how many seconds of the motion it is done. */
 private val ONCE_A_FRAME = mapOf("hover looks" to 1.0, "view steps" to 1.0, "camera changes" to 2.0, "model draws" to 3.3)
 private const val FRAMES_SLACK = 4
+
+/** Work done for what a frame changed, by kind, and the work that changes it: weighed by how often that was done. */
+private val FOR_FRAMES = mapOf("compositions" to listOf("camera changes", "hover looks"))
+
+// Hovering, panning and the wheel, a second each.
+private const val MOTION_SECONDS = 3
 private const val NANOS_PER_SECOND = 1_000_000_000L

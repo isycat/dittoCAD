@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -112,13 +113,14 @@ class FaceInspectorTest {
     }
 
     @Test
-    fun deleteIsWordedAndDeletesTheFeature() = uiTest {
+    fun deleteIsAnIconAndDeletesTheFeature() = uiTest {
         filleted()
         val fillet = session.part.features.last()
         session.view.select(Selection.Feature(fillet.id))
         setContent { DittoTheme { InspectorContent(session) } }
-        // Worded, never a bare bin (owner, 2026-11-16).
-        assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isNotEmpty(), "a worded Delete button")
+        // A compact icon named in its tooltip (owner report 696).
+        assertTrue(onAllNodes(hasText(DELETE_TITLE)).fetchSemanticsNodes().isEmpty(), "no worded Delete button")
+        assertTrue(onAllNodes(hasContentDescription(DELETE_TITLE)).fetchSemanticsNodes().isNotEmpty(), "a Delete icon")
         onNodeWithTag(DELETE_TITLE).performClick()
         waitForIdle()
         assertTrue(session.part.features.none { it.id == fillet.id }, "the fillet deleted")

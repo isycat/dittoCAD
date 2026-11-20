@@ -1,40 +1,67 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec3
 import dittocad.model.evaluation.Problem
 import dittocad.viewport.Annotation
 import kotlin.math.abs
 
 /**
- * The length of one picked straight edge, or the distance between two picked corners of one body, as a size to type into
- * where it is drawn: setting it moves the flat face that ends it squarely along its normal, as a face move; null where
- * no face of the body ends it so.
+ * The length of one picked straight edge, the radius of one picked round edge, or the distance between two picked
+ * corners of one body, as a size to type into where it is drawn: setting it moves the face that ends it squarely, or
+ * the round face whose radius it is, along its normal, as a face move; null where no face of the body does.
  */
-internal fun Session.pickedSpanSize(): DrivenSize? {
-    val (body, span) = pickedSpan() ?: return null
-    spanEnd(body, span) ?: return null
-    return DrivenSize(SizeField.DISTANCE.label, startingSize(span.from.distanceTo(span.to)), span, measured = true, key = PICKED_SPAN)
-}
+internal fun Session.pickedSpanSize(): DrivenSize? = pickedSpan()?.let { (body, size) -> pickedSizesOf(listOf(size), listOf(body)) }
+    ?.singleOrNull()
 
-/** Sets [size], a picked edge's length or two picked corners' distance, to [expression]: refused saying why where it cannot. */
-internal fun Session.setPickedSpan(size: DrivenSize, expression: String) {
-    val (body, span) = pickedSpan()?.takeIf { it.second == size.annotation } ?: return
-    val move = spanEnd(body, span) ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_ENDS"))
-    val wanted = lengthOf(expression, evaluation.parameters.inScope) ?: return
-    setSpan(move, wanted, span.from.distanceTo(span.to))?.let { why ->
-        refuse(Problem("${size.label} cannot be $expression: $why", at = listOf(move.at), faces = listOf(move.face.face.name)))
+/**
+ * Of [shown], sizes measured off what is picked on [bodies], those set by moving a face of one of them, each as a size to
+ * type into where it is drawn: a span by the face that ends it squarely, a radius by the round face it is of.
+ */
+internal fun Session.pickedSizesOf(shown: List<Annotation>, bodies: List<String>): List<DrivenSize> =
+    shown.mapIndexedNotNull { index, size ->
+        bodies.firstNotNullOfOrNull { moveOf(it, size) } ?: return@mapIndexedNotNull null
+        val label = if (size is Annotation.Radius) SizeField.RADIUS.label else SizeField.DISTANCE.label
+        lengthOf(size)?.let { DrivenSize(label, startingSize(it), size, measured = true, key = "$PICKED_SPAN $index") }
     }
+
+/** Sets [size], one [pickedSizesOf] gives, to [expression], moving the face that sets it: refused saying why where it cannot. */
+internal fun Session.setPickedSpan(size: DrivenSize, expression: String) {
+    val shown = size.annotation
+    val current = lengthOf(shown) ?: return
+    val move = pickedBodies().firstNotNullOfOrNull { moveOf(it, shown) }
+        ?: return refuse(Problem("${size.label} cannot be $expression: $NOTHING_ENDS"))
+    setMoved(move, size.label, expression, current)
 }
 
-/** Whether [size] is a picked edge's length or two picked corners' distance. */
-internal fun pickedSpan(size: DrivenSize): Boolean = size.key == PICKED_SPAN
+/** Whether [size] is one measured off what is picked, set by moving a face. */
+internal fun pickedSpan(size: DrivenSize): Boolean = size.key.startsWith(PICKED_SPAN)
 
-/** The body and the span drawn for what is picked, where it is one straight edge or two corners of one body. */
-private fun Session.pickedSpan(): Pair<String, Annotation.Span>? = when (val picked = view.selection) {
-    is Selection.Edges -> picked.edges.singleOrNull()?.takeIf { it.edge.curve is Line }?.let { key ->
+/** How long [size] is: a span's length, a radius. */
+private fun lengthOf(size: Annotation): Double? = when (size) {
+    is Annotation.Radius -> size.centre.distanceTo(size.to)
+    is Annotation.Span -> size.from.distanceTo(size.to)
+    else -> null
+}
+
+/** The bodies what is picked lies on. */
+private fun Session.pickedBodies(): List<String> = when (val picked = view.selection) {
+    is Selection.Edges -> picked.edges.map { it.body }
+    is Selection.Vertices -> picked.vertices.map { it.body }
+    is Selection.Faces -> picked.faces.map { it.body }
+    else -> emptyList()
+}.distinct()
+
+/**
+ * The body and the size drawn for what is picked, where it is one straight or round edge, or two corners of one body.
+ */
+private fun Session.pickedSpan(): Pair<String, Annotation>? = when (val picked = view.selection) {
+    is Selection.Edges -> picked.edges.singleOrNull()?.takeIf { it.edge.curve is Line || it.edge.curve is Circle }?.let { key ->
         val faces = view.shown.facesOf(key.body).filter { it.face.name in key.faces }
-        (edgeSizes(listOf(key), { faces }, view.camera.facing, Units.onModel).singleOrNull() as? Annotation.Span)?.let { key.body to it }
+        edgeSizes(listOf(key), { faces }, view.camera.facing, Units.onModel).singleOrNull()
+            ?.takeIf { it is Annotation.Span || it is Annotation.Radius }?.let { key.body to it }
     }
     is Selection.Vertices -> picked.vertices.takeIf { it.size == 2 && it[0].body == it[1].body }?.let { corners ->
         (vertexSizes(corners, Units.onModel).singleOrNull() as? Annotation.Span)?.let { corners[0].body to it }
@@ -42,15 +69,22 @@ private fun Session.pickedSpan(): Pair<String, Annotation.Span>? = when (val pic
     else -> null
 }
 
+/** The move that sets [size] on [body]: of the flat face that ends a span, or of the round face a radius is of. */
+private fun Session.moveOf(body: String, size: Annotation): SpanMove? = when (size) {
+    is Annotation.Span -> spanEnd(body, size)
+    is Annotation.Radius -> roundMoveOf(body, size)
+    else -> null
+}
+
 /** The flat face of [body] that ends [span] squarely, at its far end or else its near one, and its move there. */
 private fun Session.spanEnd(body: String, span: Annotation.Span): SpanMove? {
     if (toolOf(body) != null) return null
     val faces = view.shown.facesOf(body).filter { it.face.surface is Plane }
-    fun at(from: dittocad.kernel.math.Vec3, to: dittocad.kernel.math.Vec3) =
+    fun at(from: Vec3, to: Vec3) =
         faces.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_END }.firstNotNullOfOrNull { spanMove(it, from, to) }
     return at(span.from, span.to) ?: at(span.to, span.from)
 }
 
 private const val PICKED_SPAN = "picked span"
 private const val ON_END = 1e-6
-private const val NOTHING_ENDS = "no flat face square to it ends it, so nothing moves along it"
+private const val NOTHING_ENDS = "no face square to it ends it, so nothing moves along it"

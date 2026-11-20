@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.model.document.PartLink
+import dittocad.model.evaluation.InstancesFollowed
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -55,5 +56,26 @@ class AssemblyInstancesTest {
         workspace.run(Commands.MAKE_INDEPENDENT)
         assertNull(session.document.assemblies.single { it.id == copy.id }.link)
         assertTrue(session.document.parts.filter { it.assembly == copy.id }.all { it.link == null }, "its part a copy of its own")
+    }
+
+    @Test
+    fun anEditOfWhatAPartHoldsMakesNoPassOverTheInstances() {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        val bracket = session.document.parts.single()
+        session.addAssembly()
+        val assembly = session.document.assemblies.single()
+        workspace.run(Commands.ADD_PART)
+        session.view.enterPart(null)
+        session.view.select(Selection.Assembly(assembly.id))
+        workspace.run(INSTANCE)
+        session.view.enterPart(bracket.id)
+        val instancing = session.document.assemblies to session.document.places
+        val passes = InstancesFollowed.passes
+        val feature = bracket.features.first()
+        repeat(3) { step -> session.update(feature.id) { it.copy(name = "${feature.name} $step") } }
+        assertEquals("${feature.name} 2", session.document.part(bracket.id).features.first().name, "edited")
+        assertEquals(passes, InstancesFollowed.passes, "passes over the instances for edits of what a part holds")
+        assertEquals(instancing, session.document.assemblies to session.document.places, "the instances as they were")
     }
 }

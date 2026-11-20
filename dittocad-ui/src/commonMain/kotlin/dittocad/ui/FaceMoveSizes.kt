@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.math.Vec3
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.Problem
@@ -46,9 +47,9 @@ internal fun tappedSize(
     val editing = session.view.editingSize ?: return null
     if (sizes.any { it.key == editing }) return null
     val (feature, handles) = shown ?: return null
-    val handle = handles.singleOrNull { it.drags && sizeLabelOf(it) == editing } ?: return null
+    val handle = handles.singleOrNull { it.drags && tapKeyOf(it) == editing } ?: return null
     val size = DrivenSize(
-        editing,
+        sizeLabelOf(handle),
         startingSize(handle.length),
         Annotation.Note(handle.at, Units.onModel.length(handle.length), fixed = true),
         key = editing,
@@ -108,6 +109,37 @@ private fun radiusMove(
         lengthOf(expression, parameters)?.let { radius -> set(handle.length + (radius - cylinder.radius) * outward) }
     }
 }
+
+/**
+ * The sizes shown on the model with what setting each does, those a tapped handle opens for typing among them: what
+ * the viewport draws and edits, [handles] the handles it shows.
+ */
+internal fun typableSizes(
+    session: Session,
+    aim: Aim,
+    over: (Vec3) -> Over,
+    labelPixels: Float,
+    handles: Pair<FeatureId?, List<Handle>>?,
+): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> =
+    withRelationSizes(session, sizesShown(session, session.evaluation.parameters.inScope, aim, over, labelPixels), handles)
+
+/** What a size at a point would be drawn over: the picked faces count as most in the way, then the rest of their bodies. */
+internal fun overOf(session: Session, aim: Aim): (Vec3) -> Over {
+    // Worked out once for each selection and scene, not each frame the view turns (owner report 628).
+    val (picked, bodies) = session.view.highlighted.setsOf(highlightedFaces(session, session.view.selection))
+    return { point ->
+        val drawn = aim.drawnAt(point)
+        when {
+            drawn == null -> Over.AIR
+            drawn in picked -> Over.PICKED
+            drawn.body in bodies -> Over.SAME_BODY
+            else -> Over.OTHER_BODY
+        }
+    }
+}
+
+/** What a tap on [handle] opens for typing: its size's label, told apart from another picked face's of that label. */
+internal fun tapKeyOf(handle: Handle): String = handle.of?.let { "${sizeLabelOf(handle)} $it" } ?: sizeLabelOf(handle)
 
 // The key of a moved round face's radius, apart from the distance of the press-pull that moved it.
 internal const val FACE_RADIUS = "face radius"

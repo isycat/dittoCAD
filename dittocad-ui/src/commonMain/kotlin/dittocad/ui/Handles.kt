@@ -73,9 +73,13 @@ class Handle(
     /** What a press takes it by, and lights it by: its [name], told apart from another pick's handle of that name. */
     val key: String get() = of?.let { "$name $it" } ?: name
 
-    /** The same handle, setting [moves] and standing on pick [of]. */
-    fun copying(moves: Moves = this.moves, of: String? = this.of): Handle =
-        Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of)
+    /** The same handle, setting [moves] as far as [reach] lets it, [locked] by that parameter, standing on pick [of]. */
+    fun copying(
+        moves: Moves = this.moves,
+        of: String? = this.of,
+        reach: ClosedFloatingPointRange<Double>? = this.reach,
+        locked: String? = this.locked,
+    ): Handle = Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of)
 
     /** The parameter it sets, where it sets one: what its size is shown as, "thickness = 20". */
     val parameter: String? get() = (moves as? Moves.Numbers)?.terms?.firstNotNullOfOrNull { (it.number as? Target.Parameter)?.name }
@@ -260,11 +264,11 @@ fun handlesOf(
     val distance = numbers.length(extrude.distance) ?: return emptyList()
     val (frame, middle) = placementOf(extrude, numbers, sketches, swept) ?: return emptyList()
     val sweep = frame.z * distance
-    val out = frame.z * sign(distance)
+    val out = frame.z * wayOf(distance)
     // Its distance moves its end only where it runs its distance: without end, or up to a plane or a face, it does not.
     val runsItsDistance = extrude.extent == Extent.Distance
     val end = if (runsItsDistance) {
-        numbers.handle(HandleName.DISTANCE, middle + sweep, out, abs(distance), listOf(numbers.size(SizeField.DISTANCE, sign(distance))))
+        numbers.handle(HandleName.DISTANCE, middle + sweep, out, abs(distance), listOf(numbers.size(SizeField.DISTANCE, wayOf(distance))))
     } else {
         Handle(HandleName.DISTANCE, middle + sweep, out, abs(distance), Moves.Not(NO_DISTANCE))
     }
@@ -289,7 +293,7 @@ fun handlesOf(
 private fun startOf(numbers: Numbers, sketched: SketchedProfile?, frame: Frame, middle: Vec3, distance: Double): Handle {
     val extrude = numbers.extrude
     val runsItsDistance = extrude.extent == Extent.Distance
-    val out = frame.z * sign(distance)
+    val out = frame.z * wayOf(distance)
     val startsOn = when (extrude.profile) {
         is ProfileDefinition.Sketched -> if (sketched == null) NO_SKETCH else null
         is ProfileDefinition.Face -> "It starts on the face it follows: move the face to move it"
@@ -298,7 +302,7 @@ private fun startOf(numbers: Numbers, sketched: SketchedProfile?, frame: Frame, 
     }
     if (startsOn != null) return Handle(HandleName.START, middle, -out, abs(distance), Moves.Not(startsOn), start = true)
     val moves = sketched?.let { sketchMoving(it, frame, -out) } ?: numbers.origin(-out)
-    val distanceTerms = if (runsItsDistance) listOf(numbers.size(SizeField.DISTANCE, sign(distance))) else emptyList()
+    val distanceTerms = if (runsItsDistance) listOf(numbers.size(SizeField.DISTANCE, wayOf(distance))) else emptyList()
     return numbers.handle(HandleName.START, middle, -out, abs(distance), distanceTerms + moves, true)
 }
 
@@ -315,6 +319,12 @@ private fun sketchMoving(sketch: SketchedProfile, frame: Frame, out: Vec3): List
         termOf(Target.Of(sketch.feature, Target.Origin(axis)), origin[axis], sketch.parameters, along)
     }
 }
+
+/**
+ * Which way along its plane's normal an extrusion [distance] long runs: against it where negative, else along it, 0
+ * included, so its arrow at 0 points out and drags it out, as its tool starts there (owner, 2026-11-20).
+ */
+private fun wayOf(distance: Double): Double = if (distance < 0.0) -1.0 else 1.0
 
 /** An extrusion's numbers with [parameters]: what each comes to, and what dragging it changes, placed from where its [scope] stands. */
 private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Quantity>, val scope: Vec3) {

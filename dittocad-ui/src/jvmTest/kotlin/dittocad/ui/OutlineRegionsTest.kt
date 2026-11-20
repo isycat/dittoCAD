@@ -96,6 +96,7 @@ class OutlineRegionsTest {
         pointer().click(pixel(middle + Vec2(-8.3, 3.7)), adding = false)
         assertEquals(listOf<SketchItem>(SketchItem.Region(disc.name)), part.view.sketch.picked)
         part.sweepSketch(sketch, Sweep.EXTRUDE)
+        part.typeDepth()
         val raised = part.part.features.last()
         assertEquals(listOf(disc.name), ((raised.definition as ExtrudeFeature).profile as ProfileDefinition.Sketched).regions)
         assertEquals(emptyList(), part.evaluation.problems)
@@ -108,6 +109,7 @@ class OutlineRegionsTest {
         drawn()
         val face = regionsOf(solved()).single { it.filled }
         part.sweepSketch(sketch, Sweep.EXTRUDE)
+        part.typeDepth()
         val raised = part.part.features.last()
         val profile = (raised.definition as ExtrudeFeature).profile as ProfileDefinition.Sketched
         assertEquals(null, profile.regions, "nothing picked: the sketch as a whole")

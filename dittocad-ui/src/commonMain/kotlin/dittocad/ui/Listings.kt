@@ -14,6 +14,13 @@ internal class Listings {
     /** The levels listed. */
     val work = Work()
 
+    /** Whether rows that build on nothing listed stand at the top of their level, as the user may choose; off at first. */
+    var freeFirst: Boolean = false
+        set(value) {
+            if (field != value) byLevel.clear()
+            field = value
+        }
+
     private var part: Part? = null
     private var evaluation: Evaluation? = null
     private val byLevel = HashMap<Any?, List<Selection>>()

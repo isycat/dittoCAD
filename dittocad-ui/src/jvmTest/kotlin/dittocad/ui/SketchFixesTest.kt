@@ -107,7 +107,10 @@ class SketchFixesTest {
         waitForIdle()
         val rows = onAllNodes(hasTestTag(CONFLICT_ROW)).fetchSemanticsNodes()
         assertEquals(solved().conflicting.size, rows.size)
-        onAllNodes(hasText("Delete") and androidx.compose.ui.test.hasAnyAncestor(hasTestTag(CONFLICT_ROW)))[0].performClick()
+        onAllNodes(
+            androidx.compose.ui.test.hasContentDescription(DELETE_TITLE) and
+                androidx.compose.ui.test.hasAnyAncestor(hasTestTag(CONFLICT_ROW)),
+        )[0].performClick()
         waitForIdle()
         assertTrue(solved().conflicting.isEmpty(), "deleting one settles it: ${definition().constraints}, ${solved().conflicting}")
     }

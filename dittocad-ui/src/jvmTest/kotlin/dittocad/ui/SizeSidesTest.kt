@@ -161,11 +161,25 @@ class SizeSidesTest {
     }
 
     @Test
-    fun aSizeSeenNearlyEndOnIsNotDrawn() {
-        // Three degrees off the right towards the front, the front's width runs nearly along the line of sight.
-        val tilt = 3.0 * PI / DEGREES
-        val camera = sample.view.camera.turnedTo(Vec3.X * cos(tilt) - Vec3.Y * sin(tilt))
-        assertEquals(listOf("thickness = 20"), drawn(facing(-Vec3.Y), camera).map { it.span.text })
+    fun aSizeIsDrawnFromEveryAngleItsEndsCanBeToldApartFrom() {
+        // However steeply a size is seen, it stays while its ends are apart on the screen: the angle alone hides none.
+        val tilts = listOf(3.0, 8.0, 15.0, 25.0, 40.0, 60.0, 80.0).map { it * PI / DEGREES }
+        val turns = (0 until 8).map { it * 2 * PI / 8 }
+        val views = flatFaces.flatMap { face -> tilts.flatMap { tilt -> turns.map { turn -> Triple(face, tilt, turn) } } }
+        for ((face, tilt, turn) in views) {
+            val normal = face.face.normalAt(face.face.edges.first().midpoint)
+            val side = (if (abs(normal dot Vec3.Z) > 0.9) Vec3.X else Vec3.Z).let { (it - normal * (it dot normal)).normalized() }
+            val look = normal * cos(tilt) + (side * cos(turn) + (normal cross side) * sin(turn)) * sin(tilt)
+            val camera = sample.view.camera.turnedTo(look)
+            val project = projectorOf(camera)
+            val apart = sizesOf(face, camera).filter { span ->
+                val from = project(span.from) ?: return@filter false
+                val to = project(span.to) ?: return@filter false
+                (to - from).getDistance() >= MIN_PX + 1f
+            }.map { it.text }
+            val shown = drawn(face, camera).map { it.span.text }
+            assertTrue(shown.containsAll(apart), "seen ${tilt * DEGREES / PI}° off, turned ${turn * DEGREES / PI}°: $apart, drawn $shown")
+        }
     }
 
     @Test
@@ -184,8 +198,8 @@ class SizeSidesTest {
     /** The plate's flat face that looks out of it along [normal]. */
     private fun facing(normal: Vec3): FaceKey = flatFaces.first { (it.face.normalAt(it.face.edges.first().midpoint) dot normal) > 1 - 1e-9 }
 
-    /** Every size the viewport draws set off beside [face] picked, seen by [camera]: its feature's, or the face's own. */
-    private fun drawn(face: FaceKey, camera: Camera): List<Drawn> {
+    /** The sizes set off beside [face] picked, seen by [camera]: its feature's, or the face's own. */
+    private fun sizesOf(face: FaceKey, camera: Camera): List<Annotation.Span> {
         sample.view.camera = camera
         sample.view.select(face)
         val aim = Aim(sample.view.shown, picking, camera, WIDTH to HEIGHT, SNAP)
@@ -197,9 +211,15 @@ class SizeSidesTest {
         val feature = sample.part.features.first { it.id.value == "F1" }
         val driven = drivenSizes(feature, values, camera, onFace, aim::visible, over).map { it.annotation }
         val sizes = driven.ifEmpty { mainSizes(face, over, camera.up, Notation.ON_MODEL).orEmpty() }
+        return sizes.filterIsInstance<Annotation.Span>().filter { it.away != null }
+    }
+
+    /** Every size the viewport draws set off beside [face] picked, seen by [camera]: its feature's, or the face's own. */
+    private fun drawn(face: FaceKey, camera: Camera): List<Drawn> {
+        val sizes = sizesOf(face, camera)
         val project = projectorOf(camera)
         val outline = hull(corners.mapNotNull(project))
-        return sizes.filterIsInstance<Annotation.Span>().filter { it.away != null }.mapNotNull { span ->
+        return sizes.mapNotNull { span ->
             val line = spanLine(span, project, Density(1f), sightOf(camera)) ?: return@mapNotNull null
             val along = (line.to - line.from) / (line.to - line.from).getDistance()
             val offset = line.start - line.from

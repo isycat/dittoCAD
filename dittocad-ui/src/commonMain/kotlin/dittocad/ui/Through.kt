@@ -2,7 +2,12 @@ package dittocad.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -13,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,8 +53,9 @@ class Through(
 
 /**
  * What the nearest face, edge or vertex of [picks] is in, as the list under a held press offers it after them (owner
- * reports 512 and 514): looking at the document whole, its part; in a part, its volume, the element that made it and
- * each composite element that holds that one, innermost first.
+ * reports 512 and 514): looking at the document whole, its part; in a part, the volume as the elements panel lists it,
+ * its row, once (never a volume and an element of one name, owner report 698), then each element that holds it,
+ * innermost first.
  */
 internal fun Session.wholesOf(picks: List<Pick>): List<Selection> {
     val body = picks.firstNotNullOfOrNull { pick ->
@@ -63,7 +70,7 @@ internal fun Session.wholesOf(picks: List<Pick>): List<Selection> {
     val id = BodyId(body)
     val maker = part.featureOrNull(id.creator)
     val holders = maker?.element?.let { listOf(it) + part.ancestors(it) }.orEmpty()
-    return listOf(Selection.Body(id)) + listOfNotNull(maker?.let { Selection.Feature(it.id) }) + holders.map(Selection::Element)
+    return listOf(maker?.let { Selection.Feature(it.id) } ?: Selection.Body(id)) + holders.map(Selection::Element)
 }
 
 /**
@@ -124,10 +131,15 @@ fun ThroughList(session: Session, through: Through) {
                 )
             }
             SketchItemRows(session, through, ::close)
-            val wholeNames = through.wholes.map { describe(session, it).orEmpty() }
             through.wholes.forEachIndexed { index, whole ->
+                // Drawn as its row in the elements panel is: its icon, its name, its kind in grey (owner report 699).
+                val look = session.wholeLook(whole)
+                val tint = (whole as? Selection.Feature)?.let { session.part.featureOrNull(it.id) }
+                    ?.let { tintOf(it, session.wayOf(it)) } ?: MaterialTheme.colorScheme.primary
                 MenuRow(
-                    wholeNames[index],
+                    look.name,
+                    leading = look.icon?.let { icon -> { Icon(icon, null, Modifier.size(WHOLE_ICON), tint = tint) } },
+                    trailing = look.kind?.let { kind -> { Caption(kind) } },
                     onClick = {
                         session.view.select(whole)
                         close()
@@ -260,3 +272,20 @@ private const val SELECTED_BEHIND = 0.08f
 private const val SELECTED_STRIPE = 0.3f
 private val STRIPE_GAP = 7.dp
 private val STRIPE_WIDTH = 2.dp
+
+/** How a whole under a held press is drawn, as its row in the elements panel: its [name], [icon] and [kind]. */
+internal data class WholeLook(val name: String, val icon: ImageVector?, val kind: String? = null)
+
+/** [whole]'s look, the same as its row's in the elements panel (owner report 699). */
+internal fun Session.wholeLook(whole: Selection): WholeLook = when (whole) {
+    is Selection.Feature -> part.featureOrNull(whole.id)?.let { feature ->
+        val way = wayOf(feature)
+        WholeLook(feature.name, iconOf(feature, way), kindOf(feature, way))
+    }
+    is Selection.Element -> part.elementsById[whole.id]?.let { WholeLook(it.name, Icons.Outlined.Category) }
+    is Selection.Part -> document.partsById[whole.id]?.let { WholeLook(it.name, Icons.Outlined.ViewInAr) }
+    else -> null
+} ?: WholeLook(describe(this, whole).orEmpty(), null)
+
+// A whole's icon, as large as a row's in the elements panel.
+private val WHOLE_ICON = 18.dp

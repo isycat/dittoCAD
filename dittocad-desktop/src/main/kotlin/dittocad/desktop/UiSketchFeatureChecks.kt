@@ -8,10 +8,13 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchPlane
+import dittocad.ui.Change
 import dittocad.ui.Selection
 import dittocad.ui.Session
+import dittocad.ui.SizeField
 import dittocad.ui.SketchCommands
 import dittocad.ui.SketchTool
+import dittocad.ui.Target
 import dittocad.ui.editSketch
 import dittocad.ui.newSketch
 import dittocad.ui.sketchOf
@@ -66,11 +69,15 @@ internal fun UiRun.sketchOnFace(): String {
 
 /** Extrude run on [sketch], picked, and the tool it opens confirmed by Enter: the feature it made, reading the sketch. */
 private fun UiRun.extruded(session: Session, sketch: FeatureId): FeatureId {
-    made(session, SketchCommands.EXTRUDE, ExtrudeFeature::class)
+    // An extrusion starts at 0, making nothing: its height typed, as its box is.
+    made(session, SketchCommands.EXTRUDE, ExtrudeFeature::class, listOf(Change(Target.Size(SizeField.DISTANCE), BOSS_HEIGHT)))
     val made = step("the extrusion") { session.part.features.last() }
     if (sketch !in made.definition.sketchesRead) fail("$name: the extrusion reads ${made.definition.sketchesRead}, not the sketch")
     return made.id
 }
+
+/** How high the boss on the box's top is typed, as the extrusion's 0 is given a height. */
+private const val BOSS_HEIGHT = "10 mm"
 
 private fun bodiesTop(session: Session) = session.evaluation.bodies.values.maxOf { it.bounds.max.z }
 

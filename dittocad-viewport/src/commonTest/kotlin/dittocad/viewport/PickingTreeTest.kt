@@ -58,6 +58,40 @@ class PickingTreeTest {
         },
     )
 
+    /**
+     * A scene drawn again with one body changed, as each step of an edit draws the part edited anew and every other as it
+     * was, puts only that body's box in a tree: the others' tree is the one the picking before made, and a ray finds
+     * what measuring every face finds, the body changed and those gone included.
+     */
+    @Test
+    fun aSceneWithOneBodyChangedTreesThatBodyAloneAndFindsWhatMeasuringEveryFaceFinds() {
+        val first = Picking(scene)
+        val down = Ray(Vec3(0.5, 0.5, 10.0), Vec3(0.0, 0.0, -1.0))
+        first.hitAt(down)
+        assertEquals(scene.bodies.size, first.bodiesTreed, "the first picking trees every body")
+        var before = first
+        repeat(STEPS) { step ->
+            val changed = scene.bodies.first()
+            val frame = Frame(Vec3(0.0, 0.0, 1.0 + step * 0.25), Frame.WORLD.x, Frame.WORLD.y)
+            val box = Solids.box(Vec3(1.0, 1.0, 1.0), changed.id, frame).orThrow()
+            val edited = Scene(listOf(SceneBody(changed.id, box, Tessellator().mesh(box).orThrow(), grey)) + scene.bodies.drop(1))
+            val picking = Picking(edited, before)
+            assertEquals(picking.hitsAlong(down).firstOrNull(), picking.hitAt(down), "the ray down onto the body changed")
+            assertEquals(1, picking.bodiesTreed, "step $step: bodies put in a tree again")
+            val random = Random(step)
+            repeat(100) {
+                val origin = Vec3(random.nextDouble(-5.0, 13.0), random.nextDouble(-5.0, 17.0), random.nextDouble(4.0, 12.0))
+                val ray = Ray(origin, (Vec3(random.nextDouble(0.0, 8.0), random.nextDouble(0.0, 12.0), 1.0) - origin).normalized())
+                assertEquals(picking.hitsAlong(ray).firstOrNull(), picking.hitAt(ray), "step $step, the ray from $origin")
+            }
+            before = picking
+        }
+        // A body gone is found no more, though the tree it stood in is kept.
+        val without = Picking(Scene(scene.bodies.drop(1)), before)
+        assertEquals(without.hitsAlong(down).firstOrNull(), without.hitAt(down))
+        assertTrue(without.hitAt(down)?.first?.body != scene.bodies.first().id, "the body gone is not found")
+    }
+
     @Test
     fun aMovedMeshIsSearchedAsItsSourceAndARayFindsWhatMeasuringEveryFaceFinds() {
         val picking = Picking(moved)
@@ -125,5 +159,9 @@ class PickingTreeTest {
         picking.hitAt(Ray(Vec3(3.2, 4.1, 20.0), Vec3(0.0, 0.0, -1.0)))
         val looked = picking.work.count - before
         assertTrue(looked < scene.faces.size / 2, "looked at $looked places for ${scene.faces.size} faces")
+    }
+
+    private companion object {
+        const val STEPS = 5
     }
 }

@@ -226,6 +226,9 @@ private fun ModellingSettings(workspace: Workspace) {
     SwitchRow("Line tool repeats", workspace.modelling.lineRepeats, LINE_REPEATS_SWITCH) {
         workspace.modelling.lineRepeats(it, workspace.documents)
     }
+    SwitchRow("Rows that build on nothing at the top", workspace.modelling.freeRowsFirst, FREE_ROWS_FIRST_SWITCH) {
+        workspace.modelling.freeRowsFirst(it, workspace.documents)
+    }
     SettingRow("Hold time") {
         Dropdown(
             HoldTimes.entries.map { DropdownOption(it, it.label) },
@@ -632,6 +635,7 @@ const val KEY_SCOPES = "key-scopes"
 const val OFFER_VALUES = "offer-values"
 const val SPLIT_REGIONS_SWITCH = "split-regions"
 const val LINE_REPEATS_SWITCH = "line-repeats"
+const val FREE_ROWS_FIRST_SWITCH = "free-rows-first"
 const val INSPECTOR_ALWAYS_SWITCH = "inspector-always"
 const val COMMAND_BOX_SWITCH = "command-box"
 

@@ -60,8 +60,8 @@ class RowsByDependencyTest {
             .adding("boss", ExtrudeFeature(ProfileDefinition.Sketched(drawn), "5 mm")).first
             .adding("loose", sketch(SketchPlane.YZ)).first
         val session = Session(part, "rows")
-        assertEquals(listOf("profile", "loose", "plate", "boss"), session.names(null), "sketches on planes first, before the boss")
-        val (profile, _, _, boss) = session.listed(null)
+        assertEquals(listOf("profile", "plate", "boss", "loose"), session.names(null), "each sketch where it was made, before the boss")
+        val (profile, _, boss) = session.listed(null)
         val held = assertIs<RowPlace.Held>(session.place(profile, Drop.Beside(boss, after = true)))
         assertEquals("\"boss\" builds on \"profile\", so it comes after it", held.why)
         val back = assertIs<RowPlace.Held>(session.place(boss, Drop.Beside(profile, after = false)))

@@ -47,16 +47,25 @@ class DependencyDragTest {
     @Test
     fun aRowCannotGoAboveWhatItBuildsOnNorBelowWhatBuildsOnItAndSaysWhy() {
         val session = session()
-        assertEquals(listOf("block", "post", "Fillet"), session.names())
+        assertEquals(listOf("block", "Fillet", "post"), session.names(), "right after what it builds on")
         val above = session.place(session.row("Fillet"), Drop.Beside(session.row("block"), after = false))
         assertEquals(RowPlace.Held("\"Fillet\" comes after \"block\", which it builds on"), above)
         assertNull(session.placing(session.row("Fillet"), Drop.Beside(session.row("block"), after = false)))
         val below = session.place(session.row("block"), Drop.Beside(session.row("Fillet"), after = true))
         assertEquals(RowPlace.Held("\"Fillet\" builds on \"block\", so it comes after it"), below)
-        // Between the two, past a volume it does not build on, it goes where it is let go.
-        val between = assertIs<RowPlace.To>(session.place(session.row("Fillet"), Drop.Beside(session.row("post"), after = false)))
-        session.change(between.part)
-        assertEquals(listOf("block", "Fillet", "post"), session.names())
+        // Past a volume it does not build on, it goes where it is let go, and stays there.
+        val past = assertIs<RowPlace.To>(session.place(session.row("Fillet"), Drop.Beside(session.row("post"), after = true)))
+        session.change(past.part)
+        assertEquals(listOf("block", "post", "Fillet"), session.names())
+        assertEquals(emptyList<Any>(), session.evaluation.problems)
+    }
+
+    @Test
+    fun aRowItDoesNotBuildOnGoesAboveItWhereLetGo() {
+        val session = session()
+        val placed = assertIs<RowPlace.To>(session.place(session.row("post"), Drop.Beside(session.row("Fillet"), after = false)))
+        session.change(placed.part)
+        assertEquals(listOf("block", "post", "Fillet"), session.names())
         assertEquals(emptyList<Any>(), session.evaluation.problems)
     }
 
@@ -147,19 +156,20 @@ class DependencyDragTest {
         val workspace = Workspace(session)
         session.view.select(session.row("block"))
         assertTrue(!workspace.available(RowCommands.MOVE_UP), "the first row has nowhere up to go")
-        session.view.select(session.row("Fillet"))
+        session.view.select(session.row("post"))
         assertTrue(!workspace.available(RowCommands.MOVE_DOWN), "nor the last down")
-        assertTrue(workspace.runKeys("Alt+Up"))
-        assertEquals(listOf("block", "Fillet", "post"), session.names())
+        session.view.select(session.row("Fillet"))
+        assertTrue(workspace.runKeys("Alt+Down"))
+        assertEquals(listOf("block", "post", "Fillet"), session.names())
         assertEquals(session.row("Fillet"), session.view.selection, "still picked, to go on")
         assertEquals("Reorder Fillet", session.undoSteps.first(), "the post keeps its priority")
+        assertTrue(workspace.runKeys("Alt+Up"))
+        assertEquals(listOf("block", "Fillet", "post"), session.names())
         val steps = session.undoSteps.size
         assertTrue(workspace.runKeys("Alt+Up"))
         assertEquals("\"Fillet\" comes after \"block\", which it builds on", "${session.view.refused?.said}")
         assertEquals(listOf("block", "Fillet", "post"), session.names())
         assertEquals(steps, session.undoSteps.size, "nothing to undo")
-        assertTrue(workspace.runKeys("Alt+Down"))
-        assertEquals(listOf("block", "post", "Fillet"), session.names())
         assertTrue(RowCommands.MOVE_UP !in menuGroups(workspace).flatten().map { it.id }, "keys only, not in the row's menu")
     }
 
@@ -172,7 +182,7 @@ class DependencyDragTest {
         carry("Fillet", "block") {
             onNodeWithTag(ROW_HELD).assertTextEquals("\"Fillet\" comes after \"block\", which it builds on")
         }
-        assertEquals(listOf("block", "post", "Fillet"), session.names(), "it stays after what it builds on")
+        assertEquals(listOf("block", "Fillet", "post"), session.names(), "it stays after what it builds on")
         assertEquals(priorities, session.part.features.map { it.priority }, "no priority changed")
         assertEquals(steps, session.undoSteps.size, "nothing to undo")
         onNode(hasTestTag(ROW_HELD)).assertDoesNotExist()

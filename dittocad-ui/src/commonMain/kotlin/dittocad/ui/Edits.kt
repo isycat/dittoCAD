@@ -171,7 +171,7 @@ private fun Session.withChange(part: Part, feature: FeatureId?, target: Target, 
         val written = ControlValue.parse(expression)?.let { scripts.withControl(code.source, target.id, it).valueOrNull() }
         current.copy(definition = code.copy(source = written ?: code.source))
     }
-    is Target.Of -> part.updating(target.feature) { current -> current.made(current.definition.withNumber(target.inner, expression)) }
+    is Target.Of -> withChange(part, target.feature, target.inner, expression)
     else -> part.updating(checkNotNull(feature)) { current -> current.made(current.definition.withNumber(target, expression)) }
 }
 

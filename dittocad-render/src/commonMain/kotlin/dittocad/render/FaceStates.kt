@@ -72,16 +72,18 @@ internal class FaceStates {
         val grown = grownTo((scene.faceCount + 1 + FACES_PER_ROW - 1) / FACES_PER_ROW)
         write(0, 0, 0, 0, LEVELS)
         writeMark(0, 0, 0, 0, 0)
-        writeFinish(0, Finish.PLAIN, 0)
+        writeFinish(0, Finish.PLAIN, 0, 1.0)
         val heldFirsts = IntArray(scene.bodies.size)
         var id = 1
         scene.bodies.forEachIndexed { index, body ->
             heldFirsts[index] = id
             // The same body at the same ids, in a texture that kept its texels: its colours are what they were.
             val kept = !grown && bodies.getOrNull(index) === body && firsts.getOrNull(index) == id
-            body.mesh.faces.forEach { face ->
+            body.mesh.faces.forEachIndexed { place, face ->
                 val mark = look.marks.getOrNull(id)
-                if (!kept || mark !== marks.getOrNull(id)) writeFace(id, body.colorOf(face.face), body.finishOf(face.face), mark)
+                if (!kept || mark !== marks.getOrNull(id)) {
+                    writeFace(id, body.colorOf(face.face), body.finishOf(face.face), mark, body.shownAt(place))
+                }
                 id++
             }
         }
@@ -94,10 +96,14 @@ internal class FaceStates {
         return grown
     }
 
-    /** Writes face [id]'s state: its [colour] and [finish], and its [mark]; it hides what its finish and its mark both let it. */
-    private fun writeFace(id: Int, colour: Rgb, finish: Finish, mark: Mark?) {
+    /**
+     * Writes face [id]'s state: its [colour] and [finish], and its [mark]; it hides what its finish, its mark and how much
+     * of it is [faded] in, as a volume without end fading out, let it. Its edges show as much as it is faded in.
+     */
+    private fun writeFace(id: Int, colour: Rgb, finish: Finish, mark: Mark?, faded: Double) {
         faceWrites++
-        val shown = finish.opacity.coerceIn(0.0, 1.0) * (mark?.opacity?.takeIf { it < 1.0 }?.coerceAtLeast(0.0) ?: 1.0)
+        val shown = finish.opacity.coerceIn(0.0, 1.0) * (mark?.opacity?.takeIf { it < 1.0 }?.coerceAtLeast(0.0) ?: 1.0) *
+            faded.coerceIn(0.0, 1.0)
         write(id, colour.red, colour.green, colour.blue, if (shown < 1.0) (shown * LEVELS).toInt() else LEVELS)
         writeMark(
             id,
@@ -106,19 +112,25 @@ internal class FaceStates {
             mark?.color?.blue ?: 0,
             mark?.let { (it.weight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0,
         )
-        writeFinish(id, finish, mark?.let { (it.edgeWeight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0)
+        writeFinish(id, finish, mark?.let { (it.edgeWeight.coerceIn(0.0, 1.0) * LEVELS).roundToInt() } ?: 0, faded)
     }
 
     /**
      * Writes face [id]'s [finish]: its glow and how metallic, then how rough, in steps that put the plain finish exactly,
-     * beside how much its mark tints its edges ([edgeWeight], 0 to [LEVELS]).
+     * beside how much its mark tints its edges ([edgeWeight], 0 to [LEVELS]), and how much its lines show, [faded].
      */
-    private fun writeFinish(id: Int, finish: Finish, edgeWeight: Int) {
+    private fun writeFinish(id: Int, finish: Finish, edgeWeight: Int, faded: Double) {
         val glow = finish.emissive
         if (finish.glowIntensity > 0.0 && glow != Finish.NO_GLOW) glowingFaces.add(id) else glowingFaces.remove(id)
         put(id * TEXELS_PER_FACE + GLOW, glow.red, glow.green, glow.blue, (finish.metallic.coerceIn(0.0, 1.0) * LEVELS).roundToInt())
         val strength = (finish.glowIntensity.coerceIn(0.0, Finish.MOST_GLOW) * GLOW_STEPS).roundToInt().coerceAtMost(LEVELS)
-        put(id * TEXELS_PER_FACE + ROUGH, (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(), edgeWeight, strength, 0)
+        put(
+            id * TEXELS_PER_FACE + ROUGH,
+            (finish.roughness.coerceIn(0.0, 1.0) * ROUGH_LEVELS).roundToInt(),
+            edgeWeight,
+            strength,
+            (faded.coerceIn(0.0, 1.0) * LEVELS).roundToInt(),
+        )
     }
 
     /** Makes room for [needed] rows of faces; true where that took a new, larger texture. */

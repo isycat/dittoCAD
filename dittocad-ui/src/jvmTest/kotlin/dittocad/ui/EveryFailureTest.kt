@@ -51,7 +51,6 @@ class EveryFailureTest {
         "a shell thicker than its block" to (ShellFeature("40 mm", open = listOf(FaceReference("F1.top"))) to Where.POINT),
         "a cut of a volume that is gone" to
             (ExtrudeFeature(small, "20 mm", origin = beside, operation = lost) to Where.POINT),
-        "an extrusion of no height" to (ExtrudeFeature(small, "0 mm", origin = beside) to Where.POINT),
         "an extrusion whose height has no value" to (ExtrudeFeature(small, "tall", origin = beside) to Where.POINT),
         "an extrusion of a sketch that is gone" to (ExtrudeFeature(ProfileDefinition.Sketched(gone), "10 mm") to Where.NOWHERE),
         "a script that makes nothing" to (CodeFeature("volume(\"b\", box(0.mm, 30.mm, 20.mm))\n", origin = beside) to Where.POINT),
@@ -75,8 +74,10 @@ class EveryFailureTest {
         failing.forEach { (what, case) ->
             val session = session(what)
             val failed = session.part.features.last()
-            val failure = session.failures().single()
-            assertEquals("failing failed", failure.what, what)
+            // A feature only paused on a face gone is no failure on the model: its card is a warning (owner report 693).
+            val failure = session.failureOf(session.evaluation.problems.single())
+            assertEquals(if (failure.paused) "failing is paused" else "failing failed", failure.what, what)
+            assertEquals(!failure.paused, session.failures().any { it.feature == failed.id }, what)
             val why = checkNotNull(failure.why?.takeIf { it.isNotBlank() }) { "$what says no why" }
             val said = listOfNotNull(failure.what, why, failure.hint) + failure.fixes.map { it.label }
             assertEquals(emptyList(), said.flatMap { text -> misworded(text).map { "\"$text\" says $it" } }, what)

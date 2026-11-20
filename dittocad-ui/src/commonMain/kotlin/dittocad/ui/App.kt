@@ -727,7 +727,8 @@ private fun FloatingStatus(session: Session, modifier: Modifier) {
 @Composable
 private fun Status(session: Session, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
-    val problems = session.evaluation.problems
+    // A feature only paused is a warning, behind the sign, never a problem (owner report 693).
+    val problems = session.failedProblems()
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         // The warnings wait here, never written on the model (owner report 573).
         WarningsSign(session)

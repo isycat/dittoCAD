@@ -27,6 +27,7 @@ class DepthHandleTest {
         val sketch = checkNotNull(view.sketch.feature)
         editSketch(sketch) { it.withCircle(Placed.Free(Vec2(0.0, 0.0)), Vec2(5.0, 0.0)) }
         sweepSketch(sketch, Sweep.EXTRUDE)
+        typeDepth()
         part.features.last()
     }
 

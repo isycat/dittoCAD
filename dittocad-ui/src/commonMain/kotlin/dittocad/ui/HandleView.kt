@@ -420,10 +420,11 @@ private suspend fun AwaitPointerEventScope.holdAlong(
         val snap = snapOf(event)
         val step = stepFor(1.0 / along.pixelsPerMillimetre, snap)
         val travel = at - down.position
-        // The change snaps, not the size: back where it was pressed, the size is exactly what it was.
-        val delta = stepped(((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble(), step)
+        // The change of the number it sets snaps, not the size: back where it was pressed, the size is exactly what it was.
+        val travelled = ((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble()
+        val onStep = steppedLength(pressed, start + travelled, step)
         // A size never goes below one step; a position goes where it is dragged; neither past where what it moves stops.
-        val length = pressed.within((start + delta).let { if (pressed.free) it else it.coerceAtLeast(step) })
+        val length = pressed.within(onStep.let { if (pressed.free) it else it.coerceAtLeast(step) })
         // A locked parameter's size stays as it is, and says so, however far it is dragged.
         session.view.dragging = LiveDrag(pressed, if (pressed.locked != null) start else length, snap)
         setting.to(if (length == start || pressed.locked != null) null else pressed.drag(length))

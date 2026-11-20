@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.MaterialTheme
@@ -189,10 +190,10 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f).onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = false) },
                 )
-                TextButton({
+                PanelButton(Icons.Outlined.Delete, DELETE_TITLE, onClick = {
                     mode.hovered = null
                     session.withoutConstraint(feature, index)
-                }) { Text("Delete") }
+                })
             }
         }
     }

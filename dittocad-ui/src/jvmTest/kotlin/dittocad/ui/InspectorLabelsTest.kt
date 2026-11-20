@@ -35,13 +35,14 @@ class InspectorLabelsTest {
         waitForIdle()
         onNodeWithText(elementCaption(session.part.name)).assertExists()
         onAllNodesWithText("In the part").assertCountEquals(0)
-        onNodeWithText(EDIT_TITLE).assertExists()
-        onNodeWithText(DELETE_TITLE).assertExists()
+        // Edit and Delete are icons named in their tooltips (owner report 696).
+        onNodeWithTag(EDIT_TITLE).assertExists()
+        onNodeWithTag(DELETE_TITLE).assertExists()
         onNodeWithText(COMBINE_CHILDREN).assertExists()
         onAllNodesWithText("Add all").assertCountEquals(0)
         hover(onNodeWithTag(DELETE_TITLE))
         onNodeWithText(ELEMENT_DELETE_TIP).assertExists()
-        hover(onNodeWithText(EDIT_TITLE))
+        hover(onNodeWithTag(EDIT_TITLE))
         onNodeWithText(ELEMENT_EDIT_TIP).assertExists()
         hover(onNodeWithText(COMBINE_CHILDREN))
         onNodeWithText(COMBINE_CHILDREN_TIP).assertExists()
@@ -73,7 +74,7 @@ class InspectorLabelsTest {
         // An icon with a tooltip, never a sentence (owner report 621).
         onNodeWithText(instanceCaption(boss.name)).assertDoesNotExist()
         onNode(hasTestTag(INHERITED_MARK) and hasContentDescription(instanceCaption(boss.name))).assertExists()
-        onNodeWithText(EDIT_TITLE).assertExists()
+        onNodeWithTag(EDIT_TITLE).assertExists()
         onNodeWithText(MAKE_INDEPENDENT_TITLE).assertExists()
         // Made of: what its source holds, every feature of it.
         session.part.features.filter { it.element == boss.id }.forEach {

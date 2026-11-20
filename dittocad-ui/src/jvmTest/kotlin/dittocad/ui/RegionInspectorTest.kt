@@ -81,7 +81,7 @@ class RegionInspectorTest {
         val offered = workspace.commands.filter { it.forSelection && it.onPicks(workspace) }
         assertTrue(offered.none { "the sketch" in it.title }, offered.joinToString { it.title })
         assertEquals(
-            listOf("Extrude", "Cut", "Revolve"),
+            listOf("Extrude", "Cut", "Revolve", "Sweep"),
             offered.filter { it.id in SketchCommands.SWEEPS }.map { it.title },
         )
         assertTrue(workspace.runCommand(SketchCommands.CUT))

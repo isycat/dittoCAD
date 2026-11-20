@@ -100,7 +100,7 @@ internal fun Annotation.carried(motion: Transform): Annotation {
             normal = normal?.let(::way),
             label = label?.let(::at),
         )
-        is Annotation.Radius -> copy(centre = at(centre), to = at(to), label = label?.let(::at))
+        is Annotation.Radius -> copy(centre = at(centre), to = at(to), label = label?.let(::at), round = round?.let(::way))
         is Annotation.Note -> copy(at = at(at), along = along?.let(::way), normal = normal?.let(::way))
         is Annotation.Angle -> copy(
             vertex = at(vertex),

@@ -68,7 +68,7 @@ enum class HoldKind {
 
     /**
      * A tap runs the way the selection infers, or opens the tool, its way chosen in it; its hold menu, by its key or its
-     * button held, lists every way and then the tool, "Create ... from ...": the construction tools.
+     * button held, lists first the tool, "Create ... from ...", then every way: the construction tools.
      */
     INFERRED,
 }
@@ -136,8 +136,9 @@ object HoldTools {
                 "Plane through &2 lines",
                 PLANE_BASE,
                 "Pick 2 lines in one plane",
-                ConstructionWays::planeThrough2Lines,
-            ).taking(Takes(lines = 2)),
+            ) { session ->
+                ConstructionWays.planeThrough2Lines(session)?.let { LinkedWays.throughTwoEdges(session, it) }
+            }.taking(Takes(lines = 2)),
             Way(
                 PLANE_NORMAL_TO_LINE,
                 "Plane &normal to line at point",
@@ -173,8 +174,7 @@ object HoldTools {
                 "Plane of &circle",
                 PLANE_BASE,
                 "Pick a circle or an arc edge",
-                SurfaceWays::planeOfCircle,
-            ).taking(Takes(round = 1)),
+            ) { session -> SurfaceWays.planeOfCircle(session)?.let { LinkedWays.ofCircle(session, it) } }.taking(Takes(round = 1)),
         ),
         HoldKind.INFERRED,
         "plane",
@@ -212,13 +212,13 @@ object HoldTools {
         Commands.ADD_POINT,
         listOf(
             Way(Commands.POINT_AT_CORNER, "Point at &vertex", POINT_BASE, "Pick a vertex") { session ->
-                session.pickedPoints().singleOrNull()?.let(ConstructionPicks::pointAt)
+                LinkedConstruction.linkedCornerOf(session)
             }.taking(Takes(points = 1)),
             Way(Commands.POINT_AT_MIDPOINT, "Point at &midpoint", POINT_BASE, "Pick 2 points or a straight edge") {
                 LinkedConstruction.linkedMidpointOf(it)
             }.taking(Takes(points = 2), Takes(lines = 1)),
             Way(Commands.POINT_AT_CENTRE, "Point at &centre", POINT_BASE, "Pick a round face, a circle or an arc") {
-                ConstructionPicks.centreOf(it)?.let(ConstructionPicks::pointAt)
+                LinkedConstruction.linkedCentreOf(it)
             }.also { it.offered = ConstructionOffers::centreOffered }.taking(Takes(round = 1)),
             Way(Commands.POINT_AT_CENTROID, "Point at c&entroid", POINT_BASE, "Pick 3 or more points, or faces") {
                 LinkedConstruction.linkedCentroidOf(it)
@@ -228,7 +228,7 @@ object HoldTools {
                 ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
             }.taking(Takes(lines = 1, planes = 1)),
             Way(POINT_WHERE_PLANES_MEET, "Point where &3 planes meet", POINT_BASE, "Pick 3 planes or flat faces") {
-                ConstructionWays.pointWhere3PlanesMeet(it)?.let(ConstructionPicks::pointAt)
+                ConstructionWays.pointWhere3PlanesMeet(it)?.let { at -> LinkedWays.whereFacesMeet(it, at, ConstructionPicks.pointAt(at)) }
             }.taking(Takes(planes = THREE)),
             Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong)
                 .also { it.makes = Samples.ALONG }
@@ -304,7 +304,9 @@ object HoldTools {
         Way(ids.fromPoints, "Line from &2 points", LINE_BASE, "Pick 2 points") { session ->
             ConstructionWays.lineThrough2(session)?.let { fixed -> LinkedConstruction.throughCorners(session, 2) ?: fixed }
         }.taking(Takes(points = 2)),
-        Way(ids.wherePlanesMeet, "Line where 2 planes &meet", LINE_BASE, "Pick 2 planes or flat faces", ConstructionPicks::lineWhereMeet)
+        Way(ids.wherePlanesMeet, "Line where 2 planes &meet", LINE_BASE, "Pick 2 planes or flat faces") { session ->
+            ConstructionPicks.lineWhereMeet(session)?.let { LinkedWays.whereTwoFacesMeet(session, it) }
+        }
             .taking(Takes(planes = 2)),
         Way(ids.fromCylinder, "Line from &cylinder", LINE_BASE, "Pick a cylinder, a cone or a hole") { session ->
             session.lineFromRoundFace()
@@ -360,11 +362,11 @@ fun Workspace.inferredWays(tool: HoldTool): List<Way> =
 fun Workspace.hasHoldMenu(tool: HoldTool): Boolean = tool.ways.isNotEmpty()
 
 /**
- * The rows of [tool]'s hold menu: every way, in the tool's order, so no row moves, vanishes or greys out with what is
- * picked; an inferred tool's then "Create ... from ...", which opens the tool.
+ * The rows of [tool]'s hold menu: an inferred tool's "Create ... from ...", which opens the tool, first (owner,
+ * 2026-11-20), then every way, in the tool's order, so no row moves, vanishes or greys out with what is picked.
  */
 @Suppress("UnusedReceiverParameter")
-fun Workspace.holdRows(tool: HoldTool): List<Way> = tool.ways + listOfNotNull(tool.opener)
+fun Workspace.holdRows(tool: HoldTool): List<Way> = listOfNotNull(tool.opener) + tool.ways
 
 /**
  * A tap on [tool] (docs/ux-standards.md §3): the one method what is picked places runs at once and says so at the
@@ -402,7 +404,7 @@ class HoldMenus {
     fun open(tool: HoldTool, workspace: Workspace) {
         val rows = workspace.holdRows(tool)
         open = tool
-        lit = if (tool.opener != null) rows.lastIndex else rows.indexOfFirst(workspace::places).coerceAtLeast(0)
+        lit = if (tool.opener != null) 0 else rows.indexOfFirst(workspace::places).coerceAtLeast(0)
     }
 
     fun close() {

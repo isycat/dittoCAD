@@ -21,6 +21,7 @@ import dittocad.ui.change
 import dittocad.ui.frame
 import dittocad.ui.lookIn
 import org.jetbrains.skia.Bitmap
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val TWO_FACES_PICKED_CHECK = "two-faces-picked"
@@ -31,8 +32,8 @@ internal const val COMBINE_CHECK = "combine-command"
 
 /**
  * `two-faces-picked`: two blocks 14 mm apart, the top of each picked. Nothing on the model says "Moves" or "Stays"; each
- * top shows its own arrow; the pointer over the second's lights that one alone, white; dragging it raises the second
- * block alone.
+ * top shows its own arrow; the pointer over the second's lights that one alone, white; dragging it raises both
+ * picked tops as far, as several picked faces pull together (owner, 2026-11-20).
  */
 internal fun UiRun.twoFacesPicked(): String {
     val session = twoBlocks()
@@ -67,10 +68,11 @@ internal fun UiRun.twoFacesPicked(): String {
     if (lit.isNotEmpty()) fail("$name: the pointer on the second top's arrow ($key): $lit")
     val problems = settled(session, "the second top dragged")
     val after = step("the blocks' heights") { heightOf(session, FIRST) to heightOf(session, SECOND) }
-    if (problems.isNotEmpty() || after.first != before.first || after.second == before.second) {
+    val raised = after.first - before.first
+    if (problems.isNotEmpty() || raised <= 0.0 || abs(after.second - before.second - raised) > SAME) {
         fail("$name: dragging the second top's arrow: heights $before to $after; ${problems.joinToString("; ")}")
     }
-    return "two tops picked show two arrows and no words; the second's lights alone, white, and drags its block alone: $before to $after"
+    return "two tops picked show two arrows and no words; the second's lights alone, white, and drags both as far: $before to $after"
 }
 
 /** `locked-arrow`: a block whose height a locked parameter gives, its top picked: its arrow is drawn with the closed lock. */
@@ -201,6 +203,9 @@ private val SQUARE = ProfileDefinition.Rectangle("40 mm", "40 mm")
 private val TAGS = setOf("Moves", "Stays")
 private const val FIRST = "blockz"
 private const val SECOND = "block 2"
+
+// How near two rises in millimetres are to count as one.
+private const val SAME = 1e-6
 private const val DECLARED = "block"
 private const val PAIR = "pair"
 private const val CUT = "through"

@@ -26,3 +26,4 @@ paste-instance-copy
 tangent-pick
 ball-one-face
 row-across
+tap-type

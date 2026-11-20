@@ -423,8 +423,8 @@ internal fun Part.leastRanked(
     val ordered = { part: Part -> placings.ordered(part, scope, evaluation) }
     // Each looked up in a set: a level of a thousand rows, compared list against list, was a million comparisons a try.
     val wantedSet = wanted.toHashSet()
-    val kept = { (_, order): Pair<Part, ScopeOrder> ->
-        val got = order.steps.map(::rowOf).filter(wantedSet::contains)
+    val kept = { (placed, order): Pair<Part, ScopeOrder> ->
+        val got = placed.coherent(order, order.steps.map(::rowOf)).filter(wantedSet::contains)
         val gotSet = got.toHashSet()
         got == wanted.filter(gotSet::contains)
     }

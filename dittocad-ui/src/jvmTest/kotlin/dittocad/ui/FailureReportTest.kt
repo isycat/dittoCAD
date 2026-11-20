@@ -47,9 +47,9 @@ class FailureReportTest {
         waitForIdle()
         assertEquals(emptyList(), session.evaluation.problems)
         val before = session.document
-        depth("0 mm")
+        depth("tall")
         waitForIdle()
-        assertTrue(session.evaluation.problems.isNotEmpty(), "a block of no depth fails")
+        assertTrue(session.evaluation.problems.isNotEmpty(), "a block whose depth has no value fails")
         val report = folder.resolve("report-001")
         assertTrue(report.resolve(ReportFolders.REPORT).exists(), "kept without asking")
         assertEquals(before, DocumentFormat.decode(report.resolve(ReportFolders.BEFORE).readText()))
@@ -62,7 +62,7 @@ class FailureReportTest {
         // Failing on as it is edited again, or failing again after it held, the same failure is not kept twice.
         depth("-1 mm")
         depth("20 mm")
-        depth("0 mm")
+        depth("tall")
         waitForIdle()
         assertEquals(1, folder.listDirectoryEntries().size)
     }
@@ -70,7 +70,7 @@ class FailureReportTest {
     @Test
     fun whatTheDocumentOpenedWithIsNotReported() = uiTest {
         val failing = Session(
-            Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "0 mm")).first,
+            Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "tall")).first,
             "block",
         )
         val opened = Workspace(

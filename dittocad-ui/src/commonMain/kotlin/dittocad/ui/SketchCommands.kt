@@ -212,6 +212,11 @@ object SketchCommands {
         session.faceToSweep()?.let { session to it }
     }
 
+    /** The flat face picked, outside a sketch, and the straight edge it would turn about. */
+    private fun Workspace.faceToRevolve() = front?.takeIf { it.view.sketch.feature == null }?.let { session ->
+        session.faceToSweep()?.takeIf { (face, edges) -> revolvable(face, edges) }?.let { session to it }
+    }
+
     private fun Workspace.placingAllowed() = front?.let { it.view.sketch.feature == null } == true
 
     private fun sweep(sweep: Sweep, icon: ImageVector, id: String) = Command(
@@ -266,8 +271,24 @@ object SketchCommands {
                 ?: checkNotNull(workspace.faceToExtrude()).let { (part, face) -> part.extrudeFrom(face) }
         },
         sweep(Sweep.CUT, Icons.Outlined.ContentCut, CUT),
-        sweep(Sweep.REVOLVE, Icons.Outlined.Autorenew, REVOLVE),
-        // A sketch along the path of another sketch's curves, offered where there is one; or a flat face picked along
+        // A sketch about its axis; or a flat face picked about the straight edge picked with it, else one of its own.
+        Command(
+            REVOLVE,
+            Sweep.REVOLVE.title,
+            CREATE,
+            Icons.Outlined.Autorenew,
+            forSelection = true,
+            available = { it.sketchToSweep() != null || it.faceToRevolve() != null },
+            inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), PICK_SKETCH_OR_FACE)),
+            makes = startOf(Sweep.REVOLVE),
+        ) { workspace ->
+            workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.REVOLVE) }
+                ?: checkNotNull(workspace.faceToRevolve()).let { (part, picked) ->
+                    val (face, edges) = picked
+                    part.revolveFrom(face, checkNotNull(part.revolveAxisOf(face, edges)))
+                }
+        },
+        // A sketch along the path of another sketch's curves, or, with none, those clicked next; or a flat face picked along
         // the edges picked with it, or those clicked next.
         Command(
             SWEEP,
@@ -276,13 +297,12 @@ object SketchCommands {
             Icons.Outlined.Timeline,
             forSelection = true,
             available = { workspace ->
-                workspace.sketchToSweep()?.let { (part, sketch) -> part.pathFor(sketch) } != null || workspace.faceToSweepFrom() != null
+                workspace.sketchToSweep() != null || workspace.faceToSweepFrom() != null
             },
             inputs = listOf(ToolInput.Picks(setOf(PickKind.FEATURE, PickKind.FACE), PICK_SKETCH_OR_FACE)),
             makes = startOf(Sweep.SWEEP),
         ) { workspace ->
-            workspace.sketchToSweep()?.takeIf { (part, sketch) -> part.pathFor(sketch) != null }
-                ?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.SWEEP) }
+            workspace.sketchToSweep()?.let { (part, sketch) -> part.sweepSketch(sketch, Sweep.SWEEP) }
                 ?: checkNotNull(workspace.faceToSweepFrom()).let { (part, face) -> part.sweepFrom(face.first, face.second) }
         },
         // The curves picked moved into a sketch of their own, inside the one open, which opens.
@@ -417,7 +437,7 @@ object SketchCommands {
         }
     } + SketchTool.entries.filter { it.commanded }.map { tool ->
         Command(toolCommand(tool), tool.title, SKETCH, toolIcon(tool), available = { it.openSketch() != null }) {
-            checkNotNull(it.front).view.sketch.use(tool, Taking.ONCE)
+            checkNotNull(it.front).view.sketch.choose(tool)
         }
     } + ConstraintKind.entries.map { kind ->
         // Offered whatever is picked: what is picked made the constraint at once, else the tool waits for the rest (report 351).

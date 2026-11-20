@@ -49,11 +49,12 @@ class PassedThroughTest {
     }
 
     /**
-     * A pocket one wall of which leans, so no slab cuts its floor's way: the floor goes down to the plate's bottom and
-     * is refused through it. The one ray that told the shell's outside from its inside missed the pocket.
+     * A pocket one wall of which leans: the floor goes down to the plate's bottom, and pushed through it opens the
+     * pocket, cut by the slab the floor sweeps with its side laid on the leaning wall, which runs on as it leans. The
+     * one ray that told the shell's outside from its inside missed the pocket.
      */
     @Test
-    fun aLeaningPocketsFloorGoesDownToThePlatesBottomAndIsRefusedThroughIt() {
+    fun aLeaningPocketsFloorGoesDownToThePlatesBottomAndOpensThePocketThroughIt() {
         val pocket = Solids.extrude(
             Profile.polygon(listOf(Vec2(1.0, FLOOR), Vec2(1.0 + POCKET, FLOOR), Vec2(2.0 + POCKET, HIGH), Vec2(1.0, HIGH))),
             Frame(Vec3(0.0, 1.0 + POCKET, 0.0), Vec3.X, Vec3.Z),
@@ -66,8 +67,12 @@ class PassedThroughTest {
         val deeper = checkedProperties(Shells.moveFace(pocketed, floor, -(FLOOR - 0.1)).orThrow()).volume
         assertTrue(deeper < whole - POCKET * (POCKET - 1.0) * (FLOOR - 0.1), "the pocket deepened to near the bottom: $deeper of $whole")
         val through = Shells.moveFace(pocketed, floor, -(FLOOR + 2.0))
-        val refused = (through as? Outcome.Failed)?.failure?.message.orEmpty()
-        assertTrue("passed through" in refused, "the floor pushed through the bottom: $through")
-        assertNear(-FLOOR, Shells.moveRange(pocketed, floor).start, 1e-6, "how far down the floor goes:")
+        assertTrue(through is Outcome.Done, "the floor pushed through the bottom: $through")
+        // The pocket's width across the lean grows by one for the height from its floor to the top, from the bottom up.
+        val lean = HIGH - FLOOR
+        val opened = POCKET * (POCKET * HIGH + (lean * lean - FLOOR * FLOOR) / (2 * lean))
+        assertNear(WIDE * WIDE * HIGH - opened, checkedProperties(through.value).volume, 1e-9, "the plate with the pocket open:")
+        val down = Shells.moveRange(pocketed, floor).start
+        assertTrue(down <= -(FLOOR + 2.0), "the floor goes on down through the bottom: $down")
     }
 }

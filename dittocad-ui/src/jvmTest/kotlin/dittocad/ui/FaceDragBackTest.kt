@@ -16,7 +16,7 @@ import kotlin.test.assertTrue
 /**
  * Report 576, Wabeco's "Plateau rond": a face dragged up drags back down. A round
  * table read from a file, four slots cut down into its top: its top pulled up, then pushed back down past where it
- * started, as far as the slots let it.
+ * started, as far as the slots let it. The table's own top moves: its place, held by the table, nothing added.
  */
 class FaceDragBackTest {
     private val table = run {
@@ -61,6 +61,7 @@ class FaceDragBackTest {
         dragTop(DOWN)
         assertEquals(HIGH + DOWN, height(), 1e-6, "and pushed back down past where it started")
         assertEquals(emptyList(), session.evaluation.problems)
+        assertEquals(1, session.part.features.size, "the table's own top moved, no extension or cut added (report 470)")
     }
 
     private companion object {

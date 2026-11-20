@@ -75,6 +75,19 @@ class ToolPicksTest {
     }
 
     @Test
+    fun aClickInTheConstructionToolIsItsPickAndTheInspectorStaysTheTools() {
+        // With the point tool open, a click on a face is the tool's pick: the inspector shows the tool, never the face
+        // as if the tool were left (owner, 2026-11-20).
+        sample.view.select(Selection.Empty)
+        workspace.runCommand(checkNotNull(HoldTools.POINT.opener).id)
+        assertTrue(sample.inspectsPicks.not(), "the panel is the tool's")
+        sample.view.constructClicked(Pick.OnEdge(edge))
+        assertIs<OpenTool.Construct>(sample.openTool(), "still the tool")
+        assertTrue(sample.inspectsPicks.not(), "still the tool's panel, not the edge's")
+        assertEquals(1, sample.toolPicks())
+    }
+
+    @Test
     fun everyToolThatWorksOnPicksHasTheCross() {
         val panel = ToolPanelTest()
         listOf(OpenTool.Construct::class, OpenTool.Awaiting::class, OpenTool.Operation::class).forEach { kind ->

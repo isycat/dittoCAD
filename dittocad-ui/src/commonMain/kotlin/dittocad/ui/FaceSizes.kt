@@ -120,7 +120,8 @@ private fun groupsOf(key: FaceKey, notation: Notation): List<MainSize> {
             } else {
                 arcs.maxBy { it.end - it.start }.midpoint
             }
-            val size: Annotation = Annotation.Radius(circle.frame.origin, rim, "R ${notation.length(circle.radius)}")
+            val whole = circle.frame.z.takeIf { arcs.any { it.isClosed } }
+            val size: Annotation = Annotation.Radius(circle.frame.origin, rim, "R ${notation.length(circle.radius)}", round = whole)
             MainSize(circle.radius * sweep, listOf(null to size))
         }
     return (straight + round + listOfNotNull(heightOf(face, straight.isEmpty(), notation))).sortedByDescending { it.counts }.take(MOST)

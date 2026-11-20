@@ -99,6 +99,16 @@ class BlendTest {
     }
 
     @Test
+    fun anExtrusion0LongMakesNothingAndIsNoProblem() {
+        // Where its tool starts, before it is dragged or typed (owner, 2026-11-20).
+        val (flat, made) = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "0 mm"))
+        val evaluation = Evaluator().evaluate(flat)
+        assertIs<FeatureOutcome.Done>(evaluation.outcomes[made])
+        assertEquals(emptyList(), evaluation.problems)
+        assertTrue(evaluation.bodies.isEmpty(), "no volume")
+    }
+
+    @Test
     fun edgesThatAreNotThereAreAProblemAndABlendReadsBackAsWritten() {
         val (missing, blend) = block.adding(
             "round",

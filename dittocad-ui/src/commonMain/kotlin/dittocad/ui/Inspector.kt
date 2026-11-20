@@ -237,6 +237,8 @@ private fun Inspected(session: Session, selection: Selection) {
             }
             else -> ToolHead(session, open)
         }
+        // What a tool picks is its own: the panel stays the tool's, never what was clicked as if out of it.
+        if (!session.inspectsPicks) return@HintedColumn
         // In an open sketch, how defined it is stays at the top, its list open as its items are picked from it; under it
         // what is picked, in place of the sketch itself.
         session.view.sketch.feature?.let { open ->

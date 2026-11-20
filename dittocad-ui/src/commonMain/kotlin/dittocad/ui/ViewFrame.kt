@@ -29,7 +29,7 @@ private fun ownPlaced(frame: Transform?, place: Transform?): Transform? =
 
 /** [this] drawn moved by [placed]: its volume and its mesh carried there. */
 internal fun SceneBody.movedBy(placed: Transform): SceneBody = body.transformed(placed).let { moved ->
-    SceneBody(id, moved, mesh.movedTo(moved, body, placed), color, faceColors, finish, faceFinishes)
+    SceneBody(id, moved, mesh.movedTo(moved, body, placed), color, faceColors, finish, faceFinishes, shown)
 }
 
 /** Where the view stands ([PartView.frame]), the part it is seen from, and the part edited, as an evaluation is asked. */

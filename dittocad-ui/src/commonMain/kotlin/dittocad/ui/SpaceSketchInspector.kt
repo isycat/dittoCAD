@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Adjust
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Height
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Pause
@@ -11,7 +12,6 @@ import androidx.compose.material.icons.outlined.SquareFoot
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,7 +144,7 @@ fun SpaceSketchInspector(session: Session, feature: FeatureId) {
                 color = if (index in solved.conflicting) colors.error else colors.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            TextButton({
+            PanelButton(Icons.Outlined.Delete, DELETE_TITLE, onClick = {
                 session.editSketch(feature) { sketch ->
                     sketch.space?.let { now ->
                         sketch.copy(
@@ -158,7 +158,7 @@ fun SpaceSketchInspector(session: Session, feature: FeatureId) {
                     }
                         ?: sketch
                 }
-            }) { Text("Delete") }
+            })
         }
     }
     if (space.constraints.isEmpty() && space.points.isEmpty()) {

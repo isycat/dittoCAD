@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.viewport.Camera
 import dittocad.viewport.Ray
 import dittocad.viewport.lookingAt
 import kotlin.math.abs
@@ -60,6 +61,12 @@ internal fun groundAlong(frame: Transform, ray: Ray): Vec3? {
 internal fun Session.lookingAtMiddle(aim: Aim) {
     val middle = Offset(aim.size.first / 2f, aim.size.second / 2f)
     lookedAt(this, aim, middle)?.let { view.camera = view.camera.lookingAt(it) }
+}
+
+/** [aim]'s camera looking at what is at the middle of its view ([lookingAtMiddle]); as it is over nothing at all. */
+internal fun Session.middleLookedAt(aim: Aim): Camera {
+    val middle = Offset(aim.size.first / 2f, aim.size.second / 2f)
+    return lookedAt(this, aim, middle)?.let { aim.camera.lookingAt(it) } ?: aim.camera
 }
 
 // How near level a line of sight may run and still meet the ground.

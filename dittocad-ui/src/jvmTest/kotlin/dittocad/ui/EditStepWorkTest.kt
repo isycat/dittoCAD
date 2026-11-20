@@ -57,4 +57,22 @@ class EditStepWorkTest {
         assertTrue(session.view.drawing !== drawing, "the edit drew anew")
         assertEquals(sorted, session.view.sortedOthers, "the other parts' bodies sorted out once, not again for the edit")
     }
+
+    @Test
+    fun anEditOfOnePartPlacesNoOtherPartAgain() {
+        val session = Session(Part().adding("a", box(0)).first, "doc").apply {
+            repeat(3) { n ->
+                addPart()
+                add("p$n", box(20 * (n + 1)))
+            }
+        }
+        session.view.drawing
+        val placed = session.view.placesWorked
+        val feature = session.part.features.last().id
+        repeat(3) { step ->
+            session.update(feature) { it.copy(definition = box(80, 12 + step)) }
+            session.view.drawing
+        }
+        assertEquals(placed, session.view.placesWorked, "other parts placed again for edits of the part edited")
+    }
 }

@@ -13,7 +13,6 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.ExtrudeFeature
-import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.exchange.StepDocuments
 import dittocad.ui.Commands
@@ -205,11 +204,11 @@ internal fun UiRun.faceDragUndo(): String {
     settled(session, "the top pulled up")
     val pulled = height()
     if (pulled < before + 1) fail("$name: dragged up, the top stands at $pulled mm, from $before mm")
-    if (step("the face moves") {
-            session.part.features.none { it.definition is FaceMoveFeature }
+    if (step("the cylinder's own top moved") {
+            session.part.features.singleOrNull()?.faceLocations.isNullOrEmpty()
         }
     ) {
-        fail("$name: the drag made no face move")
+        fail("$name: the drag did not move the cylinder's own top: ${session.part.features.map { it.definition }}")
     }
     ctrlHeld = true
     key(KeyEvent.VK_Z, what = "Ctrl+Z")

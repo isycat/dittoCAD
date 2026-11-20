@@ -49,8 +49,13 @@ internal class Widening(
 
     private val count = alongKnots.size - along - 1
 
-    /** Where along the rail each row of points is fitted: the middle of the knots its function spans. */
-    private val stations = (0 until count).map { j -> (1..along).sumOf { alongKnots[j + it] } / along }
+    /**
+     * Where along the rail each row of points is fitted: the middle of the knots its function spans, held within the
+     * span: the middle of three equal knots, worked out, may fall a hair outside it, where no function is anything.
+     */
+    private val stations = (0 until count).map { j ->
+        ((1..along).sumOf { alongKnots[j + it] } / along).coerceIn(alongKnots[along], alongKnots[count])
+    }
 
     // In pieces short enough that a cubic lies on the arc as nearly as numbers tell: its miss falls with the sixth power of the turn.
     private val pieces = ceil(reach / radius / PIECE_TURN).toInt().coerceAtLeast(1)

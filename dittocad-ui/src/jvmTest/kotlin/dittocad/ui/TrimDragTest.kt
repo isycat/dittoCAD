@@ -48,10 +48,12 @@ class TrimDragTest {
             click(0.0, y)
             click(40.0, y)
             workspace.runKeys("Escape")
+            workspace.runKeys("Escape")
         }
         workspace.runKeys("L")
         click(20.0, -10.0)
         click(20.0, 30.0)
+        workspace.runKeys("Escape")
         workspace.runKeys("Escape")
         assertEquals(4, lines().size)
     }

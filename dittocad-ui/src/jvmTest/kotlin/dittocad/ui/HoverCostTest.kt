@@ -72,6 +72,23 @@ class HoverCostTest {
     }
 
     /**
+     * The first pick over a large model, before the warming aside has run, finds the edges and corners only of the bodies
+     * near the pointer: bounding the bodies for the tree of them found every body's (the RC buggy's first hover, 70 MB on
+     * the window's thread).
+     */
+    @Test
+    fun aFirstPickFindsTheEdgesOnlyOfBodiesNearThePointer() {
+        val scene = Scene((0 until MANY).map(::plate))
+        val all = Pickables(scene).also { runBlocking { it.warm() } }.work.count
+        val pickables = Pickables(scene)
+        val camera = Camera.framing(scene.bodies.map { it.body.bounds }.reduce { a, b -> a.union(b) })
+        val aim = Aim(scene, Picking(scene).also { it.warm { true } }, camera, WIDTH to HEIGHT, SNAP)
+        pickables.pickAt(Offset(WIDTH / 2f, HEIGHT / 2f), aim, { true }, VERTEX, EDGE)
+        println("A first pick: ${pickables.work.count} steps, all bodies' edges and corners $all")
+        assertTrue(pickables.work.count * FIRST_SHARE < all, "a first pick took ${pickables.work.count} steps, all bodies $all")
+    }
+
+    /**
      * A pick near a finely drawn round edge measures only the pieces of it near the pointer: each pick near the rim of a
      * bore measured every piece of it.
      */
@@ -115,6 +132,7 @@ class HoverCostTest {
         const val ROW = 16
         const val FEW = 16
         const val MANY = 256
+        const val FIRST_SHARE = 5
         const val CHORD = 0.0001
         const val WIDTH = 1920
         const val HEIGHT = 1080

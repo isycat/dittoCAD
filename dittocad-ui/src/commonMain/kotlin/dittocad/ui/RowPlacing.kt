@@ -6,6 +6,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.OrderStep
+import dittocad.model.evaluation.ScopeOrder
 import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.reparentingSketch
 
@@ -68,8 +69,13 @@ internal fun Part.nameOf(item: Selection): String = when (item) {
 }.orEmpty().let { "\"$it\"" }
 
 /** Whether [candidate], its level [scope] applying as [steps] say, lists that level as [wanted]. */
-internal fun shows(candidate: Part, scope: ElementId?, steps: List<OrderStep>, wanted: List<Selection>): Boolean =
-    candidate.rowsAt(scope, candidate.appliedAt(scope, steps)) == wanted
+internal fun Session.shows(
+    candidate: Part,
+    scope: ElementId?,
+    steps: List<OrderStep>,
+    wanted: List<Selection>,
+    order: ScopeOrder?,
+): Boolean = candidate.rowsAt(scope, candidate.coherent(order, candidate.appliedAt(scope, steps)), listings.freeFirst) == wanted
 
 /**
  * [item], which takes no place in the order, put where [wanted] lists it: by its own priority alone where one puts it
@@ -80,7 +86,8 @@ internal fun Session.placeSolvedFirst(moved: Part, scope: ElementId?, item: Sele
     val at = wanted.indexOf(item)
     val around = listOfNotNull(wanted.getOrNull(at - 1), wanted.getOrNull(at + 1)).map(moved::priorityOf)
     val placed = (around + around.map { it - 1 } + around.map { it + 1 }).distinct().map { moved.withPriority(item, it) }
-        .firstOrNull { shows(it, scope, applied, wanted) } ?: moved.ranked(wanted).takeIf { shows(it, scope, applied, wanted) }
+        .firstOrNull { shows(it, scope, applied, wanted, evaluation.orders[scope]) }
+        ?: moved.ranked(wanted).takeIf { shows(it, scope, applied, wanted, evaluation.orders[scope]) }
     return placed?.takeIf { it != part }?.let(RowPlace::To)
 }
 
@@ -88,13 +95,18 @@ internal fun Session.placeSolvedFirst(moved: Part, scope: ElementId?, item: Sele
 internal fun Session.placeOrdered(moved: Part, scope: ElementId?, item: Selection, wanted: List<Selection>): RowPlace? {
     val (placed, order) = moved.leastRanked(item, wanted, scope, evaluation, placings)
     val ordered = order.steps.mapTo(HashSet(), ::rowOf)
-    val got = order.steps.map(::rowOf).filter { it in wanted }
+    // As the list shows them, not as they apply.
+    val got = placed.coherent(order, order.steps.map(::rowOf)).filter { it in wanted }
     val before = wanted.takeWhile { it != item }.filterTo(HashSet()) { it in ordered }
     val lands = got.takeWhile { it != item }.toSet()
     return when {
         // The rows solved first keep their places among the rest, ranked with them where their priorities alone do not.
         item !in got || lands == before ->
-            (placed.takeIf { shows(it, scope, order.steps, wanted) } ?: placed.ranked(wanted)).takeIf { it != part }?.let(RowPlace::To)
+            (
+                placed.takeIf {
+                    shows(it, scope, order.steps, wanted, order)
+                } ?: placed.ranked(wanted)
+                ).takeIf { it != part }?.let(RowPlace::To)
         // Kept further down than it was let go: by what it builds on, the nearest above it named.
         (lands - before).isNotEmpty() -> {
             val needed = reached(stepOf(item)) { order.needs[it].orEmpty() }

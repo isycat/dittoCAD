@@ -18,8 +18,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 
 /**
- * Two faces picked, one on each of two blocks: each face's arrow shows, so either block's face drags, each setting its
- * own block's numbers; nothing is written on the model to say which pick moves (docs/ux-standards.md §1, §3).
+ * Two faces picked, one on each of two blocks: each face's arrow shows, and dragging either moves both faces, each by
+ * its own block's numbers; nothing is written on the model to say which pick moves (docs/ux-standards.md §1, §3).
  */
 @OptIn(ExperimentalTestApi::class)
 class TwoFacesPickedTest {
@@ -37,7 +37,7 @@ class TwoFacesPickedTest {
     private fun Session.pickBothTops() = view.select(Selection.Faces(listOf(top("F1"), top("F2"))))
 
     @Test
-    fun eachOfTwoPickedFacesShowsItsArrowAndDraggingEitherMovesItsOwnBlock() {
+    fun eachOfTwoPickedFacesShowsItsArrowAndDraggingEitherMovesBoth() {
         val session = Session(blocks(), "two")
         session.pickBothTops()
         val (maker, handles) = assertNotNull(handlesShown(session), "two picked faces show handles")
@@ -45,11 +45,11 @@ class TwoFacesPickedTest {
         assertEquals(2, handles.map { it.key }.distinct().size, "each lit and held on its own")
         val (onFirst, onSecond) = handles.sortedBy { it.at.x }
         session.dragTo(maker, checkNotNull(onSecond.drag(onSecond.length + 5.0)))
-        assertEquals("20 mm" to "25 mm", session.distance("F1") to session.distance("F2"), "the second block's top moves")
+        assertEquals("25 mm" to "25 mm", session.distance("F1") to session.distance("F2"), "both tops move")
         session.pickBothTops()
         val again = assertNotNull(handlesShown(session)).let { (by, now) -> by to now.minBy { it.at.x } }
         session.dragTo(again.first, checkNotNull(again.second.drag(again.second.length - 4.0)))
-        assertEquals("16 mm" to "25 mm", session.distance("F1") to session.distance("F2"), "and the first block's too")
+        assertEquals("21 mm" to "21 mm", session.distance("F1") to session.distance("F2"), "by the first block's arrow too")
         assertEquals(onFirst.name, again.second.name)
     }
 

@@ -111,6 +111,7 @@ class SketchWorkTest {
         assertEquals(listOf<SketchItem>(SketchItem.Region(square)), part.view.sketch.picked, "a click inside picks the region")
         assertEquals("Encloses 2 regions", regionsText(solved().regions))
         part.sweepSketch(sketch, Sweep.EXTRUDE)
+        part.typeDepth()
         val extrusion = part.part.features.last()
         val profile = (extrusion.definition as ExtrudeFeature).profile as ProfileDefinition.Sketched
         assertEquals(listOf(square), profile.regions)

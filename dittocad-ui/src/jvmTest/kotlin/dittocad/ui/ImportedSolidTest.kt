@@ -21,6 +21,7 @@ import dittocad.model.document.FaceDeleteFeature
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.ImportedFeature
+import dittocad.model.evaluation.pressingOrPulling
 import dittocad.model.exchange.StepDocuments
 import dittocad.viewport.FaceKey
 import kotlin.test.Test
@@ -45,36 +46,40 @@ class ImportedSolidTest {
         assertEquals("solid", kindOf(feature))
     }
 
-    @Test
-    fun itsTopDragsAsAnyFaceDoes() {
-        val top = session.scene.faces.first { face ->
-            face.face.surface is Plane && face.face.normalAt(face.face.edges.first().startVertex.position).z > 0.99
-        }
-        session.view.select(top)
+    private fun top(): FaceKey = session.scene.faces.first { face ->
+        face.face.surface is Plane && face.face.normalAt(face.face.edges.first().startVertex.position).z > 0.99
+    }
+
+    /** Its top dragged up 3: where the top drags as any face does. */
+    private fun dragTopUp() {
+        session.view.select(top())
         val (key, handles) = assertNotNull(handlesShown(session), "its top has a handle")
         val handle = handles.single()
         session.dragTo(key, checkNotNull(handle.drag(handle.length + 3.0)))
-        val moved = session.part.features.mapNotNull { it.definition as? FaceMoveFeature }
-        assertEquals(listOf("3 mm"), moved.map { it.distance }, "a press-pull of its face")
-        assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
     }
 
     /**
-     * A face of a solid read from a file pulled out, where no size of the solid moves it, is an extension: a row of its
-     * own in the elements, never hidden in the solid's (report 659: nothing is hidden in the hierarchy).
+     * A flat face of a solid read from a file pulled out, where no size of the solid moves it, moves the solid's own
+     * face: its location, an attribute of the solid (Model: attributes), nothing added to the elements.
      */
+    @Test
+    fun itsTopDraggedMovesTheSolidsOwnTop() {
+        dragTopUp()
+        assertEquals(emptyList(), session.evaluation.problems.map { it.said.toString() })
+        assertEquals(listOf(feature.id), session.part.features.map { it.id }, "no element added")
+        assertEquals(1, session.part.features.single().faceLocations.size, "the top's location, held by the solid")
+        assertEquals(10.0 * 4.0 * 5.0, MassProperties.of(session.evaluation.bodies.values.single()).volume, 1e-9, "the top 3 up")
+    }
+
+    /** A face of a solid moved where nothing is added lists no row of an extension: the solid alone stands. */
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun aPulledFaceOfASolidIsAnExtensionWithARowOfItsOwn() = uiTest {
-        itsTopDragsAsAnyFaceDoes()
-        session.part.features.single { it.definition is FaceMoveFeature }
+    fun aPulledFaceOfASolidAddsNoRow() = uiTest {
+        dragTopUp()
         val workspace = Workspace(session)
         setContent { App(workspace) }
         waitForIdle()
-        onAllNodesWithText("extension").assertCountEquals(1)
-        session.view.select(Selection.Feature(feature.id))
-        waitForIdle()
-        onAllNodesWithText("Face edits").assertCountEquals(0)
+        onAllNodesWithText("extension").assertCountEquals(0)
     }
 
     /**
@@ -112,7 +117,7 @@ class ImportedSolidTest {
      */
     @Test
     fun deletingASolidAndItsExtensionPickedTakesBoth() {
-        itsTopDragsAsAnyFaceDoes()
+        session.change(session.part.pressingOrPulling(top().face.name, "3 mm").first)
         val edit = session.part.features.single { it.definition is FaceMoveFeature }
         session.view.select(rowsOf(listOf(Selection.Feature(feature.id), Selection.Feature(edit.id))))
         assertTrue(Workspace(session).runCommand(Commands.DELETE))

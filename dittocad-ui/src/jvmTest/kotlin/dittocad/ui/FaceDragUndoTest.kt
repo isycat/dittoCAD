@@ -17,7 +17,6 @@ import dittocad.exchange.step.StepSolid
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
-import dittocad.model.document.FaceMoveFeature
 import dittocad.model.exchange.StepDocuments
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -39,6 +38,9 @@ class FaceDragUndoTest {
     )
 
     private fun ComposeUiTest.view() = onNodeWithContentDescription("model view")
+
+    /** Whether the solid holds a place of its top: a pull of it, its own face moved, nothing added (report 470). */
+    private fun placed() = session.part.features.single().faceLocations.isNotEmpty()
 
     /** How high the shown solid reaches. */
     private fun shownTop(): Double = session.view.shown.bodies.maxOf { shown -> shown.body.vertices.maxOf { it.position.z } }
@@ -104,9 +106,9 @@ class FaceDragUndoTest {
         drag()
         val pulled = shownTop()
         assertTrue(pulled > before + 1.0, "the drag pulled the top up: $before to $pulled")
-        assertTrue(session.part.features.any { it.definition is FaceMoveFeature })
+        assertTrue(placed(), "the top's place held by the solid")
         ctrl(Key.Z)
-        assertTrue(session.part.features.none { it.definition is FaceMoveFeature }, "the pull is undone")
+        assertTrue(!placed(), "the pull is undone")
         assertEquals(before, shownTop(), 1e-6, "and the view shows it undone")
         ctrl(Key.Y)
         assertEquals(pulled, shownTop(), 1e-6, "redone, the view shows it again")
@@ -205,7 +207,7 @@ class FaceDragUndoTest {
         assertEquals(pulled, shownTop(), 1e-6, "and the rest of it changes nothing")
         assertEquals(1, session.historyLength, "the pull alone is left to undo")
         ctrl(Key.Z)
-        assertTrue(session.part.features.none { it.definition is FaceMoveFeature }, "which undoes")
+        assertTrue(!placed(), "which undoes")
     }
 
     private companion object {

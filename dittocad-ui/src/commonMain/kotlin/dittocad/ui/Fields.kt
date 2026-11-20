@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +49,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Constraints
@@ -157,17 +160,25 @@ fun Field(
     onTextPlaced: (LayoutCoordinates) -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val typing by interaction.collectIsFocusedAsState()
+    // A value is drawn to fit the room its box leaves it, never cut away (see [fitValue]).
+    var room by remember { mutableIntStateOf(0) }
+    val measurer = rememberTextMeasurer()
+    val style = look.style()
+    val fit = remember(value.text, style, room, typing, look.atEnd) {
+        if (look.atEnd) fitValue(value.text, style, room, measurer, typing) else ValueFit(style, null)
+    }
     BasicTextField(
         value,
         onValueChange = onValueChange,
-        textStyle = look.style(),
+        textStyle = fit.style,
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         singleLine = true,
         interactionSource = interaction,
-        visualTransformation = transformation,
+        visualTransformation = fit.shown?.let(::ShownShort) ?: transformation,
         onTextLayout = onTextLayout,
         modifier = modifier.hoverable(interaction).typingField(),
-        decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner, onTextPlaced) },
+        decorationBox = { inner -> FieldFrame(look, interaction, value.text.isEmpty(), inner, onTextPlaced) { room = it } },
     )
 }
 
@@ -202,6 +213,7 @@ private fun FieldFrame(
     empty: Boolean,
     inner: @Composable () -> Unit,
     onTextPlaced: (LayoutCoordinates) -> Unit = {},
+    onRoom: (Int) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val pointed by interaction.collectIsHoveredAsState()
@@ -220,9 +232,17 @@ private fun FieldFrame(
         horizontalArrangement = if (look.atEnd) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.weight(1f, fill = !look.atEnd).onGloballyPositioned(onTextPlaced)) {
+        val text: @Composable () -> Unit = {
             if (empty && look.placeholder != null) Text(look.placeholder, style = look.style().copy(color = colors.onSurfaceVariant))
             inner()
+        }
+        // A value stands at the box's end, in all the room the box leaves it, which is what it is fitted to.
+        if (look.atEnd) {
+            Box(Modifier.weight(1f).onSizeChanged { onRoom(it.width) }, contentAlignment = Alignment.CenterEnd) {
+                Box(Modifier.onGloballyPositioned(onTextPlaced)) { text() }
+            }
+        } else {
+            Box(Modifier.weight(1f).onGloballyPositioned(onTextPlaced)) { text() }
         }
         look.trailing?.let { Caption(it, Modifier.padding(start = 8.dp)) }
         look.end?.invoke()

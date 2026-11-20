@@ -1,11 +1,13 @@
 package dittocad.ui
 
+import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
+import dittocad.model.evaluation.centreAt
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.linkTo
@@ -67,6 +69,63 @@ internal object LinkedConstruction {
      */
     fun linkedCentroidOf(session: Session): Datum? = ConstructionPicks.centroidOf(session)?.let { centroid ->
         linkedFacesCentroid(session, centroid) ?: linkedMiddleOf(session, centroid)
+    }
+
+    /**
+     * The point at the one corner [session] has picked, linked to the faces meeting there so it follows the corner as
+     * edits move it; a fixed point where the corner has no lasting name, as a construction point has not; null where no
+     * one point is picked.
+     */
+    fun linkedCornerOf(session: Session): Datum? {
+        val point = session.pickedPoints().singleOrNull() ?: return null
+        val corner = (session.view.selection as? Selection.Vertices)?.vertices?.singleOrNull()?.let { key ->
+            cornerAt(session.active, BodyId(key.body), key.vertex.position, session.evaluation.bodies)
+        }
+        return linkedAt(session, point, listOfNotNull(corner).takeIf { it.isNotEmpty() }?.let(Datum::Between))
+    }
+
+    /**
+     * The point at the centre of the one round face, circle or arc edge [session] has picked, linked to it so it follows
+     * it as edits move it or change its size (2026-11-20): an edge's by its centre; a round face's by the centres of the
+     * circles bounding it, or else its centroid, whichever is found at the centre; a fixed point where neither is. Null
+     * where [ConstructionPicks.centreOf] finds no centre.
+     */
+    fun linkedCentreOf(session: Session): Datum? {
+        val centre = ConstructionPicks.centreOf(session) ?: return null
+        val bodies = session.evaluation.bodies
+        val part = session.active
+        val linked = when (val picked = session.view.selection) {
+            is Selection.Edges -> picked.edges.singleOrNull()?.let { key ->
+                centreAt(part, BodyId(key.body), centre, bodies)?.let { Datum.Between(listOf(it)) }
+            }
+            is Selection.Faces -> picked.faces.singleOrNull()?.takeIf { toolOf(it.body) == null }?.let { face ->
+                val circles = face.face.edges.mapNotNull { (it.curve as? Circle)?.frame?.origin }
+                    .fold(emptyList<Vec3>()) { kept, at -> if (kept.any { it.distanceTo(at) <= LINKED }) kept else kept + at }
+                val rims = circles.map { centreAt(part, BodyId(face.body), it, bodies) }.takeIf { null !in it }?.filterNotNull()
+                listOfNotNull(
+                    rims?.takeIf { it.isNotEmpty() }?.let(Datum::Between),
+                    Datum.Centroid(listOf(linkTo(BodyId(face.body), face.face.name))),
+                ).firstOrNull { found(session, it)?.let { at -> (at - centre).length <= LINKED } == true }
+            }
+            else -> null
+        }
+        return linkedAt(session, centre, linked)
+    }
+
+    // [linked] where it is found at [point] now, else a point fixed there.
+    private fun linkedAt(session: Session, point: Vec3, linked: Datum?): Datum =
+        linked?.takeIf { found(session, it)?.let { at -> (at - point).length <= LINKED } == true } ?: ConstructionPicks.pointAt(point)
+
+    // Where the linked point [datum] is found among the bodies now; null where it is not.
+    private fun found(session: Session, datum: Datum): Vec3? {
+        val bodies = session.evaluation.bodies
+        return when (datum) {
+            is Datum.Between -> datum.ends.map {
+                it.point(bodies) ?: return null
+            }.let { it.fold(Vec3.ZERO, Vec3::plus) / it.size.toDouble() }
+            is Datum.Centroid -> runCatching { pointAtCentroid(datum, bodies).at }.getOrNull()
+            else -> null
+        }
     }
 
     // The point at [centroid] of the faces picked, linked to them by how each was made, where they are found there again.

@@ -31,10 +31,16 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     // Each body's faces once, in the scene's order, where it is drawn: a face found at the same distance as one before it
-    // gives way to it.
-    private val bodies: List<Placed> = scene.bodies.distinctBy { it.id }.map { body ->
-        val motion = body.mesh.motion
-        Placed(body, bounded.getValue(motion?.source ?: body.mesh), motion?.transform)
+    // gives way to it. A body drawn as it was, by the same mesh, is the one [previous] placed, its box found once.
+    // Looked for where it stood before first, as the scene keeps its order, and among them all only where it moved.
+    private val bodies: List<Placed> = run {
+        val before = previous?.bodies.orEmpty()
+        val byId by lazy { before.associateBy { it.body.id } }
+        scene.bodies.distinctBy { it.id }.mapIndexed { at, body ->
+            val motion = body.mesh.motion
+            val was = before.getOrNull(at)?.takeIf { it.body.id == body.id } ?: if (before.isEmpty()) null else byId[body.id]
+            was?.takeIf { it.body.mesh === body.mesh } ?: Placed(body, bounded.getValue(motion?.source ?: body.mesh), motion?.transform)
+        }
     }
 
     // Where each body's faces start in the scene's order, and the bodies with faces in a tree of their boxes: a ray asks
@@ -43,7 +49,44 @@ class Picking(scene: Scene, previous: Picking? = null) {
     // volumes, half a megabyte a step on the window's thread, 2026-11-19).
     private val starts: IntArray by lazy { bodies.runningFold(0) { at, body -> at + body.faces.count }.toIntArray() }
     private val drawn: IntArray by lazy { bodies.indices.filter { bodies[it].bounds != null }.toIntArray() }
-    private val bodyTree by lazy { BoxTree(drawn.map { checkNotNull(bodies[it].bounds) }) }
+
+    // The tree of the bodies' boxes [previous] searched, kept for the bodies drawn as they were: an edit of one part makes
+    // a tree of its own bodies alone, never one of every part's again (the RC buggy's 642, a third of a megabyte each
+    // step of a chamfer's drag as its sizes looked for what they stood over, 2026-11-20). Made again whole once those
+    // gone from it and those beside it are more than a [CHANGED_SHARE]th of it.
+    private val inherited: Grove? = previous?.let { it.groveMade ?: it.inherited }
+    private var groveMade: Grove? = null
+
+    /** How many bodies' boxes this picking has put in trees of its own, the first ray made them for. */
+    var bodiesTreed = 0
+        private set
+    private val trees by lazy { treesOf(inherited).also { groveMade = it.kept } }
+
+    /** Bodies in a tree of their boxes, each by its place in the tree's list. */
+    private class Grove(val placed: List<Placed>, val tree: BoxTree)
+
+    /** The bodies with faces in trees: [kept], each of its bodies where it is in this scene, or -1; and the rest's own. */
+    private class Trees(val kept: Grove, val keptAt: IntArray, val rest: BoxTree?, val restAt: IntArray)
+
+    private fun treesOf(grove: Grove?): Trees {
+        if (grove != null) {
+            // Each body drawn marked with where it is drawn here, as no map of them is made: a body shared with a picking
+            // before is marked anew, that picking's trees made as its first ray came.
+            val token = Any()
+            drawn.forEach { bodies[it].mark(token, it) }
+            val keptAt = IntArray(grove.placed.size) { grove.placed[it].at(token) }
+            val inGrove = BooleanArray(bodies.size).also { inIt -> keptAt.forEach { if (it >= 0) inIt[it] = true } }
+            val restAt = drawn.filter { !inGrove[it] }.toIntArray()
+            if (keptAt.count { it < 0 } + restAt.size <= grove.placed.size / CHANGED_SHARE) {
+                bodiesTreed = restAt.size
+                val rest = restAt.takeIf { it.isNotEmpty() }?.let { BoxTree(it.map { body -> checkNotNull(bodies[body].bounds) }) }
+                return Trees(grove, keptAt, rest, restAt)
+            }
+        }
+        val placed = drawn.map { bodies[it] }
+        bodiesTreed = placed.size
+        return Trees(Grove(placed, BoxTree(placed.map { checkNotNull(it.bounds) })), drawn, null, IntArray(0))
+    }
 
     /**
      * A mesh's faces, each by its place in the mesh, bounded, in a tree a ray finds those it passes through by: bounded
@@ -96,6 +139,19 @@ class Picking(scene: Scene, previous: Picking? = null) {
     private class Placed(val body: SceneBody, val faces: BodyFaces, private val moved: Transform?) {
         // Found the first time a ray comes to it: a picking made for a large file's every part found each part's.
         private var back: Transform? = null
+
+        // Where it is drawn in the picking that last marked it, as that picking's trees are made.
+        // The marking picking's token, never the picking itself, which would keep a picking long gone and all it held.
+        private var markedBy: Any? = null
+        private var markedAt = -1
+
+        fun mark(by: Any, at: Int) {
+            markedBy = by
+            markedAt = at
+        }
+
+        /** Where it is drawn as marked by [picking]'s token, or -1 where that marking does not draw it. */
+        fun at(picking: Any) = if (markedBy === picking) markedAt else -1
 
         // Bounded the first time a ray comes, as the tree of the bodies is made: a picking is made for each drawing, and
         // each placed part's box was made with it, nothing picked meanwhile (the RC buggy's, 4 MB over a chamfer edited).
@@ -188,11 +244,27 @@ class Picking(scene: Scene, previous: Picking? = null) {
     private inner class BodySearch(private val visits: BodyVisits) :
         BoxTree.Within,
         BoxTree.Found {
-        fun run(ray: Ray) = bodyTree.entered(ray, this, this, IntArray(bodyTree.stackDepth))
+        private var at = IntArray(0)
+
+        fun run(ray: Ray): Int {
+            val trees = trees
+            val stack = IntArray(maxOf(trees.kept.tree.stackDepth, trees.rest?.stackDepth ?: 0))
+            at = trees.keptAt
+            var work = trees.kept.tree.entered(ray, this, this, stack)
+            trees.rest?.let { rest ->
+                at = trees.restAt
+                work += rest.entered(ray, this, this, stack)
+            }
+            return work
+        }
 
         override fun now() = visits.reach()
 
-        override fun item(index: Int) = visits.visit(drawn[index])
+        // A body gone from the scene, kept in the tree till it is made again, is passed.
+        override fun item(index: Int) {
+            val body = at[index]
+            if (body >= 0) visits.visit(body)
+        }
     }
 
     /**
@@ -313,6 +385,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     private companion object {
+        // The share of a kept tree that may be gone from the scene or drawn beside it before it is made again whole.
+        const val CHANGED_SHARE = 4
+
         // A search's stack to start with: deep enough for a tree of a few hundred thousand boxes, made deeper where one is.
         const val STACK = 24
 

@@ -482,7 +482,7 @@ class Session(
         evaluated = result
         lastGood = heldGood(result.parts, lastGood)
         // What fails as the document opens is where edits are measured from: none of it is new.
-        newFailures.seen(opened, result.parts.mapValues { it.value.evaluation.problems })
+        newFailures.seen(opened, failedOf(result))
         findClashes(opened)
         evaluating = false
         loading = null
@@ -639,16 +639,13 @@ class Session(
 
     /**
      * The tool volume of [feature], an operation of the part being edited, as the viewport draws it, under an id of its
-     * own ([TOOL]): green for an add, red for a cut or an intersection, as the elements panel marks them; null where it
-     * has none.
+     * own ([TOOL]), as [toolBody] draws it; null where it has none.
      */
     private fun toolOf(feature: FeatureId): SceneBody? {
         val tools = resultOf(active).tools
         tools[feature]?.let { return it }
         val body = evaluation.tools[feature] ?: return null
-        val adds = part.featureOrNull(feature)?.definition?.operation is Operation.Add
-        return SceneBody(TOOL + feature.value, body, meshOf(body).first, if (adds) ADD_COLOUR else TOOL_COLOUR)
-            .also { tools[feature] = it }
+        return toolBody(feature, body, meshOf(body).first).also { tools[feature] = it }
     }
 
     private fun inPlace(element: ElementId): Scene {
@@ -739,7 +736,7 @@ class Session(
             )
         }
         // Every linked assembly holds what its source holds, so an edit of the source shows in each instance.
-        val next = releasing(kept.followingInstances())
+        val next = instancesFollowing(kept)
         linkOffer = null
         // The value typed into what was just made, before anything else changed, is part of making it.
         val valuing = made === document && view.opening?.let { valuesOnly(it.feature, next) } == true
@@ -751,6 +748,12 @@ class Session(
         }
         show(next)
     }
+
+    // The last document made to follow its instances: an edit that changes no more than what parts hold follows them as it did.
+    private var followed: Document? = null
+
+    /** [next] with every instance following its source, less the links made by snapping it overrides. */
+    private fun instancesFollowing(next: Document): Document = releasing(next.followingInstances(followed)).also { followed = it }
 
     /** The element edited in place, whose children are shown apart, each its own piece: [apartIn]. */
     internal var shownApart: ElementId? = null
@@ -824,7 +827,7 @@ class Session(
         evaluated = if (asked == revision) result else result.sketchedAs(evaluated)
         lastGood = heldGood(result.parts, lastGood)
         if (asked != revision) return
-        newFailures.seen(next, result.parts.mapValues { it.value.evaluation.problems })
+        newFailures.seen(next, failedOf(result))
         // A drag's steps keep the clashes found before it; its end is evaluated again, and found then.
         if (!dragging) findClashes(next)
         evaluating = false
@@ -1228,11 +1231,6 @@ class Session(
 
         /** What starts the id of an operation's tool volume in its edit context's scene. */
         const val TOOL = "tool:"
-
-        // The colours of a tool volume, painted see-through: a cut's or an intersection's, and an add's, the elements
-        // panel's colour for what adds.
-        private val TOOL_COLOUR = Rgb(220, 80, 80)
-        private val ADD_COLOUR = Rgb(159, 217, 168)
 
         // How many steps the lists under undo and redo show.
         private const val STEPS_LISTED = 20

@@ -115,22 +115,27 @@ private fun ActionChip(
 
 /** Opens what the inspector shows to edit, as a double click on it does, [tip] saying what that opens (report 359). */
 @Composable
-fun EditAction(tip: String, onClick: () -> Unit) = InspectorAction(EDIT_TITLE, Icons.Outlined.Edit, tip = tip, onClick = onClick)
+fun EditAction(tip: String, onClick: () -> Unit) =
+    InspectorAction(EDIT_TITLE, Icons.Outlined.Edit, worded = false, tip = tip, modifier = Modifier.testTag(EDIT_TITLE), onClick = onClick)
 
-/** Suppresses a feature, or unsuppresses a suppressed one: named and drawn as the command is. */
+/** Suppresses a feature, or unsuppresses a suppressed one: drawn as the command is, its icon alone, named in its tooltip. */
 @Composable
 fun SuppressAction(suppressed: Boolean, onClick: () -> Unit) = if (suppressed) {
-    InspectorAction(UNSUPPRESS, Icons.Outlined.CheckCircle, onClick = onClick)
+    InspectorAction(UNSUPPRESS, Icons.Outlined.CheckCircle, worded = false, onClick = onClick)
 } else {
-    InspectorAction(SUPPRESS, Icons.Outlined.Block, onClick = onClick)
+    InspectorAction(SUPPRESS, Icons.Outlined.Block, worded = false, onClick = onClick)
 }
 
-/** Deletes what the inspector shows, named as the menus name Delete, [tip] saying what goes with it (reports 359, 373). */
+/**
+ * Deletes what the inspector shows, its icon alone, [tip] saying what goes with it (reports 359, 373). Edit, Suppress and
+ * Delete are compact icons with tooltips wherever they show (owner report 696).
+ */
 @Composable
 fun FlowRowScope.DeleteButton(tip: String, onClick: () -> Unit) = InspectorAction(
     DELETE_TITLE,
     Icons.Outlined.Delete,
     destroys = true,
+    worded = false,
     tip = tip,
     modifier = Modifier.testTag(DELETE_TITLE),
     onClick = onClick,

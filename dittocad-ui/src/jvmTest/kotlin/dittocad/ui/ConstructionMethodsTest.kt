@@ -68,7 +68,7 @@ class ConstructionMethodsTest {
         workspace.runCommand(Commands.ADD_PLANE)
         assertIs<Datum.Fixed>(datum())
         assertEquals(Opening(made(), SizeField.DISTANCE), view.opening?.copy(onModel = null))
-        assertEquals(10.0, abs(plane().origin.z), 1e-9, "10 mm from it to start")
+        assertEquals(0.0, abs(plane().origin.z), 1e-9, "0 mm from it to start, as every size starts (owner, 2026-11-20)")
     }
 
     @Test

@@ -109,7 +109,11 @@ class FailureFixesTest {
     fun aFaceGoneWithWhatMadeItIsReplacedByOnePicked() {
         val session = Session(block.adding("raise", FaceMoveFeature(FaceReference("F9.top"), "5 mm")).first, "block")
         val raise = session.part.features.last().id
-        val fix = session.failures().single { it.feature == raise }.fixes.single { it.label.startsWith("Pick a face in place of") }
+        val fix = session.failureOf(
+            session.evaluation.problems.single {
+                it.feature == raise
+            },
+        ).fixes.single { it.label.startsWith("Pick a face in place of") }
         fix.apply()
         assertEquals(raise, session.view.pickingFace, "waiting for the face to read instead")
         session.facePicked(raise, session.view.shown.faces.single { it.face.name.value == "F1.top" })
@@ -132,7 +136,11 @@ class FailureFixesTest {
         val gone = FaceLink(BodyId("F9"), "F9.top")
         val session = Session(block.adding("boss", ExtrudeFeature(ProfileDefinition.Face(gone), "5 mm")).first, "block")
         val boss = session.part.features.last().id
-        val fix = session.failures().single { it.feature == boss }.fixes.single { it.label.startsWith("Pick a face in place of") }
+        val fix = session.failureOf(
+            session.evaluation.problems.single {
+                it.feature == boss
+            },
+        ).fixes.single { it.label.startsWith("Pick a face in place of") }
         fix.apply()
         assertEquals(boss, session.view.pickingFace, "waiting for the face to follow instead")
         assertEquals(gone, session.view.replacingLink)
@@ -155,7 +163,11 @@ class FailureFixesTest {
         val between = Datum.Between(corners.map { it.relinked(top, gone) })
         val session = Session(block.adding("point", ConstructionFeature(between)).first, "block")
         val point = session.part.features.last().id
-        session.failures().single { it.feature == point }.fixes.single { it.label.startsWith("Pick a face in place of") }.apply()
+        session.failureOf(
+            session.evaluation.problems.single {
+                it.feature == point
+            },
+        ).fixes.single { it.label.startsWith("Pick a face in place of") }.apply()
         assertEquals(gone, session.view.replacingLink)
         session.facePicked(point, session.view.shown.faces.single { it.face.name.value == "F1.top" })
         assertEquals(Datum.Between(corners), (session.part.feature(point).definition as ConstructionFeature).datum, "the corner found anew")

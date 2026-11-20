@@ -26,3 +26,12 @@ internal fun testModelDrawing(): ModelDrawing {
     val gpu = dittocad.render.ReadbackImage()
     return ModelDrawing { canvas, frame, _ -> gpu.draw(canvas, frame) }
 }
+
+/**
+ * Types [distance] as the depth of the extrusion made last, which starts at 0 (owner, 2026-11-20), as its field or its
+ * arrow sets it.
+ */
+internal fun Session.typeDepth(distance: String = "10 mm") {
+    val made = part.features.last { it.definition is dittocad.model.document.ExtrudeFeature }
+    dragTo(made.id, listOf(Change(Target.Size(SizeField.DISTANCE), distance)))
+}

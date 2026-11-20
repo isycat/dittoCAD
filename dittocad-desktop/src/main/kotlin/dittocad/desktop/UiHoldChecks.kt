@@ -50,7 +50,7 @@ internal fun UiRun.holdMenus(): String {
     lineMenu()
     circleMenu()
     return "L opens the line tool, R chooses $FROM_CIRCLE; L on two corners makes $FROM_POINTS; " +
-        "its hold menu shows $FROM_POINTS and $CREATE_LINE, the last lit; C held and let go unused shows the circle's menu"
+        "its hold menu shows $CREATE_LINE first and lit, then $FROM_POINTS; C held and let go unused shows the circle's menu"
 }
 
 /** Nothing picked, L opens the line tool with its Method field; R in it chooses Line from circle; Escape cancels it. */
@@ -69,14 +69,14 @@ private fun UiRun.lineToolByKeys(session: Session) {
     if (step("the tool after Escape") { session.view.construct } != null) fail("$name: Escape left the line tool open")
 }
 
-/** Two corners picked, the line tool's hold menu shows every method and Create line from ..., the last lit. */
+/** Two corners picked, the line tool's hold menu shows every method and Create line from ..., first and lit. */
 private fun UiRun.lineMenu() {
     step("opening the line tool's hold menu") { workspace.holdMenus.open(HoldTools.LINE, workspace) }
     if (!settles("the hold menu") { nodesTagged(HOLD_MENU).isNotEmpty() }) {
         fail("$name: the line tool's hold menu does not show")
     }
     val rows = step("the menu's rows") { workspace.holdRows(HoldTools.LINE).map { it.title } }
-    if (FROM_POINTS !in rows || rows.last() != CREATE_LINE) fail("$name: two corners picked, the line's hold menu lists $rows")
+    if (FROM_POINTS !in rows || rows.first() != CREATE_LINE) fail("$name: two corners picked, the line's hold menu lists $rows")
     val shown = step("the rows shown") { rows.filter { nodesTagged(it).isNotEmpty() } }
     if (shown != rows) fail("$name: the line's hold menu shows $shown of $rows")
     val lit = step("the row lit") { rows[workspace.holdMenus.lit] }

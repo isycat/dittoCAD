@@ -127,23 +127,37 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
 
     private fun gap(at: Vec2, s: Double) = touch.height(touch.first, at) - touch.height(touch.second, at) - apart * moved(s)
 
-    private fun lean(s: Double): Double = if (s < length * SMALL) {
-        0.0
-    } else {
+    // Leans and velocities found, by distance: points, velocities and every axis's extremes are asked again at the same ones.
+    private val leans = arrayOfNulls<Pair<Double, Double>>(1 shl LEAN_SLOT_BITS)
+
+    private fun slotOf(s: Double): Int = slotFor(s.hashCode(), LEAN_SLOT_BITS)
+
+    private fun lean(s: Double): Double {
+        if (s < length * SMALL) return 0.0
+        val slot = slotOf(s)
+        leans[slot]?.takeIf { it.first == s }?.let { return it.second }
         TracingWork.capPoints += 1
-        (0 until LEAN_STEPS).fold(0.0) { m, _ ->
+        return (0 until LEAN_STEPS).fold(0.0) { m, _ ->
             val at = (ahead + aside * m) * s
             val rate = (touch.slope(touch.first, at) - touch.slope(touch.second, at)) dot aside
             m - gap(at, s) / (s * rate)
-        }
+        }.also { leans[slot] = s to it }
     }
 
     private fun planePoint(s: Double): Vec2 = (ahead + aside * lean(s)) * s
 
     fun point(s: Double): Vec3 = touch.lift(planePoint(s))
 
+    private val velocities = arrayOfNulls<Pair<Double, Vec3>>(1 shl LEAN_SLOT_BITS)
+
     /** The branch's velocity: the plane point's, the lean's rate from the heights' slopes, lifted onto the first surface. */
     fun derivative(s: Double): Vec3 {
+        val slot = slotOf(s)
+        velocities[slot]?.takeIf { it.first == s }?.let { return it.second }
+        return velocity(s).also { velocities[slot] = s to it }
+    }
+
+    private fun velocity(s: Double): Vec3 {
         val m = lean(s)
         val at = (ahead + aside * m) * s
         val difference = touch.slope(touch.first, at) - touch.slope(touch.second, at)
@@ -208,6 +222,7 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
         const val SPREAD = 8
         const val FAR = 2.0
         const val LEAN_STEPS = 6
+        const val LEAN_SLOT_BITS = 7
         const val NEAREST_STEPS = 8
         const val BEND_STEP = 1e-4
     }
@@ -328,8 +343,17 @@ class TouchingBranch internal constructor(
         end?.let { Cap(it.touch.transformed(transform), transform.direction(it.direction), it.length) },
     )
 
+    // Extremes found, by axis: a face is scanned along the same few axes again and again, and a cap's are a search along it.
+    private val extremesFound = arrayOfNulls<Pair<Vec3, List<Double>>>(1 shl AXIS_SLOT_BITS)
+
     /** Where the tangent's share along [axis] changes sign: on the tail as a traced curve's, on the caps between evenly spread parameters. */
     override fun extremes(axis: Vec3): List<Double> {
+        val slot = slotFor(axis.hashCode(), AXIS_SLOT_BITS)
+        extremesFound[slot]?.takeIf { it.first == axis }?.let { return it.second }
+        return extremesAlong(axis).also { extremesFound[slot] = axis to it }
+    }
+
+    private fun extremesAlong(axis: Vec3): List<Double> {
         val rate = { t: Double -> derivative(t).normalized() dot axis }
         val inCaps = listOfNotNull(0.0 to start.length, end?.let { start.length + tailLength to total }).flatMap { (from, to) ->
             val knots = List(CAP_SAMPLES + 1) { from + (to - from) * it / CAP_SAMPLES }
@@ -344,6 +368,7 @@ class TouchingBranch internal constructor(
 
     private companion object {
         const val CAP_SAMPLES = 16
+        const val AXIS_SLOT_BITS = 4
     }
 }
 
@@ -455,3 +480,8 @@ internal fun branchToward(meeting: Meeting, touch: Touch, toward: Vec3, region: 
     val tail = IntersectionCurve(meeting.first, meeting.second, Trace(points, meeting.tangents(points, false), false, bends))
     return TouchingBranch(meeting.first, meeting.second, start, tail, null)
 }
+
+/** A slot of 2^[bits] for a key's [hash], from the high bits of its product with the golden ratio: round numbers' hashes share their low bits. */
+private fun slotFor(hash: Int, bits: Int): Int = (hash * GOLDEN) ushr (Int.SIZE_BITS - bits)
+
+private const val GOLDEN = -0x61c88647

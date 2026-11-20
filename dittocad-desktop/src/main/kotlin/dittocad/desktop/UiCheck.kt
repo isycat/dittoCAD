@@ -705,11 +705,17 @@ internal class UiRun(
     /** Every text the window shows, as its semantics read it, read within a step. */
     private fun textsShown(): Set<String> = step("reading the window's texts") { textsByLayer.values.flatten().toSet() }
 
-    /** Every text the window shows, by the layer showing it (the window's own, a popup's), read within a step. */
+    /**
+     * Every text the window shows, by the layer showing it (the window's own, a popup's), read within a step: words, and
+     * the names icons shown alone are read by, as an icon button's tooltip names it.
+     */
     internal val textsByLayer: Map<Any, Set<String>>
         get() = scene.semanticsOwners.associate { owner ->
             owner to nodesUnder(owner.unmergedRootSemanticsNode)
-                .flatMap { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } }
+                .flatMap { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } +
+                        node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                }
                 .toSet()
         }
 

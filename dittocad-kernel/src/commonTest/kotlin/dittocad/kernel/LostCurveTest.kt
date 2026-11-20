@@ -30,7 +30,7 @@ class LostCurveTest {
     fun aCurveLostWhereItsSurfacesCrossSaysAtWhatAngleAndHow() {
         val failure = lostAt(Meeting(floor, Plane(Frame(Vec3.ZERO, Vec3.X, Vec3.Z))), Vec3(3.0, 0.0, 0.0))
         assertEquals(FailureKind.UNSUPPORTED_GEOMETRY, failure.kind)
-        assertEquals("the curve where two surfaces cross at 90 deg was lost: no step along it was proven", failure.message)
+        assertEquals("the curve where two surfaces cross at 90° was lost: no step along it was proven", failure.message)
         assertEquals(listOf(Vec3(3.0, 0.0, 0.0)), failure.at)
     }
 

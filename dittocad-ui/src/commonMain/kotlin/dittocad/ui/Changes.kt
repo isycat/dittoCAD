@@ -301,8 +301,11 @@ private fun orderChange(before: Part, after: Part): String? {
     if (moves.isNotEmpty()) return moves.singleOrNull() ?: "Move ${moves.size} elements and volumes"
     val old = ranked(before)
     val new = ranked(after)
-    // What moved is what, taken out, leaves the rest in the same order; two neighbours that swapped both do.
-    val moved = old.filter { name -> old - name == new - name }
+    // What moved is what was given a priority of its own, where one or two were; else what, taken out, leaves the rest in
+    // the same order, as two neighbours that swapped both do.
+    val given = features.filter { (old, new) -> old.priority != new.priority }.map { it.second.name } +
+        elements.filter { (old, new) -> old.priority != new.priority }.map { it.second.name }
+    val moved = given.takeIf { it.size in 1..2 } ?: old.filter { name -> old - name == new - name }
     return when (moved.size) {
         1 -> "Reorder ${moved.single()}"
         2 -> "Reorder ${moved.first()} and ${moved.last()}"

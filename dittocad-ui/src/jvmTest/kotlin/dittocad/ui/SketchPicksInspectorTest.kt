@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performKeyInput
@@ -59,7 +60,7 @@ class SketchPicksInspectorTest {
         waitForIdle()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertExists()
         onNode(hasTestTag("$NUMBER_FIELD:Length") and hasAnyAncestor(hasTestTag(PICKED_ITEM)), useUnmergedTree = true).assertExists()
-        onNode(hasText(SUPPRESS)).assertDoesNotExist()
+        onNode(hasContentDescription(SUPPRESS)).assertDoesNotExist()
         onNode(hasText("Plane")).assertDoesNotExist()
         val involved = constraintsInvolving(drawn(), part.view.sketch.picked)
         assertTrue(involved.isNotEmpty() && involved.size < drawn().constraints.size, "$involved of ${drawn().constraints}")
@@ -82,7 +83,7 @@ class SketchPicksInspectorTest {
         part.view.sketch.picked = emptyList()
         setContent { App(workspace) }
         waitForIdle()
-        onNode(hasText(SUPPRESS)).assertExists()
+        onNode(hasContentDescription(SUPPRESS)).assertExists()
         onNode(hasTestTag(PICKED_ITEM), useUnmergedTree = true).assertDoesNotExist()
         assertEquals(drawn().constraints.size, onAllNodes(hasTestTag(CONSTRAINT_ROW)).fetchSemanticsNodes().size)
     }
@@ -95,7 +96,7 @@ class SketchPicksInspectorTest {
         setContent { App(workspace) }
         waitForIdle()
         onNode(hasTestTag(REGIONS_SECTION), useUnmergedTree = true).assertExists()
-        onNode(hasText(SUPPRESS)).assertDoesNotExist()
+        onNode(hasContentDescription(SUPPRESS)).assertDoesNotExist()
         onNode(hasText("Plane")).assertDoesNotExist()
         onNode(hasTestTag(CONSTRAINT_ROW)).assertDoesNotExist()
     }

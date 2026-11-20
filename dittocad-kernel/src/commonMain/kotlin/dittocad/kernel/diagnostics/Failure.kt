@@ -139,3 +139,11 @@ internal inline fun <T> about(faces: List<FaceName>, at: () -> Vec3, block: () -
     val named = failure.failure.takeIf { it.faces.isEmpty() }?.let { it.copy(faces = faces, at = it.at.ifEmpty { listOf(at()) }) }
     throw named?.let(::FailureException) ?: failure
 }
+
+/**
+ * [what] went wrong followed by its [cause], as `what: cause`; [what] alone where the cause says nothing it does not,
+ * every word of it already in [what], so no failure says its reason twice (owner report 694).
+ */
+fun withCause(what: String, cause: String): String = if (wordsOf(cause).all(wordsOf(what)::contains)) what else "$what: $cause"
+
+private fun wordsOf(text: String): Set<String> = text.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filterTo(HashSet()) { it.isNotEmpty() }

@@ -226,7 +226,23 @@ class PartView(internal val session: Session) {
     private var lastDrawing: Pair<List<Any?>, Drawing>? = null
 
     // Each other part's volumes as last drawn: the scene they were drawn from, where they stood, and them as drawn there.
-    private val theirsDrawn = HashMap<PartId, Triple<Scene, Transform, List<SceneBody>>>()
+    private val theirsDrawn = HashMap<PartId, TheirsDrawn>()
+
+    /**
+     * Another part's bodies as last drawn: for [scene], placed at [placed], which is [placement] seen [from] where the
+     * view stands. Kept by those, so a drawing where none of them changed works out no placement of the part again.
+     */
+    private class TheirsDrawn(
+        val scene: Scene,
+        val from: Transform,
+        val placement: Transform?,
+        val placed: Transform,
+        val bodies: List<SceneBody>,
+    )
+
+    /** How many times another part's place was worked out for a drawing: again only where it or the view's moved. */
+    internal var placesWorked = 0
+        private set
 
     // The part opened, placed so for its scene, looked at whole: drawn again unmoved until either changes.
     private var ownDrawn: Triple<Scene, Transform, List<SceneBody>>? = null
@@ -256,21 +272,7 @@ class PartView(internal val session: Session) {
         val fromView = session.viewFrame().inverse()
         val placements = session.joined().placements
         // An instance opened is drawn as the part edited, where it stands; its source among the others, where it stands.
-        val theirs = session.document.parts.filter { it.id != session.seenAs }.map { part ->
-            // Each where its joints place it, seen from the part being edited; a part neither made anew nor moved since
-            // the last drawing is drawn as it was, so a drag moves the meshes of the parts it moves alone.
-            val placed = fromView after (placements[part.id] ?: Transform.IDENTITY)
-            val result = session.resultOf(part.id)
-            // Placed with the evaluation, off the window's thread, where it placed them as they stand now: a large file
-            // opened placed every part's volumes in the one frame that took its result in (the RC buggy's, 327 MB).
-            val bodies = theirsDrawn[part.id]?.takeIf { (scene, at, _) -> scene === result.scene && at == placed }?.third
-                ?: (
-                    session.placedAhead(part.id, result.scene, placed)?.also { meshesMoved += it.moved }?.bodies
-                        ?: placedAmongOthers(part.id, result, placed) { meshesMoved++ }
-                    )
-                    .also { theirsDrawn[part.id] = Triple(result.scene, placed, it) }
-            TheirBodies(part.id, result.scene, bodies)
-        }
+        val theirs = session.document.parts.filter { it.id != session.seenAs }.map { theirBodiesOf(it.id, fromView, placements[it.id]) }
         val all = own + theirs.flatMap { it.bodies }
         // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
         // in red over them.
@@ -287,6 +289,26 @@ class PartView(internal val session: Session) {
             session.seenAs,
             shownTools,
         )
+    }
+
+    /**
+     * Part [part]'s bodies where its joints place it, [placement], seen [from] where the view stands: as last drawn where
+     * neither it nor its result nor the view moved since, so a drag moves the meshes of the parts it moves alone, and its
+     * place is worked out again only then (each edit step of one part placed all the RC buggy's 642 again).
+     */
+    private fun theirBodiesOf(part: PartId, from: Transform, placement: Transform?): TheirBodies {
+        val result = session.resultOf(part)
+        val drawn = theirsDrawn[part]?.takeIf { it.scene === result.scene }
+        if (drawn != null && drawn.placement == placement && drawn.from == from) return TheirBodies(part, result.scene, drawn.bodies)
+        placesWorked++
+        val placed = from after (placement ?: Transform.IDENTITY)
+        // Placed with the evaluation, off the window's thread, where it placed them as they stand now: a large file
+        // opened placed every part's volumes in the one frame that took its result in (the RC buggy's, 327 MB).
+        val bodies = drawn?.takeIf { it.placed == placed }?.bodies
+            ?: session.placedAhead(part, result.scene, placed)?.also { meshesMoved += it.moved }?.bodies
+            ?: placedAmongOthers(part, result, placed) { meshesMoved++ }
+        theirsDrawn[part] = TheirsDrawn(result.scene, from, placement, placed, bodies)
+        return TheirBodies(part, result.scene, bodies)
     }
 
     // The other parts' bodies sorted by part, kept while each part's result is the one they were sorted from.
@@ -1124,7 +1146,7 @@ internal fun placedAmongOthers(part: PartId, result: Session.PartResult, placed:
         val body = if (placed == Transform.IDENTITY) it.body else it.body.transformed(placed)
         val mesh = if (body === it.body) it.mesh else it.mesh.movedTo(body, it.body, placed).also { moved() }
         val id = "$OTHER_PART${part.value}$PART_MARK${it.id}"
-        SceneBody(id, body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes)
+        SceneBody(id, body, mesh, it.color, it.faceColors, it.finish, it.faceFinishes, it.shown)
     }
 
 // What the id of each body of a part not being edited starts with.

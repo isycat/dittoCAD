@@ -25,6 +25,7 @@ class SplitPieceExtrudeTest {
                 }
                 val piece = session.pieces()[index]
                 session.extrudeFrom(piece)
+                session.typeDepth()
                 assertEquals(emptyList(), session.evaluation.problems, "piece $index, moved first $movedFirst")
                 val made = session.evaluation.bodies.filterKeys { it.creator == session.part.features.last().id }.values.single()
                 val (low, high) = piece.face.bounds.min.y to piece.face.bounds.max.y
