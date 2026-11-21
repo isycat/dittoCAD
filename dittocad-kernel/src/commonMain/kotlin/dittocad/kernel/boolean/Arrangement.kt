@@ -104,7 +104,8 @@ internal class Arrangement(
     private class Slide(val edge: Edge, val along: Double)
 
     private val splits = (splitsAtVertices(target, tool) + splitsAtVertices(tool, target))
-        .plus(crossings(target, tool, twins.keys) + crossings(tool, target, twinOfTarget.keys))
+        .plus(crossings(target, tool, twins.keys).let { it + alongside(it, tool) })
+        .plus(crossings(tool, target, twinOfTarget.keys).let { it + alongside(it, target) })
         .groupBy({ it.edge }, { it.vertex to it.at })
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = target.edges.associateWith { cutIntoPieces(it, target) } + tool.edges.associateWith { cutIntoPieces(it, tool) }
@@ -208,7 +209,10 @@ internal class Arrangement(
 
     /**
      * Whether [p] lies within the tolerance of two of [ways] out of [corner], where their tubes overlap about it. A closed
-     * edge leaves its one vertex both ways, as a ring's equator leaves its seam: each end of it is a way of its own.
+     * edge leaves its one vertex both ways, as a ring's equator leaves its seam: each end of it is a way of its own. Two
+     * ways leaving so nearly together that their tubes overlap further out than [CORNER_REACH] tolerances tell nothing of
+     * where the corner is: a point within both lies along both, as a ball's rim leaves the corner of the cube cut from
+     * round it along that cube's edge, tangent to it, and a hole crossing both a twentieth of a millimetre on is no corner.
      */
     private fun atCorner(p: Vec3, corner: Vertex, ways: List<Way>): Boolean {
         val through = ways.filter { it.edge.distanceTo(p) <= tolerance.linear }.map(Way::direction)
@@ -216,7 +220,7 @@ internal class Arrangement(
         return through.indices.any { i ->
             (i + 1 until through.size).any { j ->
                 val half = acos((through[i] dot through[j]).coerceIn(-1.0, 1.0)) / 2
-                away * sin(half) <= tolerance.linear
+                sin(half) * CORNER_REACH >= 1.0 && away * sin(half) <= tolerance.linear
             }
         }
     }
@@ -230,12 +234,15 @@ internal class Arrangement(
     /** An edge lying inside [face] along which the face is to be cut, where face [by] crosses it. */
     private class Cut(val face: Face, val edge: Edge, val by: FaceName)
 
+    /** Whether [edge], one of either solid's, is left whole: one piece, the very edge, between its own corners. */
+    fun keepsWhole(edge: Edge): Boolean = pieces[edge]?.singleOrNull()?.edge === edge
+
     /**
      * The faces [face] falls into once cut by the other solid's boundary. A face nothing cuts, whose every edge is
      * whole and its own, is given back as it is, the very same face.
      */
     fun split(face: Face): List<Face> {
-        if (face !in interiors && face.edges.all { edge -> pieces.getValue(edge).singleOrNull()?.edge === edge }) return listOf(face)
+        if (face !in interiors && face.edges.all(::keepsWhole)) return listOf(face)
         val boundary = unfolded(face)
         val regions = about(face.name, { face.bounds.center }) {
             RegionTracer(face.surface, face.forward, tolerance).trace(boundary, interiors[face].orEmpty(), face.loops)
@@ -292,6 +299,21 @@ internal class Arrangement(
         val own = edges.vertices.mapTo(HashSet(), canonical::getValue)
         val others = points.vertices.map(canonical::getValue).distinct().filter { it !in own }
         return overlapping(edges.edges, others, tolerance.linear, Edge::bounds) { Aabb(it.position, it.position) }
+            .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
+    }
+
+    /**
+     * Where the points [found], at which one solid's edges cross [faces]' faces, split [faces]' own edges besides those
+     * of the face crossed: an edge of that solid lying along the crossing edge within the tolerance there, as two solids'
+     * edges round one hole's rim do, each one solid's edge where the hole meets a wall. The crossing edge, passing a
+     * fillet's cylinder where it runs within the tolerance of the wall, is split where it leaves that strip, and the edge
+     * along it must end there too, or the two are cut into pieces that do not pair.
+     */
+    private fun alongside(found: List<Split>, faces: Body): List<Split> {
+        val points = found.map { it.vertex }.distinct()
+        val split = found.mapTo(HashSet()) { it.edge to it.vertex }
+        return overlapping(faces.edges, points, tolerance.linear, Edge::bounds, ::pointBox)
+            .filter { it !in split }
             .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
     }
 

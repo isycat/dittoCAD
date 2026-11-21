@@ -131,6 +131,15 @@ internal object BooleanWork {
         runs++
         pairs += met
     }
+
+    /** The faces of both solids, or of their tiles, arranged against each other's: counted, never timed. */
+    @Volatile
+    var faces = 0L
+        private set
+
+    fun arranged(count: Int) {
+        faces += count
+    }
 }
 
 /** Where a split face of one operand lies relative to the other operand. */
@@ -153,26 +162,65 @@ private class BooleanOperation(
 
     fun run(): Body {
         if (target.isEmpty || tool.isEmpty || !target.bounds.overlaps(tool.bounds, tolerance.linear)) return disjoint()
+        // The faces of each solid the other cannot reach lie outside it whole, and are carried over or left as they are.
+        val far = farFaces(target, tool) + farFaces(tool, target)
+        return far.takeIf { it.isNotEmpty() }?.let(::made) ?: made(emptySet()) ?: error("a Boolean of the whole solids is always made")
+    }
+
+    /**
+     * The result, the target's [far] faces carried over as they are and the rest arranged against the tool; null where
+     * the arrangement did not leave whole each edge such a face shares with the rest, as where a corner of it lay within
+     * the tolerance of another, and those faces would not meet the rest: then every face is arranged.
+     */
+    private fun made(far: Set<Face>): Body? {
+        val (nearTarget, nearTool) = listOf(target, tool).map { body ->
+            if (body.faces.none(far::contains)) body else Body(body.faces.filterNot(far::contains))
+        }
         // Each face is cut in pieces that hold no pole and no whole surface ([cutTilesOf]); the result joins them again.
-        val (cutTarget, cutTool) = listOf(target, tool).map { body ->
+        val (cutTarget, cutTool) = listOf(nearTarget, nearTool).map { body ->
             body.faces.flatMap(::cutTilesOf).let { pieces -> if (pieces.size == body.faces.size) body else Body(pieces) }
         }
         val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going)
         BooleanWork.count(arrangement.pairs)
+        BooleanWork.arranged(cutTarget.faces.size + cutTool.faces.size)
+        if (parted(nearTarget, target, far, arrangement) || parted(nearTool, tool, far, arrangement)) return null
         val targetPieces = cutTarget.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
         val toolPieces = cutTool.faces.flatMap { parent -> arrangement.split(parent).map { it to parent.name } }
-        val targetSides = sides(targetPieces.map { it.first }, cutTarget, cutTool, arrangement)
-        val toolSides = sides(toolPieces.map { it.first }, cutTool, cutTarget, arrangement)
+        // Each solid's pieces are placed in the whole of the other: where none of its faces is far, as it was cut in tiles.
+        val wholeTarget = if (nearTarget === target) cutTarget else target
+        val wholeTool = if (nearTool === tool) cutTool else tool
+        val targetSides = sides(targetPieces.map { it.first }, wholeTarget, wholeTool, arrangement)
+        val toolSides = sides(toolPieces.map { it.first }, wholeTool, wholeTarget, arrangement)
         val within = (targetPieces.map { it.first }.filter { targetSides.getValue(it) == Side.INSIDE }) +
             toolPieces.map { it.first }.filter { toolSides.getValue(it) == Side.INSIDE }
         taken = Body(within).shells.filter { lump -> lump.any { targetSides[it] == Side.INSIDE } }.map(::Body)
         val thin = slivers(targetPieces.map { it.first }) + slivers(toolPieces.map { it.first })
-        val fromTarget = targetPieces.filter { (piece, _) -> piece !in thin && keepsTargetFace(targetSides.getValue(piece)) }
-        val fromTool = toolPieces.mapNotNull { (piece, parent) ->
+        val keptNear = targetPieces.filter { (piece, _) -> piece !in thin && keepsTargetFace(targetSides.getValue(piece)) }
+        val fromTarget = carried(nearTarget, target, keptNear, far, keepsTargetFace(Side.OUTSIDE))
+        val keptTool = toolPieces.mapNotNull { (piece, parent) ->
             toolFace(piece, toolSides.getValue(piece))?.takeIf { piece !in thin }?.let { it to parent }
         }
+        val fromTool = carried(nearTool, tool, keptTool, far, kind == BooleanKind.UNION)
         val kept = withParentNames(fromTarget + fromTool)
         if (kept.isEmpty()) return Body.EMPTY
+        return settledResult(kept, arrangement)
+    }
+
+    /** Whether the arrangement parted an edge [near], the faces of [whole] not [far], shares with a far one. */
+    private fun parted(near: Body, whole: Body, far: Set<Face>, arrangement: Arrangement): Boolean =
+        near !== whole && near.edges.any { edge -> whole.facesOf[edge].orEmpty().any(far::contains) && !arrangement.keepsWhole(edge) }
+
+    /** What is [kept] of [whole], with its [far] faces in their places where the result [keeps] faces outside the other solid. */
+    private fun carried(
+        near: Body,
+        whole: Body,
+        kept: List<Pair<Face, FaceName>>,
+        far: Set<Face>,
+        keeps: Boolean,
+    ): List<Pair<Face, FaceName>> = if (near === whole || !keeps) kept else inOrder(whole, kept, far)
+
+    /** The result of the faces [kept], made manifold, simplified and settled, and checked for what its operands did not have. */
+    private fun settledResult(kept: List<Face>, arrangement: Arrangement): Body {
         val manifold = separateAtSharedEdges(kept)
         requireManifold(manifold)
         val (body, loosened) = settled(
@@ -191,6 +239,38 @@ private class BooleanOperation(
             )
         }
         return body
+    }
+
+    /**
+     * The faces of [solid] that lie wholly further from [other] than anything the arrangement finds can reach: each
+     * face's box, grown where its face reaches past its edges, clear of the other's by [FAR_MARGIN] times the furthest
+     * either solid's edges stray from their faces, or the tolerance where that is more. Such a face is outside the
+     * other all over, no edge of it is cut and no corner of it met, and nothing of the other runs along it. None where
+     * every face is near, and none where none is: a solid within the other, clear of all its faces, makes a void.
+     * A pin cut into a file's part of five hundred faces arranged all five hundred, met by none of them but a few, and
+     * two parts of hundreds of faces each that clash where they touch were intersected whole.
+     */
+    private fun farFaces(solid: Body, other: Body): Set<Face> {
+        val margin = FAR_MARGIN * maxOf(tolerance.linear, target.fit, tool.fit)
+        val reach = other.extent
+        val far = solid.faces.filterTo(HashSet()) { !it.extent.overlaps(reach, margin) }
+        return if (far.size == solid.faces.size) emptySet() else far
+    }
+
+    /**
+     * The faces of [solid] in its order, each [far] one as it is and in place of each near one, the pieces of it
+     * [kept], in theirs: a cut leaves the faces it did not reach where they stood among the rest.
+     */
+    private fun inOrder(solid: Body, kept: List<Pair<Face, FaceName>>, far: Set<Face>): List<Pair<Face, FaceName>> {
+        val piecesOf = kept.groupBy { it.second }
+        val placed = HashSet<FaceName>()
+        return solid.faces.flatMap { face ->
+            when {
+                face in far -> listOf(face to face.name)
+                placed.add(face.name) -> piecesOf[face.name].orEmpty()
+                else -> emptyList()
+            }
+        }
     }
 
     /** A face of which only one piece is kept has only lost area: the piece keeps the face's own name. */
@@ -490,6 +570,9 @@ private class BooleanOperation(
         /** Of how many of the other solid's faces a failure says what was found where an uncut face meets them. */
         const val MEETINGS_SAID = 2
         const val PARALLEL = 1.0 - 1e-9
+
+        /** How many times the furthest stray of either solid, or the tolerance, a face's box keeps from the tool's to be far. */
+        const val FAR_MARGIN = 100.0
     }
 }
 

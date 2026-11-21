@@ -210,11 +210,11 @@ base.face62	-0.05	OK	200
 base.face62	0.05	NO	400
 base.face63	-0.05	OK	300
 base.face63	0.05	OK	400
-base.face64	-0.05	NO	200
+base.face64	-0.05	OK	200
 base.face64	0.05	NO	200
 base.face65	-0.05	OK	0
 base.face65	0.05	OK	0
-base.face66	-0.05	NO	300
+base.face66	-0.05	OK	300
 base.face66	0.05	NO	200
 base.face67	-0.05	OK	0
 base.face67	0.05	NO	200

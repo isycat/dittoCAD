@@ -584,8 +584,6 @@ object Rounds {
         if (opened) return Wedges.removed(body, rounds, tolerance)
         val wider = widenedBeside(body, rounds, closing)
         val closed = outcomeOf { Resurfacing(wider, Unrounding(closing, rails), tolerance).result() }
-        // A cone that ends on the fillet at its widest closes with it, as a chamfer's turn does; where that leaves no
-        // body, as with a drafted bore under its rim's round, the cone is a face the fillet rounds and stays.
         // A ball a file wrote as a patch, where fillets that come off meet one that stays, is no fillet's to take: a
         // wedge filled beside it would leave it standing, and is not cut to find that out.
         val ended = body.faces.filter { it.name in closing }.flatMap { it.edges }.toSet().let { edges ->
@@ -593,9 +591,7 @@ object Rounds {
                 .any { BallAnew.sphereOf(it) != null }
         }
         val wedged = { if (ended) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
-        return closed.orNull() ?: wedged()
-            ?: outcomeOf { Resurfacing(wider, Unrounding(closing, rails, keepsRounded = true), tolerance).result() }.orNull()
-            ?: closed.orFail()
+        return closed.orNull() ?: wedged() ?: closed.orFail()
     }
 
     /**
@@ -775,7 +771,7 @@ object Rounds {
         val chain = rounds.filter { face in it.chain }.takeIf { it.isNotEmpty() } ?: return null
         return outcomeOf {
             val convex = chain.first().arc.convex
-            val reach = BallReach.of(ball, sphere, chain, body)
+            val reach = BallReach.of(ball, sphere, chain, body, tolerance.over(body))
                 ?: fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
                     "moving a ball whose fillets do not round three faces meeting at one corner is not built yet",
@@ -1180,9 +1176,15 @@ internal class Swept(
  * The fillets [faces] closed up along their [rails], every face keeping its surface: the faces each rounded meet again
  * where it was.
  */
-internal class Unrounding(private val faces: Set<FaceName>, private val rails: Set<Edge>, override val keepsRounded: Boolean = false) :
-    SurfaceMove {
+internal class Unrounding(private val faces: Set<FaceName>, private val rails: Set<Edge>) : SurfaceMove {
     override val railOf: (Face, Edge) -> Boolean get() = { _, edge -> edge in rails }
+
+    /**
+     * A cone that ends at its widest on a fillet that comes off, along one of the fillet's rails, is a face the fillet
+     * rounds, as a drafted bore under its rim's round or a bottle's shoulder cones either side of their round are: it
+     * stays. Only a cone the fillet's end runs round, as a chamfer's turn about a rounded upright, closes with it.
+     */
+    override val keepsRounded: Boolean get() = true
 
     override fun surfaceOf(face: Face): Surface = face.surface
 

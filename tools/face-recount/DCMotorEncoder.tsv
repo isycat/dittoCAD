@@ -24,8 +24,8 @@ solid 10709.face19	-0.05	OK	100
 solid 10709.face19	0.05	OK	300
 solid 10709.face2	-0.05	NO	11500
 solid 10709.face2	0.05	OK	5500
-solid 10709.face20	-0.05	NO	800
-solid 10709.face20	0.05	NO	400
+solid 10709.face20	-0.05	OK	800
+solid 10709.face20	0.05	OK	400
 solid 10709.face21	-0.05	OK	100
 solid 10709.face21	0.05	OK	100
 solid 10709.face22	-0.05	OK	200

@@ -32,6 +32,7 @@ import dittocad.kernel.topology.parameterPolyline
 import dittocad.kernel.topology.windings
 import dittocad.numbers.Message
 import kotlin.math.abs
+import kotlin.math.floor
 
 /** A defect the structural check found, with where it is. */
 data class Finding(val said: Message, val at: Vec3? = null, val faces: List<FaceName> = emptyList()) {
@@ -102,13 +103,13 @@ object BodyCheck {
         val check = { body: Body -> findings(body, Tasks.ONE_BY_ONE, crossings = !onItsWay) { tolerance } }
         val found = findings(result, Tasks.ONE_BY_ONE, crossings = !onItsWay, before = operands) { tolerance }
         if (found.isEmpty()) return found
-        val before = operands.flatMap(check).filter { it.at != null }.groupBy { it.said.texts.first() }
         val near = tolerance.linear * INHERITED_REACH
+        val before = Inherited(operands.flatMap(check), near)
         val loose = operands.flatMap { it.looseness.entries }
         val held = heldAt(loosened, operands, tolerance)
         return found.filterNot { finding ->
             val at = finding.at ?: return@filterNot false
-            val inherited = before[finding.said.texts.first()].orEmpty().any { old ->
+            val inherited = before.near(finding, at).any { old ->
                 old.at!!.distanceTo(at) <= near && finding.said.lengths().zip(old.said.lengths()).all { (now, was) -> now <= was + near }
             }
             inherited || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened.keys, held) ||
@@ -275,25 +276,20 @@ object BodyCheck {
     }
 
     /** Every edge is used exactly twice, once in each direction: the surface is closed and consistently oriented. */
-    private fun edgeUses(body: Body, tolerance: Tolerance): List<Finding> {
-        val uses = body.faces
-            .flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.edge to (face.name to it.forward) } } }
-            .groupBy({ it.first }, { it.second })
-        return uses.mapNotNull { (edge, users) ->
-            val directions = users.map { it.second }
-            when {
-                users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first })
-                directions[0] == directions[1] -> Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first })
-                edge.endGap > tolerance.linear -> {
-                    val atStart = edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear
-                    Finding(
-                        "an edge's ${if (atStart) "start" else "end"} vertex is off its curve",
-                        (if (atStart) edge.startVertex else edge.endVertex).position,
-                    )
-                }
-
-                else -> null
+    private fun edgeUses(body: Body, tolerance: Tolerance): List<Finding> = body.usesOf.mapNotNull { (edge, users) ->
+        when {
+            users.size != 2 -> Finding("an edge has ${users.size} uses", edge.midpoint, users.map { it.first.name })
+            users[0].second.forward == users[1].second.forward ->
+                Finding("an edge is used twice in one direction", edge.midpoint, users.map { it.first.name })
+            edge.endGap > tolerance.linear -> {
+                val atStart = edge.startVertex.position.distanceTo(edge.curve.point(edge.start)) > tolerance.linear
+                Finding(
+                    "an edge's ${if (atStart) "start" else "end"} vertex is off its curve",
+                    (if (atStart) edge.startVertex else edge.endVertex).position,
+                )
             }
+
+            else -> null
         }
     }
 
@@ -473,10 +469,17 @@ object BodyCheck {
 
     /** The Euler–Poincaré relation, `V - E + F - (L - F) = 2 (1 - G)`, gives a whole non-negative genus for every shell. */
     private fun euler(body: Body): List<Finding> = body.shells.mapNotNull { shell ->
-        val edges = shell.flatMap { it.edges }.distinct()
-        val vertices = edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+        // A solid of one shell has its edges and corners counted once for it, as its other checks ask of them.
+        val (edges, vertices) = if (body.shells.size == 1) {
+            body.edges.size to body.vertices.size
+        } else {
+            shell.flatMap { it.edges }.distinct().let { edges ->
+                edges.size to
+                    edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().size
+            }
+        }
         val loops = shell.sumOf { it.loops.size }
-        val characteristic = vertices.size - edges.size + shell.size - (loops - shell.size)
+        val characteristic = vertices - edges + shell.size - (loops - shell.size)
         if (characteristic % 2 == 0 && characteristic <= 2) {
             null
         } else {
@@ -557,4 +560,37 @@ object BodyCheck {
 
     /** How many tolerances into a shell a point is taken where its faces' own points all lie on another's. */
     private const val STEP_IN = 10.0
+}
+
+/**
+ * The operands' findings that have a place, by what they say and by the cell of side [near] they lie in: a finding
+ * of the result is held against those of the cells round it alone. A file's solid of hundreds of loose edges, each
+ * found again in what a blend of one edge made of it, had each held against every one of the operand's.
+ */
+internal class Inherited(findings: List<Finding>, private val near: Double) {
+    private val cells = HashMap<Pair<String, Long>, MutableList<Finding>>().also { cells ->
+        findings.forEach { finding ->
+            val at = finding.at ?: return@forEach
+            cells.getOrPut(finding.said.texts.first() to key(cellOf(at), Triple(0, 0, 0))) { ArrayList(1) } += finding
+        }
+    }
+
+    private fun cellOf(at: Vec3): Triple<Long, Long, Long> =
+        Triple(floor(at.x / near).toLong(), floor(at.y / near).toLong(), floor(at.z / near).toLong())
+
+    private fun key(cell: Triple<Long, Long, Long>, by: Triple<Int, Int, Int>): Long =
+        ((cell.first + by.first) * MIX_X) xor ((cell.second + by.second) * MIX_Y) xor (cell.third + by.third)
+
+    /** The findings saying what [finding] says that may lie within [near] of [at]: those of its cell and the cells round it. */
+    fun near(finding: Finding, at: Vec3): List<Finding> {
+        val text = finding.said.texts.first()
+        val cell = cellOf(at)
+        return AROUND.flatMap { cells[text to key(cell, it)].orEmpty() }.distinct()
+    }
+
+    private companion object {
+        const val MIX_X = 73_856_093L
+        const val MIX_Y = 19_349_663L
+        val AROUND = (-1..1).flatMap { dx -> (-1..1).flatMap { dy -> (-1..1).map { dz -> Triple(dx, dy, dz) } } }
+    }
 }

@@ -38,7 +38,26 @@ class BlendBoundaryWorkTest {
         assertTrue(many <= MOST, "pairs asked with 100 holes: $many")
     }
 
+    /**
+     * A blend finds the turns its corners are made of, each face's use of an edge arriving at a corner and the next, at
+     * the blended edge's two corners alone: the same few however many holes the plate has. Every turn of every face
+     * round every corner of the body was found for each blend, the most of a chamfer's set-up on a file's part of
+     * hundreds of faces, edited (MiniSB's cowling, 2026-11-21).
+     */
+    @Test
+    fun aBlendFindsTheTurnsAtItsOwnCornersAlone() {
+        val turns = listOf(3, 6).map { rows ->
+            val body = plate(rows)
+            val front = Blends.edgesBetween(body, FaceName("plate.top"), FaceName("plate.side0"))
+            val before = BlendWork.turns
+            Blends.chamfer(body, front, 1.0, "c").orThrow()
+            BlendWork.turns - before
+        }
+        assertTrue(turns[0] == turns[1] && turns[0] <= MOST_TURNS, "turns found with 9 and 36 holes: $turns")
+    }
+
     private companion object {
+        const val MOST_TURNS = 24L
         const val GROWTH = 20
         const val MOST = 5_000L
     }

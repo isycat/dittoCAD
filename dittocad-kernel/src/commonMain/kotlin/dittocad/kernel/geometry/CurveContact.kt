@@ -28,6 +28,9 @@ private const val ROOT_SAMPLES_PER_TURN = 48
 private const val ROOT_SAMPLES_MOST = 1_000_000
 private const val ROOT_STEPS = 80
 private const val EXTREME_STEPS = 60
+
+/** The share of the tolerance within which the distance at an extreme found is the extreme's ([extreme]). */
+private const val EXTREME_SHARE = 0.01
 private const val GOLDEN = 0.6180339887498949
 
 /** The contact of [curve] between [start] and [end] with [surface]. */
@@ -443,8 +446,9 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
     val near = nearSpans(curve, knots, surface, tolerance)
     val values = near.flatMap { it - 1..it + 2 }.distinct().filter { it in knots.indices }.associateWith { distance(knots[it]) }
     val valueAt = { index: Int -> values[index] ?: distance(knots[index]) }
+    val fine = extremeFine(curve, tolerance)
     val placed = { from: Double, to: Double, maximum: Boolean ->
-        val found = extreme(distance, from, to, maximum)
+        val found = extreme(distance, from, to, maximum, fine)
         val height = distance(found)
         if (abs(height) <= tolerance.linear) touchNear(rate, found, from, to).let { it to distance(it) } else found to height
     }
@@ -692,9 +696,12 @@ private const val TOUCH_REACH = 100.0
 /**
  * The greatest of [f] between [from] and [to], or the least where not [maximum], by golden section: each step keeps one
  * of its two inner points as an inner point of the next and asks [f] at one new point only. Asking it at both was twice
- * the work, and [f] is a point's distance from a surface, a search of a spline surface's spread each time.
+ * the work, and [f] is a point's distance from a surface, a search of a spline surface's spread each time. It stops
+ * once what is left is no wider than [fine]: a curve's distance from a surface changes no faster than the curve
+ * runs, so over that little of it the distance found is the extreme's to within a share of the tolerance
+ * ([EXTREME_SHARE]), and each step after was a search of a spline's spread for nothing.
  */
-private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Boolean): Double {
+private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Boolean, fine: Double): Double {
     var a = from
     var b = to
     val sign = if (maximum) 1.0 else -1.0
@@ -702,7 +709,8 @@ private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Bo
     var right = a + (b - a) * GOLDEN
     var atLeft = sign * f(left)
     var atRight = sign * f(right)
-    repeat(EXTREME_STEPS) {
+    var steps = 0
+    while (steps++ < EXTREME_STEPS && b - a > fine) {
         if (atLeft < atRight) {
             a = left
             left = right
@@ -719,6 +727,10 @@ private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Bo
     }
     return (a + b) / 2
 }
+
+/** How little of [curve]'s parameter an extreme is placed within ([extreme]): a share of the tolerance along it, where it says how fast it runs. */
+private fun extremeFine(curve: Curve, tolerance: Tolerance): Double =
+    curve.speedLimit()?.takeIf { it > 0.0 }?.let { tolerance.linear * EXTREME_SHARE / it } ?: 0.0
 
 /** The root of [f] between [from] and [to], where [f] changes sign, by the Illinois method. */
 fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double): Double = monotoneRoot(f, from, to, f(from), f(to))

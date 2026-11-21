@@ -76,5 +76,5 @@ solid 15.face7	-0.05	OK	200
 solid 15.face7	0.05	OK	300
 solid 15.face8	-0.05	OK	200
 solid 15.face8	0.05	OK	400
-solid 15.face9	-0.05	NO	300
-solid 15.face9	0.05	NO	300
+solid 15.face9	-0.05	OK	300
+solid 15.face9	0.05	OK	300

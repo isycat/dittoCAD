@@ -223,8 +223,10 @@ object Blends {
 
     /** The edges between faces descended from [a] and from [b]: every piece of the edge the two faces had when named. */
     fun edgesBetween(body: Body, a: FaceName, b: FaceName): List<Edge> {
-        val users = body.faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
-        return body.edges.filter { edge ->
+        // Only the faces of either name hold such an edge, in the order the body's edges come in.
+        val users = body.facesOf
+        val named = body.faces.filter { a in it.origins || b in it.origins }
+        return named.flatMap(Face::edges).distinct().filter { edge ->
             val faces = users[edge].orEmpty()
             faces.size == 2 &&
                 ((a in faces[0].origins && b in faces[1].origins) || (b in faces[0].origins && a in faces[1].origins))
@@ -240,9 +242,7 @@ private class BlendBuild(
     private val name: String,
     private val tolerance: Tolerance,
 ) {
-    private val uses = body.faces
-        .flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { face to it } } }
-        .groupBy { it.second.edge }
+    private val uses = body.usesOf
     private val chosen = edges.distinct().ifEmpty {
         fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
     }
@@ -274,17 +274,27 @@ private class BlendBuild(
     private val arcs = rims.filterKeys { !it.isClosed }
     private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims || it in curved || it in varying || it in varyingRims }
         .associateWith(::sweep)
-    private val turns = body.faces.flatMap { face ->
-        face.loops.flatMap { loop ->
-            loop.coedges.mapIndexed { index, use -> Turn(face, use, loop.coedges[(index + 1) % loop.coedges.size]) }
-        }
-    }.groupBy { it.arriving.endVertex }
+    private val turns = HashMap<Vertex, List<Turn>>()
+
+    /**
+     * The turns of the faces round [vertex] there, each loop's use arriving at it and the next, leaving it: found for
+     * the vertices a blend's corners are made at, and not for every vertex of a body of hundreds of faces.
+     */
+    private fun turnsAt(vertex: Vertex): List<Turn> = turns.getOrPut(vertex) {
+        body.facesAt[vertex].orEmpty().flatMap { face ->
+            face.loops.flatMap { loop ->
+                loop.coedges.indices.filter { loop.coedges[it].endVertex == vertex }.map { index ->
+                    Turn(face, loop.coedges[index], loop.coedges[(index + 1) % loop.coedges.size])
+                }
+            }
+        }.also { BlendWork.turned(it.size) }
+    }
     private val ended = sweeps.keys + arcs.keys + openBalls.keys + varying.keys + openBands.keys + varyingRims.keys
     private val joints: Map<Vertex, Joint> = ended.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().let { vertices ->
         val alone = openBalls.mapValues { it.value.ending } + varying.mapValues { it.value.ending } +
             openBands.mapValues { it.value.ending } + varyingRims.mapValues { it.value.ending }
-        val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body)) { turns[it].orEmpty() }
-        vertices.associateWith { corners.joint(it, turns.getValue(it)) }
+        val corners = Corners(sweeps, arcs, alone, name, tolerance, tolerance.over(body), ::turnsAt)
+        vertices.associateWith { corners.joint(it, turnsAt(it)) }
     }
     private val contacts: Map<Pair<Edge, Face>, Stretch> = sweeps.values.flatMap { sweep ->
         listOf(sweep.forward, sweep.backward).map { face -> (sweep.edge to face) to contactStretch(sweep, face) }
@@ -681,5 +691,14 @@ internal object BlendWork {
 
     fun count() {
         pairs++
+    }
+
+    /** The turns of faces round a corner found for blends, each a face's use of an edge arriving there and the next: counted, never timed. */
+    @Volatile
+    var turns = 0L
+        private set
+
+    fun turned(count: Int) {
+        turns += count
     }
 }

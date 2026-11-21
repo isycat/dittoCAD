@@ -88,6 +88,29 @@ class ValueFitTest {
         assertEquals(emptyList(), shortenings("width * 2").toList(), "an expression is never rounded")
     }
 
+    /**
+     * The roundings, worked out on the number's digits so the browser's window has them too, are those of Java's
+     * decimals, half away from nought, carries, noughts and long numbers alike.
+     */
+    @Test
+    fun aNumbersRoundingsAreThoseOfDecimalArithmetic() {
+        val random = kotlin.random.Random(SEED)
+        val cases = listOf("-0.04", "0.96", "9.96", "-9.95", "99999.5", "999999", "0.0", "007.25", "-123456.789", "10000") +
+            List(CASES) {
+                val integer = random.nextLong(0, 10_000_000_000L).toString().take(1 + random.nextInt(11))
+                val fraction = List(random.nextInt(0, 6)) { listOf('0', '4', '5', '9', '3')[random.nextInt(5)] }.joinToString("")
+                (if (random.nextBoolean()) "-" else "") + integer + if (fraction.isEmpty()) "" else ".$fraction"
+            }
+        cases.forEach { whole ->
+            val value = java.math.BigDecimal(whole)
+            val decimals = whole.substringAfter('.', "").length
+            val rounded = (decimals - 1 downTo 0).map { value.setScale(it, java.math.RoundingMode.HALF_UP).toPlainString() }
+            val long = value.abs() >= java.math.BigDecimal.TEN.pow(4)
+            val figures = if (long) (4 downTo 1).map { value.round(java.math.MathContext(it)).toString() } else emptyList()
+            assertEquals((rounded + figures).map { "$it…" }, shortenings(whole).toList(), whole)
+        }
+    }
+
     /** The columns of [b] drawn differently from [a]: where its text stands. */
     private fun inked(a: PixelMap, b: PixelMap): List<Int> = (0 until minOf(a.width, b.width)).filter { x ->
         (0 until minOf(a.height, b.height)).any { y ->
@@ -97,6 +120,8 @@ class ValueFitTest {
     }
 
     private companion object {
+        const val SEED = 11
+        const val CASES = 2000
         val PANEL = 300.dp
         val BOX = 68.dp
         val AXES = listOf("x", "y", "z")

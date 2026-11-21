@@ -6,9 +6,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import java.math.BigDecimal
-import java.math.MathContext
-import java.math.RoundingMode
 
 /**
  * How a value is drawn in the [room] its box leaves it, in pixels: never cut away to nothing (owner, 2026-11-20: a
@@ -35,12 +32,62 @@ internal fun fitValue(text: String, style: TextStyle, room: Int, measurer: TextM
 internal fun shortenings(text: String): Sequence<String> {
     val number = PLAIN_NUMBER.matchEntire(text.trim()) ?: return emptySequence()
     val (whole, unit) = number.groupValues[1] to number.groupValues[2]
-    val decimals = whole.substringAfter('.', "").length
-    val value = BigDecimal(whole)
-    val rounded = (decimals - 1 downTo 0).asSequence().map { kept -> value.setScale(kept, RoundingMode.HALF_UP).toPlainString() }
-    val long = value.abs() >= BigDecimal.TEN.pow(FIGURES)
-    val figures = (FIGURES downTo 1).asSequence().takeWhile { long }.map { kept -> value.round(MathContext(kept)).toString() }
+    val written = Written.of(whole)
+    val rounded = (written.fraction.length - 1 downTo 0).asSequence().map(written::toDecimals)
+    val long = written.integer.length > FIGURES
+    val figures = (FIGURES downTo 1).asSequence().takeWhile { long }.map(written::toFigures)
     return (rounded + figures).map { it + "…" + unit }
+}
+
+/**
+ * A plain number as written, worked on as its digits: rounded half away from nought, as a person rounds, on every
+ * platform the window runs on, the browser's included, which has no decimal numbers of its own.
+ */
+private class Written(val negative: Boolean, val integer: String, val fraction: String) {
+    /** Rounded to [kept] decimals, written out whole: "-17.3" for -17.32 to one. */
+    fun toDecimals(kept: Int): String {
+        val digits = roundedDigits(integer + fraction.take(kept), fraction.getOrNull(kept)).first
+        val whole = digits.dropLast(kept).ifEmpty { "0" }
+        val written = if (kept == 0) whole else whole + "." + digits.takeLast(kept)
+        return signed(written, digits.any { it != '0' })
+    }
+
+    /** Rounded to [kept] figures, written with its power of ten: "1.23E+8" for 123456789 to three. */
+    fun toFigures(kept: Int): String {
+        val all = integer + fraction
+        val (digits, carried) = roundedDigits(all.take(kept), all.getOrNull(kept))
+        val power = integer.length - 1 + if (carried) 1 else 0
+        val shown = digits.take(kept)
+        val mantissa = if (kept == 1) shown else shown.first() + "." + shown.drop(1)
+        return signed("${mantissa}E+$power", true)
+    }
+
+    private fun signed(written: String, nonzero: Boolean) = if (negative && nonzero) "-$written" else written
+
+    companion object {
+        fun of(whole: String): Written {
+            val negative = whole.startsWith("-")
+            val unsigned = whole.removePrefix("-")
+            val integer = unsigned.substringBefore('.').trimStart('0').ifEmpty { "0" }
+            return Written(negative, integer, unsigned.substringAfter('.', ""))
+        }
+
+        /**
+         * [digits] with one added at their last place where the [next] digit after them is five or more, and whether that
+         * carried past their first: "999" and '5' make "1000".
+         */
+        fun roundedDigits(digits: String, next: Char?): Pair<String, Boolean> {
+            if (next == null || next < '5') return digits to false
+            val raised = digits.toCharArray()
+            var at = raised.lastIndex
+            while (at >= 0 && raised[at] == '9') raised[at--] = '0'
+            if (at >= 0) {
+                raised[at] = raised[at] + 1
+                return raised.concatToString() to false
+            }
+            return "1" + raised.concatToString() to true
+        }
+    }
 }
 
 /** Draws [shown] in place of what the box holds: only while it is not being typed in, so no caret stands in it. */

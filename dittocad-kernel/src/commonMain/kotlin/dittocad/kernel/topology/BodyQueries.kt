@@ -76,7 +76,9 @@ private fun outward(faces: List<Face>): Boolean? {
  * faces: one that passes near a pipe or a set-back corner is met with it by a search that costs thousands of times as much.
  */
 internal fun Body.outwardSample(shell: List<Face>, tolerance: Tolerance): Pair<Vec3, Boolean>? {
-    val soonestFirst = shell.sortedWith(compareBy({ face -> face.edges.count { it.curve is BSplineCurve } }, { it.edges.size }))
+    // Each face's order found once, not at each comparison of a sort of hundreds of faces.
+    val soonestFirst = shell.map { face -> face to face.edges.let { edges -> edges.count { it.curve is BSplineCurve } to edges.size } }
+        .sortedWith(compareBy({ it.second.first }, { it.second.second })).map { it.first }
     return sampled(soonestFirst.filterNot { it.surface.isSearched }.take(FORMULA_FACES), tolerance, byFormula = true)
         ?: sampled(soonestFirst.take(SAMPLED_FACES), tolerance, byFormula = false)
 }

@@ -33,6 +33,15 @@ internal object MeshWork {
     fun gapMeasured() {
         gaps++
     }
+
+    /** How many edges were divided for a mesh, not taken from the mesh before it: counted, never timed. */
+    @Volatile
+    var divided = 0L
+        private set
+
+    fun dividedOne() {
+        divided++
+    }
 }
 
 /**

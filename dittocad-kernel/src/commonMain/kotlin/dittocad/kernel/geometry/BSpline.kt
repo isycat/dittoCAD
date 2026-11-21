@@ -256,20 +256,19 @@ private fun onLine(from: Pair<Vec2, Vec3>, to: Pair<Vec2, Vec3>, p: Vec3): Pair<
 private fun nearer(gap: Double, other: Double): Boolean = gap < other * (1.0 - SAME_POINT)
 
 /**
- * The least distance from [p] of a point of a curve or surface beside [at], where its [neighbours] of the spread lie:
- * one [reach] along its tangent, or its tangent plane, at most as far as the furthest of them, lies off it by at most
- * the most any of them does, in the share of the square of that reach. Off a curve [axis] is its unit tangent, and off a
- * surface ([plane]) its unit normal.
+ * The least distance from [p] of a point of a curve beside [at], where its [neighbours] of the spread lie: one reach
+ * along its unit tangent [axis], at most as far as the furthest of them, lies off it by at most the most any of them
+ * does, in the share of the square of that reach. A surface's is laid out from its triangles ([fanLeast]).
  */
-private fun leastBeside(p: Vec3, at: Vec3, neighbours: List<Vec3>, axis: Vec3, plane: Boolean): Double =
-    NearBeside(at, axis, plane).also { near -> for (k in neighbours.indices) near.take(neighbours[k]) }.least(p)
+private fun leastBeside(p: Vec3, at: Vec3, neighbours: List<Vec3>, axis: Vec3): Double =
+    NearBeside(at, axis).also { near -> for (k in neighbours.indices) near.take(neighbours[k]) }.least(p)
 
 /**
- * [leastBeside] of the neighbours [take]n, about [at] and its unit [axis] (none: a point's distance less the furthest
- * of them), worked out in numbers alone: asked of thousands of points a second by a search for the nearest point,
- * which made a list and a vector for each step of it: most of the clash search's garbage.
+ * [leastBeside] of the neighbours [take]n, about [at] and its unit [axis], worked out in numbers alone: asked of
+ * thousands of points a second by a search for the nearest point, which made a list and a vector for each step of it:
+ * most of the clash search's garbage.
  */
-private class NearBeside(private val at: Vec3, private val axis: Vec3?, private val plane: Boolean) {
+private class NearBeside(private val at: Vec3, private val axis: Vec3) {
     private var any = false
     private var reach = Double.NEGATIVE_INFINITY
     private var sag = Double.NEGATIVE_INFINITY
@@ -277,22 +276,17 @@ private class NearBeside(private val at: Vec3, private val axis: Vec3?, private 
     fun take(n: Vec3) {
         any = true
         reach = maxOf(reach, n.distanceTo(at))
-        if (axis != null) sag = maxOf(sag, off(n.x - at.x, n.y - at.y, n.z - at.z, axis))
+        sag = maxOf(sag, offLine(n.x - at.x, n.y - at.y, n.z - at.z, axis))
     }
 
     fun least(p: Vec3): Double {
         if (!any) throw NoSuchElementException("no point of the spread beside")
-        if (axis == null) return at.distanceTo(p) - reach
         val x = p.x - at.x
         val y = p.y - at.y
         val z = p.z - at.z
-        val along = if (plane) offLine(x, y, z, axis) else offPlane(x, y, z, axis)
         // Along and off both shrink the further out a point beside lies: the least is at the furthest, a whole reach out.
-        return hypot(maxOf(along - reach, 0.0), maxOf(off(x, y, z, axis) - sag, 0.0))
+        return hypot(maxOf(offPlane(x, y, z, axis) - reach, 0.0), maxOf(offLine(x, y, z, axis) - sag, 0.0))
     }
-
-    // How far (x, y, z) lies off the tangent plane, or off the tangent line.
-    private fun off(x: Double, y: Double, z: Double, axis: Vec3) = if (plane) offPlane(x, y, z, axis) else offLine(x, y, z, axis)
 }
 
 /** How far (x, y, z) lies off the plane square to the unit [axis]: along that axis. */
@@ -309,6 +303,16 @@ private fun offLine(x: Double, y: Double, z: Double, axis: Vec3): Double {
 
 /** A point whose nearest was found: the parameters of that, and a distance within which no point of the surface lies of it. */
 private class FoundNearest(val p: Vec3, val uv: Vec2, val clear: Double)
+
+/**
+ * Where a search for a nearest may start ([start]), the least distance a point of the surface beside it may lie at
+ * ([least]), and where a step from it [heads], its bend along u and along v read from its neighbours: none where that
+ * lies further than [MODEL_REACH] steps of the spread off, where the search ends at a nearest that one of the spread
+ * nearer it heads for.
+ */
+private class Dip(val start: Vec2, val least: Double, heading: () -> Vec2?) {
+    val heads: Vec2? by lazy(LazyThreadSafetyMode.NONE, heading)
+}
 
 /**
  * The last few points whose parameters were found on a surface, with them. A point's distance, normal and bending are
@@ -329,11 +333,6 @@ private class LastFound {
     private companion object {
         const val KEPT = 4
     }
-}
-
-/** A point of a surface's spread, the [i]-th along u and the [j]-th along v: asked with no number boxed. */
-private fun interface SpreadPoint {
-    fun at(i: Int, j: Int): Vec3
 }
 
 /**
@@ -360,6 +359,14 @@ private class Beside(private val rows: Int, private val columns: Int, private va
         if (i + 1 in rows) take(pointAt.at(i + 1, j))
         if (j - 1 in columns) take(pointAt.at(i, j - 1))
         if (j + 1 in columns) take(pointAt.at(i, j + 1))
+    }
+
+    /** As [eachAround], each with its place in turn round the point ([ON_ALONG_U] and the rest). */
+    inline fun eachInTurn(i: Int, j: Int, rows: IntRange, columns: IntRange, take: (Int, Vec3) -> Unit) {
+        if (i + 1 in rows) take(ON_ALONG_U, pointAt.at(i + 1, j))
+        if (j + 1 in columns) take(ON_ALONG_V, pointAt.at(i, j + 1))
+        if (i - 1 in rows) take(BACK_ALONG_U, pointAt.at(i - 1, j))
+        if (j - 1 in columns) take(BACK_ALONG_V, pointAt.at(i, j - 1))
     }
 }
 
@@ -582,7 +589,7 @@ data class BSplineCurve(val degree: Int, val knots: List<Double>, val points: Li
             val (point, slope) = spread[i].point to spread[i].derivative
             val beside = neighboursOf(i)
             val least = when {
-                slope.length > 0.0 && beside.isNotEmpty() -> leastBeside(p, point, beside, slope.normalized(), false)
+                slope.length > 0.0 && beside.isNotEmpty() -> leastBeside(p, point, beside, slope.normalized())
                 else -> p.distanceTo(point) - covers[i]
             }
             val turn = bend(
@@ -872,6 +879,17 @@ data class BSplineSurface(
     private val basisU = Basis(degreeU, knotsU)
     private val basisV = Basis(degreeV, knotsV)
 
+    /** Its hash, of every knot and point, found once: a surface is a key a body's faces are looked up by, mesh after mesh. */
+    private val hash by lazy { listOf(degreeU, degreeV, knotsU, knotsV, net, weights).hashCode() }
+
+    override fun hashCode(): Int = hash
+
+    override fun equals(other: Any?): Boolean = this === other ||
+        (
+            other is BSplineSurface && hash == other.hash && degreeU == other.degreeU && degreeV == other.degreeV &&
+                knotsU == other.knotsU && knotsV == other.knotsV && net == other.net && weights == other.weights
+            )
+
     init {
         if (net.size != basisU.count || net.any { it.size != basisV.count }) {
             fail(FailureKind.INVALID_INPUT, "a B-spline surface's net has ${basisU.count} by ${basisV.count} control points for its knots")
@@ -1155,9 +1173,15 @@ data class BSplineSurface(
     private fun nearestSeed(p: Vec3): Seed {
         val across = basisV.pieces.size
         var clear = Double.POSITIVE_INFINITY
+        var nearest = Double.POSITIVE_INFINITY
         val piece = checkNotNull(
             pieceTree.nearest(p) { at ->
-                seedIn(at / across, at % across, p).second.also { clear = minOf(clear, it - coverOf(at / across, at % across)) }
+                // Its seed is needed only where it is the nearest yet or lowers the clearance: any further is as good as none.
+                val cover = coverOf(at / across, at % across)
+                seedIn(at / across, at % across, p, maxOf(nearest, clear + cover)).second.also {
+                    clear = minOf(clear, it - cover)
+                    nearest = minOf(nearest, it)
+                }
             },
         )
         return Seed(seedIn(piece / across, piece % across, p).first, maxOf(clear, 0.0), piece / across, piece % across)
@@ -1205,24 +1229,17 @@ data class BSplineSurface(
      * half of each would reach the nearest. It is measured between neighbours of the spread, as [spread] is.
      */
     private fun coverOf(a: Int, b: Int): Double = (a * basisV.pieces.size + b).let { at ->
-        coverKnown[at] ?: run {
-            val (rows, columns) = basisU.endsOf(a).let { it.first..it.second } to basisV.endsOf(b).let { it.first..it.second }
-            val gap = { i: Int, j: Int, nextI: Int, nextJ: Int -> spreadAt(i, j).point.distanceTo(spreadAt(nextI, nextJ).point) }
-            val alongU = { across: Iterable<Int> -> rows.zipWithNext().maxOf { (i, next) -> across.maxOf { j -> gap(i, j, next, j) } } }
-            val alongV = { across: Iterable<Int> -> columns.zipWithNext().maxOf { (j, next) -> across.maxOf { i -> gap(i, j, i, next) } } }
-            when {
-                basisV.degree == 1 -> alongU(listOf(columns.first, columns.last))
-                basisU.degree == 1 -> alongV(listOf(rows.first, rows.last))
-                else -> alongU(columns) + alongV(rows)
-            }
+        coverKnown[at] ?: pieceCover(basisU.endsAsRange(a), basisV.endsAsRange(b), basisU.degree == 1, basisV.degree == 1) { i, j ->
+            spreadAt(i, j).point
         }.also { coverKnown[at] = it }
     }
 
     /**
-     * The nearest to [p] of the spread of points in the [a]-th piece along u and the [b]-th along v, with how far it is.
-     * A piece straight one way is searched along the lines between its ends that way, which are the surface's own.
+     * The nearest to [p] of the spread of points in the [a]-th piece along u and the [b]-th along v, with how far it is;
+     * where none comes within [ceiling], one no nearer than that. A piece straight one way is searched along the lines
+     * between its ends that way, which are the surface's own.
      */
-    private fun seedIn(a: Int, b: Int, p: Vec3): Pair<Vec2, Double> = when {
+    private fun seedIn(a: Int, b: Int, p: Vec3, ceiling: Double = Double.POSITIVE_INFINITY): Pair<Vec2, Double> = when {
         basisV.degree == 1 -> basisV.endsOf(b).let { (low, high) ->
             basisU.samplesOf(a).nearestLine(p, { spreadAt(it, low).point }) { spreadAt(it, high).point }
                 .let { i -> onLine(seed(i, low), seed(i, high), p) }
@@ -1231,27 +1248,7 @@ data class BSplineSurface(
             basisV.samplesOf(b).nearestLine(p, { spreadAt(low, it).point }) { spreadAt(high, it).point }
                 .let { j -> onLine(seed(low, j), seed(high, j), p) }
         }
-        else -> nearestOfSpread(basisU.samplesOf(a), basisV.samplesOf(b), p)
-    }
-
-    /**
-     * The first of the spread of points over [alongU] and [alongV] that none is nearer [p] than, with how far it is.
-     * Every search for a point's parameters starts here, so it makes nothing but its answer.
-     */
-    private fun nearestOfSpread(alongU: IntRange, alongV: IntRange, p: Vec3): Pair<Vec2, Double> {
-        var (nearestU, nearestV) = alongU.first to alongV.first
-        var least = Double.POSITIVE_INFINITY
-        for (i in alongU) {
-            for (j in alongV) {
-                val distance = spreadAt(i, j).point.distanceTo(p)
-                if (distance < least) {
-                    least = distance
-                    nearestU = i
-                    nearestV = j
-                }
-            }
-        }
-        return Vec2(basisU.samples[nearestU], basisV.samples[nearestV]) to least
+        else -> spreadRows.nearest(a * basisV.pieces.size + b, basisU.samplesOf(a), basisV.samplesOf(b), p, ceiling)
     }
 
     /** The [i]-th of the spread of parameters along u and the [j]-th along v, with the surface's point there. */
@@ -1304,17 +1301,26 @@ data class BSplineSurface(
         val seed = nearestSeed(p)
         val first = searchedFrom(p, seed.uv)
         val gap = settledLast?.takeIf { it.first == first }?.second ?: point(first).distanceTo(p)
-        val nearest = if (gap <= seed.clear + Tolerance.DEFAULT.linear) {
-            first
-        } else {
-            dips(p, gap).sortedBy { it.least }.fold(listOf(first) + others(p, seed, first) to emptyList<Dip>()) { (found, tried), dip ->
-                when {
-                    dip.heads == null || found.any { heading(it, dip) } || tried.any { besides(it, dip) } -> found to tried
-                    else -> found + searchedFrom(p, dip.start) to tried + dip
-                }
-            }.first.minBy { point(it).distanceTo(p) }
-        }
+        val nearest = if (gap <= seed.clear + Tolerance.DEFAULT.linear) first else fromDips(p, first to gap, others(p, seed, first))
         return FoundNearest(p, nearest, seed.clear)
+    }
+
+    /**
+     * The nearest to [p] of the [first] found, with its distance, the [others] found, and those searched for from the
+     * [dips] nearer than the nearest of them, nearest first: a dip no point beside which may lie nearer than the nearest
+     * found yet is not searched from, nor asked where a step from it heads, and nor is any after it. A point beside a
+     * thread's flank has a dip on every turn within the first nearest's reach, and modelling each was most of the search.
+     */
+    private fun fromDips(p: Vec3, first: Pair<Vec2, Double>, others: List<Vec2>): Vec2 {
+        val searched = others.mapTo(arrayListOf(first)) { it to point(it).distanceTo(p) }
+        val tried = ArrayList<Dip>()
+        for (dip in dips(p, searched.minOf { it.second }).sortedBy { it.least }) {
+            if (dip.least >= searched.minOf { it.second }) break
+            if (dip.heads == null || searched.any { heading(it.first, dip) } || tried.any { besides(it, dip) }) continue
+            searchedFrom(p, dip.start).let { searched += it to point(it).distanceTo(p) }
+            tried += dip
+        }
+        return searched.minBy { it.second }.first
     }
 
     /**
@@ -1325,14 +1331,6 @@ data class BSplineSurface(
      */
     private fun others(p: Vec3, seed: Seed, at: Vec2): List<Vec2> =
         if (highDegree && !alone(p, at)) otherStarts(p, seed).map { searchedFrom(p, it) } else emptyList()
-
-    /**
-     * Where a search for a nearest may start ([start]), the least distance a point of the surface beside it may lie at
-     * ([least]), and where a step from it [heads], its bend along u and along v read from its neighbours: none where that
-     * lies further than [MODEL_REACH] steps of the spread off, where the search ends at a nearest that one of the spread
-     * nearer it heads for.
-     */
-    private class Dip(val start: Vec2, val least: Double, val heads: Vec2?)
 
     /** Whether [dip] starts beside one [tried] already, within a step of the spread each way, and heads where it did. */
     private fun besides(tried: Dip, dip: Dip): Boolean {
@@ -1360,11 +1358,22 @@ data class BSplineSurface(
     private fun dips(p: Vec3, gap: Double): List<Dip> = ArrayList<Dip>().also { found ->
         for (at in pieceTree.holding(p, gap)) {
             val (a, b) = at / basisV.pieces.size to at % basisV.pieces.size
-            val (rows, columns) = basisU.endsOf(a).let { it.first..it.second } to basisV.endsOf(b).let { it.first..it.second }
+            val (rows, columns) = basisU.endsAsRange(a) to basisV.endsAsRange(b)
             when {
                 basisV.degree == 1 -> rows.mapTo(found) { i -> lineDip(i, columns, p, true, coverOf(a, b)) }
                 basisU.degree == 1 -> columns.mapTo(found) { j -> lineDip(j, rows, p, false, coverOf(a, b)) }
-                else -> (rows to columns).let { piece -> for (i in rows) for (j in columns) dipAt(i, j, piece, p, gap)?.let(found::add) }
+                else -> (rows to columns).let { piece ->
+                    val fans = spreadFans.of(at) { i, j ->
+                        spreadAt(i, j).let {
+                            layFan(it.point, it.du, it.dv) { take -> beside.eachInTurn(i, j, piece.first, piece.second, take) }
+                        }
+                    }
+                    for (i in rows) {
+                        // A row none of whose points may be neared by gap is passed over whole: each of them is no dip.
+                        if (spreadRows.besideGap(at, i, p) >= gap) continue
+                        for (j in columns) dipAt(i, j, fans, p, gap)?.let(found::add)
+                    }
+                }
             }
         }
     }.filter { it.least < gap }.distinctBy { it.start }
@@ -1377,37 +1386,39 @@ data class BSplineSurface(
         Beside(basisU.samples.size, basisV.samples.size) { i, j -> spreadAt(i, j).point }
     }
 
+    private val spreadFans by lazy(LazyThreadSafetyMode.PUBLICATION) { SpreadFans(basisU, basisV) }
+
+    private val spreadRows by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        SpreadRows(basisU, basisV, { i, j -> spreadAt(i, j).point }, beside::reach)
+    }
+
     /**
-     * The search to start from the [i]-th of the spread along u and the [j]-th along v, in a [piece] of rows and
-     * columns of it; none where nothing beside it may come nearer [p] than [gap], told first from its distance alone.
+     * The search to start from the [i]-th of the spread along u and the [j]-th along v, the part of the surface beside
+     * which is laid out in [fans]; none where nothing beside it may come nearer [p] than [gap], told first from its
+     * distance alone.
      */
-    private fun dipAt(i: Int, j: Int, piece: Pair<IntRange, IntRange>, p: Vec3, gap: Double): Dip? {
+    private fun dipAt(i: Int, j: Int, fans: PieceFans, p: Vec3, gap: Double): Dip? {
         val value = spreadAt(i, j)
         if (value.point.distanceTo(p) - beside.reach(i, j) >= gap) return null
-        val du0 = value.du
-        val dv0 = value.dv
-        // Its unit normal, as (du × dv).normalized() makes it, in numbers alone.
-        val cx = du0.y * dv0.z - du0.z * dv0.y
-        val cy = du0.z * dv0.x - du0.x * dv0.z
-        val cz = du0.x * dv0.y - du0.y * dv0.x
-        val size = sqrt(cx * cx + cy * cy + cz * cz)
-        val near = NearBeside(value.point, Vec3(cx / size, cy / size, cz / size).takeIf { size > 0.0 }, true)
-        beside.eachAround(i, j, piece.first, piece.second, near::take)
-        val least = near.least(p)
+        val least = fans.least(i, j, value.point, p, gap)
         if (least >= gap) return null
+        return Dip(Vec2(basisU.samples[i], basisV.samples[j]), least) { heads(i, j, value, p) }
+    }
+
+    /** Where a step from the [i]-th of the spread along u and the [j]-th along v, whose [value] it is, heads for [p]; none past [MODEL_REACH] steps. */
+    private fun heads(i: Int, j: Int, value: Value, p: Vec3): Vec2? {
         modelled++
         val start = Vec2(basisU.samples[i], basisV.samples[j])
         val duu = bend(basisU.samples, i, spreadPointOrNull(i - 1, j), value.point, spreadPointOrNull(i + 1, j))
         val dvv = bend(basisV.samples, j, spreadPointOrNull(i, j - 1), value.point, spreadPointOrNull(i, j + 1))
         // A step that heads past an open side stops on it, as the search does: no other of the spread lies out there.
-        val heads = (start + Model(value.point, du0, dv0, duu, dvv).steps(p, basisU.reach, basisV.reach)).let { to ->
+        val heads = (start + Model(value.point, value.du, value.dv, duu, dvv).steps(p, basisU.reach, basisV.reach)).let { to ->
             Vec2(
                 if (periodU == null) to.x.coerceIn(spanU) else to.x,
                 if (periodV == null) to.y.coerceIn(spanV) else to.y,
             )
         }
-        val within = abs(heads.x - start.x) <= MODEL_REACH * basisU.reach && abs(heads.y - start.y) <= MODEL_REACH * basisV.reach
-        return Dip(start, least, heads.takeIf { within })
+        return heads.takeIf { abs(it.x - start.x) <= MODEL_REACH * basisU.reach && abs(it.y - start.y) <= MODEL_REACH * basisV.reach }
     }
 
     /** The point of the spread [k]-th along u and [l]-th along v; none past its ends. */
@@ -1422,15 +1433,7 @@ data class BSplineSurface(
      */
     private fun lineDip(at: Int, ends: IntRange, p: Vec3, acrossV: Boolean, cover: Double): Dip {
         val samples = (if (acrossV) basisU else basisV).samples
-        val pointAt = { k: Int, end: Int ->
-            if (k !in
-                samples.indices
-            ) {
-                null
-            } else {
-                (if (acrossV) spreadAt(k, end) else spreadAt(end, k)).point
-            }
-        }
+        val pointAt = { k: Int, end: Int -> samples.getOrNull(k)?.let { (if (acrossV) spreadAt(k, end) else spreadAt(end, k)).point } }
         val jet = { end: Int ->
             val value = if (acrossV) spreadAt(at, end) else spreadAt(end, at)
             val turn = bend(
@@ -1438,16 +1441,20 @@ data class BSplineSurface(
                 samples[at] to value.point,
                 samples.getOrElse(at + 1) { 0.0 } to pointAt(at + 1, end),
             )
-            Triple(if (acrossV) seed(at, end) else seed(end, at), if (acrossV) value.du else value.dv, turn)
+            (if (acrossV) value.du else value.dv) to turn
         }
-        val (from, fromSlope, fromTurn) = jet(ends.first)
-        val (to, toSlope, toTurn) = jet(ends.last)
+        val endOf = { end: Int -> if (acrossV) seed(at, end) else seed(end, at) }
+        val (from, to) = endOf(ends.first) to endOf(ends.last)
         val (uv, distance) = onLine(from, to, p)
-        val way = to.second - from.second
-        val share = (way dot way).let { if (it > 0.0) (((p - from.second) dot way) / it).coerceIn(0.0, 1.0) else 0.0 }
-        val (slope, turn) = (fromSlope * (1.0 - share) + toSlope * share) to (fromTurn * (1.0 - share) + toTurn * share)
-        val step = headed(from.second + way * share, slope, turn, p, (if (acrossV) basisU else basisV).reach)
-        return Dip(uv, distance - cover, uv + if (acrossV) Vec2(step, 0.0) else Vec2(0.0, step))
+        return Dip(uv, distance - cover) {
+            val (fromSlope, fromTurn) = jet(ends.first)
+            val (toSlope, toTurn) = jet(ends.last)
+            val way = to.second - from.second
+            val share = (way dot way).let { if (it > 0.0) (((p - from.second) dot way) / it).coerceIn(0.0, 1.0) else 0.0 }
+            val (slope, turn) = (fromSlope * (1.0 - share) + toSlope * share) to (fromTurn * (1.0 - share) + toTurn * share)
+            val step = headed(from.second + way * share, slope, turn, p, (if (acrossV) basisU else basisV).reach)
+            uv + if (acrossV) Vec2(step, 0.0) else Vec2(0.0, step)
+        }
     }
 
     /** Whether [u] lies within a sample's gap of either end of u, where a surface closed in u has its seam. */

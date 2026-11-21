@@ -537,7 +537,23 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 
     /** Each edge with the faces it lies on, gathered once for the solid: a move, its check and its shells each ask. */
     internal val facesOf: Map<Edge, List<Face>> by cached {
-        faces.flatMap { face -> face.edges.map { it to face } }.groupBy({ it.first }, { it.second })
+        LinkedHashMap<Edge, MutableList<Face>>().also { of ->
+            faces.forEach { face ->
+                face.edges.forEach {
+                    of.getOrPut(it) { ArrayList(2) } +=
+                        face
+                }
+            }
+        }
+    }
+
+    /** Each edge with its uses, each by the face whose loop holds it, gathered once for the solid: a blend of it asks. */
+    internal val usesOf: Map<Edge, List<Pair<Face, Coedge>>> by cached {
+        LinkedHashMap<Edge, MutableList<Pair<Face, Coedge>>>().also { of ->
+            faces.forEach { face ->
+                face.loops.forEach { loop -> loop.coedges.forEach { of.getOrPut(it.edge) { ArrayList(2) } += face to it } }
+            }
+        }
     }
 
     /** Each vertex with the faces round it, gathered once for the solid. */
@@ -550,14 +566,10 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /** Faces grouped by connection through shared edges. */
     val shells: List<List<Face>> by cached {
         val facesOfEdge = facesOf
-        faces.fold(emptyList<List<Face>>() to emptySet<Face>()) { (shells, seen), seed ->
-            if (seed in seen) {
-                shells to seen
-            } else {
-                val shell = reachable(seed) { face -> face.edges.flatMap(facesOfEdge::getValue) }
-                shells + listOf(shell) to seen + shell
-            }
-        }.first
+        val seen = HashSet<Face>()
+        faces.mapNotNull { seed ->
+            if (seed in seen) null else reachable(seed) { face -> face.edges.flatMap(facesOfEdge::getValue) }.also(seen::addAll)
+        }
     }
 
     fun faceNamed(name: FaceName): Face? = faces.firstOrNull { name in it.origins }
@@ -568,7 +580,11 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
 }
 
 /** [seed] and everything reachable from it through [neighbours], breadth first. */
-internal fun <T> reachable(seed: T, neighbours: (T) -> List<T>): List<T> =
-    generateSequence(listOf(seed) to setOf(seed)) { (frontier, seen) ->
-        frontier.flatMap(neighbours).filterNot { it in seen }.distinct().takeIf { it.isNotEmpty() }?.let { it to seen + it }
-    }.flatMap { it.first }.toList()
+internal fun <T> reachable(seed: T, neighbours: (T) -> List<T>): List<T> {
+    // Each found once, in the order each ring of them is reached: the set of those seen is never copied, ring by ring.
+    val seen = hashSetOf(seed)
+    val found = arrayListOf(seed)
+    var next = 0
+    while (next < found.size) neighbours(found[next++]).forEach { if (seen.add(it)) found += it }
+    return found
+}

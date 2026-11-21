@@ -124,11 +124,11 @@ internal fun Face.boxFrom(rim: Aabb): Aabb = when (val shape = surface) {
 }
 
 /**
- * How far each edge of [face] strays from its surface, in millimetres. On a B-spline surface it is the furthest of the
- * points the edge is drawn through to find the face's rim, their parameters known already; elsewhere it is taken at
- * the edge's middle and ends, and where a file fitted its curve at twice its degree of points across each piece of it,
- * or on a plane at the control points that draw it where they all lie on it. A fitted curve passes through the points it was fitted to, where
- * its pieces meet, and between them wanders off the surface and back as often as its degree lets it: a screw head's
+ * How far each edge of [face] strays from its surface, in millimetres. On a B-spline surface it is gauged at the points
+ * the edge is drawn through to find the face's rim, their parameters known already; elsewhere at the edge's middle and
+ * ends, and where a file fitted its curve at points across each piece of it ([gauged]), or on a plane at the control
+ * points that draw it where they all lie on it. Gauged at points along it, it is sought on between the two either side
+ * of the furthest ([furthestOff]). A fitted curve passes through the points it was fitted to, where its pieces meet, and between them wanders off the surface and back as often as its degree lets it: a screw head's
  * edge of degree 10 lay 0.14 µm off its sphere at its pieces' middles and 2.1 µm between. A file's line a few degrees
  * of a micron askew of its wall lies furthest off at its ends, nothing at its middle.
  */
@@ -141,17 +141,17 @@ internal fun straysOf(face: Face): Map<Edge, Double> = if (face.surface.splineBa
                 // Within the hull of its control points: where a plane's distance from them all is below the resolution, so is the curve's.
                 val hull = curve.hullOver(edge.start, edge.end).takeIf { face.surface is Plane }
                 if (hull != null && hull.all { abs(face.surface.signedDistance(it)) <= Tolerance.DEFAULT.linear }) {
-                    hull
+                    hull.maxOf { abs(face.surface.signedDistance(it)) }
                 } else {
-                    // A fitted piece of degree n wanders off a surface up to 2n times between the points it was fitted through.
-                    val each = 2 * curve.degree
-                    curve.pieces(edge.start, edge.end).zipWithNext().flatMap { (a, b) ->
-                        (1 until each).map { curve.point(a + (b - a) * it / each) }
+                    furthestOff(curve.gauged(edge.start, edge.end).sorted()) {
+                        abs(face.surface.signedDistance(curve.point(it)))
                     }
                 }
             }
-                ?: listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map(edge.curve::point)
-        gauged.maxOf { abs(face.surface.signedDistance(it)) }
+                ?: listOf(edge.start, (edge.start + edge.end) / 2, edge.end).maxOf {
+                    abs(face.surface.signedDistance(edge.curve.point(it)))
+                }
+        gauged
     }
 }
 
@@ -300,16 +300,34 @@ internal class ParameterRim(
     /** A piece of an edge from [start] to [end] in parameters; the last of a loop on a surface that repeats ends [closing] its loop. */
     class Piece(val curve: Curve, val from: Double, val to: Double, val start: Vec2, val end: Vec2, val closing: LoopEnd? = null)
 
-    /** A [point] of [edge] the rim is drawn through, and the surface's parameters [at] the point of it nearest. */
-    class Drawn(val edge: Edge, val point: Vec3, val at: Vec2)
+    /** A [point] of [edge], at [t] along its curve, the rim is drawn through, and the surface's parameters [at] the point of it nearest. */
+    class Drawn(val edge: Edge, val t: Double, val point: Vec3, val at: Vec2)
 
     /**
-     * How far each edge strays from the surface, along its normal: the furthest of the points the edge is drawn through.
-     * Past the surface's border that is from its slope there carried on, as a curve across the face is followed: an
-     * edge a file draws past the border is not off the surface by how far past.
+     * How far each edge strays from the surface, along its normal: gauged at the points the edge is drawn through, then
+     * sought on between the two either side of the furthest ([furthestOff]). Past the surface's border that is from its slope there carried on, as
+     * a curve across the face is followed: an edge a file draws past the border is not off the surface by how far past.
      */
     val strays: Map<Edge, Double> by cached {
-        drawn.groupBy({ it.edge }, { abs((it.point - surface.point(it.at)) dot surface.normal(it.at)) }).mapValues { it.value.max() }
+        val off = { point: Vec3, at: Vec2 -> abs((point - surface.point(at)) dot surface.normal(at)) }
+        drawn.groupBy { it.edge }.mapValues { (edge, through) ->
+            val ordered = through.distinctBy { it.t }.sortedBy { it.t }
+            val ts = ordered.map { it.t }
+            // A point between them is searched for from the nearest along the edge of those drawn through and the last sought.
+            var sought: Drawn? = null
+            val offAt = { t: Double ->
+                val nearest = ts.binarySearch(t).let { if (it >= 0) it else -it - 1 }.let { at ->
+                    listOfNotNull(ordered.getOrNull(at - 1), ordered.getOrNull(at), sought).minBy { abs(it.t - t) }
+                }
+                if (nearest.t == t) {
+                    off(nearest.point, nearest.at)
+                } else {
+                    val point = edge.curve.point(t)
+                    Drawn(edge, t, point, surface.parametersFrom(point, nearest.at)).also { sought = it }.let { off(it.point, it.at) }
+                }
+            }
+            furthestOff(ts, offAt)
+        }
     }
 
     /**
@@ -434,17 +452,7 @@ internal class ParameterRim(
             // Each point is searched for from the one before it along the edge, where the surface is a B-spline: taken where
             // it comes within the loosest fit a solid is read at.
             val surface = face.surface
-            val raw = when (surface) {
-                is BSplineSurface -> points.drop(1).runningFold(surface.parameters(points.first())) { before, p ->
-                    surface.parametersNear(p, before, LOOSEST_FIT)
-                }
-                // A moved face's edges, met anew, lie off its offset by up to a few micrometres (1.2 to 4.8 on the cut
-                // bench's bottle): a sheet of the offset that near is the same place.
-                is OffsetSurface -> points.drop(1).runningFold(surface.parameters(points.first())) { before, p ->
-                    surface.parametersNear(p, before, OFFSET_RIM_FIT)
-                }
-                else -> points.map(surface::parameters)
-            }
+            val raw = points.drop(1).runningFold(surface.parameters(points.first())) { before, p -> surface.parametersFrom(p, before) }
             // An edge's first sample is the vertex the edge before it ended at, and takes that one's parameters to the last bit.
             val placed = raw.indices.drop(1).runningFold(raw.first()) { previous, at ->
                 when {
@@ -465,9 +473,21 @@ internal class ParameterRim(
                     turns?.takeIf { last }?.let { LoopEnd(placed.first().x, it) },
                 )
             }
-            return pieces to samples.indices.map { Drawn(samples[it].first.edge, points[it], raw[it]) }
+            return pieces to samples.indices.map { Drawn(samples[it].first.edge, samples[it].second, points[it], raw[it]) }
         }
     }
+}
+
+/**
+ * The parameters of [p], a point of a face's edge, searched for from [before], those of a point beside it along the
+ * edge, where the surface is a B-spline: taken where it comes within the loosest fit a solid is read at. A moved face's
+ * edges, met anew, lie off its offset by up to a few micrometres (1.2 to 4.8 on the cut bench's bottle): a sheet of the
+ * offset that near is the same place. Elsewhere the surface's own parameters of it.
+ */
+private fun Surface.parametersFrom(p: Vec3, before: Vec2): Vec2 = when (this) {
+    is BSplineSurface -> parametersNear(p, before, LOOSEST_FIT)
+    is OffsetSurface -> parametersNear(p, before, OFFSET_RIM_FIT)
+    else -> parameters(p)
 }
 
 /** How far off its offset a point of a face's rim is searched for from the point before it alone ([ParameterRim.of]). */

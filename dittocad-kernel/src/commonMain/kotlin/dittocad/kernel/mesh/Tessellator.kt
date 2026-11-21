@@ -102,6 +102,14 @@ class EdgePolyline(val edge: Edge, val points: List<Vec3>)
  * so in its [motion], so what is worked out from that mesh's shape, as the order its triangles paint in, holds moved.
  */
 class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val motion: MeshMotion? = null) {
+    /** The body as a mesher divided its edges for this mesh, and how it was asked to, where one did ([Tessellator.mesh]). */
+    internal var divided: Divided? = null
+        private set
+
+    internal constructor(faces: List<FaceMesh>, edges: List<EdgePolyline>, divided: Divided) : this(faces, edges) {
+        this.divided = divided
+    }
+
     /** Where each face's mesh is in [faces], the first of a face: found once a mesh, however many scenes draw it. */
     val faceIndex: Map<Face, Int> by lazy { faces.indices.reversed().associateBy { faces[it].face } }
 
@@ -119,6 +127,13 @@ class BodyMesh(val faces: List<FaceMesh>, val edges: List<EdgePolyline>, val mot
     /** Whether any face's mesh here is one made while a drag went on ([FaceMesh.passing]). */
     val passing: Boolean by lazy { faces.any { it.passing } }
 }
+
+/**
+ * The [body] a mesher divided the edges of at [rule], its settings, with the edges of other loops [beside] each: an
+ * edge's division turns on its curve, the surfaces of the faces it bounds and those of the edges beside it that come
+ * near it alone, so another body's mesh by the same rule takes the division of each edge for which they are the same.
+ */
+internal class Divided(val body: Body, val rule: List<Double>, val beside: Map<Edge, List<Edge>>)
 
 /** How a mesh is [source] moved by the rigid [transform]. */
 class MeshMotion(val source: BodyMesh, val transform: Transform)
@@ -156,10 +171,10 @@ class Tessellator(
      */
     fun mesh(body: Body, previous: BodyMesh? = null, passing: Boolean = false): Outcome<BodyMesh> = outcomeOf {
         refusingFaults(emptyList(), MESH_FAULT) {
-            val rims = Rims(body)
+            val rims = Rims(body, previous)
             val kept = previous?.let { Kept(it, passing) }
             val faces = tasks.all(body.faces.map { face -> { outcomeOf { kept?.of(face, rims) ?: meshed(face, rims) } } })
-            BodyMesh(faces.map { it.orFail() }, body.edges.map { edge -> EdgePolyline(edge, rims.points(edge)) })
+            BodyMesh(faces.map { it.orFail() }, body.edges.map { edge -> EdgePolyline(edge, rims.points(edge)) }, rims.divided())
         }
     }
 
@@ -181,6 +196,8 @@ class Tessellator(
         /** [face]'s mesh as [previous] had it, or that patched, or null where no face there was the same or near it. */
         fun of(face: Face, rims: Rims): FaceMesh? {
             val alike = bySurface[face.surface]?.filter { it.face.forward == face.forward } ?: return null
+            // The very face, its edges divided as they were, is its mesh before: its points need no comparing.
+            alike.firstOrNull { old -> old.face === face && face.edges.all { points[it] === rims.points(it) } }?.let { return it }
             val rim = face.edges.map(rims::points).toSet()
             return alike.firstOrNull { old -> old.face.edges.map { points[it] }.toSet() == rim }
                 ?.let { FaceMesh(face, it.positions, it.normals, it.triangles, it.passing, it.laid?.on(face)) }
@@ -207,11 +224,51 @@ class Tessellator(
     }
 
     /**
+     * The edges [beside] [edge], those of the other loops of each face it bounds, that may come within a gap's reach of
+     * it, meeting it at no corner ([Rims.nearest]).
+     */
+    private fun nearIn(beside: Map<Edge, List<Edge>>, edge: Edge): List<Edge> {
+        val reach = chordTolerance / GAP_SHARE
+        val corners = setOf(edge.startVertex, edge.endVertex)
+        return beside[edge].orEmpty().filter { other ->
+            other !== edge && other.startVertex !in corners && other.endVertex !in corners && other.bounds.overlaps(edge.bounds, reach)
+        }
+    }
+
+    /** What divides an edge besides its curve and the faces it bounds: the mesh's settings. */
+    private val rule = listOf(chordTolerance, maxTurn, longestSide, normalTurn)
+
+    /**
      * The edges of one body divided for its mesh, each once however many faces it bounds: both faces' meshes and the
      * edge's own line run through the same points, and a curve dear to divide is asked once. An edge is divided when
      * the first face that it bounds asks, and the other waits for it where the two are meshed side by side.
      */
-    private inner class Rims(body: Body) {
+    private inner class Rims(private val body: Body, previous: BodyMesh? = null) {
+        /**
+         * The divisions [previous] has of this body's edges that it divided by the same [rule] where nothing an edge's
+         * division turns on differs: the surfaces of the faces it bounds, and the edges of their other loops that come
+         * near it ([near]). Each of those is divided as it was: an edit of one face divides the edges round what it
+         * changed, not every edge of the faces it touched, nor the body's.
+         */
+        private val kept: Map<Edge, List<Vec3>> by lazy { keptOf(previous) }
+
+        private fun keptOf(previous: BodyMesh?): Map<Edge, List<Vec3>> = previous?.divided?.takeIf { it.rule == rule }?.let { before ->
+            val then = before.body.facesOf
+            val now = body.facesOf
+            previous.edges.filter { line ->
+                val edge = line.edge
+                val was = then[edge] ?: return@filter false
+                val bounds = now[edge] ?: return@filter false
+                was.size == bounds.size && was.indices.all { was[it].surface === bounds[it].surface } &&
+                    nearIn(before.beside, edge).let { old ->
+                        near(edge).let {
+                            it.size == old.size &&
+                                it.indices.all { k -> it[k] === old[k] }
+                        }
+                    }
+            }.associate { it.edge to it.points }
+        }.orEmpty()
+
         /**
          * Where an edge passes through a point one of its faces' surfaces closes to, between its ends: the edge is divided
          * there, so the face's chart has the point, which has no u of its own, among its points.
@@ -222,7 +279,9 @@ class Tessellator(
         }.groupBy({ it.first }, { it.second })
 
         private val pieces: Map<Edge, Lazy<Double>> = body.edges.associateWith { edge -> lazy { counted(edge) } }
-        private val points: Map<Edge, Lazy<List<Vec3>>> = body.edges.associateWith { edge -> lazy { placed(edge) } }
+        private val points: Map<Edge, Lazy<List<Vec3>>> = body.edges.associateWith { edge ->
+            lazy { kept[edge] ?: placed(edge).also { MeshWork.dividedOne() } }
+        }
         private val measured: Map<Edge, Lazy<BSplineCurve.Chords>?> = body.edges.associateWith { edge ->
             (edge.curve as? BSplineCurve)?.let { curve -> lazy { curve.Chords(edge.start, edge.end, chordsOf(edge)) } }
         }
@@ -235,6 +294,12 @@ class Tessellator(
             }
         }.groupBy({ it.first }, { it.second }).mapValues { (_, others) -> others.flatten().distinct() }
         private val fineness: Map<Edge, Lazy<Fineness>> = body.edges.associateWith { edge -> lazy { nearest(edge) } }
+
+        /** The edges of the other loops of the faces [edge] bounds that may come within a gap's reach of it ([nearest]). */
+        private fun near(edge: Edge): List<Edge> = nearIn(besideOf, edge)
+
+        /** What [mesh] tells a later mesh of how this body's edges were divided. */
+        fun divided(): Divided = Divided(body, rule, besideOf)
 
         /** How finely [edge] is divided: within the mesh's tolerance, or finer where it runs near another loop of a face it bounds. */
         private fun finenessOf(edge: Edge): Fineness = fineness.getValue(edge).value
@@ -253,10 +318,7 @@ class Tessellator(
          */
         private fun nearest(edge: Edge): Fineness {
             val reach = chordTolerance / GAP_SHARE
-            val corners = setOf(edge.startVertex, edge.endVertex)
-            val others = besideOf[edge].orEmpty().filter { other ->
-                other !== edge && other.startVertex !in corners && other.endVertex !in corners && other.bounds.overlaps(edge.bounds, reach)
-            }
+            val others = near(edge)
             if (others.isEmpty()) return Fineness(chordTolerance, longestSide)
             // Only a sample within the reach of the other edge's box can come nearer it than the reach, and a gap as far
             // as that is no gap: a face's outline edge whose box holds its holes had each of its samples measured

@@ -328,7 +328,7 @@ class BSplineWorkTest {
             val body = longWallPrism(pieces)
             val (curves, surfaces) = evaluations(body) { assertEquals(emptyList(), BodyCheck.findings(body)) }
             assertTrue(curves <= CHECKED_ALONG * pieces, "the edges of $pieces pieces took $curves evaluations")
-            assertTrue(surfaces <= CHECKED_ACROSS * pieces, "the wall of $pieces pieces took $surfaces evaluations")
+            assertTrue(surfaces <= CHECKED_ACROSS * pieces + SOUGHT_ACROSS, "the wall of $pieces pieces took $surfaces evaluations")
         }
     }
 
@@ -471,6 +471,13 @@ class BSplineWorkTest {
 
         /** Evaluations of the wall to each piece when checking, at most: a search at each point its boundary is drawn through. */
         const val CHECKED_ACROSS = 15L
+
+        /**
+         * Evaluations of the wall where each of its four edges is sought on between the points it is gauged at, for
+         * where it strays furthest from it ([dittocad.kernel.topology.furthestOff]), at most: the same few each, 117 in
+         * all, however many pieces it has.
+         */
+        const val SOUGHT_ACROSS = 160L
 
         const val RADIUS = 2.0
 

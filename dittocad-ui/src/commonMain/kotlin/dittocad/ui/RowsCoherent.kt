@@ -47,7 +47,7 @@ internal fun Part.coherent(order: ScopeOrder?, applied: List<Selection>): List<S
     while (listed.size < applied.size) {
         val next = followers.removeLastOrNull() ?: free.removeFirstOrNull() ?: break
         listed += next
-        val released = neededBy[next].orEmpty().filter { row -> waiting.merge(row, -1, Int::plus) == 0 }
+        val released = neededBy[next].orEmpty().filter { row -> (waiting.getValue(row) - 1).also { waiting[row] = it } == 0 }
         released.sortedByDescending { at.getValue(it) }.forEach { followers.addLast(it) }
     }
     // A cycle the order broke leaves rows unlisted: they keep their places after the rest.

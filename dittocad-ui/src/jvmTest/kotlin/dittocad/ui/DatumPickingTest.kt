@@ -19,13 +19,13 @@ import androidx.compose.ui.test.performMouseInput
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Anchor
 import dittocad.model.document.ConstructionFeature
-import dittocad.model.evaluation.point
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.point
 import dittocad.viewport.VertexKey
 import kotlin.math.abs
 import kotlin.math.roundToInt

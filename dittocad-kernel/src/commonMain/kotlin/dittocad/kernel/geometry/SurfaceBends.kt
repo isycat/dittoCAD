@@ -106,11 +106,31 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
             val sharpest = coarse.flatten().maxOfOrNull { if (it.bend.isNaN()) 0.0 else it.bend } ?: 0.0
             val even = { gap: Double, other: Double -> if (sharpest > 0.0 && other > 0.0) ceil(gap / other) else 1.0 }
             val steps = { gap: Double, other: Double -> maxOf(ceil(gap * sharpest), even(gap, other)).toInt().coerceIn(1, FINER) }
-            val (stepsU, stepsV) = steps(gapU, gapV) to steps(gapV, gapU)
+            val (stepsU, stepsV) = within(us.size, vs.size, steps(gapU, gapV), steps(gapV, gapU))
             if (stepsU == 1 && stepsV == 1) return SurfaceBends(coarse.flatten(), maxOf(gapU, gapV), bendAt)
             val fine = bendsOver(finer(us, stepsU), finer(vs, stepsV))
             return SurfaceBends(fine.flatten(), gaps(fine).let { maxOf(it.first, it.second) }, bendAt)
         }
+
+        /**
+         * [stepsU] and [stepsV] steps between each two of [us] and [vs] samples, fewer where the points they make
+         * would be more than [MOST_BENDS]: each as far fewer as the other, never fewer than one. Read more coarsely,
+         * each point stands for the surface further about it and the bound it gives is more, never less: searches
+         * there work more finely than they need, never too coarsely. A file's spline of a few hundred samples each
+         * way, read sixteen times as finely each way, made tens of millions of points and stopped a clash search of
+         * the whole assembly with no memory left (MiniSB, 2026-11-21).
+         */
+        private fun within(us: Int, vs: Int, stepsU: Int, stepsV: Int): Pair<Int, Int> {
+            val points = { u: Int, v: Int -> ((us - 1).toLong() * u + 1) * ((vs - 1).toLong() * v + 1) }
+            var (u, v) = stepsU to stepsV
+            while (points(u, v) > MOST_BENDS && (u > 1 || v > 1)) {
+                if (u >= v && u > 1) u-- else v--
+            }
+            return u to v
+        }
+
+        /** The most points the bends are read at more finely than the surface's own spread. */
+        private const val MOST_BENDS = 65_536L
 
         /** The furthest apart two neighbours of [bends] lie, along its rows and along its columns. */
         private fun gaps(bends: List<List<Bend>>): Pair<Double, Double> {
