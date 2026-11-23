@@ -14,6 +14,7 @@ import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
+import dittocad.model.document.Feature
 import dittocad.model.document.Part
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.locatingFace
@@ -23,8 +24,12 @@ import dittocad.model.document.rotatingFace
 import dittocad.model.document.rotationHolderOf
 import dittocad.model.document.rotationsOf
 import dittocad.model.evaluation.Locating
+import dittocad.model.evaluation.OwnMotion
+import dittocad.model.evaluation.TurnedSlide
 import dittocad.model.evaluation.levelFor
 import dittocad.model.evaluation.middleOf
+import dittocad.model.evaluation.motionIn
+import dittocad.model.evaluation.turnedSlideOf
 
 /*
  * A face's own place, as a move sets it (Model: attributes): its location, carried whole, and its rotation about a line,
@@ -44,12 +49,37 @@ internal fun Session.faceOf(mover: Mover.Face): Pair<BodyId, Face>? {
 private fun Session.scopeOf(part: Part, mover: Mover.Face): ElementId? =
     part.locationHolderOf(mover.face, mover.body)?.element ?: part.levelFor(FaceMoveFeature(mover.face, "0 mm"), view.editing, evaluation)
 
-/** [mover]'s location in [document], in the view's coordinates. */
+/**
+ * [mover]'s location in [document], in the view's coordinates: how far it moves the face's middle, which for a face its
+ * holder turns as well is as far as the turned face slides ([TurnedSlide]).
+ */
 internal fun Session.faceLocationIn(document: Document, mover: Mover.Face): Vec3 {
     val part = document.partsById[active] ?: return Vec3.ZERO
     val values = evaluation.parameters.inScope
-    val written = part.locationHolderOf(mover.face, mover.body)?.locationOf(mover.face)?.location ?: return Vec3.ZERO
-    return Locating.frameOf(part, scopeOf(part, mover), values).direction(Locating.vectorOf(written, Dimension.LENGTH, values))
+    val holder = part.locationHolderOf(mover.face, mover.body)
+    val written = holder?.locationOf(mover.face)?.location ?: return Vec3.ZERO
+    val location = Locating.vectorOf(written, Dimension.LENGTH, values)
+    return slideOf(part, mover, holder)?.moveOf(location) ?: carryOf(part, mover, holder).carry.direction(location)
+}
+
+/** How a location moves [mover]'s face where [holder] turns it as well, as the run measures it; null where it does not. */
+private fun Session.slideOf(part: Part, mover: Mover.Face, holder: Feature?): TurnedSlide? {
+    val values = evaluation.parameters.inScope
+    val scope = Locating.frameOf(part, scopeOf(part, mover), values)
+    return holder?.turnedSlideOf(mover.face, mover.body, scope, evaluation)
+}
+
+/**
+ * What carries a place written in [holder], [mover]'s face's location or a line it turns about, to the view: where the
+ * scope it is read in stands, then where [holder]'s own location, rotation and reflection take what it makes, as the
+ * run carries the face it moves or turns ([motionIn]): a grown holder's growth too, so a face moved as far as it is
+ * dragged is moved as many times less far as the holder makes it.
+ */
+private fun Session.carryOf(part: Part, mover: Mover.Face, holder: Feature?): OwnMotion {
+    val values = evaluation.parameters.inScope
+    val scope = Locating.frameOf(part, scopeOf(part, mover), values)
+    val own = holder?.motionIn(scope, values, evaluation.bodies, evaluation.datums) ?: OwnMotion.NONE
+    return own.from(scope)
 }
 
 /** Where [mover] stands in [document] from where it stands now, as the part is made: carried by its location's change. */
@@ -72,8 +102,12 @@ internal fun Session.faceMoved(document: Document, mover: Mover.Face, by: Vec3):
     val part = document.partsById[active] ?: return document
     val values = evaluation.parameters.inScope
     val scope = scopeOf(part, mover)
-    val now = faceLocationIn(document, mover) + by
-    val own = Locating.frameOf(part, scope, values).inverse().direction(now)
+    val holder = part.locationHolderOf(mover.face, mover.body)
+    val written = holder?.locationOf(mover.face)?.location?.let { Locating.vectorOf(it, Dimension.LENGTH, values) } ?: Vec3.ZERO
+    // A face its holder turns as well goes as far as its turned face slides; else as far as its location carries it.
+    val own = slideOf(part, mover, holder)?.let { slide ->
+        if (by.length == 0.0) written else slide.shiftFor(by, listOf(by.normalized()))?.let { written + it }
+    } ?: carryOf(part, mover, holder).back.direction(faceLocationIn(document, mover) + by)
     val location = FaceLocation(mover.face, Locating.lengthsWritten(own), mover.body)
     return document.updatingPart(active) { it.locatingFace(location, scope) }
 }
@@ -86,7 +120,7 @@ internal fun Session.faceTurned(document: Document, mover: Mover.Face, about: Li
     val part = document.partsById[active] ?: return document
     val values = evaluation.parameters.inScope
     val scope = scopeOf(part, mover)
-    val own = Locating.frameOf(part, scope, values).inverse()
+    val own = carryOf(part, mover, part.rotationHolderOf(mover.face, null, mover.body)).back
     val origin = own.point(about.origin)
     val direction = own.direction(about.direction).normalized()
     val axis = RotationAxis.Fixed(listOf(origin.x, origin.y, origin.z), listOf(direction.x, direction.y, direction.z))

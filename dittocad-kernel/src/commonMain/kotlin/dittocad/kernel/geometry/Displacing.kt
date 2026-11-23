@@ -129,6 +129,10 @@ internal object DisplacingWork {
     /** How many knots have been put into nets, one row or column of control points remade for each. */
     @Volatile
     var knots = 0L
+
+    /** How many control points of curves have been remade by knots put into them. */
+    @Volatile
+    var curvePoints = 0L
 }
 
 /**
@@ -239,8 +243,7 @@ private fun BSplineSurface.withKnotAlongUAt(t: Double): BSplineSurface {
 private const val KNOT_ROUNDING = 1e-12
 
 /** This curve with a knot more at the middle of each of its pieces: the same points over the same parameters, of a finer net. */
-internal fun BSplineCurve.halved(): BSplineCurve =
-    knots.distinct().zipWithNext().map { (a, b) -> (a + b) / 2 }.fold(this) { curve, t -> curve.withKnot(t) }
+internal fun BSplineCurve.halved(): BSplineCurve = withKnots(knots.distinct().zipWithNext().map { (a, b) -> (a + b) / 2 })
 
 /**
  * This curve, clamped, one degree higher: the same points over the same parameters. Its pieces are parted first where
@@ -252,7 +255,7 @@ internal fun BSplineCurve.raised(): BSplineCurve {
     val p = degree
     check(knots.take(p + 1).distinct().size == 1 && knots.takeLast(p + 1).distinct().size == 1) { "only a clamped curve is raised" }
     val inner = knots.distinct().drop(1).dropLast(1)
-    val parted = inner.fold(this) { curve, t -> (curve.knots.count { it == t } until p).fold(curve) { c, _ -> c.withKnot(t) } }
+    val parted = withKnots(inner.flatMap { t -> List(maxOf(p - knots.count { it == t }, 0)) { t } })
     val lifted = parted.points.indices.map { i -> (parted.weights?.get(i) ?: 1.0).let { w -> parted.points[i] * w to w } }
     val raised = (0..inner.size).flatMap { piece ->
         val bezier = lifted.subList(piece * p, piece * p + p + 1)
@@ -300,18 +303,68 @@ internal fun joinedEnds(before: BSplineCurve?, middle: BSplineCurve, after: BSpl
 internal val BSplineCurve.clamped: Boolean
     get() = knots.take(degree + 1).distinct().size == 1 && knots.takeLast(degree + 1).distinct().size == 1
 
-/** This curve with one knot more at [t], inside a piece of it (Boehm), its control points remade in their weights' space. */
-private fun BSplineCurve.withKnot(t: Double): BSplineCurve {
-    val lifted = points.indices.map { i -> (weights?.get(i) ?: 1.0).let { points[i] * it to it } }
-    val remade = Basis(degree, knots).inserting(t).mapIndexed { i, share ->
-        val (here, before) = lifted.getOrNull(i).takeIf { share > 0.0 } to lifted.getOrNull(i - 1).takeIf { share < 1.0 }
-        when {
-            before == null -> checkNotNull(here)
-            here == null -> before
-            else -> here.first * share + before.first * (1.0 - share) to here.second * share + before.second * (1.0 - share)
+/**
+ * This curve with a knot more at each of [ts] in turn, each inside a piece of it (Boehm), its control points remade in
+ * their weights' space: the knots and points are remade in place, one knot after another, and the curve made once at the
+ * end. Halving a file's edge of hundreds of pieces made a basis and a curve for each knot, the most of a corner's move.
+ */
+private fun BSplineCurve.withKnots(ts: List<Double>): BSplineCurve {
+    if (ts.isEmpty()) return this
+    val knots = this.knots.toMutableList()
+    var points = this.points
+    var weights = this.weights
+    for (t in ts) {
+        val count = knots.size - degree - 1
+        val piece = spanOf(knots, count, t)
+        val share = { i: Int -> (t - knots[i]) / (knots[i + degree] - knots[i]) }
+        val rational = weights
+        if (rational == null) {
+            // Unweighted, the points before the piece and after it are kept as they are; those of it are remade.
+            DisplacingWork.curvePoints += degree
+            val remade = (piece - degree + 1..piece).map { i ->
+                val s = share(i)
+                // A knot put in where one is already leaves the points it does not part as they were.
+                when {
+                    s >= 1.0 -> points[i]
+                    s > 0.0 -> (points[i] * s + points[i - 1] * (1.0 - s)) / (s + (1.0 - s))
+                    else -> points[i - 1]
+                }
+            }
+            points = points.subList(0, piece - degree + 1) + remade + points.subList(piece, points.size)
+        } else {
+            DisplacingWork.curvePoints += points.size + 1
+            val lifted = points.indices.map { i -> rational[i].let { points[i] * it to it } }
+            val remade = (0..count).map { i ->
+                when {
+                    i <= piece - degree -> lifted[i]
+                    i > piece -> lifted[i - 1]
+                    else -> share(i).let { s ->
+                        val (here, before) = lifted[i] to lifted[i - 1]
+                        when {
+                            s >= 1.0 -> here
+                            s > 0.0 -> here.first * s + before.first * (1.0 - s) to here.second * s + before.second * (1.0 - s)
+                            else -> before
+                        }
+                    }
+                }
+            }
+            points = remade.map { (p, w) -> p / w }
+            weights = remade.map { it.second }
         }
+        knots.add(knots.indexOfFirst { it > t }.takeIf { it >= 0 } ?: knots.size, t)
     }
-    return BSplineCurve(degree, (knots + t).sorted(), remade.map { (p, w) -> p / w }, weights?.let { remade.map { it.second } })
+    return BSplineCurve(degree, knots, points, weights)
+}
+
+/** The piece [t] lies in, as the index of the knot it starts at, among [knots] of [count] functions ([Basis.span]). */
+private fun BSplineCurve.spanOf(knots: List<Double>, count: Int, t: Double): Int {
+    var low = degree
+    var high = count
+    while (high - low > 1) {
+        val middle = (low + high) / 2
+        if (knots[middle] <= t) low = middle else high = middle
+    }
+    return low
 }
 
 /**

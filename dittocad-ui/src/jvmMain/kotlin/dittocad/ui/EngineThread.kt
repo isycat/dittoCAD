@@ -31,6 +31,10 @@ class EngineThread(
 
     override val hasBesides: Boolean get() = true
 
+    // Half the processors, the rest left to the engine and the view, and no more than four: each holds copies of the
+    // parts it asks about.
+    override val behindWidth: Int get() = (PROCESSORS / 2).coerceIn(1, MOST_BEHIND)
+
     override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = handed(work, done, besides)
 
     override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) = handed(work, done, behind)
@@ -75,6 +79,9 @@ class EngineThread(
 
         /** The name of the thread that works out what nobody waits on, as where parts clash. */
         const val BEHIND = "dittoCAD clashes"
+
+        /** The most pieces of work behind everything else run side by side ([behindWidth]). */
+        private const val MOST_BEHIND = 4
 
         // A thread of its own at the least priority: its work never takes a core the window or the engine wants.
         private fun idle(name: String): Executor = Executors.newSingleThreadExecutor {

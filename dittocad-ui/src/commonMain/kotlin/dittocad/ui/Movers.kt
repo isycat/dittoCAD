@@ -14,7 +14,10 @@ import dittocad.model.document.standsAsMade
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Locating
-import dittocad.model.evaluation.ownMotionIn
+import dittocad.model.evaluation.OwnMotion
+import dittocad.model.evaluation.middleMadeBy
+import dittocad.model.evaluation.middleMadeWithin
+import dittocad.model.evaluation.motionIn
 import kotlin.math.abs
 
 /**
@@ -47,7 +50,7 @@ internal class PlacesKept {
     private val places = HashMap<Mover, Transform>()
 
     // By the feature's id's text: as an id, it was boxed to ask.
-    private val motions = HashMap<String, Transform?>()
+    private val motions = HashMap<String, OwnMotion?>()
 
     /** How many places and motions have been found rather than kept. */
     var found = 0L
@@ -70,7 +73,7 @@ internal class PlacesKept {
         places[mover] = it
     }
 
-    fun motion(feature: FeatureId, find: () -> Transform?): Transform? {
+    fun motion(feature: FeatureId, find: () -> OwnMotion?): OwnMotion? {
         if (feature.value in motions) return motions[feature.value]
         return find().also {
             found++
@@ -104,14 +107,15 @@ internal fun Session.locatedOf(document: Document, mover: Mover): Located? {
 }
 
 /**
- * How [feature]'s reflection and its own location and rotation carry what it makes, in the part's coordinates, as the
- * run places it and solves the links holding its sizes ([ownMotionIn]); null where it is grown.
+ * How [feature]'s reflection, its growth and its own location and rotation carry what it makes, in the part's
+ * coordinates, as the run places it and solves the links holding its sizes ([motionIn]); null where its mirror plane is
+ * not there or its scale is no number.
  */
-internal fun Session.ownMotionOf(feature: FeatureId): Transform? =
+internal fun Session.ownMotionOf(feature: FeatureId): OwnMotion? =
     view.placesKept.of(document, active, evaluation.parameters.inScope).motion(feature) {
         val made = part.featureOrNull(feature) ?: return@motion null
         val values = evaluation.parameters.inScope
-        made.ownMotionIn(Locating.frameOf(part, made.element, values), values, evaluation.bodies, evaluation.datums)
+        made.motionIn(Locating.frameOf(part, made.element, values), values, evaluation.bodies, evaluation.datums)
     }
 
 /**
@@ -213,10 +217,15 @@ internal fun Session.standingOf(mover: Mover): Pair<List<String>, List<String>>?
     else -> locatedOf(centred(document, mover), mover)?.let { it.location to it.rotation }
 }
 
-/** The middle of what [mover] holds, as drawn, to the micrometre; null where it holds nothing drawn. */
-private fun Session.middleOf(mover: Mover): Vec3? =
-    bodiesOf(listOf(mover)).mapNotNull { evaluation.bodies[it]?.bounds }.reduceOrNull { all, box -> all.union(box) }
-        ?.let { (it.min + it.max) * HALF }?.let { Vec3(roundedMm(it.x), roundedMm(it.y), roundedMm(it.z)) }
+/**
+ * The middle of what [mover], a volume or an element, holds, as drawn, to the micrometre; null where it holds nothing
+ * drawn. The run finds it so too ([middleMadeBy], [middleMadeWithin]), so the two give it the same origin.
+ */
+private fun Session.middleOf(mover: Mover): Vec3? = when (mover) {
+    is Mover.Volume -> middleMadeBy(mover.feature, evaluation.bodies)
+    is Mover.Element -> middleMadeWithin(part, mover.element, evaluation.bodies)
+    is Mover.Part, is Mover.Face -> null
+}
 
 /**
  * [document] with [mover], where it stands as it was made, given its middle for its origin, its location following,
@@ -227,13 +236,8 @@ internal fun Session.centred(document: Document, mover: Mover): Document {
     return middleOf(mover)?.let { originSet(document, mover, it) } ?: document
 }
 
-private fun roundedMm(length: Double) = kotlin.math.round(length * MICRONS) / MICRONS
-
 /** Where scope [element] stands from the part's zero: the point its own zero is carried to. */
 internal fun Evaluation.offsetOf(element: ElementId?): Vec3 = frameOf(element).point(Vec3.ZERO)
-
-private const val HALF = 0.5
-private const val MICRONS = 1000.0
 
 // Two numbers this near, in millimetres or radians, are one: a number not moved keeps how it is written.
 private const val SAME = 1e-9

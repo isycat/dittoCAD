@@ -250,10 +250,7 @@ internal class Arrangement(
         if (regions.size == 1) return listOf(Face(face.surface, face.forward, regions.single(), face.name, face.origins))
         val named = regions.map { loops ->
             val bounding = loops.flatMap { loop -> loop.coedges.flatMap { cutters[face to it.edge].orEmpty() } }
-                .distinct()
-                .sorted()
-                .joinToString(",", "[", "]")
-            Face(face.surface, face.forward, loops, FaceName("${face.name}~$bounding"), face.origins)
+            Face(face.surface, face.forward, loops, pieceName(face.name, bounding), face.origins)
         }
         return disambiguated(named)
     }
@@ -763,6 +760,10 @@ private fun overlap(a: Aabb, b: Aabb): Aabb {
 private const val OVERLAP_MARGIN = 0.01
 private const val OVERLAP_FLOOR = 1e-3
 
+/** The name of a piece of the face named [of] that faces named [cutters] part from the rest, as a Boolean names it. */
+internal fun pieceName(of: FaceName, cutters: List<FaceName>): FaceName =
+    FaceName("$of~${cutters.distinct().sorted().joinToString(",", "[", "]")}")
+
 /** Whether two faces lie on one surface over both their extents. */
 internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
     val at = a.edges.first().startVertex.position
@@ -774,7 +775,7 @@ internal fun coincident(a: Face, b: Face, tolerance: Tolerance): Boolean {
 }
 
 /** Gives faces that would share a name an index, ordered by position so the same model numbers them the same way. */
-private fun disambiguated(faces: List<Face>): List<Face> = faces.groupBy { it.name }.flatMap { (name, same) ->
+internal fun disambiguated(faces: List<Face>): List<Face> = faces.groupBy { it.name }.flatMap { (name, same) ->
     if (same.size == 1) {
         same
     } else {

@@ -142,6 +142,13 @@ class Evaluator(
     /** Features computed rather than taken from the cache, over this evaluator's lifetime. */
     val computations: Int get() = computedByGoneParts + parts.values.sumOf { it.did.computations }
 
+    /**
+     * How many times a part was run, over this evaluator's lifetime: once per evaluation, and once more each time the
+     * links made by snapping put what it holds otherwise than it is written, all they place anew at a time.
+     */
+    var partRuns: Int = 0
+        private set
+
     /** Of [computations], those made of chains apart, ahead of the evaluations that took them: all of them on a part first opened. */
     val computedAhead: Int get() = aheadByGoneParts + parts.values.sumOf { it.did.ahead }
 
@@ -290,6 +297,7 @@ class Evaluator(
         val made = document.sourceOf(part)
         val solving = Solving.of(document, made, writes)
         return placedSolved(document.part(made), solving) { part, placing ->
+            partRuns++
             evaluate(part, document.parametersAbove(made), document.linkReads(made), passing, placing, superseded)
         }
     }
@@ -449,7 +457,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             end.inOrder,
             spaceSketchesOf(part, scope.inScope, end.bodies),
             end.joins,
-            run.solver.heldAmong(end.bodies, end.outcomes),
+            run.solver.heldAmong(end.bodies, end.outcomes, part),
         )
     }
 
@@ -923,20 +931,21 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             outcomes[id] = FeatureOutcome.Failed(problem)
             problems += problem
         }
-        val waiting = Waiting(this, run, outside)
+        val waiting = Waiting(this, run, outside, element)
         steps.forEach { step ->
             when (step) {
                 is OrderStep.Include -> {
-                    waiting.settle()
-                    run.solver.placedAmong(run.part.element(step.element), bodies)
-                    elementResult(step.element, run, outsideFor(step.element, run, outside)).let { made ->
-                        include(step.element, made)
-                        left(step, made.leads, { made.bodies.keys }) { ++states }
-                    }
+                    // An element its links place anew is left out, and so is every one after it, while the run looks for
+                    // more to place or make anew together: what it makes meanwhile would be made again.
+                    val made = run.solver.includedAmong(run.part.element(step.element), run.part, waiting::settle to { bodies }) {
+                        elementResult(step.element, run, outsideFor(step.element, run, outside))
+                    } ?: return@forEach
+                    include(step.element, made)
+                    left(step, made.leads, { made.bodies.keys }) { ++states }
                 }
                 is OrderStep.Apply -> {
-                    // A feature of the part's own scope a link holds to a place made before it is applied as the link puts it.
-                    val feature = run.solver.solvedAmong(run.feature(step.feature), bodies)
+                    // A feature a link holds to a place made before it is applied as the link puts it, or left out.
+                    val feature = run.solver.solvedAmong(run.feature(step.feature), bodies) ?: return@forEach
                     // A cutting plane that could not be placed splits nothing; its outcome already says why. A plane on a
                     // face is placed as it applies.
                     val unplaced = feature.definition is ConstructionFeature && feature.planeOn == null &&
@@ -946,6 +955,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 }
             }
         }
+        run.solver.ending(element)
         waiting.settle()
         element?.let { addingAll(run.part.element(it), run.part, tolerance) }
     }
@@ -958,7 +968,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * is what the order makes where the cuts held and those let past them take from the volumes clear of each other,
      * which [settle] holds them to.
      */
-    private inner class Waiting(private val ledger: Ledger, private val run: Run, private val outside: Outside) {
+    private inner class Waiting(private val ledger: Ledger, private val run: Run, private val outside: Outside, val scope: ElementId?) {
         /** A cut held back as [given] decided it where it stood in the order. */
         private inner class Held(val feature: Feature, val given: String)
 
@@ -1020,6 +1030,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * does not, the evaluation is [OutOfPlace].
          */
         fun settle() {
+            // No cut is applied while the run looks for what to place anew: it ends here with them placed.
+            run.solver.placedAnew(scope)
             if (held.isEmpty()) return
             val tools = held.mapIndexed { at, cut ->
                 val given = ledger.givenOf(cut.feature, run, outside)
@@ -1059,7 +1071,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             it in run.parameters
         }.distinct().sorted().map { "$it=${run.parameters.getValue(it).key}" }
         // What it sweeps, and where the links holding what it holds reach around it.
-        val swept = features.flatMap(run::sketchesOf).mapNotNull { sketch -> run.sketches[sketch]?.key } + run.solver.readWithin(features)
+        val swept = features.flatMap(run::sketchesOf).mapNotNull { sketch -> run.sketches[sketch]?.key } +
+            run.solver.readWithin(features, run.part.elements.filter { it.id in inside && it.id != element })
         // Faces linked outside the element are read from the bodies around it, as they are now.
         val around = features.flatMap(run::linksRead).map { it.body }.filter { it in outside.bodies }.distinct().sorted()
             .map { "$it=${outside.identities[it]}" }
@@ -1132,7 +1145,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         result.made.datum?.let { run.datums[feature.id] = it }
         did.targetsTold += (result.made.outcome as? FeatureOutcome.Done)?.targets?.decisions?.size ?: 0
         record(feature.id, result.made.among(bodies.keys, feature), "${result.key.hashCode()}")
-        run.solver.madeAmong(feature, bodies)
+        run.solver.madeAmong(feature, bodies, result.made.bodies.keys)
         left(OrderStep.Apply(feature.id), result.leads, { result.made.bodies.keys + result.made.removed }) { ++states }
         used += result.key
         givens[feature.id] = given

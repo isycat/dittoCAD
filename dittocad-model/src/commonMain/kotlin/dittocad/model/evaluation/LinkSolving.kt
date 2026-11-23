@@ -24,6 +24,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SnapLink
 import dittocad.model.document.locationHolderOf
+import dittocad.model.document.standsAsMade
 import dittocad.numbers.Notation
 import kotlin.math.abs
 
@@ -44,13 +45,13 @@ class Solving(
     fun without(features: Set<FeatureId>, elements: Set<ElementId> = emptySet()): Solving =
         Solving(links - features, writes, this.elements - elements, placed - elements, anew - features, settable.without(features))
 
-    /** These, with [element] placed, or [feature] made anew, as its links put it, or the parameters [setting] says set. */
-    fun placing(element: Element?, feature: Feature?, setting: Pair<FeatureId, Map<String, String>>? = null): Solving = Solving(
+    /** These, with [elements] placed, or [features] made anew, as their links put them, or the parameters [setting] says set. */
+    fun placing(elements: List<Element>, features: List<Feature>, setting: Pair<FeatureId, Map<String, String>>? = null): Solving = Solving(
         links,
         writes,
-        elements,
-        placed + listOfNotNull(element).associateBy { it.id },
-        anew + listOfNotNull(feature).associateBy { it.id },
+        this.elements,
+        placed + elements.associateBy { it.id },
+        anew + features.associateBy { it.id },
         setting?.let { (by, values) -> settable.setting(by, values) } ?: settable,
     )
 
@@ -122,35 +123,101 @@ internal class LinkSolver(
     /** The bodies of the part made before the element of its own scope included last: what is around what it holds. */
     private var around: Map<BodyId, Body> = emptyMap()
 
+    /** The elements links put otherwise than this run placed them, found so far: placed anew together. */
+    private val placingAnew = ArrayList<Element>()
+
+    /** The features within elements links put otherwise than they are written, found so far: made anew together. */
+    private val makingAnew = ArrayList<Feature>()
+
+    /** The scopes, null the part's own, left unfinished by what is placed or made anew within them. */
+    private val unfinished = HashSet<ElementId?>()
+
+    /** The scopes holding a feature to be made anew by what it made, which go on to their end, and the bodies it made. */
+    private val remade = HashSet<ElementId?>()
+    private val stale = HashSet<BodyId>()
+
     /**
-     * Element [element], to be included among [bodies], the bodies of the part made so far, where the links holding it
-     * put it. Where they put it otherwise than it stands, what it holds, placed before any feature applies, is placed
-     * anew: the run is [PlacedAnew].
+     * Element [element], to be included among [bodies], the bodies of its scope made so far, and for one within another
+     * element, those around that one, where the links holding it put it; whether it is left out of this run. What the
+     * run holds back to apply first, [settle] applies, unless its scope is unfinished. Where they put it otherwise than
+     * it stands, what it holds, placed before any feature applies, is to be placed anew, and its scope is unfinished:
+     * from then on the run leaves out each later element of that scope, looking only for more to place or make anew with
+     * it, until a step of the scope that is no element's comes ([placedAnew]).
      */
-    fun placedAmong(element: Element, bodies: Map<BodyId, Body>) {
-        if (element.parent == null) around = bodies
-        val links = solving.elements[element.id] ?: return
-        val (now, used) = placeMeeting(element, links, reachedAmong(bodies), solving.writes)
-        if (used.isEmpty()) return
-        if (now != element) throw PlacedAnew(element = now)
-        placedMet[element.id] = now to used
+    private fun placedAmong(element: Element, settle: () -> Unit, among: () -> Map<BodyId, Body>): Boolean {
+        val scope = element.parent
+        if (scope !in unfinished) settle()
+        val bodies = among()
+        if (scope == null) around = bodies
+        val links = solving.elements[element.id]?.takeIf { !reachesRemade(it) } ?: return scope in unfinished
+        val seen = if (scope == null) bodies else around + bodies
+        val (now, used) = placeMeeting(element, links, reachedAmong(seen, scope), solving.writes)
+        if (now != element && used.isNotEmpty()) {
+            placingAnew += now
+            unfinished += scope
+        }
+        if (scope !in unfinished && used.isNotEmpty()) placedMet[element.id] = now to used
+        return scope in unfinished
+    }
+
+    /**
+     * What [make] makes of element [element] of [part], to be included where [placedAmong] places it; null where it is left
+     * out. One left out of an unfinished scope is still made, to look within it for features to make anew, where it is
+     * not placed anew itself and a link holds a feature within it. Where what it holds is placed or made anew it is left
+     * unfinished, and with it the scope it is in.
+     */
+    fun <T : Any> includedAmong(element: Element, part: Part, placing: Pair<() -> Unit, () -> Map<BodyId, Body>>, make: () -> T): T? {
+        val leftOut = placedAmong(element, placing.first, placing.second)
+        val looks = placingAnew.none { it.id == element.id } &&
+            part.within(element.id).let { inside -> part.features.any { it.element in inside && it.id in solving.links } }
+        if (leftOut && !looks) return null
+        val made = try {
+            make()
+        } catch (_: LeftUnfinished) {
+            unfinished += element.parent
+            null
+        }
+        return made?.takeIf { !leftOut }
+    }
+
+    /**
+     * Ends the run's [scope], null the part's own, where it is unfinished or holds a feature to be made anew by what it
+     * made: an element's is [LeftUnfinished], for the scope around it to go on looking; the part's is made again with all
+     * found placed or made anew ([PlacedAnew]).
+     */
+    fun ending(scope: ElementId?) {
+        if (scope != null && (scope in unfinished || scope in remade)) throw LeftUnfinished()
+        if (scope in remade) throw PlacedAnew(placingAnew.toList(), makingAnew.toList())
+        placedAnew(scope)
+    }
+
+    /** Ends the run where [scope] is unfinished, to be made again with all found placed or made anew ([PlacedAnew]). */
+    fun placedAnew(scope: ElementId?) {
+        if (scope in unfinished) throw PlacedAnew(placingAnew.toList(), makingAnew.toList())
     }
 
     /**
      * [feature] as the links holding it put it, among [bodies], the bodies of its scope made so far, and for one within an
-     * element, those around the element. One within an element its links put otherwise is made anew from what the element
-     * holds as written ([PlacedAnew]): what the element makes is kept by what is within it.
+     * element, those around the element; null where it is left out. One within an element its links put otherwise is
+     * made anew from what the element holds as written: what the element makes is kept by what is within it. It is left
+     * out, its scope unfinished, and so is every later feature of that scope, the run only looking for more to make anew
+     * with it. A feature of the part's own scope, where that is unfinished, ends the run first ([placedAnew]).
      */
-    fun solvedAmong(feature: Feature, bodies: Map<BodyId, Body>): Feature {
-        val links = solving.links[feature.id] ?: return feature
-        val within = feature.element != null
-        val reached = reachedAmong(if (within) around + bodies else bodies, feature.element)
-        val meeting = feature.meeting(links, reached, solving.writes).takeIf { it.links.isNotEmpty() } ?: return feature
-        if (meeting.parameters.isNotEmpty()) throw parametersSet(feature.id, meeting.parameters)
-        if (within && meeting.feature != feature) throw PlacedAnew(feature = meeting.feature)
-        met[feature.id] = meeting
-        if (meeting.feature != feature) solved[feature.id] = meeting.feature
-        return meeting.feature
+    fun solvedAmong(feature: Feature, bodies: Map<BodyId, Body>): Feature? {
+        val scope = feature.element
+        if (scope == null) placedAnew(null)
+        val links = solving.links[feature.id]?.takeIf { !reachesRemade(it) } ?: return feature.takeIf { scope !in unfinished }
+        val reached = reachedAmong(if (scope != null) around + bodies else bodies, scope)
+        val meeting = feature.meeting(links, reached, solving.writes).takeIf { it.links.isNotEmpty() }
+        if (meeting != null && meeting.parameters.isNotEmpty()) throw parametersSet(feature.id, meeting.parameters)
+        if (scope != null && meeting != null && meeting.feature != feature) {
+            makingAnew += meeting.feature
+            unfinished += scope
+        }
+        if (scope in unfinished) return null
+        meeting?.let { met[feature.id] = it }
+        if (meeting != null && meeting.feature != feature) solved[feature.id] = meeting.feature
+        return meeting?.feature ?: feature
     }
 
     /**
@@ -166,30 +233,46 @@ internal class LinkSolver(
 
     /**
      * [feature], applied among [bodies] as for [solvedAmong], with the links holding what only it makes solved now that it
-     * has made it ([made]). Where they put it otherwise, it is made anew as they put it ([PlacedAnew]); where it is made
-     * anew so already and they would put it otherwise again, the run is [SolvedPlaceMoved], leaving them to the window.
+     * has made it ([made]), the bodies [making] among them. Where they put it otherwise, it is to be made anew as they put
+     * it: its scope goes on, links reaching what it made left for the run that makes it anew, and ends with every one
+     * found made anew together ([ending]). Where it is made anew so already and they would put it otherwise again, the
+     * run is [SolvedPlaceMoved], leaving them to the window.
      */
-    fun madeAmong(feature: Feature, bodies: Map<BodyId, Body>) {
-        val links = solving.links[feature.id] ?: return
+    fun madeAmong(feature: Feature, bodies: Map<BodyId, Body>, making: Set<BodyId>) {
+        val links = solving.links[feature.id]?.takeIf { !reachesRemade(it) } ?: return
         val reached = reachedAmong(if (feature.element != null) around + bodies else bodies, feature.element, applied = true)
         val made = feature.made(links, reached, solving.writes).takeIf { it.links.isNotEmpty() } ?: return
-        if (made.feature != feature) {
-            if (feature.id in solving.anew) throw SolvedPlaceMoved(setOf(feature.id))
-            throw PlacedAnew(feature = made.feature)
+        if (made.feature == feature) {
+            met[feature.id] = met[feature.id]?.let { Met(it.feature, it.links + made.links) } ?: made
+            return
         }
-        met[feature.id] = met[feature.id]?.let { Met(it.feature, it.links + made.links) } ?: made
+        if (feature.id in solving.anew) throw SolvedPlaceMoved(setOf(feature.id))
+        makingAnew += made.feature
+        remade += feature.element
+        stale += making
     }
 
+    /** Whether any of [links] reaches a body made by what is to be made anew: solved once that is. */
+    private fun reachesRemade(links: List<SnapLink>): Boolean =
+        stale.isNotEmpty() && links.any { link -> link.to.faces.any { it.body in stale } }
+
     /**
-     * What the links holding [features], within an element, read around it: where their places are, which the element's
-     * result is kept by as well as by what it holds. Each feature its links hold where it is written is met here: an
-     * element's result kept is not made again, so the run does not reach what it holds.
+     * What the links holding [features] and [elements], within an element, read around it: where their places are, which
+     * the element's result is kept by as well as by what it holds. Each its links hold where it is written is met here:
+     * an element's result kept is not made again, so the run does not reach what it holds.
      */
-    fun readWithin(features: List<Feature>): List<String> = features.flatMap { feature ->
+    fun readWithin(features: List<Feature>, elements: List<Element>): List<String> = features.flatMap { feature ->
         val links = solving.links[feature.id].orEmpty()
         if (links.isNotEmpty()) {
             feature.meeting(links, reachedAmong(around, feature.element), solving.writes)
                 .takeIf { it.links.isNotEmpty() && it.feature == feature && it.parameters.isEmpty() }?.let { met[feature.id] = it }
+        }
+        links.map { "${it.reached(around, parameters)?.first}" }
+    } + elements.flatMap { element ->
+        val links = solving.elements[element.id].orEmpty()
+        if (links.isNotEmpty()) {
+            placeMeeting(element, links, reachedAmong(around, element.parent), solving.writes)
+                .takeIf { (now, used) -> used.isNotEmpty() && now == element }?.let { placedMet[element.id] = it }
         }
         links.map { "${it.reached(around, parameters)?.first}" }
     }
@@ -197,9 +280,13 @@ internal class LinkSolver(
     /**
      * The links solved and the features changed to hold them, where [bodies], the part as made, has every place they
      * reached where it was when they were solved to it, and each feature changed was made, by its [outcomes]; where one
-     * is not, as a later feature moving the face a place is on leaves it, the run is [SolvedPlaceMoved].
+     * is not, as a later feature moving the face a place is on leaves it, the run is [SolvedPlaceMoved]. A feature or an
+     * element of [part] standing as made whose location a link holds is given its middle among [bodies] for its origin
+     * and placed anew where the link puts it from there ([PlacedAnew]), as the window's first drag of its handle places it.
      */
-    fun heldAmong(bodies: Map<BodyId, Body>, outcomes: Map<FeatureId, FeatureOutcome>): LinksSolved {
+    fun heldAmong(bodies: Map<BodyId, Body>, outcomes: Map<FeatureId, FeatureOutcome>, part: Part): LinksSolved {
+        val (features, elements) = centredAmong(bodies, part::featureOrNull) to elementCentredAmong(bodies, part)
+        if (features.isNotEmpty() || elements.isNotEmpty()) throw PlacedAnew(elements, features)
         val reached = reachedAmong(bodies, applied = true)
         val changed = solved + solving.anew.filterKeys { it in met }
         // A number solved that its feature cannot be made with, as a face moved past the faces round it, is left to the window.
@@ -209,13 +296,35 @@ internal class LinkSolver(
         }.keys
         val elementsApart = placedMet.filter { (_, placing) ->
             val (element, links) = placing
-            placeMeeting(element, links, reached, solving.writes) != placing
+            placeMeeting(element, links, reachedAmong(bodies, element.parent, applied = true), solving.writes) != placing
         }.keys
         if (apart.isNotEmpty() || elementsApart.isNotEmpty()) throw SolvedPlaceMoved(apart, elementsApart)
         if (met.isEmpty() && placedMet.isEmpty()) return LinksSolved.NONE
         val held = met.values.flatMapTo(HashSet()) { it.links } + placedMet.values.flatMap { it.second }
         return LinksSolved(changed, held, solving.placed.filterKeys { it in placedMet }, solving.settable.setBy(met.keys))
     }
+
+    /**
+     * Each of [features] standing as made, not made anew yet, given its middle among [bodies] for its origin and its
+     * location where the links holding it put it from there, all at once; none where none of them moves one.
+     */
+    private fun centredAmong(bodies: Map<BodyId, Body>, features: (FeatureId) -> Feature?): List<Feature> =
+        solving.links.entries.mapNotNull { (id, links) ->
+            val made = features(id)?.takeIf { it.standsAsMade && id !in solving.anew } ?: return@mapNotNull null
+            val reached = reachedAmong(bodies, made.element, applied = true)
+            val centred = middleMadeBy(id, bodies)?.let { made.centredAt(it, reached.place) } ?: return@mapNotNull null
+            links.fold(centred) { now, link -> now.locationSolved(link, reached, solving.writes) ?: now }.takeIf { it != centred }
+        }
+
+    /** As [centredAmong], each element of [part] standing as made, placed where its links put it, where its scope stands. */
+    private fun elementCentredAmong(bodies: Map<BodyId, Body>, part: Part): List<Element> =
+        solving.elements.entries.mapNotNull { (id, links) ->
+            val element = part.elementsById[id]?.takeIf { it.standsAsMade && id !in solving.placed } ?: return@mapNotNull null
+            val reached = reachedAmong(bodies, element.parent, applied = true)
+            val centred =
+                middleMadeWithin(part, id, bodies)?.let { element.centredAt(it, reached.place) } ?: return@mapNotNull null
+            placeMeeting(centred, links, reached, solving.writes).first.takeIf { it != centred }
+        }
 
     /** Whether the links met would put the feature otherwise where the run has [reached]. */
     private fun Met.movedAmong(reached: RunSoFar): Boolean {
@@ -257,14 +366,18 @@ internal class Met(val feature: Feature, val links: List<SnapLink>, val paramete
 internal class SolvedPlaceMoved(val features: Set<FeatureId>, val elements: Set<ElementId> = emptySet()) :
     RuntimeException("a place a link was solved to moved after it")
 
+/** What an element holds is placed or made anew: the element is left out of this run, the scope around it going on. */
+internal class LeftUnfinished : RuntimeException("an element was left unfinished")
+
 /**
- * Links put [element] otherwise than the run placed it, or [feature], within an element or once it has made what they
- * hold, otherwise than it is written, or set [parameters] of the part, by the feature whose links set them: the run is made
- * again with it standing there, or them set.
+ * Links put [elements] otherwise than the run placed them, or [features], within an element or once they have made what
+ * they hold, otherwise than they are written, or set [parameters] of the part, by the feature whose links set them: the
+ * run is made again with them standing there, or them set.
  */
+
 internal class PlacedAnew(
-    val element: Element? = null,
-    val feature: Feature? = null,
+    val elements: List<Element> = emptyList(),
+    val features: List<Feature> = emptyList(),
     val parameters: Pair<FeatureId, Map<String, String>>? = null,
 ) : RuntimeException("links placed a thing anew")
 
@@ -314,16 +427,17 @@ internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: N
 /**
  * This extrusion with the size [link] holds brought to the link's place, standing the link's offset off it, as long as
  * that leaves it a size; null where it is not one the model solves. Its distance moves its end along its plane's normal,
- * a rectangle's width and height its far sides, a circle's radius its side out from its axis. Only an extrusion not
- * grown, with the size written as a number, is solved so: the place of what the size moves is then its numbers', its
- * sketch's, its scope's, its own location's and rotation's and its mirror plane's alone.
+ * a rectangle's width and height its far sides, a circle's radius its side out from its axis. Only a size written as a
+ * number is solved so: the place of what the size moves is then its numbers', its sketch's, its scope's, its own
+ * location's, rotation's and growth's and its mirror plane's alone, a grown one's moving as many times as far.
  */
 private fun Feature.sizeSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
     val extrude = (definition as? ExtrudeFeature)?.takeIf { link.holdsOneOf(this) } ?: return null
     val motion = ownMotion(reached) ?: return null
-    val (place, off) = link.reached(reached.bodies, reached.parameters) ?: return null
-    // What its sizes move is carried by its own location and rotation: the place is taken back to where it is made.
-    val point = motion.inverse().point(place)
+    val (place, standingOff) = link.reached(reached.bodies, reached.parameters) ?: return null
+    // What its sizes move is carried by its own place and growth: the place, and how far off it, taken back to where it is made.
+    val point = motion.back.point(place)
+    val off = standingOff / motion.growth
     val name = link.handle.names.single()
     val solved = when (name) {
         HandleNames.DISTANCE -> extrude.takeIf { it.extent == Extent.Distance }?.let { distanceSolved(it, point, off, reached, writes) }
@@ -438,7 +552,7 @@ internal fun numberOf(written: String): Double? = evaluateExpression(written.tri
  */
 private fun Feature.faceMoveSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
     val move = (definition as? FaceMoveFeature)?.takeIf {
-        link.holdsDistanceOf(this) && it.others.isEmpty() && it.rotations.isEmpty() && it.locations.isEmpty() && reached.place.onlyShifts
+        link.holdsDistanceOf(this) && it.others.isEmpty() && it.rotations.isEmpty() && it.locations.isEmpty()
     } ?: return null
     val distance = reached.heldValue(move.distance) ?: return null
     val (point, off) = link.reached(reached.bodies, reached.parameters) ?: return null
@@ -458,9 +572,8 @@ private fun SnapLink.holdsOneOf(feature: Feature): Boolean =
 private fun SnapLink.holdsDistanceOf(feature: Feature): Boolean =
     holdsOneOf(feature) && handle.names.single() == HandleNames.DISTANCE && !feature.moved
 
-/** How this feature's reflection and its own place carry what it makes where [reached]'s scope stands ([ownMotionIn]). */
-private fun Feature.ownMotion(reached: RunSoFar): Transform? =
-    ownMotionIn(reached.place, reached.parameters, reached.bodies, reached.datums)
+/** How this feature's reflection, growth and own place carry what it makes where [reached]'s scope stands ([motionIn]). */
+private fun Feature.ownMotion(reached: RunSoFar): OwnMotion? = motionIn(reached.place, reached.parameters, reached.bodies, reached.datums)
 
 internal val Transform.onlyShifts: Boolean get() = this == Transform.translation(translation)
 
@@ -536,7 +649,7 @@ fun Part.solvedAs(evaluation: Evaluation): Part = when {
 internal fun placedSolved(part: Part, solving: Solving, attempt: (Part, Solving) -> Evaluation?): Evaluation? = try {
     attempt(solving.placedIn(part), solving)
 } catch (placed: PlacedAnew) {
-    placedSolved(part, solving.placing(placed.element, placed.feature, placed.parameters), attempt)
+    placedSolved(part, solving.placing(placed.elements, placed.features, placed.parameters), attempt)
 } catch (moved: SolvedPlaceMoved) {
     placedSolved(part, solving.without(moved.features, moved.elements), attempt)
 }

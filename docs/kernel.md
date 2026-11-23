@@ -109,7 +109,9 @@ are needed of a B-spline besides evaluating it, and each is built for the shapes
 - **The nearest point.** A search starts from points spread through every knot span, at least four to a span and never
   fewer than the degree (`Basis.perPiece`), so a high-degree patch that bends several times within one span is not
   missed. A Newton search runs from the best start. When it stalls, the next-best starts are tried (`otherStarts`), and on a
-  high-degree patch the step is shortened. A point counts as on the surface within 10⁻⁹ mm.
+  high-degree patch the step is shortened. A point counts as on the surface within 10⁻⁹ mm. A piece, a row or a column
+  of the spread whose box lies further than the nearest found yet, or than any part beside its points reaches, is passed
+  over whole (`SpreadRows`, `PieceFans`): what is passed over could not have changed the result.
 - **How finely to draw it.** A curve or a face is divided according to how much its chords bend. Where a curve comes to rest at an
   end (its first derivative is zero there, as in a cubic written with a doubled control point) the bend is read from the
   circle through three points rather than from the derivatives, which give nothing there.
@@ -422,9 +424,13 @@ wall along the wall's whole height, as a bar's corner poking out of a collar it 
 takes its column with it: the nub it made on the end face closes, the strips of the bar's sides beside it leave the
 collar's height, the wall's two pieces either side become one face and the top's two one face, each under the lower
 name and answering to both, as a Boolean merges faces, and the corner edge begins on the top (`CornerSinks`,
-`CollarCornerTest`). Where a corner changes more than these can say (one corner becoming three, a corner coming out of
-a wall, a cross recess's flanks), the local re-solve still to be built is laid out in
-[kernel-corner-resolve.md](kernel-corner-resolve.md).
+`CollarCornerTest`). The reverse, a corner a move takes out through such a wall, puts the column back (`CornerParts`):
+the corner edge runs down to the foot's face and ends in a nub there, each side gains a strip up the wall, and the wall
+and the top are each parted in two at the corner, or, where they went all the way round, their two loops become one. A
+piece is named as a Boolean names the pieces of a face it splits, after the faces that part it from the rest; a piece
+whose name a merged face answers to takes it back, so a corner sunk and taken out again leaves the faces it found.
+Where a corner changes more than these can say (one corner becoming three, a corner sinking part of a wall's height, a
+cross recess's flanks), the local re-solve still to be built is laid out in [kernel-corner-resolve.md](kernel-corner-resolve.md).
 
 ### Measuring and checking
 

@@ -946,7 +946,7 @@ class Session(
         val meshOf = { id: PartId, body: Body -> parts[id]?.meshes?.byBody?.get(body)?.first }
         val search = Clashing.Search(made, { id: PartId ->
             parts[id]?.evaluation ?: unevaluated.evaluation
-        }, placing, before, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE)
+        }, placing, before, meshOf = meshOf, meshTolerance = CHORD_TOLERANCE, width = evaluations.behindWidth, onOwnThreads = true)
         clashSearch = search
         // Where nothing runs beside the engine, the pairs are found here, and asked once something asks for them.
         if (!evaluations.hasBesides && search.done) {

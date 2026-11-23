@@ -37,6 +37,12 @@ interface Evaluations {
      * hold up whatever started it.
      */
     val hasBesides: Boolean get() = false
+
+    /**
+     * How many pieces of work behind everything else ([runBehind]) may run side by side, each on a thread of its own
+     * ([Started]): how many pairs a search for clashes asks at once. One where nothing runs beside the caller.
+     */
+    val behindWidth: Int get() = 1
 }
 
 /**

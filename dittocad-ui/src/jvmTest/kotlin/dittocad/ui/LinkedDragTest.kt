@@ -2,6 +2,7 @@ package dittocad.ui
 
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BodyId
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLink
@@ -19,6 +20,7 @@ import dittocad.model.document.SketchFeature
 import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
+import dittocad.model.document.linkingSnap
 import dittocad.model.document.locationHolderOf
 import dittocad.model.document.withParameterDrivable
 import kotlin.test.Test
@@ -274,12 +276,45 @@ class LinkedDragTest {
     }
 
     @Test
+    fun aPostStandingAsMadeWithALinkMadeBeforeItHadAPlaceFollowsTheTopInTheSameRun() {
+        settle()
+        val square = ProfileDefinition.Rectangle("10 mm", "10 mm")
+        val post = session.add("post", ExtrudeFeature(square, "10 mm", origin = listOf("-30 mm", "0 mm", "0 mm")))
+        settle()
+        locationLinked(post)
+        // Its place taken back to none of its own, its link kept, as a link made before it had one leaves it.
+        val link = session.document.snapLinks.single()
+        session.change(session.part.updating(post) { it.copy(location = AT_ORIGIN, origin = AT_ORIGIN) })
+        session.changeDocument(session.document.linkingSnap(link))
+        settle()
+        assertEquals(25.0, topOf(post), 1e-9, "its middle brought onto the face")
+        assertEquals(List(6) { RUNS_ONE_LINK }, dragged(listOf(post), above = 5.0), "engine runs at each step")
+    }
+
+    @Test
     fun aReflectedPostMovedByItsLocationFollowsTheTopInTheSameRun() {
         settle()
         // Reflected in the XY plane, it hangs 10 mm under where its location stands.
         val post = placedPost { it.copy(mirroredIn = PlaneReference.Principal(SketchPlane.XY)) }
         locationLinked(post)
         assertEquals(20.0, topOf(post), 1e-9, "its origin snapped onto the face")
+        assertEquals(List(6) { RUNS_ONE_LINK }, dragged(listOf(post)), "engine runs at each step")
+    }
+
+    @Test
+    fun aGrownPostsHeightFollowsTheTopInTheSameRun() {
+        settle()
+        // Grown twice about its foot at (-30, 0, 0): its handle on its top, 20 mm up, each millimetre of it two tall.
+        val post = placedPost { it.copy(scale = "2") }
+        session.view.select(Selection.Feature(post))
+        val handle = handlesOf(session, session.active, HandleOwner.Feature(post)).first { it.name == HandleName.DISTANCE }
+        assertEquals(20.0, handle.at.z, 1e-9, "on its top as it stands")
+        val onTop = Vec3(30.0, 20.0, 20.0)
+        session.bringTo(Reaching(post, handle), Reach(onTop, Offset.Zero, handle.lengthReaching(onTop), Snapped.FACE))
+        session.answerLink(LinkAnswer.YES)
+        settle()
+        assertEquals(20.0, topOf(post), 1e-9, "snapped onto the face")
+        assertEquals("10 mm", (session.part.feature(post).definition as ExtrudeFeature).distance, "its number as it is made")
         assertEquals(List(6) { RUNS_ONE_LINK }, dragged(listOf(post)), "engine runs at each step")
     }
 

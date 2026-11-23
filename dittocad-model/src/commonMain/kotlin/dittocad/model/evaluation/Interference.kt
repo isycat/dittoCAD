@@ -14,6 +14,9 @@ import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.numbers.Order
 import dittocad.numbers.Real
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.incrementAndFetch
 
 /**
  * Parts [a] and [b] taking up the same space, [volume] cubic millimetres of it, where [overlap] is, in the document, its
@@ -108,37 +111,74 @@ object Interference {
         // counted, never passed over unsaid.
         private val near = 2 * meshTolerance
 
-        private val placed = HashMap<PartId, List<Pair<Body, Body>>>()
+        /**
+         * The bodies placed for one worker of those that ask pairs side by side ([asked]), each worker's its own: a
+         * body keeps what its searches found on its surfaces, and two threads never share one. The first is placed as
+         * the parts have them, a part that stands where it was drawn by its own bodies; the others each by a copy.
+         */
+        private inner class Worker(val copies: Boolean) {
+            val placed = HashMap<PartId, List<Pair<Body, Body>>>()
+
+            // Each body's mesh placed where its part stands, once however many pairs it is in.
+            val meshes = HashMap<Pair<PartId, Body>, MeshOverlap.Placed?>()
+
+            // Each body as its part has it, and placed where the part stands.
+            @OptIn(ExperimentalAtomicApi::class)
+            fun placedOf(part: PartId): List<Pair<Body, Body>> = placed.getOrPut(part) {
+                val at = placements[part] ?: Transform.IDENTITY
+                own.getValue(part).map { it to if (at == Transform.IDENTITY && !copies) it else it.transformed(at) }
+                    .also { placedSoFar.addAndFetch(it.size) }
+            }
+
+            fun meshPlaced(part: PartId, body: Body): MeshOverlap.Placed? = meshes.remembered(part to body) {
+                meshOf(part, body)?.let { MeshOverlap.Placed(it, placements[part] ?: Transform.IDENTITY) }
+            }
+        }
+
+        private val workers = arrayListOf(Worker(copies = false))
+
+        /** How many workers may ask pairs side by side, each its own [asked]: made here, on the asking thread, before they start. */
+        fun workers(count: Int) {
+            while (workers.size < count) workers += Worker(copies = true)
+        }
+
+        /**
+         * Lets the [worker]-th go of its bodies placed of parts but those [needed]: asked on the asking thread while
+         * that worker asks nothing, once no pair left to ask is of them. Each worker holds what its searches found on its own copies, and
+         * several workers holding every part's at once is several times the memory of one.
+         */
+        fun keepOnly(worker: Int, needed: Set<PartId>) {
+            workers[worker].placed.keys.retainAll(needed)
+            workers[worker].meshes.keys.retainAll { it.first in needed }
+        }
+
+        @OptIn(ExperimentalAtomicApi::class)
+        private val exactSoFar = AtomicInt(0)
+
+        @OptIn(ExperimentalAtomicApi::class)
+        private val apartSoFar = AtomicInt(0)
 
         /** How many pairs of bodies were intersected exactly so far: work, counted. */
-        var exact: Int = 0
-            private set
+        @OptIn(ExperimentalAtomicApi::class)
+        val exact: Int get() = exactSoFar.load()
 
         /** How many pairs of bodies whose boxes meet their meshes found apart, never intersected exactly. */
-        var apart: Int = 0
-            private set
+        @OptIn(ExperimentalAtomicApi::class)
+        val apart: Int get() = apartSoFar.load()
+
+        @OptIn(ExperimentalAtomicApi::class)
+        private val placedSoFar = AtomicInt(0)
 
         /** How many bodies were moved to where their parts stand so far: none until a pair is asked (work counted). */
-        val bodiesPlaced: Int get() = placed.values.sumOf { it.size }
-
-        // Each body as its part has it, and placed where the part stands.
-        private fun placedOf(part: PartId): List<Pair<Body, Body>> = placed.getOrPut(part) {
-            val at = placements[part] ?: Transform.IDENTITY
-            own.getValue(part).map { it to if (at == Transform.IDENTITY) it else it.transformed(at) }
-        }
+        @OptIn(ExperimentalAtomicApi::class)
+        val bodiesPlaced: Int get() = placedSoFar.load()
 
         /** Whether [one] of part [a] and [other] of part [b], as each part has them, may take up the same space. */
-        private fun mayMeet(a: PartId, one: Body, b: PartId, other: Body): Boolean {
+        @OptIn(ExperimentalAtomicApi::class)
+        private fun Worker.mayMeet(a: PartId, one: Body, b: PartId, other: Body): Boolean {
             val first = meshPlaced(a, one) ?: return true
             val second = meshPlaced(b, other) ?: return true
-            return MeshOverlap.mayOverlap(first, second, near).also { if (!it) apart++ }
-        }
-
-        // Each body's mesh placed where its part stands, once however many pairs it is in.
-        private val meshes = HashMap<Pair<PartId, Body>, MeshOverlap.Placed?>()
-
-        private fun meshPlaced(part: PartId, body: Body): MeshOverlap.Placed? = meshes.remembered(part to body) {
-            meshOf(part, body)?.let { MeshOverlap.Placed(it, placements[part] ?: Transform.IDENTITY) }
+            return MeshOverlap.mayOverlap(first, second, near).also { if (!it) apartSoFar.incrementAndFetch() }
         }
 
         /** Where the two parts of [pair] take up the same space thicker than the threshold; null where they do not. */
@@ -147,15 +187,18 @@ object Interference {
         /**
          * Whether the two parts of [pair] take up the same space by more than [least] cubic millimetres, for as long as
          * [going] says the answer is wanted, asked through the kernel's work: a pair dropped on the way, or one the
-         * kernel cannot intersect, is said to be so, never taken for parts that are clear of each other.
+         * kernel cannot intersect, is said to be so, never taken for parts that are clear of each other. Asked of
+         * the [worker]-th of those made ([workers]), which no other pair asked at the same time is asked of.
          */
-        fun asked(pair: Pair<PartId, PartId>, going: () -> Boolean = { true }): ClashAnswer {
+        @OptIn(ExperimentalAtomicApi::class)
+        fun asked(pair: Pair<PartId, PartId>, worker: Int = 0, going: () -> Boolean = { true }): ClashAnswer {
             val (a, b) = pair
-            val overlap = placedOf(a).flatMap { (ownOne, one) ->
-                placedOf(b).filter { (ownOther, other) ->
-                    other.bounds.overlaps(one.bounds) && mayMeet(a, ownOne, b, ownOther)
+            val by = workers[worker]
+            val overlap = by.placedOf(a).flatMap { (ownOne, one) ->
+                by.placedOf(b).filter { (ownOther, other) ->
+                    other.bounds.overlaps(one.bounds) && by.mayMeet(a, ownOne, b, ownOther)
                 }.mapNotNull { (_, other) ->
-                    exact++
+                    exactSoFar.incrementAndFetch()
                     when (val met = Booleans.intersect(one, other, going = going) ?: return ClashAnswer.Dropped) {
                         is Outcome.Done -> met.value.takeIf { !it.isEmpty }
                         is Outcome.Failed -> return ClashAnswer.Refused(met.failure)

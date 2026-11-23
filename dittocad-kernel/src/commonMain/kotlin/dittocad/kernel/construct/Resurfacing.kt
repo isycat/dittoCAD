@@ -301,9 +301,12 @@ internal class Resurfacing(
     private fun onward(change: Change): Resurfacing = onward(change.made())
 
     private fun onward(way: Pair<Body, Set<Edge>>): Resurfacing = way.let { (changed, made) ->
-        val rejoining = Rejoined(rejoined, rejoinedAt, rejoinedBefore.joining + ended)
-        Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole, given, rejoining)
+        val rejoining = Rejoined(rejoined, rejoinedAt, rejoinedBefore.joining + ended + banded?.ended.orEmpty())
+        Resurfacing(changed, partedMove(move, banded), tolerance, rename, depth + 1, anew + made, going, keptWhole, given, rejoining)
     }
+
+    /** The column a change took out of a band ([CornerBands]): the corners it left, and the faces it parted, which move on as they were. */
+    private var banded: CornerBands? = null
 
     /** The corners a change left between two edges of one curve, as a wall's foot either side of a corner that sank, joined once placed. */
     private var ended: Set<Vertex> = emptySet()
@@ -411,14 +414,23 @@ internal class Resurfacing(
     private fun flipped(flips: List<Edge>): Pair<Body, Set<Edge>> = EdgeFlips(body, flips, ::meetingOf).let { it.result() to it.made }
 
     /** The change that closes the edges [collapsing] finds to points, or else takes out a corner's column that sinks ([sinkingChange]). */
-    private fun reshaping(): Change? = collapsing().takeIf { it.isNotEmpty() }?.let(::collapse) ?: sinkingChange()
+    private fun reshaping(): Change? = collapsing().takeIf { it.isNotEmpty() }?.let(::collapse) ?: sinkingChange() ?: partingChange()
+
+    /**
+     * The change that takes out the column of a corner the move sinks into a band round it ([CornerBands]), or else puts
+     * back the column of one it takes out through a wall ([CornerParts]); none where there is neither.
+     */
+    private fun partingChange(): Change? {
+        val moved = CornerParts.Finder.Moved(surfaces::getValue, ::stays, { vertices.getValue(it).position }) { on, near ->
+            outcomeOf { meetingOf(on, near) }.orNull()
+        }
+        return columnBanding(body, CornerBands.Finder(facesOf, facesAt, edgesAt, moved, tolerance), tolerance, CLOSES) { banded = it }
+            ?: columnParting(body, CornerParts.Finder(facesOf, facesAt, edgesAt, moved, tolerance), tolerance, MEETS_ANEW) { ended = it }
+    }
 
     /** The change that takes out the column of a corner the move sinks into a wall ([CornerSinks]); none where there is none. */
-    private fun sinkingChange(): Change? = CornerSinks.Finder(facesOf, facesAt, edgesAt, tolerance, ::turned).find(body)?.let { sunk ->
-        Change(CLOSES, listOf(sunk.v0.position), sunk.faces.map { it.name }) {
-            CornerSinks(body, sunk, tolerance).let { sinks -> (sinks.result() to sinks.made).also { ended = sinks.ended } }
-        }
-    }
+    private fun sinkingChange(): Change? =
+        columnSinking(body, CornerSinks.Finder(facesOf, facesAt, edgesAt, tolerance, ::turned), tolerance, CLOSES) { ended = it }
 
     /** The change that closes each of [collapses] to a point ([EdgeCollapses]), its corner then not split again. */
     private fun collapse(collapses: List<Edge>): Change =
@@ -716,7 +728,7 @@ internal class Resurfacing(
      * as a B-spline beside a cylinder it runs on from, at a flat face pulled). Along one they cross on, steps from the
      * corner's tangent planes go astray where the moved face meets the edge at a graze, as a threaded hole's end face
      * meets the edge between its flanks, and the corner slides millimetres along it for a tenth of one: it is found within
-     * the edge, nearest the corner. None where no such edge is there or the face does not cross it.
+     * the edge or past its end, nearest the corner. None where no such edge is there or the face does not cross it.
      */
     private fun alongKept(vertex: Vertex): Vec3? {
         val faces = facesAt.getValue(vertex)
@@ -725,10 +737,13 @@ internal class Resurfacing(
         val smooth = kept.firstOrNull { edge -> facesOf.getValue(edge).let { pair -> smoothAlong(edge, pair[0], pair[1], tolerance) } }
         val moving = surfaces.getValue(faces.single { !stays(it) })
         val on = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+        // Within the edge or past its end, the crossing nearer the corner is the one it slides to: a moved surface that
+        // curls, as a twisted bar's side does, may cross the edge again further in than where it crosses past its end.
+        val edge = kept.firstOrNull()
+        val within = edge?.let { crossingAlong(it, if (it.startVertex === vertex) it.start else it.end, moving) }?.takeIf(on)
+        val past = edge?.let { pastEnd(it, vertex, facesOf.getValue(it).map(surfaces::getValue), moving, tolerance) }?.takeIf(on)
         return smooth?.let { crossingOn(it.curve, moving, vertex.position, MEETING_STEPS) }?.takeIf(on)
-            ?: kept.firstOrNull()?.let { crossingAlong(it, if (it.startVertex === vertex) it.start else it.end, moving) }?.takeIf(on)
-            ?: kept.firstOrNull()?.let { edge -> pastEnd(edge, vertex, facesOf.getValue(edge).map(surfaces::getValue), moving, tolerance) }
-                ?.takeIf(on)
+            ?: listOfNotNull(within, past).minByOrNull { it.distanceTo(vertex.position) }
     }
 
     /**
@@ -1365,6 +1380,68 @@ private const val BESIDE = 1e3
 private class Crossed(val at: Vec3, val on: Face, val through: Face, val other: Edge)
 
 /**
+ * The change, said as [refusal] where it fails, that puts back the column of the first corner [finder] finds coming out
+ * through a wall ([CornerParts]), handing [ending] the corners it leaves between two edges of one curve once made.
+ */
+private fun columnParting(
+    body: Body,
+    finder: CornerParts.Finder,
+    tolerance: Tolerance,
+    refusal: String,
+    ending: (Set<Vertex>) -> Unit,
+): Change? = finder.find(body)?.let { column ->
+    val parts = CornerParts(body, column, tolerance)
+    parts.result()?.let { parted ->
+        Change(
+            refusal,
+            listOf(column.v5.position),
+            column.faces.map {
+                it.name
+            },
+        ) { (parted to parts.made).also { ending(parts.ended) } }
+    }
+}
+
+/**
+ * The change, said as [refusal] where it fails, that takes out the column of the first corner [finder] finds sinking
+ * into a wall ([CornerSinks]), handing [ending] the corners it leaves between two edges of one curve once made.
+ */
+private fun columnSinking(
+    body: Body,
+    finder: CornerSinks.Finder,
+    tolerance: Tolerance,
+    refusal: String,
+    ending: (Set<Vertex>) -> Unit,
+): Change? = finder.find(body)?.let { sunk ->
+    Change(refusal, listOf(sunk.v0.position), sunk.faces.map { it.name }) {
+        CornerSinks(body, sunk, tolerance).let { sinks -> (sinks.result() to sinks.made).also { ending(sinks.ended) } }
+    }
+}
+
+/** [move], where [banded] parted faces, moving each piece as the face it was ([PartedMove]). */
+private fun partedMove(move: SurfaceMove, banded: CornerBands?): SurfaceMove =
+    banded?.parted?.takeIf { it.isNotEmpty() }?.let { PartedMove(move, it) } ?: move
+
+/**
+ * The change, said as [refusal] where it fails, that takes out the column of the first corner [finder] finds sinking
+ * into a band ([CornerBands]), handing [ending] what it made once made: the corners it leaves between two edges of one curve, and the faces it parts.
+ */
+private fun columnBanding(
+    body: Body,
+    finder: CornerBands.Finder,
+    tolerance: Tolerance,
+    refusal: String,
+    ending: (CornerBands) -> Unit,
+): Change? = finder.find(body)?.let { band ->
+    val bands = CornerBands(body, band, tolerance)
+    bands.result()?.let { banded ->
+        Change(refusal, listOf(band.low.at, band.high.at), band.faces.map { it.name }) {
+            (banded to bands.made).also { ending(bands) }
+        }
+    }
+}
+
+/**
  * A change in how the faces meet that the move brings, the body with it made, with the edges it made that lie on no
  * curve yet, and what is said where it cannot be.
  */
@@ -1662,18 +1739,30 @@ private fun pastEnd(kept: Edge, vertex: Vertex, surfaces: List<Surface>, moving:
         val length = maxOf(step, abs(off) * PAST_SHARE)
         // A point that falls off either surface ends the curve there, as one does where they run on into each other
         // and say no way on.
-        val next = onBoth(at + way * length) ?: break
-        val nextOff = moving.signedDistance(next)
-        if (nextOff * side <= 0.0) crossed = at to next
+        val next = onBoth(at + way * length)
+        val nextOff = next?.let(moving::signedDistance) ?: off
+        if (next != null && nextOff * side <= 0.0) crossed = at to next
         // A curve that comes round to the corner again is closed, and crosses the moved surface nowhere it has not been.
-        if (round.closes(next, length)) break
-        way = (surfaces[0].gradient(next) cross surfaces[1].gradient(next)).normalized().let { if ((it dot way) < 0.0) -it else it }
+        val onward = next?.takeUnless { round.closes(it, length) }?.let { wayOn(surfaces, it, way) } ?: break
+        way = onward
         gone += length
-        at = next
+        at = checkNotNull(next)
         off = nextOff
     }
     return crossed?.let { (from, to) -> crossingBetween(from, to, onBoth) { moving.signedDistance(it) * side > 0.0 } }
 }
+
+/** The way on from [at] along the line two [surfaces] meet on, nearest [way]; null where they touch there and it has none. */
+private fun wayOn(surfaces: List<Surface>, at: Vec3, way: Vec3): Vec3? =
+    (surfaces[0].gradient(at) cross surfaces[1].gradient(at)).takeIf { it.length > 0.0 }?.normalized()?.let {
+        if ((it dot way) <
+            0.0
+        ) {
+            -it
+        } else {
+            it
+        }
+    }
 
 /** A point taken onto all of [surfaces] by steps from it, null where it does not settle on them within [tolerance], or is none. */
 private fun onBoth(surfaces: List<Surface>, tolerance: Tolerance): (Vec3) -> Vec3? = { q ->

@@ -115,18 +115,20 @@ internal class TouchingCorners(
      * Whether [at], where the four faces of [vertex] were found to meet, lies on the curve each two of them that meet
      * smoothly touch along, carried whole or both staying, pieces of one surface aside: a point the four meet at only
      * within the resolution, off such a curve, is no corner of them. Two curves that ran as one and part under the move,
-     * as two rounds' along a flat face between them, part the corner in two.
+     * as two rounds' along a flat face between them, part the corner in two. A file's B-spline faces are held to it too:
+     * two bands of a twisted bar, offset together, lie within a loose file's resolution of each other far along the
+     * band beside their seam, and the corner is where the seam, offset, reaches the faces across.
      */
     fun onCurves(vertex: Vertex, at: Vec3): Boolean = edgesAt[vertex].orEmpty().all { edge ->
         val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
-        val analytic = a.surface.splineBase == null && b.surface.splineBase == null
         // Two pieces of one surface touch nowhere in particular: the seam between them goes where their corners do.
         val curve = when {
-            a === b || !analytic || !smoothAlong(edge, a, b, tolerance) || coincident(a, b, tolerance) -> null
+            a === b || !smoothAlong(edge, a, b, tolerance) || coincident(a, b, tolerance) -> null
             stays(a) && stays(b) -> edge.curve
-            else -> move.curveCarried(edge, a, b)
+            else -> move.curveCarried(edge, a, b) ?: tried { move.smooth(edge, a, b, at, at) }
         }
-        curve == null || curve.point(curve.parameter(at)).distanceTo(at) <= tolerance.linear
+        val off = curve?.let { it.point(it.parameter(at)).distanceTo(at) }
+        off == null || off <= tolerance.linear
     }
 
     override fun section(piece: Face, plane: Plane, near: Vec3): Curve? {

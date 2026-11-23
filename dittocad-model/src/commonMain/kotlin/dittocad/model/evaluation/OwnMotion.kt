@@ -5,6 +5,7 @@ import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
 import dittocad.model.document.Feature
@@ -24,14 +25,57 @@ fun Feature.ownMotionIn(
     parameters: Map<String, Quantity>,
     bodies: Map<BodyId, Body>,
     datums: Map<FeatureId, DatumGeometry>,
-): Transform? {
-    if (!moved) return Transform.IDENTITY
-    if (scale.trim() != UNSCALED) return null
+): Transform? = if (moved && scale.trim() != UNSCALED) null else motionIn(place, parameters, bodies, datums)?.carry
+
+/**
+ * How this feature's reflection, its growth and its own location and rotation carry what it makes, its scope standing at
+ * [place], its numbers read with [parameters], as the run places it: reflected in its mirror plane, found among [bodies]
+ * and [datums], grown about its origin, then carried by its location and rotation. Null where its mirror plane is not
+ * there or its scale is not a number above nothing.
+ */
+fun Feature.motionIn(
+    place: Transform,
+    parameters: Map<String, Quantity>,
+    bodies: Map<BodyId, Body>,
+    datums: Map<FeatureId, DatumGeometry>,
+): OwnMotion? {
+    if (!moved) return OwnMotion.NONE
     val reflection = mirroredIn?.let { plane ->
         val frame = plane.frameAmong(place, parameters, bodies, datums) ?: return null
         Transform.reflection(frame.origin, frame.z)
     } ?: Transform.IDENTITY
-    return place after Locating.transformOf(this, parameters) after place.inverse() after reflection
+    val growth = evaluateExpression(scale.trim(), parameters).valueOrNull()?.takeIf { it.dimension == Dimension.NONE && it.value > 0.0 }
+        ?.value ?: return null
+    val pivot = place.point(Locating.vectorOf(origin, Dimension.LENGTH, parameters))
+    val standing = place after Locating.transformOf(this, parameters) after place.inverse()
+    return OwnMotion(
+        standing after grownBy(growth, pivot) after reflection,
+        reflection.inverse() after grownBy(1.0 / growth, pivot) after standing.inverse(),
+        growth,
+    )
+}
+
+/**
+ * A feature's own motion ([motionIn]): [carry] takes what it makes from where it is made to where it stands, [back] the
+ * way back, and every length it makes is [growth] times as long where it stands.
+ */
+data class OwnMotion(val carry: Transform, val back: Transform, val growth: Double) {
+    /**
+     * This motion taking what is written in the coordinates of a scope standing at [place] to where it stands, and back:
+     * [Transform.inverse] undoes only a motion that does not grow, so the way back is [back]'s.
+     */
+    fun from(place: Transform): OwnMotion = OwnMotion(carry after place, place.inverse() after back, growth)
+
+    companion object {
+        val NONE = OwnMotion(Transform.IDENTITY, Transform.IDENTITY, 1.0)
+    }
+}
+
+/** What grows everything [factor] times about [pivot]. */
+private fun grownBy(factor: Double, pivot: Vec3): Transform = if (factor == 1.0) {
+    Transform.IDENTITY
+} else {
+    Transform(Vec3.X * factor, Vec3.Y * factor, Vec3.Z * factor, pivot * (1.0 - factor))
 }
 
 /**

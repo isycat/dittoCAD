@@ -15,7 +15,8 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         val most: Double
     }
 
-    private class Leaf(override val box: Aabb, val indices: IntArray, override val most: Double) : Node
+    /** A leaf of boxes [indices] names, their corners read into [corners] in the same order, least then most, number by number. */
+    private class Leaf(override val box: Aabb, val indices: IntArray, override val most: Double, val corners: DoubleArray) : Node
 
     private class Split(override val box: Aabb, val low: Node, val high: Node) : Node {
         override val most: Double = maxOf(low.most, high.most)
@@ -32,7 +33,19 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         if (to - from <= LEAF_SIZE) {
             val box = (from + 1 until to).fold(boxes[indices[from]]) { all, at -> all.union(boxes[indices[at]]) }
             val most = ceilings?.let { given -> (from until to).maxOf { given[indices[it]] } } ?: Double.POSITIVE_INFINITY
-            return Leaf(box, indices.copyOfRange(from, to), most)
+            val held = indices.copyOfRange(from, to)
+            val corners = DoubleArray(held.size * CORNER_NUMBERS)
+            for (k in held.indices) {
+                val (low, high) = boxes[held[k]]
+                val at = k * CORNER_NUMBERS
+                corners[at] = low.x
+                corners[at + 1] = low.y
+                corners[at + 2] = low.z
+                corners[at + MOST] = high.x
+                corners[at + MOST + 1] = high.y
+                corners[at + MOST + 2] = high.z
+            }
+            return Leaf(box, held, most, corners)
         }
         // The node's box, read number by number: hundreds of thousands of a surface's points make no box at each level.
         val least = DoubleArray(3) { Double.POSITIVE_INFINITY }
@@ -109,29 +122,35 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
     fun nearest(point: Vec3, distance: IndexValue): Int? {
         var best = -1
         var bestDistance = Double.POSITIVE_INFINITY
-        fun offer(i: Int) {
+        fun offer(leaf: Leaf, k: Int) {
             // A box farther than the nearest found yet is not asked its distance: asking may cost far more than a box.
-            if (gap(boxes[i], point) > bestDistance * (1 + ROUNDING)) return
+            if (gap(leaf.corners, k * CORNER_NUMBERS, point) > bestDistance * (1 + ROUNDING)) return
+            val i = leaf.indices[k]
             val d = distance.of(i)
             if (d < bestDistance || (d == bestDistance && i < best)) {
                 best = i
                 bestDistance = d
             }
         }
-        fun visit(node: Node) {
-            if (gap(node.box, point) > bestDistance * (1 + ROUNDING)) return
+
+        // Each node's gap is worked out once, by the node above, which orders its halves by them.
+        fun visit(node: Node, nodeGap: Double) {
+            if (nodeGap > bestDistance * (1 + ROUNDING)) return
             when (node) {
-                is Leaf -> node.indices.forEach(::offer)
-                is Split -> if (gap(node.low.box, point) <= gap(node.high.box, point)) {
-                    visit(node.low)
-                    visit(node.high)
-                } else {
-                    visit(node.high)
-                    visit(node.low)
+                is Leaf -> for (k in node.indices.indices) offer(node, k)
+                is Split -> {
+                    val (low, high) = gap(node.low.box, point) to gap(node.high.box, point)
+                    if (low <= high) {
+                        visit(node.low, low)
+                        visit(node.high, high)
+                    } else {
+                        visit(node.high, high)
+                        visit(node.low, low)
+                    }
                 }
             }
         }
-        root?.let(::visit)
+        root?.let { visit(it, gap(it.box, point)) }
         return best.takeIf { it >= 0 }
     }
 
@@ -193,6 +212,14 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         else -> a
     }
 
+    /** How far [point] lies outside the box whose corners start at [k] in [corners]: as [gap] of the box itself, number for number. */
+    private fun gap(corners: DoubleArray, k: Int, point: Vec3): Double {
+        val x = maxOf(corners[k] - point.x, 0.0, point.x - corners[k + MOST])
+        val y = maxOf(corners[k + 1] - point.y, 0.0, point.y - corners[k + MOST + 1])
+        val z = maxOf(corners[k + 2] - point.z, 0.0, point.z - corners[k + MOST + 2])
+        return sqrt(x * x + y * y + z * z)
+    }
+
     /** How far [point] lies outside [box]: nothing inside it. */
     private fun gap(box: Aabb, point: Vec3): Double {
         val x = maxOf(box.min.x - point.x, 0.0, point.x - box.max.x)
@@ -238,6 +265,10 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
     private companion object {
         /** The most boxes a leaf holds, tested one by one. */
         const val LEAF_SIZE = 8
+
+        /** Where a box's most corner starts among its numbers, after its least, and how many numbers both take. */
+        const val MOST = 3
+        const val CORNER_NUMBERS = MOST * 2
 
         /** How many indices a search for boxes makes room for first. */
         const val FIRST_HITS = 16

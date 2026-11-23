@@ -146,7 +146,9 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
      * dropped ([drop]), between any two pairs and through any one. A pair's intersection may take the kernel a minute
      * where two parts touch along spline faces: each pair is first given [budget] asks of the kernel's work (pairs of
      * faces met and cells of a trace, counted), and those it does not suffice for are asked to their end only once
-     * every other pair is answered.
+     * every other pair is answered. Up to [width] pairs are asked side by side, each by a worker of its own with its
+     * own copies of the parts' bodies ([Interference.Candidates.workers]), [onOwnThreads] on a thread each, else one
+     * after another: every answer is the one asked alone would give.
      */
     class Search(
         document: Document,
@@ -156,6 +158,8 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         private val budget: Long = PAIR_BUDGET,
         meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
         meshTolerance: Double = 0.0,
+        private val width: Int = 1,
+        private val onOwnThreads: Boolean = false,
     ) {
         private val placements = placing.joined.placements
         private val made = document.parts.associate { it.id to evaluationOf(it.id) }
@@ -200,6 +204,9 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         val exact: Int get() = candidates.exact
         val apart: Int get() = candidates.apart
 
+        /** How many bodies this search placed where their parts stand, a copy for each worker that asked of its part: work, counted. */
+        val bodiesPlaced: Int get() = candidates.bodiesPlaced
+
         /** How many pairs of parts whose boxes meet there are to ask. */
         val pairs: Int get() = candidates.pairs.size
 
@@ -216,10 +223,10 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
             private set
 
         /** Whether every pair has its answer, or the search was dropped. */
-        val done: Boolean get() = !wanted || (light.isEmpty() && heavy.isEmpty())
+        val done: Boolean get() = !wanted || (light.isEmpty() && heavy.isEmpty() && inFlight.isEmpty())
 
         /** Whether the pairs left are only those their first [budget] did not suffice for: what is found so far is worth showing. */
-        val settling: Boolean get() = light.isEmpty()
+        val settling: Boolean get() = light.isEmpty() && inFlight.values.none { it.second }
 
         /** Stops the search, the pair being asked included: a later search stands for it. */
         fun drop() {
@@ -231,14 +238,27 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         private fun placedOf(pair: Pair<PartId, PartId>) =
             (placements[pair.first] ?: Transform.IDENTITY) to (placements[pair.second] ?: Transform.IDENTITY)
 
-        /** Asks the next pair: within its budget first, to its end once no pair is left unasked. */
+        /**
+         * Asks pairs until the next answer comes: up to [width] of them side by side, a worker of its own each, and a
+         * worker free again given the next pair at once. Pairs within their budget come first; those over it are asked
+         * to their end only once every other pair is answered.
+         */
         fun step(): Search = also {
             if (!wanted) return@also
-            val bounded = light.isNotEmpty()
-            val pair = light.removeFirstOrNull() ?: heavy.removeFirstOrNull() ?: return@also
-            var asks = 0L
-            asked++
-            val answer = candidates.asked(pair) { wanted && (!bounded || ++asks <= budget) }
+            candidates.workers(width)
+            while (inFlight.size < width) {
+                val bounded = light.isNotEmpty()
+                // A pair over its budget waits for every pair within its own, those still being asked among them.
+                val pair = (if (bounded) light else heavy.takeIf { inFlight.values.none { it.second } })?.removeFirstOrNull() ?: break
+                val worker = (0 until width).first { it !in inFlight }
+                inFlight[worker] = pair to bounded
+                asked++
+                var asks = 0L
+                started.start(worker) { candidates.asked(pair, worker) { wanted && (!bounded || ++asks <= budget) } }
+            }
+            if (inFlight.isEmpty()) return@also
+            val (worker, answer) = started.next()
+            val pair = checkNotNull(inFlight.remove(worker)).first
             when {
                 !wanted -> Unit
                 answer is ClashAnswer.Dropped -> heavy += pair
@@ -248,7 +268,14 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
                     if ((answer as? ClashAnswer.Compared)?.clash != null) clashesFound++
                 }
             }
+            // Only the worker just done lets go of what it holds: the others are still asking on theirs.
+            val needed = (light + heavy + inFlight.values.map { it.first }).flatMapTo(HashSet()) { listOf(it.first, it.second) }
+            candidates.keepOnly(worker, needed)
         }
+
+        // The pairs being asked, by the worker asking each, with whether within its budget; and how their answers come.
+        private val inFlight = HashMap<Int, Pair<Pair<PartId, PartId>, Boolean>>()
+        private val started = Started<ClashAnswer>(aside = width > 1 && onOwnThreads)
 
         private fun drawn(answer: ClashAnswer): List<SceneBody> {
             val compared = answer as? ClashAnswer.Compared ?: return emptyList()

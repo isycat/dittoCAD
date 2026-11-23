@@ -1220,7 +1220,7 @@ data class BSplineSurface(
             pieceTree.nearest(p) { at ->
                 // Its seed is needed only where it is the nearest yet or lowers the clearance: any further is as good as none.
                 val cover = coverOf(at / across, at % across)
-                seedIn(at / across, at % across, p, maxOf(nearest, clear + cover)).second.also {
+                seedLeast(at, p, maxOf(nearest, clear + cover)).also {
                     clear = minOf(clear, it - cover)
                     nearest = minOf(nearest, it)
                 }
@@ -1262,19 +1262,15 @@ data class BSplineSurface(
             .filter { it != seed.uv }
     }
 
-    /** How far a point of each piece may lie from the nearest its search starts from, `[a * pieces along v + b]`, once asked for. */
-    private val coverKnown: Array<Double?> by lazy { arrayOfNulls(basisU.pieces.size * basisV.pieces.size) }
+    /** How far a point of each piece may lie from the nearest its search starts from ([PieceCovers]). */
+    private val covers by lazy(LazyThreadSafetyMode.PUBLICATION) { PieceCovers(basisU, basisV) { i, j -> spreadAt(i, j).point } }
 
     /**
      * How far a point of the [a]-th piece along u and the [b]-th along v may lie from the nearest of the spread of
      * points, or of the lines, its search starts from ([seedIn]): a gap of that spread along u and one along v, where
      * half of each would reach the nearest. It is measured between neighbours of the spread, as [spread] is.
      */
-    private fun coverOf(a: Int, b: Int): Double = (a * basisV.pieces.size + b).let { at ->
-        coverKnown[at] ?: pieceCover(basisU.endsAsRange(a), basisV.endsAsRange(b), basisU.degree == 1, basisV.degree == 1) { i, j ->
-            spreadAt(i, j).point
-        }.also { coverKnown[at] = it }
-    }
+    private fun coverOf(a: Int, b: Int): Double = covers.of(a, b)
 
     /**
      * The nearest to [p] of the spread of points in the [a]-th piece along u and the [b]-th along v, with how far it is;
@@ -1290,8 +1286,21 @@ data class BSplineSurface(
             basisV.samplesOf(b).nearestLine(p, { spreadAt(low, it).point }) { spreadAt(high, it).point }
                 .let { j -> onLine(seed(low, j), seed(high, j), p) }
         }
-        else -> spreadRows.nearest(a * basisV.pieces.size + b, basisU.samplesOf(a), basisV.samplesOf(b), p, ceiling)
+        else -> spreadRows.nearest(a * basisV.pieces.size + b, p, ceiling)
     }
+
+    /** How far [seedIn] finds the nearest of piece [at], `[a * pieces along v + b]`, lies: most pieces of most surfaces without a pair or point made. */
+    private fun seedLeast(at: Int, p: Vec3, ceiling: Double): Double = if (highU &&
+        highV
+    ) {
+        spreadRows.least(at, p, ceiling)
+    } else {
+        seedIn(at / basisV.pieces.size, at % basisV.pieces.size, p, ceiling).second
+    }
+
+    /** Whether the surface bends along u, and along v: a degree past the first. */
+    private val highU = degreeU > 1
+    private val highV = degreeV > 1
 
     /** The [i]-th of the spread of parameters along u and the [j]-th along v, with the surface's point there. */
     private fun seed(i: Int, j: Int): Pair<Vec2, Vec3> = Vec2(basisU.samples[i], basisV.samples[j]) to spreadAt(i, j).point
@@ -1404,16 +1413,19 @@ data class BSplineSurface(
             when {
                 basisV.degree == 1 -> rows.mapTo(found) { i -> lineDip(i, columns, p, true, coverOf(a, b)) }
                 basisU.degree == 1 -> columns.mapTo(found) { j -> lineDip(j, rows, p, false, coverOf(a, b)) }
+                // A piece no row of which may be neared by gap is passed over whole, its parts never laid out.
+                spreadRows.besidePieceGap(at, p) >= gap -> Unit
                 else -> (rows to columns).let { piece ->
                     val fans = spreadFans.of(at) { i, j ->
                         spreadAt(i, j).let {
                             layFan(it.point, it.du, it.dv) { take -> beside.eachInTurn(i, j, piece.first, piece.second, take) }
                         }
                     }
+                    // A row or a column none of whose points may be neared by gap is passed over whole: each of them is no dip.
+                    val near = fans.columnsNear(p, gap)
                     for (i in rows) {
-                        // A row none of whose points may be neared by gap is passed over whole: each of them is no dip.
-                        if (spreadRows.besideGap(at, i, p) >= gap) continue
-                        for (j in columns) dipAt(i, j, fans, p, gap)?.let(found::add)
+                        if (near == 0L || spreadRows.besideGap(at, i, p, fans.reachOfRow(i)) >= gap) continue
+                        for (j in columns) if (fans.holds(near, j)) dipAt(i, j, fans, p, gap)?.let(found::add)
                     }
                 }
             }
@@ -1439,9 +1451,9 @@ data class BSplineSurface(
      * which is laid out in [fans]; none where nothing beside it may come nearer [p] than [gap].
      */
     private fun dipAt(i: Int, j: Int, fans: PieceFans, p: Vec3, gap: Double): Dip? {
-        val value = spreadAt(i, j)
-        val least = fans.least(i, j, value.point, p, gap)
+        val least = fans.least(i, j, p, gap)
         if (least >= gap) return null
+        val value = spreadAt(i, j)
         return Dip(Vec2(basisU.samples[i], basisV.samples[j]), least) { heads(i, j, value, p) }
     }
 

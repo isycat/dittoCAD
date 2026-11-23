@@ -1,9 +1,7 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.coincident
-import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -12,7 +10,6 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.withLoops
-import kotlin.math.abs
 
 /**
  * [body] with the column of a corner that a move sinks into a wall taken out, and the faces either side of the column
@@ -89,11 +86,11 @@ internal class CornerSinks(private val body: Body, private val column: Column, p
     private val alongP = between(column.v3, column.t1, column.p)
     private val alongQ = between(column.v4, column.t2, column.q)
 
-    private val n1 = continued(fA, column.v1, column.v2)
-    private val n2 = continued(tA, column.v3, column.v4)
+    private val n1 = continued(fA, column.v1, column.v2, tolerance)
+    private val n2 = continued(tA, column.v3, column.v4, tolerance)
     private val cornerOn = startingAt(column.corner, column.v0, column.crossing.t)
-    private val alongPOn = runOn(alongP, column.v3, v5)
-    private val alongQOn = runOn(alongQ, column.v4, v5)
+    private val alongPOn = runOn(alongP, column.v3, v5, tolerance)
+    private val alongQOn = runOn(alongQ, column.v4, v5, tolerance)
 
     /** The corners left between two edges of one curve each: where the wall's two pieces met F and the top. */
     val ended: Set<Vertex> get() = with(column) { setOf(v1, v2, v3, v4) }
@@ -162,47 +159,9 @@ internal class CornerSinks(private val body: Body, private val column: Column, p
         return Face(named.surface, named.forward, listOf(outer) + rest, named.name, first.origins + second.origins)
     }
 
-    /**
-     * An edge on [edge]'s curve going on from its end [at] to [to], where the curve reaches [to]: a wall's foot or top
-     * on past where the corner stood. A line between the two where it does not, until a [Resurfacing] finds the curve.
-     */
-    private fun continued(edge: Edge, at: Vertex, to: Vertex): Edge {
-        val curve = edge.curve
-        val period = curve.period
-        val raw = curve.parameter(to.position)
-        val onward = edge.endVertex === at
-        val t = when {
-            period == null -> raw
-            onward -> edge.end + wrapped(raw - edge.end, 0.0, period)
-            else -> edge.start - wrapped(edge.start - raw, 0.0, period)
-        }
-        val reaches = curve.point(t).distanceTo(to.position) <= tolerance.linear && if (onward) t > edge.end else t < edge.start
-        return when {
-            reaches && onward -> Edge(curve, edge.end, t, at, to)
-            reaches -> Edge(curve, t, edge.start, to, at)
-            else -> straight(at, to)
-        }
-    }
-
-    /** [edge] with its end [at] taken on to [to] along its curve where the curve reaches it, else spanned as it was. */
-    private fun runOn(edge: Edge, at: Vertex, to: Vertex): Edge {
-        val raw = edge.curve.parameter(to.position)
-        val reaches = edge.curve.point(raw).distanceTo(to.position) <= tolerance.linear && edge.curve.period == null
-        return if (edge.endVertex === at) {
-            Edge(edge.curve, edge.start, if (reaches && raw > edge.start) raw else edge.end, edge.startVertex, to)
-        } else {
-            Edge(edge.curve, if (reaches && raw < edge.end) raw else edge.start, edge.end, to, edge.endVertex)
-        }
-    }
-
     /** [edge] with its end [from] taken to [v5], at parameter [t] of its curve. */
     private fun startingAt(edge: Edge, from: Vertex, t: Double): Edge = with(edge) {
         if (startVertex === from) Edge(curve, t, end, v5, endVertex) else Edge(curve, start, t, startVertex, v5)
-    }
-
-    private fun straight(from: Vertex, to: Vertex): Edge {
-        val chord = to.position - from.position
-        return Edge(Line(from.position, chord.normalized()), 0.0, chord.length, from, to)
     }
 
     /**
@@ -301,18 +260,9 @@ internal class CornerSinks(private val body: Body, private val column: Column, p
 
         /** Where [top]'s surface crosses [corner] nearest its end [from]; null where it does not. */
         private fun crossing(corner: Edge, from: Vertex, top: Face): Crossing? {
-            val forward = corner.startVertex === from
-            val span = corner.end - corner.start
-            val parameter = { s: Double -> if (forward) corner.start + span * s else corner.end - span * s }
-            val off = { s: Double -> top.surface.signedDistance(corner.curve.point(parameter(s))) }
-            val samples = (0..SAMPLES).map { it.toDouble() / SAMPLES }
-            val bracket = samples.zipWithNext().firstOrNull { (low, high) -> off(low) * off(high) <= 0.0 } ?: return null
-            val s = (0 until HALVINGS).fold(bracket) { (low, high), _ ->
-                val middle = (low + high) / 2
-                if (off(low) * off(middle) <= 0.0) low to middle else middle to high
-            }.let { (low, high) -> (low + high) / 2 }
-            val within = s > 0.0 && s < 1.0 && abs(off(s)) <= tolerance.linear
-            return Crossing(corner, corner.curve.point(parameter(s)), parameter(s)).takeIf { within }
+            val crossings = crossingsAlong(corner, top.surface, tolerance)
+            val t = (if (corner.startVertex === from) crossings.minOrNull() else crossings.maxOrNull()) ?: return null
+            return Crossing(corner, corner.curve.point(t), t)
         }
     }
 
@@ -330,7 +280,5 @@ internal class CornerSinks(private val body: Body, private val column: Column, p
         fun other(edge: Edge, end: Vertex): Vertex = if (edge.startVertex === end) edge.endVertex else edge.startVertex
 
         const val CORNER = 3
-        const val SAMPLES = 64
-        const val HALVINGS = 60
     }
 }

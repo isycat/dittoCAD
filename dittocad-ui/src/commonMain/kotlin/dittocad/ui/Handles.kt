@@ -30,6 +30,7 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchDefinition
+import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
@@ -116,6 +117,23 @@ class Handle(
         axis?.let { (on, along) -> motion.point(on) to motion.direction(along) }, start, lying?.let(motion::direction), free, gizmoAxis,
         reach, says, ring, of = of,
     )
+
+    /**
+     * This handle where a feature's own [motion] carries it, its growth among it: standing and pointing where the motion
+     * takes it, as long as it is there, each number it sets moving that many times less for each millimetre it is
+     * dragged, and showing the number itself, as the run grows what the number makes.
+     */
+    fun carried(motion: OwnMotion): Handle {
+        val growth = motion.growth
+        val moved = carried(motion.carry)
+        if (growth == 1.0) return moved
+        val terms = (moves as? Moves.Numbers)?.terms?.map { it.copy(perMillimetre = it.perMillimetre / growth) }
+        return Handle(
+            name, moved.at, moved.direction.normalized(), length * growth, terms?.let(Moves::Numbers) ?: moves,
+            moved.axis?.let { (on, along) -> on to along.normalized() }, start, moved.lying?.normalized(), free, gizmoAxis,
+            reach?.let { it.start * growth..it.endInclusive * growth }, { shown -> sizeText(this, shown / growth) }, ring, locked, of,
+        )
+    }
 
     /** The same handle standing at [point], pointing [towards]. */
     fun movedTo(point: Vec3, towards: Vec3 = direction, lying: Vec3? = this.lying) =

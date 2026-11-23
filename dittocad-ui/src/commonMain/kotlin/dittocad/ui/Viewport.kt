@@ -68,6 +68,7 @@ import dittocad.model.document.PartId
 import dittocad.model.document.PatternFeature
 import dittocad.model.document.locationHolderOf
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.followedOriginalOf
@@ -547,7 +548,7 @@ internal fun sizesShown(
     // An extrusion of a sketch selected shows its sketch's sizes and its distance, each set where it is defined.
     feature?.takeIf { face == null }?.let { session.sweptSketchSizes(it, aim.camera, aim.size) }?.let { sizes ->
         // Its sketch's sizes stand where the volume stands, carried by its own location and rotation.
-        return sizes.map { it.first }.carried(session.ownMotionOf(feature.id)) to
+        return sizes.map { it.first }.carried(session.ownMotionOf(feature.id)?.carry) to
             { size, expression -> sizes.firstOrNull { it.first.key == size.key }?.second?.invoke(expression) }
     }
     val onFace = face?.let(::onFaceOf)
@@ -555,7 +556,7 @@ internal fun sizesShown(
         feature?.let { made ->
             drivenSizes(
                 made, values, aim.camera, on, aim::visible, over, aim.scene, session::solvedSketch, session.evaluation.tools[made.id],
-                session.evaluation.frameOf(made.element), session.ownMotionOf(made.id),
+                session.evaluation.frameOf(made.element), session.ownMotionOf(made.id)?.carry,
             )
         }.orEmpty()
     }
@@ -1440,7 +1441,7 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
         val scope = session.evaluation.frameOf(it.element)
         val values = session.evaluation.parameters.inScope
         // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
-        val motion = session.ownMotionOf(feature)?.takeIf { motion -> motion != Transform.IDENTITY }
+        val motion = session.ownMotionOf(feature)?.takeIf { motion -> motion != OwnMotion.NONE }
         (
             handlesOf(
                 it,
@@ -1460,7 +1461,7 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
 
 /** The handles of [feature]'s script's roles, where its own location and rotation take what it makes. */
 private fun Session.ownScriptHandlesOf(feature: FeatureId): List<Handle> {
-    val motion = ownMotionOf(feature)?.takeIf { it != Transform.IDENTITY } ?: return scriptHandlesOf(feature)
+    val motion = ownMotionOf(feature)?.takeIf { it != OwnMotion.NONE } ?: return scriptHandlesOf(feature)
     return scriptHandlesOf(feature).map { it.carried(motion) }
 }
 

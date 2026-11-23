@@ -15,8 +15,10 @@ import kotlin.test.assertTrue
  * The nearest points of a thread's flank, as a file writes one: a strip a little across and turns long, so its spread
  * steps short across it and long along it. A point of the spread beside which no part of the flank comes near a point
  * is not asked where a search from it heads: its part reaches its neighbours, not a circle through the furthest of them
- * all round, which took in every point within a long step. A row of a piece's spread whose box lies further than the
- * nearest found yet is not read point by point. Every point still finds the nearest of a fine scan.
+ * all round, which took in every point within a long step. A row or a column of a piece's spread whose box lies further
+ * than the nearest found yet is not read point by point, nor weighed point by point where it lies further than the
+ * nearest found and the most its parts reach; a part whose box in its tangent plane lies that far is not measured
+ * triangle by triangle. Every point still finds the nearest of a fine scan.
  */
 class ThreadFlankNearestTest {
     private val along = TURNS * PER_TURN
@@ -62,6 +64,21 @@ class ThreadFlankNearestTest {
     }
 
     @Test
+    fun aPointBesideAFlankWeighsOnlyThePartsInRowsAndColumnsThatMayBeNearer() {
+        flank.parameters(Vec3.ZERO)
+        val (weighed, measured) = SpreadWork.weighed to SpreadWork.measured
+        points.forEach { flank.parameters(it) }
+        assertTrue(
+            SpreadWork.weighed - weighed <= MOST_WEIGHED,
+            "the points beside the flank weighed ${SpreadWork.weighed - weighed} parts",
+        )
+        assertTrue(
+            SpreadWork.measured - measured <= MOST_MEASURED,
+            "the points beside the flank measured ${SpreadWork.measured - measured} parts",
+        )
+    }
+
+    @Test
     fun everyPointBesideAFlankFindsTheNearestOfAScan() {
         val scan = (0..SCAN_ACROSS).flatMap { a ->
             (0..SCAN_ALONG).map { b -> flank.point(Vec2(a / SCAN_ACROSS.toDouble(), b * flank.knotsV.last() / SCAN_ALONG)) }
@@ -89,5 +106,11 @@ private const val SLACK = 1e-6
 /** Over the 1 551 the points model, and well under the 4 494 they modelled when each part was a circle round its point. */
 private const val MOST_MODELLED = 2_000L
 
-/** Over the 25 616 points the searches read, and well under the 54 180 they read when each piece near was read whole. */
-private const val MOST_READ = 30_000L
+/** Over the 23 398 points the searches read, and under the 25 616 they read when each row near was read whole. */
+private const val MOST_READ = 24_500L
+
+/** Over the 8 487 parts the searches weigh, and well under the 15 885 they weighed when rows alone were passed over, by the spread's reach. */
+private const val MOST_WEIGHED = 9_500L
+
+/** Over the 2 476 parts the searches measure triangle by triangle, and well under the 4 769 they measured when none was passed over by its box. */
+private const val MOST_MEASURED = 2_800L

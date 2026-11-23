@@ -268,6 +268,29 @@ class LinkSolvingTest {
         it.copy(location = location, origin = listOf("-30 mm", "0 mm", "0 mm"), rotation = rotation)
     }
 
+    @Test
+    fun aGrownPostsHeightLinkedToThePlatesTopIsOnItAfterOneEvaluation() {
+        // Grown twice about its foot: each millimetre of its distance stands two millimetres tall, as does the offset.
+        val grown = placed(listOf("-30 mm", "0 mm", "0 mm")).updating(post) { it.copy(scale = "2") }
+        val document = thick(linking(Document.of(grown), post, plate, offset = "2 mm"), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(28.0, heightOf(evaluation, post), 1e-9, "its top 2 mm over the plate's")
+        assertEquals("14 mm", (evaluation.solved.getValue(post).definition as ExtrudeFeature).distance)
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+    }
+
+    @Test
+    fun aGrownPostsNearSideMovesItsOriginAsFarAsItIsMade() {
+        // Grown twice about (-30, 0, 0): its near side at x -30, its far side at -10; the second's middle is at x -50.
+        val grown = placed(listOf("-30 mm", "0 mm", "0 mm")).updating(post) { it.copy(scale = "2") }
+        val document = linking(Document.of(grown), post, second, name = HandleNames.WIDTH_START)
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        val solved = evaluation.solved.getValue(post).definition as ExtrudeFeature
+        assertEquals("20 mm", (solved.profile as ProfileDefinition.Rectangle).width)
+        assertEquals(listOf("-40 mm", "0 mm", "0 mm"), solved.origin, "10 mm out as it is made, 20 mm where it stands")
+        assertEquals(-50.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.x, 1e-9)
+    }
+
     /** [document] with [held]'s location along its own axes [names] linked to the top of [to], at the point [from] its origin. */
     private fun locating(
         document: Document,
@@ -321,11 +344,15 @@ class LinkSolvingTest {
     }
 
     @Test
-    fun aPostStandingAsItWasMadeIsLeftToTheWindow() {
+    fun aPostStandingAsItWasMadeIsGivenItsMiddleAndBroughtToItsPlaceInOneEvaluation() {
         val document = thick(locating(Document.of(part()), post, plate, listOf(HandleNames.LOCATION[2])), "26 mm")
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
-        assertTrue(evaluation.solved.isEmpty(), "its handle stands at its middle, which only the window measures")
-        assertTrue(evaluation.links.held.isEmpty())
+        val placed = evaluation.solved.getValue(post)
+        // Drawn from (-30, 0, 0) 10 mm each way: its handle at its middle, (-25, 5, 5), brought onto the top.
+        assertEquals(listOf("-25 mm", "5 mm", "5 mm"), placed.origin, "its middle its own origin")
+        assertEquals(listOf("-25 mm", "5 mm", "26 mm"), placed.location)
+        assertEquals(31.0, heightOf(evaluation, post), 1e-9)
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
     }
 
     @Test
@@ -393,7 +420,7 @@ class LinkSolvingTest {
     }
 
     @Test
-    fun anElementStandingAsItWasMadeIsLeftToTheWindow() {
+    fun anElementStandingAsItWasMadeIsGivenItsMiddleAndBroughtToItsPlaceInOneEvaluation() {
         val (part, element) = heldByElement(listOf("-30 mm", "0 mm", "5 mm"))
         val asMade = part.copy(
             elements = part.elements.map {
@@ -402,7 +429,12 @@ class LinkSolvingTest {
         )
         val document = thick(elementOnPlate(Document.of(asMade), element), "26 mm")
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
-        assertTrue(evaluation.links.elements.isEmpty() && evaluation.links.held.isEmpty(), "its handle stands at its middle")
+        // What it holds, drawn from (-30, 0, 0) 10 mm each way: its handle at the middle, (-25, 5, 5), brought onto the top.
+        val placed = evaluation.links.elements.getValue(element)
+        assertEquals(listOf("-25 mm", "5 mm", "5 mm"), placed.origin, "its middle its own origin")
+        assertEquals(listOf("-25 mm", "5 mm", "26 mm"), placed.location)
+        assertEquals(21.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z, 1e-9)
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
     }
 
     /** [heldByElement]'s part with its element turned by [rotation] about its origin, and the second post beside it, outside it. */
@@ -513,6 +545,78 @@ class LinkSolvingTest {
             held.updating(post) { it.copy(faceLocations = listOf(FaceLocation(postTop, listOf("0 mm", "0 mm", "16 mm")))) }
         }
         assertEquals(computed(alreadyThere) + 1, computed(thickened), "the post made as written, then where the link puts it")
+    }
+
+    /** The post standing upside down, turned half about X, its top 30 mm up facing down, its foot at 40 mm. */
+    private fun upsideDown(part: Part = part()): Part = part.updating(post) {
+        it.copy(
+            location = listOf("-30 mm", "0 mm", "40 mm"),
+            origin = listOf("-30 mm", "0 mm", "0 mm"),
+            rotation = listOf("180 deg", "0 deg", "0 deg"),
+        )
+    }
+
+    private fun footOf(evaluation: Evaluation, maker: FeatureId) = evaluation.bodies.getValue(BodyId(maker.value)).bounds.min.z
+
+    @Test
+    fun aFacesLocationHeldByAPostTurnedByItsOwnRotationIsBroughtToThePlatesTopInOneEvaluation() {
+        val document = thick(postTopLinked(upsideDown(), listOf(HandleNames.LOCATION[2])), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(26.0, footOf(evaluation, post), 1e-9, "the post's top, facing down, carried onto the plate's")
+        // Written where the post makes it: down 4 mm as it stands is up 4 mm as it is made.
+        assertEquals(listOf(FaceLocation(postTop, listOf("0 mm", "0 mm", "4 mm"))), evaluation.solved.getValue(post).faceLocations)
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+    }
+
+    @Test
+    fun aFaceOfAPostTurnedByItsOwnRotationLinkedParallelTurnsInOneEvaluation() {
+        val linked = postTopLinked(upsideDown(tilted()), listOf(HandleNames.FACING))
+        val document = linked.updatingPart(linked.parts.single().id) { it.withParameter("tilt", "5 deg") }
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(0.0, (normalOf(evaluation, post, "top") cross normalOf(evaluation, plate, "top")).length, 1e-9, "parallel")
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+    }
+
+    /** The plate and a post held by an element standing upside down, turned half about X, the post's top 30 mm up facing down. */
+    private fun upsideDownElement(): Part {
+        val (part, element) = heldByElement(listOf("-30 mm", "0 mm", "40 mm"))
+        return part.copy(
+            elements = part.elements.map {
+                if (it.id ==
+                    element
+                ) {
+                    it.copy(rotation = listOf("180 deg", "0 deg", "0 deg"))
+                } else {
+                    it
+                }
+            },
+        )
+    }
+
+    @Test
+    fun aFacesLocationHeldByItsExtensionWithinATurnedElementIsBroughtToThePlatesTopInOneEvaluation() {
+        val (held, extension) = upsideDownElement().let { part ->
+            part.adding("extension", FaceMoveFeature(postTop, "0 mm"), element = part.features.last().element)
+        }
+        val document = thick(postTopLinked(held, listOf(HandleNames.LOCATION[2])), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(26.0, footOf(evaluation, post), 1e-9, "the post's top, facing down, carried onto the plate's")
+        val moved = evaluation.solved.getValue(extension).definition as FaceMoveFeature
+        assertEquals(listOf(FaceLocation(postTop, listOf("0 mm", "0 mm", "4 mm"))), moved.locations, "in the element's own coordinates")
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+    }
+
+    @Test
+    fun aPostsLocationWithinATurnedElementIsSolvedAlongItsOwnAxes() {
+        val placed = upsideDownElement().updating(post) {
+            it.copy(location = listOf("-30 mm", "0 mm", "0 mm"), origin = listOf("-30 mm", "0 mm", "0 mm"))
+        }
+        val document = thick(locating(Document.of(placed), post, plate, listOf(HandleNames.LOCATION[2])), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        // Its own z runs down: its origin, at its foot 40 mm up, brought down onto the top, 14 mm along it.
+        assertEquals(listOf("-30 mm", "0 mm", "14 mm"), evaluation.solved.getValue(post).location)
+        assertEquals(26.0, heightOf(evaluation, post), 1e-9)
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
     }
 
     /** The part with the plate's top turned by the parameter tilt about a line along Y across its middle. */

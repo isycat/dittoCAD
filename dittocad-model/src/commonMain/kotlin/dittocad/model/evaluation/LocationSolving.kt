@@ -21,23 +21,25 @@ import dittocad.numbers.Notation
 import kotlin.math.abs
 
 /**
- * This feature with its location as [link] holds it ([locationMeeting]); null where it is not one the model solves.
- * Solved only for a feature in a scope that only shifts it. One grown or reflected is too: its growth and reflection
- * come before its location carries it, so its location handle stands, and moves, as any feature's does.
+ * This feature with its location as [link] holds it ([locationMeeting]), written in its scope's own coordinates, as
+ * where its scope stands carries it; null where it is not one the model solves. One grown or reflected is solved too:
+ * its growth and reflection come before its location carries it, so its location handle stands, and moves, as any
+ * feature's does.
  */
 internal fun Feature.locationSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
-    if (link.handle.of != HandleOwner.Feature(id) || !reached.place.onlyShifts) return null
+    if (link.handle.of != HandleOwner.Feature(id)) return null
     return locationMeeting(link, reached, reached.place, writes)?.let { if (it == location) this else copy(location = it) }
 }
 
 /**
- * Element [element] of the part's own scope with its location as [links] hold it, among what the run has [reached] when
- * it is to be included, with the links it met: the element as it is where none of them is one the model solves.
+ * Element [element] with its location as [links] hold it, among what the run has [reached] when it is to be included,
+ * its location written where the scope holding it stands ([RunSoFar.place]), with the links it met: the element as it
+ * is where none of them is one the model solves.
  */
 internal fun placeMeeting(element: Element, links: List<SnapLink>, reached: RunSoFar, writes: Notation): Pair<Element, List<SnapLink>> =
     links.fold(element to emptyList()) { (now, met), link ->
-        val location = now.takeIf { link.handle.of == HandleOwner.Element(it.id) && it.parent == null }
-            ?.locationMeeting(link, reached, Transform.IDENTITY, writes)
+        val location = now.takeIf { link.handle.of == HandleOwner.Element(it.id) }
+            ?.locationMeeting(link, reached, reached.place, writes)
         if (location == null) now to met else now.copy(location = location) to met + link
     }
 
@@ -88,14 +90,14 @@ internal fun reaching(at: Vec3, directions: List<Vec3>, held: Vec3, off: Double,
  * This extension or cut with the location it holds of its own face as [link] holds that face's place: the face's middle,
  * or the point [SnapLink.handle]'s `from` names from it, carried along each of the model's axes the link names to the
  * link's place, its offset beyond it, as the window's drag of the face's move handle carries it; null where it is not
- * one the model solves. Only a move of one flat face alone, not rotated, by a distance written as a number, in a scope
- * that only shifts it, is solved so: before it applies, the face's middle is then carried by its distance along its
- * normal and by its location. Where what it makes leaves the face otherwise, the end of the run finds the link apart and
+ * one the model solves. Only a move of one flat face alone, not rotated, by a distance written as a number, is solved so:
+ * before it applies, the face's middle is then carried by its distance along its normal and by its location, written in
+ * its scope's own coordinates. Where what it makes leaves the face otherwise, the end of the run finds the link apart and
  * leaves it to the window.
  */
 internal fun Feature.faceLocationSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
     val owner = link.handle.of as? HandleOwner.Face ?: return null
-    val move = (definition as? FaceMoveFeature)?.takeIf { it.movesAlone(owner) && reached.place.onlyShifts } ?: return null
+    val move = (definition as? FaceMoveFeature)?.takeIf { it.movesAlone(owner) } ?: return null
     val (directions, target) = link.faceTarget(reached) ?: return null
     return move.locatedTo(owner, directions, target, reached, writes)?.let { copy(definition = it) }
 }
@@ -127,7 +129,7 @@ private fun FaceMoveFeature.locatedTo(
     val middle = middleReached(this, location, reached) ?: return null
     val reach = reaching(middle, directions, target.first, target.second, writes) ?: return null
     val was = locationOf(owner)
-    val now = keptWritten(was, location, location + reach - middle)
+    val now = keptWritten(was, location, location + reached.place.inverse().direction(reach - middle))
     val kept = locations.filterNot { it.face == owner.face && it.body == owner.body }
     return if (now == was) this else copy(locations = kept + FaceLocation(owner.face, now, owner.body))
 }
@@ -159,7 +161,7 @@ private fun middleReached(move: FaceMoveFeature, location: Vec3, reached: RunSoF
     val face = flatFaceOf(move, reached) ?: return null
     val middle = middleOf(face)
     if (reached.applied) return middle
-    return numberOf(move.distance)?.let { middle + face.normalAt(middle) * it + location }
+    return numberOf(move.distance)?.let { middle + face.normalAt(middle) * it + reached.place.direction(location) }
 }
 
 /** [move]'s one face as the run has [reached] it, where it is flat. */

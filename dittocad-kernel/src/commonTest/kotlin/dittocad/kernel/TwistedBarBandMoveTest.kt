@@ -7,6 +7,7 @@ import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -52,6 +53,41 @@ class TwistedBarBandMoveTest {
         val grown = MassProperties.of(moved).volume - checkedProperties(body).volume
         val share = band.area() * BY
         assertTrue(grown >= share * SHARE && grown <= share * MOST, "grew $grown of $share")
+    }
+
+    /**
+     * A wide band between two others of a bar twisted a whole turn a band, moved in: the bands either side, which meet
+     * it smoothly, go with it, and each corner where they meet the narrow side splits. Where the moved bands' seam meets
+     * the narrow side's, the four lie within the tolerance of each other a long way off the seam they touch along, and
+     * no point there off it is their corner (cut bench motor "solid 10709.face5" moved in).
+     */
+    @Test
+    fun aWideBandBetweenTwoOfABarTwistedAWholeTurnMovedIn() = assertSound(WHOLE, BANDS + 1, "wide 0 band 1", -BY)
+
+    /** The same band moved out. */
+    @Test
+    fun aWideBandBetweenTwoOfABarTwistedAWholeTurnMovedOut() = assertSound(WHOLE, BANDS + 1, "wide 0 band 1", BY)
+
+    /**
+     * The narrow side's top band of a bar twisted a whole turn a band, moved out: its corners on the top slide out along
+     * the top's edges with the wide sides, past their ends, where the moved band, curling, also crosses the edges further
+     * in; the nearer crossing is the corner (cut bench motor "solid 10709.face29" moved out).
+     */
+    @Test
+    fun theTopNarrowBandOfABarTwistedAWholeTurnMovedOut() = assertSound(-WHOLE, BANDS + 1, "narrow 0 band $BANDS", BY)
+
+    /** [band] of the bar twisted [turn] a band, in [bands] bands, moved [by]: the bar is sound and grows by about the band's share. */
+    private fun assertSound(turn: Double, bands: Int, band: String, by: Double, looseness: Double = LOOSE) {
+        val body = bar(turn, bands)
+        val face = body.faces.single { it.name.value == band }
+        // Worked on as loosely as a file's solid whose edges lie off its faces is, as the motor's are.
+        val loose = Tolerance(looseness)
+        val moved = Shells.moveFace(body, face.name, by, loose).orThrow()
+        val findings = BodyCheck.findings(moved, loose)
+        assertTrue(findings.isEmpty(), "the bar is sound: $findings")
+        val grown = MassProperties.of(moved).volume - checkedProperties(body).volume
+        val share = face.area() * by
+        assertTrue(grown * by > 0.0 && abs(grown) >= abs(share) * SHARE && abs(grown) <= abs(share) * MOST, "grew $grown of $share")
     }
 
     private fun assertMoves(by: Double) {
@@ -198,6 +234,9 @@ class TwistedBarBandMoveTest {
         const val WHOLE = 2 * PI
         const val PIECES = 16
         const val BY = 0.05
+
+        /** A resolution as coarse as a file's solid is worked on at: the motor's is 1.2e-4. */
+        const val LOOSE = 2.5e-4
         const val AREA_STEPS = 40
 
         /** The least share of the band's own area times the move the volume grows by. */

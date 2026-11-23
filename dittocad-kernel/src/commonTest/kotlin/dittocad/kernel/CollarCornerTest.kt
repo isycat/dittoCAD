@@ -26,18 +26,49 @@ import kotlin.test.assertEquals
  */
 class CollarCornerTest {
     @Test
-    fun aFlatSideMovedInSinksItsCornersIntoTheCollar() = assertSinks { it }
+    fun aFlatSideMovedInSinksItsCornersIntoTheCollar() = assertSinks(back = true) { it }
 
     /** The same, the side written as a B-spline of one degree each way through its plane, as a file may write it. */
     @Test
-    fun aSideWrittenAsASplineMovedInSinksItsCornersIntoTheCollar() = assertSinks { splined(it, side(it)) }
+    fun aSideWrittenAsASplineMovedInSinksItsCornersIntoTheCollar() = assertSinks(back = true) { splined(it, side(it)) }
+
+    /**
+     * The bar built narrower, its corners inside the collar, and its side moved out: both corners come out of the collar,
+     * parting its wall and its top. The body is the bar built that much wider and joined to the collar, face for face,
+     * the collar's pieces named as the Boolean names them.
+     */
+    @Test
+    fun aSideMovedOutTakesItsCornersOutThroughTheCollar() = assertComesOut(0.0)
+
+    /** The same, the bar's other corners inside the collar too: the collar's wall and top go all the way round, and their loops become one. */
+    @Test
+    fun aSideMovedOutTakesItsCornersOutThroughAWholeCollar() = assertComesOut(IN)
+
+    /** The bar built narrower, and [trimmed] narrower on its far side, its side moved out, as the bar built that much wider. */
+    private fun assertComesOut(trimmed: Double) {
+        val narrow = bar(narrower = IN, trimmed = trimmed)
+        val moved = Shells.moveFace(narrow, side(narrow), IN).orThrow()
+        val expected = bar(trimmed = trimmed)
+        val (want, got) = checkedProperties(expected) to checkedProperties(moved)
+        assertNear(want.volume, got.volume, what = "the bar wider:")
+        assertNear(want.area, got.area, what = "the bar wider's area:")
+        // The bar's end keeps its name: a Boolean names it after the pieces it merged it from, the nubs among them.
+        val collar = { body: Body -> body.faces.map { it.name }.filter { it.value.startsWith("collar") }.toSet() }
+        assertEquals(expected.faces.size, moved.faces.size, "faces: ${moved.faces.map { it.name }}")
+        assertEquals(collar(expected), collar(moved), "the collar's pieces")
+        assertEquals(expected.edges.size, moved.edges.size, "edges")
+        assertEquals(expected.vertices.size, moved.vertices.size, "corners")
+    }
 
     /** The same, each edge up the collar's wall beside a corner written in two pieces, as a file may write it. */
     @Test
-    fun aSideWhoseCollarEdgesAreWrittenInTwoPiecesSinksItsCornersIntoTheCollar() = assertSinks(FAR_PIECES, ::halved)
+    fun aSideWhoseCollarEdgesAreWrittenInTwoPiecesSinksItsCornersIntoTheCollar() = assertSinks(FAR_PIECES, written = ::halved)
 
-    /** [written] moved in, as the bar built narrower, with [kept] more corners and edges where the file wrote an edge in pieces the move leaves. */
-    private fun assertSinks(kept: Int = 0, written: (Body) -> Body) {
+    /**
+     * [written] moved in, as the bar built narrower, with [kept] more corners and edges where the file wrote an edge in
+     * pieces the move leaves; and moved out again, where [back], as it was: the corners come out of the collar and part it.
+     */
+    private fun assertSinks(kept: Int = 0, back: Boolean = false, written: (Body) -> Body) {
         val body = written(bar())
         val moved = Shells.moveFace(body, side(bar()), -IN).orThrow()
         val expected = bar(narrower = IN)
@@ -52,11 +83,48 @@ class CollarCornerTest {
         val merged = moved.faces.filter { face -> face.name.value.startsWith("collar.side") && face.origins.size > 2 }
         assertEquals(1, merged.size, "one wall merged")
         assertEquals(walls.size - 1, walls.count { it.name in merged.single().origins }, "the wall answers to the three pieces")
+        if (back) assertMovesBack(body, side(body), -IN, moved)
     }
 
-    private fun bar(narrower: Double = 0.0): Body = Booleans.union(
-        box(2 * HALF_X - narrower, 2 * HALF_Y, HEIGHT, Vec3(-HALF_X, -HALF_Y, 0.0), "bar"),
-        cylinder(RADIUS, COLLAR, Frame.WORLD, "collar"),
+    /**
+     * The collar standing [LOW] up the bar, away from its end: a side moved in sinks both its corners into the collar
+     * between its bottom and its top. Each corner edge stops at the collar's bottom and begins again at its top, the
+     * collar's wall, bottom and top pieces either side of each corner become one, and the side is parted in two, below
+     * and above the collar: the bar built that much narrower, face for face.
+     */
+    @Test
+    fun aFlatSideMovedInSinksItsCornersIntoACollarAwayFromTheBarsEnd() = assertSinksIntoBand { it }
+
+    /** The same, the side written as a B-spline of one degree each way through its plane. */
+    @Test
+    fun aSideWrittenAsASplineMovedInSinksItsCornersIntoACollarAwayFromTheBarsEnd() = assertSinksIntoBand { splined(it, side(it)) }
+
+    private fun assertSinksIntoBand(written: (Body) -> Body) {
+        val body = written(bar(low = LOW))
+        val moved = Shells.moveFace(body, side(body), -IN).orThrow()
+        val expected = bar(narrower = IN, low = LOW)
+        val (want, got) = checkedProperties(expected) to checkedProperties(moved)
+        assertNear(want.volume, got.volume, what = "the bar narrower:")
+        assertNear(want.area, got.area, what = "the bar narrower's area:")
+        assertEquals(expected.faces.size, moved.faces.size, "faces: ${moved.faces.map { it.name }}")
+        assertEquals(expected.edges.size, moved.edges.size, "edges")
+        assertEquals(expected.vertices.size, moved.vertices.size, "corners")
+        // The collar's wall, bottom and top pieces round the moved side are one face each, answering to the three pieces.
+        listOf("collar.side", "collar.bottom", "collar.top").forEach { kind ->
+            val pieces = body.faces.filter { it.name.value.startsWith(kind) }
+            val merged = moved.faces.filter { face -> face.name.value.startsWith(kind) && face.origins.size > 2 }
+            assertEquals(1, merged.size, "one $kind merged")
+            assertEquals(pieces.size - 1, pieces.count { it.name in merged.single().origins }, "the $kind answers to the three pieces")
+        }
+        // The side is in two pieces, below and above the collar, each answering to the side's name.
+        val sides = moved.faces.filter { side(body) in it.origins }
+        assertEquals(2, sides.size, "the side parted in two: ${sides.map { it.name }}")
+    }
+
+    /** The bar, [narrower] on its side facing +x and [trimmed] on the side facing -x, joined to the collar standing [low] up it. */
+    private fun bar(narrower: Double = 0.0, trimmed: Double = 0.0, low: Double = 0.0): Body = Booleans.union(
+        box(2 * HALF_X - narrower - trimmed, 2 * HALF_Y, HEIGHT, Vec3(-HALF_X + trimmed, -HALF_Y, 0.0), "bar"),
+        cylinder(RADIUS, COLLAR, Frame(Vec3(0.0, 0.0, low), Vec3.X, Vec3.Y), "collar"),
     ).orThrow()
 
     /** The bar's side facing +x. */
@@ -119,6 +187,9 @@ class CollarCornerTest {
         const val HEIGHT = 10.0
         const val RADIUS = 3.5
         const val COLLAR = 2.0
+
+        /** How far up the bar the collar stands, when away from its end. */
+        const val LOW = 1.0
 
         /** Far enough that the side's corners, at a radius of 3.44, lie inside the collar. */
         const val IN = 0.2
