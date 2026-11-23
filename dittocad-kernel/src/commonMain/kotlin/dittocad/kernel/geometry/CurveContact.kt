@@ -446,9 +446,9 @@ private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surf
     val near = nearSpans(curve, knots, surface, tolerance)
     val values = near.flatMap { it - 1..it + 2 }.distinct().filter { it in knots.indices }.associateWith { distance(knots[it]) }
     val valueAt = { index: Int -> values[index] ?: distance(knots[index]) }
-    val fine = extremeFine(curve, tolerance)
+    val speed = fastest(curve)
     val placed = { from: Double, to: Double, maximum: Boolean ->
-        val found = extreme(distance, from, to, maximum, fine)
+        val found = extreme(distance, from..to, maximum, speed, tolerance.linear)
         val height = distance(found)
         if (abs(height) <= tolerance.linear) touchNear(rate, found, from, to).let { it to distance(it) } else found to height
     }
@@ -694,16 +694,26 @@ private fun deduplicated(roots: List<Double>, curve: Curve, tolerance: Tolerance
 private const val TOUCH_REACH = 100.0
 
 /**
- * The greatest of [f] between [from] and [to], or the least where not [maximum], by golden section: each step keeps one
- * of its two inner points as an inner point of the next and asks [f] at one new point only. Asking it at both was twice
- * the work, and [f] is a point's distance from a surface, a search of a spline surface's spread each time. It stops
- * once what is left is no wider than [fine]: a curve's distance from a surface changes no faster than the curve
- * runs, so over that little of it the distance found is the extreme's to within a share of the tolerance
- * ([EXTREME_SHARE]), and each step after was a search of a spline's spread for nothing.
+ * The greatest of [f] over [span], or the least where not [maximum], by golden section: each step keeps one of its
+ * two inner points as an inner point of the next and asks [f] at one new point only. Asking it at both was twice the
+ * work, and [f] is a point's distance from a surface, a search of a spline surface's spread each time. It stops
+ * once what is left reaches no further along the curve, which runs no faster than [speed], than a share of [within]:
+ * a curve's distance from a surface changes no faster than the curve runs, so over that little of it the distance
+ * found is the extreme's to within that share ([EXTREME_SHARE]), and each step after was a search of a spline's spread
+ * for nothing. It stops sooner, at the best point yet, once that tells which side of the surface the extreme lies on
+ * and that it lies off it by more than [within] ([decided]): a contact is told by those alone, and the steps after
+ * were most of a thread's.
  */
-private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Boolean, fine: Double): Double {
-    var a = from
-    var b = to
+private fun extreme(
+    f: (Double) -> Double,
+    span: ClosedFloatingPointRange<Double>,
+    maximum: Boolean,
+    speed: Double,
+    within: Double,
+): Double {
+    val fine = within * EXTREME_SHARE / speed
+    var a = span.start
+    var b = span.endInclusive
     val sign = if (maximum) 1.0 else -1.0
     var left = b - (b - a) * GOLDEN
     var right = a + (b - a) * GOLDEN
@@ -711,6 +721,7 @@ private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Bo
     var atRight = sign * f(right)
     var steps = 0
     while (steps++ < EXTREME_STEPS && b - a > fine) {
+        if (decided(maxOf(atLeft, atRight), (b - a) * speed, within)) return if (atLeft < atRight) right else left
         if (atLeft < atRight) {
             a = left
             left = right
@@ -728,9 +739,16 @@ private fun extreme(f: (Double) -> Double, from: Double, to: Double, maximum: Bo
     return (a + b) / 2
 }
 
-/** How little of [curve]'s parameter an extreme is placed within ([extreme]): a share of the tolerance along it, where it says how fast it runs. */
-private fun extremeFine(curve: Curve, tolerance: Tolerance): Double =
-    curve.speedLimit()?.takeIf { it > 0.0 }?.let { tolerance.linear * EXTREME_SHARE / it } ?: 0.0
+/** How fast [curve] runs along its parameter at most; without bound where it does not say. */
+private fun fastest(curve: Curve): Double = curve.speedLimit()?.takeIf { it > 0.0 } ?: Double.POSITIVE_INFINITY
+
+/**
+ * Whether the extreme of a distance, the best yet [best] of it taken the way it is sought (a least negated), is told
+ * from a contact: it lies past the surface by more than [within] at a point already, so the extreme does too; or no
+ * point of what is left, at most [reach] further on along the curve, comes within [within] of the surface from the
+ * side it lies on, as the distance changes no faster than the curve runs.
+ */
+private fun decided(best: Double, reach: Double, within: Double): Boolean = best > within || best + reach < -within
 
 /** The root of [f] between [from] and [to], where [f] changes sign, by the Illinois method. */
 fun monotoneRoot(f: (Double) -> Double, from: Double, to: Double): Double = monotoneRoot(f, from, to, f(from), f(to))

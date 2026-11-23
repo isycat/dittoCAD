@@ -9,6 +9,7 @@ import dittocad.kernel.geometry.hessian
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -23,6 +24,10 @@ class BSplineBesideTest {
         val net = along.map { i -> along.map { j -> Vec3(i * 2.0, j * 2.0, ((i * 7 + j * 3) % 5 - 2) / 2.0) } }
         BSplineSurface(3, 3, cubicKnots(PIECES), cubicKnots(PIECES), net)
     }
+
+    /** Two such walls, the second turned to stand across the first. */
+    private fun crossing(): Pair<BSplineSurface, BSplineSurface> = wall() to
+        wall().let { w -> BSplineSurface(3, 3, w.knotsU, w.knotsV, w.net.map { row -> row.map { Vec3(it.x, it.z + 6.0, it.y - 4.0) } }) }
 
     // Points past the wall's side at u's end, standing off it sideways and above: each one's nearest is on that side.
     private val past = (1..POINTS).map { k -> Vec3(2.0 * (PIECES + 2) + 3.0, 1.5 * k, 4.0 + 0.1 * k) }
@@ -43,13 +48,32 @@ class BSplineBesideTest {
      */
     @Test
     fun aPointBroughtOntoWhereTwoWallsCrossSearchesEachWallWholeOnce() {
-        val (wall, across) = wall() to
-            wall().let { w ->
-                BSplineSurface(3, 3, w.knotsU, w.knotsV, w.net.map { row -> row.map { Vec3(it.x, it.z + 6.0, it.y - 4.0) } })
-            }
+        val (wall, across) = crossing()
         val (before, acrossBefore) = wall.searches to across.searches
         val met = Meeting(wall, across).nearest(Vec3(6.0, 4.0, 1.0))
         assertTrue(met != null, "the point settles on the curve")
+        assertTrue(
+            wall.searches - before <= 1 && across.searches - acrossBefore <= 1,
+            "${wall.searches - before} and ${across.searches - acrossBefore} searches",
+        )
+    }
+
+    /**
+     * A point of where two spline walls cross, sought in a plane a step on from one known, as a walk along their curve
+     * seeks its next: Newton's steps follow each wall from where the known point lies on it, and each wall's whole
+     * spread is searched once at most. Every step searched both walls whole, a tenth of MiniSB's clash search.
+     */
+    @Test
+    fun aPointSoughtInAPlaneBesideOneKnownSearchesEachWallWholeOnce() {
+        val (wall, across) = crossing()
+        val meeting = Meeting(wall, across)
+        val known = checkNotNull(meeting.nearest(Vec3(6.0, 4.0, 1.0)))
+        val heading = meeting.tangentAt(known, Vec3.X)
+        val (before, acrossBefore) = wall.searches to across.searches
+        val next = meeting.projection(known + heading * STEP, heading, known)
+        assertTrue(next != null, "the point settles on the curve")
+        assertTrue(abs(wall.signedDistance(next)) + abs(across.signedDistance(next)) <= ON, "$next lies on both walls")
+        assertTrue(abs(((next - known) dot heading) - STEP) <= ON, "$next lies in the plane a step on")
         assertTrue(
             wall.searches - before <= 1 && across.searches - acrossBefore <= 1,
             "${wall.searches - before} and ${across.searches - acrossBefore} searches",
@@ -75,5 +99,7 @@ class BSplineBesideTest {
         const val PIECES = 6
         const val POINTS = 5
         const val MOST_ALONG = 70
+        const val STEP = 0.5
+        const val ON = 1e-9
     }
 }

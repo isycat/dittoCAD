@@ -55,6 +55,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.parametersFrom
 import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
@@ -498,7 +499,7 @@ class Tessellator(
 
     /** [face]'s chart and its loops, [rims], laid in it: drawn again with v along x where the loops go round a torus's tube. */
     private fun charted(face: Face, rims: List<List<Vec3>>): Pair<Chart, List<Unwrapped>> {
-        val drawn = Chart.of(face, chordTolerance, rims.flatten(), chordTolerance / tan(maxTurn), even = longestSide.isFinite()) { bend ->
+        val drawn = Chart.of(face, chordTolerance, rims, chordTolerance / tan(maxTurn), even = longestSide.isFinite()) { bend ->
             reachAt(1.0 / bend)
         }
         val laid = rims.map(drawn::unwrap)
@@ -1465,7 +1466,14 @@ internal class Chart(
          * [narrowest] the narrowest triangle a chord sagging the tolerance may run along ([shortening]). Drawn [even], a
          * chart is shortened no way, so a length in it is as long on the surface: as a mesh whose sides are bound needs.
          */
-        fun of(face: Face, tolerance: Double, rim: List<Vec3>, narrowest: Double, even: Boolean = false, reach: (Double) -> Double): Chart {
+        fun of(
+            face: Face,
+            tolerance: Double,
+            rims: List<List<Vec3>>,
+            narrowest: Double,
+            even: Boolean = false,
+            reach: (Double) -> Double,
+        ): Chart {
             val ruled = if (even) 1.0 else RULED_SHORTENING
             val shortening = { own: Double, other: Double -> if (even) 1.0 else shortening(own, other, narrowest) }
             return when (val surface = face.surface) {
@@ -1501,7 +1509,7 @@ internal class Chart(
                     Chart(face, scaleU, surface.periodU?.let { it * scaleU }, scaleV, curved = true)
                 }
                 is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
-                is BSplineSurface, is OffsetSurface -> fitted(face, tolerance, rim, even, reach)
+                is BSplineSurface, is OffsetSurface -> fitted(face, tolerance, rims, even, reach)
             }
         }
 
@@ -1514,11 +1522,11 @@ internal class Chart(
          * the points of its boundary lie: a file's face can be a hundredth of its surface, which bends elsewhere as the
          * face does not. Round a surface that repeats, u is drawn whole.
          */
-        private fun fitted(face: Face, tolerance: Double, rim: List<Vec3>, even: Boolean, reach: (Double) -> Double): Chart {
+        private fun fitted(face: Face, tolerance: Double, rims: List<List<Vec3>>, even: Boolean, reach: (Double) -> Double): Chart {
             val surface = face.surface
             val spline = checkNotNull(surface.splineBase) { "a chart fitted to a surface not drawn over a B-spline's parameters" }
             val moved = (surface as? OffsetSurface)?.distance ?: 0.0
-            val feet = rim.distinct().associateWith(surface::parameters)
+            val feet = rims.filter { it.isNotEmpty() }.flatMap { rim -> rim.zip(feetAlong(surface, spline, rim)) }.toMap()
             val reachU = feet.values.takeIf {
                 surface.periodU == null && it.isNotEmpty()
             }?.let { at -> at.minOf { it.x }..at.maxOf { it.x } }
@@ -1531,6 +1539,27 @@ internal class Chart(
             val alongU = axis(stridesU, tightest, surface.periodU != null, even, reach)
             val alongV = axis(stridesV, tightest, false, even, reach)
             return Chart(face, alongU, surface.periodU?.let { alongU.length }, alongV, curved = true, tightest, feet)
+        }
+
+        /**
+         * The parameters of each point of [rim], a loop's points in order along it, on [surface] drawn over [spline]'s
+         * parameters: each searched for from where the two before it lead, as a face's own rim is from the point before
+         * ([parametersFrom]), the first from the surface's whole spread. Points along an edge are about evenly spaced, so
+         * the step between the last two feet, taken again, starts each search beside its answer.
+         */
+        private fun feetAlong(surface: Surface, spline: BSplineSurface, rim: List<Vec3>): List<Vec2> {
+            val feet = ArrayList<Vec2>(rim.size)
+            rim.forEach { p ->
+                val guess = when (feet.size) {
+                    0 -> null
+                    1 -> feet[0]
+                    else -> (feet[feet.size - 1] * 2.0 - feet[feet.size - 2]).let { ahead ->
+                        Vec2(ahead.x.coerceIn(spline.spanU), ahead.y.coerceIn(spline.spanV))
+                    }
+                }
+                feet += guess?.let { surface.parametersFrom(p, it) } ?: surface.parameters(p)
+            }
+            return feet
         }
 
         /**

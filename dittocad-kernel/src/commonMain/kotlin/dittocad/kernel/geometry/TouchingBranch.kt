@@ -335,6 +335,14 @@ class TouchingBranch internal constructor(
         return onTail || start.passesWithin(p, radius) || end?.passesWithin(p, radius) == true
     }
 
+    /** Grown by [by]: the surfaces, the caps' touching points and lengths and the traced part, all by length. */
+    internal fun grown(by: Similarity): TouchingBranch? {
+        val grownFirst = by.surface(first) ?: return null
+        val grownSecond = by.surface(second) ?: return null
+        val cap = { cap: Cap -> Cap(Touch(grownFirst, grownSecond, by.point(cap.touch.point)), cap.direction, by.length(cap.length)) }
+        return TouchingBranch(grownFirst, grownSecond, cap(start), by.intersection(tail) ?: return null, end?.let(cap))
+    }
+
     override fun transformed(transform: Transform) = TouchingBranch(
         first.transformed(transform),
         second.transformed(transform),

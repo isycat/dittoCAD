@@ -3,7 +3,6 @@ package dittocad.kernel.geometry
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
-import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /** A point of a surface's spread, the [i]-th along u and the [j]-th along v: asked with no number boxed. */
@@ -72,7 +71,9 @@ internal class PieceFans(private val numbers: DoubleArray, private val firstRow:
         val k = ((i - firstRow) * wide + j - firstColumn) * FAN_STRIDE
         if (numbers[k + HAD] == 0.0) throw NoSuchElementException("no point of the spread beside")
         val nx = numbers[k + NORMAL]
-        if (nx.isNaN()) return at.distanceTo(p) - numbers[k + FURTHEST]
+        // Every triangle, thickened, lies within its reach of the point of the spread: one far point is told by that alone.
+        val far = at.distanceTo(p) - numbers[k + REACH_AT]
+        if (nx.isNaN() || far >= enough) return far
         // Asked of tens of millions of points by a clash search: worked out in numbers alone.
         val ny = numbers[k + NORMAL + 1]
         val nz = numbers[k + NORMAL + 2]
@@ -80,7 +81,6 @@ internal class PieceFans(private val numbers: DoubleArray, private val firstRow:
         val y = p.y - at.y
         val z = p.z - at.z
         val off = maxOf(abs(x * nx + y * ny + z * nz) - numbers[k + SAG], 0.0)
-        if (off >= enough) return off
         val fx = numbers[k + FIRST]
         val fy = numbers[k + FIRST + 1]
         val fz = numbers[k + FIRST + 2]
@@ -88,27 +88,27 @@ internal class PieceFans(private val numbers: DoubleArray, private val firstRow:
         val px = x * fx + y * fy + z * fz
         val py = x * (ny * fz - nz * fy) + y * (nz * fx - nx * fz) + z * (nx * fy - ny * fx)
         // Every triangle lies within the furthest neighbour's distance of the point of the spread, in the plane.
-        val circle = hypot(maxOf(sqrt(px * px + py * py) - numbers[k + FURTHEST], 0.0), off)
-        return if (circle >= enough) circle else hypot(inFan(k, px, py), off)
+        val circle = length(maxOf(sqrt(px * px + py * py) - numbers[k + FURTHEST], 0.0), off)
+        return if (off >= enough || circle >= enough) circle else sqrt(squareInFan(k, px, py) + off * off)
     }
 
     /**
-     * How far (px, py) lies from the triangles of the neighbours of the point whose numbers start at [k], and from the
+     * The square of how far (px, py) lies from the triangles of the neighbours of the point whose numbers start at [k], and from the
      * line to each neighbour that has no triangle: nothing within one, else from the nearest of their sides, the lines
      * out to the neighbours and those between.
      */
-    private fun inFan(k: Int, px: Double, py: Double): Double {
+    private fun squareInFan(k: Int, px: Double, py: Double): Double {
         val had = numbers[k + HAD].toInt()
         var least = Double.POSITIVE_INFINITY
         for (turn in 0 until AROUND) {
             if (had and (1 shl turn) == 0) continue
             val (from, next) = (k + ORIGIN) to (k + AROUND_AT + turn * 2)
-            least = minOf(least, fromSegment(numbers, from, next, px, py))
+            least = minOf(least, squareFromSegment(numbers, from, next, px, py))
             val after = (turn + 1) % AROUND
             if (had and (1 shl after) != 0) {
                 val last = k + AROUND_AT + after * 2
                 if (within(numbers, next, last, px, py)) return 0.0
-                least = minOf(least, fromSegment(numbers, next, last, px, py))
+                least = minOf(least, squareFromSegment(numbers, next, last, px, py))
             }
         }
         return least
@@ -116,12 +116,12 @@ internal class PieceFans(private val numbers: DoubleArray, private val firstRow:
 }
 
 /** How many numbers a point of the spread's triangles takes ([SpreadFans]). */
-private const val FAN_STRIDE = 19
+private const val FAN_STRIDE = 20
 
 // Where each of a point's numbers stands among its own: its unit normal, the first unit way in its tangent plane (the
 // second is the normal across the first), the point itself laid in that plane (nothing, nothing), its neighbours laid
 // in it in turn round it, the most a neighbour lies off the plane, the furthest a neighbour lies along it, and which
-// neighbours it has, a bit each.
+// neighbours it has, a bit each; and how far from the point any of it lies.
 private const val NORMAL = 0
 private const val FIRST = 3
 private const val ORIGIN = 6
@@ -129,6 +129,7 @@ private const val AROUND_AT = 8
 private const val SAG = 16
 private const val FURTHEST = 17
 private const val HAD = 18
+private const val REACH_AT = 19
 
 /**
  * The numbers of the part of a surface beside the point of its spread [at], with the derivatives [du] and [dv] there,
@@ -165,6 +166,7 @@ internal inline fun layFan(at: Vec3, du: Vec3, dv: Vec3, around: ((Int, Vec3) ->
     into[SAG] = sag
     into[FURTHEST] = furthest
     into[HAD] = had.toDouble()
+    into[REACH_AT] = if (normal == null) furthest else length(furthest, sag)
     return into
 }
 
@@ -195,16 +197,19 @@ private fun within(plane: DoubleArray, a: Int, b: Int, px: Double, py: Double): 
     return area != 0.0 && sideA >= 0.0 && sideAb >= 0.0 && sideB >= 0.0
 }
 
-/** How far (px, py) lies from the segment between the points at [a] and [b] in [plane]. */
-private fun fromSegment(plane: DoubleArray, a: Int, b: Int, px: Double, py: Double): Double {
+/** The square of how far (px, py) lies from the segment between the points at [a] and [b] in [plane]. */
+private fun squareFromSegment(plane: DoubleArray, a: Int, b: Int, px: Double, py: Double): Double {
     val (ax, ay) = plane[a] to plane[a + 1]
     val (wx, wy) = (plane[b] - ax) to (plane[b + 1] - ay)
     val length = wx * wx + wy * wy
     val share = if (length > 0.0) (((px - ax) * wx + (py - ay) * wy) / length).coerceIn(0.0, 1.0) else 0.0
     val dx = px - (ax + wx * share)
     val dy = py - (ay + wy * share)
-    return sqrt(dx * dx + dy * dy)
+    return dx * dx + dy * dy
 }
+
+/** The length of the vector (a, b), neither of them far from a millimetre's scale: no overflow for hypot to guard against. */
+internal fun length(a: Double, b: Double): Double = sqrt(a * a + b * b)
 
 /**
  * Each row of a surface's spread of points within each of its pieces along [basisU] and [basisV] in a box, with the
@@ -241,13 +246,18 @@ internal class SpreadRows(
         val boxes = boxesOf(at)
         var (nearestU, nearestV) = alongU.first to alongV.first
         var least = Double.POSITIVE_INFINITY
+        var leastSquare = Double.POSITIVE_INFINITY
         for (i in alongU) {
             if (gapOf(boxes, rowAt(boxes, i), p) > minOf(least, ceiling)) continue
             SpreadWork.read += alongV.last - alongV.first + 1
             for (j in alongV) {
-                val distance = distanceOf(boxes, i, j, p)
+                // A point whose square distance is more than the nearest's is no nearer: its root is not taken.
+                val square = squareDistanceOf(boxes, i, j, p)
+                if (square > leastSquare) continue
+                val distance = sqrt(square)
                 if (distance < least) {
                     least = distance
+                    leastSquare = square
                     nearestU = i
                     nearestV = j
                 }
@@ -256,13 +266,13 @@ internal class SpreadRows(
         return Vec2(basisU.samples[nearestU], basisV.samples[nearestV]) to least
     }
 
-    // How far [p] lies from the [i]-th point along u and the [j]-th along v: as the point's distanceTo works it out, number for number.
-    private fun distanceOf(boxes: DoubleArray, i: Int, j: Int, p: Vec3): Double {
+    // The square of how far [p] lies from the [i]-th point along u and the [j]-th along v: its root is the point's distanceTo, number for number.
+    private fun squareDistanceOf(boxes: DoubleArray, i: Int, j: Int, p: Vec3): Double {
         val k = pointsAt(boxes) + ((i - boxes[FIRST_ROW].toInt()) * boxes[WIDE_AT].toInt() + j - boxes[FIRST_COLUMN].toInt()) * AXES
         val dx = boxes[k] - p.x
         val dy = boxes[k + 1] - p.y
         val dz = boxes[k + 2] - p.z
-        return sqrt(dx * dx + dy * dy + dz * dz)
+        return dx * dx + dy * dy + dz * dz
     }
 
     // Where the [i]-th row's numbers start among a piece's, after its header.

@@ -27,6 +27,7 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FrozenLoop
+import dittocad.model.document.HandleNames
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
@@ -670,7 +671,7 @@ internal fun Vec3.axis(axis: Int): Double = when (axis) {
 
 /** What each handle is called, by what it moves. */
 object HandleName {
-    const val DISTANCE = "Distance"
+    const val DISTANCE = HandleNames.DISTANCE
 
     /** A face's rotation, as a parallel link drives it: the way the face faces. */
     const val FACING = "Facing"

@@ -65,7 +65,10 @@ object Units {
     fun written(message: Message): String = message.written(shown)
 
     /** How lengths are written on the model, where the unit is stated once and each length goes without it. */
-    val onModel: Notation get() = shown.copy(lengthUnitShown = false)
+    val onModel: Notation get() = onModelOf(shown)
+
+    /** [shown], how numbers are written with their units, as lengths are written on the model. */
+    fun onModelOf(shown: Notation): Notation = shown.copy(lengthUnitShown = false)
 
     /** The unit a number written without one is taken in, where a quantity of [dimension] is wanted. */
     fun takenFor(dimension: Dimension?): MeasureUnit? = when (dimension) {

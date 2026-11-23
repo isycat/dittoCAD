@@ -321,6 +321,36 @@ class BSplineWorkTest {
         assertTrue(asked[1] <= asked[0] * (LONG / SHORT + 1), "four times the pieces took ${asked[1]} evaluations after ${asked[0]}")
     }
 
+    /**
+     * Measuring the same solid finds the wall's parameters at each point of a rule along its edges from those of the
+     * nearest point found before it, not over the wall's whole spread: a rule asks its points in pairs either side of
+     * its middle, and the last point lay half a piece away. The whole spread was searched 18,657 times; 5 now.
+     */
+    @Test
+    fun aSolidWithALongWallIsMeasuredSearchingTheWallWholeAFewTimes() {
+        val body = longWallPrism(LONG)
+        val wall = body.faces.map { it.surface }.filterIsInstance<BSplineSurface>().single()
+        val before = wall.searches
+        assertNear(areaUnder(longCurve(LONG), LONG) * HEIGHT, body.properties.volume, 1e-12, "the volume")
+        val searched = wall.searches - before
+        assertTrue(searched <= MEASURE_SEARCHES, "the wall was searched whole $searched times")
+    }
+
+    /**
+     * Measuring the same solid sums the wall across u at each point of a rule along its edges, sixteen points at one
+     * level of v: the net's rows are summed along v at that level twice, not at each of the sixteen. Every evaluation
+     * summed them, as the searches and the slopes asked at each point of the edges still do: 161,558 then, 89,966 now.
+     */
+    @Test
+    fun aSolidWithALongWallSumsTheWallsRowsOnceToALevel() {
+        val body = longWallPrism(LONG)
+        val wall = body.faces.map { it.surface }.filterIsInstance<BSplineSurface>().single()
+        val (evaluated, summed) = wall.evaluations to wall.rowsSummed
+        assertNear(areaUnder(longCurve(LONG), LONG) * HEIGHT, body.properties.volume, 1e-12, "the volume")
+        val (evaluations, rows) = wall.evaluations - evaluated to wall.rowsSummed - summed
+        assertTrue(rows <= evaluations * ROWS_SHARE, "the wall's rows were summed $rows times in $evaluations evaluations")
+    }
+
     /** Checking the same solid, as reading it from a file does, costs each piece a few evaluations too. */
     @Test
     fun aSolidWithALongWallIsCheckedInAFewEvaluationsToEachPiece() {
@@ -401,6 +431,8 @@ class BSplineWorkTest {
     }
 
     private companion object {
+        const val MEASURE_SEARCHES = 8L
+        const val ROWS_SHARE = 0.6
         const val SHORT = 97
         const val LONG = 388
         const val SEARCHES = 200

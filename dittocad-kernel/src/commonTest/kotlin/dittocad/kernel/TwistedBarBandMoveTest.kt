@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.MassProperties
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -40,8 +41,21 @@ class TwistedBarBandMoveTest {
     @Test
     fun aWideBandMovedInBendsTheBandBelowAndSplitsTheCornersBetween() = assertMoves(-BY)
 
+    @Test
+    fun aNarrowBandOfABarTwistedAWholeTurnABandMovedOutBendsTheBandAbove() {
+        val body = bar(WHOLE, BANDS + 1)
+        val band = body.faces.single { it.name.value == "narrow 0 band 1" }
+        val moved = Shells.moveFace(body, band.name, BY).orThrow()
+        val findings = BodyCheck.findings(moved)
+        assertTrue(findings.isEmpty(), "the bar is sound: $findings")
+        // Its offset band, a whole turn of a helicoid, integrates to about 2e-7 of the volume, short of the reflection check.
+        val grown = MassProperties.of(moved).volume - checkedProperties(body).volume
+        val share = band.area() * BY
+        assertTrue(grown >= share * SHARE && grown <= share * MOST, "grew $grown of $share")
+    }
+
     private fun assertMoves(by: Double) {
-        val body = bar()
+        val body = bar(TURN)
         val before = BodyCheck.findings(body)
         assertTrue(before.isEmpty(), "the bar is sound: $before")
         val band = body.faces.single { it.name.value == "wide 0 band 1" }
@@ -86,10 +100,10 @@ class TwistedBarBandMoveTest {
     private fun ClosedFloatingPointRange<Double>.at(i: Int, of: Int): Double = start + (endInclusive - start) * i / of
 
     /**
-     * The bar: a rectangle [WIDE] by [NARROW] about the z axis, turned [TURN] for each [BAND] up, in two bands, its
+     * The bar: a rectangle [WIDE] by [NARROW] about the z axis, turned [turn] for each [BAND] up, in two bands, its
      * floor at z 0 and its top at two bands up. Its corners go round the axis on helices.
      */
-    private fun bar(): Body {
+    private fun bar(turn: Double, bands: Int = BANDS): Body {
         val corners =
             listOf(
                 Vec3(WIDE / 2, NARROW / 2, 0.0),
@@ -97,22 +111,22 @@ class TwistedBarBandMoveTest {
                 Vec3(-WIDE / 2, -NARROW / 2, 0.0),
                 Vec3(WIDE / 2, -NARROW / 2, 0.0),
             )
-        val levels = (0..BANDS).map { level -> corners.map { Vertex(turned(it, level * BAND)) } }
+        val levels = (0..bands).map { level -> corners.map { Vertex(turned(it, level * BAND, turn)) } }
         // Each corner's helix up each band.
-        val rails = (0 until BANDS).map { band -> corners.map { helix(it, band * BAND) } }
-        val railEdges = (0 until BANDS).map { band ->
+        val rails = (0 until bands).map { band -> corners.map { helix(it, band * BAND, turn) } }
+        val railEdges = (0 until bands).map { band ->
             corners.indices.map { k ->
                 rails[band][k].let { Edge(it, it.knots.first(), it.knots.last(), levels[band][k], levels[band + 1][k]) }
             }
         }
         // The straight rungs between corners at each level, along the rectangle's sides.
-        val rungs = (0..BANDS).map { level ->
+        val rungs = (0..bands).map { level ->
             corners.indices.map { k ->
                 val (from, to) = levels[level][k] to levels[level][(k + 1) % corners.size]
                 Edge(BSplineCurve(1, listOf(0.0, 0.0, 1.0, 1.0), listOf(from.position, to.position)), 0.0, 1.0, from, to)
             }
         }
-        val sides = (0 until BANDS).flatMap { band ->
+        val sides = (0 until bands).flatMap { band ->
             corners.indices.map { k ->
                 val next = (k + 1) % corners.size
                 val (one, other) = rails[band][k] to rails[band][next]
@@ -122,23 +136,23 @@ class TwistedBarBandMoveTest {
             }
         }
         val floor = faceOf("floor", Plane(Frame.WORLD), rungs.first())
-        val top = faceOf("top", Plane(Frame(Vec3(0.0, 0.0, BANDS * BAND), Vec3.X, Vec3.Y)), rungs.last())
+        val top = faceOf("top", Plane(Frame(Vec3(0.0, 0.0, bands * BAND), Vec3.X, Vec3.Y)), rungs.last())
         return Body(sides + floor + top)
     }
 
     /** [corner], at z 0, turned and raised as the bar is at height [z]. */
-    private fun turned(corner: Vec3, z: Double): Vec3 {
-        val angle = TURN * z / BAND
+    private fun turned(corner: Vec3, z: Double, turn: Double): Vec3 {
+        val angle = turn * z / BAND
         return Vec3(corner.x * cos(angle) - corner.y * sin(angle), corner.x * sin(angle) + corner.y * cos(angle), z)
     }
 
     /** The helix [corner] goes up from [from] to a band higher, as cubic pieces through its points with its slope there, over its height. */
-    private fun helix(corner: Vec3, from: Double): BSplineCurve {
+    private fun helix(corner: Vec3, from: Double, turn: Double): BSplineCurve {
         val radius = sqrt(corner.x * corner.x + corner.y * corner.y)
         val phase = atan2(corner.y, corner.x)
-        val point = { z: Double -> (phase + TURN * z / BAND).let { a -> Vec3(radius * cos(a), radius * sin(a), z) } }
+        val point = { z: Double -> (phase + turn * z / BAND).let { a -> Vec3(radius * cos(a), radius * sin(a), z) } }
         val slope = { z: Double ->
-            (phase + TURN * z / BAND).let { a -> Vec3(-radius * sin(a) * TURN / BAND, radius * cos(a) * TURN / BAND, 1.0) }
+            (phase + turn * z / BAND).let { a -> Vec3(-radius * sin(a) * turn / BAND, radius * cos(a) * turn / BAND, 1.0) }
         }
         val cuts = (0..PIECES).map { from + BAND * it / PIECES }
         val points = listOf(point(cuts.first())) + cuts.zipWithNext().flatMap { (a, b) ->
@@ -179,6 +193,9 @@ class TwistedBarBandMoveTest {
         const val BAND = 4.0
         const val BANDS = 2
         const val TURN = PI / 2
+
+        /** A whole turn a band, as the motor's shaft is twisted: its sides' normals lean far over at its edges. */
+        const val WHOLE = 2 * PI
         const val PIECES = 16
         const val BY = 0.05
         const val AREA_STEPS = 40

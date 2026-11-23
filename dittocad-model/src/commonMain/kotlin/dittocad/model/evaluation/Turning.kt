@@ -177,7 +177,7 @@ internal class Turning(
         return moving.mapValues { (id, body) ->
             body.scaled(factor, pivot) ?: refuse(
                 Problem(
-                    "${Names.ofBody(part, id)} has blended or traced faces, which do not scale yet",
+                    "${Names.ofBody(part, id)} has a face ruled between two curves that do not scale alike yet",
                     remedy = "scale the volumes before they are blended, or scale what they are made from",
                 ),
             )

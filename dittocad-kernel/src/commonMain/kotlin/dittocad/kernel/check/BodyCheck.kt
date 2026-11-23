@@ -77,7 +77,7 @@ object BodyCheck {
      * takes the solid's own [Body.fit] for a file's accuracy: the faces are handed to [tasks] once for both.
      */
     fun findings(body: Body, tasks: Tasks, worked: (Body) -> Tolerance): List<Finding> =
-        findings(body, tasks, crossings = true, worked = worked)
+        findings(body, tasks, crossings = true, worked = worked, gaugedFirst = true)
 
     /**
      * What is wrong with [result], made from [operands], that they did not already have, at [tolerance]: what a bench or
@@ -225,16 +225,29 @@ object BodyCheck {
         tasks: Tasks,
         crossings: Boolean,
         before: List<Body> = emptyList(),
+        gaugedFirst: Boolean = false,
         worked: (Body) -> Tolerance,
     ): List<Finding> {
         if (body.isEmpty) return emptyList()
+        // A resolution worked out of the fit gauges every face's edges: handed out with the rest of each face's own check.
+        val alone = lazy { handedOut(body, tasks) }
+        if (gaugedFirst) alone.value
         val tolerance = worked(body)
-        return body.checked(tolerance, crossings) { checked(body, tasks, crossings, before, tolerance) }
+        return body.checked(tolerance, crossings) { checked(body, alone.value, crossings, tolerance, tasks, before) }
     }
 
-    private fun checked(body: Body, tasks: Tasks, crossings: Boolean, before: List<Body>, tolerance: Tolerance): List<Finding> {
+    /** What each face of [body] alone is, handed to [tasks] face by face. */
+    private fun handedOut(body: Body, tasks: Tasks): List<Alone> = tasks.all(body.faces.map { face -> { face.alone } })
+
+    private fun checked(
+        body: Body,
+        alone: List<Alone>,
+        crossings: Boolean,
+        tolerance: Tolerance,
+        tasks: Tasks,
+        before: List<Body> = emptyList(),
+    ): List<Finding> {
         CheckWork.solids += 1
-        val alone = tasks.all(body.faces.map { face -> { face.alone } })
         return closedLoops(body) +
             edgeUses(body, tolerance) +
             alone.flatMap { offEdges(it.face, it.strays, tolerance) } +

@@ -201,21 +201,46 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         return sqrt(x * x + y * y + z * z)
     }
 
+    /**
+     * The indices, in increasing order, of the boxes [near] holds for, under nodes it holds for. Gathered as numbers and
+     * sorted as numbers: a spline's nearest search asks this of its pieces millions of times in a clash search, and a
+     * boxed list made and sorted each time was a share of it.
+     */
     private fun found(near: (Aabb) -> Boolean): List<Int> {
-        val hits = ArrayList<Int>()
-        val pending = ArrayDeque<Node>(listOfNotNull(root))
-        while (pending.isNotEmpty()) {
-            when (val node = pending.removeLast()) {
-                is Leaf -> node.indices.filterTo(hits) { near(boxes[it]) }
-                is Split -> listOf(node.low, node.high).filterTo(pending) { near(it.box) }
+        val hits = Hits()
+        fun visit(node: Node) {
+            if (!near(node.box)) return
+            when (node) {
+                is Leaf -> for (index in node.indices) if (near(boxes[index])) hits.add(index)
+                is Split -> {
+                    visit(node.low)
+                    visit(node.high)
+                }
             }
         }
+        root?.let(::visit)
         return hits.sorted()
+    }
+
+    /** Indices gathered with no number boxed. */
+    private class Hits {
+        private var indices = IntArray(FIRST_HITS)
+        private var count = 0
+
+        fun add(index: Int) {
+            if (count == indices.size) indices = indices.copyOf(count * 2)
+            indices[count++] = index
+        }
+
+        fun sorted(): List<Int> = indices.copyOf(count).also { it.sort() }.asList()
     }
 
     private companion object {
         /** The most boxes a leaf holds, tested one by one. */
         const val LEAF_SIZE = 8
+
+        /** How many indices a search for boxes makes room for first. */
+        const val FIRST_HITS = 16
 
         /** The share by which a gap computed in floating point may exceed the distance it bounds. */
         const val ROUNDING = 1e-12

@@ -111,11 +111,32 @@ internal class Meeting(val first: Surface, val second: Surface) {
     /**
      * The curve's point in the plane through [near] square to [direction], or null where Newton's method does not
      * settle. Both signed distances and the plane's are linear to first order, so it converges quadratically wherever
-     * the surfaces cross.
+     * the surfaces cross. Its steps follow each spline's sheet from [beside] ([Sheet]), and a point they settle on is
+     * taken where it lies on each surface as its nearest over the whole spread says: else, past a border where the
+     * nearest jumps between a thread's turns, they are taken again over the whole spread. Each step searching each
+     * spline's whole spread was a tenth of MiniSB's clash search.
      */
     fun projection(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3? =
         drawn?.let { (formed, surface) -> overParameters(formed, surface, Aim(near, direction, beside, from)) }
+            ?: alongSheets(near, direction, beside)
             ?: settled(near, inPlane(near, direction))
+
+    /** Whether either surface is a B-spline, whose nearest point is searched for over its spread. */
+    private val splined = first is BSplineSurface || second is BSplineSurface
+
+    /** The curve's point in the plane through [near] square to [direction] by steps along each spline's sheet from [beside], as [projection] takes it. */
+    private fun alongSheets(near: Vec3, direction: Vec3, beside: Vec3): Vec3? = if (splined) {
+        settled(
+            near,
+            inPlane(near, direction, Sheet(first, beside, kept = false)::at, Sheet(second, beside, kept = false)::at),
+        )?.takeIf(::settledOnBoth)
+    } else {
+        null
+    }
+
+    /** Whether [p] lies on both surfaces, as each one's nearest over its whole spread says, as nearly as a settled step leaves it. */
+    private fun settledOnBoth(p: Vec3): Boolean =
+        listOf(first, second).all { abs(it.signedDistance(p)) <= SETTLED * (1.0 + p.largestComponent) }
 
     /**
      * Whether [p] lies on both surfaces as nearly as its coordinates are written, and they cross there: it is then the
@@ -178,13 +199,20 @@ internal class Meeting(val first: Surface, val second: Surface) {
         return Vec2(u, v).takeIf { inside(u, base.spanU, base.periodU) && inside(v, base.spanV, base.periodV) }
     }
 
-    /** Newton's step from a point towards the curve's point in the plane through [near] square to [direction]. */
-    private fun inPlane(near: Vec3, direction: Vec3): (Vec3) -> Vec3 = { p ->
-        val na = first.gradient(p)
-        val nb = second.gradient(p)
+    /**
+     * Newton's step from a point towards the curve's point in the plane through [near] square to [direction], where
+     * [onFirst] and [onSecond] give the gradient of each surface's signed distance at a point, and the distance.
+     */
+    private fun inPlane(
+        near: Vec3,
+        direction: Vec3,
+        onFirst: (Vec3) -> Pair<Vec3, Double> = { first.gradient(it) to first.signedDistance(it) },
+        onSecond: (Vec3) -> Pair<Vec3, Double> = { second.gradient(it) to second.signedDistance(it) },
+    ): (Vec3) -> Vec3 = { p ->
+        val (na, fa) = onFirst(p)
+        val (nb, fb) = onSecond(p)
         val across = nb cross direction
-        (across * first.signedDistance(p) + (direction cross na) * second.signedDistance(p) + (na cross nb) * ((p - near) dot direction)) /
-            (na dot across)
+        (across * fa + (direction cross na) * fb + (na cross nb) * ((p - near) dot direction)) / (na dot across)
     }
 
     /**
@@ -215,13 +243,16 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * One surface's sheet of the distance a Newton search follows from [start]: a spline's nearest point searched for from
      * the last one's, the first from the whole spread; any other surface's in closed form.
      */
-    private class Sheet(private val surface: Surface, start: Vec3) {
+    private class Sheet(private val surface: Surface, start: Vec3, private val kept: Boolean = true) {
         private var at: Vec2? = (surface as? BSplineSurface)?.parameters(start)
 
-        /** The gradient of the surface's signed distance at [p], and the distance. */
+        /**
+         * The gradient of the surface's signed distance at [p], and the distance. Where [kept], the parameters found are
+         * the point's own when next asked for ([BSplineSurface.parametersNear]); else the surface is asked anew.
+         */
         fun at(p: Vec3): Pair<Vec3, Double> {
             val spline = surface as? BSplineSurface ?: return surface.gradient(p) to surface.signedDistance(p)
-            val uv = spline.parametersNear(p, checkNotNull(at), Double.POSITIVE_INFINITY).also { at = it }
+            val uv = spline.parametersNear(p, checkNotNull(at), Double.POSITIVE_INFINITY, kept).also { at = it }
             return spline.distanceGradient(p, uv) to ((p - spline.point(uv)) dot spline.normal(uv))
         }
     }

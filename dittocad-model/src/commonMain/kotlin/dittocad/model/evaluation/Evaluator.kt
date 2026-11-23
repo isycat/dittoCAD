@@ -104,6 +104,7 @@ import dittocad.model.document.parametersAbove
 import dittocad.model.document.standsIn
 import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
+import dittocad.numbers.Notation
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
@@ -200,8 +201,9 @@ class Evaluator(
         shared: List<Parameter> = emptyList(),
         links: Map<FeatureId, Set<FeatureId>> = emptyMap(),
         passing: Boolean = false,
+        solving: Solving = Solving.NONE,
         superseded: () -> Boolean,
-    ): Evaluation? = evaluatorOf(part.id).evaluate(part, shared, links, passing, superseded)
+    ): Evaluation? = evaluatorOf(part.id).evaluate(part, shared, links, passing, superseded, solving = solving)
 
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 
@@ -243,23 +245,37 @@ class Evaluator(
         private set
 
     /** Evaluates [document]'s part [part] with the document's parameters in scope; [passing] as [evaluate] takes it for a part alone. */
-    fun evaluate(document: Document, part: PartId, passing: Boolean = false): Evaluation =
-        checkNotNull(evaluate(document, part, passing) { false })
+    fun evaluate(document: Document, part: PartId, passing: Boolean = false, writes: Notation = Notation.DEFAULT): Evaluation =
+        checkNotNull(evaluate(document, part, passing, writes) { false })
 
     /**
      * Evaluates [document]'s part [part] as [evaluate] does a part alone, first dropping the caches of parts it no longer has.
      * A linked instance is its source evaluated, from the source's cache: however many instances, the source is made once;
      * a mirror image is that reflected.
      */
-    fun evaluate(document: Document, part: PartId, passing: Boolean = false, superseded: () -> Boolean): Evaluation? =
-        // A mirror image is its source's evaluation reflected.
-        evaluateAsMade(document, part, passing, superseded)?.let { if (document.isMirrorImage(part)) it.movedBy(MIRROR_IMAGE) else it }
+    fun evaluate(
+        document: Document,
+        part: PartId,
+        passing: Boolean = false,
+        writes: Notation = Notation.DEFAULT,
+        superseded: () -> Boolean,
+    ): Evaluation? = evaluateAsMade(document, part, passing, superseded, writes)?.let {
+        if (document.isMirrorImage(part)) it.movedBy(MIRROR_IMAGE) else it
+    }
 
     /**
      * Evaluates [document]'s part [part] as [evaluate] does, but as its source's features make it, before any reflection
-     * that makes it a mirror image: what a mirror image is reflected from.
+     * that makes it a mirror image: what a mirror image is reflected from. The links made by snapping within the part
+     * are solved as the evaluation reaches what they hold where the model can ([Evaluation.solved]), each number written
+     * by [writes], as the window writes the numbers a drag sets.
      */
-    fun evaluateAsMade(document: Document, part: PartId, passing: Boolean = false, superseded: () -> Boolean = { false }): Evaluation? {
+    fun evaluateAsMade(
+        document: Document,
+        part: PartId,
+        passing: Boolean = false,
+        superseded: () -> Boolean = { false },
+        writes: Notation = Notation.DEFAULT,
+    ): Evaluation? {
         val kept = document.parts.mapTo(HashSet()) { it.id }
         parts.keys.filterNot { it in kept }.forEach { gone ->
             parts.remove(gone)?.let {
@@ -270,7 +286,8 @@ class Evaluator(
             }
         }
         val made = document.sourceOf(part)
-        return evaluate(document.part(made), document.parametersAbove(made), document.linkReads(made), passing, superseded)
+        val solving = Solving.of(document, made, writes)
+        return evaluate(document.part(made), document.parametersAbove(made), document.linkReads(made), passing, solving, superseded)
     }
 }
 
@@ -334,6 +351,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         passing: Boolean,
         superseded: () -> Boolean,
         around: (FeatureId) -> Aabb? = { null },
+        solving: Solving = Solving.NONE,
     ): Evaluation? {
         // A linked copy is made as its source is, acting on its own volumes (report 451).
         val part = given.withLinksMade()
@@ -345,8 +363,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val datumProblems = placedDatums.mapNotNull { (id, placed) -> placed.second?.copy(feature = id) }
         val sketches = sketchesOf(part, parameters, datums, placements)
         val consulted = sketches.values.mapTo(HashSet()) { it.key }
-        val run = { holds: Boolean ->
-            Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted)).also {
+        val run = { holds: Boolean, apart: Set<FeatureId> ->
+            Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted), solving.without(apart)).also {
                 it.links = links
                 it.around = around
                 it.usedSolves = usedSolves
@@ -355,15 +373,15 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val problems = scope.problems + placements.problems + datumProblems
         stepFiles.readFor(part)
         if (!passing && tasks.sideBySide) {
-            run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut) { it in fronts.stepKeys } }
+            run(false, emptySet()).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut) { it in fronts.stepKeys } }
                 ?.let { ahead(part, it, shared, links, superseded) }
         }
         return try {
             // Cuts are held back once: where that does not come to what the order makes, every step goes in its place.
             try {
-                evaluated(run(passing), scope, problems)
+                solved({ evaluated(run(passing, it), scope, problems) })
             } catch (expected: OutOfPlace) {
-                evaluated(run(false), scope, problems)
+                solved({ evaluated(run(false, it), scope, problems) })
             }
         } catch (expected: Superseded) {
             keepOnly(usedOfLate.flatMapTo(HashSet(consulted + settledUsed)) { it })
@@ -427,6 +445,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             end.inOrder,
             spaceSketchesOf(part, scope.inScope, end.bodies),
             end.joins,
+            run.solver.heldAmong(end.bodies),
         )
     }
 
@@ -501,6 +520,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val sketches: Map<FeatureId, SketchComputed>,
         val placements: Placements,
         private val asked: Asked,
+        solving: Solving = Solving.NONE,
     ) {
         val consulted: MutableSet<String> get() = asked.consulted
 
@@ -548,6 +568,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
 
         fun feature(id: FeatureId): Feature = features.getValue(id)
+
+        /** What solves the links made by snapping that hold features of the part, as the run reaches them. */
+        val solver = LinkSolver(solving, placements, parameters)
 
         /** Stops the evaluation here if its request has been superseded. */
         fun checkWanted() {
@@ -905,7 +928,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     }
                 }
                 is OrderStep.Apply -> {
-                    val feature = run.feature(step.feature)
+                    // A feature of the part's own scope a link holds to a place made before it is applied as the link puts it.
+                    val feature = run.solver.solvedAmong(run.feature(step.feature), bodies)
                     // A cutting plane that could not be placed splits nothing; its outcome already says why. A plane on a
                     // face is placed as it applies.
                     val unplaced = feature.definition is ConstructionFeature && feature.planeOn == null &&
@@ -1070,9 +1094,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             ?: feature.definition
         val parts = listOf(
             feature.id, definition, feature.apart, read, sketched, feature.faceRotations, feature.faceLocations,
-            run.datumKeyOf(
-                feature,
-            ),
+            run.datumKeyOf(feature),
             repeated, around, placed, standingOf(feature),
         )
         return fronts.stepKeys.written(feature.id, parts)

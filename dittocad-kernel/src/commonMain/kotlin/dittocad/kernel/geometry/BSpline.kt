@@ -11,7 +11,6 @@ import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
@@ -285,7 +284,7 @@ private class NearBeside(private val at: Vec3, private val axis: Vec3) {
         val y = p.y - at.y
         val z = p.z - at.z
         // Along and off both shrink the further out a point beside lies: the least is at the furthest, a whole reach out.
-        return hypot(maxOf(offPlane(x, y, z, axis) - reach, 0.0), maxOf(offLine(x, y, z, axis) - sag, 0.0))
+        return length(maxOf(offPlane(x, y, z, axis) - reach, 0.0), maxOf(offLine(x, y, z, axis) - sag, 0.0))
     }
 }
 
@@ -963,6 +962,9 @@ data class BSplineSurface(
     private val columns = net.first().size
     private val weighted = WeightedNet(net, weights, degreeU, degreeV)
 
+    /** The net's rows summed along v at the last level asked twice running, kept ([KeptLevel]). */
+    private val levels = KeptLevel()
+
     /**
      * The sums at [uv] of the control points and of their weights, each under the basis functions derived so many
      * times along u and along v, up to [order] times in all, read by [sum] and [weight]; at a knot, of the piece it
@@ -975,12 +977,19 @@ data class BSplineSurface(
         asked++
         val inV = IN_U + (order + 1) * basisU.width
         val rows = inV + (order + 1) * basisV.width
-        val sums = evaluationScratch(rows + (degreeU + 1) * (order + 1) * HOMOGENEOUS)
+        val rowSums = (degreeU + 1) * (order + 1) * HOMOGENEOUS
+        val sums = evaluationScratch(rows + rowSums)
         val pieceU = basisU.fill(u, order, beforeU, sums, IN_U)
-        val first = (pieceU - degreeU) * columns + basisV.fill(uv.y, order, beforeV, sums, inV) - degreeV
-        weighted.sum(sums, first, inV, rows, order)
+        levels.rows(sums, uv.y, levelKey(pieceU, order, beforeV), rows until rows + rowSums) {
+            val first = (pieceU - degreeU) * columns + basisV.fill(uv.y, order, beforeV, sums, inV) - degreeV
+            weighted.rows(sums, first, inV, rows, order)
+        }
+        weighted.across(sums, IN_U, rows, order)
         return sums
     }
+
+    /** How many evaluations have summed the net's rows along v, not read them from a level kept: what a test counts that work by. */
+    internal val rowsSummed: Long get() = levels.summed
 
     private fun DoubleArray.sum(alongU: Int, alongV: Int): Vec3 =
         ((alongU * DERIVED + alongV) * HOMOGENEOUS).let { Vec3(this[it], this[it + 1], this[it + 2]) }
@@ -1285,10 +1294,10 @@ data class BSplineSurface(
      * The parameters of [p], searched for first from [near], as a point beside it along an edge has them: where that
      * comes to a point of the surface [within] of [p], that is taken, and the spread is not read. A file's edge lies off
      * its face by up to its writer's fit, and a sheet of the surface nearer still than that is the same place at that
-     * fit. Else as [parameters] finds them.
+     * fit. Else as [parameters] finds them. Those found from [near] are [kept] as the point's own, asked for next.
      */
-    internal fun parametersNear(p: Vec3, near: Vec2, within: Double): Vec2 =
-        searchedFrom(p, near).takeIf { point(it).distanceTo(p) <= within }?.also { settledNear = p to it } ?: found(p).uv
+    internal fun parametersNear(p: Vec3, near: Vec2, within: Double, kept: Boolean = true): Vec2 =
+        searchedFrom(p, near).takeIf { point(it).distanceTo(p) <= within }?.also { if (kept) settledNear = p to it } ?: found(p).uv
 
     /**
      * The nearest searched for from the nearest of the spread, and where that is further than nothing could lie, from
@@ -1394,12 +1403,10 @@ data class BSplineSurface(
 
     /**
      * The search to start from the [i]-th of the spread along u and the [j]-th along v, the part of the surface beside
-     * which is laid out in [fans]; none where nothing beside it may come nearer [p] than [gap], told first from its
-     * distance alone.
+     * which is laid out in [fans]; none where nothing beside it may come nearer [p] than [gap].
      */
     private fun dipAt(i: Int, j: Int, fans: PieceFans, p: Vec3, gap: Double): Dip? {
         val value = spreadAt(i, j)
-        if (value.point.distanceTo(p) - beside.reach(i, j) >= gap) return null
         val least = fans.least(i, j, value.point, p, gap)
         if (least >= gap) return null
         return Dip(Vec2(basisU.samples[i], basisV.samples[j]), least) { heads(i, j, value, p) }
@@ -2224,6 +2231,42 @@ private const val ON_SURFACE = 1e-9
 private const val SQUARE_OFF = 1e-6
 private const val ALONE_BEND = 0.5
 
+/** One level's row sums ([KeptLevel]), with what names them: immutable, so a search on another thread reads the whole of one or none. */
+private class LevelRows(val v: Double, val key: Int, val rows: DoubleArray)
+
+/** What names the rows summed at a level of v ([KeptLevel]): the piece along u, the order and the side of a knot of v. */
+private fun levelKey(pieceU: Int, order: Int, beforeV: Boolean): Int = (pieceU * DERIVED + order) * 2 + if (beforeV) 1 else 0
+
+/**
+ * A surface's net summed along v at one level of v: asked twice running at
+ * one level, as a face's volume is summed across u at each point of its edge, the sums along v are kept and each further
+ * point along u sums only across them.
+ */
+private class KeptLevel {
+    private var level: LevelRows? = null
+
+    // The level and key of the last rows summed: a hint only, whether to keep the next.
+    private var seenV = Double.NaN
+    private var seenKey = -1
+
+    var summed = 0L
+        private set
+
+    /** Into [sums] at [places], the row sums at [v] that [key] names: those kept, or as [sum] puts them there. */
+    inline fun rows(sums: DoubleArray, v: Double, key: Int, places: IntRange, sum: () -> Unit) {
+        val known = level?.takeIf { it.v == v && it.key == key }
+        if (known != null) {
+            known.rows.copyInto(sums, places.first)
+            return
+        }
+        sum()
+        summed++
+        if (seenV == v && seenKey == key) level = LevelRows(v, key, sums.copyOfRange(places.first, places.last + 1))
+        seenV = v
+        seenKey = key
+    }
+}
+
 /**
  * A surface's control points each times its weight, with the weights: its points in four dimensions, rows of [net]
  * along u. Every point and distance on the surface is summed here, so it adds in place and makes nothing.
@@ -2236,13 +2279,11 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
     private val zs = DoubleArray(net.size * columns) { net[it / columns][it % columns].z * (ws?.get(it) ?: 1.0) }
 
     /**
-     * The points from the one at [first] on under the functions [sums] holds along u, before [inV], and along v from
-     * there, derived up to [order] times in all, summed into the head of [sums]. Each row is summed along v first, once
-     * for each derivative along v, into the places from [rows], and those along u: summed whole for each derivative,
-     * the net was read six times over.
+     * The rows of the net from the point at [first] on, each summed along v under the functions [sums] holds from
+     * [inV], once for each derivative along v up to [order], into the places from [rows]; [across] sums those along u.
+     * Summed whole for each derivative, the net was read six times over.
      */
-    fun sum(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int) {
-        val inU = inV - (order + 1) * (degreeU + 1)
+    fun rows(sums: DoubleArray, first: Int, inV: Int, rows: Int, order: Int) {
         for (i in 0..degreeU) {
             for (alongV in 0..order) {
                 row(
@@ -2253,6 +2294,10 @@ private class WeightedNet(net: List<List<Vec3>>, weights: List<List<Double>>?, p
                 )
             }
         }
+    }
+
+    /** The rows' sums from [rows] on summed across u under the functions [sums] holds from [inU], into the head of [sums]. */
+    fun across(sums: DoubleArray, inU: Int, rows: Int, order: Int) {
         for (alongU in 0..order) {
             for (alongV in 0..order - alongU) {
                 val into = (alongU * DERIVED + alongV) * HOMOGENEOUS

@@ -389,6 +389,9 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
 
     fun transformed(transform: Transform) = Trace(points.map(transform::point), tangents.map(transform::direction), closed, curvatures)
 
+    /** Grown by [by]: its knots moved, its tangents as they were, its bends the less as it is the larger. */
+    fun grown(by: Similarity) = Trace(points.map(by::point), tangents, closed, curvatures.map { it / by.factor })
+
     /** The same branch run the other way: on a closed trace the piece back from the first knot to the last stays last. */
     fun reversed(): Trace = Trace(
         points.reversed(),

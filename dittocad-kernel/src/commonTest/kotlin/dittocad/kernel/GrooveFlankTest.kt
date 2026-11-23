@@ -7,10 +7,13 @@ import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import kotlin.math.PI
 import kotlin.math.cos
@@ -25,6 +28,8 @@ private const val OUT = 20.0
 private const val AT = 20.0
 private const val LEAN = 20.0 * PI / 180.0
 private const val PAST = 0.5
+private const val SPAN = 200.0
+private val KNOTS = listOf(0.0, 0.0, 1.0, 1.0)
 
 /**
  * A groove's flank moved further than the flat root beside it is wide (the teeth of a rack cut in a file's column, a
@@ -58,6 +63,18 @@ class GrooveFlankTest {
 
     private fun block(groove: Body): Body = Booleans.subtract(box(17.0, 30.0, 60.0, Vec3(0.0, -15.0, 0.0), "col"), groove).orThrow()
 
+    /** [body] with each of its groove's flat faces on a B-spline of one degree each way spanning its plane. */
+    private fun splined(body: Body): Body = Body(
+        body.faces.map { face ->
+            val plane = face.surface as? Plane
+            if (plane == null || !face.name.value.startsWith("g.")) return@map face
+            val (o, x, y) = Triple(plane.frame.origin, plane.frame.x * SPAN, plane.frame.y * SPAN)
+            val flat = BSplineSurface(1, 1, KNOTS, KNOTS, listOf(listOf(o - x - y, o - x + y), listOf(o + x - y, o + x + y)))
+            val middle = face.edges.first().midpoint
+            Face(flat, (flat.normal(flat.parameters(middle)) dot face.normalAt(middle)) > 0.0, face.loops, face.name)
+        },
+    )
+
     /** The flank of [body]'s groove further up the axis. */
     private fun farFlank(body: Body): FaceName = body.faces.filter { it.name.value.startsWith("g.") }
         .maxBy { face -> face.edges.sumOf { it.midpoint.z } / face.edges.size }.name
@@ -76,6 +93,15 @@ class GrooveFlankTest {
         val moved = Shells.moveFace(column, farFlank(column), PAST).orThrow()
         assertNear(checkedProperties(column(groove(LEAN, nearer = PAST))).volume, checkedProperties(moved).volume, what = "the groove a V:")
         assertEquals(column.faces.size - 1, moved.faces.size, "the root is gone")
+    }
+
+    /** The same, the groove's flat faces written as B-splines through their planes, as a file may write them. */
+    @Test
+    fun aFlankMovedPastTheRootOfAGrooveWrittenAsSplinesMeetsTheFlankAcrossIt() {
+        val block = splined(block(groove(LEAN)))
+        val moved = Shells.moveFace(block, farFlank(block), PAST).orThrow()
+        assertNear(checkedProperties(block(groove(LEAN, nearer = PAST))).volume, checkedProperties(moved).volume, what = "the groove a V:")
+        assertEquals(block.faces.size - 1, moved.faces.size, "the root is gone")
     }
 
     @Test

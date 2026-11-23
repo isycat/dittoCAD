@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.boolean.runOnReach
 import dittocad.kernel.boolean.withWallsRunOnBeside
+import dittocad.kernel.diagnostics.Failure
 import dittocad.kernel.diagnostics.FailureException
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -195,7 +196,7 @@ internal object FaceMoves {
         return when (val direct = outcomeOf { Resurfacing(body, move, tolerance, going = going).result() }) {
             is Outcome.Done -> direct.value
             is Outcome.Failed ->
-                walked(FaceWalk(body, face, sign, tolerance, going, chain), abs(distance)) ?: throw FailureException(direct.failure)
+                walked(FaceWalk(body, face, sign, tolerance, going, chain), distance, direct.failure)
         }
     }
 
@@ -372,13 +373,28 @@ internal object FaceMoves {
 
     /**
      * The body [walk] makes of its face moved [distance] where one move cannot make every change in how the faces meet
-     * on the way. Null where no part of the way is gone so: the changes can all be made in one move, the face does not
-     * go the least way, or the first change and the next lie together.
+     * on the way, or what stopped it: what stopped the walk, or else what refused the [direct] move, where no part of
+     * the way is gone so (the changes can all be made in one move, the face does not go the least way, or the first
+     * change and the next lie together). A face that closes up on the way goes no further than where it closes.
      */
-    private fun walked(walk: FaceWalk, distance: Double): Body? {
-        val stand = walk.towards(distance)
-        stand.stopped?.let { throw FailureException(it) }
-        return if (stand.arrives && stand.done > 0.0) walk.moved(stand) else null
+    private fun walked(walk: FaceWalk, distance: Double, direct: Failure): Body {
+        val stand = walk.towards(abs(distance))
+        if (stand.stopped == null && stand.arrives && stand.done > 0.0) return walk.moved(stand)
+        val stopped = stand.stopped ?: direct
+        if (stopped.message == FACE_CLOSES) closes(stopped, stand.done + stand.onward, distance)
+        throw FailureException(stopped)
+    }
+
+    /** A face moved [distance] past where it closes up between the faces beside it refused: how far it goes, [reach]. */
+    private fun closes(stopped: Failure, reach: Double, distance: Double): Nothing {
+        val way = if (distance > 0.0) "pulled out" else "pushed in"
+        fail(
+            FailureKind.INVALID_INPUT,
+            Message.say("$FACE_CLOSES once $way {}, and goes no further", Message.Size.Length(reach)),
+            stopped.at,
+            stopped.faces,
+            fix = Message.say("move it {} at most", Message.Size.Length(reach)),
+        )
     }
 
     /**

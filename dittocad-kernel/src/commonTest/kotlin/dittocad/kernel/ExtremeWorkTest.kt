@@ -14,7 +14,8 @@ import kotlin.test.assertTrue
  * Where a wavy spline edge passes to and fro through a spline sheet, as a thread's edge through the other part's thread
  * in a clash search: each turn of its distance between two crossings is placed by golden section, a search of the
  * sheet's spread at every step, and it went on to sixty steps, far past where the distance found changes by a share of
- * the tolerance.
+ * the tolerance. A turn that already lies past the sheet by more than the tolerance is placed no further: which side it
+ * lies on is all a crossing is told by.
  */
 class ExtremeWorkTest {
     @Test
@@ -43,5 +44,5 @@ private const val WAVES = 40
 private const val AMPLITUDE = 0.5
 private const val CROSSINGS = 40
 
-/** Over the 2 552 evaluations it takes, and under the 3 175 it took placing each turn to sixty steps. */
-private const val MOST_EVALUATIONS = 2_800L
+/** Over the 836 evaluations it takes, and under the 2 552 it took placing each turn to a share of the tolerance. */
+private const val MOST_EVALUATIONS = 1_000L

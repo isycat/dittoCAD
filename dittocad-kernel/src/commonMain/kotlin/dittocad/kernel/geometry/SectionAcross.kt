@@ -51,6 +51,14 @@ class SectionAcross internal constructor(
         return (turned - from) / (to - from)
     }
 
+    /** Grown by [by]; a surface's parameters may run by length, so the ends are found again on the surface grown. */
+    internal fun grown(by: Similarity): SectionAcross? {
+        val grownSurface = by.surface(surface) ?: return null
+        val grownCutter = by.surface(cutter) ?: return null
+        val (start, end) = listOf(from, to).map { grownSurface.parameters(by.point(surface.point(Vec2(near, it)))) }
+        return SectionAcross(grownSurface, grownCutter, start.x, start.y, end.y)
+    }
+
     /** Moved by [transform]; a reflection may run the surface's parameters the other way, so the ends are found again. */
     override fun transformed(transform: Transform): SectionAcross {
         val moved = surface.transformed(transform)

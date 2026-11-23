@@ -88,6 +88,14 @@ class NormalFoot internal constructor(
         }
     }
 
+    /** Grown by [by], running by its edge's parameter as that grows, the stretch it was given with it. */
+    internal fun grown(by: Similarity): GrownCurve? {
+        val grownEdge = by.curve(edge) ?: return null
+        val grownSurface = by.surface(surface) ?: return null
+        val stretch = within?.let { it.start * grownEdge.rate..it.endInclusive * grownEdge.rate }
+        return GrownCurve(NormalFoot(grownEdge.curve, grownSurface, by.length(distance), side, stretch), grownEdge.rate)
+    }
+
     // A reflection turns the cross product round; the surface's normal it is taken with moves as it was.
     override fun transformed(transform: Transform) =
         NormalFoot(edge.transformed(transform), surface.transformed(transform), distance, if (transform.reflects) -side else side, within)

@@ -38,6 +38,7 @@ import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.hessian
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.isFlat
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.touchingCurves
@@ -290,7 +291,7 @@ internal class Resurfacing(
             .firstNotNullOfOrNull { way -> if (given.another()) outcomeOf { onward(way()).result() }.orNull() else null }
         return when (val changed = other?.let { Outcome.Done(it) } ?: first) {
             is Outcome.Done -> changed.value
-            is Outcome.Failed -> change.refused(changed.failure, listOf(WallCrossings.RUN_INTO, MEETS_ANEW), REFUSALS)
+            is Outcome.Failed -> change.refused(changed.failure, listOf(WallCrossings.RUN_INTO, MEETS_ANEW, FACE_CLOSES), REFUSALS)
         }
     }
 
@@ -346,7 +347,8 @@ internal class Resurfacing(
             collapses.isNotEmpty() -> collapse(collapses)
             // Where what is left does not move either, the move has turned the body inside out, not closed a face of it.
             shut.isNotEmpty() -> Change(CLOSES, listOf(shut.first().bounds.center), shut.map { it.name }) {
-                Collapse(body, shut) { _, edge -> !turned(edge) }.result() to emptySet()
+                val moving = body.faces.filterNot(::stays).takeIf(shut::containsAll).orEmpty()
+                closing(moving) { Collapse(body, shut) { _, edge -> !turned(edge) }.result() } to emptySet()
             }
             flips.isNotEmpty() -> Change(
                 CLOSES,
@@ -430,7 +432,7 @@ internal class Resurfacing(
         val across = face.edges.filterNot(::turned).mapNotNull { edge -> facesOf.getValue(edge).firstOrNull { it !== face } }.distinct()
         val moved = across.map(surfaces::getValue)
         // Flat flanks only, so far: what a curved one comes to across a face that closes is still found step by step.
-        if (across.size != 2 || moved.any { it !is Plane }) return false
+        if (across.size != 2 || across.any { !it.surface.isFlat(tolerance) }) return false
         val at = settled(moved, face.bounds.center)
         val crossing = (moved.first().gradient(at).normalized() cross moved.last().gradient(at).normalized()).length > tolerance.angular
         return crossing && moved.all { abs(it.signedDistance(at)) <= tolerance.linear }
@@ -670,7 +672,7 @@ internal class Resurfacing(
      * corners have passed each other across it.
      */
     private fun flatFacesClosed(): Set<Face> = body.faces.filter { face ->
-        val chamfer = face.surface is Plane || face.surface is Cone
+        val chamfer = face.surface is Cone || face.surface.isFlat(tolerance)
         val band = face.loops.size == 2 && face.loops.all { it.coedges.size == 1 && it.coedges.single().edge.isClosed }
         when {
             !chamfer -> false
@@ -1300,6 +1302,16 @@ private fun bridging(
         placed.add(made)
         bridged to emptySet()
     }
+}
+
+/** How a move is refused that closes up every face it moves: past where they close it goes no further. */
+internal const val FACE_CLOSES = "the face closes up between the faces beside it"
+
+/** What [collapse] makes, where [moving], the faces a move moves when they all close up, is empty: nothing is left to move on. */
+private fun closing(moving: List<Face>, collapse: () -> Body): Body = if (moving.isEmpty()) {
+    collapse()
+} else {
+    fail(FailureKind.INVALID_INPUT, FACE_CLOSES, moving.map { it.bounds.center }, moving.map { it.name })
 }
 
 /**

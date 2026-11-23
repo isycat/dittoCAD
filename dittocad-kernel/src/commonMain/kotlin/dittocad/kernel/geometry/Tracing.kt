@@ -7,6 +7,7 @@ import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.remembered
 import dittocad.numbers.Message
 import kotlin.concurrent.Volatile
 import kotlin.math.PI
@@ -294,8 +295,14 @@ private class Cover(
         val (alongU, alongV) = stretches(base.breaksU, base.degreeU) to stretches(base.breaksV, base.degreeV)
         val seed = { from: Vec2, radius: Double -> seeded(formed, surface, from, radius) }
         val within = Sheet(surface::point, surface::normal, bendFrom(surface) { it }, seed)
+        // Each patch's corners are mostly its neighbours' too: the surface is asked once at each.
+        val net = HashMap<Vec2, Vec3>()
+        val corner = { u: Double, v: Double -> Vec2(u, v).let { uv -> net.getOrPut(uv) { surface.point(uv) } } }
         val inside = alongU.flatMap { (fromU, toU) ->
-            alongV.flatMap { (fromV, toV) -> patch(formed, surface, within, Vec2(fromU, fromV) to Vec2(toU, toV)) }
+            alongV.flatMap { (fromV, toV) ->
+                val corners = Corners(corner(fromU, fromV), corner(toU, toV), corner(fromU, toV), corner(toU, fromV))
+                patch(formed, surface, within, Vec2(fromU, fromV) to Vec2(toU, toV), corners)
+            }
         }
         val borders = listOfNotNull(
             alongV.takeIf { base.periodU == null }?.let { along ->
@@ -336,18 +343,23 @@ private class Cover(
      * the slope leading off it is no more than its point's rounding, as beside a point the surface closes to.
      */
     private fun past(formed: Surface, surface: Surface, at: (Double) -> Vec2, slopes: (Pair<Vec3, Vec3>) -> Pair<Vec3, Vec3>): Sheet {
+        // Each point of the border, and the way off it, is asked for again by every patch out from it: worked out once.
+        val leading = HashMap<Double, Pair<Vec3, Vec3>?>()
+        val normals = HashMap<Double, Vec3>()
         val point = { st: Vec2 ->
-            val (off, along) = slopes(surface.derivatives(at(st.x)))
-            val from = surface.point(at(st.x))
-            // A border drawn into one point has its own slope only as rounding leaves it, which says no way along it.
-            (along dot along).takeIf { along.length > from.largestComponent * LEADING_OFF }
-                ?.let { off - along * ((off dot along) / it) }
-                ?.takeIf { it.length > from.largestComponent * LEADING_OFF }
-                ?.let { from + it.normalized() * st.y }
+            leading.remembered(st.x) {
+                val (off, along) = slopes(surface.derivatives(at(st.x)))
+                val from = surface.point(at(st.x))
+                // A border drawn into one point has its own slope only as rounding leaves it, which says no way along it.
+                (along dot along).takeIf { along.length > from.largestComponent * LEADING_OFF }
+                    ?.let { off - along * ((off dot along) / it) }
+                    ?.takeIf { it.length > from.largestComponent * LEADING_OFF }
+                    ?.let { from to it.normalized() }
+            }?.let { (from, way) -> from + way * st.y }
         }
         return Sheet(
             point = point,
-            normal = { st -> surface.normal(at(st.x)) },
+            normal = { st -> normals.getOrPut(st.x) { surface.normal(at(st.x)) } },
             bend = bendFrom(surface) { st -> at(st.x) }?.let { own ->
                 // A patch further out than it reaches is of the side carried straight on alone, which bends as the side does.
                 { centre, st, reach -> carriedPast(surface, at(st.x)).takeIf { st.y > reach }?.invoke(reach) ?: own(centre, st, reach) }
@@ -445,9 +457,7 @@ private class Cover(
         if (at == null || centre == null) return emptyList()
         val reach = at.furthestFrom(centre)
         count(centre)
-        // How far the patch's middle lies from where a curve is sought: off the other, out of the region, or past the
-        // border of [formed] by more than curves are sought out there.
-        val clear = maxOf(abs(formed.signedDistance(centre)), outside(centre), formed.beyond(centre) - soughtPast)
+        val clear = clearOf(formed, centre, reach)
         val bend = when {
             clear > reach * FAR -> Double.POSITIVE_INFINITY
             else -> sheet.bend?.invoke(centre, middle, reach) ?: surface.curvatureBound(centre, reach)
@@ -477,6 +487,17 @@ private class Cover(
                 ?.flatMap { (half, its) -> patch(formed, surface, sheet, half, its, soughtBelow(levelDrawn, reach, sought)) }
                 ?: unresolved(sheet, centre)
         }
+    }
+
+    /**
+     * How far the middle of a patch of [reach] lies from where a curve is sought: off [formed], out of the region, or
+     * past the border of [formed] by more than curves are sought out there. Out of the region by more than any patch of
+     * that reach is held to bend to, that is all: the patch is dropped as it is, and [formed] is not searched for the
+     * nearest point to its middle.
+     */
+    private fun clearOf(formed: Surface, centre: Vec3, reach: Double): Double {
+        val out = outside(centre)
+        return if (out > reach * FAR) out else maxOf(abs(formed.signedDistance(centre)), out, formed.beyond(centre) - soughtPast)
     }
 
     /**

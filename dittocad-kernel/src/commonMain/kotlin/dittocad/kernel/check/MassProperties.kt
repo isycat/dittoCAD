@@ -336,9 +336,9 @@ private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base =
 
 private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
-    var before: Vec2? = null
+    val feet = Feet(surface)
     val at = { passing: Passing ->
-        val uv = surface.parametersBeside(passing.point, before).also { before = it }
+        val uv = feet.of(passing.point)
         val foot = surface.footRate(uv, passing.point, passing.rate)
         val du = foot?.x ?: surface.uRate(uv, passing.rate)
         val area = if (areaAlone && du != 0.0) surface.areaAcross(base, uv) else null
@@ -385,7 +385,29 @@ private fun Face.bridge(from: Vec3, to: Vec3, areaAlone: Boolean, at: (Passing) 
 private const val BRIDGED = ON_SURFACE
 
 /**
- * The parameters of [p], searched for first from [before], those of the point the edge was last summed at, where the
+ * The parameters on [surface] of the points an edge is summed at, each searched for first from those of the nearest of
+ * the last [FEET_KEPT] found ([parametersBeside]). A rule asks its points in pairs either side of its middle, so the
+ * last point found lay half a piece away, and on a file's B-spline a search from there took more evaluations than one
+ * from its whole spread: each point of a clash's overlap along a spline face searched that whole spread, 6 in 100
+ * of MiniSB's clash search.
+ */
+private class Feet(private val surface: Surface) {
+    private val kept = ArrayDeque<Pair<Vec3, Vec2>>()
+
+    fun of(p: Vec3): Vec2 {
+        if (surface.splineBase == null) return surface.parameters(p)
+        return surface.parametersBeside(p, kept.minByOrNull { it.first.distanceTo(p) }?.second).also { uv ->
+            if (kept.size == FEET_KEPT) kept.removeFirst()
+            kept.addLast(p to uv)
+        }
+    }
+}
+
+/** How many points' parameters along an edge a point's search may start from ([Feet]): those of a rule's points either side of it. */
+private const val FEET_KEPT = 32
+
+/**
+ * The parameters of [p], searched for first from [before], those of a point the edge was summed at beside it ([Feet]), where the
  * surface is a file's B-spline or one set off from it: each point of a rule along an edge of the cut bench's bottle
  * asked a search of the whole surface, two thirds of the three seconds its volume took.
  */
@@ -579,12 +601,9 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
     val pieces = (coedge.startParameter to coedge.endParameter).let { (from, to) ->
         if (inRuns(curve)) listOf(from, to) else breaks(curve, from, to)
     }
-    var before: Vec2? = null
+    val feet = Feet(surface)
     return bridged(coedge, pieces, areaAlone = false) { passing ->
-        // On the patch itself a point's parameters are stepped to in fewer evaluations from its spread than from a
-        // point of the rule half an edge away; set off from it, each asks its whole search twice over.
-        val uv = (if (surface is OffsetSurface) surface.parametersBeside(passing.point, before) else surface.parameters(passing.point))
-            .also { before = it }
+        val uv = feet.of(passing.point)
         val (du, dv) = surface.derivatives(uv)
         val normal = du cross dv
         val foot = surface.footRate(uv, passing.point, passing.rate)

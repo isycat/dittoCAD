@@ -65,6 +65,25 @@ fun Surface.runsAlong(way: Vec3, tolerance: Tolerance, at: Vec3): Boolean =
     coincidesWith(transformed(Transform.translation(way)), tolerance, at)
 
 /**
+ * Whether the surface is flat: a plane, or a B-spline whose control points all lie in one plane within [tolerance], as
+ * a file may write a flat face, or the offset of one.
+ */
+internal fun Surface.isFlat(tolerance: Tolerance): Boolean = when (this) {
+    is Plane -> true
+    is BSplineSurface -> net.flatten().let { points -> inOnePlane(points, tolerance.linear) }
+    is OffsetSurface -> base.isFlat(tolerance)
+    else -> false
+}
+
+/** Whether [points] all lie within [within] of the plane through the first of them and the two spread widest from it. */
+private fun inOnePlane(points: List<Vec3>, within: Double): Boolean {
+    val first = points.first()
+    val far = points.maxBy { it.distanceTo(first) }
+    val normal = points.map { (it - first) cross (far - first) }.maxBy { it.length }
+    return normal.length > 0.0 && normal.normalized().let { n -> points.all { abs((it - first) dot n) <= within } }
+}
+
+/**
  * Whether a point this surface's net closes to, a side of it brought to one point, lies within [reach] of [p] and so
  * many times as far again as a bend is not measured within ([SurfaceBends.closesWithin]). Only a B-spline surface
  * is asked: a cone's apex and the point a torus closes to are bounded about their axes.

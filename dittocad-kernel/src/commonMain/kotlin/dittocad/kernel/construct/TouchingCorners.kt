@@ -46,9 +46,23 @@ internal class TouchingCorners(
         val moved = moving.singleOrNull()?.let(surfaces::getValue)?.takeIf { staying.size == 2 } ?: return null
         val edge = edgesAt.getValue(vertex).singleOrNull { facesOf.getValue(it).containsAll(staying) } ?: return null
         val holds = { at: Vec3 -> three.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
-        return crossingAlong(edge, moved, vertex.position)
-            ?: crossingOn(edge.curve, moved, vertex.position, STEPS)
+        val runOn = {
+            crossingOn(edge.curve, moved, vertex.position, STEPS)
                 ?.takeIf { at -> holds(at) && smoothAlong(edge, staying[0], staying[1], tolerance) }
+        }
+        return crossingAlong(edge, moved, vertex.position)?.let { within -> slidTo(within, edge.curve, moved, vertex.position, runOn) }
+            ?: runOn()
+    }
+
+    /**
+     * Where a corner at [from] slides along [line] to, [within] or [runOn]: about as far as one step from it along the
+     * line says. A crossing within the edge further off than one on its run-on is none it slides to: past a B-spline's
+     * border its run-on may turn across the edge, as a twisted bar's side moved does across the seam between two bands
+     * of the side beside it.
+     */
+    private fun slidTo(within: Vec3, line: Curve, moved: Surface, from: Vec3, runOn: () -> Vec3?): Vec3 {
+        val step = tried { crossingOn(line, moved, from, 1) } ?: return within
+        return tried(runOn)?.takeIf { it.distanceTo(step) < within.distanceTo(step) } ?: within
     }
 
     /**
