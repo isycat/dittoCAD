@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.CarriedSide
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
@@ -16,7 +17,6 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.across
 import dittocad.kernel.geometry.along
 import dittocad.kernel.geometry.asCubic
-import dittocad.kernel.geometry.carriedAt
 import dittocad.kernel.geometry.cutAt
 import dittocad.kernel.geometry.followed
 import dittocad.kernel.geometry.onSide
@@ -149,8 +149,9 @@ internal class SmoothNeighbours private constructor(
                     }?.let { it to (edge to moved) }
                 }
             }.groupBy({ it.first }, { it.second })
-            val carrier = Carrier(offset, tolerance, body.looseness)
-            val bent = besides.mapNotNull { (face, along) -> carrier.carried(face, along)?.let { face.name to it } }.toMap()
+            val bent = besides.mapNotNull { (face, along) ->
+                CarriedFace.of(face, along, tolerance, body.looseness)?.carried(offset)?.let { face.name to it }
+            }.toMap()
             return if (bent.isEmpty()) inner else SmoothNeighbours(inner, offset, bent, tolerance, body.looseness)
         }
 
@@ -158,138 +159,6 @@ internal class SmoothNeighbours private constructor(
         private const val WHOLE = 1e-9
         private const val CORNER = 3
         private const val CROSSING_STEPS = 12
-    }
-
-    /** How a face beside one [offset] moves is carried along their edge, within [tolerance] and as [loose] as a file's edges lie. */
-    private class Carrier(private val offset: OffsetMove, private val tolerance: Tolerance, private val loose: Map<Edge, Double>) {
-        /** [face]'s surface carried along each of [along], an edge with the face moved beside it; null where it cannot be. */
-        fun carried(face: Face, along: List<Pair<Edge, Face>>): Surface? = when (val surface = face.surface) {
-            is BSplineSurface -> carried(Laid(surface, surface::parameters) { it }, face, along)
-            is OffsetSurface ->
-                carried(
-                    Laid(surface.base, surface::parameters) {
-                        OffsetSurface(it, surface.distance)
-                    },
-                    face,
-                    along,
-                )
-                    ?.let { OffsetSurface(it, surface.distance) }
-            is Cone -> heights(face) { surface.parameters(it).y }.let { (from, to) ->
-                surface.written(face.edges.first().midpoint, from, to).let {
-                    carried(Laid(it, it::parameters) { s -> s }, face, along)
-                }
-            }
-            is Cylinder -> heights(face) { surface.parameters(it).y }.let { (from, to) ->
-                surface.written(face.edges.first().midpoint, from, to, outward = true)
-                    .let { carried(Laid(it, it::parameters) { s -> s }, face, along) }
-            }
-            // A torus is written whole, its seams away from the face: the edge carried runs round it, and it is cut there.
-            is Torus -> surface.written(face.edges.first().midpoint, outward = true)
-                .let { carried(Laid(it, it::parameters) { s -> s }, face, along) }
-            else -> null
-        }
-
-        /** A B-spline [spline], [paramsOf] its parameters of a point of the face, and [surfaceOf] the face's surface it is the base of. */
-        private class Laid(val spline: BSplineSurface, val paramsOf: (Vec3) -> Vec2, val surfaceOf: (BSplineSurface) -> Surface)
-
-        /**
-         * How far across [side] of [surface] the bend along [edge] may fade out: [STRIP] of the way to the nearest of
-         * [face]'s edges that [edge] does not meet, which stay where they are, or of the surface across where there is
-         * none.
-         */
-        private fun strip(laid: Laid, face: Face, edge: Edge, surface: BSplineSurface, side: Side): Double {
-            val across = (
-                if (side == Side.START_U ||
-                    side == Side.END_U
-                ) {
-                    surface.spanU
-                } else {
-                    surface.spanV
-                }
-                ).let { it.endInclusive - it.start }
-            val ends = setOf(edge.startVertex, edge.endVertex)
-            val apart = face.edges.filter { it.startVertex !in ends && it.endVertex !in ends }
-                .flatMap { other -> (0..FEW).map { other.curve.point(other.start + (other.end - other.start) * it / FEW) } }
-                .map(laid.paramsOf).filter { !onSide(surface, side, it) }
-                .minOfOrNull { uv -> abs(side.across(uv) - side.across(surface.onSide(side, uv))) }
-            return minOf(apart ?: across, across) * STRIP
-        }
-
-        /** The lowest and highest of [height] over [face]'s edges. */
-        private fun heights(face: Face, height: (Vec3) -> Double): Pair<Double, Double> =
-            face.edges.flatMap(::samples).map(height).let { it.min() to it.max() }
-
-        /**
-         * [laid]'s B-spline carried along each of [along], cut where an edge runs inside it to the part on [face]'s
-         * side, where the middles of its other edges lie, and made finer along a side until its points there follow the
-         * moved face as near as the edge lay to it. Null where an edge runs along no line of its parameters, or it
-         * cannot be made to follow.
-         */
-        private fun carried(laid: Laid, face: Face, along: List<Pair<Edge, Face>>): BSplineSurface? =
-            along.fold(laid.spline as BSplineSurface?) { carrying, (edge, moved) ->
-                carrying?.let { whole ->
-                    val inside = face.edges.filter { it !== edge }.map { laid.paramsOf(it.midpoint) }
-                    val (surface, side) = whole.cutAt(samples(edge).map(laid.paramsOf), inside, ON_SIDE) ?: return null
-                    // The face's other edges along the same side stay where they are, but at their ends, which may be the edge's.
-                    val staying = face.edges.filter { it !== edge }.flatMap { samples(it).drop(1).dropLast(1) }.map(laid.paramsOf)
-                        .filter { onSide(surface, side, it) }.map { side.along(it) to Vec3.ZERO }
-                    val strip = strip(laid, face, edge, surface, side)
-                    // The side is fitted to the edge's points, and its net made finer along it where it misses them, until
-                    // it follows them as near as the edge lay to its faces.
-                    // The edge's curve run on past its ends, as far as the face's surface runs on with it, goes too, as the
-                    // edge carried does there ([runOnPoints]): a corner that slides along it past its end lies on both.
-                    val within = samples(edge, SAMPLES shl DENSER)
-                    val past = runOnPoints(edge.curve, offset.distanceOf(moved), SAMPLES).filter { p ->
-                        laid.surfaceOf(surface).let { it.point(it.parameters(p)).distanceTo(p) <= tolerance.linear }
-                    }
-                    val points = within + past
-                    val sides = points.map { surface.onSide(side, laid.paramsOf(it)) }
-                    // The side's own points go as the edge's do: a file's edge that lies off its faces stays as near.
-                    val gaps = sides.zip(points) { uv, p ->
-                        laid.surfaceOf(surface).point(uv).distanceTo(p) + tolerance.linear + (loose[edge] ?: 0.0)
-                    }
-                    val goes = points.map { p -> moved.normalAt(p) * offset.distanceOf(moved) }
-                    val moves = sides.zip(goes) { uv, by -> side.along(uv) to by } + staying
-                    val misses = { made: BSplineSurface ->
-                        sides.indices.filter { laid.surfaceOf(made).point(sides[it]).distanceTo(points[it] + goes[it]) > gaps[it] }
-                    }
-                    generateSequence(emptyList<Double>() to surface.carriedAt(side, moves, strip, knots = emptyList())) { (knots, made) ->
-                        val missed = made?.let(misses)?.takeIf { it.isNotEmpty() } ?: return@generateSequence null
-                        val pieces = alongKnots(made, side).distinct().zipWithNext()
-                        val more = missed.map { side.along(sides[it]) }
-                            .mapNotNull { t -> pieces.firstOrNull { (a, b) -> t >= a && t <= b } }
-                            .distinct().map { (a, b) -> (a + b) / 2 }
-                        (knots + more).let { all -> all to surface.carriedAt(side, moves, strip, knots = all) }
-                    }.take(FINER + 1).last().second?.takeIf { misses(it).isEmpty() }
-                }
-            }
-
-        private companion object {
-            /** Whether [uv] lies on [side] of [surface], within [ON_SIDE] of its span across. */
-            fun onSide(surface: BSplineSurface, side: Side, uv: Vec2): Boolean =
-                (if (side == Side.START_U || side == Side.END_U) surface.spanU else surface.spanV).let { span ->
-                    abs(side.across(uv) - side.across(surface.onSide(side, uv))) <= ON_SIDE * (span.endInclusive - span.start)
-                }
-
-            /** How near a line of a surface's parameters, as a share of their span, an edge along it lies. */
-            const val ON_SIDE = 1e-3
-
-            /** How many pieces of an edge the face's other edges are read at, to keep a bend short of them. */
-            const val FEW = 8
-
-            /** How much of the way to the face's nearest edge it does not meet a carried side's bend fades over. */
-            const val STRIP = 0.5
-
-            /** How many times a carried side's net is made finer along it, where it misses the edge, before it is given up. */
-            const val FINER = 8
-
-            /** How many times as many points as [SAMPLES] an edge's carried side is fitted to and checked at, as a power of two. */
-            const val DENSER = 3
-
-            /** The knots of [surface] along [side]. */
-            fun alongKnots(surface: BSplineSurface, side: Side): List<Double> =
-                if (side == Side.START_U || side == Side.END_U) surface.knotsV else surface.knotsU
-        }
     }
 }
 
@@ -299,3 +168,180 @@ private fun samples(edge: Edge, count: Int = SAMPLES): List<Vec3> =
 
 /** How many points along an edge its carried side is fitted to, and an edge kept beside it is checked at. */
 private const val SAMPLES = 48
+
+/**
+ * A face beside faces moved, which met each of them smoothly, made ready to be carried along each of [sides], an edge
+ * it shares with one, on [laid], the B-spline its surface is written as: what of that does not depend on how far they
+ * move, worked out once for every move of a walk, a range or a drag ([FaceWork]).
+ */
+internal class CarriedFace private constructor(private val laid: Laid, private val sides: List<EdgeSide>) {
+    /**
+     * The face's surface carried along each edge in turn as [offset] moves the face beside it, made finer along the side
+     * until its points there follow the moved face as near as the edge lay to it. Null where an edge runs along no line
+     * of its parameters, or it cannot be made to follow.
+     */
+    fun carried(offset: OffsetMove): Surface? = sides.fold(laid.spline as BSplineSurface?) { carrying, side ->
+        carrying?.let { side.carried(it, offset.distanceOf(side.moved)) }
+    }?.let(laid.surfaceOf)
+
+    /** A B-spline [spline], [paramsOf] its parameters of a point of the face, and [surfaceOf] the face's surface it is the base of. */
+    class Laid(val spline: BSplineSurface, val paramsOf: (Vec3) -> Vec2, val surfaceOf: (BSplineSurface) -> Surface)
+
+    /**
+     * [edge] of [face], which meets [moved] there, read on [laid] once: where along it and where the face's other edges
+     * lie in its parameters, and the moved face's normal at each point it is fitted to.
+     */
+    class EdgeSide(
+        private val laid: Laid,
+        face: Face,
+        private val edge: Edge,
+        val moved: Face,
+        private val tolerance: Tolerance,
+        private val loose: Double,
+    ) {
+        private val params = samples(edge).map(laid.paramsOf)
+        private val others = face.edges.filter { it !== edge }
+
+        /** Where the middles of the face's other edges lie: the side of a cut the face keeps. */
+        private val inside = others.map { laid.paramsOf(it.midpoint) }
+
+        /** The face's other edges, but at their ends, which may be the edge's. */
+        private val staying = others.flatMap { samples(it).drop(1).dropLast(1) }.map(laid.paramsOf)
+
+        /** The face's edges that [edge] does not meet, which stay where they are: a bend fades out short of them. */
+        private val apart = setOf(edge.startVertex, edge.endVertex).let { ends ->
+            face.edges.filter { it.startVertex !in ends && it.endVertex !in ends }
+                .flatMap { other -> (0..FEW).map { other.curve.point(other.start + (other.end - other.start) * it / FEW) } }
+                .map(laid.paramsOf)
+        }
+        private val within = samples(edge, SAMPLES shl DENSER)
+        private val withinParams = within.map(laid.paramsOf)
+        private val normals = within.map(moved::normalAt)
+
+        /** The side read on the face's own B-spline, the first carried along: every move begins from it. */
+        private val first by lazy { cutOf(laid.spline) }
+
+        /** [whole] carried along the edge as the moved face goes [distance]; null where it cannot be. */
+        fun carried(whole: BSplineSurface, distance: Double): BSplineSurface? =
+            (if (whole === laid.spline) first else cutOf(whole))?.carried(distance)
+
+        /** [whole] cut where the edge runs inside it, made ready to be carried along the side the edge then is. */
+        private fun cutOf(whole: BSplineSurface): Cut? = whole.cutAt(params, inside, ON_SIDE)?.let { (surface, side) -> Cut(surface, side) }
+
+        /** [surface] with the edge along [side], ready to be carried. */
+        private inner class Cut(private val surface: BSplineSurface, private val side: Side) {
+            private val shaped = laid.surfaceOf(surface)
+            private val stays = staying.filter { onSide(surface, side, it) }.map { side.along(it) to Vec3.ZERO }
+            private val carrying = CarriedSide(surface, side, strip())
+            private val sides = withinParams.map { surface.onSide(side, it) }
+
+            // The side's own points go as the edge's do: a file's edge that lies off its faces stays as near.
+            private val gaps = sides.zip(within) { uv, p -> gapAt(uv, p) }
+
+            private fun gapAt(uv: Vec2, p: Vec3): Double = shaped.point(uv).distanceTo(p) + tolerance.linear + loose
+
+            /**
+             * How far across the side the bend may fade out: [STRIP] of the way to the nearest of the face's edges that
+             * the edge does not meet, or of the surface across where there is none.
+             */
+            private fun strip(): Double {
+                val span = if (side == Side.START_U || side == Side.END_U) surface.spanU else surface.spanV
+                val across = span.endInclusive - span.start
+                val nearest = apart.filter { !onSide(surface, side, it) }
+                    .minOfOrNull { uv -> abs(side.across(uv) - side.across(surface.onSide(side, uv))) }
+                return minOf(nearest ?: across, across) * STRIP
+            }
+
+            /**
+             * The side fitted to the edge's points gone [distance] along the moved face's normal, and its net made finer
+             * along it where it misses them, until it follows them as near as the edge lay to its faces. The edge's curve
+             * run on past its ends, as far as the face's surface runs on with it, goes too, as the edge carried does
+             * there ([runOnPoints]): a corner that slides along it past its end lies on both.
+             */
+            fun carried(distance: Double): BSplineSurface? {
+                val past = runOnPoints(edge.curve, distance, SAMPLES).filter { p ->
+                    shaped.point(shaped.parameters(p)).distanceTo(p) <= tolerance.linear
+                }
+                val pastSides = past.map { surface.onSide(side, laid.paramsOf(it)) }
+                val points = within + past
+                val feet = sides + pastSides
+                val gapsAll = gaps + pastSides.zip(past, ::gapAt)
+                val goes = normals.map { it * distance } + past.map { moved.normalAt(it) * distance }
+                val moves = feet.zip(goes) { uv, by -> side.along(uv) to by } + stays
+                val misses = { made: BSplineSurface ->
+                    val carried = laid.surfaceOf(made)
+                    feet.indices.filter { carried.point(feet[it]).distanceTo(points[it] + goes[it]) > gapsAll[it] }
+                }
+                return generateSequence(emptyList<Double>() to carrying.carried(moves)) { (knots, made) ->
+                    val missed = made?.let(misses)?.takeIf { it.isNotEmpty() } ?: return@generateSequence null
+                    val pieces = alongKnots(made, side).distinct().zipWithNext()
+                    val more = missed.map { side.along(feet[it]) }
+                        .mapNotNull { t -> pieces.firstOrNull { (a, b) -> t >= a && t <= b } }
+                        .distinct().map { (a, b) -> (a + b) / 2 }
+                    (knots + more).let { all -> all to carrying.carried(moves, knots = all) }
+                }.take(FINER + 1).last().second?.takeIf { misses(it).isEmpty() }
+            }
+        }
+    }
+
+    companion object {
+        /**
+         * [face] made ready to be carried along each of [along], an edge with the face moved beside it, within
+         * [tolerance] and as [loose] as a file's edges lie; kept with the face for the same edges and faces. Null where its
+         * surface is none a side can be carried on: a B-spline, a B-spline's offset, a cone, a cylinder or a torus.
+         */
+        fun of(face: Face, along: List<Pair<Edge, Face>>, tolerance: Tolerance, loose: Map<Edge, Double>): CarriedFace? {
+            val near = along.map { (edge, _) -> loose[edge] ?: 0.0 }
+            return face.carriedAmong.of(Triple(along, tolerance, near)) {
+                laidOf(face)?.let { laid ->
+                    MoveWork.sidesReadied++
+                    CarriedFace(laid, along.zip(near) { (edge, moved), by -> EdgeSide(laid, face, edge, moved, tolerance, by) })
+                }
+            }
+        }
+
+        /** [face]'s surface written as a B-spline, with its parameters and the way back to a surface of its kind. */
+        private fun laidOf(face: Face): Laid? = when (val surface = face.surface) {
+            is BSplineSurface -> Laid(surface, surface::parameters) { it }
+            is OffsetSurface -> Laid(surface.base, surface::parameters) { OffsetSurface(it, surface.distance) }
+            is Cone -> heights(face) { surface.parameters(it).y }.let { (from, to) ->
+                surface.written(face.edges.first().midpoint, from, to).let { Laid(it, it::parameters) { s -> s } }
+            }
+            is Cylinder -> heights(face) { surface.parameters(it).y }.let { (from, to) ->
+                surface.written(face.edges.first().midpoint, from, to, outward = true).let { Laid(it, it::parameters) { s -> s } }
+            }
+            // A torus is written whole, its seams away from the face: the edge carried runs round it, and it is cut there.
+            is Torus -> surface.written(face.edges.first().midpoint, outward = true).let { Laid(it, it::parameters) { s -> s } }
+            else -> null
+        }
+
+        /** The lowest and highest of [height] over [face]'s edges. */
+        private fun heights(face: Face, height: (Vec3) -> Double): Pair<Double, Double> =
+            face.edges.flatMap { samples(it) }.map(height).let { it.min() to it.max() }
+
+        /** Whether [uv] lies on [side] of [surface], within [ON_SIDE] of its span across. */
+        private fun onSide(surface: BSplineSurface, side: Side, uv: Vec2): Boolean =
+            (if (side == Side.START_U || side == Side.END_U) surface.spanU else surface.spanV).let { span ->
+                abs(side.across(uv) - side.across(surface.onSide(side, uv))) <= ON_SIDE * (span.endInclusive - span.start)
+            }
+
+        /** The knots of [surface] along [side]. */
+        private fun alongKnots(surface: BSplineSurface, side: Side): List<Double> =
+            if (side == Side.START_U || side == Side.END_U) surface.knotsV else surface.knotsU
+
+        /** How near a line of a surface's parameters, as a share of their span, an edge along it lies. */
+        private const val ON_SIDE = 1e-3
+
+        /** How many pieces of an edge the face's other edges are read at, to keep a bend short of them. */
+        private const val FEW = 8
+
+        /** How much of the way to the face's nearest edge it does not meet a carried side's bend fades over. */
+        private const val STRIP = 0.5
+
+        /** How many times a carried side's net is made finer along it, where it misses the edge, before it is given up. */
+        private const val FINER = 8
+
+        /** How many times as many points as [SAMPLES] an edge's carried side is fitted to and checked at, as a power of two. */
+        private const val DENSER = 3
+    }
+}

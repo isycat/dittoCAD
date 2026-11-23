@@ -822,9 +822,12 @@ object Rounds {
 
     /**
      * [body] with every fillet beside [faces] taken off, as [around] edits it: whatever the edit, so one made ready
-     * serves every edit of those faces, as each trial move of a face's range.
+     * serves every edit of those faces, as each trial move of a face's range; kept with the body, each step of a drag.
      */
-    fun sharpAround(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Sharp> = outcomeOf {
+    fun sharpAround(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Sharp> =
+        body.sharpAmong.of(faces to tolerance) { sharpened(body, faces, tolerance) }
+
+    private fun sharpened(body: Body, faces: Set<FaceName>, tolerance: Tolerance): Outcome<Sharp> = outcomeOf {
         MoveWork.readied++
         val all = withSwept(body, tolerance)
         val beside = all.filter { round -> faces.any { it in round.sides.first || it in round.sides.second } }

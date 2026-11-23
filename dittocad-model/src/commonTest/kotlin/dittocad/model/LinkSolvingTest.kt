@@ -10,20 +10,25 @@ import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
+import dittocad.model.document.PlaneReference
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.document.linkingSnap
+import dittocad.model.document.withParameterDrivable
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.facePointAt
@@ -115,12 +120,39 @@ class LinkSolvingTest {
         assertTrue(evaluator.evaluate(held, held.parts.single().id).solved.isEmpty(), "nothing to solve once written")
     }
 
+    /** A part whose post's height is written as parameter [height], [drivable] or locked. */
+    private fun postSizedBy(height: String, drivable: Boolean): Document =
+        Document.of(part(height = height).withParameterDrivable(height, drivable))
+
     @Test
-    fun aHeightAParameterSetsIsLeftToTheWindow() {
-        val document = thick(linking(Document.of(part(height = "height")), post, plate), "26 mm")
+    fun aHeightWrittenAsADrivableParameterOfItsOwnSetsTheParameterInOneEvaluation() {
+        val document = thick(linking(postSizedBy("height", drivable = true), post, plate), "26 mm")
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
-        assertTrue(evaluation.solved.isEmpty(), "a drag sets the parameter, which the model does not solve yet")
+        assertEquals(26.0, heightOf(evaluation, post), 1e-9, "the post's top on the plate's")
+        assertEquals(mapOf("height" to "26 mm"), evaluation.links.parameters, "the parameter set as a drag sets it")
+        val written = document.parts.single().solvedAs(evaluation)
+        assertEquals("26 mm", written.parameters.single { it.name == "height" }.expression)
+        assertEquals("height", (written.feature(post).definition as ExtrudeFeature).distance, "still written as the parameter")
+        assertTrue(Evaluator().evaluate(document.updatingPart(written.id) { written }, written.id).links.changedNone, "held once written")
+    }
+
+    @Test
+    fun aHeightWrittenAsALockedParameterIsLeftAsItIs() {
+        val document = thick(linking(postSizedBy("height", drivable = false), post, plate), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertTrue(evaluation.links.changedNone, "only an edit of the parameter itself changes it")
         assertEquals(10.0, heightOf(evaluation, post), 1e-9)
+    }
+
+    @Test
+    fun aHeightWrittenAsASharedDrivableParameterIsWrittenAsTheFeaturesOwnNumber() {
+        // The post is as tall as the plate is thick: the thickness is shared, so it stays, and the post gets a number.
+        val document = thick(linking(postSizedBy("thickness", drivable = true), post, plate, offset = "2 mm"), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertTrue(evaluation.links.parameters.isEmpty(), "no parameter set")
+        assertEquals(26.0, heightOf(evaluation, plate), 1e-9, "the plate as written")
+        assertEquals(28.0, heightOf(evaluation, post), 1e-9)
+        assertEquals("28 mm", (evaluation.solved.getValue(post).definition as ExtrudeFeature).distance)
     }
 
     /** A closed sketch of lines through [corners] in turn. */
@@ -260,6 +292,22 @@ class LinkSolvingTest {
     }
 
     @Test
+    fun aGrownOrReflectedPostsLocationIsSolvedAsAnyPostsIs() {
+        val grown = placed(listOf("-30 mm", "0 mm", "5 mm")).updating(post) { it.copy(scale = "2") }
+        val reflected = placed(listOf("-30 mm", "0 mm", "5 mm")).updating(post) {
+            it.copy(mirroredIn = PlaneReference.Principal(SketchPlane.XY))
+        }
+        // Grown about its origin, its foot stays there; reflected in XY, it hangs from there.
+        listOf(grown to 26.0, reflected to 16.0).forEach { (part, foot) ->
+            val document = thick(locating(Document.of(part), post, plate, listOf(HandleNames.LOCATION[2])), "26 mm")
+            val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+            assertEquals(foot, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.z, 1e-9, "its origin on the plate's top")
+            assertEquals(listOf("-30 mm", "0 mm", "26 mm"), evaluation.solved.getValue(post).location)
+            assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+        }
+    }
+
+    @Test
     fun aPointOfATurnedPostHeldOnAllThreeAxesIsBroughtToItsPlace() {
         val turned = placed(listOf("-30 mm", "0 mm", "5 mm"), listOf("0 deg", "0 deg", "90 deg"))
         // The middle of its top, from its origin in its own axes as they are turned.
@@ -278,6 +326,15 @@ class LinkSolvingTest {
         val evaluation = Evaluator().evaluate(document, document.parts.single().id)
         assertTrue(evaluation.solved.isEmpty(), "its handle stands at its middle, which only the window measures")
         assertTrue(evaluation.links.held.isEmpty())
+    }
+
+    @Test
+    fun aGrownPostStandingAsMadeHasItsLocationSolvedFromWhereItGrowsAbout() {
+        val grown = part().updating(post) { it.copy(scale = "2") }
+        val document = thick(locating(Document.of(grown), post, plate, listOf(HandleNames.LOCATION[2])), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(listOf("0 mm", "0 mm", "26 mm"), evaluation.solved.getValue(post).location, "its origin, the part's zero, on the top")
+        assertEquals(46.0, heightOf(evaluation, post), 1e-9, "grown to 20 mm tall about its origin")
     }
 
     /** The plate, and a post held by an element standing at [location], drawn at the element's origin, (-30, 0, 0). */
@@ -348,6 +405,47 @@ class LinkSolvingTest {
         assertTrue(evaluation.links.elements.isEmpty() && evaluation.links.held.isEmpty(), "its handle stands at its middle")
     }
 
+    /** [heldByElement]'s part with its element turned by [rotation] about its origin, and the second post beside it, outside it. */
+    private fun turnedHolder(rotation: List<String>): Part {
+        val (part, element) = heldByElement(listOf("-30 mm", "0 mm", "0 mm"))
+        val turned = part.copy(elements = part.elements.map { if (it.id == element) it.copy(rotation = rotation) else it })
+        return turned.adding(
+            "second",
+            ExtrudeFeature(ProfileDefinition.Circle("5 mm"), "10 mm", origin = listOf("-50 mm", "5 mm", "0 mm")),
+        ).first
+    }
+
+    @Test
+    fun aPostWithinATurnedElementLinkedToThePlatesTopIsOnItAfterOneEvaluation() {
+        val document = thick(linking(Document.of(turnedHolder(listOf("0 deg", "0 deg", "90 deg"))), post, plate), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(26.0, heightOf(evaluation, post), 1e-9, "the post's top on the plate's")
+        assertEquals("26 mm", (evaluation.solved.getValue(post).definition as ExtrudeFeature).distance)
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+    }
+
+    @Test
+    fun aNearSideWithinATurnedElementMovesTheOriginAlongTheElementsOwnAxis() {
+        // Turned a quarter about Z, the post's own x runs along the part's y: its near side, at y 0, faces -y.
+        val document = linking(Document.of(turnedHolder(listOf("0 deg", "0 deg", "90 deg"))), post, second, name = HandleNames.WIDTH_START)
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        val solved = evaluation.solved.getValue(post).definition as ExtrudeFeature
+        assertEquals("5 mm", (solved.profile as ProfileDefinition.Rectangle).width, "its far side stays at y 10")
+        assertEquals(listOf("-25 mm", "0 mm", "0 mm"), solved.origin, "its near side at the second's middle, y 5")
+        assertEquals(5.0, evaluation.bodies.getValue(BodyId(post.value)).bounds.min.y, 1e-9)
+    }
+
+    @Test
+    fun aPostWithinAnElementTurnedOnItsSideIsSolvedAlongWhereItsSweepPoints() {
+        // Turned a quarter about X, the post's sweep runs along the part's -y: its height, its own y, runs up z.
+        val document =
+            thick(linking(Document.of(turnedHolder(listOf("90 deg", "0 deg", "0 deg"))), post, plate, name = HandleNames.HEIGHT), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        val solved = evaluation.solved.getValue(post).definition as ExtrudeFeature
+        assertEquals("26 mm", (solved.profile as ProfileDefinition.Rectangle).height, "its far side on the plate's top")
+        assertEquals(26.0, heightOf(evaluation, post), 1e-9)
+    }
+
     @Test
     fun aPostWithinAnElementLinkedToThePlatesTopIsOnItAfterOneEvaluationAtEachStep() {
         val (part, _) = heldByElement(listOf("-30 mm", "0 mm", "5 mm"))
@@ -378,5 +476,88 @@ class LinkSolvingTest {
         val moved = evaluation.solved.getValue(extension).definition as FaceMoveFeature
         assertEquals(listOf(FaceLocation(top, listOf("0 mm", "0 mm", "16 mm"))), moved.locations)
         assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+    }
+
+    /** [part] with the post's top linked by [names] of its own place to the plate's top as it is first made. */
+    private fun postTopLinked(part: Part, names: List<String>): Document {
+        val handle = SnappedHandle(part.id, HandleOwner.Face(postTop), names)
+        return Document.of(part).linkingSnap(SnapLink(handle, topOf(part, Evaluator().evaluate(part), plate)))
+    }
+
+    private val postTop = FaceReference("${post.value}.top")
+
+    @Test
+    fun aFacesLocationHeldByWhatMadeItIsBroughtToThePlatesTopInOneEvaluation() {
+        val document = thick(postTopLinked(part(), listOf(HandleNames.LOCATION[2])), "26 mm")
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(26.0, heightOf(evaluation, post), 1e-9, "the post's top carried onto the plate's")
+        val located = evaluation.solved.getValue(post)
+        assertEquals(listOf(FaceLocation(postTop, listOf("0 mm", "0 mm", "16 mm"))), located.faceLocations, "held by the post itself")
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+        assertEquals(part().features.size, document.parts.single().solvedAs(evaluation).features.size, "no feature added")
+    }
+
+    @Test
+    fun locatingAFaceByWhatMadeItComputesOnlyThatFeatureTwice() {
+        val linked = postTopLinked(part(), listOf(HandleNames.LOCATION[2]))
+        val id = linked.parts.single().id
+        fun computed(next: Document): Int {
+            val evaluator = Evaluator()
+            evaluator.evaluate(linked, id)
+            val before = evaluator.computations
+            evaluator.evaluate(next, id)
+            return evaluator.computations - before
+        }
+        val thickened = thick(linked, "26 mm")
+        val alreadyThere = thickened.updatingPart(id) { held ->
+            held.updating(post) { it.copy(faceLocations = listOf(FaceLocation(postTop, listOf("0 mm", "0 mm", "16 mm")))) }
+        }
+        assertEquals(computed(alreadyThere) + 1, computed(thickened), "the post made as written, then where the link puts it")
+    }
+
+    /** The part with the plate's top turned by the parameter tilt about a line along Y across its middle. */
+    private fun tilted(): Part = part().withParameter("tilt", "0 deg").let { part ->
+        val turn =
+            FaceRotation(FaceReference("${plate.value}.top"), RotationAxis.Fixed(listOf(35.0, 0.0, 20.0), listOf(0.0, 1.0, 0.0)), "tilt")
+        part.updating(plate) { it.copy(faceRotations = listOf(turn)) }
+    }
+
+    private fun normalOf(evaluation: Evaluation, maker: FeatureId, face: String): Vec3 =
+        evaluation.bodies.getValue(BodyId(maker.value)).faces.single { it.name.value == "${maker.value}.$face" }.let { found ->
+            found.normalAt(found.edges.first().startVertex.position).normalized()
+        }
+
+    @Test
+    fun aFaceLinkedParallelTurnsWithTheFaceItFacesInOneEvaluation() {
+        val linked = postTopLinked(tilted(), listOf(HandleNames.FACING))
+        val document = linked.updatingPart(linked.parts.single().id) { it.withParameter("tilt", "5 deg") }
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        val plateTop = normalOf(evaluation, plate, "top")
+        assertTrue(plateTop.z < 0.999, "the plate's top turned")
+        assertEquals(0.0, (normalOf(evaluation, post, "top") cross plateTop).length, 1e-9, "the post's top parallel to it")
+        assertEquals(1, evaluation.solved.getValue(post).faceRotations.size, "the turn held by the post itself")
+        assertEquals(1, evaluation.links.held.size, "the window has no link left to follow")
+    }
+
+    @Test
+    fun aFaceLinkedParallelAndParallelAlreadyChangesNothing() {
+        val document = postTopLinked(tilted(), listOf(HandleNames.FACING))
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertTrue(evaluation.solved.isEmpty(), "nothing to turn")
+        assertEquals(1, evaluation.links.held.size, "held as it stands")
+    }
+
+    @Test
+    fun aFaceLinkedParallelHeldByItsExtensionTurnsInOneEvaluation() {
+        val (part, extension) = extended("2 mm")
+        val tilt =
+            FaceRotation(FaceReference("${plate.value}.top"), RotationAxis.Fixed(listOf(35.0, 0.0, 20.0), listOf(0.0, 1.0, 0.0)), "tilt")
+        val turnable = part.withParameter("tilt", "0 deg").updating(plate) { it.copy(faceRotations = listOf(tilt)) }
+        val linked = postTopLinked(turnable, listOf(HandleNames.FACING))
+        val document = linked.updatingPart(linked.parts.single().id) { it.withParameter("tilt", "-7 deg") }
+        val evaluation = Evaluator().evaluate(document, document.parts.single().id)
+        assertEquals(0.0, (normalOf(evaluation, post, "top") cross normalOf(evaluation, plate, "top")).length, 1e-9)
+        assertEquals(1, (evaluation.solved.getValue(extension).definition as FaceMoveFeature).rotations.size, "held by the extension")
+        assertEquals(1, evaluation.links.held.size)
     }
 }

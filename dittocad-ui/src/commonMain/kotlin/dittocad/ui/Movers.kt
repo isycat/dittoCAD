@@ -10,11 +10,11 @@ import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Located
 import dittocad.model.document.PartId
-import dittocad.model.document.UNSCALED
-import dittocad.model.document.isNothing
+import dittocad.model.document.standsAsMade
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joining
 import dittocad.model.evaluation.Locating
+import dittocad.model.evaluation.ownMotionIn
 import kotlin.math.abs
 
 /**
@@ -89,7 +89,7 @@ internal fun Session.handleOf(mover: Mover): Vec3 = placeOf(mover).point(originO
 internal fun Session.originOf(mover: Mover, document: Document = this.document): Vec3 {
     if (mover is Mover.Face) return faceOriginOf(mover)
     val thing = locatedOf(document, mover) ?: return Vec3.ZERO
-    if (asMade(thing)) middleOf(mover)?.let { return placeOf(mover, document).inverse().point(it) }
+    if (thing.standsAsMade) middleOf(mover)?.let { return placeOf(mover, document).inverse().point(it) }
     return Locating.vectorOf(thing.origin, Dimension.LENGTH, evaluation.parameters.inScope)
 }
 
@@ -104,15 +104,14 @@ internal fun Session.locatedOf(document: Document, mover: Mover): Located? {
 }
 
 /**
- * How [feature]'s own location and rotation carry what it makes, in the part's coordinates: from where it is made, as
- * what comes after it acts on it, to where it stands. Null where it is grown or reflected too, which no turn survives.
+ * How [feature]'s reflection and its own location and rotation carry what it makes, in the part's coordinates, as the
+ * run places it and solves the links holding its sizes ([ownMotionIn]); null where it is grown.
  */
 internal fun Session.ownMotionOf(feature: FeatureId): Transform? =
     view.placesKept.of(document, active, evaluation.parameters.inScope).motion(feature) {
         val made = part.featureOrNull(feature) ?: return@motion null
-        if (made.scale.trim() != UNSCALED || made.mirroredIn != null) return@motion null
-        val holder = Locating.frameOf(part, made.element, evaluation.parameters.inScope)
-        placeOf(Mover.Volume(feature)) after holder.inverse()
+        val values = evaluation.parameters.inScope
+        made.ownMotionIn(Locating.frameOf(part, made.element, values), values, evaluation.bodies, evaluation.datums)
     }
 
 /**
@@ -214,10 +213,6 @@ internal fun Session.standingOf(mover: Mover): Pair<List<String>, List<String>>?
     else -> locatedOf(centred(document, mover), mover)?.let { it.location to it.rotation }
 }
 
-/** Whether [thing] stands where it was made, its origin the part's zero: never moved, nor given an origin of its own. */
-private fun asMade(thing: Located): Boolean =
-    thing.origin.all(::isNothing) && thing.location.all(::isNothing) && thing.rotation.all(::isNothing)
-
 /** The middle of what [mover] holds, as drawn, to the micrometre; null where it holds nothing drawn. */
 private fun Session.middleOf(mover: Mover): Vec3? =
     bodiesOf(listOf(mover)).mapNotNull { evaluation.bodies[it]?.bounds }.reduceOrNull { all, box -> all.union(box) }
@@ -228,7 +223,7 @@ private fun Session.middleOf(mover: Mover): Vec3? =
  * nothing moved: its handle stood there already, so what moves it moves it from there, and its origin is then its own.
  */
 internal fun Session.centred(document: Document, mover: Mover): Document {
-    val thing = locatedOf(document, mover)?.takeIf(::asMade) ?: return document
+    val thing = locatedOf(document, mover)?.takeIf { it.standsAsMade } ?: return document
     return middleOf(mover)?.let { originSet(document, mover, it) } ?: document
 }
 

@@ -291,7 +291,7 @@ fun Session.faceSizeFields(face: FaceKey): List<Pair<Annotation, DrivenSize?>> {
             camera,
             onFaceOf(face),
             scene = view.shown,
-            scope = evaluation.offsetOf(it.element),
+            scope = evaluation.frameOf(it.element),
             motion = ownMotionOf(it.id),
         )
     }.orEmpty()

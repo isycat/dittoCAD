@@ -86,14 +86,7 @@ internal fun BSplineSurface.onSide(side: Side, uv: Vec2): Vec2 = when (side) {
 }
 
 /**
- * This surface with its [side] carried: each point of it at the parameters along the side given in [moves] taken as
- * near as the net allows by the move given with it, the rest of the side as the nearest of them; the first two rows of
- * control points across the side moved alike, the rows past them by less and less across [strip], a width of the
- * parameters across, and past it not at all. A net one piece across is raised in degree first, and the strip is made
- * finer until it holds rows enough to fade over; a net of a low degree along the side is raised too, as a ruled face's
- * straight lines, which no move that bends along them could otherwise follow. [finer] knots more along the side, at the
- * middle of each piece, and [knots] more where they are given, let the side follow a move that bends more along it.
- * Null where the strip cannot be given rows enough.
+ * This surface with its [side] carried ([CarriedSide.carried]), the side and the strip it fades over made ready anew.
  */
 internal fun BSplineSurface.carriedAt(
     side: Side,
@@ -101,45 +94,91 @@ internal fun BSplineSurface.carriedAt(
     strip: Double,
     finer: Int = 0,
     knots: List<Double> = emptyList(),
-): BSplineSurface? {
-    val (laid, back) = laidAt(side)
-    val raised = generateSequence(laid) { s ->
-        s.takeIf { it.knotsU.distinct().size == 2 && it.degreeU < LEAST_DEGREE }?.raisedAcross()
-    }.last().let { across ->
-        // A side one piece of a low degree along, as a ruled face's straight line, cannot bend as a moved face's edge
-        // does: raised along it first, its pieces made finer then follow the edge as near as they need.
-        generateSequence(across) { s ->
-            s.transposed().takeIf { it.degreeU < LEAST_DEGREE && it.clampedU }?.raisedAcross()?.transposed()
-        }.last()
-    }
-    val ends = minOf(raised.spanU.start + strip, raised.spanU.endInclusive)
-    val rows = generateSequence(raised) { s -> s.refined(listOf(s.widestPieceU(ends)), emptyList()) }.take(MOST_KNOTS + 1)
-        .firstOrNull { it.fading(ends).count { share -> share > 0.0 && share < 1.0 } >= FADING_ROWS } ?: return null
-    val fine = (0 until finer).fold(rows) { s, _ -> s.refined(emptyList(), s.middlesV()) }.refined(emptyList(), knots)
-    val along = BSplineCurve(fine.degreeV, fine.knotsV, fine.net.first(), fine.weights?.first())
-    // A side that closes on itself keeps its ends together: a move asked at one end is asked at the other.
-    val closes = along.points.first().distanceTo(along.points.last()) <= Tolerance.DEFAULT.linear
-    val sideEnds = listOf(along.from to along.to, along.to to along.from)
-    val wrapped = if (closes) {
-        moves.flatMap { (t, by) -> sideEnds.filter { (end, _) -> t == end }.map { (_, other) -> other to by } }
-    } else {
-        emptyList()
-    }
-    // Where no move is asked, as along a wall run on past the face, the side goes as the nearest point asked does.
-    val asked = (moves + wrapped).map { (t, by) -> along.point(t) to by }
-    val moved = along.displaced(moves + wrapped, keepJoins = true) { p -> asked.minBy { it.first.distanceTo(p) }.second }
-    val alongShifts = along.points.indices.map { moved.points[it] - along.points[it] }
-    val kept = if (closes) {
-        ((alongShifts.first() + alongShifts.last()) * HALF).let {
-            listOf(it) + alongShifts.drop(1).dropLast(1) + it
+): BSplineSurface? = CarriedSide(this, side, strip).carried(moves, finer, knots)
+
+/**
+ * [surface] made ready to be carried along [side], over [strip], a width of its parameters across: laid with the side
+ * at the start of u, raised in degree where it is one piece across or of a low degree along, and the strip made finer
+ * until it holds rows enough to fade over. None of it depends on the move, and a face carried at each step of a walk or
+ * a drag is made ready once.
+ */
+internal class CarriedSide(surface: BSplineSurface, side: Side, private val strip: Double) {
+    private val laying = surface.laidAt(side)
+
+    /** The surface laid and raised, made finer across until the strip holds rows enough, and each row's share of the move. */
+    private val ready: Pair<BSplineSurface, List<Double>>? by lazy {
+        val raised = generateSequence(laying.first) { s ->
+            s.takeIf { it.knotsU.distinct().size == 2 && it.degreeU < LEAST_DEGREE }?.raisedAcross()
+        }.last().let { across ->
+            // A side one piece of a low degree along, as a ruled face's straight line, cannot bend as a moved face's edge
+            // does: raised along it first, its pieces made finer then follow the edge as near as they need.
+            generateSequence(across) { s ->
+                s.transposed().takeIf { it.degreeU < LEAST_DEGREE && it.clampedU }?.raisedAcross()?.transposed()
+            }.last()
         }
-    } else {
-        alongShifts
+        val ends = minOf(raised.spanU.start + strip, raised.spanU.endInclusive)
+        generateSequence(raised) { s -> s.refined(listOf(s.widestPieceU(ends)), emptyList()) }.take(MOST_KNOTS + 1)
+            .map { it to it.fading(ends) }
+            .firstOrNull { (_, shares) -> shares.count { share -> share > 0.0 && share < 1.0 } >= FADING_ROWS }
     }
-    val shifts = fine.fading(ends).map { share -> kept.map { it * share } }
-    val net = fine.net.zip(inLineAcross(shifts, fine.degreeU, fine.knotsU, fine.net)) { row, by -> row.zip(by) { p, s -> p + s } }
-    return back(BSplineSurface(fine.degreeU, fine.degreeV, fine.knotsU, fine.knotsV, net, fine.weights))
+
+    /**
+     * The surface with its side carried: each point of it at the parameters along the side given in [moves] taken as
+     * near as the net allows by the move given with it, the rest of the side as the nearest of them; the first two rows
+     * of control points across the side moved alike, the rows past them by less and less across the strip, and past it
+     * not at all. [finer] knots more along the side, at the middle of each piece, and [knots] more where they are
+     * given, let the side follow a move that bends more along it. Null where the strip cannot be given rows enough.
+     */
+    fun carried(moves: List<Pair<Double, Vec3>>, finer: Int = 0, knots: List<Double> = emptyList()): BSplineSurface? {
+        val (rows, shares) = ready ?: return null
+        // Knots along the side leave the rows across, and so each row's share, as they were.
+        val fine = finerAlong(rows, finer, knots)
+        val along = BSplineCurve(fine.degreeV, fine.knotsV, fine.net.first(), fine.weights?.first())
+        // A side that closes on itself keeps its ends together: a move asked at one end is asked at the other.
+        val closes = along.points.first().distanceTo(along.points.last()) <= Tolerance.DEFAULT.linear
+        val sideEnds = listOf(along.from to along.to, along.to to along.from)
+        val wrapped = if (closes) {
+            moves.flatMap { (t, by) -> sideEnds.filter { (end, _) -> t == end }.map { (_, other) -> other to by } }
+        } else {
+            emptyList()
+        }
+        // Where no move is asked, as along a wall run on past the face, the side goes as the nearest point asked does.
+        val asked = (moves + wrapped).map { (t, by) -> along.point(t) to by }
+        val moved = along.displaced(moves + wrapped, keepJoins = true) { p -> asked.minBy { it.first.distanceTo(p) }.second }
+        val alongShifts = along.points.indices.map { moved.points[it] - along.points[it] }
+        val kept = if (closes) {
+            ((alongShifts.first() + alongShifts.last()) * HALF).let {
+                listOf(it) + alongShifts.drop(1).dropLast(1) + it
+            }
+        } else {
+            alongShifts
+        }
+        val shifts = shares.map { share -> kept.map { it * share } }
+        val net = fine.net.zip(inLineAcross(shifts, fine.degreeU, fine.knotsU, fine.net)) { row, by -> row.zip(by) { p, s -> p + s } }
+        return laying.second(BSplineSurface(fine.degreeU, fine.degreeV, fine.knotsU, fine.knotsV, net, fine.weights))
+    }
+
+    /** The nets made finer along the side lately, each with how many middles and which knots it was made finer by. */
+    @kotlin.concurrent.Volatile
+    private var finest: List<Pair<Pair<Int, List<Double>>, BSplineSurface>> = emptyList()
+
+    /**
+     * [rows] made finer [finer] times at the middles of its pieces along the side, then by [knots] in turn: from the net kept that was
+     * made finer by the most of their first knots, as a side made finer where it misses is asked again with knots more,
+     * and each knot is put in once. Knots put in in the same order give the same net, whatever net they were put in from.
+     */
+    private fun finerAlong(rows: BSplineSurface, finer: Int, knots: List<Double>): BSplineSurface {
+        val from = finest.filter { (made, _) -> made.first == finer && knots.take(made.second.size) == made.second }
+            .maxByOrNull { it.first.second.size }
+        val start = from?.second ?: (0 until finer).fold(rows) { s, _ -> s.refined(emptyList(), s.middlesV()) }
+        val fine = start.refined(emptyList(), knots.drop(from?.first?.second?.size ?: 0))
+        finest = (listOf((finer to knots) to fine) + finest.filter { it.first != finer to knots }).take(KEPT_FINER)
+        return fine
+    }
 }
+
+/** How many nets made finer along a carried side are kept: the steps of one move's search, and the next move's first. */
+private const val KEPT_FINER = 4
 
 /**
  * [shifts] of the rows of [net], read down each column, kept in line where a row stands at a join of pieces across

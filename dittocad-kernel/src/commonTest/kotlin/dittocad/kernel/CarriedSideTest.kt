@@ -1,6 +1,8 @@
 package dittocad.kernel
 
+import dittocad.kernel.geometry.CarriedSide
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.DisplacingWork
 import dittocad.kernel.geometry.Side
 import dittocad.kernel.geometry.carriedAt
 import dittocad.kernel.geometry.written
@@ -8,6 +10,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -28,6 +31,22 @@ class CarriedSideTest {
     fun aSeamCarriedBendsTheWallWithoutACreaseAcrossTheJoins() {
         // The strip the bend fades over, half way round, holds a join of quarters.
         assertCarriedSmoothly(Side.START_U, (0..COUNT).map { Vec2(0.0, it.toDouble() / COUNT) }) { it.y }
+    }
+
+    @Test
+    fun aSideMadeFinerAgainPutsInOnlyTheKnotsMore() {
+        // A side that misses its edge is asked again with a knot more each time: each knot goes into the net once, and
+        // the side is the one made from the wall whole.
+        val wall = Cylinder(Frame.WORLD, RADIUS).written(Vec3(-RADIUS, 0.0, 0.0), 0.0, HEIGHT, outward = true)
+        val moves = (0..COUNT).map { it.toDouble() / COUNT }.map { t -> t to push(wall.normal(Vec2(t, 0.0)), t) }
+        val side = CarriedSide(wall, Side.START_V, STRIP)
+        val knots = listOf(KNOT_A, KNOT_B, KNOT_C)
+        side.carried(moves)
+        val before = DisplacingWork.knots
+        val steps = knots.indices.map { side.carried(moves, knots = knots.take(it + 1)) }
+        assertEquals(knots.size.toLong(), DisplacingWork.knots - before, "knots put in for three asks, each a knot more")
+        val whole = assertNotNull(CarriedSide(wall, Side.START_V, STRIP).carried(moves, knots = knots))
+        assertEquals(whole.net, assertNotNull(steps.last()).net, "the side made finer step by step is the side made finer at once")
     }
 
     /**
@@ -63,6 +82,9 @@ class CarriedSideTest {
         const val FROM = 0.25
         const val TO = 0.75
         const val COUNT = 96
+        const val KNOT_A = 0.3
+        const val KNOT_B = 0.55
+        const val KNOT_C = 0.8
         const val GRID = 120
         const val STEP = 1e-4
 

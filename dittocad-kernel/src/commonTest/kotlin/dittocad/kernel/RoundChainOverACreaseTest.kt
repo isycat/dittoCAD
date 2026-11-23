@@ -4,6 +4,7 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Rounds
@@ -28,6 +29,7 @@ import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 
 /**
  * A rib, a sector of a thick ring about x with the edge between its curved wall and one flat side rounded, standing on
@@ -66,6 +68,17 @@ class RoundChainOverACreaseTest {
         val left = sharp.faces.map { it.name.value }.filter { it.startsWith("small") || it.startsWith("big") }
         assertEquals(emptyList(), left, "the fillets left")
         assertNear(ribbed(small = false, big = false).properties.volume, sharp.properties.volume, 1e-9, "beside the rib built sharp:")
+    }
+
+    @Test
+    fun theWallsFilletsComeOffOnceForEveryMoveOfIt() {
+        // Each step of a drag moves the wall from the body as it was: its fillets come off at the first, and that serves the rest.
+        val body = ribbed(small = true)
+        val wall = body.faces.single { (it.surface as? Cylinder)?.radius?.let { radius -> abs(radius - WALL) < 1e-9 } == true }.name
+        val readied = MoveWork.readied
+        val first = Rounds.sharpAround(body, setOf(wall))
+        assertSame(first, Rounds.sharpAround(body, setOf(wall)), "the body with the fillets off, asked again")
+        assertEquals(1L, MoveWork.readied - readied, "bodies made with the fillets off")
     }
 
     @Test

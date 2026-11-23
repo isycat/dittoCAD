@@ -555,7 +555,7 @@ internal fun sizesShown(
         feature?.let { made ->
             drivenSizes(
                 made, values, aim.camera, on, aim::visible, over, aim.scene, session::solvedSketch, session.evaluation.tools[made.id],
-                session.evaluation.offsetOf(made.element), session.ownMotionOf(made.id),
+                session.evaluation.frameOf(made.element), session.ownMotionOf(made.id),
             )
         }.orEmpty()
     }
@@ -639,7 +639,9 @@ private fun waitingOrigin(session: Session, aim: Aim, labelPixels: Float): List<
     val axis = HandleName.ORIGIN.indexOf(session.view.editingSize)
     val feature = (session.view.selection as? Selection.Feature)?.id?.let { id -> session.part.featureOrNull(id) }
     val written = feature?.let { originOf(it.definition) }
-    val arrow = feature?.takeIf { axis >= 0 }?.let { originHandlesOf(it, session.evaluation.parameters.inScope).getOrNull(axis) }
+    val arrow = feature?.takeIf { axis >= 0 }?.let {
+        originHandlesOf(it, session.evaluation.parameters.inScope, session.evaluation.frameOf(it.element)).getOrNull(axis)
+    }
     val (width, height) = aim.size
     val reach = arrow?.let { gizmoReach(it, aim.camera, width, height, labelPixels) }
     if (written == null || arrow == null || reach == null) return emptyList()
@@ -1435,7 +1437,7 @@ internal fun faceMoveHandles(session: Session, face: FaceKey): Pair<FeatureId?, 
 /** The handles of [feature]'s sizes, of its sides and of its script's roles, from every side. */
 private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
     session.part.features.firstOrNull { it.id == feature }?.let {
-        val scope = session.evaluation.offsetOf(it.element)
+        val scope = session.evaluation.frameOf(it.element)
         val values = session.evaluation.parameters.inScope
         // What its numbers place, as it is made, stands where its own location and rotation take what it makes.
         val motion = session.ownMotionOf(feature)?.takeIf { motion -> motion != Transform.IDENTITY }
@@ -1483,9 +1485,13 @@ private fun placeHandles(session: Session, feature: FeatureId): List<Handle> =
 internal fun handlesOf(session: Session, part: PartId, owner: HandleOwner): List<Handle> = when {
     owner == HandleOwner.Part -> session.locationHandlesOf(listOf(Mover.Part(part)))
     part != session.active -> emptyList()
-    owner is HandleOwner.Feature ->
-        sizeHandlesOf(session, owner.feature) + originHandles(session, owner.feature) + movedFaceHandles(session, owner.feature) +
-            locationHandles(session, owner.feature)
+    // A locked parameter's size does not drag, and a shared one stays as it is, as the handles shown drag them.
+    owner is HandleOwner.Feature -> session.lockedParameters().let { locked ->
+        (
+            sizeHandlesOf(session, owner.feature) + originHandles(session, owner.feature) + movedFaceHandles(session, owner.feature) +
+                locationHandles(session, owner.feature)
+            ).map { it.lockedBy(locked).ownedIn(session, owner.feature) }
+    }
     owner is HandleOwner.Element -> session.locationHandlesOf(listOf(Mover.Element(owner.element)))
     owner is HandleOwner.Face -> session.locationHandlesOf(listOf(Mover.Face(owner.face, owner.body)))
     else -> emptyList()
@@ -1675,7 +1681,7 @@ private fun faceMoveOf(
 private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
     val found = session.part.featureOrNull(feature) ?: return emptyList()
     val values = session.evaluation.parameters.inScope
-    val scope = session.evaluation.offsetOf(found.element)
+    val scope = session.evaluation.frameOf(found.element)
     // A plane's arrow stands where the plane is drawn, about the model's middle, wherever its origin is.
     val plane = session.evaluation.datums[feature] as? DatumGeometry.Plane ?: return originHandlesOf(found, values, scope)
     val centre = DatumReach.of(session).centreOf(plane)

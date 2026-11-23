@@ -203,7 +203,9 @@ class Evaluator(
         passing: Boolean = false,
         solving: Solving = Solving.NONE,
         superseded: () -> Boolean,
-    ): Evaluation? = evaluatorOf(part.id).evaluate(part, shared, links, passing, superseded, solving = solving)
+    ): Evaluation? = evaluatorOf(part.id).let {
+        it.evaluate(part, shared, links, passing, superseded, solving = solving.reading(part, it::referencedNames))
+    }
 
     private fun evaluatorOf(part: PartId): PartEvaluator = parts.getOrPut(part) { PartEvaluator(tolerance, scripts, tasks) }
 
@@ -572,7 +574,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         fun feature(id: FeatureId): Feature = features.getValue(id)
 
         /** What solves the links made by snapping that hold features of the part, as the run reaches them. */
-        val solver = LinkSolver(solving, placements, parameters) { sketch, bodies ->
+        val solver = LinkSolver(solving, placements, parameters, datums) { sketch, bodies ->
             uses.solveOf(sketch, bodies)?.let { solve -> frameOf(sketch, bodies)?.let { it to solve.geometry } }
         }
 
@@ -1130,13 +1132,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         result.made.datum?.let { run.datums[feature.id] = it }
         did.targetsTold += (result.made.outcome as? FeatureOutcome.Done)?.targets?.decisions?.size ?: 0
         record(feature.id, result.made.among(bodies.keys, feature), "${result.key.hashCode()}")
+        run.solver.madeAmong(feature, bodies)
         left(OrderStep.Apply(feature.id), result.leads, { result.made.bodies.keys + result.made.removed }) { ++states }
         used += result.key
         givens[feature.id] = given
     }
 
     /** Parameter names a feature's expressions or script read; a sketch a feature sweeps reads its own. */
-    private fun referencedNames(feature: Feature): Set<String> =
+    fun referencedNames(feature: Feature): Set<String> =
         fronts.names.of(feature.id, feature.definition) { feature.definition.namesRead(scripts) } + feature.namesStanding
 
     /** One feature computed against the parameter values and the bodies the features before it left. */

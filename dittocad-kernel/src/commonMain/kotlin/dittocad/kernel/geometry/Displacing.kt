@@ -125,6 +125,10 @@ private fun BSplineSurface.shares(basisU: Basis, basisV: Basis, uv: Vec2): List<
 internal object DisplacingWork {
     @Volatile
     var steps = 0L
+
+    /** How many knots have been put into nets, one row or column of control points remade for each. */
+    @Volatile
+    var knots = 0L
 }
 
 /**
@@ -211,6 +215,7 @@ private fun BSplineSurface.withKnotAlongU(t: Double): BSplineSurface {
 }
 
 private fun BSplineSurface.withKnotAlongUAt(t: Double): BSplineSurface {
+    DisplacingWork.knots++
     val lifted = net.indices.map { i -> net[i].indices.map { j -> (weights?.get(i)?.get(j) ?: 1.0).let { net[i][j] * it to it } } }
     val remade = Basis(degreeU, knotsU).inserting(t).mapIndexed { i, share ->
         val (here, before) = lifted.getOrNull(i).takeIf { share > 0.0 } to lifted.getOrNull(i - 1).takeIf { share < 1.0 }

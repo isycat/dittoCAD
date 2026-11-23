@@ -9,7 +9,6 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
-import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.topology.Containment
@@ -26,7 +25,6 @@ import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
-import dittocad.model.document.FrozenLoop
 import dittocad.model.document.HandleNames
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
@@ -36,6 +34,7 @@ import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
 import dittocad.model.evaluation.lifted
+import dittocad.model.evaluation.placement
 import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
@@ -256,7 +255,7 @@ fun handlesOf(
     sketches: Map<FeatureId, SolvedSketch>,
     right: Vec3,
     swept: ProfileDefinition.Frozen? = null,
-    scope: Vec3 = Vec3.ZERO,
+    scope: Transform = Transform.IDENTITY,
     facing: Vec3 = Vec3.ZERO,
     locked: Set<String> = emptySet(),
     drawn: (FeatureId) -> SketchDefinition? = { null },
@@ -328,16 +327,19 @@ private fun sketchMoving(sketch: SketchedProfile, frame: Frame, out: Vec3): List
  */
 private fun wayOf(distance: Double): Double = if (distance < 0.0) -1.0 else 1.0
 
-/** An extrusion's numbers with [parameters]: what each comes to, and what dragging it changes, placed from where its [scope] stands. */
-private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Quantity>, val scope: Vec3) {
+/** An extrusion's numbers with [parameters]: what each comes to, and what dragging it changes, placed where its [scope] stands. */
+private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Quantity>, val scope: Transform) {
     fun length(expression: String): Double? = lengthOf(expression, parameters)
 
     /** [field]'s number, growing by [perMillimetre] as the handle moves out. */
     fun size(field: SizeField, perMillimetre: Double): Term? = expressionOf(field)?.let { term(Target.Size(field), it, perMillimetre) }
 
-    /** The origin's coordinates that move with a side moving out along [out]. */
-    fun origin(out: Vec3): List<Term?> = (0 until AXIS_COUNT).filter { abs(out.axis(it)) > SIDE_ON }.map { axis ->
-        term(Target.Origin(axis), extrude.origin[axis], out.axis(axis))
+    /** The origin's coordinates, in its scope's own, that move with a side moving out along [out]. */
+    fun origin(out: Vec3): List<Term?> {
+        val own = scope.inverse().direction(out)
+        return (0 until AXIS_COUNT).filter { abs(own.axis(it)) > SIDE_ON }.map { axis ->
+            term(Target.Origin(axis), extrude.origin[axis], own.axis(axis))
+        }
     }
 
     fun handle(
@@ -447,14 +449,17 @@ private fun placementOf(
     swept: ProfileDefinition.Frozen?,
 ): Pair<Frame, Vec3>? = when (val profile = extrude.profile) {
     is ProfileDefinition.Sketched -> sketches[profile.sketch]?.let { it.frame to lifted(it.frame, it.geometry.middle) }
-    is ProfileDefinition.Frozen -> placementOf(profile)
-    is ProfileDefinition.Face -> swept?.let(::placementOf)
+    is ProfileDefinition.Frozen -> profile.placement()
+    is ProfileDefinition.Face -> swept?.placement()
     is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> drawnAt(extrude, numbers)
 }
 
-/** Where an extrusion's rectangle or circle is drawn: on its plane at its origin, and the middle of what it sweeps. */
+/**
+ * Where an extrusion's rectangle or circle is drawn: on its plane at its origin, and the middle of what it sweeps, carried
+ * where its scope stands, turned with it, as the engine builds it at its own origin and places it there.
+ */
 private fun drawnAt(extrude: ExtrudeFeature, numbers: Numbers): Pair<Frame, Vec3>? {
-    val origin = numbers.scope + extrude.origin.map { numbers.length(it) ?: return null }.let { (x, y, z) -> Vec3(x, y, z) }
+    val origin = extrude.origin.map { numbers.length(it) ?: return null }.let { (x, y, z) -> Vec3(x, y, z) }
     val frame = frameOn(extrude.plane, origin)
     val middle = when (val profile = extrude.profile) {
         is ProfileDefinition.Rectangle -> numbers.length(profile.width)?.let { w ->
@@ -462,27 +467,7 @@ private fun drawnAt(extrude: ExtrudeFeature, numbers: Numbers): Pair<Frame, Vec3
         }
         else -> origin
     }
-    return middle?.let { frame to it }
-}
-
-/**
- * Where [outline] lies: the frame its loops are drawn in, and the middle of the box round them, which a notch or a
- * hole in it does not pull aside.
- */
-private fun placementOf(outline: ProfileDefinition.Frozen): Pair<Frame, Vec3>? {
-    val (origin, x, normal) = listOf(outline.origin, outline.x, outline.normal).map { Vec3(it[0], it[1], it[2]) }
-    val frame = Frame(origin, x, normal cross x)
-    val points = outline.regions.flatten().flatMap { loop ->
-        when (loop) {
-            is FrozenLoop.Round -> listOf(-1.0, 1.0).flatMap { side ->
-                listOf(Vec2(loop.centre[0] + side * loop.radius, loop.centre[1]), Vec2(loop.centre[0], loop.centre[1] + side * loop.radius))
-            }
-            is FrozenLoop.Path -> (listOf(loop.start) + loop.segments.map { it.to }).map { Vec2(it[0], it[1]) }
-        }
-    }
-    if (points.isEmpty()) return null
-    val middle = Vec2((points.minOf { it.x } + points.maxOf { it.x }) * HALF, (points.minOf { it.y } + points.maxOf { it.y }) * HALF)
-    return frame to lifted(frame, middle)
+    return middle?.let { frame.transformed(numbers.scope) to numbers.scope.point(it) }
 }
 
 /**
@@ -674,8 +659,7 @@ internal fun Vec3.axis(axis: Int): Double = when (axis) {
 object HandleName {
     const val DISTANCE = HandleNames.DISTANCE
 
-    /** A face's rotation, as a parallel link drives it: the way the face faces. */
-    const val FACING = "Facing"
+    const val FACING = HandleNames.FACING
 
     /** The handle that extends or cuts a face no face move moves yet. */
     const val FACE_MOVE = "Extend or cut"

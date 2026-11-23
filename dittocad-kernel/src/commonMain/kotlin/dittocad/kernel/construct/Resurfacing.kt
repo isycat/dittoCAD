@@ -48,6 +48,7 @@ import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Matrix3
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -1205,9 +1206,17 @@ private const val WHISKER = 1e-12
  * one plane, as where two faces run on smoothly into each other, a step may run off to no point at all: the steps end
  * where they stood, and whoever asked finds the point off the surfaces.
  */
-internal fun meetingSteps(surfaces: List<Surface>, start: Vec3, steps: Int): Vec3 = (0 until steps).fold(start) { q, _ ->
-    if (!q.isFinite) return q
-    (q - leastSquares(surfaces.map { it.gradient(q) }, surfaces.map { it.signedDistance(q) })).takeIf { it.isFinite } ?: return q
+internal fun meetingSteps(surfaces: List<Surface>, start: Vec3, steps: Int): Vec3 {
+    val splines = surfaces.map { it as? BSplineSurface }
+    return (0 until steps).fold(start to List<Vec2?>(surfaces.size) { null }) { (q, near), _ ->
+        if (!q.isFinite) return q
+        // Each step lands beside the last: where a B-spline's nearest searched for from the last one's lies on [q] at
+        // the model's resolution, it is the same place, and the whole surface is not searched again.
+        splines.forEachIndexed { i, spline -> near[i]?.let { spline?.parametersNear(q, it, Tolerance.DEFAULT.linear) } }
+        val step = leastSquares(surfaces.map { it.gradient(q) }, surfaces.map { it.signedDistance(q) })
+        val next = (q - step).takeIf { it.isFinite } ?: return q
+        next to splines.map { it?.parameters(q) }
+    }.first
 }
 
 /** How far apart two unit normals may be for their faces to meet smoothly. */

@@ -163,7 +163,7 @@ fun drivenSizes(
     scene: Scene? = null,
     sketches: SketchLookup = { null },
     tool: Body? = null,
-    scope: Vec3 = Vec3.ZERO,
+    scope: Transform = Transform.IDENTITY,
     motion: Transform? = null,
 ): List<DrivenSize> {
     val view = SizeView(camera, onFace, visible, over)
@@ -264,7 +264,7 @@ private fun extrusionSizes(
     parameters: Map<String, Quantity>,
     bodies: List<Body>,
     choosing: Choosing,
-    scope: Vec3,
+    scope: Transform,
 ): List<DrivenSize> {
     val extrude = feature.definition as ExtrudeFeature
     // Its distance is a size only where it runs its distance: without end, or up to a plane or a face, it has none.
@@ -287,11 +287,11 @@ private fun ballRadius(
     ball: SolidShape.Sphere,
     parameters: Map<String, Quantity>,
     choosing: Choosing,
-    scope: Vec3,
+    scope: Transform,
 ): DrivenSize? {
     val radius = lengthOf(ball.radius, parameters) ?: return null
     val (x, y, z) = definition.origin.map { lengthOf(it, parameters) ?: return null }
-    val centre = scope + Vec3(x, y, z)
+    val centre = scope.point(Vec3(x, y, z))
     val rim = centre + choosing.view.camera.right * radius
     return DrivenSize(SizeField.RADIUS.label, ball.radius, Annotation.Radius(centre, rim, choosing.label(ball.radius)))
 }
@@ -393,15 +393,15 @@ private class Placing(
     val length: (String) -> Double,
     val view: SizeView,
     val choosing: Choosing,
-    val scope: Vec3,
+    val scope: Transform,
 ) {
     private val camera = view.camera
     private val onFace = view.onFace
     private val label = choosing.label
 
-    // Its origin, from where its scope stands.
-    private val start = scope + extrude.origin.map(length).let { (x, y, z) -> Vec3(x, y, z) }
-    private val frame = frameOn(extrude.plane, start)
+    // Drawn at its origin on its plane, carried where its scope stands, turned with it, as the engine places it.
+    private val frame = frameOn(extrude.plane, extrude.origin.map(length).let { (x, y, z) -> Vec3(x, y, z) }).transformed(scope)
+    private val start = frame.origin
     private val distance = length(extrude.distance)
 
     // Its distance is a size only where it runs its distance: without end, or up to a plane or a face, it has none.

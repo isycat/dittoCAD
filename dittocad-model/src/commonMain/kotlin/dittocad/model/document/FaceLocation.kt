@@ -18,3 +18,9 @@ data class FaceLocation(val face: FaceReference, val location: List<String>, val
     /** This, or none where it reads [reference]. */
     fun without(reference: FeatureReference): FaceLocation? = takeIf { (reference as? FeatureReference.Face)?.face != face }
 }
+
+/** This holder of a face's location with [location] that face's location, in place of the one it had (none where it is nothing). */
+fun Feature.locatedAt(location: FaceLocation): Feature {
+    val kept = locationsHeld.filterNot { it.face == location.face && it.body == location.body }
+    return locating(if (location.location.all(::isNothing)) kept else kept + location)
+}

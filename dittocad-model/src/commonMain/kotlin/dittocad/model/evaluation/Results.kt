@@ -365,4 +365,4 @@ class Evaluation(
 data class ScriptHandle(val parameter: String, val role: ParameterRole, val control: ControlId?, val point: Vec3, val direction: Vec3)
 
 /** The parameter names [expression] reads. */
-private fun namesOf(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()
+internal fun namesOf(expression: String): Set<String> = parseMaths(expression).valueOrNull()?.readNames().orEmpty()

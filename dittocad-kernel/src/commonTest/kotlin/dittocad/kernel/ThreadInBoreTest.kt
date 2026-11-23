@@ -6,6 +6,7 @@ import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.BasisWork
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
@@ -59,6 +60,9 @@ private const val SEARCHES = 27_000L
 
 /** The most turns of nearest points chased along slides, twice the 8 taken. */
 private const val SLIDE_TURNS = 16L
+
+/** The most times the flanks' functions are worked out at a parameter in the cut, a twentieth above the 693,303 taken: 842,368 before they were kept. */
+private const val FILLS = 730_000L
 
 private fun helix(radius: Double, lift: Double, turns: Int = TURNS): BSplineCurve = (PER_TURN * turns).let { pieces ->
     BSplineCurve(
@@ -146,6 +150,21 @@ class ThreadInBoreTest {
         Booleans.intersect(drill, ridge).orThrow()
         val turns = BooleanWork.slideTurns - before
         assertTrue(turns <= SLIDE_TURNS, "the slides were chased for $turns turns")
+    }
+
+    /**
+     * The block's cut asks the flanks' points along lines of one parameter, the other held: the functions at a parameter
+     * asked twice running are kept, not worked out again for each point.
+     */
+    @Test
+    fun aThreadIsCutByItsBoreWorkingEachParameterOnce() {
+        val ridge = threadRidge()
+        val drill = cylinder(BORE, HEIGHT + 2.0, Frame(Vec3(0.0, 0.0, -1.0), Vec3.X, Vec3.Y))
+        val block = Booleans.subtract(box(BLOCK, BLOCK, HEIGHT, Vec3(-BLOCK / 2, -BLOCK / 2, 0.0)), drill).orThrow()
+        val before = BasisWork.filled
+        Booleans.intersect(block, ridge).orThrow()
+        val filled = BasisWork.filled - before
+        assertTrue(filled <= FILLS, "the functions were worked out $filled times")
     }
 
     /**

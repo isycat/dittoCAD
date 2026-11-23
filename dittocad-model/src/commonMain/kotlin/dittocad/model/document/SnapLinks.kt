@@ -124,6 +124,9 @@ object HandleNames {
     /** A circle's side, which its radius moves out from its axis. */
     const val RADIUS = "Radius"
 
+    /** A face's rotation, as a parallel link drives it: the way the face faces. */
+    const val FACING = "Facing"
+
     /** The arrows that move a thing, by its own axis each runs along: each sets its location along it. */
     val LOCATION = listOf("Location x", "Location y", "Location z")
 }

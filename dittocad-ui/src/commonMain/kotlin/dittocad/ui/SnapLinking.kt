@@ -30,6 +30,7 @@ import dittocad.model.evaluation.featuresIn
 import dittocad.model.evaluation.linkReads
 import dittocad.model.evaluation.linkWouldCycle
 import dittocad.model.evaluation.orderOf
+import dittocad.model.evaluation.partPlaceReads
 import dittocad.model.evaluation.planePointAt
 import dittocad.model.evaluation.point
 import dittocad.model.evaluation.reads
@@ -157,7 +158,7 @@ private fun Session.holds(link: SnapLink, next: Document): Boolean {
 
 internal fun Session.following(document: Document, link: SnapLink): Document? {
     // A link the evaluation solved as it went holds in the result shown: following it again would make another run.
-    if (link in resultOf(link.handle.part).evaluation.links.held) return null
+    if (heldByEngine(link)) return null
     if (link.parallel) return parallelFollowed(document, link)
     val all = handlesOf(this, link.handle.part, link.handle.of)
     val handles = link.handle.names.mapNotNull { name -> all.firstOrNull { it.name == name } }
@@ -179,6 +180,10 @@ internal fun Session.following(document: Document, link: SnapLink): Document? {
     }?.takeIf { null !in it }?.flatMap { it.orEmpty() }
     return changes?.let { dragged(document, (link.handle.of as? HandleOwner.Feature)?.feature, it) }
 }
+
+/** Whether the engine solved [link] as it went: in its part's evaluation, or where it placed the parts. */
+private fun Session.heldByEngine(link: SnapLink): Boolean =
+    link in resultOf(link.handle.part).evaluation.links.held || link in placing?.placed?.held.orEmpty()
 
 /** What moves [handle]'s numbers. */
 private fun moverOf(handle: SnappedHandle): Mover? = when (val owner = handle.of) {
@@ -225,9 +230,11 @@ private fun Session.snappedHandleOf(feature: FeatureId?, handles: List<Handle>):
 /**
  * Whether a link holding [handle] to a place of part [part] that reads [reads] would read what reads what the handle
  * moves: a cycle in the dependency graph (owner, report 315), which a link would chase. A part's own place moves all
- * of it.
+ * of it, and every part whose place is held to it.
  */
 private fun Session.wouldCycle(handle: SnappedHandle, part: PartId, reads: Set<FeatureId>): Boolean {
+    // A part's place held to another part whose place reads it, through the links holding part places, is a cycle too.
+    if (handle.of == HandleOwner.Part && part != handle.part) return handle.part in document.partPlaceReads(part)
     if (reads.isEmpty()) return false
     if (part != handle.part) return false
     val holding = document.partsById[part] ?: return true

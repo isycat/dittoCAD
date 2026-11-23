@@ -134,6 +134,14 @@ interface Located {
     fun located(location: List<String> = this.location, rotation: List<String> = this.rotation, origin: List<String> = this.origin): Located
 }
 
+/**
+ * Whether this stands where it was made, its handle at the middle of what it holds: never moved, nor given an origin of
+ * its own. A grown feature does not: its origin is where it grows about, so its handle stands there.
+ */
+val Located.standsAsMade: Boolean
+    get() = origin.all(::isNothing) && location.all(::isNothing) && rotation.all(::isNothing) &&
+        (this !is Feature || scale.trim() == UNSCALED)
+
 /** Three angles of nothing: a rotation that turns nothing. */
 val UNTURNED = listOf("0 deg", "0 deg", "0 deg")
 

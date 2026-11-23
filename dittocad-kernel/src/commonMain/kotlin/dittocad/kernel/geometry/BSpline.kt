@@ -19,6 +19,9 @@ import kotlin.math.sqrt
 /** How many bases have worked out their pieces since the kernel was loaded: what a test counts that work by. */
 internal object BasisWork {
     var prepared: Long = 0L
+
+    /** The times a basis worked its functions out at a parameter, not taking those it kept there. */
+    var filled: Long = 0L
 }
 
 /**
@@ -178,6 +181,33 @@ internal class Basis(val degree: Int, knots: List<Double>) {
      * each call was most of what a picked face's range of moves left behind it, gigabytes a second.
      */
     fun fill(t: Double, order: Int, before: Boolean, into: DoubleArray, at: Int): Int {
+        val size = (order + 1) * width
+        val known = kept?.takeIf { it.t == t && it.before == before && it.values.size >= size }
+        if (known != null) {
+            known.values.copyInto(into, at, 0, size)
+            return known.span
+        }
+        val span = worked(t, order, before, into, at)
+        if (t == seenT && before == seenBefore) kept = KeptFunctions(t, before, span, into.copyOfRange(at, at + size))
+        seenT = t
+        seenBefore = before
+        return span
+    }
+
+    /**
+     * The functions at a parameter asked for twice running, kept: a surface's points are asked along a line of one
+     * parameter, the other held, and a quarter of every evaluation worked out again those it had just worked out. The
+     * derivatives are worked out each the same whatever the [order] asked, so those of a higher order serve a lower.
+     */
+    private var kept: KeptFunctions? = null
+
+    // The parameter last asked: a hint only, whether to keep the next. Read by several threads, it holds nothing kept.
+    private var seenT = Double.NaN
+    private var seenBefore = false
+
+    /** [fill], worked out. */
+    private fun worked(t: Double, order: Int, before: Boolean, into: DoubleArray, at: Int): Int {
+        BasisWork.filled++
         val span = span(t, before)
         val derived = minOf(order, degree)
         into.fill(0.0, at, at + (order + 1) * width)
@@ -218,6 +248,9 @@ internal class Basis(val degree: Int, knots: List<Double>) {
         const val SAMPLES_PER_PIECE = 4
     }
 }
+
+/** A basis's functions and their derivatives at [t], in the piece [span], as [Basis.fill] wrote them. */
+private class KeptFunctions(val t: Double, val before: Boolean, val span: Int, val values: DoubleArray)
 
 /**
  * An end of a piece moving this small a share of how it moves across the piece has all but stopped: its bend is no

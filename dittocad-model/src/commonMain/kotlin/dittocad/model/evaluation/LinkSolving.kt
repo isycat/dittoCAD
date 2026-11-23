@@ -23,7 +23,6 @@ import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SnapLink
-import dittocad.model.document.UNSCALED
 import dittocad.model.document.locationHolderOf
 import dittocad.numbers.Notation
 import kotlin.math.abs
@@ -37,27 +36,39 @@ class Solving(
     val writes: Notation,
     val elements: Map<ElementId, List<SnapLink>> = emptyMap(),
     val placed: Map<ElementId, Element> = emptyMap(),
-    val within: Map<FeatureId, Feature> = emptyMap(),
+    val anew: Map<FeatureId, Feature> = emptyMap(),
+    /** The parameters the links may set or read as numbers, and those set in an earlier run. */
+    val settable: Settable = Settable.NONE,
 ) {
     /** These but those holding [features] and [elements], which stand as they are written. */
     fun without(features: Set<FeatureId>, elements: Set<ElementId> = emptySet()): Solving =
-        Solving(links - features, writes, this.elements - elements, placed - elements, within - features)
+        Solving(links - features, writes, this.elements - elements, placed - elements, anew - features, settable.without(features))
 
-    /** These, with [element] placed, or [feature] within an element solved, as its links put it. */
-    fun placing(element: Element?, feature: Feature?): Solving = Solving(
+    /** These, with [element] placed, or [feature] made anew, as its links put it, or the parameters [setting] says set. */
+    fun placing(element: Element?, feature: Feature?, setting: Pair<FeatureId, Map<String, String>>? = null): Solving = Solving(
         links,
         writes,
         elements,
         placed + listOfNotNull(element).associateBy { it.id },
-        within + listOfNotNull(feature).associateBy { it.id },
+        anew + listOfNotNull(feature).associateBy { it.id },
+        setting?.let { (by, values) -> settable.setting(by, values) } ?: settable,
     )
 
-    /** [part] with the elements and the features within them these placed by an earlier run standing as they put them. */
+    /** These, for [part], each feature reading the parameter names [namesOf] gives: which parameter is which feature's own. */
+    fun reading(part: Part, namesOf: (Feature) -> Set<String>): Solving =
+        if (links.isEmpty()) this else Solving(links, writes, elements, placed, anew, settable.readBy(part, namesOf))
+
+    /**
+     * [part] with the elements and the features these placed or made anew in an earlier run standing as they put them,
+     * and the parameters set as they set them.
+     */
     fun placedIn(part: Part): Part = when {
-        placed.isEmpty() && within.isEmpty() -> part
-        else -> part.copy(
-            elements = part.elements.map { placed[it.id] ?: it },
-            features = part.features.map { within[it.id] ?: it },
+        placed.isEmpty() && anew.isEmpty() -> settable.setIn(part)
+        else -> settable.setIn(
+            part.copy(
+                elements = part.elements.map { placed[it.id] ?: it },
+                features = part.features.map { anew[it.id] ?: it },
+            ),
         )
     }
 
@@ -80,6 +91,7 @@ class Solving(
                 writes,
                 within.mapNotNull { link -> (link.handle.of as? HandleOwner.Element)?.let { it.element to link } }
                     .groupBy({ it.first }, { it.second }),
+                settable = if (within.isEmpty() || held == null) Settable.NONE else Settable.of(document, held),
             )
         }
     }
@@ -94,6 +106,8 @@ internal class LinkSolver(
     private val solving: Solving,
     private val placements: Placements,
     private val parameters: Map<String, Quantity>,
+    /** The run's construction geometry, as it has placed it so far. */
+    private val datums: Map<FeatureId, DatumGeometry>,
     private val sketchOn: SketchOn,
 ) {
     /** Each feature a link held, as solved where the run reached it: what it was applied as. */
@@ -132,10 +146,38 @@ internal class LinkSolver(
         val within = feature.element != null
         val reached = reachedAmong(if (within) around + bodies else bodies, feature.element)
         val meeting = feature.meeting(links, reached, solving.writes).takeIf { it.links.isNotEmpty() } ?: return feature
+        if (meeting.parameters.isNotEmpty()) throw parametersSet(feature.id, meeting.parameters)
         if (within && meeting.feature != feature) throw PlacedAnew(feature = meeting.feature)
         met[feature.id] = meeting
         if (meeting.feature != feature) solved[feature.id] = meeting.feature
         return meeting.feature
+    }
+
+    /**
+     * The run made again with [parameters] set as the links of [feature] set them; where a parameter was set in an
+     * earlier run already, it would change again, so those links are left to the window ([SolvedPlaceMoved]).
+     */
+    private fun parametersSet(feature: FeatureId, parameters: Map<String, String>): RuntimeException =
+        if (parameters.keys.any { it in solving.settable.parameters }) {
+            SolvedPlaceMoved(setOf(feature))
+        } else {
+            PlacedAnew(parameters = feature to parameters)
+        }
+
+    /**
+     * [feature], applied among [bodies] as for [solvedAmong], with the links holding what only it makes solved now that it
+     * has made it ([made]). Where they put it otherwise, it is made anew as they put it ([PlacedAnew]); where it is made
+     * anew so already and they would put it otherwise again, the run is [SolvedPlaceMoved], leaving them to the window.
+     */
+    fun madeAmong(feature: Feature, bodies: Map<BodyId, Body>) {
+        val links = solving.links[feature.id] ?: return
+        val reached = reachedAmong(if (feature.element != null) around + bodies else bodies, feature.element, applied = true)
+        val made = feature.made(links, reached, solving.writes).takeIf { it.links.isNotEmpty() } ?: return
+        if (made.feature != feature) {
+            if (feature.id in solving.anew) throw SolvedPlaceMoved(setOf(feature.id))
+            throw PlacedAnew(feature = made.feature)
+        }
+        met[feature.id] = met[feature.id]?.let { Met(it.feature, it.links + made.links) } ?: made
     }
 
     /**
@@ -147,7 +189,7 @@ internal class LinkSolver(
         val links = solving.links[feature.id].orEmpty()
         if (links.isNotEmpty()) {
             feature.meeting(links, reachedAmong(around, feature.element), solving.writes)
-                .takeIf { it.links.isNotEmpty() && it.feature == feature }?.let { met[feature.id] = it }
+                .takeIf { it.links.isNotEmpty() && it.feature == feature && it.parameters.isEmpty() }?.let { met[feature.id] = it }
         }
         links.map { "${it.reached(around, parameters)?.first}" }
     }
@@ -159,7 +201,7 @@ internal class LinkSolver(
      */
     fun heldAmong(bodies: Map<BodyId, Body>, outcomes: Map<FeatureId, FeatureOutcome>): LinksSolved {
         val reached = reachedAmong(bodies, applied = true)
-        val changed = solved + solving.within.filterKeys { it in met }
+        val changed = solved + solving.anew.filterKeys { it in met }
         // A number solved that its feature cannot be made with, as a face moved past the faces round it, is left to the window.
         val apart = met.filter { (id, meeting) ->
             (id in changed && outcomes[id] is FeatureOutcome.Failed) ||
@@ -172,32 +214,41 @@ internal class LinkSolver(
         if (apart.isNotEmpty() || elementsApart.isNotEmpty()) throw SolvedPlaceMoved(apart, elementsApart)
         if (met.isEmpty() && placedMet.isEmpty()) return LinksSolved.NONE
         val held = met.values.flatMapTo(HashSet()) { it.links } + placedMet.values.flatMap { it.second }
-        return LinksSolved(changed, held, solving.placed.filterKeys { it in placedMet })
+        return LinksSolved(changed, held, solving.placed.filterKeys { it in placedMet }, solving.settable.setBy(met.keys))
     }
 
     /** Whether the links met would put the feature otherwise where the run has [reached]. */
-    private fun Met.movedAmong(reached: RunSoFar): Boolean =
-        feature.meeting(links, reached, solving.writes).let { it.feature != feature || it.links != links }
+    private fun Met.movedAmong(reached: RunSoFar): Boolean {
+        val meeting = feature.meeting(links, reached, solving.writes)
+        val made = meeting.feature.made(links - meeting.links.toSet(), reached, solving.writes)
+        return made.feature != feature || meeting.parameters.isNotEmpty() || (meeting.links + made.links).toSet() != links.toSet()
+    }
 
     private fun reachedAmong(bodies: Map<BodyId, Body>, scope: ElementId? = null, applied: Boolean = false) =
-        RunSoFar(bodies, placements.of(scope), parameters, sketchOn, applied)
+        RunSoFar(bodies, placements.of(scope), parameters, sketchOn, applied, solving.settable, datums)
 }
 
 /**
  * The links made by snapping an evaluation solved: each feature it changed to hold them, as it applied it, and every
  * link it [held], changed or already holding. The window follows only the links it did not hold.
  */
-class LinksSolved(val features: Map<FeatureId, Feature>, val held: Set<SnapLink>, val elements: Map<ElementId, Element> = emptyMap()) {
+class LinksSolved(
+    val features: Map<FeatureId, Feature>,
+    val held: Set<SnapLink>,
+    val elements: Map<ElementId, Element> = emptyMap(),
+    /** The part's own parameters it set, each to the number written. */
+    val parameters: Map<String, String> = emptyMap(),
+) {
     /** Whether it changed nothing to hold them. */
-    val changedNone: Boolean get() = features.isEmpty() && elements.isEmpty()
+    val changedNone: Boolean get() = features.isEmpty() && elements.isEmpty() && parameters.isEmpty()
 
     companion object {
         val NONE = LinksSolved(emptyMap(), emptySet())
     }
 }
 
-/** A feature as the links it [links] met put it. */
-internal class Met(val feature: Feature, val links: List<SnapLink>)
+/** A feature as the links it [links] met put it, and the [parameters] they set, each to the number written. */
+internal class Met(val feature: Feature, val links: List<SnapLink>, val parameters: Map<String, String> = emptyMap())
 
 /**
  * The places links held [features] and [elements] to moved after they applied: the run is made again without solving
@@ -207,10 +258,15 @@ internal class SolvedPlaceMoved(val features: Set<FeatureId>, val elements: Set<
     RuntimeException("a place a link was solved to moved after it")
 
 /**
- * Links put [element] otherwise than the run placed it, or [feature] within an element otherwise than it is written: the
- * run is made again with it standing there.
+ * Links put [element] otherwise than the run placed it, or [feature], within an element or once it has made what they
+ * hold, otherwise than it is written, or set [parameters] of the part, by the feature whose links set them: the run is made
+ * again with it standing there, or them set.
  */
-internal class PlacedAnew(val element: Element? = null, val feature: Feature? = null) : RuntimeException("links placed a thing anew")
+internal class PlacedAnew(
+    val element: Element? = null,
+    val feature: Feature? = null,
+    val parameters: Pair<FeatureId, Map<String, String>>? = null,
+) : RuntimeException("links placed a thing anew")
 
 /**
  * Where a sketch lies among a part's bodies and how it is solved there, as the window is shown it: its plane and its
@@ -230,6 +286,10 @@ internal class RunSoFar(
     val parameters: Map<String, Quantity>,
     val sketchOn: SketchOn,
     val applied: Boolean = false,
+    /** The parameters a link holding a number written as one may set, or read as a number. */
+    val settable: Settable = Settable.NONE,
+    /** Construction geometry placed so far: the planes a feature may be reflected in. */
+    val datums: Map<FeatureId, DatumGeometry> = emptyMap(),
 )
 
 /**
@@ -238,24 +298,28 @@ internal class RunSoFar(
  * to that place writes. A link the model does not solve yet, and one whose place is not among the bodies, is left to the
  * window, which follows it once the evaluation is shown.
  */
-internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: Notation): Met =
+internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: Notation): Met = parametersSetBy(
+    this,
     links.fold(Met(this, emptyList())) { met, link ->
         (
             met.feature.sizeSolved(link, reached, writes) ?: met.feature.faceMoveSolved(link, reached, writes)
                 ?: met.feature.locationSolved(link, reached, writes)
                 ?: met.feature.faceLocationSolved(link, reached, writes)
             )?.let { Met(it, met.links + link) } ?: met
-    }
+    },
+    reached,
+    writes,
+)
 
 /**
  * This extrusion with the size [link] holds brought to the link's place, standing the link's offset off it, as long as
  * that leaves it a size; null where it is not one the model solves. Its distance moves its end along its plane's normal,
- * a rectangle's width and height its far sides, a circle's radius its side out from its axis. Only an extrusion in a
- * scope that only shifts it, not grown or reflected, with the size written as a number, is solved so: the place of what
- * the size moves is then its numbers', its sketch's and its own location's and rotation's alone.
+ * a rectangle's width and height its far sides, a circle's radius its side out from its axis. Only an extrusion not
+ * grown, with the size written as a number, is solved so: the place of what the size moves is then its numbers', its
+ * sketch's, its scope's, its own location's and rotation's and its mirror plane's alone.
  */
 private fun Feature.sizeSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
-    val extrude = (definition as? ExtrudeFeature)?.takeIf { link.holdsOneOf(this) && reached.place.onlyShifts } ?: return null
+    val extrude = (definition as? ExtrudeFeature)?.takeIf { link.holdsOneOf(this) } ?: return null
     val motion = ownMotion(reached) ?: return null
     val (place, off) = link.reached(reached.bodies, reached.parameters) ?: return null
     // What its sizes move is carried by its own location and rotation: the place is taken back to where it is made.
@@ -275,7 +339,7 @@ private fun Feature.sizeSolved(link: SnapLink, reached: RunSoFar, writes: Notati
 /** [extrude] with its distance bringing its end to [point], [off] beyond it. */
 private fun distanceSolved(extrude: ExtrudeFeature, point: Vec3, off: Double, reached: RunSoFar, writes: Notation): ExtrudeFeature? {
     // A number the window's drag sets as written: a parameter or a formula it sets otherwise, or not at all.
-    val distance = numberOf(extrude.distance) ?: return null
+    val distance = reached.heldValue(extrude.distance) ?: return null
     val (frame, middle) = placementOf(extrude, reached) ?: return null
     val (normal, way) = frame.z to if (distance < 0.0) -1.0 else 1.0
     // Worked out step by step as the window's handle works it out, so the two write the very same number.
@@ -294,7 +358,7 @@ private fun sideSolved(
     writes: Notation,
 ): ExtrudeFeature? {
     val rectangle = extrude.profile as? ProfileDefinition.Rectangle ?: return null
-    val size = numberOf(if (width) rectangle.width else rectangle.height) ?: return null
+    val size = reached.heldValue(if (width) rectangle.width else rectangle.height) ?: return null
     val frame = placementOf(extrude, reached)?.first ?: return null
     val other = reached.lengthOf(if (width) rectangle.height else rectangle.width) ?: return null
     val distance = reached.lengthOf(extrude.distance) ?: return null
@@ -321,22 +385,30 @@ private fun startSolved(
     writes: Notation,
 ): ExtrudeFeature? {
     val rectangle = extrude.profile as? ProfileDefinition.Rectangle ?: return null
-    val size = numberOf(if (width) rectangle.width else rectangle.height) ?: return null
+    val size = reached.heldValue(if (width) rectangle.width else rectangle.height) ?: return null
     val frame = placementOf(extrude, reached)?.first ?: return null
     val out = (if (width) frame.x else frame.y) * -1.0
     val (point, off) = place
     val reaching = size + ((point - frame.origin) dot out) + off
     if (reaching <= 0.0) return null
+    // Its origin is written in its scope's own coordinates, which the scope's place turns.
+    val own = reached.place.inverse().direction(out)
     val origin = extrude.origin.mapIndexed { axis, written ->
-        val along = out.component(axis)
-        if (abs(along) <= SIDE_ON) written else numberOf(written)?.let { writes.length(it + along * (reaching - size)) } ?: return null
+        val along = own.component(axis)
+        if (abs(along) <=
+            SIDE_ON
+        ) {
+            written
+        } else {
+            reached.heldValue(written)?.let { writes.length(it + along * (reaching - size)) } ?: return null
+        }
     }
     val written = writes.length(size + (reaching - size))
     val profile = if (width) rectangle.copy(width = written) else rectangle.copy(height = written)
     return extrude.copy(profile = profile, origin = origin)
 }
 
-private fun Vec3.component(axis: Int): Double = when (axis) {
+internal fun Vec3.component(axis: Int): Double = when (axis) {
     0 -> x
     1 -> y
     else -> z
@@ -348,7 +420,7 @@ private const val SIDE_ON = 1e-6
 /** [extrude] with its circle's radius bringing its side out to [point], [off] beyond it. */
 private fun radiusSolved(extrude: ExtrudeFeature, point: Vec3, off: Double, reached: RunSoFar, writes: Notation): ExtrudeFeature? {
     val circle = extrude.profile as? ProfileDefinition.Circle ?: return null
-    val radius = numberOf(circle.radius) ?: return null
+    val radius = reached.heldValue(circle.radius) ?: return null
     val (frame, _) = placementOf(extrude, reached) ?: return null
     val offset = point - frame.origin
     val reaching = (offset - frame.z * (offset dot frame.z)).length + off
@@ -368,7 +440,7 @@ private fun Feature.faceMoveSolved(link: SnapLink, reached: RunSoFar, writes: No
     val move = (definition as? FaceMoveFeature)?.takeIf {
         link.holdsDistanceOf(this) && it.others.isEmpty() && it.rotations.isEmpty() && it.locations.isEmpty() && reached.place.onlyShifts
     } ?: return null
-    val distance = numberOf(move.distance) ?: return null
+    val distance = reached.heldValue(move.distance) ?: return null
     val (point, off) = link.reached(reached.bodies, reached.parameters) ?: return null
     val face = reached.bodies.filterKeys { move.body == null || it == move.body }.values
         .flatMap { it.faces.filter { face -> face.name.value == move.face.value } }.singleOrNull() ?: return null
@@ -386,15 +458,9 @@ private fun SnapLink.holdsOneOf(feature: Feature): Boolean =
 private fun SnapLink.holdsDistanceOf(feature: Feature): Boolean =
     holdsOneOf(feature) && handle.names.single() == HandleNames.DISTANCE && !feature.moved
 
-/**
- * How this feature's own location and rotation carry what it makes, read where [reached]'s scope stands, as the run
- * places it; null where it is grown or reflected too.
- */
-private fun Feature.ownMotion(reached: RunSoFar): Transform? = when {
-    !moved -> Transform.IDENTITY
-    scale.trim() != UNSCALED || mirroredIn != null -> null
-    else -> reached.place after Locating.transformOf(this, reached.parameters) after reached.place.inverse()
-}
+/** How this feature's reflection and its own place carry what it makes where [reached]'s scope stands ([ownMotionIn]). */
+private fun Feature.ownMotion(reached: RunSoFar): Transform? =
+    ownMotionIn(reached.place, reached.parameters, reached.bodies, reached.datums)
 
 internal val Transform.onlyShifts: Boolean get() = this == Transform.translation(translation)
 
@@ -407,8 +473,8 @@ internal fun SnapLink.reached(bodies: Map<BodyId, Body>, parameters: Map<String,
 
 /**
  * The plane [extrude]'s profile lies in and the middle of what it sweeps there, as the run has [reached] it: a rectangle's
- * or a circle's on its own plane, its scope's shift added; a sketch's where the sketch lies, at the middle of its points.
- * Null for a profile on a face, which the window places from the last evaluation.
+ * or a circle's on its own plane, its scope's shift added; a sketch's where the sketch lies, at the middle of its points;
+ * an outline's, or a face's as it is swept, at the middle of the box round it.
  */
 private fun placementOf(extrude: ExtrudeFeature, reached: RunSoFar): Pair<Frame, Vec3>? = when (val profile = extrude.profile) {
     is ProfileDefinition.Sketched -> reached.sketchOn.of(profile.sketch, reached.bodies)?.takeIf { (_, geometry) ->
@@ -416,13 +482,18 @@ private fun placementOf(extrude: ExtrudeFeature, reached: RunSoFar): Pair<Frame,
     }
         ?.let { (frame, geometry) -> frame to lifted(frame, geometry.middle) }
     is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> drawnAt(extrude, reached)
-    is ProfileDefinition.Face, is ProfileDefinition.Frozen -> null
+    // A face's outline as the extrusion sweeps it where the run reaches it, as the window places it from the result.
+    is ProfileDefinition.Face -> sweptOutlineOf(profile.link, reached.bodies)?.placement()
+    is ProfileDefinition.Frozen -> profile.placement()
 }
 
-/** Where [extrude]'s rectangle or circle is drawn: on its plane at its origin, its scope's shift added, and the middle of what it sweeps. */
+/**
+ * Where [extrude]'s rectangle or circle is drawn: on its plane at its origin, and the middle of what it sweeps, carried
+ * where its scope stands, as the run builds it at its own origin and places it there.
+ */
 private fun drawnAt(extrude: ExtrudeFeature, reached: RunSoFar): Pair<Frame, Vec3>? {
     val (x, y, z) = extrude.origin.map { reached.lengthOf(it) ?: return null }
-    val origin = reached.place.translation + Vec3(x, y, z)
+    val origin = Vec3(x, y, z)
     val frame = frameOn(extrude.plane, origin)
     val profile = extrude.profile
     val middle = if (profile is ProfileDefinition.Rectangle) {
@@ -432,40 +503,40 @@ private fun drawnAt(extrude: ExtrudeFeature, reached: RunSoFar): Pair<Frame, Vec
     } else {
         origin
     }
-    return middle?.let { frame to it }
+    return middle?.let { frame.transformed(reached.place) to reached.place.point(it) }
 }
 
 /** What [expression] comes to as a length with the values in scope. */
-private fun RunSoFar.lengthOf(expression: String): Double? = evaluateExpression(expression, parameters).length()
+internal fun RunSoFar.lengthOf(expression: String): Double? = evaluateExpression(expression, parameters).length()
 
 private fun Checked<Quantity>.length(): Double? = valueOrNull()?.takeIf { it.dimension == Dimension.LENGTH }?.value
 
 private const val HALF = 0.5
 
 /**
- * This part with each feature [evaluation] solved a link of as it applied it, and each element as it included it; this
- * very part where it solved none.
+ * This part with each feature [evaluation] solved a link of as it applied it, each element as it included it, and each
+ * parameter of its own as the links set it; this very part where it solved none.
  */
 fun Part.solvedAs(evaluation: Evaluation): Part = when {
     evaluation.links.changedNone -> this
-    evaluation.links.elements.isEmpty() -> copy(features = features.map { evaluation.solved[it.id] ?: it })
     else -> copy(
         features = features.map { evaluation.solved[it.id] ?: it },
-        elements = elements.map { evaluation.links.elements[it.id] ?: it },
-    )
+        elements = if (evaluation.links.elements.isEmpty()) elements else elements.map { evaluation.links.elements[it.id] ?: it },
+    ).let { solved -> evaluation.links.parameters.entries.fold(solved) { part, (name, value) -> part.withParameter(name, value) } }
 }
 
 /**
  * What [attempt] evaluates of [part], with [solving]'s links, solving every link it can as it goes. Where links put an
- * element of the part's own scope, or a feature within an element, otherwise than it stands, evaluated again with it
- * standing there, its links solved, what it holds placed anew from there and all else as it was made, from the caches.
+ * element of the part's own scope, a feature within an element, or a feature by what it made, otherwise than it stands,
+ * or set a parameter of the part's own, evaluated again with it standing there, or set, its links solved, what it holds
+ * or what reads it made anew from there and all else as it was made, from the caches.
  * Where a place a link was solved to moved after what the link holds was made, as a later feature changing the face it
  * is on moves it, evaluated again leaving those links to the window, which follows them to where their places end up.
  */
 internal fun placedSolved(part: Part, solving: Solving, attempt: (Part, Solving) -> Evaluation?): Evaluation? = try {
     attempt(solving.placedIn(part), solving)
 } catch (placed: PlacedAnew) {
-    placedSolved(part, solving.placing(placed.element, placed.feature), attempt)
+    placedSolved(part, solving.placing(placed.element, placed.feature, placed.parameters), attempt)
 } catch (moved: SolvedPlaceMoved) {
     placedSolved(part, solving.without(moved.features, moved.elements), attempt)
 }

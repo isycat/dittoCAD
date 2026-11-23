@@ -34,7 +34,15 @@ fun Part.rotatingFace(rotation: FaceRotation, element: ElementId?): Part {
         } else {
             rotation.alone().let { adding(it.word, it, element = element).first }
         }
-    val held = holder.rotationsHeld
+    return updating(holder.id) { it.rotatedTo(rotation) }
+}
+
+/**
+ * This holder of a face's rotations with [rotation] the last rotation of its face: the last one of that face, about the
+ * same axis, set to it (none where its angle is nothing), or it added after the rest.
+ */
+fun Feature.rotatedTo(rotation: FaceRotation): Feature {
+    val held = rotationsHeld
     val last = held.indexOfLast { it.face == rotation.face }.takeIf {
         it >= 0 && held[it].about == rotation.about &&
             held[it].body == rotation.body
@@ -44,7 +52,7 @@ fun Part.rotatingFace(rotation: FaceRotation, element: ElementId?): Part {
         isNothing(rotation.angle) -> held.filterIndexed { index, _ -> index != last }
         else -> held.mapIndexed { index, old -> if (index == last) rotation else old }
     }
-    return updating(holder.id) { it.holding(next) }
+    return holding(next)
 }
 
 private fun Part.makerHolding(face: FaceReference, about: RotationAxis?, body: BodyId?): Feature? {
@@ -98,10 +106,5 @@ fun Part.locatingFace(location: FaceLocation, element: ElementId?): Part {
                 adding(it.word, it, element = element).first
             }
         }
-    val kept = holder.locationsHeld.filterNot { it.face == location.face && it.body == location.body }
-    val next = if (nothing) kept else kept + location
-    return updating(holder.id) { feature ->
-        (feature.definition as? FaceMoveFeature)?.let { feature.copy(definition = it.copy(locations = next)) }
-            ?: feature.copy(faceLocations = next)
-    }
+    return updating(holder.id) { it.locatedAt(location) }
 }

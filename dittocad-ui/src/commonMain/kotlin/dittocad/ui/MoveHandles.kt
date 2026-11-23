@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.code.units.Quantity
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.CodeFeature
@@ -33,7 +34,7 @@ import dittocad.model.document.SweepFeature
  * each of the model's X, Y and Z that moves what it places ([moveHandleOf]). None where the feature has no origin of its
  * own ([originOf]).
  */
-fun originHandlesOf(feature: Feature, parameters: Map<String, Quantity>, scope: Vec3 = Vec3.ZERO): List<Handle> =
+fun originHandlesOf(feature: Feature, parameters: Map<String, Quantity>, scope: Transform = Transform.IDENTITY): List<Handle> =
     originOf(feature.definition)?.let { written ->
         moveHandleOf(written, parameters, scope, movingAxesOf(feature.definition)) { Target.Origin(it) }
     }.orEmpty()
@@ -55,26 +56,25 @@ internal fun Session.locationHandlesOf(movers: List<Mover>): List<Handle> {
 }
 
 /**
- * The move handle of an origin [written] as three lengths with [parameters], from [scope]: an arrow along each of the
- * model's [axes], each setting that coordinate, [target] says of what, a position that may go to nothing or below, as
+ * The move handle of an origin [written] as three lengths with [parameters], where [scope] stands: an arrow along each
+ * of its [axes], turned with it, each setting that coordinate, [target] says of what, a position that may go to nothing or below, as
  * it is dragged. One shared way for every origin: a feature's, a code volume's, an element's, a part's. None where a
  * coordinate does not evaluate to a length; an arrow whose coordinate a formula gives does not drag.
  */
 fun moveHandleOf(
     written: List<String>,
     parameters: Map<String, Quantity>,
-    scope: Vec3,
+    scope: Transform,
     axes: List<Int> = (0 until AXIS_COUNT).toList(),
     names: List<String> = HandleName.ORIGIN,
     target: (Int) -> Target,
 ): List<Handle> {
     val values = written.map { lengthOf(it, parameters) ?: return emptyList() }
-    val at = scope + Vec3(values[0], values[1], values[2])
-    val directions = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+    val at = scope.point(Vec3(values[0], values[1], values[2]))
     return axes.map { axis ->
         val term = termOf(target(axis), written[axis], parameters, 1.0)
         val moves = term?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)
-        Handle(names[axis], at, directions[axis], values[axis], moves, free = true, gizmoAxis = axis)
+        Handle(names[axis], at, scope.direction(AXIS_DIRECTIONS[axis]).normalized(), values[axis], moves, free = true, gizmoAxis = axis)
     }
 }
 

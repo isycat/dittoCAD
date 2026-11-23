@@ -81,5 +81,5 @@ private fun Session.drawnAt(feature: Feature): Vec3? {
     }
     val values = evaluation.parameters.inScope
     val (x, y, z) = origin.map { lengthOf(it, values) ?: return null }
-    return evaluation.offsetOf(feature.element) + Vec3(x, y, z)
+    return evaluation.frameOf(feature.element).point(Vec3(x, y, z))
 }

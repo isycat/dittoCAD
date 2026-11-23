@@ -7,8 +7,11 @@ import dittocad.kernel.check.Integrals
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.measureOf
 import dittocad.kernel.construct.BallAnew
+import dittocad.kernel.construct.CarriedFace
 import dittocad.kernel.construct.RoundWork
+import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Swept
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.CurveContact
 import dittocad.kernel.geometry.Sphere
@@ -333,6 +336,8 @@ internal class FaceWork(face: Face) {
     }
 
     val sweptAmong = KeptAmong<Swept?>()
+
+    val carriedAmong = KeptAmong<CarriedFace?>()
 }
 
 /**
@@ -404,6 +409,12 @@ class Face internal constructor(
      * ([dittocad.kernel.construct.Rounds]).
      */
     internal val sweptAmong: KeptAmong<Swept?> get() = work.sweptAmong
+
+    /**
+     * The face made ready to be carried along edges with faces moved beside it, kept with those edges and faces
+     * ([dittocad.kernel.construct.SmoothNeighbours]).
+     */
+    internal val carriedAmong: KeptAmong<CarriedFace?> get() = work.carriedAmong
 
     /**
      * How far past its edges' box the face may reach: as far as a file's edge strays off the surface beyond the model
@@ -507,6 +518,19 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
         checked?.takeIf { it.first == asked }?.let { return it.second }
         return check().also { checked = asked to it }
     }
+
+    /**
+     * The body with the fillets beside some of its faces taken off ([Rounds.sharpAround]), kept with those faces and the
+     * tolerance: each step of a drag of a face moves it from the body as it was.
+     */
+    internal val sharpAmong = KeptAmong<Outcome<Rounds.Sharp>>()
+
+    /**
+     * The body with the B-spline walls beside a face run on past their borders, kept with the face, the tolerance and
+     * how far they run on ([dittocad.kernel.boolean.withWallsRunOnBeside]): each step of a drag of a face moves it from
+     * the body as it was, and the faces run on are the same faces, with all that is worked out of them.
+     */
+    internal val runOnAmong = KeptAmong<Body>()
 
     val vertices: List<Vertex> by cached {
         known?.vertices ?: edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()

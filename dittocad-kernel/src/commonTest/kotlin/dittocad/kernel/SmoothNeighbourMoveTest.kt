@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.check.boundedArea
 import dittocad.kernel.construct.Axis2
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
@@ -21,6 +22,7 @@ import dittocad.kernel.topology.Face
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -48,6 +50,22 @@ class SmoothNeighbourMoveTest {
                 assertSmoothWhereItWas(body, moved, band, what)
             }
         }
+    }
+
+    @Test
+    fun theBandsBesideAreMadeReadyOnceForEveryStepOfADrag() {
+        // Each step of a drag moves the band from the body as it was: the bands beside it are made ready to be carried
+        // at the first step, its wall run on with them, and each step after carries them from there.
+        val body = bottle()
+        val band = body.faces.single { it.surface is BSplineSurface }.name
+        val readied = MoveWork.sidesReadied
+        val first = Shells.moveFace(body, band, MOVE).orThrow()
+        val atFirst = MoveWork.sidesReadied - readied
+        assertTrue(atFirst > 0, "bands beside the band made ready at the first step")
+        val steps = (2..STEPS).map { step -> Shells.moveFace(body, band, MOVE * step / STEPS).orThrow() }
+        assertEquals(atFirst, MoveWork.sidesReadied - readied, "bands made ready over $STEPS steps")
+        assertEquals(checkedProperties(first).volume, checkedProperties(Shells.moveFace(body, band, MOVE).orThrow()).volume)
+        assertTrue(steps.all { checkedProperties(it).volume > checkedProperties(body).volume }, "each step moves the band out")
     }
 
     /** Every edge of [moved] where two faces met smoothly in [body] still runs between faces that meet smoothly. */
@@ -108,6 +126,7 @@ class SmoothNeighbourMoveTest {
         const val HEIGHT = 60.0
         const val REACH = 5.0
         const val MOVE = 0.05
+        const val STEPS = 4
 
         /** How much of the band's own share of the volume a move at least makes: the neighbours only add to it. */
         const val SHARE = 0.99

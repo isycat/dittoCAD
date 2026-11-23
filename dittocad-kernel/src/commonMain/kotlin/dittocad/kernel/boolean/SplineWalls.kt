@@ -155,7 +155,10 @@ private const val WEIGHT_CLOSE = 1e-9
  * file's own surfaces are run on only when a face beside them moves, or they do, so a solid read and written again is
  * written as it was read.
  */
-fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double = runOnReach(Double.POSITIVE_INFINITY)): Body {
+fun Body.withWallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double = runOnReach(Double.POSITIVE_INFINITY)): Body =
+    runOnAmong.of(Triple(face, tolerance, reach)) { wallsRunOnBeside(face, tolerance, reach) }
+
+private fun Body.wallsRunOnBeside(face: FaceName, tolerance: Tolerance, reach: Double): Body {
     val moved = faces.firstOrNull { it.name == face } ?: return this
     val edges = moved.edges.toSet()
     // A face that only meets it at a corner, across from it there, as the band below a twisted bar's moved band on its

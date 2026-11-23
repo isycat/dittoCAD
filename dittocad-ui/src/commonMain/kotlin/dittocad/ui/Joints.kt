@@ -8,6 +8,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Document
 import dittocad.model.document.FaceReference
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Joint
 import dittocad.model.document.JointKind
 import dittocad.model.document.PartFace
@@ -16,7 +17,10 @@ import dittocad.model.evaluation.AxisInference
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Joined
 import dittocad.model.evaluation.Joining
+import dittocad.model.evaluation.PartPlaceSolving
+import dittocad.model.evaluation.PartsPlaced
 import dittocad.model.evaluation.Pull
+import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Ray
@@ -86,7 +90,8 @@ private fun Session.axisKindOf(joint: Joint): JointKind? {
     val face = bodies(joint.a.part).flatMap { it.faces }.firstOrNull { it.name.value == joint.a.face.value }
     val axis = (face?.surface as? Cylinder)?.frame?.z?.takeIf { joint.holds == JointKind.CONCENTRIC } ?: return null
     val next = document.copy(joints = document.joints + joint)
-    val joined = JointPlacing.of(next, { resultOf(it).evaluation }, null).joined.takeIf { it.problems.isEmpty() } ?: return null
+    val joined =
+        JointPlacing.of(next, { resultOf(it).evaluation }, null, Units.shown).joined.takeIf { it.problems.isEmpty() } ?: return null
     val placed = Joining.placing(next, joined.placements)
     val world = Joining.placementOf(placed, joint.a.part).direction(axis)
     return AxisInference.heldOn(placed, bodies, joint.a.part, joint.b.part, world).takeIf { it != JointKind.CONCENTRIC }
@@ -105,7 +110,7 @@ private fun directionOf(key: FaceKey): Vec3? = when (val surface = key.face.surf
  */
 internal fun Session.setJoints(joints: List<Joint>, checked: Int? = null): dittocad.model.evaluation.Problem? {
     val next = document.copy(joints = joints)
-    val joined = JointPlacing.of(next, { resultOf(it).evaluation }, null).joined
+    val joined = JointPlacing.of(next, { resultOf(it).evaluation }, null, Units.shown).joined
     checked?.let { joined.problems[it] }?.let { return it }
     changeDocument(Joining.placing(next, joined.placements))
     return null
@@ -142,13 +147,16 @@ internal fun Session.jointFacesAt(joint: Joint): List<Vec3> = listOf(joint.a, jo
 internal fun Session.partFaceOf(key: FaceKey) = PartFace(view.drawing.partOf(key.body), FaceReference(key.face.name.value))
 
 /**
- * The parts placed so the joints hold, found as an evaluation ends, off the interface thread, and again only where what
- * the joints read changed: their [key], the joints, the parts' places and ids, the document's values and how each part a
- * joint names is made (each part's evaluation the same object while it is). [solves] counts the times they were placed.
+ * The parts placed so the links holding their places and then the joints hold, found as an evaluation ends, off the
+ * interface thread, and again only where what they read changed: their [key], the joints, the links, the parts' places and
+ * ids, the document's values and how each part a joint or a link names is made (each part's evaluation the same object
+ * while it is). [placed] says where the links put the parts, [joined] where the joints then do; [solves] counts the
+ * times they were placed.
  */
 internal class JointPlacing private constructor(
     private val key: List<Any>,
     private val made: List<Evaluation>,
+    val placed: PartsPlaced,
     val joined: Joined,
     val solves: Int,
 ) {
@@ -157,22 +165,33 @@ internal class JointPlacing private constructor(
         this.key == key && made.size == now.size && made.zip(now).all { (was, then) -> was === then }
 
     companion object {
-        /** [document]'s parts placed, each as [evaluationOf] gives it; [previous] kept where nothing it read changed. */
-        fun of(document: Document, evaluationOf: (PartId) -> Evaluation, previous: JointPlacing?): JointPlacing {
-            val named = document.joints.flatMap {
-                listOf(it.a.part, it.b.part)
-            }.distinct().filter { id -> document.parts.any { it.id == id } }
+        /**
+         * [document]'s parts placed, each as [evaluationOf] gives it, a place a link holds written by [writes]; [previous]
+         * kept where nothing it read changed.
+         */
+        fun of(document: Document, evaluationOf: (PartId) -> Evaluation, previous: JointPlacing?, writes: Notation): JointPlacing {
+            val links = document.snapLinks.filter { it.handle.of == HandleOwner.Part }
+            val named = (document.joints.flatMap { listOf(it.a.part, it.b.part) } + links.map { it.to.part })
+                .distinct().filter { it in document.partsById }
             val made = named.map(evaluationOf)
             val parameters = document.parts.firstOrNull()?.let { evaluationOf(it.id).parameters.ofDocument }.orEmpty()
-            val key = listOf(document.joints, document.places, document.parts.map { it.id }, named, parameters)
+            val placed = PartPlaceSolving.solved(
+                document,
+                { evaluationOf(it).bodies },
+                { evaluationOf(it).parameters.inScope },
+                writes,
+            )
+            // Read as the links leave the places, which the window writes into the document: the next run reads them so.
+            val start = placed.placedIn(document)
+            val key = listOf(document.joints, links, start.places, document.parts.map { it.id }, named, parameters, writes)
             if (previous?.reads(key, made) == true) return previous
             val joined = Joining.placed(
-                document,
+                start,
                 { evaluationOf(it).bodies.values },
                 parameters,
                 { part, element -> evaluationOf(part).offsetOf(element) },
             )
-            return JointPlacing(key, made, joined, (previous?.solves ?: 0) + 1)
+            return JointPlacing(key, made, placed, joined, (previous?.solves ?: 0) + 1)
         }
     }
 }

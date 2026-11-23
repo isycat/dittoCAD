@@ -1029,7 +1029,7 @@ class Session(
         }
         // The parts placed here, with the evaluation, off the interface thread, and only where what the joints read changed.
         val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
-        val placing = JointPlacing.of(next, evaluationOf, previous?.placing)
+        val placing = JointPlacing.of(next, evaluationOf, previous?.placing, shown)
         val making = made.values.fold(read) { sum, part -> sum + part.making }
         return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
     }
@@ -1345,11 +1345,17 @@ private fun heldGood(made: Map<PartId, Session.PartResult>, held: Map<PartId, Se
     return made.mapNotNull { (id, now) -> (if (holds(id, now)) now else held[id])?.let { id to it } }.toMap()
 }
 
+/** [next] with the numbers [result] solved links to written in, of parts and of their places; [next] itself where it solved none. */
+private fun solvedIn(next: Document, result: Evaluated): Document = partsSolvedIn(next, result).let {
+    result.placing?.placed?.placedIn(it)
+        ?: it
+}
+
 /**
  * [next] with the numbers [result]'s evaluations solved links to written in, each part as the engine made it: [next]
  * itself where they solved none. A linked instance and a mirror image are made from their source, which holds them.
  */
-private fun solvedIn(next: Document, result: Evaluated): Document {
+private fun partsSolvedIn(next: Document, result: Evaluated): Document {
     // Most results solve nothing: they are looked over without a part list made for each, as many parts each edit has.
     if (result.parts.values.all { it.evaluation.links.changedNone }) return next
     val parts = next.parts.map { part ->
