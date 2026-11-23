@@ -23,6 +23,7 @@ import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchConstraint
 import dittocad.model.document.SketchCurve
+import dittocad.model.evaluation.lifted
 import dittocad.render.Offscreen
 import dittocad.render.ReadbackImage
 import dittocad.ui.App
@@ -45,7 +46,6 @@ import dittocad.ui.dragPickedFace
 import dittocad.ui.editSketch
 import dittocad.ui.frame
 import dittocad.ui.handleKey
-import dittocad.ui.lifted
 import dittocad.ui.newSketch
 import dittocad.ui.selectedSketchCurves
 import dittocad.ui.sketchOf

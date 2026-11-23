@@ -49,7 +49,13 @@ class SketchGeometry(
     val splines: Map<SketchCurveId, BSplineCurve> = emptyMap(),
     val texts: Map<String, TextPlace> = emptyMap(),
     val wholes: Map<SketchCurveId, BSplineCurve> = emptyMap(),
-)
+) {
+    /** The middle of its points, in its plane: sizes are set off away from it, and an extrusion of it is sized from it. */
+    val middle: Vec2 get() = points.values.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / points.size)
+}
+
+/** [point] of a sketch drawn in [frame], in model space. */
+fun lifted(frame: Frame, point: Vec2): Vec3 = frame.toWorld(Vec3(point.x, point.y, 0.0))
 
 /**
  * How far a solved sketch is from fully defined: the ways it can still move, and the points and curves that can; and

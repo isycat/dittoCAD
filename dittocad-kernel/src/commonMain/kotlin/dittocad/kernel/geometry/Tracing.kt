@@ -226,6 +226,10 @@ object TracingWork {
     var cells: Long = 0L
         internal set
 
+    /** How many shells about a patch's middle were asked how sharply a surface bends within them ([Cover.turnWithin]). */
+    var shells: Long = 0L
+        internal set
+
     /** How many times a curve leaving a point where two surfaces touch was solved for where it lies a distance out ([Cap]). */
     var capPoints: Long = 0L
         internal set
@@ -516,10 +520,14 @@ private class Cover(
         if (formed.splineBase == null) return null
         val (middle, centre) = at
         val angle = acos((sheet.normal(middle) dot formed.gradient(centre)).coerceIn(-1.0, 1.0))
-        val own = sheet.bend?.let { bending -> turnWithin(radius, bend * radius) { bending(centre, middle, it) } } ?: (bend * radius)
-        val other = turnWithin(radius, formed.bendAbout(centre, radius) * radius) { formed.bendAbout(centre, it) }
-        val spread = PI * (own + other)
-        if (angle <= spread || angle >= PI - spread) return null
+        // Whether normals that turn by so much all told stay apart: each further turn only brings them nearer, so a sum
+        // that does not is not taken on, and the other surface's turn is not asked where its own already does not.
+        val apart = { turn: Double -> (PI * turn).let { spread -> angle > spread && angle < PI - spread } }
+        val own = sheet.bend?.let { bending -> turnWithin(radius, bend * radius, apart) { bending(centre, middle, it) } } ?: (bend * radius)
+        val other = own.takeIf(apart)?.let {
+            turnWithin(radius, formed.bendAbout(centre, radius) * radius, { apart(own + it) }) { formed.bendAbout(centre, it) }
+        }
+        if (other == null || !apart(own + other)) return null
         val found = seedOf(formed, sheet, middle, radius)?.invoke()?.takeIf { all -> all.any { it is Found.Seed } } ?: return null
         return Found.Crossing(cube(centre, radius)) { found }
     }
@@ -527,13 +535,16 @@ private class Cover(
     /**
      * How far a surface's normal turns within [radius] of a point, at most [whole], the sharpest bend within the
      * whole radius times it: summed over shells out from the point, [TURN_SHELLS] of them halving inwards, each as
-     * sharply as the surface bends within its outer reach ([within]), the innermost from the point itself.
+     * sharply as the surface bends within its outer reach ([within]), the innermost from the point itself. Summed no
+     * further once the normals it is asked for no longer stay [apart] by it: the sum only grows.
      */
-    private fun turnWithin(radius: Double, whole: Double, within: (Double) -> Double): Double {
+    private fun turnWithin(radius: Double, whole: Double, apart: (Double) -> Boolean, within: (Double) -> Double): Double {
         var inner = radius / (1 shl TURN_SHELLS)
+        TracingWork.shells++
         var turn = within(inner) * inner
-        while (inner < radius && turn < whole) {
+        while (inner < radius && turn < whole && apart(turn)) {
             val outer = inner * 2
+            TracingWork.shells++
             turn += within(outer) * (outer - inner)
             inner = outer
         }

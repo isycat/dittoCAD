@@ -17,6 +17,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.RevolveFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.swept
 import dittocad.viewport.Camera
 

@@ -12,8 +12,11 @@ fallback only for moves refused today.
    (top, cone, A) and (top, cone, B) where the circle crosses the flat, and (top, A, B) at the seam's top end. It
    also gains two new edges, top/A and top/B. CornerSplits makes only two.
 2. **Faces merging across a corner.** The nut's top moved out was handled in 061bc12 by keeping the cone's pieces
-   apart with a seam. The general case, a face that comes to cover a corner where several faces met, needs the
-   same local machinery.
+   apart with a seam. A corner that sinks into a wall along the wall's whole height, its column ending on a face
+   flush with the wall's foot, is built (`CornerSinks`): the wall's pieces and the top's pieces either side of it
+   merge. Its reverse, a corner coming out of a wall and parting it, is not built, so such a move does not yet go
+   back. A corner that sinks only part of the wall's height, or into a wall with no face flush at its foot (the
+   moved face then splits in two), is not built either.
 3. **Vis CLX cross recess.** A moving face and a staying face on one surface meet at a corner alone (partedAt). Moved
    apart, the step between them needs a new face, or the move goes only where the two run on as one. This is
    refused by name today.

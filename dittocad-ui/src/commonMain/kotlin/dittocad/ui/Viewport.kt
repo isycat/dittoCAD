@@ -71,6 +71,7 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.faceMoving
 import dittocad.model.evaluation.followedOriginalOf
+import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.originalOf
 import dittocad.numbers.Notation

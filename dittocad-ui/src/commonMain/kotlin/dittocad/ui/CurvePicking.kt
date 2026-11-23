@@ -21,6 +21,7 @@ import dittocad.model.document.Placement
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.evaluation.lifted
 import dittocad.viewport.Camera
 
 /** A curve of a sketch, by the sketch it is in and its id there. */

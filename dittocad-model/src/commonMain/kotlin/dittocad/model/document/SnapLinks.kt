@@ -110,6 +110,20 @@ fun Document.snapLinksOf(part: PartId, owner: HandleOwner): List<SnapLink> =
 
 /** The names a link made by snapping knows its handles by, which the model reads where it solves the link itself. */
 object HandleNames {
-    /** An extrusion's end, which its distance moves. */
+    /** An extrusion's end, which its distance moves, and a face moved by an extension or cut. */
     const val DISTANCE = "Distance"
+
+    /** A rectangle's far sides, which its width and its height move. */
+    const val WIDTH = "Width"
+    const val HEIGHT = "Height"
+
+    /** A rectangle's near sides, at its origin, which move its origin and its width or height together. */
+    const val WIDTH_START = "Width from the start"
+    const val HEIGHT_START = "Height from the start"
+
+    /** A circle's side, which its radius moves out from its axis. */
+    const val RADIUS = "Radius"
+
+    /** The arrows that move a thing, by its own axis each runs along: each sets its location along it. */
+    val LOCATION = listOf("Location x", "Location y", "Location z")
 }

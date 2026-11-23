@@ -7,6 +7,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performMouseInput
 import dittocad.exchange.fileText
+import dittocad.kernel.geometry.Plane
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
@@ -30,8 +31,8 @@ import kotlin.test.Test
 
 /**
  * The window's work in each phase of using a large file, as the orbit check runs them on the PC, counted frame by frame
- * in bytes, never timed: opening, clicking faces as the pointer sweeps the model, and a chamfer's size changed while the
- * view turns. Run only on a file given it, never in the suite
+ * in bytes, never timed: opening, clicking faces as the pointer sweeps the model, a chamfer's size changed while the
+ * view turns, and a flat face dragged while it turns. Run only on a file given it, never in the suite
  * (`gradlew :dittocad-ui:jvmTest --tests '*LargeAssemblyWorkTest*' -PassemblyFile=<step>`). For each phase,
  * build/large-assembly-work.md says where its costliest frame's bytes went, as a recording sampled what the window
  * made, and where the window's thread was found working over the phase, as the recording sampled it every millisecond.
@@ -102,8 +103,13 @@ class LargeAssemblyWorkTest {
             val phases = if (openingOnly) {
                 listOf(opened)
             } else {
-                listOfNotNull(opened, clickingFaces(counter), chamferWhileTurning(counter, session)).also {
-                    if (it.size < PHASES) report.appendLine("No chamfer: no part took one on an edge of its first faces.\n")
+                listOfNotNull(
+                    opened,
+                    clickingFaces(counter),
+                    chamferWhileTurning(counter, session),
+                    faceDragWhileTurning(counter, session),
+                ).also {
+                    if (it.size < PHASES) report.appendLine("No chamfer or no face drag: no part took one on its first faces.\n")
                 }
             }
             recording.stop()
@@ -169,6 +175,31 @@ class LargeAssemblyWorkTest {
             }
             session.endGesture()
             // The engine's work for each step too, and its tasks': where an edit's wait goes.
+            everyThread = true
+        }
+    }
+
+    /**
+     * A flat face of the part last opened dragged a little further every other frame as one drag while the view turns,
+     * then frames until the engine has caught up: the engine's work for each step of a face drag on a large file.
+     */
+    private fun faceDragWhileTurning(counter: Counter, session: Session): Phase? {
+        val part = session.active.takeIf { session.view.inPart } ?: return null
+        val face = session.view.shown.bodies.filter { session.view.drawing.partOf(it.id) == part }.firstNotNullOfOrNull { shown ->
+            shown.body.faces.firstOrNull { it.surface is Plane }?.let { FaceKey(shown.id, it) }
+        } ?: return null
+        session.view.select(face)
+        counter.frame()
+        return counter.phase("dragging a face while turning") {
+            session.beginGesture()
+            repeat(FRAMES) { at ->
+                session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0)
+                if (at % 2 == 0) session.dragPickedFace(FACE_STEP)
+                frame()
+            }
+            session.endGesture()
+            val start = System.nanoTime()
+            while ((handing || session.evaluating) && System.nanoTime() - start < LIMIT_NANOS) frame()
             everyThread = true
         }
     }
@@ -316,7 +347,8 @@ class LargeAssemblyWorkTest {
         const val QUIET_FRAMES = 30
         const val LIMIT_NANOS = 600_000_000_000L
         const val FRAMES = 60
-        const val PHASES = 3
+        const val PHASES = 4
+        const val FACE_STEP = 0.02
         const val CLICK_FRAMES = 12
         const val HALF = 0.5f
         const val SWEEP_REACH = 0.3f

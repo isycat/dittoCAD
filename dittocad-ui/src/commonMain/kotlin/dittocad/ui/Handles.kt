@@ -35,6 +35,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.model.evaluation.frameOn
+import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.planeOf
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
@@ -445,7 +446,7 @@ private fun placementOf(
     sketches: Map<FeatureId, SolvedSketch>,
     swept: ProfileDefinition.Frozen?,
 ): Pair<Frame, Vec3>? = when (val profile = extrude.profile) {
-    is ProfileDefinition.Sketched -> sketches[profile.sketch]?.let { it.frame to lifted(it.frame, middleOf(it)) }
+    is ProfileDefinition.Sketched -> sketches[profile.sketch]?.let { it.frame to lifted(it.frame, it.geometry.middle) }
     is ProfileDefinition.Frozen -> placementOf(profile)
     is ProfileDefinition.Face -> swept?.let(::placementOf)
     is ProfileDefinition.Rectangle, is ProfileDefinition.Circle -> drawnAt(extrude, numbers)
@@ -688,17 +689,17 @@ object HandleName {
     /** A sweep's end, which sets how far along its path it is carried (owner report 275). */
     const val PORTION = "Portion"
     const val START = "Start"
-    const val WIDTH = "Width"
-    const val HEIGHT = "Height"
-    const val WIDTH_START = "Width from the start"
-    const val HEIGHT_START = "Height from the start"
-    const val RADIUS = "Radius"
+    const val WIDTH = HandleNames.WIDTH
+    const val HEIGHT = HandleNames.HEIGHT
+    const val WIDTH_START = HandleNames.WIDTH_START
+    const val HEIGHT_START = HandleNames.HEIGHT_START
+    const val RADIUS = HandleNames.RADIUS
 
     /** The move handle's arrows, by the coordinate of the origin each sets, named as the inspector names them. */
     val ORIGIN = listOf("Origin x", "Origin y", "Origin z")
 
     /** The arrows that move a thing, by its own axis each runs along: each sets its location along it. */
-    val LOCATION = listOf("Location x", "Location y", "Location z")
+    val LOCATION = HandleNames.LOCATION
 
     /** The move handle's one arrow of a plane through three points, along the plane's own normal. */
     const val ALONG_NORMAL = "Along its normal"

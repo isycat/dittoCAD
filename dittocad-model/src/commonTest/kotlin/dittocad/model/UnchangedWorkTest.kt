@@ -1,8 +1,17 @@
 package dittocad.model
 
+import dittocad.kernel.geometry.BSplineCurve
+import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Coedge
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
+import dittocad.kernel.topology.Vertex
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
@@ -291,6 +300,30 @@ class UnchangedWorkTest {
             }
             assertEquals(there.map { it.bounds }.reduceOrNull(Aabb::union), reach.box { there }, "after $it steps, ${there.size} there")
         }
+    }
+
+    /**
+     * A volume coming into a scope has its box measured only when the box of them all is asked for: a file's volume is
+     * measured edge by edge, each B-spline edge's extremes sought along it, and an assembly's placed copies of one part
+     * each anew. Opening MiniSB measured them all on the engine's thread, though most scopes never ask.
+     */
+    @Test
+    fun aVolumeComingIntoAScopeIsMeasuredOnlyWhenTheBoxIsAsked() {
+        val curve = BSplineCurve(
+            2,
+            listOf(0.0, 0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0),
+            listOf(0.0 to 0.0, 4.0 to -2.0, 8.0 to 1.0, 6.0 to 6.0, 1.0 to 5.0, 0.0 to 0.0).map { (x, y) -> Vec3(x, y, 0.0) },
+        )
+        val corner = Vertex(curve.point(curve.from))
+        val rim = Edge(curve, curve.from, curve.to, corner, corner)
+        val sheet = Body(listOf(Face(Plane(Frame.WORLD), true, listOf(Loop(listOf(Coedge(rim, true)))), FaceName("sheet"))))
+        val reach = Reach()
+        val before = curve.evaluations
+        reach.add(sheet)
+        assertEquals(0L, curve.evaluations - before, "the volume measured as it came")
+        assertEquals(sheet.bounds, reach.box { listOf(sheet) })
+        reach.remove(sheet)
+        assertEquals(null, reach.box { emptyList() })
     }
 
     @Test

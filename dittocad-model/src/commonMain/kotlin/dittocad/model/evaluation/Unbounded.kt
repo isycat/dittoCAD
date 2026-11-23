@@ -32,7 +32,8 @@ internal fun boxOf(bodies: Collection<Body>): Aabb? = Reach().also { reach -> bo
 /**
  * The box all the volumes of a scope lie in together, kept as they come, change and go, so asking how far they reach
  * looks at none of them while none that reaches furthest goes: each side of the box counts the volumes that reach it,
- * and the box is found anew from them all only when a side has lost its last.
+ * and the box is found anew from them all only when a side has lost its last. A volume's own box is measured only when
+ * the box is asked for: a file's volumes are measured edge by edge, and most scopes never ask.
  */
 internal class Reach {
     private val least = DoubleArray(AXES)
@@ -43,10 +44,16 @@ internal class Reach {
     private var lost = false
     private var box: Aabb? = null
 
+    /** The volumes come since the box was last asked for, not yet measured. */
+    private val coming = ArrayList<Body>()
+
     /** [body] is one of them now. */
     fun add(body: Body) {
         box = null
-        if (lost) return
+        if (!lost) coming += body
+    }
+
+    private fun counted(body: Body) {
         val (low, high) = body.bounds.let { it.min.list() to it.max.list() }
         for (axis in 0 until AXES) {
             if (count == 0 || low[axis] < least[axis]) {
@@ -69,6 +76,11 @@ internal class Reach {
     fun remove(body: Body) {
         box = null
         if (lost) return
+        val waiting = coming.indexOfLast { it === body }
+        if (waiting >= 0) {
+            coming.removeAt(waiting)
+            return
+        }
         val (low, high) = body.bounds.let { it.min.list() to it.max.list() }
         count--
         var emptied = false
@@ -77,6 +89,7 @@ internal class Reach {
             if (high[axis] == most[axis] && --atMost[axis] == 0) emptied = true
         }
         lost = emptied && count > 0
+        if (lost) coming.clear()
     }
 
     /** The box they lie in together, found anew from [all] of them where a side lost its last; null of none. */
@@ -84,8 +97,11 @@ internal class Reach {
         if (lost) {
             lost = false
             count = 0
-            all().forEach(::add)
+            coming.clear()
+            all().forEach(::counted)
         }
+        coming.forEach(::counted)
+        coming.clear()
         if (count == 0) return null
         return box ?: Aabb(Vec3(least[0], least[1], least[2]), Vec3(most[0], most[1], most[2])).also { box = it }
     }

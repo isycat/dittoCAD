@@ -64,6 +64,7 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.lifted
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.splittingSketch
 import dittocad.model.evaluation.unlinking

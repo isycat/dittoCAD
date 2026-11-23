@@ -344,9 +344,6 @@ fun onPlane(camera: Camera, frame: Frame, pixel: Vec2, width: Int, height: Int):
     return Vec2(local.x, local.y)
 }
 
-/** [point] of a sketch drawn in [frame], in model space. */
-fun lifted(frame: Frame, point: Vec2): Vec3 = frame.toWorld(Vec3(point.x, point.y, 0.0))
-
 /** The points a curve is drawn through on screen: a line's ends, a circle's or an arc's run in short steps. */
 fun curvePoints(curve: SketchCurve, solved: SolvedSketch): List<Vec2> {
     val points = solved.geometry.points

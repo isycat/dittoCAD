@@ -1,5 +1,6 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.boolean.Simplifier
 import dittocad.kernel.boolean.coincident
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.boundedArea
@@ -299,8 +300,12 @@ internal class Resurfacing(
     private fun onward(change: Change): Resurfacing = onward(change.made())
 
     private fun onward(way: Pair<Body, Set<Edge>>): Resurfacing = way.let { (changed, made) ->
-        Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole, given, Rejoined(rejoined, rejoinedAt))
+        val rejoining = Rejoined(rejoined, rejoinedAt, rejoinedBefore.joining + ended)
+        Resurfacing(changed, move, tolerance, rename, depth + 1, anew + made, going, keptWhole, given, rejoining)
     }
+
+    /** The corners a change left between two edges of one curve, as a wall's foot either side of a corner that sank, joined once placed. */
+    private var ended: Set<Vertex> = emptySet()
 
     /** The corners edges closed to on the way to the body [onward] begins on, which are not split again there. */
     private var keptWhole: Set<Vertex> = emptySet()
@@ -334,8 +339,8 @@ internal class Resurfacing(
         val settled = unmet.isEmpty() && lost.isEmpty()
         val closed = if (changing && settled) flatFacesClosed() else emptySet()
         val quiet = move.flips && depth < LEVELS && settled && closed.isEmpty()
-        val collapses = if (quiet) collapsing() else emptyList()
-        val flips = if (quiet && collapses.isEmpty()) flipping() else emptyList()
+        val reshaped = if (quiet) reshaping() else null
+        val flips = if (quiet && reshaped == null) flipping() else emptyList()
         val shut = closed.ifEmpty { if (changing) emptySet() else closedBetween(flips) }
         return when {
             unmet.isNotEmpty() -> Change(
@@ -344,7 +349,7 @@ internal class Resurfacing(
                 unmet.flatMap { facesAt.getValue(it) }.map { it.name }.distinct(),
             ) { CornerSplits(body, unmet, ::splitCorner, tolerance, seams = touching).let { it.result() to it.made } }
             lost.isNotEmpty() -> regained()
-            collapses.isNotEmpty() -> collapse(collapses)
+            reshaped != null -> reshaped
             // Where what is left does not move either, the move has turned the body inside out, not closed a face of it.
             shut.isNotEmpty() -> Change(CLOSES, listOf(shut.first().bounds.center), shut.map { it.name }) {
                 val moving = body.faces.filterNot(::stays).takeIf(shut::containsAll).orEmpty()
@@ -404,6 +409,16 @@ internal class Resurfacing(
     /** The body with each of [flips] given up for the edge the faces at its ends meet on ([EdgeFlips]), and those edges. */
     private fun flipped(flips: List<Edge>): Pair<Body, Set<Edge>> = EdgeFlips(body, flips, ::meetingOf).let { it.result() to it.made }
 
+    /** The change that closes the edges [collapsing] finds to points, or else takes out a corner's column that sinks ([sinkingChange]). */
+    private fun reshaping(): Change? = collapsing().takeIf { it.isNotEmpty() }?.let(::collapse) ?: sinkingChange()
+
+    /** The change that takes out the column of a corner the move sinks into a wall ([CornerSinks]); none where there is none. */
+    private fun sinkingChange(): Change? = CornerSinks.Finder(facesOf, facesAt, edgesAt, tolerance, ::turned).find(body)?.let { sunk ->
+        Change(CLOSES, listOf(sunk.v0.position), sunk.faces.map { it.name }) {
+            CornerSinks(body, sunk, tolerance).let { sinks -> (sinks.result() to sinks.made).also { ended = sinks.ended } }
+        }
+    }
+
     /** The change that closes each of [collapses] to a point ([EdgeCollapses]), its corner then not split again. */
     private fun collapse(collapses: List<Edge>): Change =
         Change(CLOSES, collapses.map { it.midpoint }, collapses.flatMap { facesOf.getValue(it) }.map { it.name }.distinct()) {
@@ -449,7 +464,7 @@ internal class Resurfacing(
     private fun placed(): Body {
         whileWanted(going)
         MoveWork.built += 1
-        val moved = Body(
+        val laid = Body(
             body.faces.map { face ->
                 val named = rename(face.name) to face.origins.map(rename).toSet()
                 if (stays(face) && face.edges.all { edges.getValue(it) === it } && named == face.name to face.origins) {
@@ -462,8 +477,20 @@ internal class Resurfacing(
                 }
             },
         )
+        val moved = rejoinedBefore.joining.let { at ->
+            if (at.isEmpty()) {
+                laid
+            } else {
+                Body(
+                    Simplifier(tolerance).joinEdges(laid.faces) {
+                        it in
+                            at
+                    },
+                )
+            }
+        }
         // Where every face moves as one, edges that cross are a change in how the faces meet, found for what it is.
-        if (!move.closing && !move.onItsWay) crossed()?.let(::refuseCrossed)
+        if (!move.closing && !move.onItsWay) MovedCrossings(body, edges, facesOf, surfaces, tolerance).first()?.let(::refuseCrossed)
         // A step on the way of a move made in steps may pass its faces' edges through each other; its last step may not.
         // What the body held before the move, a file's edge off its vertex, is carried over, not the move's fault.
         val findings = BodyCheck.newFindings(moved, listOf(body), tolerance, onItsWay = move.onItsWay, carried = looseCarried(body, edges))
@@ -493,26 +520,6 @@ internal class Resurfacing(
         return if (move.onItsWay) moved else notPassedThrough(moved, gone, tolerance, CLOSES)
     }
 
-    /**
-     * Where a moved edge is crossed by another edge of one of its faces that shares no corner with it: the face's
-     * boundary would cross itself there, as a floor's does once raised past the low side of a slanted rim above it,
-     * where no corner passes another to say so. The edge lies where its two faces meet at an angle, so an edge of one
-     * that crosses it passes through the other's surface on it.
-     */
-    private fun crossed(): Crossed? = body.edges.asSequence().filter { edges.getValue(it) !== it }
-        .map { edge -> edge to facesOf.getValue(edge).let { it.first() to it.last() } }
-        .filter { (edge, faces) -> faces.first !== faces.second && !smoothAlong(edge, faces.first, faces.second, tolerance) }
-        .firstNotNullOfOrNull { (edge, faces) ->
-            listOf(faces, faces.second to faces.first).firstNotNullOfOrNull { (on, through) ->
-                on.edges.firstNotNullOfOrNull { other ->
-                    crossingOf(other, edge, surfaces.getValue(through))?.let { Crossed(it, on, through, other) }
-                }
-            }
-        }
-
-    /** A moved edge, between [on] and [through], crossed at [at] by [other], an edge of [on] that shares no corner with it. */
-    private class Crossed(val at: Vec3, val on: Face, val through: Face, val other: Edge)
-
     /** The refusal of a move that has carried an edge across another ([met]): which would cross which, and the three faces to show. */
     private fun refuseCrossed(met: Crossed): Nothing {
         val beside = facesOf.getValue(met.other).firstOrNull { it !== met.on }
@@ -523,26 +530,6 @@ internal class Resurfacing(
             listOf(met.at),
             listOfNotNull(met.on.name, met.through.name, beside?.name).distinct(),
         )
-    }
-
-    /**
-     * Where [other], moved, passes through [surface] on moved [edge], with which it shares no corner: from one side of
-     * the surface to the other, read [BESIDE] tolerances either side of where it meets it. One that touches it there
-     * and turns back does not cross.
-     */
-    private fun crossingOf(other: Edge, edge: Edge, surface: Surface): Vec3? {
-        val (crossing, met) = edges.getValue(other) to edges.getValue(edge)
-        val apart = other !== edge && listOf(other.startVertex, other.endVertex).none { it === edge.startVertex || it === edge.endVertex }
-        val (box, metBox) = enclosure(crossing) to enclosure(met)
-        if (!apart || !box.overlaps(metBox, tolerance.linear)) return null
-        // Where it crosses lies on the surface and within a tolerance of both edges' boxes.
-        if (misses(surface, box, metBox, tolerance.linear * BESIDE)) return null
-        MoveWork.contacts += 1
-        val side = { t: Double -> surface.signedDistance(crossing.curve.point(t)) }
-        return contactsNear(crossing, surface, met, tolerance.linear * BESIDE, tolerance).firstOrNull { t ->
-            val beside = tolerance.linear * BESIDE / crossing.curve.derivative(t).length
-            met.passing(crossing.curve.point(t), tolerance.linear) != null && side(t - beside) * side(t + beside) < 0.0
-        }?.let(crossing.curve::point)
     }
 
     /**
@@ -1074,8 +1061,6 @@ internal class Resurfacing(
 
         const val CLOSES = "an offset that closes faces up or turns them inside out is not built yet"
 
-        /** How many tolerances either side of where an edge meets a surface its side of the surface is read. */
-        const val BESIDE = 1e3
         const val UNMET = "the offsets of the faces round a corner do not meet at one point"
 
         /** How a face is refused that would move away from another piece of its own surface it meets at a corner alone. */
@@ -1106,9 +1091,10 @@ internal class Resurfacing(
 
 /**
  * What faces closed up on the way to a body left to be met anew, though the faces beside stay: the [edges] between those
- * faces, and the [corners] at their ends. A change in how the faces meet made since does not settle them.
+ * faces, and the [corners] at their ends. A change in how the faces meet made since does not settle them. [joining] are
+ * the corners changes left between two edges of one curve, joined once the body is placed.
  */
-internal class Rejoined(val edges: Set<Edge>, val corners: Set<Vertex>) {
+internal class Rejoined(val edges: Set<Edge>, val corners: Set<Vertex>, val joining: Set<Vertex> = emptySet()) {
     companion object {
         val NONE = Rejoined(emptySet(), emptySet())
     }
@@ -1315,9 +1301,65 @@ private fun closing(moving: List<Face>, collapse: () -> Body): Body = if (moving
 }
 
 /**
+ * The edges of a body as a move would place them ([edges], by the edge each was) that cross another edge of one of their
+ * faces, on the faces' moved [surfaces].
+ */
+private class MovedCrossings(
+    private val body: Body,
+    private val edges: Map<Edge, Edge>,
+    private val facesOf: Map<Edge, List<Face>>,
+    private val surfaces: Map<Face, Surface>,
+    private val tolerance: Tolerance,
+) {
+    /**
+     * Where a moved edge is crossed by another edge of one of its faces that shares no corner with it: the face's
+     * boundary would cross itself there, as a floor's does once raised past the low side of a slanted rim above it,
+     * where no corner passes another to say so. The edge lies where its two faces meet at an angle, so an edge of one
+     * that crosses it passes through the other's surface on it.
+     */
+    fun first(): Crossed? = body.edges.asSequence().filter { edges.getValue(it) !== it }
+        .map { edge -> edge to facesOf.getValue(edge).let { it.first() to it.last() } }
+        .filter { (edge, faces) -> faces.first !== faces.second && !smoothAlong(edge, faces.first, faces.second, tolerance) }
+        .firstNotNullOfOrNull { (edge, faces) ->
+            listOf(faces, faces.second to faces.first).firstNotNullOfOrNull { (on, through) ->
+                on.edges.firstNotNullOfOrNull { other ->
+                    crossingOf(other, edge, surfaces.getValue(through))?.let { Crossed(it, on, through, other) }
+                }
+            }
+        }
+
+    /**
+     * Where [other], moved, passes through [surface] on moved [edge], with which it shares no corner: from one side of
+     * the surface to the other, read [BESIDE] tolerances either side of where it meets it. One that touches it there
+     * and turns back does not cross.
+     */
+    private fun crossingOf(other: Edge, edge: Edge, surface: Surface): Vec3? {
+        val (crossing, met) = edges.getValue(other) to edges.getValue(edge)
+        val apart = other !== edge && listOf(other.startVertex, other.endVertex).none { it === edge.startVertex || it === edge.endVertex }
+        val (box, metBox) = enclosure(crossing) to enclosure(met)
+        if (!apart || !box.overlaps(metBox, tolerance.linear)) return null
+        // Where it crosses lies on the surface and within a tolerance of both edges' boxes.
+        if (misses(surface, box, metBox, tolerance.linear * BESIDE)) return null
+        MoveWork.contacts += 1
+        val side = { t: Double -> surface.signedDistance(crossing.curve.point(t)) }
+        return contactsNear(crossing, surface, met, tolerance.linear * BESIDE, tolerance).firstOrNull { t ->
+            val beside = tolerance.linear * BESIDE / crossing.curve.derivative(t).length
+            met.passing(crossing.curve.point(t), tolerance.linear) != null && side(t - beside) * side(t + beside) < 0.0
+        }?.let(crossing.curve::point)
+    }
+}
+
+/** How many tolerances either side of where an edge meets a surface its side of the surface is read. */
+private const val BESIDE = 1e3
+
+/** A moved edge, between [on] and [through], crossed at [at] by [other], an edge of [on] that shares no corner with it. */
+private class Crossed(val at: Vec3, val on: Face, val through: Face, val other: Edge)
+
+/**
  * A change in how the faces meet that the move brings, the body with it made, with the edges it made that lie on no
  * curve yet, and what is said where it cannot be.
  */
+
 private class Change(
     val refusal: String,
     val at: List<Vec3>,

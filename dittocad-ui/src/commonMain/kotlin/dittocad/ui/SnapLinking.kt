@@ -156,6 +156,8 @@ private fun Session.holds(link: SnapLink, next: Document): Boolean {
 }
 
 internal fun Session.following(document: Document, link: SnapLink): Document? {
+    // A link the evaluation solved as it went holds in the result shown: following it again would make another run.
+    if (link in resultOf(link.handle.part).evaluation.links.held) return null
     if (link.parallel) return parallelFollowed(document, link)
     val all = handlesOf(this, link.handle.part, link.handle.of)
     val handles = link.handle.names.mapNotNull { name -> all.firstOrNull { it.name == name } }

@@ -620,11 +620,16 @@ internal class Arrangement(
      * How far off [vertex] [curve] may pass it and stop there: as [heldAt], or as far as the crossing of an edge there
      * may slide along it, where the curve comes by that edge within that slide: the crossing lies on the edge's course,
      * as near as the edge lies off its faces, and only a curve through it is stopped at it. One a millimetre beside
-     * the edge all along, as where the far side of a flange level with the edge meets the face, passes it by.
+     * the edge all along, as where the far side of a flange level with the edge meets the face, passes it by. Only a
+     * slide further than [heldAt] may hold the curve further, and the furthest that comes by holds it: they are asked
+     * furthest first, and none after the first that comes by. Every slide asked, each in turns of nearest points along
+     * two curves, was a seventh of a clash search among a printhead's parts.
      */
-    private fun heldFrom(vertex: Vertex, curve: Curve, near: Vec3): Double =
-        crossedShallowly[vertex].orEmpty().filter { slide -> comesBy(curve, near, slide, vertex) }.maxOfOrNull { it.along }
-            ?.let { maxOf(it, heldAt(vertex)) } ?: heldAt(vertex)
+    private fun heldFrom(vertex: Vertex, curve: Curve, near: Vec3): Double {
+        val held = heldAt(vertex)
+        return crossedShallowly[vertex].orEmpty().filter { it.along > held }.sortedByDescending { it.along }
+            .firstOrNull { slide -> comesBy(curve, near, slide, vertex) }?.along ?: held
+    }
 
     /**
      * Whether [curve] comes within reach of [slide]'s edge, within the slide of [vertex]: within the tolerance, or the
@@ -634,11 +639,16 @@ internal class Arrangement(
     private fun comesBy(curve: Curve, near: Vec3, slide: Slide, vertex: Vertex): Boolean {
         val edge = slide.edge
         val reach = strays[edge]?.let { maxOf(LOOSEST_FIT, it * TANGENT_REACH) } ?: tolerance.linear
-        var on = near
+        var across = edge.curve.point(edge.parameterOf(near))
         repeat(NEAREST_TURNS) {
-            val across = edge.curve.point(edge.parameterOf(on))
-            on = curve.point(curve.parameter(across))
-            if (edge.distanceTo(on) <= reach) return on.distanceTo(vertex.position) <= slide.along + reach
+            BooleanWork.turned()
+            val on = curve.point(curve.parameter(across))
+            // The edge's point nearest the curve's is both how near they come and where the next turn starts from.
+            val next = edge.curve.point(edge.parameterOf(on))
+            if (next.distanceTo(on) <= reach) return on.distanceTo(vertex.position) <= slide.along + reach
+            // Turns that come back to the point they started from come to it again and again: the curves come no nearer.
+            if (next == across) return false
+            across = next
         }
         return false
     }

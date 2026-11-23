@@ -70,7 +70,9 @@ internal fun placedAhead(
     fun placed(part: PartId, result: Session.PartResult, at: Transform, place: (SceneBody) -> SceneBody): PlacedAhead =
         before?.get(part)?.takeIf { it.scene === result.scene && it.at == at }
             ?: PlacedAhead(result.scene, at, result.scene.bodies.map(place), result.scene.bodies.size)
-    // What the window frames the parts by, and picks their volumes by, found here, off its thread.
+    // What the window frames the parts by, and picks their volumes by, found here, off its thread: each volume's box
+    // side by side, as a placed copy of a file's solid measures each of its edges anew.
+    inParallel(parts.values.flatMap { result -> result.scene.bodies.map { it.body } }) { it.bounds }
     parts.values.forEach { it.bounds }
     val all = HashMap<PartId, PlacedAhead>(order.size * 2)
     for (part in order) {

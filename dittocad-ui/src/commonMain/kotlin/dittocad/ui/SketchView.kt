@@ -27,6 +27,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.lifted
 import dittocad.numbers.Notation
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -426,7 +427,7 @@ private fun annotationOf(constraint: SketchConstraint, sketch: SketchDefinition,
     val away = when (constraint) {
         is SketchConstraint.HorizontalDistance -> -frame.y
         is SketchConstraint.VerticalDistance -> -frame.x
-        else -> aside(frame, a, b, middleOf(solved))
+        else -> aside(frame, a, b, solved.geometry.middle)
     }
     return Annotation.Span(lift(a), lift(b), away, text, label = label)
 }
@@ -438,12 +439,6 @@ internal fun aside(frame: dittocad.kernel.math.Frame, a: Vec2, b: Vec2, middle: 
     if (length == 0.0) return frame.y
     val outward = if ((left dot (a - middle)) >= 0) left else left * -1.0
     return lifted(frame, a + outward * (1 / length)) - lifted(frame, a)
-}
-
-/** The middle of a sketch's points: sizes are set off away from it, outside the shape they measure. */
-internal fun middleOf(solved: SolvedSketch): Vec2 {
-    val points = solved.geometry.points.values
-    return points.fold(Vec2(0.0, 0.0)) { sum, point -> sum + point } * (1.0 / points.size)
 }
 
 /**

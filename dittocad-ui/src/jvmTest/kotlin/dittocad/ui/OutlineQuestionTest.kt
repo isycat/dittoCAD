@@ -9,6 +9,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.evaluation.lifted
 import dittocad.viewport.Camera
 import kotlin.math.PI
 import kotlin.test.Test

@@ -274,13 +274,16 @@ class Evaluation(
      * ids, with the ids of those it took in.
      */
     val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
+    /** The links made by snapping the evaluation solved as it went, and what it changed to hold them. */
+    val links: LinksSolved = LinksSolved.NONE,
+) {
     /**
      * Each feature a link made by snapping holds that the evaluation solved, as it was applied: its numbers written as
      * the window writes a drag of the handle the link holds. The window writes them into the document as part of the
      * edit it showed, so the link holds there too without another evaluation.
      */
-    val solved: Map<FeatureId, Feature> = emptyMap(),
-) {
+    val solved: Map<FeatureId, Feature> get() = links.features
+
     /** This evaluation with [more] problems found after it, as faces the view could not draw. */
     fun withProblems(more: List<Problem>): Evaluation = if (more.isEmpty()) {
         this
@@ -288,7 +291,7 @@ class Evaluation(
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches, joins,
-            solved,
+            links,
         )
     }
 
@@ -311,7 +314,7 @@ class Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
             elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
             datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, frames, reads, materials, givenColours,
-            faceMakers, placed, orders, inOrder, movedInSpace, joins, solved,
+            faceMakers, placed, orders, inOrder, movedInSpace, joins, links,
         )
     }
 
@@ -324,7 +327,7 @@ class Evaluation(
         datums, scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder = false,
         spaceSketches = spaceSketches + sketched.spaceSketches,
         joins = joins,
-        solved = solved,
+        links = links,
     )
 
     /**

@@ -287,7 +287,9 @@ class Evaluator(
         }
         val made = document.sourceOf(part)
         val solving = Solving.of(document, made, writes)
-        return evaluate(document.part(made), document.parametersAbove(made), document.linkReads(made), passing, solving, superseded)
+        return placedSolved(document.part(made), solving) { part, placing ->
+            evaluate(part, document.parametersAbove(made), document.linkReads(made), passing, placing, superseded)
+        }
     }
 }
 
@@ -363,8 +365,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val datumProblems = placedDatums.mapNotNull { (id, placed) -> placed.second?.copy(feature = id) }
         val sketches = sketchesOf(part, parameters, datums, placements)
         val consulted = sketches.values.mapTo(HashSet()) { it.key }
-        val run = { holds: Boolean, apart: Set<FeatureId> ->
-            Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted), solving.without(apart)).also {
+        val run = { holds: Boolean ->
+            Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted), solving).also {
                 it.links = links
                 it.around = around
                 it.usedSolves = usedSolves
@@ -373,15 +375,15 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val problems = scope.problems + placements.problems + datumProblems
         stepFiles.readFor(part)
         if (!passing && tasks.sideBySide) {
-            run(false, emptySet()).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut) { it in fronts.stepKeys } }
+            run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut) { it in fronts.stepKeys } }
                 ?.let { ahead(part, it, shared, links, superseded) }
         }
         return try {
             // Cuts are held back once: where that does not come to what the order makes, every step goes in its place.
             try {
-                solved({ evaluated(run(passing, it), scope, problems) })
+                evaluated(run(passing), scope, problems)
             } catch (expected: OutOfPlace) {
-                solved({ evaluated(run(false, it), scope, problems) })
+                evaluated(run(false), scope, problems)
             }
         } catch (expected: Superseded) {
             keepOnly(usedOfLate.flatMapTo(HashSet(consulted + settledUsed)) { it })
@@ -445,7 +447,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             end.inOrder,
             spaceSketchesOf(part, scope.inScope, end.bodies),
             end.joins,
-            run.solver.heldAmong(end.bodies),
+            run.solver.heldAmong(end.bodies, end.outcomes),
         )
     }
 
@@ -570,7 +572,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         fun feature(id: FeatureId): Feature = features.getValue(id)
 
         /** What solves the links made by snapping that hold features of the part, as the run reaches them. */
-        val solver = LinkSolver(solving, placements, parameters)
+        val solver = LinkSolver(solving, placements, parameters) { sketch, bodies ->
+            uses.solveOf(sketch, bodies)?.let { solve -> frameOf(sketch, bodies)?.let { it to solve.geometry } }
+        }
 
         /** Stops the evaluation here if its request has been superseded. */
         fun checkWanted() {
@@ -922,6 +926,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             when (step) {
                 is OrderStep.Include -> {
                     waiting.settle()
+                    run.solver.placedAmong(run.part.element(step.element), bodies)
                     elementResult(step.element, run, outsideFor(step.element, run, outside)).let { made ->
                         include(step.element, made)
                         left(step, made.leads, { made.bodies.keys }) { ++states }
@@ -1051,7 +1056,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val read = features.flatMap(::referencedNames).filter {
             it in run.parameters
         }.distinct().sorted().map { "$it=${run.parameters.getValue(it).key}" }
-        val swept = features.flatMap(run::sketchesOf).mapNotNull { sketch -> run.sketches[sketch]?.key }
+        // What it sweeps, and where the links holding what it holds reach around it.
+        val swept = features.flatMap(run::sketchesOf).mapNotNull { sketch -> run.sketches[sketch]?.key } + run.solver.readWithin(features)
         // Faces linked outside the element are read from the bodies around it, as they are now.
         val around = features.flatMap(run::linksRead).map { it.body }.filter { it in outside.bodies }.distinct().sorted()
             .map { "$it=${outside.identities[it]}" }

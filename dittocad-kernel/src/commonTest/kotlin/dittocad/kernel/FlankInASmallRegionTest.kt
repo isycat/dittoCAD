@@ -5,6 +5,7 @@ import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.TracingWork
 import dittocad.kernel.geometry.intersect
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
@@ -30,8 +31,10 @@ class FlankInASmallRegionTest {
         val nut = flank(SPLAY)
         val region = Aabb(Vec3(ROOT - 0.5, -1.0, 0.0), Vec3(CREST + 0.5, 1.0, PITCH))
         val (before, evaluatedBefore) = nut.searches to screw.evaluations
+        val shellsBefore = TracingWork.shells
         val met = assertIs<SurfaceIntersection.Curves>(intersect(screw, nut, Tolerance.DEFAULT, region))
         val (searched, evaluated) = (nut.searches - before) to (screw.evaluations - evaluatedBefore)
+        val shells = TracingWork.shells - shellsBefore
         val curves = met.curves.map { assertIs<IntersectionCurve>(it) }
         assertTrue(curves.isNotEmpty(), "the flanks cross in the region")
         curves.forEach { curve ->
@@ -41,6 +44,7 @@ class FlankInASmallRegionTest {
         }
         assertTrue(searched <= MOST_SEARCHES, "the nut was searched $searched times")
         assertTrue(evaluated <= MOST_EVALUATIONS, "the screw was evaluated $evaluated times")
+        assertTrue(shells <= MOST_SHELLS, "the patches' turns were summed over $shells shells")
     }
 }
 
@@ -61,6 +65,12 @@ private const val MOST_SEARCHES = 550L
 
 /** Over the 121 233 times the screw is evaluated, and under the 124 830 when each patch's corners were asked of it alone. */
 private const val MOST_EVALUATIONS = 122_500L
+
+/**
+ * The most shells a patch's turn is summed over, a tenth above the 606 asked: each surface's turn is summed only as far
+ * as it may leave the flanks' normals apart, and the nut's not at all where the screw's alone does not: 1,050 before.
+ */
+private const val MOST_SHELLS = 670L
 
 private fun helix(radius: Double, lift: Double): BSplineCurve = (PER_TURN * TURNS).let { pieces ->
     BSplineCurve(

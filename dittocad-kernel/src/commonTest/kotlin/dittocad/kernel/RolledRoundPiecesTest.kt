@@ -40,6 +40,9 @@ private const val LEAN = PI / 6
 /** How far inside its circle a file wrote each rim of a ball's patch: as loosely as cut bench cup "solid 15" laid its corner patches' rims. */
 private const val SAG = 7e-5
 
+/** The most whole searches of the round's pieces' surfaces reading the rounds takes, 252 on 2026-11-23, 330 before each radius and normal was found once. */
+private const val FIRST_SEARCHES = 260L
+
 /**
  * A file's rounds where they are no arcs to read: a round written as a B-spline in two pieces parted along a line that
  * leans across it, each piece ending at that line and at a ball, as a file writes the round between a cup's flared rim
@@ -90,6 +93,21 @@ class RolledRoundPiecesTest {
      * [body] with [alongX] written as a B-spline and parted in two along the line where a plane leaning [LEAN] from
      * square across it cuts it, halfway along: the piece toward the ball keeps the round's name. Also the other's name.
      */
+    @Test
+    fun aRoundReadByHowItRollsIsReadOnceAmongTheSameFaces() {
+        val (file, _) = inTwoPieces(block)
+        val surfaces = file.faces.mapNotNull { it.surface as? BSplineSurface }.distinct()
+        val searches = { surfaces.sumOf { it.searches } }
+        val searched = { found: () -> Unit ->
+            val before = searches()
+            found()
+            searches() - before
+        }
+        val first = searched { Rounds.withSwept(file) }
+        assertTrue(first in 1..FIRST_SEARCHES, "the pieces' surfaces searched $first times to read the rounds first")
+        assertEquals(0L, searched { Rounds.withSwept(file) }, "searches to read the same body's rounds again, as each step of a move asks")
+    }
+
     private fun inTwoPieces(body: Body): Pair<Body, FaceName> {
         val cylinder = alongX.surface as Cylinder
         val axis = cylinder.frame.z

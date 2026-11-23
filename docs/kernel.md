@@ -417,9 +417,14 @@ it; where that curve runs level with the moved face at the corner it is crossed 
 moved face's side is taken (`onStayingMeeting`). Where only one of a split's two new corners is placed and the three
 faces of the other meet nowhere, that one stands where the corner stood and the edge between two of its faces is given
 up for the third, which comes through between them (`CornerSplits.halfWay`, `EdgeMerges`): a countersink that ends on
-a plate at the hole's radius, the plate made thicker (`CountersinkLipMoveTest`). Where a corner changes more than a split in two
-can say (one corner becoming three, faces merging, a cross recess's flanks), the local re-solve still to be built is
-laid out in [kernel-corner-resolve.md](kernel-corner-resolve.md).
+a plate at the hole's radius, the plate made thicker (`CountersinkLipMoveTest`). A corner that a move sinks into a
+wall along the wall's whole height, as a bar's corner poking out of a collar it is joined to, flush with the bar's end,
+takes its column with it: the nub it made on the end face closes, the strips of the bar's sides beside it leave the
+collar's height, the wall's two pieces either side become one face and the top's two one face, each under the lower
+name and answering to both, as a Boolean merges faces, and the corner edge begins on the top (`CornerSinks`,
+`CollarCornerTest`). Where a corner changes more than these can say (one corner becoming three, a corner coming out of
+a wall, a cross recess's flanks), the local re-solve still to be built is laid out in
+[kernel-corner-resolve.md](kernel-corner-resolve.md).
 
 ### Measuring and checking
 

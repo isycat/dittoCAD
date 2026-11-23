@@ -22,6 +22,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.lifted
 import dittocad.viewport.Camera
 import kotlin.math.roundToInt
 

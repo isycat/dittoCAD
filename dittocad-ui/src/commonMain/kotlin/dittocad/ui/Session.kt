@@ -48,6 +48,7 @@ import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
+import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
@@ -813,7 +814,10 @@ class Session(
             release()
             return
         }
-        if (asked != revision || !followsLinks(result)) shown(next, asked, result, dragging)
+        if (asked != revision) return shown(next, asked, result, dragging)
+        // The numbers the engine solved links to are written as part of the edit shown: what they hold is where it shows.
+        val solved = solvedIn(next, result).also { if (document === next) document = it }
+        if (!followsLinks(result)) shown(solved, asked, result, dragging)
     }
 
     /** Shows [result], the engine's evaluation of [next] asked for as edit [asked] while [dragging] or not. */
@@ -1126,7 +1130,8 @@ class Session(
         // A face that cannot be drawn is named as the user calls it, in the user's words, as every problem is.
         val refused = meshes.values.flatMap { it.second }.map { Names.inProblem(part, it) }
         return PartResult(
-            part,
+            // The part as made: with the numbers the links it holds were solved to, which the window writes into it.
+            part.solvedAs(evaluated),
             document.parametersAbove(part.id),
             evaluated.withProblems(refused),
             scene,
@@ -1338,4 +1343,17 @@ private fun heldGood(made: Map<PartId, Session.PartResult>, held: Map<PartId, Se
         (now.evaluation.problems.isEmpty() && now.evaluation.outcomes.values.none { it is FeatureOutcome.Failed })
     if (made.all { (id, now) -> holds(id, now) }) return made
     return made.mapNotNull { (id, now) -> (if (holds(id, now)) now else held[id])?.let { id to it } }.toMap()
+}
+
+/**
+ * [next] with the numbers [result]'s evaluations solved links to written in, each part as the engine made it: [next]
+ * itself where they solved none. A linked instance and a mirror image are made from their source, which holds them.
+ */
+private fun solvedIn(next: Document, result: Evaluated): Document {
+    // Most results solve nothing: they are looked over without a part list made for each, as many parts each edit has.
+    if (result.parts.values.all { it.evaluation.links.changedNone }) return next
+    val parts = next.parts.map { part ->
+        result.parts[part.id]?.evaluation?.takeIf { part.link == null && !next.isMirrorImage(part.id) }?.let(part::solvedAs) ?: part
+    }
+    return if (parts.indices.all { parts[it] === next.parts[it] }) next else next.copy(parts = parts)
 }

@@ -156,14 +156,14 @@ internal class Simplifier(
      * Joins edges until no vertex joins two of one curve. Each pass finds every such vertex at once and joins those whose
      * edges no join of the same pass has replaced; the rest wait for the next pass, which sees the edges as they are now.
      * A chamfer's Boolean that leaves a few hundred such vertices joins them in a few passes, not one pass each (report
-     * 404). Each join takes one use of an edge away, so it stops within as many.
+     * 404). Each join takes one use of an edge away, so it stops within as many. Only vertices [at] allows are joined.
      */
-    internal fun joinEdges(faces: List<Face>): List<Face> {
+    internal fun joinEdges(faces: List<Face>, at: (Vertex) -> Boolean = { true }): List<Face> {
         val uses = faces.sumOf { face -> face.loops.sumOf { it.coedges.size } }
         var current = faces
         repeat(uses + 1) {
             SimplifierWork.count()
-            val (next, joined) = joinPass(current)
+            val (next, joined) = joinPass(current, at)
             if (joined == 0) return next
             current = next
         }
@@ -171,7 +171,7 @@ internal class Simplifier(
     }
 
     /** One pass of [joinEdges]: the faces with every vertex joined whose edges no join of this pass has replaced, and how many. */
-    private fun joinPass(faces: List<Face>): Pair<List<Face>, Int> {
+    private fun joinPass(faces: List<Face>, at: (Vertex) -> Boolean): Pair<List<Face>, Int> {
         val uses = usesOf(faces)
         val edgesAt = uses.keys
             .flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }
@@ -181,7 +181,7 @@ internal class Simplifier(
         var joined = 0
         var current = faces
         edgesAt.forEach { (vertex, edges) ->
-            if (edges.none { it in replaced } && joinable(edges, uses, vertex)) {
+            if (at(vertex) && edges.none { it in replaced } && joinable(edges, uses, vertex)) {
                 replaceThrough(current, vertex)?.let {
                     current = it
                     replaced += edges

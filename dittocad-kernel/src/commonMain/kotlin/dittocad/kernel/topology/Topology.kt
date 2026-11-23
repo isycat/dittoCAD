@@ -1,5 +1,6 @@
 package dittocad.kernel.topology
 
+import dittocad.kernel.KeptAmong
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.Finding
 import dittocad.kernel.check.Integrals
@@ -330,6 +331,8 @@ internal class FaceWork(face: Face) {
         RoundWork.balls++
         BallAnew.sphereOf(face)
     }
+
+    val sweptAmong = KeptAmong<Swept?>()
 }
 
 /**
@@ -395,6 +398,12 @@ class Face internal constructor(
 
     /** How far each edge strays from the surface ([straysOf]). */
     internal val strays: Map<Edge, Double> get() = work.strays
+
+    /**
+     * The face as a fillet along a curved edge as read among the faces beside it, kept with those faces
+     * ([dittocad.kernel.construct.Rounds]).
+     */
+    internal val sweptAmong: KeptAmong<Swept?> get() = work.sweptAmong
 
     /**
      * How far past its edges' box the face may reach: as far as a file's edge strays off the surface beyond the model

@@ -30,6 +30,7 @@ import dittocad.kernel.geometry.transposed
 import dittocad.kernel.geometry.widened
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.remembered
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.FIT_MARGIN
@@ -38,6 +39,7 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.over
+import kotlin.concurrent.Volatile
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
@@ -118,20 +120,34 @@ object Rounds {
      * a curved edge or a ball or neither, is the face's own, worked out once whichever bodies hold it.
      */
     private class Seen(val neighbours: Map<Edge, List<Face>>, val tolerance: Tolerance, val swept: Boolean) {
-        private val loosely = HashMap<Face, Swept?>()
+        private val read = HashMap<Face, Swept?>()
 
         /**
-         * [face] as a fillet along a curved edge, if such are looked for and it is one: worked out once for the face
-         * ([Face.swept]), or, where a file left an edge of it looser than that reads, once here with its ends read as
-         * nearly as the file laid them ([looseness]).
+         * [face] as a fillet along a curved edge, if such are looked for and it is one ([readAmongNeighbours]), asked
+         * of each face again and again as chains are followed.
          */
-        fun sweptOf(face: Face): Swept? = when {
-            !swept -> null
-            face.edges.none { looseness(it) > Tolerance.DEFAULT.linear } -> face.swept
-            else -> loosely.getOrPut(face) { Swept.of(face, ::looseness) }
-        }.let { read -> read?.takeIf { railsBeside(face, it) == RAILS } ?: rolled.getOrPut(face) { rolledOf(face) } ?: read }
+        fun sweptOf(face: Face): Swept? = read.remembered(face) { readAmongNeighbours(face) }
 
-        private val rolled = HashMap<Face, Swept?>()
+        /**
+         * [face] as a fillet along a curved edge, worked out once for the face among the same faces across its edges,
+         * at the same tolerance, whichever body holds them: each step of a move looks at the body it moves from anew.
+         */
+        private fun readAmongNeighbours(face: Face): Swept? =
+            face.sweptAmong.of(Triple(face.edges.map { neighbours[it].orEmpty() }, tolerance, swept)) { readOf(face) }
+
+        /**
+         * [face] as a fillet along a curved edge: where those are looked for, read by its arcs ([Face.swept]), or, where
+         * a file left an edge of it looser than that reads, with its ends read as nearly as the file laid them
+         * ([looseness]); and where it has not two rails so, by how it rolls between the faces beside it ([rolledOf]).
+         */
+        private fun readOf(face: Face): Swept? {
+            val read = when {
+                !swept -> null
+                face.edges.none { looseness(it) > Tolerance.DEFAULT.linear } -> face.swept
+                else -> Swept.of(face, ::looseness)
+            }
+            return read?.takeIf { railsBeside(face, it) == RAILS } ?: rolledOf(face) ?: read
+        }
 
         /** How many edges of [face], [read] so, are no ends and run smoothly into a face beside it, as a fillet's rails do. */
         private fun railsBeside(face: Face, read: Swept): Int = face.edges.count { edge ->
@@ -154,11 +170,12 @@ object Rounds {
             val onFace = { p: Vec3 -> surface.point(surface.parameters(p)) }
             val middle = onFace(edges.map { it.midpoint }.reduce(Vec3::plus) / edges.size.toDouble())
             val bend = surface.bending(middle).takeIf { it.runs && it.sharpest != 0.0 }
-            val rails = edges.mapNotNull { edge ->
+            // Its rails are looked for only where it bends as a round does.
+            val rails = bend?.let { edges }?.mapNotNull { edge ->
                 val beside = neighbours[edge].orEmpty().firstOrNull { it !== face } ?: return@mapNotNull null
                 val way = edge.curve.derivative((edge.start + edge.end) / 2.0).normalized()
                 (edge to beside).takeIf { fitted(face, beside, edge) && abs(way dot surface.bending(onFace(edge.midpoint)).along) >= ALONG }
-            }.takeIf { it.size == RAILS && it[0].second !== it[1].second }
+            }?.takeIf { it.size == RAILS && it[0].second !== it[1].second }
             if (bend == null || rails == null) return null
             val (a, b) = rails.map { it.second.surface }
             val within = maxOf(tolerance.linear, rails.maxOf { looseness(it.first) })
@@ -169,9 +186,11 @@ object Rounds {
             // A round on an outside edge has its middle line inside, against its normal.
             val convex = abs(abs(a.signedDistance(middle - face.normalAt(middle) * radius)) - radius) <
                 abs(abs(a.signedDistance(middle + face.normalAt(middle) * radius)) - radius)
-            val rolls = { r: Double ->
-                points.all { p ->
-                    val centre = p - face.normalAt(p) * (if (convex) r else -r)
+            // Each point's normal is found once, whatever radius it is asked to roll at; each radius is asked once.
+            val normals = points.map { p -> lazy { face.normalAt(p) } }
+            val rolls = RollsAt { r ->
+                points.indices.all { i ->
+                    val centre = points[i] - normals[i].value * (if (convex) r else -r)
                     abs(abs(a.signedDistance(centre)) - r) <= within && abs(abs(b.signedDistance(centre)) - r) <= within
                 }
             }
@@ -1060,6 +1079,17 @@ object Rounds {
 
     /** How far off a torus's axis a rail's centre may lie, in millimetres. */
     private const val AXIS = 1e-6
+}
+
+/**
+ * Whether a round rolls at each radius asked ([at]), each worked out once: a chain asks each of its members at the
+ * radii of the others again and again. Read by any thread: two asking at once may both work one out.
+ */
+private class RollsAt(private val at: (Double) -> Boolean) : (Double) -> Boolean {
+    @Volatile
+    private var known: Map<Double, Boolean> = emptyMap()
+
+    override fun invoke(radius: Double): Boolean = known[radius] ?: at(radius).also { known = known + (radius to it) }
 }
 
 /**

@@ -10,6 +10,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.lifted
 
 /**
  * An offset being placed, as a drawing tool places a curve: made where the curve [from] was clicked, at [pixel], it

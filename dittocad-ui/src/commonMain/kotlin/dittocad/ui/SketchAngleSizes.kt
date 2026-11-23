@@ -7,6 +7,7 @@ import dittocad.model.document.SketchDefinition
 import dittocad.model.evaluation.AngleArms
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.angleArms
+import dittocad.model.evaluation.lifted
 import dittocad.viewport.Annotation
 
 /** The two ends of [line] as solved; null where either is not there. */

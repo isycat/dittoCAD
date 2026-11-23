@@ -1,5 +1,6 @@
 package dittocad.kernel
 
+import dittocad.kernel.boolean.BooleanWork
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
@@ -55,6 +56,9 @@ private const val CELLS = 23_800L
 
 /** The most searches for a flank's nearest point, a quarter above the 21,690 taken: 74,553 before a curve's points kept parameters. */
 private const val SEARCHES = 27_000L
+
+/** The most turns of nearest points chased along slides, twice the 8 taken. */
+private const val SLIDE_TURNS = 16L
 
 private fun helix(radius: Double, lift: Double, turns: Int = TURNS): BSplineCurve = (PER_TURN * turns).let { pieces ->
     BSplineCurve(
@@ -124,6 +128,24 @@ class ThreadInBoreTest {
         assertTrue(abs(whole - parts) <= 1e-6 * whole, "the thread's two parts hold $parts of its $whole")
         assertTrue(looked <= CELLS, "the searches looked at $looked cells")
         assertTrue(searches <= SEARCHES, "the flanks' nearest points were searched for $searches times")
+    }
+
+    /**
+     * Where a curve of the bore's passes a vertex of the thread off by more than the tolerance, whether it stops there is
+     * told by the edges whose crossings slide along them that far: only a slide further than the tolerance may hold it,
+     * the furthest first, and a chase of nearest points that comes back to where it started ends there. Every slide
+     * there was chased its twenty-four turns: 192 turns, 8 now.
+     */
+    @Test
+    fun aThreadIsCutByItsBoreChasingFewSlides() {
+        val ridge = threadRidge()
+        val drill = cylinder(BORE, HEIGHT + 2.0, Frame(Vec3(0.0, 0.0, -1.0), Vec3.X, Vec3.Y))
+        val block = Booleans.subtract(box(BLOCK, BLOCK, HEIGHT, Vec3(-BLOCK / 2, -BLOCK / 2, 0.0)), drill).orThrow()
+        val before = BooleanWork.slideTurns
+        Booleans.intersect(block, ridge).orThrow()
+        Booleans.intersect(drill, ridge).orThrow()
+        val turns = BooleanWork.slideTurns - before
+        assertTrue(turns <= SLIDE_TURNS, "the slides were chased for $turns turns")
     }
 
     /**

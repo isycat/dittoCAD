@@ -140,6 +140,15 @@ internal object BooleanWork {
     fun arranged(count: Int) {
         faces += count
     }
+
+    /** The turns of nearest points taken to tell whether a curve comes by an edge a crossing slides along: counted, never timed. */
+    @Volatile
+    var slideTurns = 0L
+        private set
+
+    fun turned() {
+        slideTurns++
+    }
 }
 
 /** Where a split face of one operand lies relative to the other operand. */

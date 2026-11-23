@@ -10,7 +10,7 @@ solid 10709.face12	-0.05	OK	14300
 solid 10709.face12	0.05	OK	8100
 solid 10709.face13	-0.05	OK	12000
 solid 10709.face13	0.05	OK	13700
-solid 10709.face14	-0.05	NO	28000
+solid 10709.face14	-0.05	OK	28000
 solid 10709.face14	0.05	OK	6900
 solid 10709.face15	-0.05	OK	9900
 solid 10709.face15	0.05	OK	7900
@@ -22,7 +22,7 @@ solid 10709.face18	-0.05	OK	36700
 solid 10709.face18	0.05	OK	22600
 solid 10709.face19	-0.05	OK	100
 solid 10709.face19	0.05	OK	300
-solid 10709.face2	-0.05	NO	11500
+solid 10709.face2	-0.05	OK	11500
 solid 10709.face2	0.05	OK	5500
 solid 10709.face20	-0.05	OK	800
 solid 10709.face20	0.05	OK	400
@@ -52,11 +52,11 @@ solid 10709.face4	-0.05	OK	8400
 solid 10709.face4	0.05	OK	9200
 solid 10709.face5	-0.05	NO	6400
 solid 10709.face5	0.05	OK	11600
-solid 10709.face6	-0.05	NO	29700
+solid 10709.face6	-0.05	OK	29700
 solid 10709.face6	0.05	OK	14500
 solid 10709.face7	-0.05	OK	22000
 solid 10709.face7	0.05	OK	9900
-solid 10709.face8	-0.05	NO	19400
+solid 10709.face8	-0.05	OK	19400
 solid 10709.face8	0.05	OK	3700
 solid 10709.face9	-0.05	NO	700
 solid 10709.face9	0.05	OK	4000

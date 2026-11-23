@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
+import dittocad.model.evaluation.lifted
 import dittocad.viewport.Camera
 
 /**

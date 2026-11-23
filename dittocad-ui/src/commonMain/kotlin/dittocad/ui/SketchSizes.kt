@@ -12,6 +12,7 @@ import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.SolvedSketch
+import dittocad.model.evaluation.lifted
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
 import kotlin.math.abs
@@ -156,7 +157,7 @@ private fun measuredLength(line: SketchCurve.Line, sketch: SketchDefinition, sol
     val annotation = Annotation.Span(
         lifted(frame, a),
         lifted(frame, b),
-        aside(frame, a, b, middleOf(solved)),
+        aside(frame, a, b, solved.geometry.middle),
         Units.onModel.length(length),
         label = at?.let { lifted(frame, middle + Vec2(it.x, it.y)) },
     )

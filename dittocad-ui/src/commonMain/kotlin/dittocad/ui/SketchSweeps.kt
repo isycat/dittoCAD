@@ -6,6 +6,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.PathReference
 import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchFeature
+import dittocad.model.evaluation.lifted
 import kotlin.math.abs
 
 /**
