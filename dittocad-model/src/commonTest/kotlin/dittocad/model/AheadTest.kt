@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.code.kotlin.KotlinScripts
 import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepSolid
 import dittocad.kernel.Tasks
@@ -7,6 +8,10 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.Axis
+import dittocad.model.document.CodeFeature
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Cutting
+import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
@@ -23,6 +28,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchCurveId
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SketchPlane
 import dittocad.model.document.SketchPoint
 import dittocad.model.document.SketchPointId
 import dittocad.model.evaluation.Evaluation
@@ -47,7 +53,10 @@ class AheadTest {
      * [plates] plates side by side, 30 apart along y, each a volume of its own with a hole through it and a pattern of
      * that hole, 4 holes a plate: plate k is feature 3k + 1, its hole 3k + 2 and its pattern 3k + 3.
      */
-    private fun plates(plates: Int = 4): Part = (0 until plates).fold(Part()) { part, k ->
+    private fun plates(plates: Int = 4): Part = (0 until plates).fold(Part(), ::withPlate)
+
+    /** [part] with plate k, its hole and its pattern of that hole added. */
+    private fun withPlate(part: Part, k: Int): Part {
         val plate = ExtrudeFeature(
             ProfileDefinition.Rectangle("34 mm", "20 mm"),
             "10 mm",
@@ -60,7 +69,7 @@ class AheadTest {
             operation = Operation.Cut(),
         )
         val (holed, cut) = part.adding("plate ${k + 1}", plate).first.adding("hole ${k + 1}", hole)
-        holed.adding("holes ${k + 1}", PatternFeature(cut, Placement.Along(Axis.X, "8 mm"), "4", Operation.Cut())).first
+        return holed.adding("holes ${k + 1}", PatternFeature(cut, Placement.Along(Axis.X, "8 mm"), "4", Operation.Cut())).first
     }
 
     /** A slot along y, 4 wide and 40 long from [from], cut through whatever it meets. */
@@ -186,6 +195,45 @@ class AheadTest {
         val evaluator = Evaluator(tasks = Backwards)
         assertAsOnOneProcessor(part, evaluator.evaluate(part))
         assertTrue(evaluator.computedAhead > 0)
+    }
+
+    /** A script's block standing apart from every plate, at x = 100. */
+    private val scriptBlock = CodeFeature(
+        """val made by volume(box(10.mm, 10.mm, 10.mm))""",
+        origin = listOf("100 mm", "0 mm", "0 mm"),
+    )
+
+    /** A cutting plane across the first plate alone, at y = 5, listed after every plate. */
+    private val acrossTheFirst = ConstructionFeature(Datum.Plane(SketchPlane.XZ, listOf("0 mm", "5 mm", "0 mm")), Cutting())
+
+    @Test
+    fun aPartWithAScriptMakesItsOtherChainsAhead() {
+        val part = plates().adding("script", scriptBlock).first
+        val evaluator = Evaluator(scripts = KotlinScripts(), tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertTrue(evaluator.computedAhead >= part.features.size - 1, "every plate's step made ahead: ${evaluator.computedAhead}")
+        assertEquals(1, evaluator.computations - evaluator.computedAhead, "the script alone left to the evaluation in order")
+        assertEquals(made(Evaluator(scripts = KotlinScripts()).evaluate(part)), made(evaluation))
+    }
+
+    @Test
+    fun aPartWithACuttingPlaneMakesItsChainsAheadAndThePlaneInOrder() {
+        val part = plates().adding("across", acrossTheFirst).first
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertTrue(evaluator.computedAhead >= part.features.size - 1, "every plate's step made ahead: ${evaluator.computedAhead}")
+        assertEquals(1, evaluator.computations - evaluator.computedAhead, "the cutting plane alone left to the evaluation in order")
+        assertAsOnOneProcessor(part, evaluation)
+    }
+
+    @Test
+    fun whatIsListedAfterACuttingPlaneIsLeftToTheOrder() {
+        // A fifth plate, its hole and its pattern after the plane: the plane may cut whatever it meets, so the steps after it wait for it.
+        val part = withPlate(plates().adding("across", acrossTheFirst).first, 4)
+        val evaluator = Evaluator(tasks = Backwards)
+        val evaluation = evaluator.evaluate(part)
+        assertEquals(4, evaluator.computations - evaluator.computedAhead, "the plane and the three steps after it")
+        assertAsOnOneProcessor(part, evaluation)
     }
 
     /** [count] elements, each a plate of its own with a hole through it and a pattern of that hole, 30 apart along y. */

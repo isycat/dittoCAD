@@ -9,14 +9,14 @@ import dittocad.viewport.Camera
 import kotlin.math.abs
 
 /**
- * [size] of [feature] as the viewport shows it in [aim]'s view: where it was dragged to, where it was, and dragged on by
- * its text to wherever it reads best, which [feature] keeps by the size's key, so it stays there.
+ * [size] of [feature] as the viewport shows it: where it was dragged to, where it was, and dragged on by its text to
+ * wherever it reads best, which [feature] keeps by the size's key, so it stays there.
  */
-internal fun Session.movable(feature: Feature, size: DrivenSize, aim: Aim): DrivenSize {
+internal fun Session.movable(feature: Feature, size: DrivenSize): DrivenSize {
     val anchor = anchorOf(size.annotation) ?: return size
     val annotation = feature.sizesAt[size.key]?.let { labelledAt(size.annotation, anchor + Vec3(it.x, it.y, it.z)) } ?: size.annotation
-    val move = SizeMove(start = ::beginGesture, end = ::endGesture, to = { pixel ->
-        onPlaneFacing(aim.camera, anchor, pixel, aim.size)?.let { point ->
+    val move = SizeMove(start = ::beginGesture, end = ::endGesture, to = { pixel, camera, image ->
+        onPlaneFacing(camera, anchor, pixel, image)?.let { point ->
             val off = point - anchor
             update(feature.id) { it.copy(sizesAt = it.sizesAt + (size.key to SizeAt(off.x, off.y, off.z))) }
         }

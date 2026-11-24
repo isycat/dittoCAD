@@ -27,14 +27,14 @@ class MovedSizesTest {
     fun aVolumesSizeDraggedByItsTextStaysWhereItWasPutAndOneUndoPutsItBack() {
         val aim = aim()
         val before = sample.part.feature(plate).definition
-        val moved = sample.movable(sample.part.feature(plate), distance(aim), aim)
+        val moved = sample.movable(sample.part.feature(plate), distance(aim))
         val move = assertNotNull(moved.move, "every size of a volume can be dragged")
         move.start()
-        move.to(Offset(DRAG_X, DRAG_Y))
-        move.to(Offset(TO_X, TO_Y))
+        move.to(Offset(DRAG_X, DRAG_Y), aim.camera, aim.size)
+        move.to(Offset(TO_X, TO_Y), aim.camera, aim.size)
         move.end()
         assertTrue("Distance" in sample.part.feature(plate).sizesAt, "kept with the plate")
-        val again = sample.movable(sample.part.feature(plate), distance(aim), aim)
+        val again = sample.movable(sample.part.feature(plate), distance(aim))
         val label = assertNotNull((again.annotation as Annotation.Span).label, "shown where it was put")
         val pixel = assertNotNull(aim.camera.project(label, WIDTH, HEIGHT)).pixel
         assertEquals(TO_X.toDouble(), pixel.x, 1e-6)

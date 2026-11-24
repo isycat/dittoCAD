@@ -791,7 +791,14 @@ internal class Arrangement(
         // A piece's curve that runs on past its surface's crease, beside the point the surface closes to, comes by a vertex
         // out there that is none of its own.
         val held = reachOf(vertex)
-        if ((curve as? IntersectionCurve)?.runsOnPast(vertex.position, held) == true) return emptyList()
+        // A vertex further off either surface than the curve may pass it is passed by too, and the curve is not followed
+        // to it: a blend cutter's ruled lid round a corner, carried on past its rulings' reach towards the corner's axis,
+        // narrows to a point there that Newton's steps do not settle near, and its curve with a floor round was lost there.
+        val passed = (curve as? IntersectionCurve)?.let { traced ->
+            traced.runsOnPast(vertex.position, held) ||
+                listOf(face, other).any { abs(it.surface.signedDistance(vertex.position)) > held * PASSED_BY }
+        } ?: false
+        if (passed) return emptyList()
         val t = curve.parameter(vertex.position)
         val near = curve.point(t)
         val off = near.distanceTo(vertex.position)
@@ -916,6 +923,9 @@ internal fun disambiguated(faces: List<Face>): List<Face> = faces.groupBy { it.n
 
 /** How many times as far as a file's edge lies off its faces a curve where they meet another passes its crossing. */
 private const val TANGENT_REACH = 4.0
+
+/** How many times further off a surface than a curve may pass a vertex the vertex lies where it is passed by: its distance is a surface's own measure. */
+private const val PASSED_BY = 2.0
 
 /**
  * How many tolerances off a corner a vertex of the other solid is looked for as standing at it ([Arrangement]): where

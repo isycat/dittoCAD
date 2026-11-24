@@ -46,7 +46,7 @@ class HandleTapInToolTest {
         assertNull(session.inputUnderHandle(extrusion, under), "a tap on the arrow there is the arrow's")
         session.tapped(maker, listOf(arrow))
         val aim = Aim(session.view.shown, Picking(session.view.shown), session.view.camera, WIDE to HIGH, SNAP)
-        val (sizes, set) = typableSizes(session, aim, overOf(session, aim), LABEL, handlesShown(session))
+        val (sizes, set) = typableSizes(session, aim, overOf(session, aim), LABEL)
         val distance = assertNotNull(sizes.firstOrNull { it.key == session.view.editingSize }, "the distance opens to type")
         set(distance, "30 mm")
         assertEquals("30 mm", (session.part.feature(extrusion).definition as ExtrudeFeature).distance)

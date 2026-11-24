@@ -52,7 +52,10 @@ internal class FacesMade(
     val stackDepth: Int = trees.maxOf { it.stackDepth }
 
     /** Where in the mesh [entry]'s face is; -1 where it is gone. */
-    fun placeOf(entry: Int): Int = if (entry < base.size) placeOf?.get(entry) ?: base.at[entry] else checkNotNull(come).at[entry - base.size]
+    fun placeOf(entry: Int): Int = when {
+        entry < base.size -> placeOf?.get(entry) ?: base.at[entry]
+        else -> checkNotNull(come).at[entry - base.size]
+    }
 
     /** [entry]'s face's mesh; null where it is gone. */
     fun meshOf(entry: Int): FaceMesh? = when {
@@ -127,7 +130,11 @@ internal class FacesMade(
             var order = 0
             faces.forEachIndexed { index, face -> if (face.positions.isNotEmpty()) orderOf[index] = order++ }
             val layer = come.takeIf { it.isNotEmpty() }?.let { anew ->
-                FaceLayer(anew.toIntArray(), anew.map { faces[it] }, anew.map { faces[it].positions.also { points -> work.add(points.size) }.let(::boundsOf) })
+                FaceLayer(
+                    anew.toIntArray(),
+                    anew.map { faces[it] },
+                    anew.map { faces[it].positions.also { points -> work.add(points.size) }.let(::boundsOf) },
+                )
             }
             return FacesMade(base, placeOf, orderOf, layer)
         }
@@ -138,7 +145,8 @@ internal class FacesMade(
             placeOf.forEachIndexed { entry, at -> if (at >= 0) entryAt[at] = entry }
             val at = faces.indices.filter { faces[it].positions.isNotEmpty() }.toIntArray()
             val bounds = at.map { index ->
-                entryAt[index].takeIf { it >= 0 }?.let { base.bounds[it] } ?: faces[index].positions.also { work.add(it.size) }.let(::boundsOf)
+                entryAt[index].takeIf { it >= 0 }?.let { base.bounds[it] }
+                    ?: faces[index].positions.also { work.add(it.size) }.let(::boundsOf)
             }
             val trees = Array(at.size) { entryAt[at[it]].takeIf { entry -> entry >= 0 }?.let { entry -> base.triangleTrees[entry] } }
             return FacesMade(FaceLayer(at, at.map { faces[it] }, bounds, trees))

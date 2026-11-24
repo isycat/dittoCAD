@@ -98,7 +98,7 @@ class EveryHandleTypedTest {
             handles.mapNotNull { handle ->
                 session.tapped(maker, listOf(handle))
                 val aim = Aim(session.view.shown, Picking(session.view.shown), session.view.camera, WIDE to HIGH, SNAP)
-                val (sizes, set) = typableSizes(session, aim, overOf(session, aim), LABEL, handlesShown(session))
+                val (sizes, set) = typableSizes(session, aim, overOf(session, aim), LABEL)
                 val size = sizes.firstOrNull { it.key == session.view.editingSize }
                     ?: return@mapNotNull "$what, ${handle.name}: no size opens"
                 val now = lengthOf(size.expression, session.evaluation.parameters.inScope)

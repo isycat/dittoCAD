@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Framed
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.NormalFoot
@@ -25,6 +26,7 @@ import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.closedSideSweep
 import dittocad.kernel.geometry.closings
+import dittocad.kernel.geometry.framed
 import dittocad.kernel.geometry.monotoneRoot
 import dittocad.kernel.geometry.perThread
 import dittocad.kernel.geometry.splineBase
@@ -147,18 +149,45 @@ internal data class Integrals(
     }
 }
 
-/** The divergence theorem with the fields `p / 3` for volume and `x² / 2`, `y² / 2`, `z² / 2` for the moment. */
-private fun Face.integrands(uv: Vec2): Integrals {
-    val (du, dv) = surface.derivatives(uv)
-    val element = du cross dv
-    val p = surface.point(uv)
-    val area = if (forward) element.length else -element.length
-    return Integrals(
-        volume = (p dot element) / SPACE_DIMENSIONS,
-        area = area,
-        moment = Vec3(p.x * p.x * element.x, p.y * p.y * element.y, p.z * p.z * element.z) / 2.0,
-        surfaceMoment = p * area,
-    )
+/** The integrands at the parameters [at] gives ([FaceIntegrand]). */
+private fun Face.integrand(at: ParametersAt): Integrand = FaceIntegrand(this, at)
+
+/**
+ * The divergence theorem with the fields `p / 3` for volume and `x² / 2`, `y² / 2`, `z² / 2` for the moment, at the
+ * parameters [at] gives on [face]'s surface. Worked out number by number into the point a rule sums ([AtPoint]): a
+ * face is summed at thousands of points, and the vectors and integrals each made were a fifth of a clash search's garbage.
+ */
+private class FaceIntegrand(private val face: Face, private val at: ParametersAt) : Integrand {
+    private val frame = DoubleArray(Framed.SIZE)
+
+    override fun invoke(t: Double): Integrals = AtPoint().also { into(t, it) }.integrals
+
+    override fun into(t: Double, point: AtPoint) {
+        face.surface.framed(at.u(t), at.v(t), frame)
+        val px = frame[Framed.POINT]
+        val py = frame[Framed.POINT + 1]
+        val pz = frame[Framed.POINT + 2]
+        val ux = frame[Framed.ALONG_U]
+        val uy = frame[Framed.ALONG_U + 1]
+        val uz = frame[Framed.ALONG_U + 2]
+        val vx = frame[Framed.ALONG_V]
+        val vy = frame[Framed.ALONG_V + 1]
+        val vz = frame[Framed.ALONG_V + 2]
+        val ex = uy * vz - uz * vy
+        val ey = uz * vx - ux * vz
+        val ez = ux * vy - uy * vx
+        val length = sqrt(ex * ex + ey * ey + ez * ez)
+        val area = if (face.forward) length else -length
+        point.volume = (px * ex + py * ey + pz * ez) / SPACE_DIMENSIONS
+        point.area = area
+        point.mx = px * px * ex / 2.0
+        point.my = py * py * ey / 2.0
+        point.mz = pz * pz * ez / 2.0
+        point.sx = px * area
+        point.sy = py * area
+        point.sz = pz * area
+        point.sweep = 0.0
+    }
 }
 
 /**
@@ -262,7 +291,7 @@ private fun Face.closedSides(loop: Loop, base: Double): Integrals {
         val (before, after) = surface.parameters(at - coming) to surface.parameters(at + leaving)
         val sweep = closedSideSweep(before.x, after.x, (before.y > side.level) == forward, period)
         sum + acrossFrom(before.x, before.x + sweep, SIXTEEN_POINT) { u ->
-            acrossFrom(base, side.level, EIGHT_POINT) { v -> integrands(Vec2(u, v)) }
+            acrossFrom(base, side.level, EIGHT_POINT, integrand(ParametersAt.alongV(u)))
         }
     }
 }
@@ -455,9 +484,8 @@ private fun Surface.footRate(uv: Vec2, point: Vec3, rate: Vec3): Vec2? {
     val across = su cross sv
     val off = if (across.length == 0.0) 0.0 else (point - point(uv)) dot across.normalized()
     if (abs(off) <= ON_SURFACE) return null
-    val normalAt = { at: Vec2 -> derivatives(at).let { (u, v) -> (u cross v).normalized() } }
-    val nu = (normalAt(Vec2(uv.x + NORMAL_STEP, uv.y)) - normalAt(Vec2(uv.x - NORMAL_STEP, uv.y))) / (2 * NORMAL_STEP)
-    val nv = (normalAt(Vec2(uv.x, uv.y + NORMAL_STEP)) - normalAt(Vec2(uv.x, uv.y - NORMAL_STEP))) / (2 * NORMAL_STEP)
+    val nu = normalRate(Vec2(uv.x + NORMAL_STEP, uv.y), Vec2(uv.x - NORMAL_STEP, uv.y))
+    val nv = normalRate(Vec2(uv.x, uv.y + NORMAL_STEP), Vec2(uv.x, uv.y - NORMAL_STEP))
     val (a, b) = (su dot su) + off * (nu dot su) to (sv dot su) + off * (nv dot su)
     val (c, d) = (su dot sv) + off * (nu dot sv) to (sv dot sv) + off * (nv dot sv)
     val det = a * d - b * c
@@ -468,12 +496,50 @@ private fun Surface.footRate(uv: Vec2, point: Vec3, rate: Vec3): Vec2? {
 // The step in a surface's parameters its normal's rate is measured across.
 private const val NORMAL_STEP = 1e-6
 
+private const val COORDINATES = 3
+
+/**
+ * How the unit normal, the derivatives crossed, changes from [behind] to [ahead], over the [NORMAL_STEP] each lies off the
+ * parameters between: worked number by number, as at every point of every edge of a face its foot's rate is asked.
+ */
+private fun Surface.normalRate(ahead: Vec2, behind: Vec2): Vec3 {
+    val frame = DoubleArray(Framed.SIZE)
+    val normals = DoubleArray(2 * COORDINATES)
+    unitNormal(ahead, frame, normals, 0)
+    unitNormal(behind, frame, normals, COORDINATES)
+    val step = 2 * NORMAL_STEP
+    return Vec3(
+        (normals[0] - normals[COORDINATES]) / step,
+        (normals[1] - normals[COORDINATES + 1]) / step,
+        (normals[2] - normals[COORDINATES + 2]) / step,
+    )
+}
+
+/** The derivatives at [uv] crossed and made a unit long, as [Vec3.normalized] does, written into [into] from [at], read by way of [frame]. */
+private fun Surface.unitNormal(uv: Vec2, frame: DoubleArray, into: DoubleArray, at: Int) {
+    framed(uv.x, uv.y, frame)
+    val ux = frame[Framed.ALONG_U]
+    val uy = frame[Framed.ALONG_U + 1]
+    val uz = frame[Framed.ALONG_U + 2]
+    val vx = frame[Framed.ALONG_V]
+    val vy = frame[Framed.ALONG_V + 1]
+    val vz = frame[Framed.ALONG_V + 2]
+    val x = uy * vz - uz * vy
+    val y = uz * vx - ux * vz
+    val z = ux * vy - uy * vx
+    val length = sqrt(x * x + y * y + z * z)
+    require(length > 0.0) { "a zero vector has no direction" }
+    into[at] = x / length
+    into[at + 1] = y / length
+    into[at + 2] = z / length
+}
+
 /** `H` at [uv] from [base], by a rule across the surface. */
 private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?): Integrals = when {
-    surface.linearInV -> gauss(base, uv.y, TWO_POINT) { v -> integrands(Vec2(uv.x, v)) }
+    surface.linearInV -> gauss(base, uv.y, TWO_POINT, integrand(ParametersAt.alongV(uv.x)))
     patch != null -> between(patch.breaksV, base, uv.y).zipWithNext()
-        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(exactAlongV(patch), low, high) { v -> Vec2(uv.x, v) } }
-    else -> acrossFrom(base, uv.y, EIGHT_POINT) { v -> integrands(Vec2(uv.x, v)) }
+        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(exactAlongV(patch), low, high, ParametersAt.alongV(uv.x)) }
+    else -> acrossFrom(base, uv.y, EIGHT_POINT, integrand(ParametersAt.alongV(uv.x)))
 }
 
 /**
@@ -499,7 +565,7 @@ private const val EIGHT_POINT_EXACT_DEGREE = 4
  * it is halved until two rules agree to [HALF_AGREED].
  */
 private fun Face.acrossPiece(polynomial: Boolean, low: Double, high: Double, at: ParametersAt): Integrals =
-    pieceSum(polynomial, low, high) { integrands(at(it)) }
+    pieceSum(polynomial, low, high, integrand(at))
 
 /** [f] summed from [low] to [high] within one piece of a patch: by the 8-point rule where it sums the patch exactly that way. */
 private fun pieceSum(polynomial: Boolean, low: Double, high: Double, f: Integrand): Integrals =
@@ -571,7 +637,7 @@ private fun Face.roundTurns(crossing: Crossing): Integrals = crossing.turned.fol
     sum + between(patch.breaksV, crossing.level, closes).zipWithNext().fold(Integrals.ZERO) { along, (low, high) ->
         along + pieceSum(exactAlongV(patch), low, high) { v ->
             patch.breaksU.zipWithNext().fold(Integrals.ZERO) { round, (from, to) ->
-                round + acrossPiece(exactAlongU(patch), from, to) { u -> Vec2(u, v) }
+                round + acrossPiece(exactAlongU(patch), from, to, ParametersAt.alongU(v))
             }
         }
     } * turns.toDouble()
@@ -614,7 +680,7 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
         } else {
             between(patch.breaksU, crossing.base, drawn(passing.t, uv.x), patch.periodU).zipWithNext()
                 .fold(Integrals.ZERO) { inner, (low, high) ->
-                    inner + acrossPiece(exactAlongU(patch), low, high) { u -> Vec2(u, uv.y) }
+                    inner + acrossPiece(exactAlongU(patch), low, high, ParametersAt.alongU(uv.y))
                 } * -vRate
         }
     }
@@ -690,7 +756,7 @@ private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean):
                 val width = torus.minor * (torus.major + torus.minor * cos(uv.y)) * (u - from)
                 Integrals(0.0, (if (forward) width else -width) * -vRate, Vec3.ZERO)
             }
-            else -> acrossFrom(from, u, EIGHT_POINT) { s -> integrands(Vec2(s, uv.y)) } * -vRate
+            else -> acrossFrom(from, u, EIGHT_POINT, integrand(ParametersAt.alongU(uv.y))) * -vRate
         }
     }
 }
@@ -878,10 +944,12 @@ private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Int
     val mid = (a + b) * 0.5
     val sum = Adding()
     val sizes = Adding()
+    val above = AtPoint()
+    val below = AtPoint()
     for (node in rule.indices) {
         val (x, w) = rule[node]
-        val above = f(mid + half * x)
-        val below = f(mid - half * x)
+        f.into(mid + half * x, above)
+        f.into(mid - half * x, below)
         sum.add(above, below, w)
         sizes.addSizes(above, below, w)
     }
@@ -933,9 +1001,13 @@ private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Int
     val half = (b - a) * 0.5
     val mid = (a + b) * 0.5
     val sum = Adding()
+    val above = AtPoint()
+    val below = AtPoint()
     for (node in rule.indices) {
         val (x, w) = rule[node]
-        sum.add(f(mid + half * x), f(mid - half * x), w)
+        f.into(mid + half * x, above)
+        f.into(mid - half * x, below)
+        sum.add(above, below, w)
     }
     return sum.times(half)
 }
@@ -943,11 +1015,54 @@ private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Int
 /** An integrand along one parameter, asked with the number itself: a function type boxed every parameter it was asked at. */
 private fun interface Integrand {
     operator fun invoke(t: Double): Integrals
+
+    /** What it gives at [t], written into [point]. */
+    fun into(t: Double, point: AtPoint) = point.set(invoke(t))
 }
 
-/** Where along a piece a parameter is on its face's surface, asked with the number itself, as an [Integrand] is. */
-private fun interface ParametersAt {
-    operator fun invoke(t: Double): Vec2
+/** What an [Integrand] gives at one point, number by number, written in place by the rule that sums it. */
+private class AtPoint {
+    var volume = 0.0
+    var area = 0.0
+    var mx = 0.0
+    var my = 0.0
+    var mz = 0.0
+    var sx = 0.0
+    var sy = 0.0
+    var sz = 0.0
+    var sweep = 0.0
+
+    fun set(integrals: Integrals) {
+        volume = integrals.volume
+        area = integrals.area
+        mx = integrals.moment.x
+        my = integrals.moment.y
+        mz = integrals.moment.z
+        sx = integrals.surfaceMoment.x
+        sy = integrals.surfaceMoment.y
+        sz = integrals.surfaceMoment.z
+        sweep = integrals.sweep
+    }
+
+    val integrals: Integrals get() = Integrals(volume, area, Vec3(mx, my, mz), Vec3(sx, sy, sz), sweep)
+}
+
+/**
+ * Where along a piece a parameter is on its face's surface: u runs with it and v is [held] there, or the other way
+ * round ([runsU]). Asked with the number itself, as an [Integrand] is, for both parameters as numbers.
+ */
+private class ParametersAt private constructor(private val runsU: Boolean, private val held: Double) {
+    fun u(t: Double): Double = if (runsU) t else held
+
+    fun v(t: Double): Double = if (runsU) held else t
+
+    companion object {
+        /** u running, v held at [v]. */
+        fun alongU(v: Double) = ParametersAt(true, v)
+
+        /** v running, u held at [u]. */
+        fun alongV(u: Double) = ParametersAt(false, u)
+    }
 }
 
 /**
@@ -967,25 +1082,25 @@ private class Adding {
     private var sweep = 0.0
 
     /** Adds [above] and [below] weighed by [w]: the sum + (above + below) * w. */
-    fun add(above: Integrals, below: Integrals, w: Double) {
+    fun add(above: AtPoint, below: AtPoint, w: Double) {
         volume += (above.volume + below.volume) * w
         area += (above.area + below.area) * w
-        mx += (above.moment.x + below.moment.x) * w
-        my += (above.moment.y + below.moment.y) * w
-        mz += (above.moment.z + below.moment.z) * w
-        sx += (above.surfaceMoment.x + below.surfaceMoment.x) * w
-        sy += (above.surfaceMoment.y + below.surfaceMoment.y) * w
-        sz += (above.surfaceMoment.z + below.surfaceMoment.z) * w
+        mx += (above.mx + below.mx) * w
+        my += (above.my + below.my) * w
+        mz += (above.mz + below.mz) * w
+        sx += (above.sx + below.sx) * w
+        sy += (above.sy + below.sy) * w
+        sz += (above.sz + below.sz) * w
         sweep += (above.sweep + below.sweep) * w
     }
 
     /** Adds the sizes of [above] and [below] weighed by [w]: the sizes + (above.sizes + below.sizes) * w. */
-    fun addSizes(above: Integrals, below: Integrals, w: Double) {
+    fun addSizes(above: AtPoint, below: AtPoint, w: Double) {
         volume += (abs(above.volume) + abs(below.volume)) * w
         area += (abs(above.area) + abs(below.area)) * w
-        mx += (abs(above.moment.x) + abs(below.moment.x)) * w
-        my += (abs(above.moment.y) + abs(below.moment.y)) * w
-        mz += (abs(above.moment.z) + abs(below.moment.z)) * w
+        mx += (abs(above.mx) + abs(below.mx)) * w
+        my += (abs(above.my) + abs(below.my)) * w
+        mz += (abs(above.mz) + abs(below.mz)) * w
     }
 
     /** What is summed, times [factor]. */

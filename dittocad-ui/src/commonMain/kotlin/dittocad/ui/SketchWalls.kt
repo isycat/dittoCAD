@@ -32,23 +32,27 @@ import kotlin.math.sqrt
 /**
  * The handles of the walls an extrusion sweeps from [sketch]'s regions [regions] (all where null), as [solved] has them,
  * each drawn [halfway] up the sweep: a straight wall's along its way out of the region, a round one's out from its
- * axis, on the side [seen] where it is a whole circle. Dragging one changes what in the sketch places that wall, the
+ * axis, on the side [seen] gives for each view where it is a whole circle ([Handle.turning]). Dragging one changes what in the sketch places that wall, the
  * least of the sketch's sizes that moves it alone, else the curve itself where it is free to move, so the sketch and
  * everything made from it follow; one its constraints hold says so.
  */
-internal fun wallHandles(sketch: SketchedProfile, solved: SolvedSketch, regions: List<String>?, halfway: Vec3, seen: () -> Vec3): List<Handle> {
+internal fun wallHandles(
+    sketch: SketchedProfile,
+    solved: SolvedSketch,
+    regions: List<String>?,
+    halfway: Vec3,
+    seen: (right: Vec3, up: Vec3) -> Vec3,
+): List<Handle> {
     val walls = KeptWalls.of(sketch.definition, solved, regions)
     if (walls.isEmpty()) return emptyList()
-    // Asked of the view only where a whole circle's wall needs it: no other wall moves as the view turns.
-    val seenInPlane = { solved.frame.toLocal(solved.frame.origin + seen()).let { Vec2(it.x, it.y) } }
-    val placed = walls.map { it.placed(solved.geometry, seenInPlane) }
+    val placed = walls.map { it.placed(solved.geometry) }
     val moves = WALL_MOVES.of(sketch, solved, placed)
     val counts = HashMap<String, Int>()
     return placed.mapIndexed { index, wall ->
         val kind = wall.kind
         val number = (counts[kind] ?: 0) + 1
         counts[kind] = number
-        wall.handle("$kind side $number", solved.frame, halfway, moves[index])
+        wall.handle("$kind side $number", solved.frame, halfway, moves[index], seen)
     }
 }
 
@@ -65,27 +69,31 @@ internal class SketchedProfile(
 private sealed interface Wall {
     val curve: SketchCurve
 
-    /** The wall placed as [geometry] solves it, its handle on the [seen] side of a whole circle. */
-    fun placed(geometry: SketchGeometry, seen: () -> Vec2): PlacedWall
+    /** The wall placed as [geometry] solves it. */
+    fun placed(geometry: SketchGeometry): PlacedWall
 }
 
 /** A straight wall from a line, the way [out] of the regions, at [middle], the middle of its longest piece. */
 private class StraightWall(override val curve: SketchCurve.Line, val out: Vec2, val middle: Vec2) : Wall {
-    override fun placed(geometry: SketchGeometry, seen: () -> Vec2) = PlacedWall(curve, middle, out, null)
+    override fun placed(geometry: SketchGeometry) = PlacedWall(curve, middle, out, null)
 }
 
-/** A round wall from a circle or an arc, its handle at [at] on the arc, or on a whole circle's seen side. */
+/** A round wall from a circle or an arc, its handle at [at] on the arc, or, where null, on a whole circle's seen side. */
 private class RoundWall(override val curve: SketchCurve, val at: Vec2?) : Wall {
-    override fun placed(geometry: SketchGeometry, seen: () -> Vec2): PlacedWall {
+    override fun placed(geometry: SketchGeometry): PlacedWall {
         val centre = geometry.points.getValue(checkNotNull(curve.centre))
         val radius = geometry.radii.getValue(curve.id)
-        val on = at ?: (centre + seen() * radius)
-        return PlacedWall(curve, on, unit(on - centre), centre)
+        val on = at ?: (centre + ANY_SIDE * radius)
+        return PlacedWall(curve, on, unit(on - centre), centre, radius.takeIf { at == null })
     }
 }
 
-/** A wall where it stands: its handle [at], moving [out]; a round one about [centre]. */
-private class PlacedWall(val curve: SketchCurve, val at: Vec2, val out: Vec2, val centre: Vec2?) {
+/**
+ * A wall where it stands: its handle [at], moving [out]; a round one about [centre]. A whole circle's, [whole] its
+ * radius, has no side of its own: its handle stands on the side the view sees, and it stands out by its radius alone,
+ * as its handle's length is read, from its axis, whichever side that is.
+ */
+private class PlacedWall(val curve: SketchCurve, val at: Vec2, val out: Vec2, val centre: Vec2?, val whole: Double? = null) {
     val kind: String get() = when (curve) {
         is SketchCurve.Line -> "Line"
         is SketchCurve.Circle -> "Circle"
@@ -97,14 +105,24 @@ private class PlacedWall(val curve: SketchCurve, val at: Vec2, val out: Vec2, va
     /** How far the wall stands out as [geometry] solves the sketch, measured where it stands now. */
     fun standing(geometry: SketchGeometry): Double? = when (val curve = curve) {
         is SketchCurve.Line -> geometry.points[curve.start]?.let { a -> geometry.points[curve.end]?.let { b -> ((a + b) * HALF) dot out } }
-        else -> curve.centre?.let(geometry.points::get)?.let { c -> geometry.radii[curve.id]?.let { r -> (c dot out) + r } }
+        else -> geometry.radii[curve.id]?.let { r -> if (whole != null) r else roundStanding(geometry, r) }
     }
 
-    fun handle(name: String, frame: Frame, halfway: Vec3, moves: WallMove): Handle {
-        val at3 = frame.toWorld(Vec3(at.x, at.y, 0.0)) + halfway
-        val direction = frame.x * out.x + frame.y * out.y
+    private fun roundStanding(geometry: SketchGeometry, radius: Double): Double? =
+        curve.centre?.let(geometry.points::get)?.let { c -> (c dot out) + radius }
+
+    /** Its handle, named [name], drawn [halfway] up the sweep of [frame]'s plane; a whole circle's on the side [seen]. */
+    fun handle(name: String, frame: Frame, halfway: Vec3, moves: WallMove, seen: (Vec3, Vec3) -> Vec3): Handle {
         val axis = centre?.let { frame.toWorld(Vec3(it.x, it.y, 0.0)) to frame.z }
-        return Handle(name, at3, direction, moves.length, moves.moves, axis, free = moves.free)
+        val turning = whole?.let { radius ->
+            Turning(checkNotNull(axis).first + halfway, radius, { right, up ->
+                val way = frame.toLocal(frame.origin + seen(right, up)).let { unit(Vec2(it.x, it.y)) }
+                frame.x * way.x + frame.y * way.y
+            })
+        }
+        val (at3, direction) = turning?.placed(HandleSight.NONE)
+            ?: (frame.toWorld(Vec3(at.x, at.y, 0.0)) + halfway to frame.x * out.x + frame.y * out.y)
+        return Handle(name, at3, direction, moves.length, moves.moves, axis, free = moves.free, turning = turning)
     }
 }
 
@@ -215,6 +233,9 @@ private fun sameCircle(piece: Piece.Round, centre: Vec2, radius: Double): Boolea
         abs(piece.radius - radius) <= Tolerance.DEFAULT.linear * maxOf(1.0, radius)
 
 private fun Vec2.length() = sqrt(this dot this)
+
+// Where a whole circle's wall is placed before a view is asked; no measure of it reads it.
+private val ANY_SIDE = Vec2(1.0, 0.0)
 
 private fun unit(v: Vec2): Vec2 = v.length().let { if (it == 0.0) v else v * (1.0 / it) }
 

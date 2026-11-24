@@ -449,6 +449,9 @@ class Session(
     /** The handles the selection shows, found once for what is selected and made, however the view turns. */
     internal val handlesKept = HandlesKept(this)
 
+    /** The sizes the selection shows on the model, found once for what is selected and made, however the view turns. */
+    internal val sizesKept = SizesKept(this)
+
     /** How many times the part's failures were worked out: work, counted. */
     internal var failuresWorkedOut = 0
         private set

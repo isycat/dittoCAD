@@ -73,10 +73,9 @@ class ManyPartsWindowWorkTest {
         val scene = session.view.shown
         val aim = Aim(scene, session.view.picks.pickingOf(scene), overhead, WIDE to HIGH, SNAP)
         val over = overOf(session, aim)
-        val handles = handlesShown(session)
-        val sized = typableSizes(session, aim, over, LABEL_PIXELS, handles)
-        annotationsOf(session, sized.first, over)
-        dragSize(session, sized.first)
+        handlesShown(session)
+        val sized = session.sizesKept.found.at(SizeView(aim.camera, aim.size, aim::visible, over, LABEL_PIXELS))
+        dragSize(session, sized.driven)
     }
 
     private fun steps(parts: Int): Costs {

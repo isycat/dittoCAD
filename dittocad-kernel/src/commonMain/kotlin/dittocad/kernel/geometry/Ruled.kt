@@ -14,8 +14,9 @@ import kotlin.math.sqrt
  * Where a chamfer of [distance] cuts [surface] beside the curve [edge]: in the edge's normal plane at each parameter,
  * the point of the surface at that distance from the edge, on the surface's side of it: along the surface's normal
  * crossed with the edge's direction, times [side]. The parameter is the edge's, so two such curves pair point for point
- * across a chamfer. Beside an edge that neither closes nor ends, as a line, it runs [within] a stretch of the edge's
- * parameter.
+ * across a chamfer. Beside an edge that neither closes nor ends, as a line, or beside part of one that closes, it
+ * runs [within] a stretch of the edge's parameter. Each point is moved [lift] along the surface's normal there: a cut lifted off its face, as the side of
+ * a cutter that carries a chamfer past its faces stands on it.
  */
 class NormalFoot internal constructor(
     val edge: Curve,
@@ -23,11 +24,17 @@ class NormalFoot internal constructor(
     val distance: Double,
     private val side: Double,
     private val within: ClosedFloatingPointRange<Double>? = null,
+    val lift: Double = 0.0,
 ) : Curve {
     override val period: Double? get() = edge.period
 
+    /** This cut moved [by] further along the surface's normal. */
+    internal fun lifted(by: Double) = NormalFoot(edge, surface, distance, side, within, lift + by)
+
+    override fun point(t: Double): Vec3 = foot(t).let { if (lift == 0.0) it else it + surface.gradient(it) * lift }
+
     /** Newton's method on the surface, the normal plane and the sphere of the distance about the edge's point. */
-    override fun point(t: Double): Vec3 {
+    private fun foot(t: Double): Vec3 {
         val centre = edge.point(t)
         val tangent = edge.derivative(t).takeIf { it.length > 0.0 }?.normalized()
             ?: fail(FailureKind.INVALID_INPUT, "a chamfer's edge has no direction at a point", listOf(centre))
@@ -64,21 +71,25 @@ class NormalFoot internal constructor(
 
     /** Differentiating the three conditions: the foot stays on the surface, in the turning normal plane, at the distance. */
     override fun derivative(t: Double): Vec3 {
-        val p = point(t)
+        val p = foot(t)
         val centre = edge.point(t)
         val velocity = edge.derivative(t)
         val speed = velocity.length
         val tangent = velocity / speed
         val turn = edge.curvature(t) * speed
         val rates = Vec3(0.0, -(velocity dot tangent) + ((p - centre) dot turn), -2.0 * ((p - centre) dot velocity))
-        return -solve(surface.gradient(p), tangent, (p - centre) * 2.0, rates)
+        val moving = -solve(surface.gradient(p), tangent, (p - centre) * 2.0, rates)
+        return if (lift == 0.0) moving else moving + surface.hessian(p) * moving * lift
     }
 
     /**
      * The parameter of the edge's point in whose normal plane [p] lies. A B-spline edge's own nearest point stops at its
      * ends, where a cut running on past them does not: there the normal plane is found by Newton's method from it.
      */
-    override fun parameter(p: Vec3): Double {
+    override fun parameter(p: Vec3): Double = if (lift == 0.0) square(p) else nearestLifted(p)
+
+    /** The parameter of the edge's point in whose normal plane [p] lies. */
+    private fun square(p: Vec3): Double {
         val start = edge.parameter(p)
         val spline = edge as? BSplineCurve ?: return start
         return (0 until STEPS).fold(start) { t, _ ->
@@ -88,17 +99,42 @@ class NormalFoot internal constructor(
         }
     }
 
+    /**
+     * The parameter of the lifted cut's point nearest [p], by Newton's method from the edge's normal plane through it on
+     * the offset's share along the tangent, its rate measured across a small change of parameter, kept where the foot
+     * runs: a lifted point need not lie in its edge's normal plane.
+     */
+    private fun nearestLifted(p: Vec3): Double {
+        val off = { t: Double -> (p - point(t)) dot derivative(t).normalized() }
+        var t = held(square(p))
+        for (step in 0 until STEPS) {
+            val value = off(t)
+            if (abs(value) <= SETTLED * (1.0 + p.largestComponent)) break
+            val across = RATE_STEP * (1.0 + abs(t))
+            val rate = (off(t + across) - off(t - across)) / (2 * across)
+            if (rate == 0.0) break
+            t = held(t - value / rate)
+        }
+        return t
+    }
+
     /** Grown by [by], running by its edge's parameter as that grows, the stretch it was given with it. */
     internal fun grown(by: Similarity): GrownCurve? {
         val grownEdge = by.curve(edge) ?: return null
         val grownSurface = by.surface(surface) ?: return null
         val stretch = within?.let { it.start * grownEdge.rate..it.endInclusive * grownEdge.rate }
-        return GrownCurve(NormalFoot(grownEdge.curve, grownSurface, by.length(distance), side, stretch), grownEdge.rate)
+        return GrownCurve(NormalFoot(grownEdge.curve, grownSurface, by.length(distance), side, stretch, by.length(lift)), grownEdge.rate)
     }
 
     // A reflection turns the cross product round; the surface's normal it is taken with moves as it was.
-    override fun transformed(transform: Transform) =
-        NormalFoot(edge.transformed(transform), surface.transformed(transform), distance, if (transform.reflects) -side else side, within)
+    override fun transformed(transform: Transform) = NormalFoot(
+        edge.transformed(transform),
+        surface.transformed(transform),
+        distance,
+        if (transform.reflects) -side else side,
+        within,
+        lift,
+    )
 
     /** Where the foot runs by the edge's parameter: the stretch it was given, a whole turn of a closed curve, or all of a traced one. */
     private val stretch: ClosedFloatingPointRange<Double> by lazy {
@@ -114,12 +150,22 @@ class NormalFoot internal constructor(
         }
     }
 
-    /** Where the foot runs on an edge that does not close, a quarter of its stretch on past either end; null on one that does. */
+    /**
+     * Where the foot runs, a quarter of its stretch on past either end: on an edge that does not close, or over the
+     * stretch it was given of one that does, as a chamfer carried past a seam onto a face that lies beside only part of
+     * the edge's turn; null over a whole turn.
+     */
     internal val open: ClosedFloatingPointRange<Double>? by lazy {
-        stretch.takeIf { edge.period == null }?.let {
+        stretch.takeIf { edge.period == null || within != null }?.let {
             ((it.endInclusive - it.start) * OPEN_REACH).let { past -> it.start - past..it.endInclusive + past }
         }
     }
+
+    /** [u] held where the foot runs, brought first round the turn of a closed edge to the side of it nearer that stretch. */
+    internal fun held(u: Double): Double = open?.let { range ->
+        val near = edge.period?.let { wrapped(u, (range.start + range.endInclusive) / 2 - it / 2, it) } ?: u
+        near.coerceIn(range)
+    } ?: u
 
     /** How far the edge's parameter runs over a whole turn of a closed curve, else over the foot's stretch: what its chords are counted against. */
     internal val reach: Double get() = edge.period ?: (stretch.endInclusive - stretch.start)
@@ -134,16 +180,19 @@ class NormalFoot internal constructor(
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
         (
             other is NormalFoot && edge.coincidesWith(other.edge, tolerance) && abs(distance - other.distance) <= tolerance.linear &&
+                abs(lift - other.lift) <= tolerance.linear &&
                 surface == other.surface
             )
 
-    override fun toString(): String = "NormalFoot($distance from $edge on ${surface::class.simpleName})"
+    override fun toString(): String =
+        "NormalFoot($distance from $edge on ${surface::class.simpleName}${if (lift == 0.0) "" else ", lifted $lift"})"
 
     private companion object {
         const val STEPS = 40
         const val SETTLED = 1e-12
         const val EXTREME_SAMPLES = 128
         const val OPEN_REACH = 0.25
+        const val RATE_STEP = 1e-7
     }
 }
 
@@ -195,9 +244,14 @@ data class Ruled(val first: Curve, val second: Curve) : Surface {
         (du cross beside).normalized()
     }
 
+    // The last point whose parameters were found, with them: a trace asks a point's distance and then its normal.
+    private var located: Pair<Vec3, Vec2>? = null
+
+    override fun parameters(p: Vec3): Vec2 = located?.takeIf { it.first == p }?.second ?: nearest(p).also { located = p to it }
+
     /** Gauss–Newton from the segment through the first curve's nearest parameter. */
-    override fun parameters(p: Vec3): Vec2 {
-        val u = first.parameter(p)
+    private fun nearest(p: Vec3): Vec2 {
+        val u = held(first.parameter(p))
         val start = Vec2(u, along(u, p))
         val refined = (0 until NEAREST_STEPS).fold(start) { uv, _ ->
             val (du, dv) = derivatives(uv)
@@ -214,7 +268,7 @@ data class Ruled(val first: Curve, val second: Curve) : Surface {
     private fun across(v: Double): Double = v.coerceIn(-ACROSS_REACH, 1.0 + ACROSS_REACH)
 
     /** [u] held within where the first curve runs, where it is a chamfer's cut along an edge that does not close. */
-    private fun held(u: Double): Double = (first as? NormalFoot)?.open?.let { u.coerceIn(it) } ?: u
+    private fun held(u: Double): Double = (first as? NormalFoot)?.held(u) ?: u
 
     private fun along(u: Double, p: Vec3): Double {
         val (a, b) = segmentAt(u).let { it.first to it.second }

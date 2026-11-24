@@ -155,6 +155,8 @@ private fun contactRoots(curve: ContactCurve, start: Double, end: Double, surfac
  * the surface or crosses it so shallowly that no span proves which: a run of such spans side by side is one contact
  * ([contactOf]), not one at each span. A curve on a round touching a ball along their common circle lies within a micron
  * of the ball for ten microns either side of the touch, and was met there at a dozen points a span apart, each a vertex.
+ * Halving stops at [SPANS_MOST] spans: a curve lying along a surface for millimetres would be halved to microns all
+ * along it, and is refused instead.
  */
 private fun certifiedRoots(
     curve: Curve,
@@ -170,6 +172,7 @@ private fun certifiedRoots(
     val point = { t: Double -> points.getOrPut(t) { curve.point(t) } }
     val distance = { t: Double -> distances.getOrPut(t) { surface.signedDistance(point(t)) } }
     val slope = { t: Double -> slopes.getOrPut(t) { surface.gradient(point(t)) dot curve.derivative(t).normalized() } }
+    var halved = 0
     fun span(from: Double, to: Double, curvature: Double): List<Met> {
         val (p, q) = point(from) to point(to)
         val (g0, g1) = distance(from) to distance(to)
@@ -185,6 +188,11 @@ private fun certifiedRoots(
             (s0 > 0.0) == (s1 > 0.0) && min(abs(s0), abs(s1)) > (hessian + curvature) * arc ->
                 if (changes) listOf(Met.Root(monotoneRoot(distance, from, to))) else emptyList()
             arc <= tolerance.linear -> listOfNotNull(Met.Near(listOf(from, to)).takeIf { min(abs(g0), abs(g1)) <= tolerance.linear })
+            ++halved > SPANS_MOST -> fail(
+                FailureKind.LIMIT_EXCEEDED,
+                "where a ${curve::class.simpleName} meets a ${surface::class.simpleName} is sought over more than $SPANS_MOST spans",
+                listOf(p, q),
+            )
             else -> ((from + to) / 2).let { middle -> span(from, middle, curvature) + span(middle, to, curvature) }
         }
     }
@@ -198,9 +206,19 @@ private fun certifiedRoots(
 }
 
 /** These, with each run of [Met.Near] spans side by side joined into one. */
-private fun List<Met>.joined(): List<Met> = fold(emptyList()) { kept, next ->
-    val last = kept.lastOrNull()
-    if (last is Met.Near && next is Met.Near && last.to == next.from) kept.dropLast(1) + last.then(next) else kept + next
+private fun List<Met>.joined(): List<Met> {
+    val kept = ArrayList<Met>(size)
+    val run = ArrayList<Double>()
+    val close = { if (run.isNotEmpty()) kept += Met.Near(run.toList()).also { run.clear() } }
+    for (next in this) {
+        when {
+            next is Met.Near && run.isNotEmpty() && run.last() == next.from -> run += next.places.drop(1)
+            next is Met.Near -> close().also { run += next.places }
+            else -> close().also { kept += next }
+        }
+    }
+    close()
+    return kept
 }
 
 /** What a span of a curve says of its contact with a surface: a proven [Root], or a run of spans [Near] it that prove none. */
@@ -211,9 +229,6 @@ private sealed interface Met {
     class Near(val places: List<Double>) : Met {
         val from: Double get() = places.first()
         val to: Double get() = places.last()
-
-        /** These spans and the [next] beside them after them. */
-        fun then(next: Near) = Near(places + next.places.drop(1))
     }
 }
 
@@ -260,6 +275,9 @@ private fun contactOf(run: Met.Near, distance: (Double) -> Double, slope: (Doubl
 
 private const val HALF_WAY = 0.5
 private const val HESSIAN_REACH = 0.5
+
+/** How many spans a search for where a curve meets a surface halves at most. */
+private const val SPANS_MOST = 200_000
 
 /**
  * Solutions of `a cos t + b sin t + c = 0`. A tangency within rounding gives one root, at the extreme itself: the

@@ -134,21 +134,26 @@ private fun measureOf(size: Annotation, axes: Triple<Vec3, Vec3, Vec3>): Pair<Si
 
 /**
  * The sizes of [feature], a code volume, that numbers of its script drive, each once: of the faces it made in the view,
- * each face's own as [ownOf] gives them, on one where [visible] says it is seen, the face the viewer sees most squarely.
+ * each face's own as [ownOf] gives them for a view, on one the view sees, the face it sees most squarely.
  */
-internal fun Session.codeSizes(feature: FeatureId, ownOf: (FaceKey) -> List<Annotation>, visible: (Vec3) -> Boolean): List<DrivenSize> {
-    if (evaluation.scripts[feature] == null) return emptyList()
-    val towards = view.camera.facing
+internal fun Session.codeSizes(feature: FeatureId, ownOf: (FaceKey) -> ByView<List<Annotation>>): ByView<List<DrivenSize>> {
+    if (evaluation.scripts[feature] == null) return unturned(emptyList())
     val faces = MadeFaces.of(view.shown).of(feature).map { it.key }.filter { toolOf(it.body) == null }
-    val found = faces.flatMap { face ->
-        ownOf(face).mapNotNull { size -> codeDriven(face, size)?.let { it to face } }
+    // Which number drives a size is the same wherever the view puts it: each place asked once, of the few a face has.
+    val own = faces.map { face ->
+        val driven = Answers<Annotation, DrivenSize>()
+        val sizes = ownOf(face)
+        ByView { view -> sizes.at(view).mapNotNull { size -> driven.of(size) { codeDriven(face, size) }?.let { it to face } } }
     }
-    return found.groupBy { it.first.drive }.values.mapNotNull { sizes ->
-        // Whether a size's middle is seen is a ray cast through the model: asked only of those that could still win.
-        bestScored(sizes, { (size, face) -> SEEN + (face.face.normalAt(middleOf(size.annotation)) dot towards) }) { (size, face) ->
-            val middle = middleOf(size.annotation)
-            (if (visible(middle)) SEEN else 0.0) + (face.face.normalAt(middle) dot towards)
-        }?.first
+    return ByView { view ->
+        val towards = view.camera.facing
+        own.flatMap { it.at(view) }.groupBy { it.first.drive }.values.mapNotNull { sizes ->
+            // Whether a size's middle is seen is a ray cast through the model: asked only of those that could still win.
+            bestScored(sizes, { (size, face) -> SEEN + (face.face.normalAt(middleOf(size.annotation)) dot towards) }) { (size, face) ->
+                val middle = middleOf(size.annotation)
+                (if (view.visible(middle)) SEEN else 0.0) + (face.face.normalAt(middle) dot towards)
+            }?.first
+        }
     }
 }
 

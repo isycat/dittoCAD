@@ -18,7 +18,6 @@ import dittocad.model.document.BlendShape
 import dittocad.model.document.FaceReference
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
-import dittocad.model.document.FeatureId
 import dittocad.model.evaluation.evaluateExpression
 import dittocad.viewport.Annotation
 import dittocad.viewport.Camera
@@ -30,45 +29,46 @@ import kotlin.math.abs
  * The size [feature], a blend, drives, with [parameters]' values, drawn on one of the faces it made in [scene]: a
  * fillet's radius, from the axis or path its ball rolls along out to the face; a chamfer's distance back along a face
  * it cuts, from the chamfer's edge on that face to where the edge it bevels was, set off out of that face. Of the
- * places it could go, it goes on a face [view]'s onFace keeps, where a face is picked; at a place it says is seen, over
+ * places it could go, it goes on a face [onFace] keeps, where a face is picked; for each view, at a place it sees, over
  * what it ranks best, on a face turned most to the viewer, nearest the face's middle. None where its size does not
  * evaluate to a length, or where none of its faces is in the scene.
  */
-internal fun blendSizes(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): List<DrivenSize> {
-    val camera = view.camera
-    val blend = feature.definition as? BlendFeature ?: return emptyList()
+internal fun blendSizes(
+    feature: Feature,
+    parameters: Map<String, Quantity>,
+    scene: Scene,
+    onFace: ((Vec3) -> Boolean)?,
+): ByView<List<DrivenSize>> {
+    val blend = feature.definition as? BlendFeature ?: return unturned(emptyList())
     // Where it could go, found once for the scene and the blend as they are; only which way a chamfer's arrows read is
     // the view's, so a turn of the view ranks the places again and finds none.
-    val key = PlacesKey(scene, feature.id, blend, parameters)
-    val places = lastPlaces?.takeIf { it.first == key }?.second ?: placesOf(feature, blend, scene, parameters).also {
-        lastPlaces = key to it
-    }
+    val places = placesOf(feature, blend, scene, parameters).filter { onFace?.invoke(it.place.at) != false }
+    if (places.isEmpty()) return unturned(emptyList())
     val field = if (blend.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
-    // What each place is drawn over and whether it is seen are rays cast through the model: asked only of the places
-    // that could still beat the best found, a few a frame of a turn, however many the blend's faces offer.
-    val facing = -camera.facing
-    val cheap = { place: Place -> (place.out dot facing) + (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE }
-    return bestScoring(
-        places.filter { view.onFace?.invoke(it.place.at) != false },
-        { (place) -> Over.AIR.rank * OVER_WEIGHT + SEEN + cheap(place) },
-    ) { (place), best ->
-        val over = view.over(place.beyond).rank * OVER_WEIGHT
-        // What it is drawn over counts most: where even seen it would not beat the best, whether it is seen is not asked.
-        val atMost = over + SEEN + cheap(place)
-        if (beaten(atMost, best)) return@bestScoring atMost
-        over + (if (view.visible(place.at)) SEEN else 0.0) + (place.out dot facing) +
-            (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE
-    }?.let { listOf(DrivenSize(field.label, blend.sizeAt(it.half), it.place.seenBy(camera), half = it.half)) }.orEmpty()
+    // The size drawn at each place, its arrows read either way: made once, however often the view turns back to it.
+    val drawn = Answers<Pair<BlendPlace, Annotation>, List<DrivenSize>>()
+    return ByView { view ->
+        val camera = view.camera
+        // What each place is drawn over and whether it is seen are rays cast through the model: asked only of the places
+        // that could still beat the best found, a few a frame of a turn, however many the blend's faces offer.
+        val facing = -camera.facing
+        val cheap = { place: Place -> (place.out dot facing) + (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE }
+        bestScoring(places, { (place) -> Over.AIR.rank * OVER_WEIGHT + SEEN + cheap(place) }) { (place), best ->
+            val over = view.over(place.beyond).rank * OVER_WEIGHT
+            // What it is drawn over counts most: where even seen it would not beat the best, whether it is seen is not asked.
+            val atMost = over + SEEN + cheap(place)
+            if (beaten(atMost, best)) return@bestScoring atMost
+            over + (if (view.visible(place.at)) SEEN else 0.0) + (place.out dot facing) +
+                (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE
+        }?.let { best ->
+            val seen = best.place.seenBy(camera)
+            drawn.of(best to seen) { listOf(DrivenSize(field.label, blend.sizeAt(best.half), seen, half = best.half)) }
+        }.orEmpty()
+    }
 }
-
-/** What the places of a blend's size were found for: the scene, the blend, and the parameters its sizes read. */
-private data class PlacesKey(val scene: Scene, val feature: FeatureId, val blend: BlendFeature, val parameters: Map<String, Quantity>)
 
 /** A place a blend's size could go, on the half [half] of it a cut divided and the user unlinked, where it is on one. */
 private data class BlendPlace(val place: Place, val half: FaceReference?)
-
-// The places found last, with what they were found for: asked on every frame of a turn while the blend is selected.
-private var lastPlaces: Pair<PlacesKey, List<BlendPlace>>? = null
 
 /** How many times a blend's places were found, since the start: once a scene and blend, however the view turns. */
 internal val blendPlacesFound = Work()

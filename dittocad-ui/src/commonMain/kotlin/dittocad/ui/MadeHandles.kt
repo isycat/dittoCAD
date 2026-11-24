@@ -415,7 +415,10 @@ internal fun Handle.lockedBy(locked: Set<String>): Handle {
     val terms = (moves as? Moves.Numbers)?.terms ?: return this
     val parameter = terms.firstNotNullOfOrNull { term -> (term.number as? Target.Parameter)?.name?.takeIf { it in locked } }
         ?: return this
-    return Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked = parameter, of = of)
+    return Handle(
+        name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring,
+        locked = parameter, of = of, turning = turning,
+    )
 }
 
 /**

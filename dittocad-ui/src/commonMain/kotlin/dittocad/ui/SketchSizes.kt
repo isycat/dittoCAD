@@ -77,12 +77,12 @@ fun sketchSizeItems(session: Session, menu: (androidx.compose.ui.geometry.Offset
 }
 
 /**
- * The size as shown on sketch [feature] seen through [camera], an image [size] pixels: a dimension dragged on the screen
- * to a point of the sketch's plane, [frame], is shown there, the whole drag one step of undo.
+ * The size as shown on sketch [feature]: a dimension dragged on the screen to a point of the sketch's plane, [frame], is
+ * shown there, the whole drag one step of undo.
  */
-fun SketchSize.dragged(session: Session, feature: FeatureId, camera: Camera, frame: Frame, size: Pair<Int, Int>): DrivenSize {
+fun SketchSize.dragged(session: Session, feature: FeatureId, frame: Frame): DrivenSize {
     val place = place ?: return shown
-    val move = SizeMove(start = session::beginGesture, end = session::endGesture, to = { at ->
+    val move = SizeMove(start = session::beginGesture, end = session::endGesture, to = { at, camera, size ->
         onPlane(camera, frame, Vec2(at.x.toDouble(), at.y.toDouble()), size.first, size.second)?.let { point ->
             session.editSketch(feature) { place(it, point) }
         }

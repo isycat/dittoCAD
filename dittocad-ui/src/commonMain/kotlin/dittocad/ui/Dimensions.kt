@@ -192,7 +192,7 @@ fun Dimensions(
                     size.annotation.text,
                     styles[shown.size + index],
                     linked[index],
-                    Modifier.then(size.move?.let { dragged(size.key, it) { centre } } ?: Modifier)
+                    Modifier.then(size.move?.let { dragged(size.key, it, camera, width to height) { centre } } ?: Modifier)
                         .rotate(place.angle).testTag("$DRIVEN_SIZE:${size.key}").pointerHoverIcon(PointerIcon.Hand)
                         .then(
                             if (size.stands == null ||
@@ -307,17 +307,17 @@ private fun menuOn(key: String, open: () -> Unit): Modifier = Modifier.pointerPr
 }
 
 /**
- * A size's text dragged by [move], from where it stands, [centre], as the drag starts: the whole drag one change, moved
- * once a frame.
+ * A size's text dragged by [move], from where it stands, [centre], as the drag starts, in an image [image] pixels seen
+ * through [camera]: the whole drag one change, moved once a frame.
  */
 @Composable
-private fun dragged(key: String, move: SizeMove, centre: () -> Offset): Modifier {
+private fun dragged(key: String, move: SizeMove, camera: Camera, image: Pair<Int, Int>, centre: () -> Offset): Modifier {
     // Where the text stood as the drag started, kept across the compositions the drag makes.
     val from = remember(key) { arrayOf(Offset.Zero) }
     return Modifier.dragEachFrame(key, started = {
         from[0] = centre()
         move.start()
-    }, dragged = { gone -> move.to(from[0] + gone) }, ended = move.end)
+    }, dragged = { gone -> move.to(from[0] + gone, camera, image) }, ended = move.end)
 }
 
 /** What a size's text is to be placed at: where it reads best, [size] pixels, and whether it was put there by hand. */

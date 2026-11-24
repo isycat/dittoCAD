@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AssemblyId
+import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.SketchFeature
@@ -31,20 +32,57 @@ fun opening(session: Session, selection: Selection): (() -> Unit)? {
 }
 
 /**
- * What Edit, on Enter or a menu, does with what is picked: opens its edit context where it has one; else, for faces
- * picked on the model, as a tap on it does, opens the size of the first handle shown to type, which clicking off takes
- * and Escape puts back: a face of a volume opens the size that moves it. Null where neither is.
+ * What Edit, on Enter or a menu, does with what is picked, whatever it is: opens its edit context where it has one; else,
+ * as a tap on it does, opens the size of the first handle it shows to type, which clicking off takes and Escape puts
+ * back: a face of a volume opens the size that moves it. Edges, vertices, picks of several kinds and volumes show no
+ * handle of their own: they open what they belong to, as one level up of them is. Null where none of those is.
  */
-fun editing(session: Session): (() -> Unit)? = opening(session, session.view.selection) ?: session.view.selection
-    .takeIf { it is Selection.Faces }
-    ?.let { handlesShown(session) }
+fun editing(session: Session): (() -> Unit)? {
+    val selection = session.view.selection
+    return opening(session, selection) ?: firstHandleTap(session) ?: ownerOf(session, selection)?.let { opening(session, it) }
+}
+
+/** As a tap on the first handle the selection shows that drags: its size opened to type. */
+private fun firstHandleTap(session: Session): (() -> Unit)? = handlesShown(session)
     ?.let { (feature, handles) -> handles.firstOrNull { it.drags }?.let { handle -> { session.tapped(feature, listOf(handle)) } } }
 
 /**
- * Whether Edit is offered for what is picked: what has an edit context, and faces, whose sizes it opens. Asked of
- * what is picked alone, never by working out the handles, as the action bar asks it each time the pick changes.
+ * Whether Edit is offered for what is picked: what has an edit context, faces, whose sizes it opens, and picks whose
+ * owner has an edit context. Asked of what is picked alone, never by working out the handles, as the action bar asks it
+ * each time the pick changes.
  */
-fun editable(session: Session): Boolean = session.view.selection is Selection.Faces || opening(session, session.view.selection) != null
+fun editable(session: Session): Boolean {
+    val selection = session.view.selection
+    return selection is Selection.Faces || opening(session, selection) != null ||
+        ownerOf(session, selection)?.let { opening(session, it) } != null
+}
+
+/**
+ * The one thing picks with no handle of their own all belong to, as [wholeOf] finds it for each (edges, vertices,
+ * several kinds together); for volumes, the feature that made them or whose tool they are, as their row stands for it.
+ * Null where they belong to more than one thing, or for any other selection.
+ */
+private fun ownerOf(session: Session, selection: Selection): Selection? = when (selection) {
+    is Selection.Edges -> picksOwner(session, selection.edges.map(Pick::OnEdge))
+    is Selection.Vertices -> picksOwner(session, selection.vertices.map(Pick::OnVertex))
+    is Selection.Mixed -> picksOwner(
+        session,
+        selection.faces.map(Pick::OnFace) + selection.edges.map(Pick::OnEdge) + selection.vertices.map(Pick::OnVertex) +
+            selection.datums.map(Pick::OnDatum),
+    )
+    is Selection.Body -> volumesOwner(session, listOf(selection.id))
+    is Selection.Bodies -> volumesOwner(session, selection.ids)
+    else -> null
+}
+
+/** What [picks] all belong to, one level up of each, where it is one thing. */
+private fun picksOwner(session: Session, picks: List<Pick>): Selection? = picks.map { wholeOf(session, it) }.distinct().singleOrNull()
+
+/** What volumes [ids] belong to, where it is one feature: the one that made them, or whose tool they are. */
+private fun volumesOwner(session: Session, ids: List<BodyId>): Selection? = ids
+    .map { toolOf(it.value) ?: it.creator }.distinct().singleOrNull()
+    ?.let(session.part::featureOrNull)
+    ?.let { session.part.childOf(session.view.editing, it.id)?.let(Selection::Element) ?: Selection.Feature(it.id) }
 
 /**
  * Opens [feature] for editing, the one way every way in does (a double click, Enter, Edit on a menu, a failure's fix):

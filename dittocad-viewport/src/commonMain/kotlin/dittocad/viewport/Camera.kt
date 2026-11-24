@@ -13,6 +13,7 @@ import kotlin.math.cos
 import kotlin.math.round
 import kotlin.math.sign
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tan
 
 /**
@@ -20,6 +21,24 @@ import kotlin.math.tan
  * along it on. A parallel view's rays run from minus infinity: all along the line is in front of the viewer.
  */
 data class Ray(val origin: Vec3, val direction: Vec3, val from: Double = 0.0)
+
+/** The ray the view sees [point] along ([sightOf]), with nothing else made, as each frame asks it of many points. */
+fun Camera.sightTo(point: Vec3): Ray = if (orthographic) {
+    Ray(point, forward, Double.NEGATIVE_INFINITY)
+} else {
+    val away = awayOf(point)
+    Ray(eye, Vec3((point.x - eye.x) / away, (point.y - eye.y) / away, (point.z - eye.z) / away))
+}
+
+/** How far along the ray the view sees [point] along it lies ([sightOf]): none in an orthographic view. */
+fun Camera.awayOf(point: Vec3): Double = if (orthographic) {
+    0.0
+} else {
+    val x = point.x - eye.x
+    val y = point.y - eye.y
+    val z = point.z - eye.z
+    sqrt(x * x + y * y + z * z)
+}
 
 /** How far along the view from the eye [point] lies. */
 fun Camera.depthOf(point: Vec3): Double = (point - eye) dot forward
@@ -121,12 +140,7 @@ data class Camera(
     }
 
     /** The ray the view sees [point] along, and how far along it [point] is. */
-    fun sightOf(point: Vec3): Pair<Ray, Double> = if (orthographic) {
-        Ray(point, forward, Double.NEGATIVE_INFINITY) to 0.0
-    } else {
-        val away = (point - eye).length
-        Ray(eye, (point - eye) / away) to away
-    }
+    fun sightOf(point: Vec3): Pair<Ray, Double> = sightTo(point) to awayOf(point)
 
     /** [direction] as the view shows it: how far right and how far up on the screen, for a model-space direction. */
     fun onScreen(direction: Vec3): Vec2 = Vec2(direction dot right, direction dot up)

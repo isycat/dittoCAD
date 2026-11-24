@@ -11,6 +11,8 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
 import dittocad.viewport.Ray
 import dittocad.viewport.Scene
+import dittocad.viewport.awayOf
+import dittocad.viewport.sightTo
 import kotlin.math.abs
 
 /**
@@ -160,11 +162,12 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
     }
 
     /** The face drawn where [point] is on the screen, in front of it or behind it; null where only the background is. */
-    fun drawnAt(point: Vec3): FaceKey? = picking.hitAt(camera.sightOf(point).first)?.first
+    fun drawnAt(point: Vec3): FaceKey? = picking.faceAt(camera.sightTo(point))
 
     /** Whether [point] is seen: nothing lies between it and the viewer, but within a hair of the point itself. */
     fun visible(point: Vec3): Boolean {
-        val (sight, away) = camera.sightOf(point)
+        val sight = camera.sightTo(point)
+        val away = camera.awayOf(point)
         return !picking.meetsBefore(sight, away - maxOf(away * SEEN, Session.CHORD_TOLERANCE))
     }
 

@@ -115,16 +115,15 @@ private fun radiusMove(
 
 /**
  * The sizes shown on the model with what setting each does, those a tapped handle opens for typing among them: what
- * the viewport draws and edits, [handles] the handles it shows.
+ * the viewport draws and edits as [aim] sees the model, a label past a handle's tip [labelPixels] beyond it.
  */
 internal fun typableSizes(
     session: Session,
     aim: Aim,
     over: (Vec3) -> Over,
     labelPixels: Float,
-    handles: Pair<FeatureId?, List<Handle>>?,
 ): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> =
-    withRelationSizes(session, sizesShown(session, session.evaluation.parameters.inScope, aim, over, labelPixels), handles)
+    session.sizesKept.found.at(SizeView(aim.camera, aim.size, aim::visible, over, labelPixels)).let { it.driven to it.set }
 
 /** What a size at a point would be drawn over: the picked faces count as most in the way, then the rest of their bodies. */
 internal fun overOf(session: Session, aim: Aim): (Vec3) -> Over {

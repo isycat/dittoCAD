@@ -649,9 +649,6 @@ class PartView(internal val session: Session) {
     /** The box about what a selection picks as last worked out, with what it was worked out for: see `pickedBounds`. */
     internal var boundsLast: Pair<Triple<Scene, Part, Selection>, Aabb?>? = null
 
-    /** A picked face's own sizes as last worked out, with what they were worked out for: see `ownSizes`. */
-    internal var ownSizesLast: Pair<List<Any>, List<Annotation>>? = null
-
     /** The moves that set picked faces' own sizes, found once a scene: see `spanMoveOf`. */
     internal val spanMoves = SpanMoves()
 

@@ -16,10 +16,10 @@ import kotlin.math.abs
 
 /**
  * The thickness of [feature]'s walls, a shell's, with [parameters]' values: across a wall, from a corner of a flat face
- * of the hollow to the flat face of the outside it lies behind, at the corner [view] sees best, highest on the screen;
+ * of the hollow to the flat face of the outside it lies behind, at the corner each view sees best, highest on the screen;
  * none where its thickness does not evaluate or no such pair of faces is in [scene].
  */
-internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): DrivenSize? {
+internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene): ByView<DrivenSize?>? {
     val shell = feature.definition as? ShellFeature ?: return null
     val thickness = quantityOf(shell.thickness, parameters, Dimension.LENGTH) ?: return null
     val prefix = "${feature.id.value}."
@@ -36,25 +36,29 @@ internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene
         if (outer == null || behind == null) return@flatMap emptyList()
         inner.positions.map { corner -> corner to corner + outer.frame.z * ((outer.frame.origin - corner) dot outer.frame.z) }
     }.filter { (from, to) -> abs(from.distanceTo(to) - thickness.value) <= thickness.value * SAME }
-    // Whether each is seen is a ray cast through the model: asked, each frame of a turn, only of the corners that could
-    // still beat the best found, never of every corner of the walls.
-    val upwards = { middle: Vec3 -> (middle dot view.camera.up) / (1.0 + abs(middle dot view.camera.up)) }
-    val (from, to) = bestScored(across, { (from, to) -> SEEN + upwards((from + to) * HALF) }) { (from, to) ->
-        val middle = (from + to) * HALF
-        (if (view.visible(middle)) SEEN else 0.0) + (middle dot view.camera.up) / (1.0 + abs(middle dot view.camera.up))
-    } ?: return null
-    val square = (view.camera.up - (to - from).normalized() * (view.camera.up dot (to - from).normalized())).takeIf {
-        it.length > 0.0
-    }?.normalized()
-    return DrivenSize(SizeField.THICKNESS.label, shell.thickness, Annotation.Span(from, to, square, sizeLabel(shell.thickness, thickness)))
+    if (across.isEmpty()) return null
+    val text = sizeLabel(shell.thickness, thickness)
+    return ByView { view ->
+        // Whether each is seen is a ray cast through the model: asked, each frame of a turn, only of the corners that
+        // could still beat the best found, never of every corner of the walls.
+        val upwards = { middle: Vec3 -> (middle dot view.camera.up) / (1.0 + abs(middle dot view.camera.up)) }
+        val (from, to) = bestScored(across, { (from, to) -> SEEN + upwards((from + to) * HALF) }) { (from, to) ->
+            val middle = (from + to) * HALF
+            (if (view.visible(middle)) SEEN else 0.0) + (middle dot view.camera.up) / (1.0 + abs(middle dot view.camera.up))
+        } ?: return@ByView null
+        val square = (view.camera.up - (to - from).normalized() * (view.camera.up dot (to - from).normalized())).takeIf {
+            it.length > 0.0
+        }?.normalized()
+        DrivenSize(SizeField.THICKNESS.label, shell.thickness, Annotation.Span(from, to, square, text))
+    }
 }
 
 /**
  * The angle [feature], a draft, tilts its faces by, with [parameters]' values: at a point of a face it drafted, where
  * the face crosses its neutral plane, from the way it pulls round to the face; on the face turned most to the viewer
- * [view] has, at its point seen best. None where its numbers do not evaluate or none of its faces is in [scene].
+ * of each view, at its point seen best. None where its numbers do not evaluate or none of its faces is in [scene].
  */
-internal fun draftSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene, view: SizeView): DrivenSize? {
+internal fun draftSize(feature: Feature, parameters: Map<String, Quantity>, scene: Scene): ByView<DrivenSize?>? {
     val draft = feature.definition as? DraftFeature ?: return null
     val angle = quantityOf(draft.angle, parameters, Dimension.ANGLE) ?: return null
     val origin =
@@ -67,20 +71,33 @@ internal fun draftSize(feature: Feature, parameters: Map<String, Quantity>, scen
             face.face.origins.any { it.value in named }
     }
         .flatMap { face -> face.positions.zip(face.normals) }
-    return tilted(points, neutral, view, sizeLabel(draft.angle, angle))?.let {
-        DrivenSize(SizeField.ANGLE.label, draft.angle, it, dimension = Dimension.ANGLE)
+    val middle = points.fold(Vec3.ZERO) { sum, (point, _) -> sum + point } / points.size.toDouble()
+    val reach = points.maxOfOrNull { (point, _) -> point.distanceTo(middle) }?.takeIf { it > 0.0 } ?: return null
+    val text = sizeLabel(draft.angle, angle)
+    // The angle drawn at each point: made once, however often the view turns back to it.
+    val drawn = Answers<Annotation.Angle, DrivenSize>()
+    return ByView { view ->
+        tilted(points, middle to reach, neutral, view, text)?.let {
+            drawn.of(it) { DrivenSize(SizeField.ANGLE.label, draft.angle, it, dimension = Dimension.ANGLE) }
+        }
     }
 }
 
 /**
  * The tilt of a drafted face from [neutral]'s pull, its normal, written [text]: at the one of [points], each with the
- * face's normal there, turned most to the viewer [view] has and seen, nearest the middle of them, from the pull round to
- * the face's line up it, where that line crosses the neutral plane; null where none of them tilts towards the pull.
+ * face's normal there, turned most to the viewer [view] has and seen, nearest their middle, as far as their reach
+ * ([spread]), from the pull round to the face's line up it, where that line crosses the neutral plane; null where none
+ * of them tilts towards the pull.
  */
-private fun tilted(points: List<Pair<Vec3, Vec3>>, neutral: Frame, view: SizeView, text: String): Annotation.Angle? {
+private fun tilted(
+    points: List<Pair<Vec3, Vec3>>,
+    spread: Pair<Vec3, Double>,
+    neutral: Frame,
+    view: SizeView,
+    text: String,
+): Annotation.Angle? {
     val pull = neutral.z
-    val middle = points.fold(Vec3.ZERO) { sum, (point, _) -> sum + point } / points.size.toDouble()
-    val reach = points.maxOfOrNull { (point, _) -> point.distanceTo(middle) }?.takeIf { it > 0.0 } ?: return null
+    val (middle, reach) = spread
     // Whether a point is seen is a ray cast through the model: asked only of the points that could still beat the best.
     val (at, normal) = checkNotNull(
         bestScored(points, { (point, normal) ->

@@ -18,7 +18,13 @@ import dittocad.kernel.topology.Vertex
  * from one cut to the other in each normal plane. Along a closed edge it is a band; along an open one it ends where the
  * faces at the edge's ends cut it.
  */
-internal class ChamferBand(val edge: Edge, uses: List<Pair<Face, Coedge>>, val distance: Double, private val name: String) {
+internal class ChamferBand(
+    val edge: Edge,
+    uses: List<Pair<Face, Coedge>>,
+    val distance: Double,
+    private val name: String,
+    private val over: ClosedFloatingPointRange<Double>? = null,
+) {
     val first: Face = uses.single { it.second.forward }.first
     val second: Face = uses.single { !it.second.forward }.first
 
@@ -26,7 +32,7 @@ internal class ChamferBand(val edge: Edge, uses: List<Pair<Face, Coedge>>, val d
     private fun foot(face: Face): NormalFoot {
         val side = (if (face.forward) 1.0 else -1.0) * (if (face === first) 1.0 else -1.0)
         // A line runs on without end: the cut is taken about the edge, as far again past either end as the edge is long.
-        val within = (edge.curve as? Line)?.let { (edge.end - edge.start).let { length -> edge.start - length..edge.end + length } }
+        val within = over ?: (edge.curve as? Line)?.let { (edge.end - edge.start).let { length -> edge.start - length..edge.end + length } }
         return NormalFoot(edge.curve, face.surface, distance, side, within)
     }
 
@@ -39,13 +45,13 @@ internal class ChamferBand(val edge: Edge, uses: List<Pair<Face, Coedge>>, val d
     val surface = Ruled(onFirst, onSecond)
 
     /** Whether the edge is convex: the second face turns away from the first's side of it. */
-    private val convex: Boolean = run {
+    private val convex: Boolean by lazy {
         val at = edge.curve.point(edge.start)
         ((first.normalAt(at) cross edge.curve.derivative(edge.start)) dot second.normalAt(at)) < 0.0
     }
 
     /** The chamfer's outward normal points towards the edge it removes, or away from the edge it fills. */
-    val forward: Boolean = run {
+    val forward: Boolean by lazy {
         val t = edge.start
         val middle = surface.point(Vec2(t, HALF))
         ((surface.normal(Vec2(t, HALF)) dot (edge.curve.point(t) - middle)) > 0.0) == convex

@@ -308,6 +308,18 @@ narrower than the two together, each keep their surface and meet in a crease; a 
 already taken reads its place off the body as it was. A blend is refused for its size only where nothing would be left:
 of the volume, or of the face inside a rim narrower than the blend. The result is checked like any other body.
 
+The cut also runs along edges whose section changes along them, as where a slanted top meets an upright round in an
+ellipse (`VaryingSection`, report 638). The edges of a smooth chain are cut with one solid (`ChainCut`): each edge's
+section is carried along its own stretch, the stretches sharing the section where one runs on into the next, and the
+section's sides stand on its contacts out along each face's normal far enough to hold the corner the blend takes off.
+A fillet's ball rolls on from one edge into the next where its contact on the face that changes crosses the seam to
+the next face; over a slanted top that is not the section through the vertex. A chamfer's sections are square to its
+edges and are one at the vertex: the chamfer whose cut reaches the seam first is carried on past it in the next face
+up to the vertex, the band `SmoothRun` builds in a sweep. A lifted cut (`NormalFoot.lifted`) is a chamfer's cut moved
+along its face's normal, which such a side stands on. Not built yet: the cut where the section's side would have to
+lift off a hollow face further than the hollow is round (an inside corner of a cavity rounded less than the blend is
+wide), and a blend exactly as wide as the wall, whose cut lies along the wall's inner rim.
+
 ### Moving and deleting faces
 
 Faces are edited on any body, one read from a file as well as one made here. `Rounds` and `ChamferMoves` find the
@@ -419,6 +431,15 @@ between two of them goes once; sides along other lines are carried in turn, each
 face. Where a side runs along a line inside the face's surface, the surface is cut there to the part the face lies on,
 judged by the face's other edges that lie off that line: edges along the line say nothing of the side. An edge along the
 seam of a surface closed on itself is read on the side of the seam the face lies on (`CarriedFaceTest`).
+
+A face that stays, touches a moved face only at a corner and meets the faces carried beside it smoothly, as a small
+round between two rounds that leave a flat face along two of its edges, is carried in a second ring: along each edge it
+shares with a carried face, its side goes as that face's points there went (`Going.Carried`), and its far edges stay.
+The edges between it and the faces carrying it go as those faces' points do, and the corner where the moved face and
+three faces carried or more meet, all smooth there, goes along the moved face's normal
+(`PointTouchingRoundMoveTest`). Two faces of the first ring that meet each other along an edge running away from the
+moved face are each bent on their own, each fading out over its own strip, and part along that edge by as much as
+their bends differ there: such a pair is not carried yet (the 3D printer toolhead's face 439).
 
 Corners on the curves two faces touch along are placed on those curves (`TouchingCorners`), and a split's short edge
 closes again where a move brings its corners together (`EdgeCollapses`). A new corner of a split whose moved face is

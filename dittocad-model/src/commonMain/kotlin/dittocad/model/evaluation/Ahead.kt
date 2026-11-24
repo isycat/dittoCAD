@@ -9,6 +9,7 @@ import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PlaneCutFeature
 import dittocad.model.document.ProfileDefinition
@@ -33,25 +34,52 @@ internal object Ahead {
      * [part]'s chains, each of the steps that read one another: by what they name ([Feature.dependencies]) and by the
      * faces their sketches lie on and use, which [makers] gives; or, of a part with elements, each element of the part
      * itself with all within it, which is made on its own volumes alone unless it is one of [reaching] out. Null where
-     * making them apart is not built or saves nothing: a part with scripts or cutting planes,
-     * which read every volume there or what no chain holds; one whose steps are fewer than [MIN_STEPS]; one with a
-     * step [known] from an evaluation before, whose results are kept already; or one whose steps all read one another.
+     * making them apart saves nothing: one whose steps made ahead are fewer than [MIN_STEPS], scripts, cutting planes
+     * and what follows them being left to the evaluation in order ([leftToOrder]); one with a step [known] from an
+     * evaluation before, whose results are kept already; or one whose steps all read one another.
      */
     fun chainsOf(part: Part, makers: (Feature) -> List<FeatureId>, reaching: Set<ElementId>, known: (FeatureId) -> Boolean): List<Chain>? {
         val live = part.features.filterNot { it.suppressed }
         if (part.elements.isNotEmpty()) return elementsOf(part, live, reaching, known)
-        val steps = live.filter { it.takesAPlace }
-        val apart = steps.size >= MIN_STEPS && live.all(::standsApart) && steps.none { known(it.id) }
+        val inOrder = leftToOrder(live, makers)
+        val steps = live.filter { it.takesAPlace && it.id !in inOrder }
+        val apart = steps.size >= MIN_STEPS && steps.none { known(it.id) }
         if (!apart) return null
         val at = steps.withIndex().associate { (index, step) -> step.id to index }
         val chain = IntArray(steps.size) { it }
         steps.forEachIndexed { index, step ->
-            (step.dependencies() + makers(step) + step.volumesNamed() + step.sourceRead()).mapNotNull(at::get)
-                .forEach { chain.join(index, it) }
+            step.reads(makers).mapNotNull(at::get).forEach { chain.join(index, it) }
         }
         return steps.indices.groupBy(chain::rootOf).values.takeIf {
             it.size > 1
         }?.map { members -> together(part, members.map(steps::get)) }
+    }
+
+    /**
+     * The steps of [live] left to the evaluation in order: those that do not stand apart (a script, a cutting plane),
+     * what reads one of them, and, once one that may change the volumes there is listed, every step listed after it,
+     * which may wait for it in order. A script that only makes a volume of its own changes none.
+     */
+    private fun leftToOrder(live: List<Feature>, makers: (Feature) -> List<FeatureId>): Set<FeatureId> {
+        val left = HashSet<FeatureId>()
+        var changed = false
+        live.forEach { feature ->
+            val reading = feature.reads(makers) + feature.definition.sketchesRead
+            if (changed || !standsApart(feature) || reading.any { it in left }) left += feature.id
+            if (!standsApart(feature) && changesVolumes(feature)) changed = true
+        }
+        return left
+    }
+
+    /** What [this] reads of the part's other steps: what it names, the makers of the faces it uses, the volumes it names, its source. */
+    private fun Feature.reads(makers: (Feature) -> List<FeatureId>): List<FeatureId> =
+        (dependencies() + makers(this) + volumesNamed() + sourceRead()).toList()
+
+    /** Whether [feature] may change volumes other steps make: all but a script making a volume of its own and a sketch. */
+    private fun changesVolumes(feature: Feature): Boolean = when (val definition = feature.definition) {
+        is CodeFeature -> definition.operation != Operation.NewBody
+        is SketchFeature -> false
+        else -> true
     }
 
     /**

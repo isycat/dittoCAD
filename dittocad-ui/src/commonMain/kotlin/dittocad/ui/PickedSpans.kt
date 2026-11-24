@@ -21,11 +21,14 @@ internal fun Session.pickedSpanSize(): DrivenSize? = pickedSpan()?.let { (body, 
  * type into where it is drawn: a span by the face that ends it squarely, a radius by the round face it is of.
  */
 internal fun Session.pickedSizesOf(shown: List<Annotation>, bodies: List<String>): List<DrivenSize> =
-    shown.mapIndexedNotNull { index, size ->
-        bodies.firstNotNullOfOrNull { moveOf(it, size) } ?: return@mapIndexedNotNull null
-        val label = if (size is Annotation.Radius) SizeField.RADIUS.label else SizeField.DISTANCE.label
-        lengthOf(size)?.let { DrivenSize(label, startingSize(it), size, measured = true, key = "$PICKED_SPAN $index") }
-    }
+    shown.mapIndexedNotNull { index, size -> pickedSizeOf(size, bodies, index) }
+
+/** [size], the [index]th measured off what is picked on [bodies], as a size to type into, where moving a face sets it. */
+internal fun Session.pickedSizeOf(size: Annotation, bodies: List<String>, index: Int): DrivenSize? {
+    bodies.firstNotNullOfOrNull { moveOf(it, size) } ?: return null
+    val label = if (size is Annotation.Radius) SizeField.RADIUS.label else SizeField.DISTANCE.label
+    return lengthOf(size)?.let { DrivenSize(label, startingSize(it), size, measured = true, key = "$PICKED_SPAN $index") }
+}
 
 /** Sets [size], one [pickedSizesOf] gives, to [expression], moving the face that sets it: refused saying why where it cannot. */
 internal fun Session.setPickedSpan(size: DrivenSize, expression: String) {
@@ -57,14 +60,19 @@ private fun Session.pickedBodies(): List<String> = when (val picked = view.selec
 /**
  * The body and the size drawn for what is picked, where it is one straight or round edge, or two corners of one body.
  */
-private fun Session.pickedSpan(): Pair<String, Annotation>? = when (val picked = view.selection) {
+private fun Session.pickedSpan(): Pair<String, Annotation>? = pickedSpanShown()?.at(SizeView(view.camera))
+
+/** [pickedSpan], found once: a whole circle's radius drawn square to each view. Null where nothing picked is one. */
+internal fun Session.pickedSpanShown(): ByView<Pair<String, Annotation>?>? = when (val picked = view.selection) {
     is Selection.Edges -> picked.edges.singleOrNull()?.takeIf { it.edge.curve is Line || it.edge.curve is Circle }?.let { key ->
         val faces = view.shown.facesOf(key.body).filter { it.face.name in key.faces }
-        edgeSizes(listOf(key), { faces }, view.camera.facing, Units.onModel).singleOrNull()
-            ?.takeIf { it is Annotation.Span || it is Annotation.Radius }?.let { key.body to it }
+        val sizes = edgeSizesFacing(listOf(key), { faces }, Units.onModel)
+        ByView { view ->
+            sizes(view.camera.facing).singleOrNull()?.takeIf { it is Annotation.Span || it is Annotation.Radius }?.let { key.body to it }
+        }
     }
     is Selection.Vertices -> picked.vertices.takeIf { it.size == 2 && it[0].body == it[1].body }?.let { corners ->
-        (vertexSizes(corners, Units.onModel).singleOrNull() as? Annotation.Span)?.let { corners[0].body to it }
+        unturned((vertexSizes(corners, Units.onModel).singleOrNull() as? Annotation.Span)?.let { corners[0].body to it })
     }
     else -> null
 }

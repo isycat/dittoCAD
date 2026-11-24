@@ -5,6 +5,8 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -300,23 +302,50 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     /** The face [ray] meets first, or null where it meets none. */
-    fun faceAt(ray: Ray): FaceKey? = hitAt(ray)?.first
+    fun faceAt(ray: Ray): FaceKey? = searching { searches ->
+        val search = searches.faces.from(ray)
+        work.add(searches.bodies.run(ray, search))
+        search.found()
+    }
 
     /** The face [ray] meets first and how far along the ray it meets it, or null where it meets none. */
-    fun hitAt(ray: Ray): Pair<FaceKey, Double>? {
-        val search = FaceSearch(ray)
-        work.add(BodySearch(search).run(ray))
-        return search.found?.let { it to search.nearest }
+    fun hitAt(ray: Ray): Pair<FaceKey, Double>? = searching { searches ->
+        val search = searches.faces.from(ray)
+        work.add(searches.bodies.run(ray, search))
+        search.found()?.let { it to search.nearest }
     }
 
     /**
      * Whether [ray] meets any face before [limit] along it: whether something hides what lies there. Stops at the first
      * it finds, and never looks past [limit].
      */
-    fun meetsBefore(ray: Ray, limit: Double): Boolean {
-        val search = MeetSearch(ray, limit)
-        work.add(BodySearch(search).run(ray))
-        return search.met
+    fun meetsBefore(ray: Ray, limit: Double): Boolean = searching { searches ->
+        val search = searches.meets.from(ray, limit)
+        work.add(searches.bodies.run(ray, search))
+        search.met
+    }
+
+    /** The searches a ray is made with: those kept, where no other ray is using them, as none is while a frame asks. */
+    private class Searches(val faces: FaceSearch, val meets: MeetSearch, val bodies: BodySearch)
+
+    private fun searches() = Searches(FaceSearch(), MeetSearch(), BodySearch())
+
+    // Each frame of a turning view asks whether each place of a size is seen and what it is drawn over, a ray each: a
+    // ray's searches, its stacks and the search of its triangles, made anew each time, were most of a frame's garbage
+    // (TurnedViewRaysTest). One of each is kept and used again by the ray that finds them free; a ray that comes while
+    // they are in use, from another thread or from within a search, makes its own.
+    @OptIn(ExperimentalAtomicApi::class)
+    private val inUse = AtomicInt(0)
+    private var kept: Searches? = null
+
+    @OptIn(ExperimentalAtomicApi::class)
+    private inline fun <T> searching(ray: (Searches) -> T): T {
+        if (!inUse.compareAndSet(0, 1)) return ray(searches())
+        try {
+            return ray(kept ?: searches().also { kept = it })
+        } finally {
+            inUse.store(0)
+        }
     }
 
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
@@ -345,15 +374,19 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     /** The bodies a ray passes through, searched in the tree of their boxes, each handed to [visits] as it is reached. */
-    private inner class BodySearch(private val visits: BodyVisits) :
+    private inner class BodySearch :
         BoxTree.Within,
         BoxTree.Found {
         private var at = IntArray(0)
+        private var stack = IntArray(STACK)
+        private var visits: BodyVisits? = null
 
         // Where the section searched starts among the picking's bodies.
         private var offset = 0
 
-        fun run(ray: Ray): Int {
+        /** Searches the bodies [ray] passes, each handed to [visits]: the work done. */
+        fun run(ray: Ray, visits: BodyVisits): Int {
+            this.visits = visits
             val tail = tail
             var work = runIn(head, 0, ray)
             if (tail != null) work += runIn(tail, headCount, ray)
@@ -362,7 +395,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
         private fun runIn(section: Section, first: Int, ray: Ray): Int {
             val trees = section.trees
-            val stack = IntArray(maxOf(trees.kept.tree.stackDepth, trees.rest?.stackDepth ?: 0))
+            val depth = maxOf(trees.kept.tree.stackDepth, trees.rest?.stackDepth ?: 0)
+            if (stack.size < depth) stack = IntArray(depth)
+            val stack = stack
             offset = first
             at = trees.keptAt
             var work = trees.kept.tree.entered(ray, this, this, stack)
@@ -373,12 +408,12 @@ class Picking(scene: Scene, previous: Picking? = null) {
             return work
         }
 
-        override fun now() = visits.reach()
+        override fun now() = checkNotNull(visits).reach()
 
         // A body gone from the scene, kept in the tree till it is made again, is passed.
         override fun item(index: Int) {
             val body = at[index]
-            if (body >= 0) visits.visit(offset + body)
+            if (body >= 0) checkNotNull(visits).visit(offset + body)
         }
     }
 
@@ -386,10 +421,11 @@ class Picking(scene: Scene, previous: Picking? = null) {
      * The nearest face a ray meets: the trees are searched no further than the nearest met so far, and a box entered
      * at just that distance is looked into, as it may hold a face earlier in the scene met as near.
      */
-    private inner class FaceSearch(private val ray: Ray) :
+    private inner class FaceSearch :
         BoxTree.Within,
         BoxTree.Found,
         BodyVisits {
+        private var ray = NO_RAY
         private var stack = IntArray(STACK)
         private val triangles = TriangleSearch()
         private lateinit var placed: Placed
@@ -399,11 +435,27 @@ class Picking(scene: Scene, previous: Picking? = null) {
         private var shift = 0
         private var along = ray
         var nearest = Double.POSITIVE_INFINITY
-        var found: FaceKey? = null
+        private var foundIn: Placed? = null
+        private var foundOf: FacesMade? = null
+        private var foundEntry = 0
 
         // The scene's order of the face found, so that of two met at the same distance the earlier is, as it always was.
         var foundAt = Int.MAX_VALUE
         private var start = 0
+
+        /** The face found, made only once the search is done, not for each found nearer on the way. */
+        fun found(): FaceKey? = foundIn?.keyOf(foundEntry, checkNotNull(foundOf))
+
+        /** This search started again for [ray], nothing found. */
+        fun from(ray: Ray): FaceSearch {
+            this.ray = ray
+            along = ray
+            nearest = Double.POSITIVE_INFINITY
+            foundIn = null
+            foundOf = null
+            foundAt = Int.MAX_VALUE
+            return this
+        }
 
         override fun now() = nearest.nextUp()
 
@@ -429,23 +481,36 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val tieBefore = distance == nearest && order < foundAt
             if (distance < nearest || (tieBefore && distance.isFinite())) {
                 nearest = distance
-                found = placed.keyOf(entry, body)
+                foundIn = placed
+                foundOf = body
+                foundEntry = entry
                 foundAt = order
             }
         }
     }
 
     /** Whether a ray meets any face before [limit]: once one is met, the search stops. */
-    private inner class MeetSearch(private val ray: Ray, private val limit: Double) :
+    private inner class MeetSearch :
         BoxTree.Within,
         BoxTree.Found,
         BodyVisits {
+        private var ray = NO_RAY
+        private var limit = 0.0
         private var stack = IntArray(STACK)
         private val triangles = TriangleSearch()
         private lateinit var body: FacesMade
         private var along = ray
         private var shift = 0
         var met = false
+
+        /** This search started again for [ray], as far as [limit], nothing met. */
+        fun from(ray: Ray, limit: Double): MeetSearch {
+            this.ray = ray
+            this.limit = limit
+            along = ray
+            met = false
+            return this
+        }
 
         override fun now() = if (met) Double.NEGATIVE_INFINITY else limit
 
@@ -473,7 +538,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
     private inner class TriangleSearch :
         BoxTree.Within,
         BoxTree.Found {
-        private var ray = Ray(Vec3.ZERO, Vec3.Z)
+        private var ray = NO_RAY
         private var stack = IntArray(STACK)
         private var mesh: FaceMesh? = null
         private var enough = Double.NEGATIVE_INFINITY
@@ -530,6 +595,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
         // The share of a kept tree that may be gone from the scene or drawn beside it before it is made again whole.
         const val CHANGED_SHARE = 4
+
+        // What a search kept for the next ray looks along until one comes.
+        val NO_RAY = Ray(Vec3.ZERO, Vec3.Z)
 
         // A search's stack to start with: deep enough for a tree of a few hundred thousand boxes, made deeper where one is.
         const val STACK = 24

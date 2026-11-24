@@ -289,21 +289,17 @@ private fun SizesAndHandles(
 ) {
     val density = LocalDensity.current
     val labelPixels = with(density) { GIZMO_LENGTH.toPx() * GIZMO_LABEL_AT }
-    // What follows the view, found once for each view and edit, where whatever it depends on changes: with nothing to
-    // show, a turn of the view composes nothing; with something, it is composed from what was found, never found twice.
+    // What follows the view: the sizes and handles found once for what is selected and made (Session.sizesKept,
+    // Session.handlesKept), each placed for this view. With nothing to show, a turn of the view composes nothing.
     val found = remember(session, aimNow, labelPixels) {
         derivedStateOf<Following?>(nothingAlike) {
             val aim = aimNow()
             val over = overOf(session, aim)
-            // The handles found once: on a many-sided sketch's wall each is costly, and a face's typed move reads them too.
-            // Found once for what is selected and made, never as the view only turns: only the side of a size shown,
-            // and a handle the view places, a circle's radius, follow it.
-            val handles = session.handlesKept.found?.facing(aim.camera.facing)
-            val sized = typableSizes(session, aim, over, labelPixels, handles)
+            val handles = session.handlesKept.found?.seenBy(aim.camera)
+            val sized = session.sizesKept.found.at(SizeView(aim.camera, aim.size, aim::visible, over, labelPixels))
             val follows = session.view.reaching != null || handles != null || drawingSizes(session).isNotEmpty() ||
-                dragSize(session, sized.first).isNotEmpty() || sized.first.isNotEmpty() ||
-                annotationsOf(session, sized.first, over).isNotEmpty()
-            Following(follows, aim, over, sized, handles)
+                dragSize(session, sized.driven).isNotEmpty() || sized.driven.isNotEmpty() || sized.notes.isNotEmpty()
+            Following(follows, aim, sized, handles)
         }
     }.value
     if (found == null || !found.follows) {
@@ -316,10 +312,10 @@ private fun SizesAndHandles(
     }
     SideEffect { PanelWork.seen("SizesAndHandles") }
     val (width, height) = size
-    val (_, aim, over, sized) = found
+    val (_, aim, sized) = found
     val camera = aim.camera
     val values = session.evaluation.parameters.inScope
-    val (driven, onSet) = sized
+    val driven = sized.driven
     // What was just made, evaluated, opens the value it is made around where its size shows on the model.
     session.view.opening?.takeIf { it.onModel == null && !session.evaluating }?.let { opening ->
         LaunchedEffect(opening, driven) {
@@ -350,7 +346,7 @@ private fun SizesAndHandles(
     val handleSpots = shownHandles?.second.orEmpty().filter { it.gizmoAxis == null }.mapNotNull { onScreen(it, camera, width, height) }
         .map { it.at to it.along }
     Dimensions(
-        annotationsOf(session, driven, over),
+        sized.notes,
         camera,
         width,
         height,
@@ -360,7 +356,7 @@ private fun SizesAndHandles(
             size.drive?.let(session::driveCheck)
                 ?: expressionCheck(values, size.dimension)
         },
-        onSet = onSet,
+        onSet = sized.set,
         avoid = handleSpots,
         covered = covered,
         editing = session.view.editingSize,
@@ -412,13 +408,7 @@ private fun SizesAndHandles(
 }
 
 /** What follows the view as it is seen through [aim]: whether anything does, the sizes shown, and the handles. */
-private data class Following(
-    val follows: Boolean,
-    val aim: Aim,
-    val over: (Vec3) -> Over,
-    val sized: Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>,
-    val handles: Pair<FeatureId?, List<Handle>>?,
-)
+private data class Following(val follows: Boolean, val aim: Aim, val sized: SizesSeen, val handles: Pair<FeatureId?, List<Handle>>?)
 
 // Two findings of nothing to follow are alike, however the view turned: one with something is never like another. The
 // runtime asks it of a finding not made yet too, as null, while it checks whether a recomposition is needed (a group
@@ -520,146 +510,6 @@ private class Picture(
         val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
         return aim.picking.hitsAlong(ray).map { it.first }.filter(reach)
     }
-}
-
-/**
- * The sizes the viewport lets be edited where they are: an open sketch's dimensions, or the selected feature's driven
- * sizes; and what setting one does.
- */
-internal fun sizesShown(
-    session: Session,
-    values: Map<String, Quantity>,
-    aim: Aim,
-    over: (Vec3) -> Over,
-    labelPixels: Float,
-): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
-    (openSketchSizes(session, values, aim) ?: typedTurn(session, aim, labelPixels))?.let { return it }
-    val feature = sizedFeature(session)
-    // A selected face shows its own sizes; a selected feature all of them.
-    val face = (session.view.selection as? Selection.Faces)?.faces?.singleOrNull()
-    // An extrusion of a sketch selected shows its sketch's sizes and its distance, each set where it is defined.
-    feature?.takeIf { face == null }?.let { session.sweptSketchSizes(it, aim.camera, aim.size) }?.let { sizes ->
-        // Its sketch's sizes stand where the volume stands, carried by its own location and rotation.
-        return sizes.map { it.first }.carried(session.ownMotionOf(feature.id)?.carry) to
-            { size, expression -> sizes.firstOrNull { it.first.key == size.key }?.second?.invoke(expression) }
-    }
-    val onFace = face?.let(::onFaceOf)
-    val drivenOf = { on: ((Vec3) -> Boolean)? ->
-        feature?.let { made ->
-            drivenSizes(
-                made, values, aim.camera, on, aim::visible, over, aim.scene, session::solvedSketch, session.evaluation.tools[made.id],
-                session.evaluation.frameOf(made.element), session.ownMotionOf(made.id)?.carry,
-            )
-        }.orEmpty()
-    }
-    val drivenHere = feature?.let { made ->
-        drivenOf(onFace).ifEmpty {
-            // A code volume's sizes its script's numbers drive, each on a face it made.
-            if (face == null) session.codeSizes(made.id, { ownSizes(session, it, over) }, aim::visible) else emptyList()
-        }
-    }.orEmpty()
-    val picked = session.view.selection
-    val shown = when {
-        // Picked edges or vertices show what they measure, a number of their feature that drives it standing for it
-        // there, named and edited as on a face (one matcher, drivenAt).
-        // What no number drives is set by moving the face that ends it, or the round face it is the radius of.
-        picked is Selection.Edges || picked is Selection.Vertices -> {
-            val numbered = lineSizes(session, picked).mapNotNull { drivenAt(it, drivenOf(null)) }
-            val typed = session.pickedSpanSize()?.takeIf { !drawnDriven(it.annotation, numbered, blended = false) }
-            keyedApart(numbered + listOfNotNull(typed))
-        }
-        // Several faces' main sizes, each typed into where a face moves to set it.
-        face == null -> drivenHere + waitingOrigin(session, aim, labelPixels) +
-            (picked as? Selection.Faces)?.faces?.takeIf { it.size > 1 }?.let { faces ->
-                val main = mainOfSeveral(session, faces, over).filterNot { drawnDriven(it, drivenHere, blended = false) }
-                session.pickedSizesOf(main, faces.map { it.body }.distinct())
-            }.orEmpty()
-        // A blend's size drawn on the picked face it made: a fillet's radius, a chamfer's distance from its edge.
-        feature?.definition is BlendFeature -> drivenHere
-        else -> withTyped(session, faceDriven(session, face, drivenHere, over)) { drivenOf(null) }
-    }
-    // Each where it was dragged to, and dragged on by its text.
-    val placed = feature?.let { made -> shown.map { session.movable(made, it, aim) } } ?: shown
-    return placed to { size, expression -> session.setShownSize(face, feature?.id, size, expression) }
-}
-
-/** The open sketch's dimensions, each set in the sketch; null with no sketch open. */
-private fun openSketchSizes(
-    session: Session,
-    values: Map<String, Quantity>,
-    aim: Aim,
-): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>? {
-    val sketching = session.view.sketch.feature ?: return null
-    val sketch = sketchOf(session, sketching)
-    val solved = session.evaluation.sketches[sketching]
-    if (sketch == null || solved == null) return null
-    val sizes = sketchSizesShown(sketch, solved, values)
-    return sizes.map { it.dragged(session, sketching, aim.camera, solved.frame, aim.size) } to { size, expression ->
-        sizes.firstOrNull { it.shown.key == size.key }?.let { chosen -> session.editSketch(sketching) { chosen.set(it, expression) } }
-    }
-}
-
-/**
- * The angle the open move tool turns by about the line picked, while it waits for one typed: written past its ring,
- * where it opens for typing as any size does, and turning what moves by that much from where it stood as the box opened,
- * however many values are taken live on the way (owner report 609).
- */
-private fun typedTurn(session: Session, aim: Aim, labelPixels: Float): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>? {
-    if (session.view.editingSize != HandleName.TURN_ABOUT_LINE || session.view.tool?.about == null) return null
-    val ring = session.toolHandles()?.second?.singleOrNull { it.name == HandleName.TURN_ABOUT_LINE } ?: return null
-    val (width, height) = aim.size
-    val reach = gizmoReach(ring, aim.camera, width, height, labelPixels) ?: return null
-    val note = Annotation.Note(ring.at + ring.direction * reach, startingAngle(0.0), fixed = true)
-    return listOf(DrivenSize(HandleName.TURN_ABOUT_LINE, startingAngle(0.0), note, dimension = Dimension.ANGLE)) to
-        { _, expression ->
-            // Each value taken, live or on Enter, is the whole turn from where the box opened, never one more past the last.
-            session.typed.back()
-            session.turnBy(expression)
-        }
-}
-
-/** [own] sizes of a picked face, with the size a handle clicked opened for typing, of [whole], though the face shows others (report 484). */
-private fun withTyped(session: Session, own: List<DrivenSize>, whole: () -> List<DrivenSize>): List<DrivenSize> {
-    val typing = session.view.editingSize?.takeIf { key -> own.none { it.key == key } } ?: return own
-    return own + whole().filter { it.key == typing }
-}
-
-/**
- * The coordinate an arrow of the move handle sets, while that arrow waits for a value: written past its arrow's head,
- * where it opens for typing as any size does.
- */
-private fun waitingOrigin(session: Session, aim: Aim, labelPixels: Float): List<DrivenSize> {
-    val axis = HandleName.ORIGIN.indexOf(session.view.editingSize)
-    val feature = (session.view.selection as? Selection.Feature)?.id?.let { id -> session.part.featureOrNull(id) }
-    val written = feature?.let { originOf(it.definition) }
-    val arrow = feature?.takeIf { axis >= 0 }?.let {
-        originHandlesOf(it, session.evaluation.parameters.inScope, session.evaluation.frameOf(it.element)).getOrNull(axis)
-    }
-    val (width, height) = aim.size
-    val reach = arrow?.let { gizmoReach(it, aim.camera, width, height, labelPixels) }
-    if (written == null || arrow == null || reach == null) return emptyList()
-    val note = Annotation.Note(arrow.at + arrow.direction * reach, Units.onModel.length(arrow.length), fixed = true)
-    return listOf(DrivenSize(HandleName.ORIGIN[axis], written[axis], note))
-}
-
-/** The feature whose sizes the selection shows and edits: a selected feature, or the one that made a selected face. */
-private fun sizedFeature(session: Session): Feature? {
-    val id = when (val selection = session.view.selection) {
-        is Selection.Feature -> selection.id
-        is Selection.Faces -> selection.faces.singleOrNull()?.let { session.seenMakerOf(it) }
-        // Edges and vertices the feature that made them, as a double click climbs to it; none on a composite seen whole.
-        is Selection.Edges, is Selection.Vertices ->
-            lastMaker(session, linePicksFaces(selection)).takeIf { session.view.inPart && !session.picksInComposite(selection) }
-        else -> null
-    }
-    return session.part.featureOrNull(id)
-}
-
-/** The faces picked edges or vertices lie on, all of them. */
-private fun linePicksFaces(selection: Selection): Set<FaceName> = when (selection) {
-    is Selection.Edges -> selection.edges.flatMapTo(HashSet()) { it.faces }
-    is Selection.Vertices -> selection.vertices.flatMapTo(HashSet()) { it.faces }
-    else -> emptySet()
 }
 
 /** What the viewport's gestures do besides moving the view: light, ask for the menu, open, take the keyboard, and draw in a sketch. */
@@ -1315,7 +1165,13 @@ internal fun handlesFound(session: Session): FoundHandles? {
     // A size a locked parameter gives does not drag, whichever handle sets it.
     val locked = session.lockedParameters()
     session.toolHandles()?.let { (move, handles) ->
-        return FoundHandles(move, handles.map { listOf(it) to listOf(it.lockedBy(locked)) }, shownEmpty = true).takeIf { handles.isNotEmpty() }
+        return FoundHandles(
+            move,
+            handles.map {
+                listOf(it) to listOf(it.lockedBy(locked))
+            },
+            shownEmpty = true,
+        ).takeIf { handles.isNotEmpty() }
     }
     fun of(id: FeatureId) = sizeHandlesOf(session, id)
     // A move handle dragged open stays on what was picked as it opened, whatever is picked after, until applied or cancelled.
@@ -1413,14 +1269,12 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
                 it,
                 values,
                 session.evaluation.sketches,
-                // The view asked only by what it places, so the rest are not found again as it turns.
-                HandleSight({ session.view.camera.right }, { session.view.camera.facing }),
                 session.sweptBy(feature),
                 scope,
                 session.lockedParameters(),
             ) { sketch ->
                 sketchOf(session, sketch)
-            } + ballHandlesOf(it, values, { clearOfAxes(session.view.camera) }, scope)
+            } + ballHandlesOf(it, values, null, scope)
             ).map { handle -> motion?.let(handle::carried) ?: handle } +
             madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
     }.orEmpty() + session.offsetHandlesOf(feature) + session.ownScriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
@@ -1675,127 +1529,6 @@ private fun drawingSizes(session: Session): List<Annotation> {
         }
     }
 }
-
-/**
- * A picked face's own sizes that a number of its feature gives: each drawn where the face's own size is, edited in
- * place; and the size its handle sets while the handle waits for a value. Never a size of the feature the face does not
- * have itself.
- */
-private fun faceDriven(session: Session, face: FaceKey, driven: List<DrivenSize>, over: (Vec3) -> Over): List<DrivenSize> {
-    val own = ownSizes(session, face, over)
-    val matched = own.mapNotNull { size -> drivenAt(size, driven) ?: session.codeDriven(face, size) }
-    // What no number drives is set by moving the face it ends on, as a face move (report 371); a radius by moving the
-    // round face it is the radius of.
-    val moved = own.filterIsInstance<Annotation.Span>().filter { span -> matched.none { sameSize(it.annotation, span) } }
-        .mapIndexedNotNull { index, span -> session.faceSpanSize(face, span, index) } +
-        own.filterIsInstance<Annotation.Radius>().filter { radius -> matched.none { sameRadius(it.annotation, radius) } }
-            .mapIndexedNotNull { index, radius -> session.faceRadiusSize(face, radius, index) }
-    val waiting = session.view.editingSize?.let { label -> driven.firstOrNull { it.label == label } }?.takeIf { w ->
-        matched.none {
-            it.label ==
-                w.label
-        }
-    }
-    return keyedApart(matched + moved + listOfNotNull(waiting))
-}
-
-/** A picked face's own sizes, as the view is set: its main ones, or every edge's. */
-private fun ownSizes(session: Session, face: FaceKey, over: (Vec3) -> Over): List<Annotation> {
-    // Worked out once a frame: the sizes edited in place and those only shown both ask, and placing each casts rays.
-    val key = listOf(face, over, session.view.faceSizes, session.view.camera)
-    session.view.ownSizesLast?.takeIf { it.first == key }?.let { return it.second }
-    return ownSizesOf(session, face, over).also { session.view.ownSizesLast = key to it }
-}
-
-private fun ownSizesOf(session: Session, face: FaceKey, over: (Vec3) -> Over): List<Annotation> {
-    // Every edge's sizes are worked out only where they are shown: each finds its outward side by a point-in-face test,
-    // which a turning frame of the overall sizes never needs (motor encoder, a face picked: BenchFrameProbe 2026-11-17).
-    val all = {
-        annotate(face, session.view.camera.target - session.view.camera.eye, notation = Units.onModel).filterNot {
-            it is Annotation.Note
-        }
-    }
-    if (session.view.faceSizes != FaceSizes.OVERALL) return all()
-    return mainSizes(face, over, session.view.camera.up, Units.onModel) ?: all()
-}
-
-/**
- * What the selection shows besides the sizes a feature drives: one face's sizes, overall or edge by edge as the view
- * is set, placed by what [over] says they would be drawn over, only its area where [driven] sizes of its feature stand
- * for its edges; or what relates two faces, most telling first, as the least distance between them; or what picked
- * edges or vertices measure; or what lies between two picks of different kinds; or the net volume of volumes picked.
- */
-internal fun annotationsOf(
-    session: Session,
-    driven: List<DrivenSize> = emptyList(),
-    over: (Vec3) -> Over = { Over.AIR },
-): List<Annotation> = when (val picked = session.view.selection) {
-    // A length or a distance typed where it is drawn is drawn once, as the size to type.
-    is Selection.Edges -> lineSizes(session, picked).filterNot { size -> drawnDriven(size, driven, blended = false) }.let { shown ->
-        // Two edges show the least distance between them within their ends too, where what is shown is not it.
-        picked.edges.takeIf { it.size == 2 }?.let { (a, b) ->
-            withLeast(session.view.shown, Pick.OnEdge(a), Pick.OnEdge(b), shown, Units.onModel)
-        } ?: shown
-    }
-    is Selection.Vertices -> lineSizes(session, picked).filterNot { size -> drawnDriven(size, driven, blended = false) }
-    // Any two picks, construction geometry among them, show the least distance between them (owner's ask).
-    is Selection.Mixed -> (picked.each() + picked.datums.map(Pick::OnDatum)).takeIf { it.size == 2 }?.let { (a, b) ->
-        withLeast(session.view.shown, a, b, between(a, b, Units.onModel), Units.onModel, session.evaluation.datums)
-    }.orEmpty()
-    // A part picked whole, the document looked at whole, says how it can still move, over its middle.
-    is Selection.Part -> session.freedomShown(picked.id) + session.partDragSnapShown()
-    // Two parts picked whole show the least clearance between them. A clash is a warning, its overlap drawn, never
-    // written on the model (owner report 573).
-    is Selection.Rows -> session.partClearanceShown()
-    Selection.Empty -> emptyList()
-    // How much space volumes picked take up is read in the inspector, never written on the model.
-    else -> facesShow(session, (picked as? Selection.Faces)?.faces.orEmpty(), driven, over)
-}
-
-/** What picked edges or vertices measure, as they are drawn: lengths, radii, angles, distances, where a vertex stands. */
-private fun lineSizes(session: Session, picked: Selection): List<Annotation> = when (picked) {
-    is Selection.Edges -> edgeSizes(
-        picked.edges,
-        { key -> session.view.shown.facesOf(key.body).filter { it.face.name in key.faces } },
-        session.view.camera.facing,
-        Units.onModel,
-    )
-    is Selection.Vertices -> vertexSizes(picked.vertices, Units.onModel)
-    else -> emptyList()
-}
-
-/** What picked [faces] show besides the [driven] sizes, placed by what [over] says they would be drawn over. */
-private fun facesShow(session: Session, faces: List<FaceKey>, driven: List<DrivenSize>, over: (Vec3) -> Over): List<Annotation> =
-    when (faces.size) {
-        // Its own sizes, but those a number drives, which are drawn to be edited; and its area.
-        1 -> {
-            val face = faces.single()
-            val blended = session.part.featureOrNull(makerOf(face))?.definition is BlendFeature
-            ownSizes(session, face, over).filterNot { size -> drawnDriven(size, driven, blended) }
-        }
-        0 -> emptyList()
-        // What relates the two, most telling first, then as many of their main sizes as leave the whole readable.
-        // Those that a value typed sets stand with the sizes to edit.
-        // One that a value typed sets, as the angle between faces sharing an edge, is drawn once, as that size.
-        2 -> mainOfSeveral(session, faces, over).filterNot { drawnDriven(it, driven, blended = false) } +
-            drawnRelations(session).filter { it.move == null }.mapNotNull { it.drawn }.filterNot { drawn ->
-                driven.any {
-                    it.annotation ==
-                        drawn
-                }
-            }
-        // Their main sizes, one for each size two of them share by an edge.
-        else -> mainOfSeveral(session, faces, over).filterNot { drawnDriven(it, driven, blended = false) }
-    }
-
-/** Several picked [faces]' main sizes, as many as leave the whole readable beside what relates two of them. */
-private fun mainOfSeveral(session: Session, faces: List<FaceKey>, over: (Vec3) -> Over): List<Annotation> {
-    val room = MOST_SIZES - if (faces.size == 2) drawnRelations(session).size else 0
-    return mainSizesOf(faces, over, session.view.camera.up, Units.onModel).take(room)
-}
-
-// At most this many sizes stand on several picked faces at once (owner report 372).
-private const val MOST_SIZES = 4
 
 /**
  * What relates planes [one] and [other], written in [notation]: the distance between them where they are parallel, from

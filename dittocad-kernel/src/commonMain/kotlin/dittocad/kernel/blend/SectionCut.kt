@@ -49,6 +49,7 @@ internal class Wedge(
     val size: Double,
     val centre: Vec3?,
     val concave: Boolean = false,
+    val varying: VaryingSection? = null,
 ) {
     /** What the blend's size is called in a message. */
     val noun: String get() = if (centre == null) "distance" else "radius"
@@ -85,9 +86,50 @@ internal class SectionCut private constructor(
     private val name: String,
     private val tolerance: Tolerance,
 ) {
+    /** The chains of edges whose section changes along them, each cut whole ([smoothChains]). */
+    private val chains: List<List<Wedge>> = smoothChains(wedges)
+
+    /**
+     * What the blends of [chain] cut away ([ChainCut]): an open chain's cut runs on past a straight end into the open as
+     * a straight edge's cut does ([pastEnd]). Kept, as a straight edge's is, to its own side of each flat face a blend of
+     * the chain has grown past.
+     */
+    private fun chainCutter(chain: List<Wedge>): Body {
+        val pieces = chain.map { it.varying ?: VaryingSection.straight(it, radius) }
+        val closed = closesOnItself(chain)
+        val ends = if (closed) null else endsPast(chain, pieces, ::pastEnd)
+        val cutter = ChainCut(pieces, chain.map(::blendName), closed, ends, tolerance).cutter()
+        return chain.flatMap(::overrun).distinct().fold(cutter) { left, face ->
+            made(Booleans.intersect(left, sideOf(face, left, chain.first()), tolerance))
+        }
+    }
+
+    /**
+     * How far the cut of straight [piece] runs on past [end] where its chain ends there: none where the edge ends in a
+     * face ([endsInFace]) or is a curved one's; else, as a straight edge's own cut does, across the rest of the part of
+     * the body it lies on, and on into the open by the blend's size, or halfway to the next part where that is nearer.
+     */
+    private fun pastEnd(piece: Wedge, end: Vertex): Double {
+        val line = piece.edge.curve as? Line ?: return 0.0
+        if (endsInFace(piece, end)) return 0.0
+        val other = if (piece.edge.startVertex === end) piece.edge.endVertex else piece.edge.startVertex
+        val sign = if (((end.position - other.position) dot line.direction) > 0.0) 1.0 else -1.0
+        val along = { p: Vec3 -> ((p - end.position) dot line.direction) * sign }
+        // Looked at from the edge's middle out past its end: the rest of the chain lies the other way.
+        val middle = (piece.edge.midpoint - piece.start) dot line.direction
+        val beyond = body.bounds.corners.maxOf { ((it - piece.start) dot line.direction) * sign } * sign
+        val (low, high) = listOf(middle, beyond + piece.size * sign).sorted()
+        val (lumps, on) = heldBy(body, prism(piece, line.direction, low, high), listOf(piece))
+        val spans = lumps.map { lump -> lump.bounds.corners.map(along).let { it.min() to it.max() } }
+        val reach = on.single().maxOfOrNull { spans[it].second } ?: 0.0
+        val gap = spans.indices.filterNot { it in on.single() }.map { spans[it].first }.filter { it >= reach }.minOrNull()
+            ?.let { (it - reach) / 2 } ?: piece.size
+        return maxOf(reach, 0.0) + minOf(gap, piece.size)
+    }
+
     /** The wedges along one line, or round one circle, between the same two surfaces: pieces of one edge, blended as one. */
     private val runs: List<List<Wedge>> = wedges.filterNot {
-        it.concave || isBallArc(it) || isConeArc(it)
+        it.concave || isBallArc(it) || isConeArc(it) || chains.any { chain -> it in chain }
     }.fold(emptyList()) { groups, wedge ->
         val at = groups.indexOfFirst { sameRun(it.first(), wedge) }
         if (at < 0) groups + listOf(listOf(wedge)) else groups.mapIndexed { index, group -> if (index == at) group + wedge else group }
@@ -258,7 +300,8 @@ internal class SectionCut private constructor(
     private fun pieceByPiece(): Body {
         val balled = corners.entries.fold(body) { cut, (vertex, three) -> cut.less(cornerCutter(vertex, three)) }
         val arced = wedges.filter(::isBallArc).fold(balled) { cut, arc -> cut.less(arcCutter(arc)) }
-        val cornered = wedges.filter(::isConeArc).fold(arced) { cut, arc -> cut.less(coneCutter(arc)) }
+        val coned = wedges.filter(::isConeArc).fold(arced) { cut, arc -> cut.less(coneCutter(arc)) }
+        val cornered = chains.fold(coned) { cut, chain -> cut.less(chainCutter(chain)) }
         // Whole rims first, their rings together; then each line's pieces and the arcs between straight edges.
         val (rims, rest) = runs.partition { pieces -> pieces.first().edge.curve is Circle && !pieces.all(::runsOnBothWays) }
         val ringed = lessRings(cornered, rims)
@@ -579,12 +622,9 @@ internal class SectionCut private constructor(
 
     /** Whether [arc], round a circle, and straight [line] meet at [end] and run on smoothly into each other. */
     private fun joins(arc: Wedge, line: Wedge, end: Vertex): Boolean {
-        val circle = arc.edge.curve as? Circle ?: return false
+        if (arc.edge.curve !is Circle && arc.varying == null) return false
         val straight = line.edge.curve as? Line ?: return false
-        val meets = listOf(arc.edge.startVertex, arc.edge.endVertex).any { it === end } &&
-            listOf(line.edge.startVertex, line.edge.endVertex).any { it === end }
-        val tangent = circle.derivative(circle.parameter(end.position)).normalized()
-        return meets && !arc.concave && !arc.edge.isClosed && (tangent cross straight.direction).length <= JOINED
+        return !arc.concave && !arc.edge.isClosed && runOnAt(arc.edge, line.edge, end)
     }
 
     /**
@@ -834,6 +874,7 @@ internal class SectionCut private constructor(
     /** [on], a contact of [wedge] at its edge's start, carried along the edge to its start, its middle and its end, each with the edge's point there. */
     private fun runs(wedge: Wedge, on: Vec3): List<Pair<Vec3, Vec3>> {
         val edge = wedge.edge
+        varyingStations(wedge, on)?.let { return it }
         val stations = listOf(edge.start, (edge.start + edge.end) / 2, edge.end).map(edge.curve::point)
         val circle = edge.curve as? Circle ?: return stations.map { it to on + (it - wedge.start) }
         val out = (on - circle.frame.origin).let { it - circle.frame.z * (it dot circle.frame.z) }
@@ -933,6 +974,9 @@ internal class SectionCut private constructor(
         /** What a Boolean puts between a split face's name and the faces round the piece. */
         private const val SPLIT_MARK = "~"
 
+        /** What a blend's own pieces are named after while its cutter is made. */
+        private const val CUT = "cut"
+
         /** How many edges meet where a ball rounds a corner. */
         private const val BALL_EDGES = 3
 
@@ -946,9 +990,6 @@ internal class SectionCut private constructor(
 
         /** Into how many steps an edge is cut to find the lumps it lies on. */
         private const val EDGE_SAMPLES = 16
-
-        /** How near, as a sine, an arc's tangent and a line's direction are where one runs on smoothly into the other. */
-        private const val JOINED = 1e-6
 
         /** At how many points round a blended circle the body is looked for beyond the chosen edges. */
         private const val CIRCLE_SAMPLES = 64
@@ -986,7 +1027,8 @@ internal class SectionCut private constructor(
             val made = wedges.filterNotNull()
             val convex = made.filterNot { it.concave }
             val fits = section !is Section.Round || (!section.varies && cornersFit(convex, around, tolerance))
-            val applies = made.isNotEmpty() && made.size == wedges.size && fits && fillsFit(made, around, tolerance)
+            val applies = made.isNotEmpty() && made.size == wedges.size && fits && fillsFit(made, around, tolerance) &&
+                varyingFit(made)
             return if (applies) SectionCut(body, made, (section as? Section.Round)?.radius, name, tolerance) else null
         }
 
@@ -1110,7 +1152,9 @@ internal class SectionCut private constructor(
                     val (onFirst, onSecond) = foot(edge, first, first, section.size) to foot(edge, second, first, section.size)
                     Wedge(edge, first, second, onFirst to onSecond, section.size, onFirst + onSecond - at)
                 }
-                else -> null
+                else -> VaryingSection.rolled(edge, first to second, section.size, CUT, tolerance)?.let {
+                    varyingWedge(edge, first, second, it)
+                }
             }
         }
 
@@ -1135,8 +1179,9 @@ internal class SectionCut private constructor(
                 is Circle -> Rim.fits(edge, listOf(first to Coedge(edge, true), second to Coedge(edge, false)), tolerance)
                 else -> false
             }
+            if (!constant) return VaryingSection.bevelled(edge, first, second, distance, CUT)?.let { varyingWedge(edge, first, second, it) }
             val feet = foot(edge, first, first, distance) to foot(edge, second, first, distance)
-            return if (constant) Wedge(edge, first, second, feet, distance, null) else null
+            return Wedge(edge, first, second, feet, distance, null)
         }
     }
 }

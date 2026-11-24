@@ -7,6 +7,10 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.PartId
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchCurve
+import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
+import dittocad.model.document.sphere
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import java.lang.management.ManagementFactory
@@ -22,11 +26,19 @@ import kotlin.test.assertTrue
  * size shown is chosen again, and nothing else is found again. Counted, never timed.
  */
 class TurnedViewHandlesTest {
-    private class Block(profile: ProfileDefinition) {
+    private class Block(made: Part) {
+        constructor(profile: ProfileDefinition) : this(Part().adding("block", ExtrudeFeature(profile, "10 mm")).first)
+
         private val engineRuns = Executors.newSingleThreadExecutor()
         private val handed = ConcurrentLinkedQueue<() -> Unit>()
-        val part = Part().adding("block", ExtrudeFeature(profile, "10 mm")).first.copy(id = PartId("P1"))
-        val session = Session(Document(parts = listOf(part), nextPart = 2), "block", null, EngineThread(deliver = { handed.add(it) }, engine = engineRuns))
+        val part = made.copy(id = PartId("P1"))
+        val session =
+            Session(
+                Document(parts = listOf(part), nextPart = 2),
+                "block",
+                null,
+                EngineThread(deliver = { handed.add(it) }, engine = engineRuns),
+            )
         val feature: FeatureId = part.features.last().id
 
         init {
@@ -51,7 +63,7 @@ class TurnedViewHandlesTest {
 
     // The handles as found anew for the view [session] has now, nothing kept, and those shown, each told by where it
     // stands and moves.
-    private fun anew(session: Session) = told(handlesFound(session)?.facing(session.view.camera.facing))
+    private fun anew(session: Session) = told(handlesFound(session)?.seenBy(session.view.camera))
 
     private fun shown(session: Session) = told(handlesShown(session))
 
@@ -63,7 +75,10 @@ class TurnedViewHandlesTest {
         val block = Block(ProfileDefinition.Rectangle("20 mm", "20 mm"))
         val session = block.session
         session.view.select(Selection.Feature(block.feature))
-        val found = session.handlesKept.workedOut.let { handlesShown(session); session.handlesKept.workedOut }
+        val found = session.handlesKept.workedOut.let {
+            handlesShown(session)
+            session.handlesKept.workedOut
+        }
         var bytes = 0L
         repeat(FRAMES) { frame ->
             session.view.camera = turned(frame)
@@ -98,10 +113,58 @@ class TurnedViewHandlesTest {
         val block = Block(ProfileDefinition.Circle("10 mm"))
         val session = block.session
         session.view.select(Selection.Feature(block.feature))
+        val radius = { checkNotNull(handlesShown(session)).second.single { it.name == HandleName.RADIUS }.at }
+        val first = radius()
         repeat(TURNS) { frame ->
             session.view.camera = turned(frame * WIDE_TURN)
             assertEquals(anew(session), shown(session), "frame $frame's handles")
         }
+        assertNotEquals(first, radius(), "the radius's handle as the view turned")
+        block.close()
+    }
+
+    @Test
+    fun aRoundBlocksHandlesAreFoundOnceThoughItsRadiusFollowsTheView() =
+        foundOnceTurning(Block(ProfileDefinition.Circle("10 mm")), "a round block")
+
+    @Test
+    fun aSketchedDiscsHandlesAreFoundOnceThoughItsWallFollowsTheView() {
+        val (withCentre, centre) = SketchDefinition().addingPoint(0.0, 0.0)
+        val circle = withCentre.addingCurve { SketchCurve.Circle(it, centre, 10.0) }.first
+        val (sketched, sketch) = Part().adding("disc sketch", SketchFeature(circle))
+        val disc = sketched.adding("disc", ExtrudeFeature(ProfileDefinition.Sketched(sketch), "10 mm")).first
+        foundOnceTurning(Block(disc), "a sketched disc")
+    }
+
+    @Test
+    fun aBallsHandlesAreFoundOnceThoughItsRadiusFollowsTheView() =
+        foundOnceTurning(Block(Part().adding("ball", sphere("10 mm")).first), "a ball")
+
+    /**
+     * Turns the view with [block]'s feature selected: the handles shown are those found anew for each view, placed by
+     * it where it places them, found once, and a frame of them costs under [ROUND_PER_FRAME] bytes.
+     */
+    private fun foundOnceTurning(block: Block, what: String) {
+        val session = block.session
+        session.view.select(Selection.Feature(block.feature))
+        val found = session.handlesKept.workedOut.let {
+            handlesShown(session)
+            session.handlesKept.workedOut
+        }
+        var bytes = 0L
+        repeat(FRAMES) { frame ->
+            session.view.camera = turned(frame)
+            val asked = allocated().let { allocated() - it }
+            val before = allocated()
+            handlesShown(session)
+            bytes += allocated() - before - asked
+            assertEquals(anew(session), shown(session), "$what: frame $frame's handles")
+        }
+        val round = shown(session)?.second.orEmpty().map { it[0].toString() }
+        assertTrue(round.any { it == HandleName.RADIUS || "Circle" in it }, "$what's round handle, among $round")
+        assertEquals(found, session.handlesKept.workedOut, "$what: the handles found again as the view turned")
+        println("$what: ${bytes / FRAMES} bytes a frame")
+        assertTrue(bytes / FRAMES < ROUND_PER_FRAME, "$what: a frame's handles cost ${bytes / FRAMES} bytes, over $ROUND_PER_FRAME")
         block.close()
     }
 
@@ -111,7 +174,10 @@ class TurnedViewHandlesTest {
         val session = block.session
         val shown = session.view.shown.bodies.first()
         session.view.select(FaceKey(shown.id, shown.body.faces.first()))
-        val found = session.handlesKept.workedOut.let { handlesShown(session); session.handlesKept.workedOut }
+        val found = session.handlesKept.workedOut.let {
+            handlesShown(session)
+            session.handlesKept.workedOut
+        }
         repeat(FRAMES) { frame ->
             session.view.camera = turned(frame)
             assertEquals(anew(session), shown(session), "frame $frame's handles")
@@ -131,5 +197,8 @@ class TurnedViewHandlesTest {
         // Choosing the side of each size the eye sees, from the handles found: every handle was found again, its
         // feature's numbers read and its parameters' locks listed, about 2.6 KB a frame.
         const val PER_FRAME = 400L
+
+        // The radius placed again for the view, the rest kept: before, every handle was found again, as a block's were.
+        const val ROUND_PER_FRAME = 1_000L
     }
 }

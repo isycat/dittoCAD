@@ -38,20 +38,30 @@ enum class FaceSizes { OVERALL, EVERY_EDGE }
  * a face with no edges, as a whole sphere.
  */
 fun mainSizes(key: FaceKey, over: (Vec3) -> Over, up: Vec3, notation: Notation): List<Annotation>? =
-    mainGroups(key, notation).takeIf { it.isNotEmpty() }?.map { best(it.options, over, up, emptySet()) }
+    mainSizesPlaced(key, notation)?.let { it(over, up) }
+
+/** [mainSizes], found once: only where each goes is chosen for what a view draws it over and which way is up. */
+internal fun mainSizesPlaced(key: FaceKey, notation: Notation): ((over: (Vec3) -> Over, up: Vec3) -> List<Annotation>)? =
+    mainGroups(key, notation).takeIf { it.isNotEmpty() }?.let { groups ->
+        { over, up -> groups.map { best(it.options, over, up, emptySet()) } }
+    }
 
 /**
  * Several picked faces' main sizes: each face's, but one for each size two of them share by an edge, which is then
  * drawn on that shared edge where the score allows.
  */
-fun mainSizesOf(faces: List<FaceKey>, over: (Vec3) -> Over, up: Vec3, notation: Notation): List<Annotation> {
+fun mainSizesOf(faces: List<FaceKey>, over: (Vec3) -> Over, up: Vec3, notation: Notation): List<Annotation> =
+    mainSizesOfPlaced(faces, notation)(over, up)
+
+/** [mainSizesOf], found once: only where each goes is chosen for what a view draws it over and which way is up. */
+internal fun mainSizesOfPlaced(faces: List<FaceKey>, notation: Notation): (over: (Vec3) -> Over, up: Vec3) -> List<Annotation> {
     val shared = faces.flatMap { it.face.edges.distinct() }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
     val merged = mutableListOf<MainSize>()
     faces.flatMap { mainGroups(it, notation) }.forEach { group ->
         val same = merged.indexOfFirst { kept -> kept.options.any { (edge, _) -> edge != null && group.options.any { it.first === edge } } }
         if (same < 0) merged += group else merged[same] = MainSize(merged[same].counts, merged[same].options + group.options)
     }
-    return merged.map { best(it.options, over, up, shared) }
+    return { over, up -> merged.map { best(it.options, over, up, shared) } }
 }
 
 /** One of a face's main sizes: how much of its outline it counts for, and each edge it can be drawn on with its size there. */

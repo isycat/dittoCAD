@@ -214,16 +214,19 @@ private fun Session.spanMoveFound(face: FaceKey, span: Annotation.Span): SpanMov
 }
 
 /**
- * [shown], the sizes to edit and what setting one does, with what relates two picked faces where typing a value sets it,
- * and the move typed for a picked face among [handles], the handles shown.
+ * [shown], the sizes to edit and what setting one does, with [relations], what relates two picked faces where typing a
+ * value sets it ([relationSizes]), and the move typed for a picked face among [handles], the handles shown.
  */
 internal fun withRelationSizes(
     session: Session,
     shown: Pair<List<DrivenSize>, (DrivenSize, String) -> Unit>,
+    relations: List<Pair<DrivenSize, (String) -> Unit>>,
     handles: Pair<FeatureId?, List<Handle>>?,
 ): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
-    val typed = relationSizes(session) + listOfNotNull(faceMoveSize(session, handles))
-    val related = typed + listOfNotNull(tappedSize(session, handles, shown.first + typed.map { it.first }))
+    val moved = faceMoveSize(session, handles)
+    val typed = if (moved == null) relations else relations + moved
+    val tapped = session.view.editingSize?.let { tappedSize(session, handles, shown.first + typed.map { it.first }) }
+    val related = if (tapped == null) typed else typed + tapped
     // Nothing related, as almost always: what was shown, as it was, with no new list or setter for each frame it turns.
     if (related.isEmpty()) return shown
     val (sizes, set) = shown

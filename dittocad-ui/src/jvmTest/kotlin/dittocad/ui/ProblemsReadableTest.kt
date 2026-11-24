@@ -62,6 +62,20 @@ class ProblemsReadableTest {
     }
 
     @Test
+    fun clickingAProblemInTheListPicksTheFeatureThatFailed() = uiTest {
+        val session = session()
+        session.view.select(Selection.Empty)
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        onNode(hasTestTag(STATUS_PROBLEMS), useUnmergedTree = true).performClick()
+        waitForIdle()
+        onNode(hasTestTag(FAILURE_CARD) and hasAnyAncestor(hasTestTag(PROBLEMS_LIST)), useUnmergedTree = true).performClick()
+        waitForIdle()
+        assertEquals(Selection.Feature(plane), session.view.selection, "the plane is picked, not a volume")
+        onNode(hasTestTag(PROBLEMS_LIST)).assertDoesNotExist()
+    }
+
+    @Test
     fun theFeaturesInspectorHasTheProblemAtItsFoot() = uiTest {
         val session = session()
         session.view.select(Selection.Feature(plane))

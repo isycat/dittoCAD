@@ -115,21 +115,8 @@ internal class RollingBall(
             )
     }
 
-    /** Where the ball touches [face]: the centre path moved back onto it, in closed form where the path is a conic on a plane. */
-    private fun contact(face: Face): Curve {
-        val surface = face.surface
-        val shift = { at: Vec3 -> surface.point(surface.parameters(at)) - at }
-        return when {
-            surface is Plane && path is Circle -> path.copy(frame = path.frame.copy(origin = path.frame.origin + shift(path.frame.origin)))
-            surface is Plane && path is Ellipse -> path.copy(frame = path.frame.copy(origin = path.frame.origin + shift(path.frame.origin)))
-            surface is Cylinder && path is Circle && (surface.frame.z cross path.frame.z).length <= tolerance.angular ->
-                path.copy(radius = surface.radius)
-            path is Line &&
-                (surface is Plane || (surface is Cylinder && (surface.frame.z cross path.direction).length <= tolerance.angular)) ->
-                Line(path.origin + shift(path.origin), path.direction)
-            else -> ContactCurve(path, surface)
-        }
-    }
+    /** Where the ball touches [face]: the centre path moved back onto it ([footOf]). */
+    private fun contact(face: Face): Curve = footOf(path, face.surface, tolerance)
 
     val firstContact: Curve = contact(first)
     val secondContact: Curve = contact(second)
@@ -263,4 +250,44 @@ internal class RollingBall(
         const val SETTLING_STEPS = 50
         const val SETTLED = 1e-3
     }
+}
+
+/**
+ * Where balls centred along [path] touch [surface]: the path moved back onto it, in closed form where the path is a conic
+ * on a plane, a circle square to a cylinder's axis or a line along one, and else each centre's nearest point.
+ */
+internal fun footOf(path: Curve, surface: Surface, tolerance: Tolerance): Curve {
+    val shift = { at: Vec3 -> surface.point(surface.parameters(at)) - at }
+    return when {
+        surface is Plane && path is Circle -> path.copy(frame = path.frame.copy(origin = path.frame.origin + shift(path.frame.origin)))
+        surface is Plane && path is Ellipse -> path.copy(frame = path.frame.copy(origin = path.frame.origin + shift(path.frame.origin)))
+        surface is Cylinder && path is Circle && (surface.frame.z cross path.frame.z).length <= tolerance.angular ->
+            path.copy(radius = surface.radius)
+        surface is Cylinder && path is Ellipse -> aboutAxis(path, surface, tolerance) ?: ContactCurve(path, surface)
+        path is Line &&
+            (surface is Plane || (surface is Cylinder && (surface.frame.z cross path.direction).length <= tolerance.angular)) ->
+            Line(path.origin + shift(path.origin), path.direction)
+        else -> ContactCurve(path, surface)
+    }
+}
+
+/**
+ * [path], an ellipse on a cylinder about [cylinder]'s axis, as a slanted plane cuts one, moved out or in to [cylinder]
+ * square to the axis: every point keeps its height along the axis and its turn about it, so the ellipse stays one, its
+ * parts across the axis stretched or shrunk alike. Null where [path] does not lie on such a cylinder, or one of its axes
+ * does not lie square to the cylinder's, which keeps the two square once stretched.
+ */
+private fun aboutAxis(path: Ellipse, cylinder: Cylinder, tolerance: Tolerance): Ellipse? {
+    val axis = cylinder.frame.z
+    val across = { v: Vec3 -> v - axis * (v dot axis) }
+    val (major, minor) = path.frame.x * path.major to path.frame.y * path.minor
+    val (wide, narrow) = across(major) to across(minor)
+    val size = path.major + path.minor
+    val onIt = across(path.frame.origin - cylinder.frame.origin).length <= tolerance.linear &&
+        abs(wide dot narrow) <= tolerance.linear * size && abs(wide.length - narrow.length) <= tolerance.linear &&
+        minOf(abs(major dot axis), abs(minor dot axis)) <= tolerance.linear
+    if (!onIt) return null
+    val scale = cylinder.radius / wide.length
+    val (x, y) = (wide * scale + axis * (major dot axis)) to (narrow * scale + axis * (minor dot axis))
+    return Ellipse(Frame(path.frame.origin, x.normalized(), y.normalized()), x.length, y.length)
 }

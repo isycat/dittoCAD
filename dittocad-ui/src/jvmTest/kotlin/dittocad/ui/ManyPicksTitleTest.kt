@@ -56,4 +56,14 @@ class ManyPicksTitleTest {
         onNodeWithText("3 edges of ").assertExists()
         onNodeWithTag(MADE_BY).assertTextEquals("block")
     }
+
+    @Test
+    fun oneEdgeLinksItsVolumeInTheTitleAsAFaceDoes() = uiTest {
+        session.view.select(Selection.Edges(listOf(edge("F1.side0"))))
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        onNodeWithTag(MADE_BY).assertTextEquals("block").performClick()
+        waitForIdle()
+        assertEquals(Selection.Feature(FeatureId("F1")), session.view.selection)
+    }
 }

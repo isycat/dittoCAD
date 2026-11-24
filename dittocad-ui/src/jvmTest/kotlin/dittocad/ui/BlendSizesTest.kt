@@ -59,15 +59,16 @@ class BlendSizesTest {
     fun turningTheViewFindsAChamfersPlacesOnceAndReadsItsArrowsAwayFromTheViewer() {
         val chamfer = blended(BlendShape.CHAMFER, "2 mm")
         val start = session.view.camera
-        sizesOf(chamfer)
         val found = blendPlacesFound.count
+        val slots = drivenSlots(chamfer, session.evaluation.parameters.inScope, scene = session.view.shown)
+        assertEquals(found + 1, blendPlacesFound.count, "places found once, as the sizes are found")
         repeat(TURNS) { step ->
             session.view.camera = start.orbited(STEP * (step + 1), 0.0)
-            val size = assertIs<Annotation.Span>(sizesOf(chamfer).single().annotation)
+            val size = assertIs<Annotation.Span>(slots.at(SizeView(session.view.camera)).single().annotation)
             // Its arrows read along the edge the way that does not face the viewer, at every turn.
             assertTrue((checkNotNull(size.normal) dot session.view.camera.facing) <= 0.0, "arrows facing the viewer at turn $step")
         }
-        assertEquals(found, blendPlacesFound.count, "places found again as the view turned")
+        assertEquals(found + 1, blendPlacesFound.count, "places found again as the view turned")
     }
 
     @Test

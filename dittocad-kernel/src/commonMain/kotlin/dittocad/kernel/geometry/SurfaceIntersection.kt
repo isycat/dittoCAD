@@ -128,7 +128,8 @@ private fun worked(asked: Meet, going: () -> Boolean): SurfaceIntersection = wit
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-        else -> aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: traced(a, b, tolerance, region, going, past)
+        else -> pipeTouching(a, b, tolerance, region) ?: aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance)
+            ?: traced(a, b, tolerance, region, going, past)
     }
 }
 
@@ -337,22 +338,55 @@ private fun withPlane(
         throughApex(plane, other, tolerance) -> apexLines(plane, other, tolerance)
         else -> coneEllipse(plane, other, tolerance) ?: traced(plane, other, tolerance, region, going, past)
     }
-    is Pipe -> pipeOnPlane(plane, other, tolerance, region) ?: traced(plane, other, tolerance, region, going, past)
+    is Pipe -> pipeClear(plane, other, tolerance) ?: pipeOnSurface(plane, other, tolerance, region)
+        ?: traced(plane, other, tolerance, region, going, past)
     is Ruled, is SetbackPatch, is BSplineSurface, is OffsetSurface -> traced(plane, other, tolerance, region, going, past)
 }
 
 /**
- * Where every ball of [pipe] over [region] touches [plane], as a fillet's canal touches a face it rounds into: the two
- * touch along the balls' feet on the plane and do not cross, which a trace cannot follow. Null where any ball does not.
+ * Where a pipe touches a cylinder, a sphere or a torus all along, as [pipeOnSurface]; null for any other pair, or where
+ * it does not.
  */
-private fun pipeOnPlane(plane: Plane, pipe: Pipe, tolerance: Tolerance, region: Aabb?): SurfaceIntersection? {
+private fun pipeTouching(a: Surface, b: Surface, tolerance: Tolerance, region: Aabb?): SurfaceIntersection? {
+    val measured = { s: Surface -> s is Cylinder || s is Sphere || s is Torus }
+    return when {
+        a is Pipe && measured(b) -> pipeOnSurface(b, a, tolerance, region)
+        b is Pipe && measured(a) -> pipeOnSurface(a, b, tolerance, region)
+        else -> null
+    }
+}
+
+/**
+ * Where every ball of [pipe] over [region] touches [surface], as a fillet's canal touches a face it rounds into: the two
+ * touch along the balls' feet on the surface and do not cross, which a trace cannot follow. Null where any ball does
+ * not. [surface]'s signed distance is the true distance from it: a plane's, a cylinder's, a sphere's or a torus's.
+ */
+private fun pipeOnSurface(surface: Surface, pipe: Pipe, tolerance: Tolerance, region: Aabb?): SurfaceIntersection? {
     val spine = pipe.spine
     val (low, high) = spine.period?.let { 0.0 to it } ?: region?.corners?.map(spine::parameter)?.let { it.min() to it.max() } ?: return null
     val touches = (0..TOUCH_SAMPLES).all { step ->
         val u = low + (high - low) * step / TOUCH_SAMPLES
-        abs(abs(plane.signedDistance(spine.point(u))) - pipe.radiusAt(u)) <= tolerance.linear
+        abs(abs(surface.signedDistance(spine.point(u))) - pipe.radiusAt(u)) <= tolerance.linear
     }
-    return if (touches && high > low) touchingAlong(ContactCurve(spine, plane)) else null
+    return if (touches && high > low) touchingAlong(ContactCurve(spine, surface)) else null
+}
+
+/**
+ * No curve, where every ball of [pipe] lies on one side of [plane], at most touching it, as a sphere off a plane meets
+ * it at no curve ([planeSphere]); null where that is not known in closed form. Along a circle or an ellipse the spine's
+ * height above the plane is a constant and a turning amplitude: a fillet carried round a rounded corner touches the
+ * flat side the corner runs on into at one point, where its contact passes from the one onto the other, and a trace
+ * started there has no way to go.
+ */
+private fun pipeClear(plane: Plane, pipe: Pipe, tolerance: Tolerance): SurfaceIntersection? {
+    if (pipe.varies) return null
+    val normal = plane.frame.z
+    val (centre, amplitude) = when (val spine = pipe.spine) {
+        is Circle -> spine.frame.origin to spine.radius * hypot(spine.frame.x dot normal, spine.frame.y dot normal)
+        is Ellipse -> spine.frame.origin to hypot(spine.major * (spine.frame.x dot normal), spine.minor * (spine.frame.y dot normal))
+        else -> return null
+    }
+    return NO_CURVES.takeIf { abs(plane.signedDistance(centre)) - amplitude >= pipe.radius - tolerance.linear }
 }
 
 /** The balls of a pipe sampled to find whether it touches a plane all along. */

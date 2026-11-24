@@ -192,10 +192,10 @@ class SketchWorkTest {
         val side = definition().curves.first() as dittocad.model.document.SketchCurve.Line
         part.constrain(sketch, SketchConstraint.Distance(side.start, side.end, "30 mm"))
         val size = sketchSizesShown(definition(), solved(), emptyMap()).first { !it.shown.measured }
-        val move = assertNotNull(size.dragged(part, sketch, camera, solved().frame, this.size).move, "a dimension can be dragged")
+        val move = assertNotNull(size.dragged(part, sketch, solved().frame).move, "a dimension can be dragged")
         move.start()
-        move.to(pixel(20.0, 40.0))
-        move.to(pixel(15.0, 35.0))
+        move.to(pixel(20.0, 40.0), camera, this.size)
+        move.to(pixel(15.0, 35.0), camera, this.size)
         move.end()
         val label = (sketchSizes(definition(), solved(), emptyMap()).single().second.annotation as dittocad.viewport.Annotation.Span).label
         assertTrue(label != null && label.distanceTo(Vec3(15.0, 35.0, 0.0)) < 0.5, "shown where it was let go: $label")

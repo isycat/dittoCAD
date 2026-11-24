@@ -1088,9 +1088,11 @@ has a test:
   inspector of what has a problem (the feature, its element, its volume) has its card at its foot. A problem found in
   what a feature made is that feature's, the feature that made the face it is about, never the volume's first maker,
   and its card says "Problem in", not "failed", where the feature was made.
-- **Enter edits what is picked** (owner, 2026-11-24). On what has an edit context Enter opens it; on what has none, as
-  a face, it opens the size of its first handle to type, as a tap on that handle does, which clicking off takes and
-  Escape puts back. It never answers with a message that Edit does not apply.
+- **Enter edits what is picked** (owner, 2026-11-24), whatever kind of pick it is. On what has an edit context Enter
+  opens it; on what has none, as a face, it opens the size of its first handle to type, as a tap on that handle does,
+  which clicking off takes and Escape puts back; edges, vertices, picks of several kinds and a volume, which show no
+  handle of their own, open the one thing they belong to, as one level up of them is. It never answers with a message
+  that Edit does not apply (`EnterEditsEveryPickTest`, `DeselectTakesTypedValueTest`).
 - **Every menu is the app's** (owner, 2026-11-24). A menu the platform gives, as a text field's Cut, Copy, Paste and
   Select all, works as the platform's does and is drawn in the app's menu colours (`PlatformMenus`), never white.
 - **One selector for one thing** (report 672). Choosing one of the part's things (a plane, an axis, a path) is one
@@ -1168,10 +1170,10 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 construction points | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
 | 3 construction points | Frame selection, Plane from 3 points, Point at centroid |
 | vertex and construction point | Frame selection, Line from 2 points, Point at midpoint, Create plane from ... |
-| 1 straight edge | Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line, Point along edge |
-| 2 straight edges meeting | Frame selection, Fillet, Chamfer, Plane through 2 lines, Create line from ... |
-| 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
-| circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
+| 1 straight edge | Edit, Frame selection, Fillet, Chamfer, Line along edge, Point at midpoint, Plane at angle about line, Point along edge |
+| 2 straight edges meeting | Edit, Frame selection, Fillet, Chamfer, Plane through 2 lines, Create line from ... |
+| 2 straight edges apart, not in one plane | Edit, Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
+| circle edge | Edit, Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
 | flat face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve |
 | 2 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
@@ -1190,7 +1192,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
 | construction plane and point | Frame selection, Plane parallel through point, Line normal to plane at point |
-| volume | Delete, Frame selection, Combine, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Set origin |
+| volume | Edit, Delete, Frame selection, Combine, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Set origin |
 | extrusion | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Set origin |
 | volume and flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Cut, Pattern, Mirror |
 | volume and cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
@@ -1198,7 +1200,7 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | volume and construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Cut, Mirror |
 | volume and construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Pattern |
 | 2 volumes | Delete, Suppress, Frame selection, Lock, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate |
-| flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Extrude, Revolve, Sweep |
+| flat face and straight edge | Edit, Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Extrude, Revolve, Sweep |
 | sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve, Sweep |
 | element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Set origin, Pattern, Mirror |
 | fillet across elements | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate |

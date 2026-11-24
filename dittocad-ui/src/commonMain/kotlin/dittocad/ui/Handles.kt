@@ -71,6 +71,8 @@ class Handle(
     val locked: String? = null,
     /** Which of several picks it stands on, where each shows handles of its own that may share a [name]; null for one. */
     val of: String? = null,
+    /** How it stands for each view, where the view places it: [at] and [direction] are then its place for none in particular. */
+    val turning: Turning? = null,
 ) {
     /** What a press takes it by, and lights it by: its [name], told apart from another pick's handle of that name. */
     val key: String get() = of?.let { "$name $it" } ?: name
@@ -81,7 +83,13 @@ class Handle(
         of: String? = this.of,
         reach: ClosedFloatingPointRange<Double>? = this.reach,
         locked: String? = this.locked,
-    ): Handle = Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of)
+    ): Handle = Handle(name, at, direction, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning)
+
+    /** This handle where [sight] places it: itself where no view does. */
+    fun seenBy(sight: HandleSight): Handle {
+        val (point, towards) = turning?.placed(sight) ?: return this
+        return Handle(name, point, towards, length, moves, axis, start, lying, free, gizmoAxis, reach, says, ring, locked, of, turning)
+    }
 
     /** The parameter it sets, where it sets one: what its size is shown as, "thickness = 20". */
     val parameter: String? get() = (moves as? Moves.Numbers)?.terms?.firstNotNullOfOrNull { (it.number as? Target.Parameter)?.name }
@@ -132,7 +140,7 @@ class Handle(
     fun carried(motion: Transform): Handle = Handle(
         name, motion.point(at), motion.direction(direction), length, moves,
         axis?.let { (on, along) -> motion.point(on) to motion.direction(along) }, start, lying?.let(motion::direction), free, gizmoAxis,
-        reach, says, ring, of = of,
+        reach, says, ring, of = of, turning = turning?.carried(motion),
     )
 
     /**
@@ -149,6 +157,7 @@ class Handle(
             name, moved.at, moved.direction.normalized(), length * growth, terms?.let(Moves::Numbers) ?: moves,
             moved.axis?.let { (on, along) -> on to along.normalized() }, start, moved.lying?.normalized(), free, gizmoAxis,
             reach?.let { it.start * growth..it.endInclusive * growth }, { shown -> sizeText(this, shown / growth) }, ring, locked, of,
+            turning?.carried(motion.carry, unit = true),
         )
     }
 
@@ -284,14 +293,13 @@ data class Change(val number: Target, val expression: String)
  * outline it swept, [swept] for a linked one as the last evaluation found it; its end moves by its distance, its start
  * is the face's.
  *
- * The view, [view], is asked only by a handle placed by it, a circle's radius, so the rest are found once for what
- * they are of, however the view turns.
+ * No view is asked: a handle placed by it, a circle's radius, says how it turns ([Handle.turning]), so all are found
+ * once for what they are of, however the view turns.
  */
 internal fun handlesOf(
     feature: Feature,
     parameters: Map<String, Quantity>,
     sketches: Map<FeatureId, SolvedSketch>,
-    view: HandleSight,
     swept: ProfileDefinition.Frozen? = null,
     scope: Transform = Transform.IDENTITY,
     locked: Set<String> = emptySet(),
@@ -315,15 +323,14 @@ internal fun handlesOf(
     }
     val start = startOf(numbers, sketched?.first, frame, middle, distance)
     // A radius drags from any side: from the edge the screen's right points to, across the view, never at the eye.
-    val seen = {
-        val right = view.right()
+    val seen = { right: Vec3, _: Vec3 ->
         (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
     }
     val walls = sketched?.let { (sketch, profile) ->
         sketches[profile.sketch]?.let { wallHandles(sketch, it, profile.regions, sweep * HALF, seen) }
     }.orEmpty()
     // A circle's radius drags from where its size ends, on the end its size is drawn on (report 582).
-    val capSeen = { if ((out dot view.facing()) > 0) sweep else Vec3.ZERO }
+    val capSeen = { facing: Vec3 -> if ((out dot facing) > 0) sweep else Vec3.ZERO }
     return Profile(frame, sweep * HALF, capSeen, seen, numbers).handles(extrude.profile) + walls + end + start
 }
 
@@ -390,10 +397,11 @@ private class Numbers(val extrude: ExtrudeFeature, val parameters: Map<String, Q
         terms: List<Term?>,
         start: Boolean = false,
         axis: Pair<Vec3, Vec3>? = null,
+        turning: Turning? = null,
     ): Handle {
         val formula = terms.indexOfFirst { it == null }
         val moves = if (formula < 0) Moves.Numbers(terms.filterNotNull()) else Moves.Not(FORMULA)
-        return Handle(name, at, out, size, moves, axis, start)
+        return Handle(name, at, out, size, moves, axis, start, turning = turning)
     }
 
     private fun term(number: Target, expression: String, perMillimetre: Double): Term? =
@@ -430,23 +438,20 @@ internal fun lengthOf(expression: String, parameters: Map<String, Quantity>): Do
  * A profile drawn in [frame], the handles of its sides placed [halfway] along the sweep, a circle's on its [seen] side
  * at the end [capSeen] along the sweep, where its radius is drawn.
  */
-private class Profile(val frame: Frame, val halfway: Vec3, val capSeen: () -> Vec3, val seen: () -> Vec3, val numbers: Numbers) {
+private class Profile(
+    val frame: Frame,
+    val halfway: Vec3,
+    val capSeen: (facing: Vec3) -> Vec3,
+    val seen: (right: Vec3, up: Vec3) -> Vec3,
+    val numbers: Numbers,
+) {
     fun handles(profile: ProfileDefinition): List<Handle> = when (profile) {
         is ProfileDefinition.Rectangle -> rectangle(numbers.length(profile.width), numbers.length(profile.height))
         is ProfileDefinition.Circle -> numbers.length(profile.radius)?.let { radius ->
             val terms = listOf(numbers.size(SizeField.RADIUS, 1.0))
-            val seen = seen()
-            listOf(
-                numbers.handle(
-                    HandleName.RADIUS,
-                    frame.origin + seen * radius + capSeen(),
-                    seen,
-                    radius,
-                    terms,
-                    axis =
-                    frame.origin to frame.z,
-                ),
-            )
+            val turning = Turning(frame.origin, radius, seen, capSeen)
+            val (at, out) = turning.placed(HandleSight.NONE)
+            listOf(numbers.handle(HandleName.RADIUS, at, out, radius, terms, axis = frame.origin to frame.z, turning = turning))
         }.orEmpty()
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> emptyList()
     }

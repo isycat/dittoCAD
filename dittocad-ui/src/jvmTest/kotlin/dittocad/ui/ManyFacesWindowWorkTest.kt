@@ -39,10 +39,20 @@ class ManyFacesWindowWorkTest {
             var plate = Solids.box(Vec3(SIDE * PITCH, SIDE * PITCH, THICK), "plate", Frame.WORLD).orThrow()
             repeat(pockets) { i ->
                 val at = Vec3(INSET + i % SIDE * PITCH, INSET + i / SIDE * PITCH, THICK - DEEP)
-                plate = Booleans.subtract(plate, Solids.box(Vec3(WIDE, WIDE, DEEP + 1), "p$i", Frame.WORLD.copy(origin = at)).orThrow()).orThrow()
+                plate =
+                    Booleans.subtract(
+                        plate,
+                        Solids.box(Vec3(WIDE, WIDE, DEEP + 1), "p$i", Frame.WORLD.copy(origin = at)).orThrow(),
+                    ).orThrow()
             }
             val file = StepExport.write("plate", listOf(StepSolid("plate", plate)), "2026-11-24T00:00:00")
-            session = Session(StepDocuments.read(file, "plate.step").document, "plate", null, EngineThread(deliver = { handed.add(it) }, engine = engineRuns))
+            session =
+                Session(
+                    StepDocuments.read(file, "plate.step").document,
+                    "plate",
+                    null,
+                    EngineThread(deliver = { handed.add(it) }, engine = engineRuns),
+                )
             settle()
             session.view.enterPart(session.document.parts.first().id)
             settle()
@@ -120,7 +130,10 @@ class ManyFacesWindowWorkTest {
         )
         val faced = perFace { it.faced }
         val pointed = perFace { it.pointed }
-        assertTrue(faced < FACED_PER_FACE, "each face more costs finding a step's face under the pointer $faced bytes, over $FACED_PER_FACE")
+        assertTrue(
+            faced < FACED_PER_FACE,
+            "each face more costs finding a step's face under the pointer $faced bytes, over $FACED_PER_FACE",
+        )
         assertTrue(pointed < PER_FACE, "each face more costs a step's edges and vertices $pointed bytes, over $PER_FACE")
     }
 
@@ -142,8 +155,16 @@ class ManyFacesWindowWorkTest {
             for (x in 0..WIDTH step WIDTH / LOOKS) {
                 for (y in 0..HEIGHT step HEIGHT / LOOKS) {
                     val at = Offset(x.toFloat(), y.toFloat())
-                    assertEquals(anew.edgesNear(at, aim, { true }, REACH, true), again.edgesNear(at, aim, { true }, REACH, true), "edges at $at")
-                    assertEquals(anew.verticesNear(at, aim, { true }, REACH, true), again.verticesNear(at, aim, { true }, REACH, true), "vertices at $at")
+                    assertEquals(
+                        anew.edgesNear(at, aim, { true }, REACH, true),
+                        again.edgesNear(at, aim, { true }, REACH, true),
+                        "edges at $at",
+                    )
+                    assertEquals(
+                        anew.verticesNear(at, aim, { true }, REACH, true),
+                        again.verticesNear(at, aim, { true }, REACH, true),
+                        "vertices at $at",
+                    )
                     val ray = looking.ray(x.toDouble(), y.toDouble(), WIDTH, HEIGHT)
                     assertEquals(faceAnew.hitAt(ray), aim.picking.hitAt(ray), "the face at $at")
                     assertEquals(faceAnew.hitsAlong(ray), aim.picking.hitsAlong(ray), "the faces through $at")

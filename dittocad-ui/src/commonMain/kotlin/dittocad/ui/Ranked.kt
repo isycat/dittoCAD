@@ -25,11 +25,14 @@ internal inline fun <T> bestScored(items: List<T>, bound: (T) -> Double, score: 
 internal inline fun <T> bestScoring(items: List<T>, bound: (T) -> Double, score: (T, Double) -> Double): T? {
     if (items.size <= 1) return items.firstOrNull()
     val bounds = DoubleArray(items.size) { roundedUp(bound(items[it])) }
+    val asked = BooleanArray(items.size)
     var best = -1
     var bestScore = Double.NEGATIVE_INFINITY
     // An item whose bound is not a number is never passed over: such a bound orders first.
-    for (index in highestFirst(bounds)) {
-        if (best >= 0 && bounds[index] < bestScore) break
+    while (true) {
+        val index = highestLeft(bounds, asked)
+        if (index < 0 || (best >= 0 && bounds[index] < bestScore)) break
+        asked[index] = true
         placesScored.add()
         val scored = score(items[index], bestScore)
         if (scored.isNaN()) return items.maxByOrNull { score(it, Double.NEGATIVE_INFINITY) }
@@ -44,9 +47,17 @@ internal inline fun <T> bestScoring(items: List<T>, bound: (T) -> Double, score:
 /** [bound] raised by as much as adding the same terms in another order may round it. */
 internal fun roundedUp(bound: Double): Double = bound + SCORE_ROUNDING * (1.0 + abs(bound))
 
-/** The places of [bounds], the highest first; of equal ones, the earlier first. */
-internal fun highestFirst(bounds: DoubleArray): List<Int> =
-    bounds.indices.sortedWith { a, b -> bounds[b].compareTo(bounds[a]).takeIf { it != 0 } ?: a.compareTo(b) }
+/**
+ * The place of the highest of [bounds] not yet [scored], the earlier of equal ones, a bound that is not a number above
+ * all; -1 where all are scored. Asked once for each item scored, which is a few: no list of every place is sorted.
+ */
+internal fun highestLeft(bounds: DoubleArray, scored: BooleanArray): Int {
+    var highest = -1
+    for (index in bounds.indices) {
+        if (!scored[index] && (highest < 0 || bounds[index].compareTo(bounds[highest]) > 0)) highest = index
+    }
+    return highest
+}
 
 /** Whether item [index], scoring [scored], is the best so far over item [best] (-1: none yet) of [bestScore]. */
 internal fun outscores(scored: Double, index: Int, bestScore: Double, best: Int): Boolean =

@@ -63,16 +63,20 @@ fun relationOf(a: Edge, b: Edge): EdgesRelation? {
  * meet or nearest, and the distance between them where they do not meet. [facesOf] gives the faces an edge bounds.
  */
 fun edgeSizes(edges: List<EdgeKey>, facesOf: (EdgeKey) -> List<FaceKey>, facing: Vec3, notation: Notation): List<Annotation> =
+    edgeSizesFacing(edges, facesOf, notation)(facing)
+
+/** [edgeSizes], worked out once: only a whole circle's radius, drawn square to the view, is drawn anew for each way it faces. */
+internal fun edgeSizesFacing(edges: List<EdgeKey>, facesOf: (EdgeKey) -> List<FaceKey>, notation: Notation): (Vec3) -> List<Annotation> =
     when (edges.size) {
-        1 -> listOf(edgeSize(edges.single(), facesOf(edges.single()), facing, notation))
-        2 -> edgesRelation(edges[0].edge, edges[1].edge, notation)
-        else -> emptyList()
+        1 -> edgeSize(edges.single(), facesOf(edges.single()), notation).let { size -> { facing -> listOf(size(facing)) } }
+        2 -> edgesRelation(edges[0].edge, edges[1].edge, notation).let { { _ -> it } }
+        else -> { _ -> emptyList() }
     }
 
-private fun edgeSize(key: EdgeKey, faces: List<FaceKey>, facing: Vec3, notation: Notation): Annotation {
+private fun edgeSize(key: EdgeKey, faces: List<FaceKey>, notation: Notation): (Vec3) -> Annotation {
     val edge = key.edge
     val measures = measuresOf(edge)
-    return when (val curve = edge.curve) {
+    val size: Annotation = when (val curve = edge.curve) {
         is Line -> {
             val middle = edge.midpoint
             val out = faces.fold(Vec3.ZERO) { sum, face -> sum + face.face.normalAt(middle) }
@@ -82,18 +86,18 @@ private fun edgeSize(key: EdgeKey, faces: List<FaceKey>, facing: Vec3, notation:
             Annotation.Span(edge.startVertex.position, edge.endVertex.position, away, notation.length(measures.length))
         }
         is Circle -> if (edge.isClosed) {
-            val sideways = (curve.frame.z cross facing).takeIf { it.length > PARALLEL } ?: curve.frame.x
-            Annotation.Radius(
-                curve.frame.origin,
-                curve.frame.origin + sideways.normalized() * curve.radius,
-                "R ${notation.length(curve.radius)}",
-                round = curve.frame.z,
-            )
+            val text = "R ${notation.length(curve.radius)}"
+            return { facing ->
+                val sideways = (curve.frame.z cross facing).takeIf { it.length > PARALLEL } ?: curve.frame.x
+                val rim = curve.frame.origin + sideways.normalized() * curve.radius
+                Annotation.Radius(curve.frame.origin, rim, text, round = curve.frame.z)
+            }
         } else {
             Annotation.Radius(curve.frame.origin, edge.midpoint, "R ${notation.length(curve.radius)}")
         }
         else -> Annotation.Note(edge.midpoint, notation.length(measures.length))
     }
+    return { size }
 }
 
 private fun edgesRelation(a: Edge, b: Edge, notation: Notation): List<Annotation> {

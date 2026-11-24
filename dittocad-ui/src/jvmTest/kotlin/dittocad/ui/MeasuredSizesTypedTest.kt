@@ -114,7 +114,7 @@ class MeasuredSizesTypedTest {
     /** The sizes the viewport draws to type into for what [session] has picked, and how one is set. */
     private fun shownSizes(session: Session): Pair<List<DrivenSize>, (DrivenSize, String) -> Unit> {
         val aim = Aim(session.view.shown, Picking(session.view.shown), session.view.camera, WIDTH to HEIGHT, SNAP)
-        return sizesShown(session, session.evaluation.parameters.inScope, aim, overOf(session, aim), LABEL_PX)
+        return typableSizes(session, aim, overOf(session, aim), LABEL_PX)
     }
 
     @Test

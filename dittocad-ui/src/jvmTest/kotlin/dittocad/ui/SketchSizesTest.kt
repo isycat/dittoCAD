@@ -206,10 +206,10 @@ class SketchSizesTest {
         workspace.runKeys("Escape")
         val solved = part.evaluation.sketches.getValue(sketch)
         val measured = sketchSizesShown(definition(), solved, emptyMap()).single()
-        val dragged = measured.dragged(part, sketch, camera, solved.frame, size)
+        val dragged = measured.dragged(part, sketch, solved.frame)
         val move = checkNotNull(dragged.move) { "a measured size drags by its text" }
         move.start()
-        move.to(pixel(30.0, 5.0))
+        move.to(pixel(30.0, 5.0), camera, size)
         move.end()
         val at = definition().measuredAt.single()
         assertEquals(ShownAt(10.0, -10.0), at.to.let { ShownAt(kotlin.math.round(it.x), kotlin.math.round(it.y)) })

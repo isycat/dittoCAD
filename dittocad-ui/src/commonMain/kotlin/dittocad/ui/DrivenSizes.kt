@@ -112,22 +112,11 @@ internal fun Annotation.carried(motion: Transform): Annotation {
     }
 }
 
-/** [sizes] each with a key of its own: where several share one, as two sizes one number drives, the second on numbered. */
-internal fun keyedApart(sizes: List<DrivenSize>): List<DrivenSize> {
-    val seen = HashMap<String, Int>()
-    return sizes.map { size ->
-        val count = (seen[size.key] ?: 0) + 1
-        seen[size.key] = count
-        if (count == 1) {
-            size
-        } else {
-            with(size) { DrivenSize(label, expression, annotation, measured, move, dimension, drive, "$key $count", stands, negated, half) }
-        }
-    }
-}
-
-/** Dragging a size's text: [start] as the drag starts, [to] each screen point it is dragged to, [end] as it ends. */
-class SizeMove(val start: () -> Unit, val to: (androidx.compose.ui.geometry.Offset) -> Unit, val end: () -> Unit)
+/**
+ * Dragging a size's text: [start] as the drag starts, [to] each screen point it is dragged to, of an image of a size in
+ * pixels seen through a camera, [end] as it ends.
+ */
+class SizeMove(val start: () -> Unit, val to: (androidx.compose.ui.geometry.Offset, Camera, Pair<Int, Int>) -> Unit, val end: () -> Unit)
 
 // What a size would be drawn over counts before all else; it is looked for this share of the edge beyond it.
 internal const val OVER_WEIGHT = 10.0
@@ -165,9 +154,24 @@ fun drivenSizes(
     tool: Body? = null,
     scope: Transform = Transform.IDENTITY,
     motion: Transform? = null,
-): List<DrivenSize> {
-    val view = SizeView(camera, onFace, visible, over)
-    val choosing = Choosing(view) { labelOf(it, parameters) }
+): List<DrivenSize> =
+    drivenSlots(feature, parameters, onFace, scene, sketches, tool, scope, motion).at(SizeView(camera, visible = visible, over = over))
+
+/**
+ * [drivenSizes], found once for what is made and selected: what each size is, and every place it could go; only which
+ * place it goes to, and which way it reads there, is chosen for each view.
+ */
+internal fun drivenSlots(
+    feature: Feature,
+    parameters: Map<String, Quantity>,
+    onFace: ((Vec3) -> Boolean)? = null,
+    scene: Scene? = null,
+    sketches: SketchLookup = { null },
+    tool: Body? = null,
+    scope: Transform = Transform.IDENTITY,
+    motion: Transform? = null,
+): ByView<List<DrivenSize>> {
+    val choosing = Choosing(onFace) { labelOf(it, parameters) }
     // What sizes stand on: the scene's bodies, and the prism the feature adds or takes away. Listed only for the sizes
     // that ask: a blend's, each frame its sizes follow the view, listed every body of the RC buggy for none (2026-11-20).
     val bodies by lazy { scene?.bodies?.map { it.body }.orEmpty() + listOfNotNull(tool) }
@@ -177,22 +181,19 @@ fun drivenSizes(
             if (definition.profile is ProfileDefinition.Rectangle ||
                 definition.profile is ProfileDefinition.Circle
             ) {
-                sizes.carried(motion)
+                sizes.map { it.carried(motion) }
             } else {
                 sizes
             }
         }
-        is ImportedFeature -> listOfNotNull(
-            definition.sphere?.let {
-                ballRadius(definition, it, parameters, choosing, scope)
-            },
-        ).carried(motion)
-        is FaceMoveFeature -> listOfNotNull(movedDistance(definition, parameters, bodies, choosing))
-        is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, view) }.orEmpty()
-        is RevolveFeature -> listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) })
-        is PatternFeature -> scene?.let { repeatSizes(feature, parameters, it, camera) }.orEmpty()
-        is ShellFeature -> listOfNotNull(scene?.let { wallSize(feature, parameters, it, view) })
-        is DraftFeature -> listOfNotNull(scene?.let { draftSize(feature, parameters, it, view) })
+        is ImportedFeature -> definition.sphere?.let { ballRadius(definition, it, parameters, scope) }
+            ?.map { listOf(it).carried(motion) } ?: unturned(emptyList())
+        is FaceMoveFeature -> listOf(movedDistance(definition, parameters, bodies, choosing)).each()
+        is BlendFeature -> scene?.let { blendSizes(feature, parameters, it, onFace) } ?: unturned(emptyList())
+        is RevolveFeature -> unturned(listOfNotNull(scene?.let { turnSize(feature, parameters, it, sketches) }))
+        is PatternFeature -> scene?.let { repeatSizes(feature, parameters, it) } ?: unturned(emptyList())
+        is ShellFeature -> listOfNotNull(scene?.let { wallSize(feature, parameters, it) }).each()
+        is DraftFeature -> listOfNotNull(scene?.let { draftSize(feature, parameters, it) }).each()
         // A code volume's sizes are its script's numbers' (codeSizes); a mirror and a cut by a plane have only a plane;
         // a sketch's sizes are its own, construction geometry has a place, not a size, and an import is as its file gives it.
         is CodeFeature, is MirrorFeature, is PlaneCutFeature, is SketchFeature,
@@ -200,19 +201,31 @@ fun drivenSizes(
         is ConstructionFeature, is SweepFeature, is FaceDeleteFeature,
         // A face constraint is only read from an older file, and made a link as it opens.
         is FaceConstraintFeature,
-        -> emptyList()
+        -> unturned(emptyList())
     }
-    return sizes.map { it.asMagnitude(parameters) }
+    val magnitudes = Magnitudes(parameters)
+    return sizes.map { placed -> placed.map { it.asMagnitude(magnitudes) } }
+}
+
+/** How sizes written negated whole read as magnitudes, with [parameters]' values: each written once, however often drawn. */
+private class Magnitudes(private val parameters: Map<String, Quantity>) {
+    private val written = HashMap<String, String>()
+    private val texts = HashMap<String, String>()
+
+    fun of(expression: String): String = written.getOrPut(expression) { magnitudeOf(expression) }
+
+    fun textOf(magnitude: String): String = texts.getOrPut(magnitude) { labelOf(magnitude, parameters) }
 }
 
 /**
  * [this] as the magnitude it measures where its number is negated whole: a length on the model is never negative, its
  * way shown by where it is drawn. A coordinate keeps its sign.
  */
-private fun DrivenSize.asMagnitude(parameters: Map<String, Quantity>): DrivenSize {
-    val magnitude = magnitudeOf(expression)
-    if (magnitude == expression.trim() || dimension != Dimension.LENGTH || label in HandleName.ORIGIN) return this
-    val text = labelOf(magnitude, parameters)
+private fun DrivenSize.asMagnitude(magnitudes: Magnitudes): DrivenSize {
+    if (dimension != Dimension.LENGTH || label in HandleName.ORIGIN) return this
+    val magnitude = magnitudes.of(expression)
+    if (magnitude == expression.trim()) return this
+    val text = magnitudes.textOf(magnitude)
     val drawn = when (annotation) {
         is Annotation.Span -> annotation.copy(text = text)
         is Annotation.Radius -> annotation.copy(text = text)
@@ -265,7 +278,7 @@ private fun extrusionSizes(
     bodies: List<Body>,
     choosing: Choosing,
     scope: Transform,
-): List<DrivenSize> {
+): ByView<List<DrivenSize>> {
     val extrude = feature.definition as ExtrudeFeature
     // Its distance is a size only where it runs its distance: without end, or up to a plane or a face, it has none.
     val runs = extrude.extent == Extent.Distance
@@ -274,11 +287,11 @@ private fun extrusionSizes(
         is ProfileDefinition.Circle -> listOf(shape.radius)
         // A sketch's sizes are its own, edited in the sketch; a face's outline has none. Its distance is the extrusion's.
         is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen ->
-            return if (runs) listOfNotNull(sweptDistance(feature, extrude.distance, parameters, bodies, choosing)) else emptyList()
+            return listOfNotNull(sweptDistance(feature, extrude.distance, parameters, bodies, choosing).takeIf { runs }).each()
     }
     val lengths = (extrude.origin + extrude.distance + profile).associateWith { lengthOf(it, parameters) }
     val known = lengths.mapNotNull { (expression, value) -> value?.let { expression to it } }.toMap()
-    return if (known.size < lengths.size) emptyList() else Placing(extrude, known::getValue, choosing.view, choosing, scope).sizes()
+    return if (known.size < lengths.size) unturned(emptyList()) else Placing(extrude, known::getValue, choosing, scope).sizes()
 }
 
 /** A ball's radius, from its centre out across the view, where its radius and centre evaluate. */
@@ -286,14 +299,15 @@ private fun ballRadius(
     definition: ImportedFeature,
     ball: SolidShape.Sphere,
     parameters: Map<String, Quantity>,
-    choosing: Choosing,
     scope: Transform,
-): DrivenSize? {
+): ByView<DrivenSize>? {
     val radius = lengthOf(ball.radius, parameters) ?: return null
     val (x, y, z) = definition.origin.map { lengthOf(it, parameters) ?: return null }
     val centre = scope.point(Vec3(x, y, z))
-    val rim = centre + choosing.view.camera.right * radius
-    return DrivenSize(SizeField.RADIUS.label, ball.radius, Annotation.Radius(centre, rim, choosing.label(ball.radius)))
+    val text = labelOf(ball.radius, parameters)
+    return ByView { view ->
+        DrivenSize(SizeField.RADIUS.label, ball.radius, Annotation.Radius(centre, centre + view.camera.right * radius, text))
+    }
 }
 
 /** What [expression] comes to with [parameters]' values, where it is of [dimension]; null where it is not, or fails. */
@@ -310,8 +324,8 @@ private fun movedDistance(
     parameters: Map<String, Quantity>,
     bodies: List<Body>,
     choosing: Choosing,
-): DrivenSize? {
-    val distance = lengthOf(definition.distance, parameters)?.takeIf { abs(it) > 0.0 } ?: return null
+): ByView<DrivenSize?> {
+    val distance = lengthOf(definition.distance, parameters)?.takeIf { abs(it) > 0.0 } ?: return unturned(null)
     val candidates = bodies.flatMap { body ->
         body.faces.filter { it.name.value == definition.face.value }.flatMap { moved ->
             moved.edges.filter { it.curve is Line }.mapNotNull { edge ->
@@ -336,8 +350,8 @@ private fun sweptDistance(
     parameters: Map<String, Quantity>,
     bodies: List<Body>,
     choosing: Choosing,
-): DrivenSize? {
-    val length = lengthOf(distance, parameters)?.let(::abs)?.takeIf { it > 0.0 } ?: return null
+): ByView<DrivenSize?> {
+    val length = lengthOf(distance, parameters)?.let(::abs)?.takeIf { it > 0.0 } ?: return unturned(null)
     return choosing.size(SizeField.DISTANCE, distance, KeptSides.of(feature, length, bodies))
 }
 
@@ -381,22 +395,9 @@ private const val WHOLE = 1e-9
 /** An edge a size can be drawn on, from [from] along [along], between faces whose outward normals are [one] and [other]. */
 private class Candidate(val from: Vec3, val along: Vec3, val one: Vec3, val other: Vec3)
 
-/**
- * How sizes are placed for a view: by [camera], on the picked face [onFace] keeps, preferring sizes drawn over what
- * [over] ranks best, then edges [visible] says are seen.
- */
-internal class SizeView(val camera: Camera, val onFace: ((Vec3) -> Boolean)?, val visible: (Vec3) -> Boolean, val over: (Vec3) -> Over)
-
-/** Places an extrusion's sizes: each number's value given by [length], as [view] sees it, each on what [choosing] chooses. */
-private class Placing(
-    val extrude: ExtrudeFeature,
-    val length: (String) -> Double,
-    val view: SizeView,
-    val choosing: Choosing,
-    val scope: Transform,
-) {
-    private val camera = view.camera
-    private val onFace = view.onFace
+/** Places an extrusion's sizes: each number's value given by [length], each on what [choosing] chooses for a view. */
+private class Placing(val extrude: ExtrudeFeature, val length: (String) -> Double, val choosing: Choosing, val scope: Transform) {
+    private val onFace = choosing.onFace
     private val label = choosing.label
 
     // Drawn at its origin on its plane, carried where its scope stands, turned with it, as the engine places it.
@@ -411,13 +412,13 @@ private class Placing(
     // The end cap's outward normal, and the start's.
     private val out = frame.z * (if (distance < 0) -1.0 else 1.0)
 
-    fun sizes(): List<DrivenSize> = when (val shape = extrude.profile) {
+    fun sizes(): ByView<List<DrivenSize>> = when (val shape = extrude.profile) {
         is ProfileDefinition.Rectangle -> box(shape, length(shape.width), length(shape.height))
         is ProfileDefinition.Circle -> cylinder(shape, length(shape.radius))
-        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> emptyList()
+        is ProfileDefinition.Sketched, is ProfileDefinition.Face, is ProfileDefinition.Frozen -> unturned(emptyList())
     }
 
-    private fun box(shape: ProfileDefinition.Rectangle, width: Double, height: Double): List<DrivenSize> {
+    private fun box(shape: ProfileDefinition.Rectangle, width: Double, height: Double): ByView<List<DrivenSize>> {
         val (x, y) = frame.x to frame.y
         val ys = listOf(0.0 to -y, height to y)
         val xs = listOf(0.0 to -x, width to x)
@@ -429,26 +430,31 @@ private class Placing(
             choosing.size(SizeField.WIDTH, shape.width, widths),
             choosing.size(SizeField.HEIGHT, shape.height, heights),
             choosing.size(SizeField.DISTANCE, extrude.distance, lengths).takeIf { runsItsDistance },
-        )
+        ).each()
     }
 
-    private fun cylinder(shape: ProfileDefinition.Circle, radius: Double): List<DrivenSize> {
-        val cap = if ((out dot camera.facing) > 0) start + sweep else start
-        // The side of the circle across the view, its outline as seen; on a picked face, the side of it on the face.
-        val right = camera.right
-        val across = (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
+    private fun cylinder(shape: ProfileDefinition.Circle, radius: Double): ByView<List<DrivenSize>> {
+        // Whether the circle's side the way [way] lies on the picked face, where one is: every side, where none is.
+        fun onTheFace(way: Vec3) = onFace?.invoke(start + way * radius + sweep * HALF) != false
         val around = (0 until AROUND).map { step ->
             val turn = 2 * kotlin.math.PI * step / AROUND
             frame.x * kotlin.math.cos(turn) + frame.y * kotlin.math.sin(turn)
+        }.filter(::onTheFace)
+        val (radiusText, distanceText) = label(shape.radius) to label(extrude.distance)
+        return ByView { view ->
+            val camera = view.camera
+            val cap = if ((out dot camera.facing) > 0) start + sweep else start
+            // The side of the circle across the view, its outline as seen; on a picked face, the side of it on the face.
+            val right = camera.right
+            val across = (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
+            val seen = (listOf(across).filter(::onTheFace) + around).maxByOrNull { it dot right } ?: return@ByView emptyList()
+            val rim = cap + seen * radius
+            val side = start + seen * radius
+            val radiusSize = DrivenSize(SizeField.RADIUS.label, shape.radius, Annotation.Radius(cap, rim, radiusText))
+            val distanceSize =
+                DrivenSize(SizeField.DISTANCE.label, extrude.distance, Annotation.Span(side, side + sweep, seen, distanceText))
+            listOfNotNull(radiusSize, distanceSize.takeIf { runsItsDistance })
         }
-        val seen = (listOf(across) + around).filter { onFace?.invoke(start + it * radius + sweep * HALF) != false }
-            .maxByOrNull { it dot right } ?: return emptyList()
-        val rim = cap + seen * radius
-        val side = start + seen * radius
-        val radiusSize = DrivenSize(SizeField.RADIUS.label, shape.radius, Annotation.Radius(cap, rim, label(shape.radius)))
-        val distanceSize =
-            DrivenSize(SizeField.DISTANCE.label, extrude.distance, Annotation.Span(side, side + sweep, seen, label(extrude.distance)))
-        return listOfNotNull(radiusSize, distanceSize.takeIf { runsItsDistance })
     }
 
     private companion object {
@@ -460,57 +466,73 @@ private class Placing(
     }
 }
 
-/** Chooses where a size goes among edges it could be drawn on, as [view] sees them, each read as [label] writes it. */
-private class Choosing(val view: SizeView, val label: (String) -> String) {
-    private val camera = view.camera
-    private val onFace = view.onFace
-
+/**
+ * Chooses where a size goes among edges it could be drawn on, those on the picked face [onFace] keeps where one is
+ * picked, each read as [label] writes it.
+ */
+private class Choosing(val onFace: ((Vec3) -> Boolean)?, val label: (String) -> String) {
     /**
-     * [field]'s size on the best of [candidates]: the one whose line would be drawn over what is least in the way, as
-     * the view's [SizeView.over] ranks it; then one seen; then one on the outline as seen, one face towards the viewer and
-     * the other away; of those, the one set off most upwards on the screen, above or beside the part as drawings are.
+     * [field]'s size on the best of [candidates] for each view: the one whose line would be drawn over what is least in
+     * the way, as the view's [SizeView.over] ranks it; then one seen; then one on the outline as seen, one face towards
+     * the viewer and the other away; of those, the one set off most upwards on the screen, above or beside the part as
+     * drawings are.
      */
-    fun size(field: SizeField, expression: String, candidates: List<Candidate>): DrivenSize? {
-        val facing = camera.facing
-        fun seen(normal: Vec3) = (normal dot facing) > 0
-        val kept = candidates.filter { onFace?.invoke(it.from + it.along * HALF) != false }
-        fun rankOf(edge: Candidate) = when (listOf(edge.one, edge.other).count(::seen)) {
-            1 -> OUTLINE
-            2 -> INSIDE
-            else -> HIDDEN
-        }
-        // What an edge's size is drawn over and whether it is seen are rays cast through the model: asked only of the
-        // edges that could still beat the best found.
-        val best =
-            bestScoring(kept, { edge -> Over.AIR.rank * OVER_WEIGHT + SEEN + rankOf(edge) + (awayOf(edge) dot camera.up) }) { edge, beat ->
-                val rank = rankOf(edge)
+    fun size(field: SizeField, expression: String, candidates: List<Candidate>): ByView<DrivenSize?> {
+        // Which of its faces' normals an edge on a picked face is set off along is the face's, whichever way the view looks.
+        val kept = candidates.filter { onFace?.invoke(it.from + it.along * HALF) != false }.map { it to onFaceAway(it) }
+        if (kept.isEmpty()) return unturned(null)
+        val text = label(expression)
+        // The size drawn on each edge, set off each way: made once, however often the view turns back to it.
+        val drawn = Answers<Pair<Candidate, Vec3>, DrivenSize>()
+        return ByView { view ->
+            val camera = view.camera
+            val facing = camera.facing
+            // What an edge's size is drawn over and whether it is seen are rays cast through the model: asked only of the
+            // edges that could still beat the best found.
+            val (best, faceAway) = bestScoring(kept, { (edge, faceAway) ->
+                Over.AIR.rank * OVER_WEIGHT + SEEN + rankOf(edge, facing) + (awayOf(edge, faceAway, facing) dot camera.up)
+            }) { (edge, faceAway), beat ->
+                val rank = rankOf(edge, facing)
                 val middle = edge.from + edge.along * HALF
-                val away = awayOf(edge)
+                val away = awayOf(edge, faceAway, facing)
                 val beyond = middle + away * (edge.along.length * BEYOND_SHARE)
                 // An edge hidden behind another body is no place for a size the viewer has to read.
                 val over = view.over(beyond).rank * OVER_WEIGHT
                 val atMost = over + SEEN + rank + (away dot camera.up)
                 if (beaten(atMost, beat)) return@bestScoring atMost
                 over + (if (view.visible(middle)) SEEN else 0.0) + rank + (away dot camera.up)
-            } ?: return null
-        val away = awayOf(best)
-        // Set off along one of its faces' normals, it lies in the other face, out of which that one's normal points.
-        val normal = if (away == best.other) best.one else best.other
-        return DrivenSize(field.label, expression, Annotation.Span(best.from, best.from + best.along, away, label(expression), normal))
+            } ?: return@ByView null
+            val away = awayOf(best, faceAway, facing)
+            drawn.of(best to away) {
+                // Set off along one of its faces' normals, it lies in the other face, out of which that one's normal points.
+                val normal = if (away == best.other) best.one else best.other
+                DrivenSize(field.label, expression, Annotation.Span(best.from, best.from + best.along, away, text, normal))
+            }
+        }
     }
 
-    /**
-     * Where a size on [edge] is set off to: on a picked face, in the face's own plane, away from it, along the other
-     * face's normal; otherwise along the face turned away, where one face is seen and the other not.
-     */
-    private fun awayOf(edge: Candidate): Vec3 {
+    /** How [edge] ranks as seen looking [facing]: on the outline best, between two seen faces next, behind the part last. */
+    private fun rankOf(edge: Candidate, facing: Vec3): Double {
+        val seen = (if ((edge.one dot facing) > 0) 1 else 0) + (if ((edge.other dot facing) > 0) 1 else 0)
+        return when (seen) {
+            1 -> OUTLINE
+            2 -> INSIDE
+            else -> HIDDEN
+        }
+    }
+
+    /** Where a size on [edge] is set off to: on a picked face, [onFaceAway]; else along the face turned away looking [facing]. */
+    private fun awayOf(edge: Candidate, onFaceAway: Vec3?, facing: Vec3): Vec3 = onFaceAway
+        ?: if ((edge.one dot facing) > 0 && (edge.other dot facing) <= 0) edge.other else edge.one
+
+    /** Where a size on [edge] is set off to on a picked face: in the face's own plane, away from it, along the other face's normal. */
+    private fun onFaceAway(edge: Candidate): Vec3? {
         val middle = edge.from + edge.along * HALF
         val step = edge.along.length * BEYOND_SHARE
         return when {
             onFace?.invoke(middle - edge.other * step) == true -> edge.other
             onFace?.invoke(middle - edge.one * step) == true -> edge.one
-            (edge.one dot camera.facing) > 0 && (edge.other dot camera.facing) <= 0 -> edge.other
-            else -> edge.one
+            else -> null
         }
     }
 
