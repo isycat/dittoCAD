@@ -155,8 +155,15 @@ private fun heightOf(face: Face, unmeasured: Boolean, notation: Notation): MainS
  * it, counting most; whether its edge is one of [shared], picked faces' common edges, next; then how far up the screen,
  * [up], it is set off.
  */
-private fun best(options: List<Pair<Edge?, Annotation>>, over: (Vec3) -> Over, up: Vec3, shared: Set<Edge>): Annotation =
-    options.maxBy { (edge, size) -> placeScore(size, over, up) + (if (edge != null && edge in shared) SHARED_WEIGHT else 0.0) }.second
+private fun best(options: List<Pair<Edge?, Annotation>>, over: (Vec3) -> Over, up: Vec3, shared: Set<Edge>): Annotation {
+    // What a place is drawn over is a ray cast through the model: asked only of the places that could still beat the best.
+    val sharing = { edge: Edge? -> if (edge != null && edge in shared) SHARED_WEIGHT else 0.0 }
+    return checkNotNull(
+        bestScored(options, { (edge, size) -> placeScore(size, { Over.AIR }, up) + sharing(edge) }) { (edge, size) ->
+            placeScore(size, over, up) + sharing(edge)
+        },
+    ).second
+}
 
 /** What a size's place is worth for what its line is drawn over and how far up the screen it is set off. */
 private fun placeScore(size: Annotation, over: (Vec3) -> Over, up: Vec3): Double {

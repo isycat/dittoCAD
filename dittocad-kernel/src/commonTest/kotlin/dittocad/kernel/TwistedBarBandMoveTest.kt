@@ -76,6 +76,19 @@ class TwistedBarBandMoveTest {
     @Test
     fun theTopNarrowBandOfABarTwistedAWholeTurnMovedOut() = assertSound(-WHOLE, BANDS + 1, "narrow 0 band $BANDS", BY)
 
+    /**
+     * The narrow side's bottom band of a bar twisted most of a whole turn a band, in three bands, moved out. A band
+     * beside it, carried on past its top, runs on there far slower than below: a point of the curve where it meets a
+     * wide side, just under that top, is found on the band under it and not where its carried part begins, so the moved
+     * bar's volume is measured.
+     */
+    @Test
+    fun theBottomNarrowBandOfABarTwistedMostOfAWholeTurnMovedOut() = assertSound(TURN_MOST, BANDS + 1, "narrow 0 band 0", BY)
+
+    /** The other narrow side's bottom band of a bar in two bands twisted the other way, moved in. */
+    @Test
+    fun theBottomNarrowBandOfABarTwistedMostOfAWholeTurnTheOtherWayMovedIn() = assertSound(-TURN_MOST, BANDS, "narrow 1 band 0", -BY)
+
     /** [band] of the bar twisted [turn] a band, in [bands] bands, moved [by]: the bar is sound and grows by about the band's share. */
     private fun assertSound(turn: Double, bands: Int, band: String, by: Double, looseness: Double = LOOSE) {
         val body = bar(turn, bands)
@@ -232,6 +245,9 @@ class TwistedBarBandMoveTest {
 
         /** A whole turn a band, as the motor's shaft is twisted: its sides' normals lean far over at its edges. */
         const val WHOLE = 2 * PI
+
+        /** Most of a whole turn a band. */
+        const val TURN_MOST = 0.9 * WHOLE
         const val PIECES = 16
         const val BY = 0.05
 

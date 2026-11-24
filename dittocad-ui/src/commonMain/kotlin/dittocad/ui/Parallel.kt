@@ -27,6 +27,13 @@ internal expect class Started<R>(aside: Boolean) {
     fun next(): Pair<Int, R>
 }
 
+/**
+ * Pieces of work shared out among [width] side by side for the [worker]-th of a [Started]: the first on the asking
+ * thread, the k-th always on a thread of its own kept for that worker and that piece, where the platform has threads;
+ * else one after another. What each piece's thread keeps of its own lately is then only ever of that worker's things.
+ */
+internal expect fun alongside(worker: Int, width: Int): Tasks
+
 /** Work that shares nothing, each piece worked out as [inParallel] works out its items: the engine reads a part's files so. */
 internal object SideBySide : Tasks {
     override val sideBySide: Boolean get() = SEVERAL_PROCESSORS

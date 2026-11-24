@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -58,8 +59,60 @@ fun intersect(
     return worked(asked, going).also { if (going()) memory[asked] = it }
 }
 
+/**
+ * [intersect] worked out on a thread that keeps nothing of it: the thread works for another, which keeps the answer
+ * ([remember]), and what it kept would hold on to the copies of the surfaces it was given ([unshared]).
+ */
+internal fun intersectAside(asked: Meet, going: () -> Boolean): SurfaceIntersection {
+    TracingWork.meetings += 1
+    return worked(asked, going)
+}
+
+/**
+ * The meeting found of copies [a] and [b] of [asA] and [asB] ([unshared]) with its traced curves on [asA] and [asB]
+ * themselves, the curves the meeting of those would give: a curve searches its surfaces as it is read, and the copies
+ * are another thread's.
+ */
+internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB: Surface): SurfaceIntersection {
+    if (this !is SurfaceIntersection.Curves || (a === asA && b === asB)) return this
+    val moved = HashMap<Curve, Curve>()
+    val onto = { curve: Curve ->
+        moved.getOrPut(curve) {
+            when {
+                curve !is IntersectionCurve -> curve
+                curve.first === a && curve.second === b -> IntersectionCurve(asA, asB, curve.trace)
+                curve.first === b && curve.second === a -> IntersectionCurve(asB, asA, curve.trace)
+                else -> curve
+            }
+        }
+    }
+    return SurfaceIntersection.Curves(curves.map(onto), crossings, touching.map(onto))
+}
+
+/** What this thread kept of [intersect] asked so ([remember]), if it kept it: the answer asked here would give. */
+internal fun remembered(asked: Meet): SurfaceIntersection? = meetings.get()[asked]
+
+/** Keeps [meeting] as this thread's answer to [intersect] asked so, where it was worked out on another thread's copies of [a] and [b]. */
+internal fun remember(asked: Meet, meeting: SurfaceIntersection) {
+    meetings.get()[asked] = meeting
+}
+
+/**
+ * A copy of the surface with nothing found on it yet, the same surface as a value: a thread of its own searches it,
+ * keeping what it finds there, and no other thread reads what it keeps.
+ */
+internal fun Surface.unshared(): Surface = if (this is BSplineSurface) copy() else transformed(Transform.IDENTITY)
+
+/** A copy of the curve with nothing found on it yet, as [Surface.unshared]: a line, a circle or an ellipse finds nothing it keeps. */
+internal fun Curve.unshared(): Curve = when (this) {
+    is Line, is Circle, is Ellipse -> this
+    is BSplineCurve -> copy()
+    is IntersectionCurve -> IntersectionCurve(first.unshared(), second.unshared(), trace)
+    else -> transformed(Transform.IDENTITY)
+}
+
 /** One surface pair's intersection as asked: the surfaces are values, so a pair asked again by an edit that left them alone is the same ask. */
-private data class Meet(val a: Surface, val b: Surface, val tolerance: Tolerance, val region: Aabb?, val past: Double?)
+internal data class Meet(val a: Surface, val b: Surface, val tolerance: Tolerance, val region: Aabb?, val past: Double?)
 
 /** The intersections each thread worked out lately: an edit's every step meets again the surfaces it left alone. */
 private val meetings = perThread { Recent<Meet, SurfaceIntersection>(MEETINGS_KEPT) }

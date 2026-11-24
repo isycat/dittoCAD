@@ -1,5 +1,7 @@
 package dittocad.ui
 
+import dittocad.kernel.Tasks
+
 // The browser's engine runs on one thread until it runs in a Web Worker.
 internal actual fun <T, R> inParallel(items: List<T>, each: (T) -> R): List<R> = items.map(each)
 
@@ -16,3 +18,5 @@ internal actual class Started<R> actual constructor(aside: Boolean) {
 
     actual fun next(): Pair<Int, R> = done.removeFirst()
 }
+
+internal actual fun alongside(worker: Int, width: Int): Tasks = Tasks.ONE_BY_ONE

@@ -27,6 +27,10 @@ object MoveWork {
     var sidesReadied: Long = 0L
         internal set
 
+    /** How many times a face beside a face moved has been carried along their edge, each distance worked out once. */
+    var sidesCarried: Long = 0L
+        internal set
+
     /** How many times a moved edge has been sought along another for where it passes through a moved surface. */
     var contacts: Long = 0L
         internal set

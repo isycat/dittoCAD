@@ -1635,16 +1635,14 @@ data class BSplineSurface(
     private fun stepped(piece: Piece, p: Vec3, bent: Boolean, at: Stepping) {
         val rangeU = searchU.stretches[piece.u]
         val rangeV = searchV.stretches[piece.v]
-        val (beforeU, beforeV) = (at.u >= rangeU.endInclusive) to (at.v >= rangeV.endInclusive)
-        val sums = sums(Vec2(at.u, at.v), if (bent) 2 else 1, beforeU, beforeV)
-        at.take(p, sums, bent)
+        val order = if (bent) 2 else 1
+        val (endU, endV) = (at.u >= rangeU.endInclusive) to (at.v >= rangeV.endInclusive)
+        val read = sums(Vec2(at.u, at.v), order, endU, endV).also { at.take(p, it, bent) }
+        val (beforeU, beforeV) = basisU.readsBefore(at.u, at.freeU, endU, rangeU) to basisV.readsBefore(at.v, at.freeV, endV, rangeV)
+        val again = beforeU != endU || beforeV != endV
+        val sums = if (again) sums(Vec2(at.u, at.v), order, beforeU, beforeV).also { at.take(p, it, bent) } else read
         at.kept = sums.takeIf { !beforeU && !beforeV }
-        val aimedU = aimed(at.u, at.freeU, basisU.reach)
-        val u = aimedU.coerceIn(rangeU.start, rangeU.endInclusive)
-        val aimedV = aimed(at.v, if (u != aimedU) at.alongV(u - at.u) else at.freeV, basisV.reach)
-        val v = aimedV.coerceIn(rangeV.start, rangeV.endInclusive)
-        at.u = if (v != aimedV) aimed(at.u, at.alongU(v - at.v), basisU.reach).coerceIn(rangeU.start, rangeU.endInclusive) else u
-        at.v = v
+        at.step(rangeU.heldAt(at.u, beforeU), rangeV.heldAt(at.v, beforeV), basisU.reach, basisV.reach)
     }
 
     // A point that is nowhere, as a search that ran away gives, is no distance from the surface, as from any other kind.
@@ -2218,12 +2216,37 @@ private class Stepping(var u: Double, var v: Double) {
     /** The step along v of the step in both parameters at once. */
     val freeV: Double get() = determinant.let { if (it > 0.0) (a * s - b * r) / it else alongV(0.0) }
 
+    /**
+     * Takes the step, each parameter kept within [alongU] and [alongV] and moved no further than [reachU] and [reachV]. A
+     * step held at a side takes the other parameter's best beside it.
+     */
+    fun step(alongU: ClosedFloatingPointRange<Double>, alongV: ClosedFloatingPointRange<Double>, reachU: Double, reachV: Double) {
+        val aimedU = aimed(u, freeU, reachU)
+        val toU = aimedU.coerceIn(alongU)
+        val aimedV = aimed(v, if (toU != aimedU) alongV(toU - u) else freeV, reachV)
+        val toV = aimedV.coerceIn(alongV)
+        u = if (toV != aimedV) aimed(u, alongU(toV - v), reachU).coerceIn(alongU) else toU
+        v = toV
+    }
+
     /** The best step along u beside a step of [dv] along v. */
     fun alongU(dv: Double): Double = if (a > 0.0) (r - b * dv) / a else 0.0
 
     /** The best step along v beside a step of [du] along u. */
     fun alongV(du: Double): Double = if (d > 0.0) (s - b * du) / d else 0.0
 }
+
+/**
+ * Whether a search standing at [t] within [stretch], whose step from there is [free], reads the surface from the piece
+ * that ends there: at the stretch's end ([end]), or on a knot inside it where the pieces need only meet, the step heading
+ * back. There the slopes of the piece the knot starts lead a step back wrong by as much as the two pieces' speeds differ.
+ */
+private fun Basis.readsBefore(t: Double, free: Double, end: Boolean, stretch: ClosedFloatingPointRange<Double>): Boolean =
+    end || (free < 0.0 && t > stretch.start && t < stretch.endInclusive && multiplicity(t) >= degree)
+
+/** This stretch, or where read from the piece before [t] ([before]), its part up to [t]: the step stays on that side. */
+private fun ClosedFloatingPointRange<Double>.heldAt(t: Double, before: Boolean): ClosedFloatingPointRange<Double> =
+    if (before) start..minOf(t, endInclusive) else this
 
 /** Where a step of [step] from [at] ends, no longer than [reach]. */
 private fun aimed(at: Double, step: Double, reach: Double): Double = at + step.coerceIn(-reach, reach)

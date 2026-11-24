@@ -43,6 +43,15 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
+/** How many times as fast a patch's v runs before its knot as after it. */
+private const val FAST = 5.0
+
+/** How far that patch's lines along v lean from those along u, in radians. */
+private const val LEAN = 0.1
+
+/** How wide that patch is along u. */
+private const val WIDTH = 4.0
+
 /** Cubic knots over three pieces and quadratic knots over two, each clamped. */
 private val CUBIC = listOf(0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0, 3.0)
 private val QUADRATIC = listOf(0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0)
@@ -153,6 +162,34 @@ class BSplineTest {
             )
         }
         assertNear(0.0, patch.signedDistance(Vec3(1.0, 1.0, 1.0)), what = "from a point of it")
+    }
+
+    /**
+     * A flat patch whose v runs five times as fast before a knot written three times as after it, as a surface carried
+     * on past its side is written, its lines along u and along v leaning close: a point a little before the knot is
+     * found where it lies under it, not at the knot. A search starting on the knot steps by the slopes of the piece
+     * after it, back five times too far, and with the lines leaning close every share of that step leads further off.
+     */
+    @Test
+    fun aPointBeforeAKnotWhereAPatchChangesSpeedIsFoundUnderIt() {
+        val (alongU, alongV) = Vec3.X to Vec3(cos(LEAN), sin(LEAN), 0.0)
+        val ys = listOf(0.0, FAST / 3, 2 * FAST / 3, FAST, FAST + 1.0 / 3, FAST + 2.0 / 3, FAST + 1.0)
+        val patch = BSplineSurface(
+            3,
+            3,
+            listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
+            listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0),
+            (0..3).map { i -> ys.map { y -> alongU * (WIDTH * i / 3) + alongV * y } },
+        )
+        val normal = (alongU cross alongV).normalized()
+        // Half way along u, a tenth back along v from the knot, a little across.
+        for (across in listOf(0.2, 0.3, 0.4)) {
+            val under = alongU * (WIDTH / 2 + across) + alongV * (FAST - 0.1)
+            val p = under + normal * 0.01
+            val uv = patch.parameters(p)
+            assertTrue(patch.point(uv).distanceTo(under) <= 1e-9, "the point under $p, found ${patch.point(uv)} at $uv")
+            assertNear(0.01, patch.signedDistance(p), 1e-9, "height of $p")
+        }
     }
 
     @Test

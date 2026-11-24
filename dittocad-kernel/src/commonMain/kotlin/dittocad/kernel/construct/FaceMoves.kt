@@ -92,7 +92,7 @@ internal object FaceMoves {
     }
 
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
-        if (body.faces.none { it.name == face }) fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
+        movable(body, face)
         // A fillet moved is the fillet whose middle lies where the move takes its middle.
         // A pipe read with no arc has no sweep to say how far its middle lies from its edges: it is moved as a face.
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->

@@ -1,0 +1,82 @@
+package dittocad.kernel
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.check.MassProperties
+import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.Body
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
+
+private const val BORE = 3.4
+private const val BLOCK = 12.0
+private const val HEIGHT = 11.0
+
+/**
+ * A Boolean whose surfaces' traces are shared out among pieces side by side, each on its own copies of the surfaces,
+ * is the Boolean worked out one pair after another, number for number: the slowest pair of a printhead's clash search,
+ * a cowling's thread in its coupler's, spent 20 of its 27 seconds in 44 traces one after another.
+ */
+class SplitTracesJvmTest {
+    /** Pieces run each on a thread of its own, the first on the asking thread; how many traces each piece took is kept. */
+    private class OnThreads(override val width: Int) : Tasks {
+        val taken = ArrayList<Int>()
+        private val threads = List(width - 1) { Executors.newSingleThreadExecutor() }
+
+        override fun <T> all(work: List<() -> T>): List<T> {
+            val rest = work.drop(1).mapIndexed { k, piece -> threads[k].submit(Callable { piece() }) }
+            val results = listOf(work.first()()) + rest.map { it.get() }
+            results.forEach { taken += (it as List<*>).size }
+            return results
+        }
+
+        fun close() = threads.forEach { it.shutdown() }
+    }
+
+    // Each worked out on a fresh thread, which keeps no meeting worked out before.
+    private fun <T> onAFreshThread(work: () -> T): T = Executors.newSingleThreadExecutor().let { thread ->
+        try {
+            thread.submit(Callable { work() }).get()
+        } finally {
+            thread.shutdown()
+        }
+    }
+
+    private fun operands(): Pair<Body, Body> {
+        val ridge = threadRidge()
+        val drill = cylinder(BORE, HEIGHT + 2.0, Frame(Vec3(0.0, 0.0, -1.0), Vec3.X, Vec3.Y))
+        val block = Booleans.subtract(box(BLOCK, BLOCK, HEIGHT, Vec3(-BLOCK / 2, -BLOCK / 2, 0.0)), drill).orThrow()
+        return block to ridge
+    }
+
+    @Test
+    fun tracesSharedOutGiveTheBooleanWorkedOneAfterAnother() {
+        val alone = onAFreshThread {
+            val (block, ridge) = operands()
+            assertIs<Outcome.Done<Body>>(Booleans.intersect(block, ridge) { true }).value
+        }
+        val split = OnThreads(3)
+        val (block, ridge) = operands()
+        val shared = try {
+            onAFreshThread { assertIs<Outcome.Done<Body>>(Booleans.intersect(block, ridge, split = split) { true }).value }
+        } finally {
+            split.close()
+        }
+        assertEquals(alone.faces.map { it.name }, shared.faces.map { it.name })
+        val (one, other) = MassProperties.of(alone) to MassProperties.of(shared)
+        assertEquals(one.volume.toRawBits(), other.volume.toRawBits(), "volumes ${one.volume} and ${other.volume}")
+        assertEquals(one.area.toRawBits(), other.area.toRawBits(), "areas ${one.area} and ${other.area}")
+        // Every piece took traces, and each curve found lies on the operands' own surfaces, never on a piece's copies.
+        assertTrue(split.taken.size == 3 && split.taken.all { it > 0 }, "traces taken by the pieces: ${split.taken}")
+        val surfaces = (block.faces + ridge.faces).map { it.surface }
+        val traced = shared.edges.mapNotNull { it.curve as? IntersectionCurve }
+        assertTrue(traced.isNotEmpty())
+        traced.forEach { curve -> assertTrue(surfaces.any { it === curve.first } && surfaces.any { it === curve.second }) }
+    }
+}

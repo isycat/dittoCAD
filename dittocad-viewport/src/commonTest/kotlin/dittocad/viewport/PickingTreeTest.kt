@@ -4,6 +4,8 @@ import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.mesh.BodyMesh
+import dittocad.kernel.mesh.FaceMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
 import dittocad.kernel.topology.transformed
@@ -90,6 +92,41 @@ class PickingTreeTest {
         val without = Picking(Scene(scene.bodies.drop(1)), before)
         assertEquals(without.hitsAlong(down).firstOrNull(), without.hitAt(down))
         assertTrue(without.hitAt(down)?.first?.body != scene.bodies.first().id, "the body gone is not found")
+    }
+
+    /**
+     * A body's new mesh that keeps most faces' meshes from the one it replaces, as the mesher keeps every face an edit
+     * left alone, bounds only the faces it changed: their boxes and their triangles' trees are the mesh before's. Each
+     * step of a chamfer's drag on a large part bounded the part's every face again as its size looked where it is seen.
+     */
+    @Test
+    fun aMeshKeepingFacesFromTheOneItReplacesBoundsOnlyTheFacesThatChanged() {
+        val first = Picking(scene)
+        first.warm { true }
+        val round = scene.bodies.first { it.id == "c0" }
+        // Its side, many triangles, made anew a little wider; its ends kept as the mesher keeps them, a new mesh each
+        // sharing the points and triangles of the one before.
+        val changed = round.mesh.faces.maxBy { it.triangles.size }
+        val faces = round.mesh.faces.map { face ->
+            if (face === changed) {
+                FaceMesh(face.face, face.positions.map { Vec3(it.x * 1.01, it.y, it.z) }, face.normals, face.triangles.copyOf())
+            } else {
+                FaceMesh(face.face, face.positions, face.normals, face.triangles)
+            }
+        }
+        val edited = Scene(scene.bodies.map { if (it === round) SceneBody(it.id, it.body, BodyMesh(faces, it.mesh.edges), grey) else it })
+        val picking = Picking(edited, first)
+        picking.warm { true }
+        val triangles = changed.triangles.size / 3
+        assertTrue(triangles > 32, "the side has a tree of its own triangles")
+        assertEquals((changed.positions.size + triangles).toLong(), picking.work.count, "bounded again: the changed face alone")
+        val random = Random(364)
+        repeat(400) {
+            val origin = Vec3(random.nextDouble(-5.0, 13.0), random.nextDouble(-5.0, 17.0), random.nextDouble(4.0, 12.0))
+            val target = Vec3(random.nextDouble(0.0, 8.0), random.nextDouble(0.0, 12.0), random.nextDouble(0.0, 1.5))
+            val ray = Ray(origin, (target - origin).normalized())
+            assertEquals(picking.hitsAlong(ray).firstOrNull(), picking.hitAt(ray), "the ray from $origin to $target")
+        }
     }
 
     @Test

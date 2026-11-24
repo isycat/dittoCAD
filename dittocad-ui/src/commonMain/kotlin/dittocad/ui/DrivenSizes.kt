@@ -474,19 +474,25 @@ private class Choosing(val view: SizeView, val label: (String) -> String) {
         val facing = camera.facing
         fun seen(normal: Vec3) = (normal dot facing) > 0
         val kept = candidates.filter { onFace?.invoke(it.from + it.along * HALF) != false }
-        val best = kept.maxByOrNull { edge ->
-            val shown = listOf(edge.one, edge.other).count(::seen)
-            val rank = when (shown) {
-                1 -> OUTLINE
-                2 -> INSIDE
-                else -> HIDDEN
-            }
-            val middle = edge.from + edge.along * HALF
-            val away = awayOf(edge)
-            val beyond = middle + away * (edge.along.length * BEYOND_SHARE)
-            // An edge hidden behind another body is no place for a size the viewer has to read.
-            view.over(beyond).rank * OVER_WEIGHT + (if (view.visible(middle)) SEEN else 0.0) + rank + (away dot camera.up)
-        } ?: return null
+        fun rankOf(edge: Candidate) = when (listOf(edge.one, edge.other).count(::seen)) {
+            1 -> OUTLINE
+            2 -> INSIDE
+            else -> HIDDEN
+        }
+        // What an edge's size is drawn over and whether it is seen are rays cast through the model: asked only of the
+        // edges that could still beat the best found.
+        val best =
+            bestScoring(kept, { edge -> Over.AIR.rank * OVER_WEIGHT + SEEN + rankOf(edge) + (awayOf(edge) dot camera.up) }) { edge, beat ->
+                val rank = rankOf(edge)
+                val middle = edge.from + edge.along * HALF
+                val away = awayOf(edge)
+                val beyond = middle + away * (edge.along.length * BEYOND_SHARE)
+                // An edge hidden behind another body is no place for a size the viewer has to read.
+                val over = view.over(beyond).rank * OVER_WEIGHT
+                val atMost = over + SEEN + rank + (away dot camera.up)
+                if (beaten(atMost, beat)) return@bestScoring atMost
+                over + (if (view.visible(middle)) SEEN else 0.0) + rank + (away dot camera.up)
+            } ?: return null
         val away = awayOf(best)
         // Set off along one of its faces' normals, it lies in the other face, out of which that one's normal points.
         val normal = if (away == best.other) best.one else best.other

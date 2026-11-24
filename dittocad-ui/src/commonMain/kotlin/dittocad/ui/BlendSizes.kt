@@ -44,8 +44,19 @@ internal fun blendSizes(feature: Feature, parameters: Map<String, Quantity>, sce
         lastPlaces = key to it
     }
     val field = if (blend.shape == BlendShape.FILLET) SizeField.RADIUS else SizeField.DISTANCE
-    return places.filter { view.onFace?.invoke(it.place.at) != false }.maxByOrNull { (place) ->
-        view.over(place.beyond).rank * OVER_WEIGHT + (if (view.visible(place.at)) SEEN else 0.0) + (place.out dot -camera.facing) +
+    // What each place is drawn over and whether it is seen are rays cast through the model: asked only of the places
+    // that could still beat the best found, a few a frame of a turn, however many the blend's faces offer.
+    val facing = -camera.facing
+    val cheap = { place: Place -> (place.out dot facing) + (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE }
+    return bestScoring(
+        places.filter { view.onFace?.invoke(it.place.at) != false },
+        { (place) -> Over.AIR.rank * OVER_WEIGHT + SEEN + cheap(place) },
+    ) { (place), best ->
+        val over = view.over(place.beyond).rank * OVER_WEIGHT
+        // What it is drawn over counts most: where even seen it would not beat the best, whether it is seen is not asked.
+        val atMost = over + SEEN + cheap(place)
+        if (beaten(atMost, best)) return@bestScoring atMost
+        over + (if (view.visible(place.at)) SEEN else 0.0) + (place.out dot facing) +
             (place.out dot camera.up) * UPWARDS - place.offMiddle * MIDDLE
     }?.let { listOf(DrivenSize(field.label, blend.sizeAt(it.half), it.place.seenBy(camera), half = it.half)) }.orEmpty()
 }

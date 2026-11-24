@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.kernel.Tasks
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.diagnostics.Failure
@@ -188,10 +189,17 @@ object Interference {
          * Whether the two parts of [pair] take up the same space by more than [least] cubic millimetres, for as long as
          * [going] says the answer is wanted, asked through the kernel's work: a pair dropped on the way, or one the
          * kernel cannot intersect, is said to be so, never taken for parts that are clear of each other. Asked of
-         * the [worker]-th of those made ([workers]), which no other pair asked at the same time is asked of.
+         * the [worker]-th of those made ([workers]), which no other pair asked at the same time is asked of. The
+         * traces of each intersection are shared out among [split]'s pieces ([Booleans.intersect]), which only that worker's
+         * pairs are given.
          */
         @OptIn(ExperimentalAtomicApi::class)
-        fun asked(pair: Pair<PartId, PartId>, worker: Int = 0, going: () -> Boolean = { true }): ClashAnswer {
+        fun asked(
+            pair: Pair<PartId, PartId>,
+            worker: Int = 0,
+            split: Tasks = Tasks.ONE_BY_ONE,
+            going: () -> Boolean = { true },
+        ): ClashAnswer {
             val (a, b) = pair
             val by = workers[worker]
             val overlap = by.placedOf(a).flatMap { (ownOne, one) ->
@@ -199,7 +207,7 @@ object Interference {
                     other.bounds.overlaps(one.bounds) && by.mayMeet(a, ownOne, b, ownOther)
                 }.mapNotNull { (_, other) ->
                     exactSoFar.incrementAndFetch()
-                    when (val met = Booleans.intersect(one, other, going = going) ?: return ClashAnswer.Dropped) {
+                    when (val met = Booleans.intersect(one, other, split = split, going = going) ?: return ClashAnswer.Dropped) {
                         is Outcome.Done -> met.value.takeIf { !it.isEmpty }
                         is Outcome.Failed -> return ClashAnswer.Refused(met.failure)
                     }

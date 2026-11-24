@@ -589,6 +589,9 @@ class PartView(internal val session: Session) {
     /** A picked face's own sizes as last worked out, with what they were worked out for: see `ownSizes`. */
     internal var ownSizesLast: Pair<List<Any>, List<Annotation>>? = null
 
+    /** The moves that set picked faces' own sizes, found once a scene: see `spanMoveOf`. */
+    internal val spanMoves = SpanMoves()
+
     /** The bodies before the face moves picked faces' handles show, kept: see [BeforeMoves]. */
     internal val beforeMoves = BeforeMoves()
 

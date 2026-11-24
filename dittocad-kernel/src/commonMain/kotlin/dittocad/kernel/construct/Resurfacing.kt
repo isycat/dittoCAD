@@ -195,8 +195,6 @@ internal class Resurfacing(
 
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body).also { MoveWork.begun += 1 }
 
-    private val facesAt: Map<Vertex, List<Face>> = facesAtVertices(body)
-
     /** The edges that end at each corner. */
     private val edgesAt: Map<Vertex, List<Edge>> by lazy {
         body.edges.flatMap { edge -> listOf(edge.startVertex to edge, edge.endVertex to edge) }.groupBy({ it.first }, { it.second })
@@ -205,6 +203,11 @@ internal class Resurfacing(
     private val pieces by lazy { Pieces(surfaces, tolerance, facesAt, edgesAt) }
 
     private val surfaces: Map<Face, Surface> = body.faces.associateWith(move::surfaceOf)
+
+    /** The faces of no area that stay, carried with their corners, which the faces round each place ([NoAreaFaces]). */
+    private val noArea = NoAreaFaces(body, surfaces)
+
+    private val facesAt: Map<Vertex, List<Face>> = noArea.without(facesAtVertices(body))
 
     /**
      * The branches followed alone so far, by the two surfaces they lie on: two edges of one face on one closed curve,
@@ -253,7 +256,7 @@ internal class Resurfacing(
             } catch (refused: FailureException) {
                 Vertex(vertex.position).also { lost[vertex] = refused }
             }
-            else -> Vertex(partedAt(vertex)?.let(::refuseParted) ?: meeting(vertex))
+            else -> Vertex(partedAt(vertex)?.let { refuseParted(it, PARTED) } ?: meeting(vertex))
         }
     }
 
@@ -266,11 +269,6 @@ internal class Resurfacing(
         return moving.firstNotNullOfOrNull { moved ->
             staying.firstOrNull { it.edges.none(moved.edges::contains) && coincident(moved, it, tolerance) }?.let { moved to it }
         }
-    }
-
-    private fun refuseParted(parted: Pair<Face, Face>): Nothing {
-        val (moved, other) = parted.toList().map { it.name }
-        fail(FailureKind.UNSUPPORTED_GEOMETRY, "$moved meets $other, which lies on the same surface, $PARTED", faces = listOf(moved, other))
     }
 
     /** The edges whose moved curve runs from their end to their start: a curve that cannot be turned round is kept as found. */
@@ -486,7 +484,7 @@ internal class Resurfacing(
                     val loops = face.loops.map { loop ->
                         Loop(loop.coedges.map { Coedge(edges.getValue(it.edge), it.forward != (it.edge in backwards)) })
                     }
-                    Face(surfaces.getValue(face), move.forwardOf(face), loops, named.first, named.second)
+                    Face(noArea.surfaceOf(face, edges, tolerance), move.forwardOf(face), loops, named.first, named.second)
                 }
             },
         )
@@ -896,6 +894,8 @@ internal class Resurfacing(
         if (edge in given.placed.edges) return edge
         val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
         val (start, end) = vertices.getValue(edge.startVertex) to vertices.getValue(edge.endVertex)
+        // The point a face of no area touches a corner at goes with the corner.
+        if (noArea.touches(a, b)) return pointAt(edge, start)
         // An edge a change has made on no curve yet is found where its faces meet, though both stay.
         val staying = stays(a) && stays(b) && edge !in rejoined && edge !in anew
         val whereItWas = start === edge.startVertex && end === edge.endVertex
@@ -1292,6 +1292,12 @@ private fun closedSpline(curve: Curve, start: Vec3, tolerance: Tolerance): Tripl
     }?.let { Triple(it, it.from, it.to) }
 
 private const val UNCLOSED = "a closed edge moved onto a curve that does not close on itself is not built yet"
+
+/** The refusal of a move that would part [parted], a face moved and one that stays on the surface they share, [said] so. */
+private fun refuseParted(parted: Pair<Face, Face>, said: String): Nothing {
+    val (moved, other) = parted.toList().map { it.name }
+    fail(FailureKind.UNSUPPORTED_GEOMETRY, "$moved meets $other, which lies on the same surface, $said", faces = listOf(moved, other))
+}
 
 /** How far, in tolerances, an edge's offset may pass from its corners' offsets. */
 private const val ENDS = 10.0

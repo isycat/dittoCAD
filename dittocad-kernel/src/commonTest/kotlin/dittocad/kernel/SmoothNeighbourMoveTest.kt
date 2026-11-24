@@ -68,6 +68,21 @@ class SmoothNeighbourMoveTest {
         assertTrue(steps.all { checkedProperties(it).volume > checkedProperties(body).volume }, "each step moves the band out")
     }
 
+    @Test
+    fun aBandBesideIsCarriedOnceForEachDistanceAsked() {
+        // The trial moves of one move, and a drag that comes back to where it was, ask a side carried as far again:
+        // it is carried once and kept.
+        val body = bottle()
+        val band = body.faces.single { it.surface is BSplineSurface }.name
+        val carried = MoveWork.sidesCarried
+        val first = Shells.moveFace(body, band, MOVE).orThrow()
+        val once = MoveWork.sidesCarried - carried
+        assertTrue(once > 0, "the bands beside carried at the first move")
+        val again = Shells.moveFace(body, band, MOVE).orThrow()
+        assertEquals(once, MoveWork.sidesCarried - carried, "sides carried for the same move twice")
+        assertEquals(checkedProperties(first).volume, checkedProperties(again).volume)
+    }
+
     /** Every edge of [moved] where two faces met smoothly in [body] still runs between faces that meet smoothly. */
     private fun assertSmoothWhereItWas(body: Body, moved: Body, band: Face, what: String) {
         val tolerance = Tolerance.DEFAULT

@@ -18,6 +18,8 @@ import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.levelFor
 import dittocad.viewport.Annotation
 import dittocad.viewport.FaceKey
+import dittocad.viewport.Scene
+import dittocad.viewport.Work
 import kotlin.math.abs
 import kotlin.math.sign
 
@@ -159,7 +161,39 @@ internal fun Session.setFaceSpan(face: FaceKey, size: DrivenSize, expression: St
  * round runs between [face] and the face square to the span past its end, as a fillet does, that face, so the span is
  * set as pulling that face sets it (owner report 513).
  */
-private fun Session.spanMoveOf(face: FaceKey, span: Annotation.Span): SpanMove? {
+private fun Session.spanMoveOf(face: FaceKey, span: Annotation.Span): SpanMove? =
+    view.spanMoves.of(view.shown, face, span) { spanMoveFound(face, span) }
+
+/**
+ * The moves that set picked faces' own sizes, found once for each scene, face and span: each frame of a turn asks them
+ * again of the spans a picked face shows, and each looked over every flat face of the face's body (MiniSB, a face
+ * dragged while turning: 5.5 MB in 70 frames).
+ */
+internal class SpanMoves {
+    private var scene: Scene? = null
+    private val found = HashMap<Triple<FaceKey, Vec3, Vec3>, Found>()
+
+    /** How many moves have been found since this was made, not taken from those found before. */
+    val work = Work()
+
+    private class Found(val move: SpanMove?)
+
+    fun of(scene: Scene, face: FaceKey, span: Annotation.Span, find: () -> SpanMove?): SpanMove? {
+        if (scene !== this.scene || found.size >= MOST_SPAN_MOVES) {
+            this.scene = scene
+            found.clear()
+        }
+        return found.getOrPut(Triple(face, span.from, span.to)) {
+            work.add()
+            Found(find())
+        }.move
+    }
+}
+
+// The spans a scene's moves are kept for before they are found afresh: a few picked faces' few sizes each.
+private const val MOST_SPAN_MOVES = 64
+
+private fun Session.spanMoveFound(face: FaceKey, span: Annotation.Span): SpanMove? {
     val faces = view.shown.facesOf(face.body)
     val others = faces.filter { it != face && it.face.surface is Plane && toolOf(it.body) == null }
     fun at(from: Vec3, to: Vec3) = others.filter { abs((it.face.surface as Plane).signedDistance(to)) <= ON_PLANE }

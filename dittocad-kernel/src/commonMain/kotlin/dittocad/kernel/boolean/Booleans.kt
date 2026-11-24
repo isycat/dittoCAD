@@ -1,5 +1,6 @@
 package dittocad.kernel.boolean
 
+import dittocad.kernel.Tasks
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.Outcome
@@ -58,18 +59,25 @@ object Booleans {
      * the clash search of an assembly does. [going] is asked too by every deep search on the way that asks whether it
      * is still wanted, as a nearest point's on a spline, so what it counts is the work done: the clash
      * search's budget for a pair stopped a pair seconds late where the work went on such searches, and none asked.
+     * The traces of surfaces met are shared out among [split]'s pieces, each on its own copies of the surfaces: the
+     * result is the one worked out one after another. [going] is then asked from each piece's thread at once.
      */
-    fun intersect(target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT, going: () -> Boolean): Outcome<Body>? =
-        unlessDropped {
-            wanting(going) {
-                outcomeOf {
-                    refusingFaults(emptyList(), INTERSECTION_STOPPED) {
-                        val within = tolerance.over(target, tool)
-                        BooleanOperation(BooleanKind.INTERSECTION, target, tool, within, tolerance, going = going).run()
-                    }
+    fun intersect(
+        target: Body,
+        tool: Body,
+        tolerance: Tolerance = Tolerance.DEFAULT,
+        split: Tasks = Tasks.ONE_BY_ONE,
+        going: () -> Boolean,
+    ): Outcome<Body>? = unlessDropped {
+        wanting(going) {
+            outcomeOf {
+                refusingFaults(emptyList(), INTERSECTION_STOPPED) {
+                    val within = tolerance.over(target, tool)
+                    BooleanOperation(BooleanKind.INTERSECTION, target, tool, within, tolerance, going = going, split = split).run()
                 }
             }
         }
+    }
 
     fun apply(kind: BooleanKind, target: Body, tool: Body, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
         apply(kind, target, tool, tolerance, emptySet())
@@ -164,6 +172,8 @@ private class BooleanOperation(
     /** Names whose faces stay apart from faces of other names on one surface, as the target's own do ([Simplifier]). */
     val apart: Set<FaceName> = emptySet(),
     val going: () -> Boolean = { true },
+    /** How the traces of surfaces met are shared out ([Arrangement]). */
+    val split: Tasks = Tasks.ONE_BY_ONE,
 ) {
     /** What the tool holds of the target, lump by lump, each closed by the tool's faces within the target. Known once [run]. */
     var taken: List<Body> = emptyList()
@@ -189,7 +199,7 @@ private class BooleanOperation(
         val (cutTarget, cutTool) = listOf(nearTarget, nearTool).map { body ->
             body.faces.flatMap(::cutTilesOf).let { pieces -> if (pieces.size == body.faces.size) body else Body(pieces) }
         }
-        val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going)
+        val arrangement = Arrangement(cutTarget, cutTool, tolerance, asked, going, split)
         BooleanWork.count(arrangement.pairs)
         BooleanWork.arranged(cutTarget.faces.size + cutTool.faces.size)
         if (parted(nearTarget, target, far, arrangement) || parted(nearTool, tool, far, arrangement)) return null

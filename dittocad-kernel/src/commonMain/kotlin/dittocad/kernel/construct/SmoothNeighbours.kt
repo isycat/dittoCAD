@@ -166,6 +166,9 @@ internal class SmoothNeighbours private constructor(
 private fun samples(edge: Edge, count: Int = SAMPLES): List<Vec3> =
     (0..count).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / count) }
 
+/** How many sides carried along an edge, by how far, are kept: the trial moves of one move ask each several times over. */
+private const val KEPT_CARRIED = 4
+
 /** How many points along an edge its carried side is fitted to, and an edge kept beside it is checked at. */
 private const val SAMPLES = 48
 
@@ -259,6 +262,17 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
              * there ([runOnPoints]): a corner that slides along it past its end lies on both.
              */
             fun carried(distance: Double): BSplineSurface? {
+                val bits = distance.toRawBits()
+                lately.firstOrNull { it.first == bits }?.let { return it.second }
+                return carriedAnew(distance).also { made -> lately = (listOf(bits to made) + lately).take(KEPT_CARRIED) }
+            }
+
+            /** The sides carried lately, each with how far as its bits, newest first: a move asks the same distance again. */
+            @kotlin.concurrent.Volatile
+            private var lately: List<Pair<Long, BSplineSurface?>> = emptyList()
+
+            private fun carriedAnew(distance: Double): BSplineSurface? {
+                MoveWork.sidesCarried++
                 val past = runOnPoints(edge.curve, distance, SAMPLES).filter { p ->
                     shaped.point(shaped.parameters(p)).distanceTo(p) <= tolerance.linear
                 }

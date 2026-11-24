@@ -144,7 +144,8 @@ internal fun Session.codeSizes(feature: FeatureId, ownOf: (FaceKey) -> List<Anno
         ownOf(face).mapNotNull { size -> codeDriven(face, size)?.let { it to face } }
     }
     return found.groupBy { it.first.drive }.values.mapNotNull { sizes ->
-        sizes.maxByOrNull { (size, face) ->
+        // Whether a size's middle is seen is a ray cast through the model: asked only of those that could still win.
+        bestScored(sizes, { (size, face) -> SEEN + (face.face.normalAt(middleOf(size.annotation)) dot towards) }) { (size, face) ->
             val middle = middleOf(size.annotation)
             (if (visible(middle)) SEEN else 0.0) + (face.face.normalAt(middle) dot towards)
         }?.first

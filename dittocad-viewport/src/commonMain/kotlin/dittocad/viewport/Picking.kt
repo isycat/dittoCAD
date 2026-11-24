@@ -23,11 +23,35 @@ class Picking(scene: Scene, previous: Picking? = null) {
     // nothing again (the RC buggy's 643 parts' faces bounded on the window's thread, 33 MB, 2026-11-19); and a mesh's
     // faces are bounded the first time a ray comes to it or [warm] does, off the window's thread, never as the picking
     // is made (the RC buggy's first result, 13 MB in one frame).
+    //
+    // A mesh new to the scene, as an edit's result is, keeps the faces of the meshes it replaces that it shares with
+    // them, their boxes and their triangles' trees: an edit of one face of a large part bounds that face again, not the
+    // part's every face as the first ray of each step of a drag looked (MiniSB's chamfer, 7 MB a step, 2026-11-24).
     private val bounded: Map<BodyMesh, BodyFaces> = HashMap<BodyMesh, BodyFaces>().also { made ->
+        val sources = scene.bodies.mapTo(HashSet()) { it.mesh.motion?.source ?: it.mesh }
+        val replaced = previous?.bounded?.filterKeys { it !in sources }?.values.orEmpty()
+        val donated = if (replaced.isEmpty()) null else Donated(replaced.toList())
         for (body in scene.bodies) {
             val source = body.mesh.motion?.source ?: body.mesh
-            if (source !in made) made[source] = previous?.bounded?.get(source) ?: BodyFaces(source)
+            if (source !in made) made[source] = previous?.bounded?.get(source) ?: BodyFaces(source, donated)
         }
+    }
+
+    /** A face's box and its triangles' tree, where made, as a mesh no longer drawn had them. */
+    private class FaceBounds(val positions: List<Vec3>, val bounds: Aabb, val triangles: BoxTree?)
+
+    /**
+     * The faces of the meshes a picking's new meshes replace, each by its triangles, the array a face's mesh shares
+     * with the mesh it is kept from ([dittocad.kernel.mesh.Tessellator.mesh]): found once, as the first new mesh is
+     * bounded, for all of them.
+     */
+    private class Donated(private var from: List<BodyFaces>?) {
+        val faces: Map<IntArray, FaceBounds> by lazy {
+            HashMap<IntArray, FaceBounds>().also { into -> checkNotNull(from).forEach { it.donate(into) } }.also { from = null }
+        }
+
+        /** [mesh]'s box and tree as a replaced mesh had them, where it shares that mesh's points and triangles. */
+        fun of(mesh: FaceMesh): FaceBounds? = faces[mesh.triangles]?.takeIf { it.positions === mesh.positions }
     }
 
     // Each body's faces once, in the scene's order, where it is drawn: a face found at the same distance as one before it
@@ -92,7 +116,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
      * A mesh's faces, each by its place in the mesh, bounded, in a tree a ray finds those it passes through by: bounded
      * the first time they are asked for, the mesh's own box about them all known before.
      */
-    private class BodyFaces(private val mesh: BodyMesh) {
+    private class BodyFaces(private val mesh: BodyMesh, private var donated: Donated? = null) {
         /** How many faces it has with any points. */
         val count = mesh.faces.count { it.positions.isNotEmpty() }
 
@@ -102,20 +126,41 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // Made by whichever thread asks first; two at once make the same, and either is kept.
         private var made: Made? = null
 
-        /** Its faces bounded, bounded now where they were not, the points bounded added to [work]. */
-        fun made(work: Work): Made = made ?: Made(
-            mesh.faces.mapIndexedNotNull { index, face ->
+        /**
+         * Its faces bounded, bounded now where they were not and no mesh it replaced had them, the points bounded
+         * added to [work].
+         */
+        fun made(work: Work): Made = made ?: run {
+            val kept = donated
+            val faces = mesh.faces.mapIndexedNotNull { index, face ->
                 if (face.positions.isEmpty()) return@mapIndexedNotNull null
-                work.add(face.positions.size)
-                Triple(index, face, boundsOf(face.positions))
-            },
-        ).also { made = it }
+                val was = kept?.of(face)
+                if (was == null) work.add(face.positions.size)
+                Triple(index, face, was?.bounds ?: boundsOf(face.positions))
+            }
+            Made(faces) { kept?.of(it)?.triangles }.also {
+                made = it
+                donated = null
+            }
+        }
 
-        class Made(val faces: List<Triple<Int, FaceMesh, Aabb>>) {
+        /** Its faces' boxes and the trees of their triangles made so far, each by its triangles, into [into]. */
+        fun donate(into: MutableMap<IntArray, FaceBounds>) {
+            val made = made ?: return
+            made.faces.forEachIndexed { index, (_, face, bounds) ->
+                into[face.triangles] = FaceBounds(face.positions, bounds, made.treeMade(index))
+            }
+        }
+
+        class Made(val faces: List<Triple<Int, FaceMesh, Aabb>>, kept: (FaceMesh) -> BoxTree?) {
             val tree = BoxTree(faces.map { it.third })
 
-            // A large face's triangles in a tree of their own, made the first time a ray reaches the face.
-            private val triangleTrees = arrayOfNulls<BoxTree>(faces.size)
+            // A large face's triangles in a tree of their own, made the first time a ray reaches the face, or kept from
+            // the mesh it replaces.
+            private val triangleTrees = Array(faces.size) { kept(faces[it].second) }
+
+            /** The tree of face [index]'s triangles, where it has been made. */
+            fun treeMade(index: Int): BoxTree? = triangleTrees[index]
 
             /** The tree of face [index]'s triangles, or null where it has too few for one to help. */
             fun trianglesOf(index: Int, work: Work): BoxTree? {
@@ -444,18 +489,35 @@ class Picking(scene: Scene, previous: Picking? = null) {
             return near
         }
 
-        /** How far along [ray] it meets triangle [a], [b], [c], from either side, or infinity where it misses. */
+        /**
+         * How far along [ray] it meets triangle [a], [b], [c], from either side, or infinity where it misses. Worked in
+         * plain numbers, the same arithmetic as with vectors, which made five objects a triangle tried: the JIT did not
+         * always do away with them, and every ray tries dozens (MiniSB's chamfer edited while turning, 6 MB in 60 frames).
+         */
         fun hit(ray: Ray, a: Vec3, b: Vec3, c: Vec3): Double {
-            val ab = b - a
-            val ac = c - a
-            val p = ray.direction cross ac
-            val determinant = ab dot p
+            val dx = ray.direction.x
+            val dy = ray.direction.y
+            val dz = ray.direction.z
+            val abX = b.x - a.x
+            val abY = b.y - a.y
+            val abZ = b.z - a.z
+            val acX = c.x - a.x
+            val acY = c.y - a.y
+            val acZ = c.z - a.z
+            val pX = dy * acZ - dz * acY
+            val pY = dz * acX - dx * acZ
+            val pZ = dx * acY - dy * acX
+            val determinant = abX * pX + abY * pY + abZ * pZ
             if (abs(determinant) < PARALLEL) return Double.POSITIVE_INFINITY
-            val toOrigin = ray.origin - a
-            val u = (toOrigin dot p) / determinant
-            val q = toOrigin cross ab
-            val v = (ray.direction dot q) / determinant
-            val distance = (ac dot q) / determinant
+            val oX = ray.origin.x - a.x
+            val oY = ray.origin.y - a.y
+            val oZ = ray.origin.z - a.z
+            val u = (oX * pX + oY * pY + oZ * pZ) / determinant
+            val qX = oY * abZ - oZ * abY
+            val qY = oZ * abX - oX * abZ
+            val qZ = oX * abY - oY * abX
+            val v = (dx * qX + dy * qY + dz * qZ) / determinant
+            val distance = (acX * qX + acY * qY + acZ * qZ) / determinant
             val inside = u >= 0.0 && v >= 0.0 && u + v <= 1.0
             return if (inside && distance > ray.from) distance else Double.POSITIVE_INFINITY
         }

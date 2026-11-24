@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.Tasks
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
@@ -148,7 +149,8 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
      * faces met and cells of a trace, counted), and those it does not suffice for are asked to their end only once
      * every other pair is answered. Up to [width] pairs are asked side by side, each by a worker of its own with its
      * own copies of the parts' bodies ([Interference.Candidates.workers]), [onOwnThreads] on a thread each, else one
-     * after another: every answer is the one asked alone would give.
+     * after another; and on their own threads, a pair over its budget has the traces of its intersection shared out
+     * among [split] pieces ([alongside]), as many as pairs are asked side by side: every answer is the one asked alone would give.
      */
     class Search(
         document: Document,
@@ -160,6 +162,7 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         meshTolerance: Double = 0.0,
         private val width: Int = 1,
         private val onOwnThreads: Boolean = false,
+        private val split: Int = width,
     ) {
         private val placements = placing.joined.placements
         private val made = document.parts.associate { it.id to evaluationOf(it.id) }
@@ -254,7 +257,10 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
                 inFlight[worker] = pair to bounded
                 asked++
                 var asks = 0L
-                started.start(worker) { candidates.asked(pair, worker) { wanted && (!bounded || ++asks <= budget) } }
+                // A pair over its budget is the one all wait for at the end: its traces are shared out, each piece on
+                // its own copies. One within its budget counts its asks one after another.
+                val pieces = if (bounded || !onOwnThreads) Tasks.ONE_BY_ONE else alongsides.getOrPut(worker) { alongside(worker, split) }
+                started.start(worker) { candidates.asked(pair, worker, pieces) { wanted && (!bounded || ++asks <= budget) } }
             }
             if (inFlight.isEmpty()) return@also
             val (worker, answer) = started.next()
@@ -276,6 +282,7 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
         // The pairs being asked, by the worker asking each, with whether within its budget; and how their answers come.
         private val inFlight = HashMap<Int, Pair<Pair<PartId, PartId>, Boolean>>()
         private val started = Started<ClashAnswer>(aside = width > 1 && onOwnThreads)
+        private val alongsides = HashMap<Int, Tasks>()
 
         private fun drawn(answer: ClashAnswer): List<SceneBody> {
             val compared = answer as? ClashAnswer.Compared ?: return emptyList()

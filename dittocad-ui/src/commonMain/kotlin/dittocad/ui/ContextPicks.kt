@@ -148,8 +148,11 @@ private fun Session.contextFacesOf(): List<FaceKey> {
     val faces = definition?.let(::facesOf).orEmpty().map { FaceName(it.value) }
     val volumes = blend?.bodies.orEmpty().map { it.value }.toSet()
     val source = definition?.let(::sourceOf)
+    // A blend's own faces from the scene's index of makers, which reads only the meshes new to the scene: each step of
+    // its edit read every face's maker from its name (MiniSB, 2.5 MB over a chamfer's drag).
+    val made = blend?.let { MadeFaces.of(view.shown).of(feature).mapTo(HashSet()) { it.key } }.orEmpty()
     return view.shown.faces.filter { key ->
-        key.body in targets || key.body in volumes || (blend != null && makerOf(key) == feature) ||
+        key.body in targets || key.body in volumes || key in made ||
             faces.any { it in key.face.origins } || (source != null && isOf(source, key))
     }
 }

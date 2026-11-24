@@ -1,12 +1,15 @@
 package dittocad.kernel.boolean
 
+import dittocad.kernel.Tasks
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.about
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.diagnostics.whileWanted
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.IntersectionCurve
+import dittocad.kernel.geometry.Meet
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
@@ -16,8 +19,13 @@ import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.intersect
+import dittocad.kernel.geometry.intersectAside
 import dittocad.kernel.geometry.isSearched
+import dittocad.kernel.geometry.onto
+import dittocad.kernel.geometry.remember
+import dittocad.kernel.geometry.remembered
 import dittocad.kernel.geometry.runsOnPast
+import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -32,6 +40,8 @@ import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.numbers.Message
+import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.sin
@@ -50,6 +60,7 @@ internal class Arrangement(
     private val tolerance: Tolerance,
     own: Tolerance = tolerance,
     private val going: () -> Boolean = { true },
+    private val split: Tasks = Tasks.ONE_BY_ONE,
 ) {
     private val vertices = VertexTable(tolerance)
     private val registry by lazy { EdgeRegistry(tolerance, own, strays) }
@@ -103,9 +114,66 @@ internal class Arrangement(
     /** How far along [edge] the point where it crosses a face may slide ([along]). */
     private class Slide(val edge: Edge, val along: Double)
 
+    /** The target's edges and the tool's with the faces of the other their boxes meet ([crossings]), but those the edges' solid shares. */
+    private val crossedByTarget = crossing(target, tool, twins.keys)
+    private val crossedByTool = crossing(tool, target, twinOfTarget.keys)
+
+    /** [edges]' edges with the faces of [faces] their boxes meet, but those [shared] with the edges' own solid, which it touches only as it touches itself. */
+    private fun crossing(edges: Body, faces: Body, shared: Set<Face>): List<Pair<Edge, Face>> =
+        overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
+
+    /**
+     * Where each edge crosses the searched faces its box meets, worked out ahead as [ahead] is: the parameters along
+     * the edge, taken as [crossings] comes to the pair. A cowling's thread edges crossing its coupler's thread faces
+     * took a seventh of their clash.
+     */
+    private val contacts: Map<Pair<Edge, Face>, Result<List<Double>>> = run {
+        if (!split.sideBySide || split.width < 2) return@run emptyMap()
+        val asks = (crossedByTarget + crossedByTool).filter { (_, face) -> face.surface.isSearched }
+        if (asks.size < 2) return@run emptyMap()
+        val found = sharedOut(asks) { (edge, face), own ->
+            curveSurfaceContact(own.curveOf(edge), edge.start, edge.end, own.surfaceOf(face), tolerance).parameters
+        }
+        asks.zip(found).toMap()
+    }
+
+    /**
+     * What [work] gives for each of [asks], in their order, shared out among [split]'s pieces: each piece takes the next
+     * ask left, and works on surfaces and curves of its own ([Own]): the first piece, on the asking thread, on the very
+     * ones, the others on copies ([unshared]). A surface or curve keeps what its searches found, and two threads never
+     * share one. Each answer is the value or the fault raised on the way, raised again where it is taken.
+     */
+    @OptIn(ExperimentalAtomicApi::class)
+    private fun <A, R> sharedOut(asks: List<A>, work: (A, Own) -> R): List<Result<R>> {
+        val taken = AtomicInt(0)
+        val pieces = split.all(
+            List(minOf(split.width, asks.size)) { piece ->
+                {
+                    val own = Own(copies = piece > 0)
+                    wanting(going) {
+                        generateSequence { taken.fetchAndAdd(1).takeIf { it < asks.size } }
+                            .map { index -> index to runCatching { work(asks[index], own) } }.toList()
+                    }
+                }
+            },
+        )
+        val found = pieces.flatten().toMap()
+        return asks.indices.map(found::getValue)
+    }
+
+    /** The surfaces and curves one piece of [sharedOut] works on: the faces' and edges' own, or [copies] of its own. */
+    private class Own(val copies: Boolean) {
+        private val surfaces = HashMap<Face, Surface>()
+        private val curves = HashMap<Edge, Curve>()
+
+        fun surfaceOf(face: Face): Surface = if (copies) surfaces.getOrPut(face) { face.surface.unshared() } else face.surface
+
+        fun curveOf(edge: Edge): Curve = if (copies) curves.getOrPut(edge) { edge.curve.unshared() } else edge.curve
+    }
+
     private val splits = (splitsAtVertices(target, tool) + splitsAtVertices(tool, target))
-        .plus(crossings(target, tool, twins.keys).let { it + alongside(it, tool) })
-        .plus(crossings(tool, target, twinOfTarget.keys).let { it + alongside(it, target) })
+        .plus(crossings(crossedByTarget).let { it + alongside(it, tool) })
+        .plus(crossings(crossedByTool).let { it + alongside(it, target) })
         .groupBy({ it.edge }, { it.vertex to it.at })
         .mapValues { (_, stops) -> stops.toMap() }
     private val pieces = target.edges.associateWith { cutIntoPieces(it, target) } + tool.edges.associateWith { cutIntoPieces(it, tool) }
@@ -144,6 +212,50 @@ internal class Arrangement(
 
     /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
     val pairs: Int get() = met.size
+
+    /**
+     * Where the pairs of faces that are traced meet ([meetingOf]), worked out ahead and shared out among [split]'s
+     * pieces ([sharedOut]) where it runs them side by side; none where it does not. Each answer, or the fault raised on
+     * the way, is taken as [imprint] comes to its pair, its curves put on the faces' own surfaces ([onto]), so the cuts
+     * are the ones made one pair after another. Where a cowling's thread meets its coupler's, 44 traces took 20 seconds
+     * one after another, the longest two 5 seconds each.
+     */
+    private val ahead: Map<Pair<Face, Face>, Result<SurfaceIntersection>> = meetingsAhead()
+
+    private fun meetingsAhead(): Map<Pair<Face, Face>, Result<SurfaceIntersection>> {
+        if (!split.sideBySide || split.width < 2) return emptyMap()
+        val traced = met.filter { (face, other) ->
+            (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !eitherSideOfAPlane(face, other) &&
+                !ownPair(face, other) && !coincident(face, other, tolerance)
+        }
+        val all = traced.map { (face, other) ->
+            Ahead(face, other, overlap(face.extent, other.extent), maxOf(reachPast(face), reachPast(other)))
+        }
+        // A meeting this thread keeps is the one asked here would give: it is taken as it is, never worked out again.
+        val kept = all.mapNotNull { ask ->
+            remembered(ask.on(ask.face.surface, ask.other.surface))?.let { (ask.face to ask.other) to Result.success(it) }
+        }.toMap()
+        val asks = all.filter { (it.face to it.other) !in kept }
+        if (asks.size < 2) return kept
+        val found = sharedOut(asks) { ask, own ->
+            val (a, b) = own.surfaceOf(ask.face) to own.surfaceOf(ask.other)
+            val meeting = if (own.copies) intersectAside(ask.on(a, b), going) else intersect(a, b, tolerance, ask.region, ask.past, going)
+            Met(a, b, meeting)
+        }
+        // Each piece done, its curves are put on the surfaces themselves here, on the thread that goes on with them.
+        return kept + asks.zip(found).associate { (ask, met) ->
+            (ask.face to ask.other) to met.map { it.meeting.onto(it.a, it.b, ask.face.surface, ask.other.surface) }
+        }
+    }
+
+    /** A meeting worked out on [a] and [b], the faces' own surfaces or copies of them. */
+    private class Met(val a: Surface, val b: Surface, val meeting: SurfaceIntersection)
+
+    /** A pair of faces whose surfaces are met ahead, within [region], no further than [past] beyond their borders. */
+    private inner class Ahead(val face: Face, val other: Face, val region: Aabb, val past: Double) {
+        /** The meeting asked of surfaces [a] and [b], the faces' own or copies of them. */
+        fun on(a: Surface, b: Surface) = Meet(a, b, tolerance, region, past)
+    }
 
     private val cuts = met
         // What cannot be found of where two faces meet is said of the two, at the middle of what they share.
@@ -314,10 +426,8 @@ internal class Arrangement(
             .mapNotNull { (edge, vertex) -> splitAt(edge, vertex) }
     }
 
-    /** Where [faces]' faces split [edges]' edges, but those [shared] with the edges' own solid, which it touches only as it touches itself. */
-    private fun crossings(edges: Body, faces: Body, shared: Set<Face>): List<Split> =
-        overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
-            .flatMap { (edge, face) -> crossings(edge, face) }
+    /** Where faces split edges, of each of [pairs] of an edge of one solid and a face of the other ([crossing]). */
+    private fun crossings(pairs: List<Pair<Edge, Face>>): List<Split> = pairs.flatMap { (edge, face) -> crossings(edge, face) }
 
     /**
      * Where [edge] meets [face]: the edge splits there, and so does any edge of the face it meets on the boundary. A face's
@@ -325,24 +435,27 @@ internal class Arrangement(
      * it. A cowling's thread edge lying in a collet's bottom crosses the collet's thread face 36 nanometres past the
      * edge where that face meets the bottom, which strays 87: it leaves the bottom there, and was cut nowhere.
      */
-    private fun crossings(edge: Edge, face: Face): List<Split> =
-        curveSurfaceContact(edge.curve, edge.start, edge.end, face.surface, tolerance).parameters.flatMap { t ->
-            val point = edge.curve.point(t)
-            val where = face.locate(point, tolerance)
-            val loosely = { face.edges.any { it in strays && it.distanceTo(point) <= reachAlong(it) } }
-            if (where == Containment.OUTSIDE && !loosely()) return@flatMap emptyList()
-            val vertex = endAt(edge, t) ?: vertices.find(point) ?: cornerAt(point) ?: vertices.at(point)
-            val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
-            val along =
-                strays[edge]?.let { stray -> if (sine > 0.0) minOf(stray / sine, edge.bounds.size.length) else edge.bounds.size.length }
-                    ?: slideOf(edge, t, face.surface, sine)
-            if (along != null && along > tolerance.linear) crossedShallowly.getOrPut(vertex) { ArrayList(1) } += Slide(edge, along)
-            // A point the face holds within as far as one of its loose edges strays of that edge lies on it as nearly as
-            // the file says where the edge is: it splits the edge too.
-            val bounding = if (where == Containment.BOUNDARY) face.edges else face.edges.filter { it in strays }
-            val met = bounding.filter { it.distanceTo(point) <= reachAlong(it) }
-            (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
-        }
+    private fun crossings(edge: Edge, face: Face): List<Split> = contactsOf(edge, face).flatMap { t ->
+        val point = edge.curve.point(t)
+        val where = face.locate(point, tolerance)
+        val loosely = { face.edges.any { it in strays && it.distanceTo(point) <= reachAlong(it) } }
+        if (where == Containment.OUTSIDE && !loosely()) return@flatMap emptyList()
+        val vertex = endAt(edge, t) ?: vertices.find(point) ?: cornerAt(point) ?: vertices.at(point)
+        val sine = abs(edge.curve.derivative(t).normalized() dot face.surface.normal(face.surface.parameters(point)))
+        val along =
+            strays[edge]?.let { stray -> if (sine > 0.0) minOf(stray / sine, edge.bounds.size.length) else edge.bounds.size.length }
+                ?: slideOf(edge, t, face.surface, sine)
+        if (along != null && along > tolerance.linear) crossedShallowly.getOrPut(vertex) { ArrayList(1) } += Slide(edge, along)
+        // A point the face holds within as far as one of its loose edges strays of that edge lies on it as nearly as
+        // the file says where the edge is: it splits the edge too.
+        val bounding = if (where == Containment.BOUNDARY) face.edges else face.edges.filter { it in strays }
+        val met = bounding.filter { it.distanceTo(point) <= reachAlong(it) }
+        (listOf(edge) + met).mapNotNull { splitAt(it, vertex) }
+    }
+
+    /** Where [edge] meets [face]'s surface, along the edge: as worked out ahead ([contacts]), or here. */
+    private fun contactsOf(edge: Edge, face: Face): List<Double> =
+        contacts[edge to face]?.getOrThrow() ?: curveSurfaceContact(edge.curve, edge.start, edge.end, face.surface, tolerance).parameters
 
     /**
      * How far along [edge] its crossing of [surface] at [t] may slide, the edge lying within the tolerance of its own faces:
@@ -400,6 +513,23 @@ internal class Arrangement(
 
     private fun meetingOf(face: Face, other: Face): SurfaceIntersection {
         whileWanted(going)
+        ahead[face to other]?.let { met ->
+            // Kept by this thread as the trace asked here would have kept it.
+            return met.getOrThrow().also { meeting ->
+                if (going()) {
+                    remember(
+                        Meet(
+                            face.surface,
+                            other.surface,
+                            tolerance,
+                            overlap(face.extent, other.extent),
+                            maxOf(reachPast(face), reachPast(other)),
+                        ),
+                        meeting,
+                    )
+                }
+            }
+        }
         return if (coincident(face, other, tolerance)) {
             SurfaceIntersection.Coincident
         } else {

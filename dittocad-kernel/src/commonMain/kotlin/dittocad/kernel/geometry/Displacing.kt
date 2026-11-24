@@ -79,7 +79,7 @@ private fun moves(controls: List<Vec3>, targets: List<Pair<List<Pair<Int, Double
     // A point is drawn by a few controls next to each other in the net, so the system is banded: it is held and solved
     // within its band, in time and room growing with the count of controls, not its cube and square, as a file's long
     // curve of thousands of them asks.
-    val band = targets.maxOfOrNull { (shares, _) -> shares.maxOf { it.first } - shares.minOf { it.first } } ?: 0
+    val band = targets.maxOfOrNull { (shares, _) -> reach(shares) } ?: 0
     val normal = Banded(count, band)
     val right = Array(count) { Vec3.ZERO }
     targets.forEach { (shares, by) -> normal.addTarget(right, shares, by) }
@@ -99,6 +99,17 @@ private fun moves(controls: List<Vec3>, targets: List<Pair<List<Pair<Int, Double
         if (change <= SETTLED) return at
     }
     return at
+}
+
+/** How far apart the first and the last of the controls [shares] names lie in the net. */
+private fun reach(shares: List<Pair<Int, Double>>): Int {
+    var low = Int.MAX_VALUE
+    var high = Int.MIN_VALUE
+    for ((k, _) in shares) {
+        low = minOf(low, k)
+        high = maxOf(high, k)
+    }
+    return high - low
 }
 
 /** How many passes [moves] makes at most, each holding the controls to where the last put them. */
@@ -133,6 +144,10 @@ internal object DisplacingWork {
     /** How many control points of curves have been remade by knots put into them. */
     @Volatile
     var curvePoints = 0L
+
+    /** How many control points of surfaces have been remade by knots put into them. */
+    @Volatile
+    var surfacePoints = 0L
 }
 
 /**
@@ -183,60 +198,133 @@ private fun cholesky(a: Banded): Banded {
     return lower
 }
 
-/** The solution of `L Lᵀ x = b`, [lower] the factor [cholesky] gives. */
+/**
+ * The solution of `L Lᵀ x = b`, [lower] the factor [cholesky] gives. Worked out number by number, each of x, y and z in
+ * an array of its own: a side carried along a file's face solves it tens of times a move, and each sum made a vector
+ * for every term.
+ */
 private fun solved(lower: Banded, b: Array<Vec3>): Array<Vec3> {
     val size = lower.size
-    val forward = Array(size) { Vec3.ZERO }
+    val (fx, fy, fz) = Triple(DoubleArray(size), DoubleArray(size), DoubleArray(size))
     for (i in 0 until size) {
-        forward[i] = (b[i] - (lower.from(i) until i).fold(Vec3.ZERO) { s, k -> s + forward[k] * lower[i, k] }) / lower[i, i]
+        var sx = 0.0
+        var sy = 0.0
+        var sz = 0.0
+        for (k in lower.from(i) until i) {
+            val l = lower[i, k]
+            sx += fx[k] * l
+            sy += fy[k] * l
+            sz += fz[k] * l
+        }
+        val d = lower[i, i]
+        fx[i] = (b[i].x - sx) / d
+        fy[i] = (b[i].y - sy) / d
+        fz[i] = (b[i].z - sz) / d
     }
-    val x = Array(size) { Vec3.ZERO }
+    val (xs, ys, zs) = Triple(DoubleArray(size), DoubleArray(size), DoubleArray(size))
     for (i in size - 1 downTo 0) {
         val to = minOf(size, i + lower.band + 1)
-        x[i] = (forward[i] - (i + 1 until to).fold(Vec3.ZERO) { s, k -> s + x[k] * lower[k, i] }) / lower[i, i]
+        var sx = 0.0
+        var sy = 0.0
+        var sz = 0.0
+        for (k in i + 1 until to) {
+            val l = lower[k, i]
+            sx += xs[k] * l
+            sy += ys[k] * l
+            sz += zs[k] * l
+        }
+        val d = lower[i, i]
+        xs[i] = (fx[i] - sx) / d
+        ys[i] = (fy[i] - sy) / d
+        zs[i] = (fz[i] - sz) / d
     }
-    return x
+    return Array(size) { Vec3(xs[it], ys[it], zs[it]) }
 }
 
 /**
  * This surface with a knot more at each of [alongU] and at each of [alongV]: the same points over the same
- * parameters, of a finer net, which can be moved to fit more closely ([displaced]).
+ * parameters, of a finer net, which can be moved to fit more closely ([displaced]). The knots go in one after another
+ * and the surface is made once at the end: a side carried along a file's face put in tens of knots a move, and making
+ * a surface for each was most of the move.
  */
-internal fun BSplineSurface.refined(alongU: List<Double>, alongV: List<Double>): BSplineSurface =
-    alongV.fold(alongU.fold(this) { surface, t -> surface.withKnotAlongU(t) }.transposed()) { surface, t -> surface.withKnotAlongU(t) }
-        .transposed()
-
-/**
- * This surface with one knot more at [t] along u (Boehm): its rows of control points remade in their weights' space. A
- * [t] a rounding away from a knot it has is that knot: written as a knot of its own it would bound a piece too short to
- * hold its points, along which the surface's slope is out by the reciprocal of the rounding. Where that knot is written
- * as often as the degree already, the surface keeps no finer net there and stays as it is.
- */
-private fun BSplineSurface.withKnotAlongU(t: Double): BSplineSurface {
-    val near = knotsU.firstOrNull { abs(it - t) <= KNOT_ROUNDING * (knotsU.last() - knotsU.first()) }
-    if (near != null && knotsU.count { it == near } >= degreeU) return this
-    return withKnotAlongUAt(near ?: t)
+internal fun BSplineSurface.refined(alongU: List<Double>, alongV: List<Double>): BSplineSurface {
+    val rows = Rows(knotsU, net, weights).withKnots(degreeU, alongU)
+    val columns = Rows(knotsV, rows.points.across(), rows.weights?.across()).withKnots(degreeV, alongV)
+    return BSplineSurface(degreeU, degreeV, rows.knots, columns.knots, columns.points.across(), columns.weights?.across())
 }
 
-private fun BSplineSurface.withKnotAlongUAt(t: Double): BSplineSurface {
+/** A net's rows of control points along one way, `points[i][j]`, with their [weights] where rational, over [knots] that way. */
+private class Rows(val knots: List<Double>, val points: List<List<Vec3>>, val weights: List<List<Double>>?)
+
+/** The rows of this net read across: the j-th of each row in the j-th. */
+private fun <T> List<List<T>>.across(): List<List<T>> = first().indices.map { j -> map { it[j] } }
+
+private fun Rows.withKnots(degree: Int, ts: List<Double>): Rows = ts.fold(this) { rows, t -> rows.withKnot(degree, t) }
+
+/**
+ * These rows with one knot more at [t] (Boehm), remade in their weights' space. A [t] a rounding away from a knot they
+ * have is that knot: written as a knot of its own it would bound a piece too short to hold its points, along which the
+ * surface's slope is out by the reciprocal of the rounding. Where that knot is written as often as the degree already,
+ * the rows keep no finer net there and stay as they are. Unweighted, the rows before the piece and after it are kept as
+ * they are and only the [degree] of it are remade.
+ */
+private fun Rows.withKnot(degree: Int, t: Double): Rows {
+    val near = knots.firstOrNull { abs(it - t) <= KNOT_ROUNDING * (knots.last() - knots.first()) }
+    if (near != null && knots.count { it == near } >= degree) return this
+    val at = near ?: t
     DisplacingWork.knots++
-    val lifted = net.indices.map { i -> net[i].indices.map { j -> (weights?.get(i)?.get(j) ?: 1.0).let { net[i][j] * it to it } } }
-    val remade = Basis(degreeU, knotsU).inserting(t).mapIndexed { i, share ->
-        val (here, before) = lifted.getOrNull(i).takeIf { share > 0.0 } to lifted.getOrNull(i - 1).takeIf { share < 1.0 }
+    val count = knots.size - degree - 1
+    val piece = pieceOf(knots, degree, count, at)
+    val share = { i: Int -> (at - knots[i]) / (knots[i + degree] - knots[i]) }
+    val rational = weights
+    val knotted = (knots + at).sorted()
+    if (rational == null) {
+        DisplacingWork.surfacePoints += degree * points.first().size
+        val remade = (piece - degree + 1..piece).map { i ->
+            val s = share(i)
+            when {
+                s >= 1.0 -> points[i]
+                s > 0.0 -> points[i].zip(points[i - 1]) { p, q -> (p * s + q * (1.0 - s)) / (s + (1.0 - s)) }
+                else -> points[i - 1]
+            }
+        }
+        return Rows(knotted, points.subList(0, piece - degree + 1) + remade + points.subList(piece, points.size), null)
+    }
+    // Weighted, every row is lifted into its weights' space and brought back, as each knot remade them all before.
+    DisplacingWork.surfacePoints += (count + 1) * points.first().size
+    val back = { i: Int -> points[i].indices.map { j -> rational[i][j].let { w -> points[i][j] * w / w } } }
+    val remade = (0..count).map { i ->
+        val s = when {
+            i <= piece - degree -> 1.0
+            i > piece -> 0.0
+            else -> share(i)
+        }
         when {
-            before == null -> checkNotNull(here)
-            here == null -> before
-            else -> here.zip(before) { (p, w), (q, x) -> p * share + q * (1.0 - share) to w * share + x * (1.0 - share) }
+            s >= 1.0 -> back(i) to rational[i]
+            s > 0.0 -> points[i].indices.map { j ->
+                val (w, x) = rational[i][j] to rational[i - 1][j]
+                val weight = w * s + x * (1.0 - s)
+                (points[i][j] * w * s + points[i - 1][j] * x * (1.0 - s)) / weight to weight
+            }.unzip()
+            else -> back(i - 1) to rational[i - 1]
         }
     }
-    return BSplineSurface(
-        degreeU,
-        degreeV,
-        (knotsU + t).sorted(),
-        knotsV,
-        remade.map { row -> row.map { (p, w) -> p / w } },
-        weights?.let { remade.map { row -> row.map { it.second } } },
-    )
+    return Rows(knotted, remade.map { it.first }, remade.map { it.second })
+}
+
+/**
+ * The piece [t] lies in among [knots] of [count] functions of [degree], as the index of the knot it starts at, as
+ * [Basis.span] finds it: a knot is in the piece it starts, and a parameter at the end or past it in the last.
+ */
+private fun pieceOf(knots: List<Double>, degree: Int, count: Int, t: Double): Int {
+    if (t >= knots[count]) return (count - 1 downTo degree).first { knots[it] < knots[it + 1] }
+    var low = degree
+    var high = count
+    while (high - low > 1) {
+        val middle = (low + high) / 2
+        if (knots[middle] <= t) low = middle else high = middle
+    }
+    return low
 }
 
 /** Knots this near, as a share of the span they lie in, differ by rounding alone. */

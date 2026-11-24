@@ -36,7 +36,10 @@ internal fun wallSize(feature: Feature, parameters: Map<String, Quantity>, scene
         if (outer == null || behind == null) return@flatMap emptyList()
         inner.positions.map { corner -> corner to corner + outer.frame.z * ((outer.frame.origin - corner) dot outer.frame.z) }
     }.filter { (from, to) -> abs(from.distanceTo(to) - thickness.value) <= thickness.value * SAME }
-    val (from, to) = across.maxByOrNull { (from, to) ->
+    // Whether each is seen is a ray cast through the model: asked, each frame of a turn, only of the corners that could
+    // still beat the best found, never of every corner of the walls.
+    val upwards = { middle: Vec3 -> (middle dot view.camera.up) / (1.0 + abs(middle dot view.camera.up)) }
+    val (from, to) = bestScored(across, { (from, to) -> SEEN + upwards((from + to) * HALF) }) { (from, to) ->
         val middle = (from + to) * HALF
         (if (view.visible(middle)) SEEN else 0.0) + (middle dot view.camera.up) / (1.0 + abs(middle dot view.camera.up))
     } ?: return null
@@ -78,9 +81,14 @@ private fun tilted(points: List<Pair<Vec3, Vec3>>, neutral: Frame, view: SizeVie
     val pull = neutral.z
     val middle = points.fold(Vec3.ZERO) { sum, (point, _) -> sum + point } / points.size.toDouble()
     val reach = points.maxOfOrNull { (point, _) -> point.distanceTo(middle) }?.takeIf { it > 0.0 } ?: return null
-    val (at, normal) = points.maxBy { (point, normal) ->
-        (normal dot view.camera.facing) + (if (view.visible(point)) SEEN else 0.0) - point.distanceTo(middle) / reach
-    }
+    // Whether a point is seen is a ray cast through the model: asked only of the points that could still beat the best.
+    val (at, normal) = checkNotNull(
+        bestScored(points, { (point, normal) ->
+            (normal dot view.camera.facing) + SEEN - point.distanceTo(middle) / reach
+        }) { (point, normal) ->
+            (normal dot view.camera.facing) + (if (view.visible(point)) SEEN else 0.0) - point.distanceTo(middle) / reach
+        },
+    )
     // Up the face, the way it pulls: its line square to the neutral plane's crossing.
     val up = (pull - normal * (pull dot normal)).takeIf { it.length > 0.0 && (it dot pull) > 0.0 }?.normalized() ?: return null
     val vertex = at - up * (((at - neutral.origin) dot pull) / (up dot pull))
