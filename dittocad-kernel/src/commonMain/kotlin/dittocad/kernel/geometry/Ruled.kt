@@ -3,11 +3,15 @@ package dittocad.kernel.geometry
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Matrix3
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
@@ -70,8 +74,15 @@ class NormalFoot internal constructor(
         return square.normalized() * side
     }
 
+    // The last tangent found, at its parameter: a ruled face between two cuts asks each for it, and a cutter's side
+    // standing on one asks it again.
+    private var lastRate: Pair<Double, Vec3>? = null
+
     /** Differentiating the three conditions: the foot stays on the surface, in the turning normal plane, at the distance. */
-    override fun derivative(t: Double): Vec3 {
+    override fun derivative(t: Double): Vec3 = lastRate?.takeIf { it.first == t }?.second ?: solvedRate(t).also { lastRate = t to it }
+
+    private fun solvedRate(t: Double): Vec3 {
+        RuledWork.rates += 1
         val p = foot(t)
         val centre = edge.point(t)
         val velocity = edge.derivative(t)
@@ -241,7 +252,7 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
      * face; then on the nearest of segments spread over the face's stretch.
      */
     private fun start(p: Vec3): Vec2 {
-        val u = first.parameter(p)
+        val u = (first as? ChordSide)?.roughParameter(p) ?: first.parameter(p)
         val kept = held(u)
         val spread = within?.takeIf { wrappedNear(u) != kept }?.let { range ->
             (0..WITHIN_SEEDS).map { range.start + (range.endInclusive - range.start) * it / WITHIN_SEEDS }
@@ -272,26 +283,79 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     } ?: u
 
     /**
-     * Gauss–Newton from [start], and whether a step came to move the point less than [SETTLED]. A start taken from a
-     * point found a small way off that does not settle so is dropped for one from the segment through the first curve's
-     * nearest parameter, as is taken for every point not so near the last: what is found does not hang on what was
-     * asked before.
+     * Newton's steps from [start], and whether a step came to move the point less than [SETTLED]. A start taken from
+     * a point found a small way off that does not settle so is dropped for one from the segment through the first
+     * curve's nearest parameter, as is taken for every point not so near the last: what is found does not hang on what
+     * was asked before. Each step counts how the surface bends towards the point or away, the miss along its second
+     * derivatives: across the rulings as the rates of the two curves differ, and along them by how the rate along u
+     * changed over the last step, the curves' acceleration having no closed form. Without that a point as far off as
+     * a chamfer is wide is closed in on by a fixed share a step, and over a third of the searches had not settled in
+     * eight steps.
      */
     private fun searched(p: Vec3, start: Vec2): Pair<Vec2, Boolean> {
-        // Null while it steps on; then whether it settled, or stopped where the derivatives span no plane.
-        val (refined, settled) = (0 until NEAREST_STEPS).fold(start to null as Boolean?) { (uv, ended), _ ->
-            if (ended != null) return@fold uv to ended
+        var uv = start
+        // The last step's rate along u and how far it moved, from which the rate's change along u is told.
+        var last: Triple<Vec3, Double, Double>? = null
+        var bend: Vec3? = null
+        var settled = false
+        var steps = 0
+        while (steps++ < NEAREST_STEPS) {
+            RuledWork.steps += 1
             val (du, dv) = derivatives(uv)
-            val miss = p - point(uv)
-            val (a, b, c) = Triple(du dot du, du dot dv, dv dot dv)
-            val (r, s) = (miss dot du) to (miss dot dv)
-            val determinant = a * c - b * b
-            if (determinant <= 0.0) return@fold uv to false
-            val (alongU, alongV) = (c * r - b * s) / determinant to (a * s - b * r) / determinant
-            Vec2(held(uv.x + alongU), across(uv.y + alongV)) to
-                (abs(alongU) * sqrt(a) + abs(alongV) * sqrt(c) <= SETTLED * (1.0 + p.largestComponent)).takeIf { it }
+            val twist = ratesAt(uv.x).let { it.second - it.first }
+            last?.let { (before, alongU, alongV) ->
+                if (abs(alongU) > TINY_STEP * (1.0 + abs(uv.x))) bend = (du - before - twist * alongV) / alongU
+            }
+            val solved = stepTowards(p - point(uv), du to dv, bend, twist) ?: break
+            val (next, moved, measured) = stepped(uv, solved, p)
+            last = Triple(du, moved.first, moved.second)
+            // Held where it was, it would be held there at every step on.
+            val held = next == uv
+            uv = next
+            settled = abs(measured.first) * du.length + abs(measured.second) * dv.length <= SETTLED * (1.0 + p.largestComponent)
+            if (settled || held) break
         }
-        return Vec2(periodU?.let { wrapped(refined.x, 0.0, it) } ?: refined.x, refined.y) to (settled == true)
+        // A search that took no step returns its start, held within a ruling's length of the segment as every step is.
+        return Vec2(periodU?.let { wrapped(uv.x, 0.0, it) } ?: uv.x, across(uv.y)) to settled
+    }
+
+    /**
+     * Where the [solved] step from [uv] leads towards [p], held to where the face runs; how far that moves along u and
+     * v; and the move a search has settled by once it is small: the step solved, or the one taken where it was held at
+     * where the face runs to. Held at where the face runs to, the point is sought along the ruling there alone, which is straight: its
+     * nearest is found at once, and the search has settled once the point it reaches stops moving. A point past the end
+     * of a face was otherwise stepped towards along u at every step, held back each time, and never settled.
+     */
+    private fun stepped(uv: Vec2, solved: Pair<Double, Double>, p: Vec3): Triple<Vec2, Pair<Double, Double>, Pair<Double, Double>> {
+        val heldU = held(uv.x + solved.first)
+        val alongU = periodU?.let { wrapped(heldU - uv.x, -it / 2, it) } ?: (heldU - uv.x)
+        val atBound = abs(alongU - solved.first) > TINY_STEP * (1.0 + abs(uv.x))
+        val next = Vec2(heldU, across(if (atBound) along(heldU, p) else uv.y + solved.second))
+        val moved = alongU to next.y - uv.y
+        return Triple(next, moved, if (atBound) moved else solved)
+    }
+
+    /**
+     * The step along u and v towards the point [miss] off the surface, its derivatives [rates], counting the miss
+     * along the second derivatives where they are small beside the rates' own: further off they may lead to another
+     * place the distance is level, as to one past where a ruling ends. Null where the derivatives span no plane.
+     */
+    private fun stepTowards(miss: Vec3, rates: Pair<Vec3, Vec3>, bend: Vec3?, twist: Vec3): Pair<Double, Double>? {
+        val (du, dv) = rates
+        val slopes = (miss dot du) to (miss dot dv)
+        val (a, b, c) = Triple(du dot du, du dot dv, dv dot dv)
+        val (bending, twisting) = (bend?.let { miss dot it } ?: 0.0) to (miss dot twist)
+        val near = abs(bending) <= a * NEAR_SHARE && abs(twisting) <= sqrt(a * c) * NEAR_SHARE
+        return newtonStep(if (near) Triple(a - bending, b - twisting, c) else Triple(a, b, c), slopes)
+    }
+
+    /** The step solving the 2 × 2 system [m] for the slopes [rs]; null where it is not positive definite. */
+    private fun newtonStep(m: Triple<Double, Double, Double>, rs: Pair<Double, Double>): Pair<Double, Double>? {
+        val (a, b, c) = m
+        val (r, s) = rs
+        val determinant = a * c - b * b
+        if (determinant <= 0.0 || a <= 0.0) return null
+        return (c * r - b * s) / determinant to (a * s - b * r) / determinant
     }
 
     /** [v] held within a segment's length of the segment: further out the rulings may cross, where the surface has no normal. */
@@ -316,6 +380,33 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     }
 
     override fun signedDistance(p: Vec3): Double = parameters(p).let { (p - point(it)) dot normal(it) }
+
+    /**
+     * A distance within which no point the search finds lies of [p] ([parameters]): the search holds u to where the
+     * face runs ([held]) and v within a ruling's length of the segment ([across]), so each point it finds is
+     * (1 - v) a + v b, a and b on the two curves over that stretch, and lies in the box spanned at v = -1 and v = 2 by
+     * the boxes of the curves there. Nothing where a curve does not say where it runs. A curve asked where it meets the
+     * surface is not searched for at its points over the far side of the handle: the cuts of a cutter's side were
+     * searched for there at points tens of millimetres off, where the search never settles.
+     */
+    internal fun clearance(p: Vec3): Double = searchedBox?.let { box ->
+        val outside = Vec3(
+            max(max(box.min.x - p.x, p.x - box.max.x), 0.0),
+            max(max(box.min.y - p.y, p.y - box.max.y), 0.0),
+            max(max(box.min.z - p.z, p.z - box.max.z), 0.0),
+        )
+        outside.length
+    } ?: 0.0
+
+    private val searchedBox: Aabb? by lazy {
+        val range = within?.let { r -> ((r.endInclusive - r.start) * WITHIN_REACH).let { r.start - it..r.endInclusive + it } }
+            ?: (first as? NormalFoot)?.open ?: first.period?.let { 0.0..it } ?: return@lazy null
+        val (a, b) = (first.boxOver(range) ?: return@lazy null) to (second.boxOver(range) ?: return@lazy null)
+        // (1 - v) a + v b is linear in v, so it is furthest out at v = -1, 2 a - b, or at v = 2, 2 b - a.
+        val beyond = { near: Aabb, far: Aabb -> Aabb(near.min * 2.0 - far.max, near.max * 2.0 - far.min) }
+        val box = beyond(a, b).union(beyond(b, a))
+        box.grown(BOX_SLACK * (1.0 + box.max.largestComponent + box.min.largestComponent))
+    }
 
     override fun uRate(uv: Vec2, tangent: Vec3): Double {
         val (du, dv) = derivatives(uv)
@@ -386,24 +477,74 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
     }
 
     /**
-     * A bound taken for the principal curvatures within [reach] of [p]: the most at a grid of points about its nearest,
-     * as far each way as [reach] takes the derivatives there, and half as much again; without bound where some of that
-     * grid lies past where the cuts reach. Measured, not proven, as a B-spline's bends are ([SurfaceBends]).
+     * A bound taken for the principal curvatures within [reach] of [p]: the most at the points of a grid over where
+     * the face runs ([BendTable]) whose rulings and places along them lie about its nearest point, as far each way as
+     * [reach] takes the derivatives there and on to the next of the grid, and half as much again. Where the grid has no
+     * such stretch, or some of what it holds there lies past where the cuts reach, the most at a grid of points about
+     * the nearest point alone, without bound where some of that lies past them. Measured, not proven, as a B-spline's
+     * bends are ([SurfaceBends]).
      */
     internal fun bendBound(p: Vec3, reach: Double): Double {
         val uv = parameters(p)
         val (du, dv) = derivatives(uv)
         val (spanU, spanV) = reach / du.length to reach / dv.length
+        val tabled = table?.most(uv, spanU, spanV)?.takeIf { it.isFinite() }
+        return (tabled ?: nearBound(uv, spanU, spanV)) * BEND_MARGIN
+    }
+
+    /** The most at a grid of points within [spanU] and [spanV] of [uv]; without bound where some lies past where the cuts reach. */
+    private fun nearBound(uv: Vec2, spanU: Double, spanV: Double): Double {
         val steps = -BOUND_STEPS..BOUND_STEPS
-        val most = steps.maxOf { i ->
+        return steps.maxOf { i ->
             // Where a cut does not reach so far past its edge's end, the surface is not there to bound.
             val rails = outcomeOf { railsAt(held(uv.x + spanU * i / BOUND_STEPS)) }.orNull() ?: return Double.POSITIVE_INFINITY
-            steps.maxOf { j ->
-                outcomeOf { curvature(curved(rails, across(uv.y + spanV * j / BOUND_STEPS))) }.orNull() ?: Double.POSITIVE_INFINITY
+            steps.maxOf { j -> curvatureAt(rails, across(uv.y + spanV * j / BOUND_STEPS)) }
+        }
+    }
+
+    private fun curvatureAt(rails: Rails, v: Double): Double =
+        outcomeOf { curvature(curved(rails, v)) }.orNull() ?: Double.POSITIVE_INFINITY
+
+    /**
+     * Where the face runs by the curves' parameter, as far as a search holds it: where it was given, a quarter on past
+     * either end; else where a chamfer's first cut runs; else a whole turn of curves that close. Null where none is known.
+     */
+    private val tabledStretch: ClosedFloatingPointRange<Double>? get() = within?.let { range ->
+        val reach = (range.endInclusive - range.start) * WITHIN_REACH
+        range.start - reach..range.endInclusive + reach
+    } ?: (first as? NormalFoot)?.open ?: periodU?.let { 0.0..it }
+
+    /**
+     * The principal curvatures at a grid over [stretch] of the curves' parameter and the rulings from one ruling's
+     * length short of the first curve to one past the second, found once: a cell of a search asks for the bends about
+     * its centre, and each ruling's acceleration is found by solving for both cuts at either side of it.
+     */
+    private inner class BendTable(private val stretch: ClosedFloatingPointRange<Double>) {
+        private val step = (stretch.endInclusive - stretch.start) / TABLE_RULINGS
+        private val bends: Array<DoubleArray> = Array(TABLE_RULINGS + 1) { i ->
+            val rails = outcomeOf { railsAt(stretch.start + step * i) }.orNull()
+            DoubleArray(TABLE_PLACES + 1) { j ->
+                rails?.let { curvatureAt(it, -ACROSS_REACH + ACROSS_STEP * j) } ?: Double.POSITIVE_INFINITY
             }
         }
-        return most * BEND_MARGIN
+
+        /**
+         * The most at the grid's points within [spanU] and [spanV] of [uv] and the next of the grid beyond either way;
+         * null where that runs past the grid's stretch or round a whole turn.
+         */
+        fun most(uv: Vec2, spanU: Double, spanV: Double): Double? {
+            val u = periodU?.let { wrapped(uv.x, (stretch.start + stretch.endInclusive) / 2 - it / 2, it) } ?: uv.x
+            val (low, high) = floor((u - spanU - stretch.start) / step).toInt() to ceil((u + spanU - stretch.start) / step).toInt()
+            if (low < 0 || high > TABLE_RULINGS) return null
+            val (from, to) = across(uv.y - spanV) to across(uv.y + spanV)
+            val (near, far) = floor((from + ACROSS_REACH) / ACROSS_STEP).toInt() to ceil((to + ACROSS_REACH) / ACROSS_STEP).toInt()
+            var most = 0.0
+            for (i in low..high) for (j in near.coerceAtLeast(0)..far.coerceAtMost(TABLE_PLACES)) most = max(most, bends[i][j])
+            return most
+        }
     }
+
+    private val table: BendTable? by lazy { tabledStretch?.let(::BendTable) }
 
     /** The second derivatives of the signed distance at [p]: the shape operator of the surface moved out to [p], read at its nearest point. */
     internal fun distanceHessian(p: Vec3): Matrix3 {
@@ -426,6 +567,12 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
 
         const val NEAREST_STEPS = 8
 
+        /** How small a step along u, against u's size, tells nothing of how the rate along u changes. */
+        const val TINY_STEP = 1e-12
+
+        /** How large the miss's share along the second derivatives may be, against the rates', for a step to count it. */
+        const val NEAR_SHARE = 0.5
+
         /** How far past either end of where its face runs, against that stretch, a ruled surface is searched. */
         const val WITHIN_REACH = 0.25
 
@@ -435,21 +582,52 @@ data class Ruled(val first: Curve, val second: Curve, val within: ClosedFloating
         /** How far a point may lie from the last one found, against the ruling's length there, to be searched for from it. */
         const val WARM_REACH = 0.01
 
+        /** The share of its size a searched box is grown by, for the rounding of the points it bounds. */
+        const val BOX_SLACK = 1e-9
+
         /** How little a step of the search moves the point, against its size, once it has settled. */
         const val SETTLED = 1e-12
         const val HALF = 0.5
         const val SCAN_REACH = 2.0
         const val ACCELERATION_STEP = 1e-5
         const val BOUND_STEPS = 2
+
+        /** How many rulings over where the face runs, and places along each, the bends are found at once for all its searches. */
+        const val TABLE_RULINGS = 256
+        const val TABLE_PLACES = 12
         const val ACROSS_REACH = 1.0
+        const val ACROSS_STEP = (1.0 + 2 * ACROSS_REACH) / TABLE_PLACES
         const val BEND_MARGIN = 1.5
     }
+}
+
+/**
+ * A box holding this curve's points from [range]'s start to its end, where it is told in closed form: a line's, a
+ * circle's or an ellipse's from its ends and its extremes along the axes, a chamfer's cut's from its edge's, as each of
+ * its points lies its distance from the edge's point at the same parameter, and a cutter side's far curve's from its
+ * contact's, as each point lies its lift from that one. Null for any other curve.
+ */
+internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = when (this) {
+    is Line, is Circle, is Ellipse -> {
+        val axes = listOf(Vec3(1.0, 0.0, 0.0), Vec3(0.0, 1.0, 0.0), Vec3(0.0, 0.0, 1.0))
+        val at = listOf(range.start, range.endInclusive) + axes.flatMap { extremes(it, range.start, range.endInclusive) }
+        at.map(::point).let { points -> points.drop(1).fold(Aabb(points[0], points[0])) { box, q -> box.including(q) } }
+    }
+    is NormalFoot -> edge.boxOver(range)?.grown(distance)
+    is ChordSide -> contact.boxOver(range)?.grown(lift)
+    else -> null
 }
 
 /** The work ruled surfaces are asked for, counted the same on every machine. */
 internal object RuledWork {
     /** How many times a chamfer's cut was solved for at a parameter ([NormalFoot]), not kept from the last one asked. */
     var feet: Long = 0L
+
+    /** How many times a cut's tangent was solved for at a parameter, not kept from the last one asked. */
+    var rates: Long = 0L
+
+    /** How many steps searches for points' parameters on ruled surfaces took. */
+    var steps: Long = 0L
 }
 
 /** A chamfer face's offset is not built yet: it would let a ball roll along it. */

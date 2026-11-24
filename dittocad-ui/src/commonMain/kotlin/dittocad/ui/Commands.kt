@@ -784,7 +784,7 @@ object Commands {
         RowCommands.ALL +
         MoveCommands.ALL +
         RoleCommands.ALL +
-        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL
+        ReportCommands.ALL + TabCommands.ALL + ViewCommands.ALL + FolderCommands.ALL
 
     /** Every command, each tool that works on picks able to open and wait for them (owner report 641). */
     val STANDARD: List<Command> = UNWRAPPED.map(WaitingTools::waiting)
@@ -794,7 +794,7 @@ object Commands {
      * that model are on the toolbar, in their hold menus, beside the selection and in the palette (report 657).
      */
     val MENU: List<List<String>> = listOf(
-        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, EXPORT, SEND_TO_SLICER, CLOSE_TAB),
+        listOf(NEW_TAB, NEW_DOCUMENT, OPEN, SAVE, SAVE_AS, FolderCommands.SAVE_AS_FOLDER, EXPORT, SEND_TO_SLICER, CLOSE_TAB),
         listOf(IMPORT_DOCUMENT, REFRESH_IMPORTS, SketchCommands.IMPORT_DXF),
         listOf(UNDO, REDO),
         listOf(ADD_PART, DrawingCommands.NEW_DRAWING),
@@ -803,7 +803,7 @@ object Commands {
 }
 
 /** Saves the document in front, where it was opened from unless [ask], else where the user chooses. */
-private fun Workspace.canSave() = files != null && document != null
+internal fun Workspace.canSave() = files != null && document != null
 
 private fun Workspace.save(ask: Boolean) = checkNotNull(files).request(FileRequest.Save(checkNotNull(document), ask))
 

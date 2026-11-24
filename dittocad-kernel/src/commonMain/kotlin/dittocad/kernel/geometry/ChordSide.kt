@@ -35,26 +35,40 @@ class ChordSide internal constructor(
     override fun derivative(t: Double): Vec3 {
         val away = away(t)
         val way = away.normalized()
-        val rate = ((contact.derivative(t) + other.derivative(t)) * HALF - pole.derivative(t)) * sense
-        return contact.derivative(t) + (rate - way * (way dot rate)) * (lift / away.length)
+        val moving = contact.derivative(t)
+        val rate = ((moving + other.derivative(t)) * HALF - pole.derivative(t)) * sense
+        return moving + (rate - way * (way dot rate)) * (lift / away.length)
     }
 
     /**
-     * From the pole's nearest parameter, Gauss–Newton steps on the distance to [p] along the tangent, held to its
-     * stretch and a quarter of it on past either end: further on the contacts may not be there, as a chamfer's cut
-     * past where its distance fits on the face.
+     * From the pole's nearest parameter, steps on the distance to [p] along the tangent, held to its stretch and a
+     * quarter of it on past either end: further on the contacts may not be there, as a chamfer's cut past where its
+     * distance fits on the face. The first step is Gauss–Newton's; each after it takes the slope of the tangent's share
+     * of the miss from the last two steps, which counts how the side bends towards [p] or away: Gauss–Newton's alone
+     * closes in by a share a step as large as the miss over the side's radius of bending, and a point a chamfer's
+     * width off took twenty steps, each a search for both contacts.
      */
     override fun parameter(p: Vec3): Double {
-        val found = (0 until STEPS).fold(held(pole.parameter(p)) to false) { (t, settled), _ ->
-            if (settled) return@fold t to true
+        var t = roughParameter(p)
+        var last: Pair<Double, Double>? = null
+        var steps = 0
+        while (steps++ < STEPS) {
             val tangent = derivative(t)
             val speed = tangent dot tangent
-            if (speed == 0.0) return@fold t to true
-            val step = ((p - point(t)) dot tangent) / speed
-            held(t + step) to (abs(step) * sqrt(speed) <= SETTLED * (1.0 + p.largestComponent))
-        }.first
-        return period?.let { wrapped(found, 0.0, it) } ?: found
+            if (speed == 0.0) break
+            val share = (p - point(t)) dot tangent
+            val slope = last?.let { (before, was) -> (was - share) / (t - before) }?.takeIf { it.isFinite() && it > 0.0 } ?: speed
+            val next = held(t + share / slope)
+            val moved = abs(next - t) * sqrt(speed)
+            last = t to share
+            t = next
+            if (moved <= SETTLED * (1.0 + p.largestComponent)) break
+        }
+        return period?.let { wrapped(t, 0.0, it) } ?: t
     }
+
+    /** Where [parameter]'s search starts: the pole's nearest parameter, held to the side's stretch. */
+    internal fun roughParameter(p: Vec3): Double = held(pole.parameter(p))
 
     /** [t] brought round a closed curve's turn to the side nearer its stretch, then held within a quarter of it past either end. */
     private fun held(t: Double): Double {

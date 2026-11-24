@@ -52,6 +52,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 ## Things in a document
 
 - **document**: one file, holding one or more parts. Never "project", "workspace".
+- **document folder**: a document saved by **Save as folder…** as a folder of files for version control, one for each
+  assembly, part and top-level element, opened by its own file at the top (`document.dittocad-folder`). The same
+  document as one file holds. Never "project" or "repository".
 - **part**: a separately made object in a document, with its own elements; exported on its own. Never "component",
   "body", "model" (the model is everything shown).
 - **element**: anything listed in the elements panel: a volume, a sketch, a plane, a composite element. What the
@@ -213,7 +216,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **unlink**: ending a link, leaving the thing where it is.
 - **dissolve**: putting a composite element's children in its place.
 - **convert**: giving an element its other form: **Convert to code** writes the script that declares the same volume,
-  **Convert to visual** makes the element a script declares. What reads it keeps reading it. Never "bake", "flatten",
+  **Convert to visual** makes the element a script declares, **Convert to extrusion** and **Convert to revolve** make a
+  solid read from a file again as a sketch and an extrusion of it (a prism) or a revolve of its half section (a turned
+  solid). What reads it keeps reading it. Never "bake", "flatten",
   "export to code".
 
 ## The window

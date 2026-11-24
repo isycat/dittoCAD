@@ -32,13 +32,26 @@ internal fun BSplineSurface.displaced(targets: List<Pair<Vec2, Vec3>>, guess: (V
  * patch's rim moved with it, its ends where its corners went.
  */
 internal fun BSplineCurve.displaced(targets: List<Pair<Double, Vec3>>, guess: (Vec3) -> Vec3): BSplineCurve =
-    displaced(targets, false, guess)
+    displaced(targets, false, guess = guess)
 
-/** As [displaced], each point at a join of pieces moved between its neighbours where [keepJoins] ([joinsOf]). */
-internal fun BSplineCurve.displaced(targets: List<Pair<Double, Vec3>>, keepJoins: Boolean, guess: (Vec3) -> Vec3): BSplineCurve {
+/**
+ * As [displaced], each point at a join of pieces moved between its neighbours where [keepJoins] ([joinsOf]), but at
+ * [kinks], where the move itself turns.
+ */
+internal fun BSplineCurve.displaced(
+    targets: List<Pair<Double, Vec3>>,
+    keepJoins: Boolean,
+    kinks: List<Double> = emptyList(),
+    guess: (Vec3) -> Vec3,
+): BSplineCurve {
     val basis = Basis(degree, knots)
     // A point at a join of pieces moves between its neighbours, as far along as it lies: so no crease is made there.
-    val joins = if (keepJoins) joinsOf(degree, knots, points) else emptyMap()
+    val near = (knots.last() - knots.first()) * KNOT_ROUNDING
+    val joins = if (keepJoins) {
+        joinsOf(degree, knots, points).filterKeys { j -> kinks.none { abs(it - knots[j + 1]) <= near } }
+    } else {
+        emptyMap()
+    }
     val tied = { k: Int, share: Double ->
         joins[k]?.let { along -> listOf(k - 1 to share * (1 - along), k + 1 to share * along) } ?: listOf(k to share)
     }
@@ -512,15 +525,18 @@ private fun BSplineCurve.spanOf(knots: List<Double>, count: Int, t: Double): Int
 /**
  * This curve with each point moved as [move] says at its parameter, within [within] of where that takes it, its ends
  * within [endsWithin]: its pieces halved until its control points can follow, at most [HALVINGS] times; null where
- * they still cannot. Each try is fitted to and checked at [PER_POINT] points for each of its control points, and no
- * fewer than [SAMPLES], so it follows the move between them too. Where [ends] are given and the curve is clamped, its
- * ends go exactly there.
+ * they still cannot. Each try is fitted to and checked at [PER_POINT] points in each of its pieces and at [SAMPLES]
+ * along it, so it follows the move between them too, however short its pieces. Where [ends] are given and the curve is clamped, its
+ * ends go exactly there. At [kinks], parameters inside it where the move itself turns (as an offset along a face where
+ * the face's curvature jumps), it is given a knot of the full degree and may turn there too: halving never reaches a
+ * kink.
  */
 internal fun BSplineCurve.followed(
     move: (Double) -> Vec3,
     within: Double,
     ends: Pair<Vec3, Vec3>? = null,
     endsWithin: Double = within,
+    kinks: List<Double> = emptyList(),
 ): BSplineCurve? {
     // A curve of a low degree, as a ruled face's straight line, follows a move that bends along it only roughly however
     // fine its pieces: where it does not as it is, it is raised and tried again.
@@ -530,16 +546,35 @@ internal fun BSplineCurve.followed(
     // finds the face's normal at each, a whole search for the nearest point (Voron toolhead: most of a refused move).
     val asked = HashMap<Double, Vec3>()
     val once = { t: Double -> asked.getOrPut(t) { move(t) } }
-    return followedAsIs(once, within, ends, endsWithin) ?: raised.takeIf { it !== this }?.followedAsIs(once, within, ends, endsWithin)
+    val inside = kinks.filter { it > from && it < to }.distinct().sorted()
+    return kinked(inside).followedAsIs(once, within, ends, endsWithin, inside)
+        ?: raised.takeIf { it !== this }?.kinked(inside)?.followedAsIs(once, within, ends, endsWithin, inside)
 }
 
-private fun BSplineCurve.followedAsIs(move: (Double) -> Vec3, within: Double, ends: Pair<Vec3, Vec3>?, endsWithin: Double): BSplineCurve? {
+/** This curve with a knot of the full degree at each of [kinks], where it may turn. */
+private fun BSplineCurve.kinked(kinks: List<Double>): BSplineCurve {
+    val near = (to - from) * KNOT_ROUNDING
+    return withKnots(kinks.flatMap { t -> List(maxOf(0, degree - knots.count { abs(it - t) <= near })) { t } })
+}
+
+private fun BSplineCurve.followedAsIs(
+    move: (Double) -> Vec3,
+    within: Double,
+    ends: Pair<Vec3, Vec3>?,
+    endsWithin: Double,
+    kinks: List<Double>,
+): BSplineCurve? {
     // A curve that closes on itself still does: its two ends go to where they go on average.
     val closes = point(from).distanceTo(point(to)) <= Tolerance.DEFAULT.linear
     return generateSequence(this) { it.halved() }.take(HALVINGS).firstNotNullOfOrNull { finer ->
-        val count = maxOf(SAMPLES, finer.points.size * PER_POINT)
-        val moves = (0..count).map { from + (to - from) * it / count }.map { it to move(it) }
-        finer.displaced(moves, keepJoins = true) { Vec3.ZERO }.let { moved ->
+        // Points along the whole of it, and as many in each of its pieces as it has control points there: a file's edge
+        // written with short pieces near an end has control points no even spread of points draws, which stay put.
+        val pieces = finer.knots.filter { it in from..to }.plus(listOf(from, to)).distinct().sorted().zipWithNext()
+        val inPieces = pieces.flatMap { (a, b) -> (1 until PER_POINT).map { a + (b - a) * it / PER_POINT } }
+        val spread = (0..SAMPLES).map { from + (to - from) * it / SAMPLES }
+        // Each kink is asked too, so the curve turns at it where the move does.
+        val moves = (spread + pieces.map { it.first } + inPieces + kinks).distinct().sorted().map { it to move(it) }
+        finer.displaced(moves, keepJoins = true, kinks) { Vec3.ZERO }.let { moved ->
             val joined = if (closes) ((moved.point(moved.from) + moved.point(moved.to)) * HALF).let { it to it } else null
             (ends ?: joined)?.let { moved.endingAt(it) } ?: moved
         }.takeIf { moved ->
@@ -557,7 +592,7 @@ private const val FOLLOWING_DEGREE = 3
 /** The fewest points [followed] fits a curve to. */
 private const val SAMPLES = 48
 
-/** How many points [followed] fits a curve to for each of its control points. */
+/** How many points [followed] fits a curve to in each of its pieces: one at its start, the rest inside it. */
 private const val PER_POINT = 4
 
 private const val HALF = 0.5

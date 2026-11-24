@@ -3,6 +3,7 @@ package dittocad.ui
 import com.isycat.compose.ui.FileTypeFilter
 import com.isycat.compose.ui.NativeFileDialogs
 import dittocad.exchange.fileText
+import dittocad.model.document.ProjectFolder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
@@ -70,6 +71,29 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
 
     override fun placeIn(folder: String, name: String, form: FileForm): String = File(folder, "$name.${form.extension}").path
 
+    override suspend fun readFolder(place: String): Map<String, String> = withContext(Dispatchers.IO) {
+        val folder = File(place).absoluteFile.parentFile
+        try {
+            filesIn(folder).filter {
+                it.endsWith(JSON) || it == ProjectFolder.ROOT
+            }.associateWith { fileText(File(folder, it).readBytes()) }
+        } catch (failed: IOException) {
+            throw FileFailure("${folder.path} could not be read: ${failed.message}", failed)
+        }
+    }
+
+    override suspend fun writeFolder(place: String, files: Map<String, String>) = withContext(Dispatchers.IO) {
+        val folder = File(place).absoluteFile.parentFile
+        try {
+            files.forEach { (at, text) -> replace(File(folder, at).also { it.parentFile.mkdirs() }, text.encodeToByteArray()) }
+            ProjectFolder.stale(filesIn(folder).toSet(), files.keys).forEach { File(folder, it).delete() }
+            // A folder a part or an assembly no longer has goes, where nothing else is left in it.
+            folder.walkBottomUp().filter { it != folder && it.isDirectory && it.list()?.isEmpty() == true }.forEach(File::delete)
+        } catch (failed: IOException) {
+            throw FileFailure("${folder.path} could not be written: ${failed.message}", failed)
+        }
+    }
+
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
             ?: NativeFileDialogs.saveFile(
@@ -81,9 +105,7 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
             ?: return null
         withContext(Dispatchers.IO) {
             try {
-                val writing = File(file.path + ".writing")
-                writing.writeBytes(bytes)
-                Files.move(writing.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                replace(file, bytes)
             } catch (failed: IOException) {
                 throw FileFailure("${file.path} could not be written: ${failed.message}", failed)
             }
@@ -126,6 +148,20 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
     }
 
     private companion object {
+        const val JSON = ".json"
+
+        /** [file] made [bytes], written whole beside it first, so a reader never sees it half written. */
+        fun replace(file: File, bytes: ByteArray) {
+            val writing = File(file.path + ".writing")
+            writing.writeBytes(bytes)
+            Files.move(writing.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }
+
+        /** The places of the files in [folder] and the folders in it, parted by `/`, hidden folders such as `.git` passed over. */
+        fun filesIn(folder: File): List<String> =
+            folder.walkTopDown().onEnter { it == folder || !it.name.startsWith(".") }.filter { it.isFile }
+                .map { it.relativeTo(folder).invariantSeparatorsPath }.toList()
+
         val SETTLED = 300.milliseconds
 
         /** Each place said once its burst of writes has paused for [SETTLED], however many places are written together. */

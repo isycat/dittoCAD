@@ -1,7 +1,9 @@
 package dittocad.ui
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Autorenew
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,9 +11,13 @@ import androidx.compose.runtime.setValue
 import dittocad.code.kotlin.KotlinScripts
 import dittocad.code.units.Quantity
 import dittocad.model.document.CodeFeature
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureConversion
+import dittocad.model.document.ImportedFeature
 import dittocad.model.document.converting
+import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.remadeAsFeatures
 
 /** The command that converts the selected element. */
 const val CONVERT = "element.convert"
@@ -21,6 +27,12 @@ const val CONVERT_TO_CODE = "Convert to code"
 
 /** What converting a code feature to its visual form is called. */
 const val CONVERT_TO_VISUAL = "Convert to visual"
+
+/** What making a turned solid read from a file again as a sketch and a revolve is called. */
+const val CONVERT_TO_REVOLVE = "Convert to revolve"
+
+/** What making a prism read from a file again as a sketch and an extrusion is called. */
+const val CONVERT_TO_EXTRUSION = "Convert to extrusion"
 
 /** What the selected element's feature is asked of, to know its other form; null where no feature is selected. */
 private fun Session.conversionAsked(): ConversionAsked? =
@@ -42,8 +54,21 @@ internal fun Session.selectedConverts(): Boolean = selectedConversion() is Featu
 internal fun Session.selectedConversion(): FeatureConversion? {
     val asked = conversionAsked() ?: return null
     val part = part
+    val read = asked.feature.definition.readFromFile
     return conversions.answer(asked) { done ->
-        evaluations.runAside({ part.converting(asked.feature.id, conversions.scripts, asked.values) }, done)
+        evaluations.runAside(
+            {
+                if (read) {
+                    part.remadeAsFeatures(
+                        asked.feature.id,
+                        conversions.evaluator,
+                    )
+                } else {
+                    part.converting(asked.feature.id, conversions.scripts, asked.values)
+                }
+            },
+            done,
+        )
     }
 }
 
@@ -57,6 +82,9 @@ internal data class ConversionAsked(val feature: Feature, val names: List<String
 internal class ConversionAnswers {
     /** The interpreter conversions run scripts on: never the engine's. */
     val scripts = KotlinScripts()
+
+    /** What makes a solid read from a file again, keeping each file it read, so asking again reads none anew. */
+    val evaluator = Evaluator()
 
     private var asked: ConversionAsked? = null
     private var answer: FeatureConversion? = null
@@ -102,6 +130,26 @@ internal class ConversionAnswers {
 internal fun Session.selectedIsCode(): Boolean =
     (view.selection as? Selection.Feature)?.id?.let { part.featureOrNull(it)?.definition is CodeFeature } == true
 
+/** How the convert command looks for a solid read from a file: as what it is made again as. */
+private fun Session.remadeLook(): Look {
+    val id = (view.selection as? Selection.Feature)?.id
+    val made = (selectedConversion() as? FeatureConversion.Done)?.part?.featureOrNull(id)?.definition
+    return if (made is ExtrudeFeature) {
+        Look(
+            CONVERT_TO_EXTRUSION,
+            Icons.Outlined.Upload,
+        )
+    } else {
+        Look(CONVERT_TO_REVOLVE, Icons.Outlined.Autorenew)
+    }
+}
+
+/** Whether the selected element's feature is a solid read from a file. */
+internal fun Session.selectedIsRead(): Boolean =
+    (view.selection as? Selection.Feature)?.id?.let { part.featureOrNull(it)?.definition?.readFromFile } == true
+
+private val dittocad.model.document.FeatureDefinition.readFromFile: Boolean get() = (this as? ImportedFeature)?.fromFile == true
+
 /** Puts the selected element's feature in its other form, as one step, where it has one. */
 fun Session.convertSelected() {
     (selectedConversion() as? FeatureConversion.Done)?.let { change(it.part) }
@@ -109,8 +157,8 @@ fun Session.convertSelected() {
 
 /**
  * The selected element's action that gives it its other form, in [category]: an extrusion becomes the script that
- * declares it, and a script declaring one extrusion becomes it again. Available where the element has an exact other
- * form, outside a sketch.
+ * declares it, a script declaring one extrusion becomes it again, and a solid read from a file becomes a sketch and an
+ * extrusion of it, where it is a prism, or a revolve, where it is turned. Available where the element has an exact other form, outside a sketch.
  */
 internal fun convertCommand(category: String) = Command(
     CONVERT,
@@ -123,5 +171,13 @@ internal fun convertCommand(category: String) = Command(
     available = { workspace ->
         workspace.front?.let { it.view.sketch.feature == null && it.selectedConverts() } == true
     },
-    looks = { workspace -> workspace.front?.takeIf { it.selectedIsCode() }?.let { Look(CONVERT_TO_VISUAL, Icons.Outlined.ViewInAr) } },
+    looks = { workspace ->
+        workspace.front?.let { session ->
+            when {
+                session.selectedIsCode() -> Look(CONVERT_TO_VISUAL, Icons.Outlined.ViewInAr)
+                session.selectedIsRead() -> session.remadeLook()
+                else -> null
+            }
+        }
+    },
 ) { workspace -> workspace.front?.convertSelected() }

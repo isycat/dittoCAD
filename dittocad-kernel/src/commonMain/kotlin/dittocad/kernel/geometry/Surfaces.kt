@@ -384,8 +384,9 @@ data class Cone(val frame: Frame, val radius: Double, val slope: Double) : Surfa
     // A reflection turns the axis round, so the cone widens the other way along it.
     override fun transformed(transform: Transform) = Cone(frame.transformed(transform), radius, if (transform.reflects) -slope else slope)
 
+    // A cone about the axis turned round is the same cone, growing the other way along its z.
     override fun coincidesWith(other: Surface, tolerance: Tolerance, at: Vec3): Boolean = other is Cone &&
-        abs(slope - other.slope) <= tolerance.angular &&
+        abs(slope - (if ((frame.z dot other.frame.z) < 0.0) -other.slope else other.slope)) <= tolerance.angular &&
         (frame.z cross other.frame.z).length <= tolerance.angular &&
         ((other.frame.origin - frame.origin) cross frame.z).length <= tolerance.linear &&
         abs(other.signedDistance(at)) <= tolerance.linear &&

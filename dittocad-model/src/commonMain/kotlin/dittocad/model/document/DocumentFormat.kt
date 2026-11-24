@@ -22,6 +22,15 @@ object DocumentFormat {
 
     fun encode(document: Document): String = json.encodeToString(Document.serializer(), document) + "\n"
 
+    /** [document] as the JSON tree [encode] writes. */
+    internal fun treeOf(document: Document): JsonObject = json.encodeToJsonElement(Document.serializer(), document).jsonObject
+
+    /** [tree] written as [encode] writes a document: a document's tree is written to the bytes [encode] gives it. */
+    internal fun textOf(tree: JsonElement): String = json.encodeToString(JsonElement.serializer(), tree) + "\n"
+
+    /** [text] read as a JSON object, as [decode] reads it before anything else. */
+    internal fun parse(text: String): JsonObject = json.parseToJsonElement(text).jsonObject
+
     /**
      * Reads a document, brought up to this build's version: every field a version adds has a default that reads an
      * older file as it was meant, and a file from before version 11 is one part, the first, with the parameters it

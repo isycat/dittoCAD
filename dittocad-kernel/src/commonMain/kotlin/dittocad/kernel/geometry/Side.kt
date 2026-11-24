@@ -47,18 +47,27 @@ internal fun BSplineSurface.sideOf(params: List<Vec2>, within: Double): Side? = 
 
 /**
  * This surface cut where every one of [params] lies at one u or one v, within [within] of its span, to the part on the
- * side of that line where most of [inside] lie, the line then a side of its parameters, with that side: what of a wall
+ * side of that line where most of [inside] lie, the line through [through] where they lie along it too, the line then a side of its parameters, with that side: what of a wall
  * run on past a face's edge lies beyond it is cut away. Points of [inside] on the line itself, as the middles of other
  * edges along it, say nothing of the side. Null where the params lie along no such line, or no point of [inside] lies
  * off it.
  */
-internal fun BSplineSurface.cutAt(params: List<Vec2>, inside: List<Vec2>, within: Double): Pair<BSplineSurface, Side>? {
-    // A line at a knot is cut at the knot itself: cut a rounding off it, the part would end in a piece too short to bend.
+internal fun BSplineSurface.cutAt(
+    params: List<Vec2>,
+    inside: List<Vec2>,
+    within: Double,
+    through: List<Vec2> = emptyList(),
+): Pair<BSplineSurface, Side>? {
+    // A line at a knot, within a rounding of it, is cut at the knot itself: cut a rounding off it, the part would end in
+    // a piece too short to bend. A line further off a knot or an end, as a file's patch run on a little past its face's
+    // edge, is cut where it lies: cut at the knot or carried at the end, the side would bend the face along a line beside
+    // its edge, and the edge's corners would not go as the faces round them do.
     val along = { at: (Vec2) -> Double, span: ClosedFloatingPointRange<Double>, knots: List<Double> ->
         val width = within * (span.endInclusive - span.start)
-        params.map(at).let { values -> values.average().takeIf { values.max() - values.min() <= width } }
-            ?.let { line -> knots.firstOrNull { kotlin.math.abs(it - line) <= width } ?: line }
-            ?.takeIf { it > span.start && it < span.endInclusive }
+        val rounding = (span.endInclusive - span.start) * AT_KNOT_OR_END
+        lineThrough(params.map(at), through.map(at), width)
+            ?.let { line -> knots.firstOrNull { kotlin.math.abs(it - line) <= rounding } ?: line }
+            ?.takeIf { it > span.start + rounding && it < span.endInclusive - rounding }
             ?.let { line -> line to inside.map { line - at(it) }.filter { kotlin.math.abs(it) > width }.sumOf { sign(it) } }
             ?.takeIf { (_, before) -> before != 0.0 }
     }
@@ -70,10 +79,21 @@ internal fun BSplineSurface.cutAt(params: List<Vec2>, inside: List<Vec2>, within
         val (first, second) = transposed().partedAlongV(u).let { (a, b) -> a.transposed() to b.transposed() }
         if (before > 0.0) first to Side.END_U else second to Side.START_U
     }
-    return sideOf(params, within)?.let { this to it }
-        ?: along({ it.y }, spanV, knotsV)?.let(alongV)
+    return along({ it.y }, spanV, knotsV)?.let(alongV)
         ?: along({ it.x }, spanU, knotsU)?.let(alongU)
+        ?: sideOf(params, within)?.let { this to it }
 }
+
+/**
+ * The line [values] of one parameter lie along, within [width] of each other: through [ends], where they lie along it
+ * too, else through the middle of [values]. Null where they lie further apart.
+ */
+private fun lineThrough(values: List<Double>, ends: List<Double>, width: Double): Double? =
+    (ends.takeIf { it.isNotEmpty() && (values + it).let { all -> all.max() - all.min() <= width } }?.average() ?: values.average())
+        .takeIf { values.max() - values.min() <= width }
+
+/** How near a knot or an end of a surface's parameters, as a share of their span, a line lies at it. */
+private const val AT_KNOT_OR_END = 1e-9
 
 /** Whether every one of [params] lies at one u or one v of this surface, within [within] of its span that way. */
 internal fun BSplineSurface.oneLine(params: List<Vec2>, within: Double): Boolean =
@@ -155,10 +175,16 @@ internal class CarriedSide(surface: BSplineSurface, side: Side, private val stri
      * not at all. [finer] knots more along the side, at the middle of each piece, and [knots] more where they are
      * given, let the side follow a move that bends more along it. Null where the strip cannot be given rows enough.
      */
-    fun carried(moves: List<Pair<Double, Vec3>>, finer: Int = 0, knots: List<Double> = emptyList()): BSplineSurface? {
+    fun carried(
+        moves: List<Pair<Double, Vec3>>,
+        finer: Int = 0,
+        knots: List<Double> = emptyList(),
+        kinks: List<Double> = emptyList(),
+    ): BSplineSurface? {
         val (rows, shares) = ready ?: return null
-        // Knots along the side leave the rows across, and so each row's share, as they were.
-        val fine = finerAlong(rows, finer, knots)
+        // Knots along the side leave the rows across, and so each row's share, as they were. A kink is a knot written
+        // as often as the degree, where the side's pieces meet only at a point and may turn.
+        val fine = finerAlong(rows, finer, kinks.flatMap { t -> List(rows.degreeV) { t } } + knots)
         val along = BSplineCurve(fine.degreeV, fine.knotsV, fine.net.first(), fine.weights?.first())
         // A side that closes on itself keeps its ends together: a move asked at one end is asked at the other.
         val closes = along.points.first().distanceTo(along.points.last()) <= Tolerance.DEFAULT.linear
@@ -170,7 +196,7 @@ internal class CarriedSide(surface: BSplineSurface, side: Side, private val stri
         }
         // Where no move is asked, as along a wall run on past the face, the side goes as the nearest point asked does.
         val asked = (moves + wrapped).map { (t, by) -> along.point(t) to by }
-        val moved = along.displaced(moves + wrapped, keepJoins = true) { p -> asked.minBy { it.first.distanceTo(p) }.second }
+        val moved = along.displaced(moves + wrapped, keepJoins = true, kinks) { p -> asked.minBy { it.first.distanceTo(p) }.second }
         val alongShifts = along.points.indices.map { moved.points[it] - along.points[it] }
         val kept = if (closes) {
             ((alongShifts.first() + alongShifts.last()) * HALF).let {

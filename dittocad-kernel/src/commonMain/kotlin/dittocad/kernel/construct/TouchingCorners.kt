@@ -169,7 +169,8 @@ internal class TouchingCorners(
      * within the resolution, off such a curve, is no corner of them. Two curves that ran as one and part under the move,
      * as two rounds' along a flat face between them, part the corner in two. A file's B-spline faces are held to it too:
      * two bands of a twisted bar, offset together, lie within a loose file's resolution of each other far along the
-     * band beside their seam, and the corner is where the seam, offset, reaches the faces across.
+     * band beside their seam, and the corner is where the seam, offset, reaches the faces across. A file's corner that
+     * lay off such a curve may lie as far off it once both are carried, and no further.
      */
     fun onCurves(vertex: Vertex, at: Vec3): Boolean = edgesAt[vertex].orEmpty().all { edge ->
         val (a, b) = facesOf.getValue(edge).let { it.first() to it.last() }
@@ -181,7 +182,7 @@ internal class TouchingCorners(
                 ?: move.curveGone(edge, a, b).let { gone -> if (gone != null) gone.curve else tried { move.smooth(edge, a, b, at, at) } }
         }
         val off = curve?.let { it.point(it.parameter(at)).distanceTo(at) }
-        off == null || off <= tolerance.linear
+        off == null || off <= tolerance.linear + edge.curve.let { it.point(it.parameter(vertex.position)).distanceTo(vertex.position) }
     }
 
     override fun section(piece: Face, plane: Plane, near: Vec3): Curve? {

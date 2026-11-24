@@ -18,11 +18,14 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.geometry.asCubic
 import dittocad.kernel.geometry.asSpline
 import dittocad.kernel.geometry.between
+import dittocad.kernel.geometry.breaksCrossed
 import dittocad.kernel.geometry.extendedTo
 import dittocad.kernel.geometry.foldsOffset
 import dittocad.kernel.geometry.followed
+import dittocad.kernel.geometry.gradient
 import dittocad.kernel.geometry.joinedEnds
 import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Transform
@@ -178,21 +181,29 @@ internal class OffsetMove(
         return carriedAlong(edge, a, b, distances(a))
     }
 
-    /** [edge], along which [a] and [b] meet smoothly, moved [distance] along [a]'s outward normal. */
+    /**
+     * [edge], along which [a] and [b] meet smoothly, moved [distance] along [a]'s outward normal. A line goes along the
+     * normal and a circle along its axis and out from it, as a cylinder's or a cone's normal holds along them; on a
+     * file's B-spline face, whose normal may turn along a line or a circle it is written to, only where it holds so to
+     * their ends, and else the curve is carried point by point as a B-spline's is.
+     */
     fun carriedAlong(edge: Edge, a: Face, b: Face, distance: Double): Curve {
         val normal = a.normalAt(edge.midpoint)
         // Faces that stay keep the curve they touch along; beside a flat face the shared normal is the plane's all along.
         val flat = listOf(a, b).any { it.surface is Plane }
+        val holds = { moved: Curve -> flat || a.surface !is BSplineSurface || follows(moved, edge, a, distance) }
         val moved = if (distance == 0.0) {
             edge.curve
         } else {
             when (val curve = edge.curve) {
-                is Line -> Line(curve.origin + normal * distance, curve.direction)
+                is Line -> Line(curve.origin + normal * distance, curve.direction).takeIf(holds)
                 is Circle -> {
                     // Where the normal was taken: it turns with the circle, by the same share along and out all round.
                     val radial = (edge.midpoint - curve.frame.origin).normalized()
                     val (axial, outward) = (normal dot curve.frame.z) to (normal dot radial)
-                    if ((normal - curve.frame.z * axial - radial * outward).length > SMOOTH_NORMALS) {
+                    // On a file's B-spline face it is carried point by point instead, below.
+                    val turns = (normal - curve.frame.z * axial - radial * outward).length > SMOOTH_NORMALS
+                    if (turns && a.surface !is BSplineSurface) {
                         fail(
                             FailureKind.UNSUPPORTED_GEOMETRY,
                             "offsetting a smooth edge that turns off its circle's plane is not built yet",
@@ -201,20 +212,29 @@ internal class OffsetMove(
                     Circle(
                         curve.frame.copy(origin = curve.frame.origin + curve.frame.z * (axial * distance)),
                         curve.radius + outward * distance,
-                    )
+                    ).takeIf { !turns && holds(it) }
                 }
                 else -> when {
                     flat -> curve.transformed(Transform.translation(normal * distance))
                     curve is BSplineCurve -> carried(curve, a, distance)
                     else -> null
-                } ?: fail(
+                }
+            } ?: edge.curve.takeIf { it !is BSplineCurve && a.surface is BSplineSurface }
+                ?.let { carried(it.asCubic(edge.start, edge.end, tolerance.linear), a, distance) }
+                ?: fail(
                     FailureKind.UNSUPPORTED_GEOMETRY,
-                    "offsetting a smooth edge along a ${curve::class.simpleName} is not built yet",
+                    "offsetting a smooth edge along a ${edge.curve::class.simpleName} is not built yet",
                     listOf(edge.midpoint),
                 )
-            }
         }
         return moved
+    }
+
+    /** Whether [moved], [edge]'s curve carried [distance] along [a]'s normal, passes where its ends' points went. */
+    private fun follows(moved: Curve, edge: Edge, a: Face, distance: Double): Boolean = listOf(edge.start, edge.end).all { t ->
+        val p = edge.curve.point(t)
+        val went = p + a.normalAt(p) * distance
+        moved.point(moved.parameter(went)).distanceTo(went) <= tolerance.linear
     }
 
     /**
@@ -229,7 +249,29 @@ internal class OffsetMove(
 
     private fun followedOn(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? =
         curve.carriedRunOn(distance, tolerance) { piece ->
-            piece.followed({ t -> face.normalAt(piece.point(t)) * distance }, tolerance.linear)
+            // Where the edge crosses a join of the face's pieces at which its curvature jumps, its offset turns.
+            val kinks = (face.surface as? BSplineSurface)?.breaksCrossed(piece, piece.from, piece.to, KINK_SAMPLES).orEmpty()
+            // A run-on leaves the face as the curve, drawn on past its end, bends off the surface run on past the rim:
+            // its points go onto the face's offset, as far off it as the curve's end lay off the face.
+            val end = when {
+                piece.to <= curve.from -> curve.from
+                piece.from >= curve.to -> curve.to
+                else -> null
+            }
+            val offAtEnd = end?.let { face.surface.signedDistance(curve.point(it)) }
+            piece.followed(
+                { t ->
+                    val p = piece.point(t)
+                    val along = face.normalAt(p) * distance
+                    if (offAtEnd == null) {
+                        along
+                    } else {
+                        along - face.surface.gradient(p).normalized() * (face.surface.signedDistance(p) - offAtEnd)
+                    }
+                },
+                tolerance.linear,
+                kinks = kinks,
+            )
         }
 
     /**
@@ -278,6 +320,9 @@ internal fun BSplineCurve.carriedRunOn(distance: Double, tolerance: Tolerance, f
     }
     return joinedEnds(runOn(from, -1.0), along, runOn(to, 1.0))
 }
+
+/** How many points along an edge carried along a face are read for where it crosses a join of the face's pieces. */
+private const val KINK_SAMPLES = 48
 
 /** How many times a carried edge's run-on is halved before it is run on not at all. */
 private const val RUN_ON_TRIES = 4

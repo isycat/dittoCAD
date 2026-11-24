@@ -657,6 +657,7 @@ private fun Surface.clearance(p: Vec3): Double = when (this) {
     is BSplineSurface -> clearance(p)
     // Each of its points lies the distance from one of its base's.
     is OffsetSurface -> maxOf(base.clearance(p) - abs(distance), 0.0)
+    is Ruled -> clearance(p)
     else -> 0.0
 }
 

@@ -275,6 +275,9 @@ private class Cover(
     private val walks = Marcher(meeting, region)
     private val tubes = TubePair.of(a, b)
 
+    /** Where two tubes' spines keep too far apart for them to meet, found once for the region. */
+    private val spacing by lazy { tubes?.spacing(region, smallest) }
+
     /** Whether a seed lies on a branch followed already, which no one need ask whether it is followed as far as. */
     var passed: (Found.Seed) -> Boolean = { false }
 
@@ -731,7 +734,7 @@ private class Cover(
         } == true
         val level = flat && level(toA to toB, normalA to normalB, ka + kb, radius)
         return when {
-            squares?.clear == true -> emptyList()
+            squares?.clear == true || spacing?.holdsNone(centre, radius) == true -> emptyList()
             crossing -> listOf(Found.Crossing(box))
             flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
             radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)

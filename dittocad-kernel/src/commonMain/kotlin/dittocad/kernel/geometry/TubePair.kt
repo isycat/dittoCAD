@@ -1,5 +1,6 @@
 package dittocad.kernel.geometry
 
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import kotlin.math.abs
 
@@ -14,6 +15,9 @@ import kotlin.math.abs
  * or crossed by it once.
  */
 internal class TubePair private constructor(private val first: Tube, private val second: Tube) {
+    /** Where within [region] the tubes cannot meet, told by their spines' distance ([TubeSpacing]), to [smallest] spans. */
+    fun spacing(region: Aabb, smallest: Double): TubeSpacing = TubeSpacing(first, second, region, smallest)
+
     /**
      * How G stands within [radius] of [centre]: its value and gradient at the centre, and a bound on its Hessian all
      * over that ball. Null where a point of the ball lies as far from either spine as the spine's centre of curvature.
@@ -22,7 +26,7 @@ internal class TubePair private constructor(private val first: Tube, private val
         val one = first.nearest(centre, radius) ?: return null
         val other = second.nearest(centre, radius) ?: return null
         val value = one.squared - other.squared - (first.radius * first.radius - second.radius * second.radius)
-        val gradient = (other.foot - one.foot) * 2.0
+        val gradient = (one.off - other.off) * 2.0
         // T₁T₁ᵀ and T₂T₂ᵀ differ by the sine between the tangents, which grows by the tangents' turns across the ball;
         // 1/σ₁ and 1/σ₂ each lie within their spreads of one.
         val skew = (one.tangent cross other.tangent).length + 2.0 * (one.turn + other.turn) * radius
@@ -51,17 +55,21 @@ internal class TubePair private constructor(private val first: Tube, private val
     }
 
     /**
-     * What a tube's spine gives at its nearest point to a ball's centre: the point, the squared distance and the unit
-     * tangent there, how fast the tangent at the nearest point turns as a point moves within the ball ([turn]), and
-     * how far σ strays from one anywhere in the ball ([spread]).
+     * What a tube's spine gives at its nearest point to a ball's centre: the step from that point to the centre, [off],
+     * and the unit tangent there, how fast the tangent at the nearest point turns as a point moves within the ball ([turn]), and
+     * how far σ strays from one anywhere in the ball ([spread]); and the nearest point's parameter [t] and the least σ
+     * anywhere in the ball, [least]: the nearest point of any point of the ball lies within the ball's radius over it
+     * of the centre's, along the spine.
      */
-    private class Nearest(val foot: Vec3, val squared: Double, val tangent: Vec3, val turn: Double, val spread: Double)
+    class Nearest(val off: Vec3, val tangent: Vec3, val turn: Double, val spread: Double, val t: Double, val least: Double) {
+        val squared: Double get() = off dot off
+    }
 
     /**
      * A tube of [radius] about [spine], a curve in the plane square to [normal] where it lies in one, and ending at
      * [ends] where it does not run on without end or close.
      */
-    private class Tube(val spine: Curve, val radius: Double, val normal: Vec3?, val ends: List<Vec3> = emptyList()) {
+    class Tube(val spine: Curve, val radius: Double, val normal: Vec3?, val ends: List<Vec3> = emptyList()) {
         /**
          * Its nearest point to [centre], read for the ball of [radius] about it. The spine bends by no more than κ
          * near, so the nearest point moves by no more than one over σ as fast as a point does, and T turns by κ as it
@@ -81,7 +89,7 @@ internal class TubePair private constructor(private val first: Tube, private val
             if (least <= 0.0 || ends.any { it.distanceTo(centre) <= farthest + radius }) return null
             val along = normal?.let { (off - it * (off dot it)).length + radius * (1.0 + 1.0 / least) } ?: farthest
             val spread = minOf(farthest, along) * bend
-            return Nearest(foot, off dot off, spine.derivative(t).normalized(), bend / least, spread)
+            return Nearest(off, spine.derivative(t).normalized(), bend / least, spread, t, least)
         }
     }
 

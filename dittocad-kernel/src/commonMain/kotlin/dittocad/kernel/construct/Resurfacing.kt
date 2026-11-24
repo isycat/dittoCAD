@@ -260,9 +260,11 @@ internal class Resurfacing(
     /** Corners of five faces or more whose offsets do not meet at one point: a face of each is taken to a corner of its own. */
     private val fanned = HashSet<Vertex>()
 
-    /** How near [end]'s moved corner an edge's curve ends: a file's loose corner that stays is held as loosely as the file held it. */
-    private fun reachOf(end: Vertex): Double =
-        maxOf(tolerance.linear * ENDS, given.loose[end]?.takeIf { vertices.getValue(end) === end } ?: 0.0)
+    /**
+     * How near [end]'s moved corner an edge's curve ends: a file's loose corner is held as loosely as the file held it,
+     * where it stays and where its edges' curves are carried with it, each as far off it as it lay before.
+     */
+    private fun reachOf(end: Vertex): Double = maxOf(tolerance.linear * ENDS, given.loose[end] ?: 0.0)
 
     /** Whether the move leaves [face] on its surface. */
     private fun stays(face: Face): Boolean = surfaces.getValue(face) == face.surface
@@ -1000,12 +1002,13 @@ internal class Resurfacing(
     /**
      * [curve], [edge]'s own carried point by point, over the span [edge] had, where [edge] is closed on a curve that does
      * not repeat and that span still runs from [start] round to it: the curve carried may run on past the edge's ends,
-     * back to where its faces stayed, and only the edge's own span of it closes. Null for any other edge.
+     * back to where its faces stayed, and only the edge's own span of it closes, its ends as near its corner as a file's
+     * loose edge holds it ([reachOf]). Null for any other edge.
      */
     private fun closedAsBefore(curve: Curve, edge: Edge, start: Vec3): Triple<Curve, Double, Double>? =
         Triple(curve, edge.start, edge.end).takeIf {
             edge.isClosed && curve.period == null &&
-                listOf(edge.start, edge.end).all { t -> curve.point(t).distanceTo(start) <= tolerance.linear }
+                listOf(edge.start, edge.end).all { t -> curve.point(t).distanceTo(start) <= reachOf(edge.startVertex) }
         }
 
     /**
@@ -1944,9 +1947,18 @@ private class Pieces(
         a.surface.coincidesWith(b.surface, tolerance, a.surface.point(a.surface.parameters(near)))
 }
 
-/** A file's loose edges of [body] the move carries, as [edges] holds them now, and how loose each was: they stay as loose. */
-private fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> =
-    body.looseness.entries.mapNotNull { (edge, by) -> edges.getValue(edge).takeIf { it !== edge }?.let { it to by } }.toMap()
+/**
+ * The edges of [body] the move carries, as [edges] holds them now, each with how loose it lay, however little: they stay
+ * as loose, each within the resolution besides. An edge a hair within it off a face, carried with faces each fitted
+ * within the resolution, may end a hair past it.
+ */
+private fun looseCarried(body: Body, edges: Map<Edge, Edge>): Map<Edge, Double> {
+    val strays = body.faces.flatMap { it.strays.entries }.groupBy({ it.key }, { it.value })
+    return body.edges.mapNotNull { edge ->
+        val by = maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0)
+        edges.getValue(edge).takeIf { it !== edge && by > 0.0 }?.let { it to by }
+    }.toMap()
+}
 
 /**
  * The box round [at] where a face moved [by] crosses a curve that runs level with it there: the curve leaves the face by
