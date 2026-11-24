@@ -6,11 +6,15 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * [boxes] in a tree that finds those a ray enters before some distance, the nearest boxes looked at first: so a ray asks
+ * Boxes in a tree that finds those a ray enters before some distance, the nearest boxes looked at first: so a ray asks
  * after the few faces near it, not after every face there is. Made once for what it holds, a body's faces, and kept while
  * that is unchanged; turning the view costs it nothing. Its nodes are flat arrays, so looking things up boxes nothing.
+ * The boxes are given as their low and high corners, [lows] and [highs], three numbers each, or as [Aabb]s.
  */
-internal class BoxTree(boxes: List<Aabb>) {
+internal class BoxTree(private val lows: DoubleArray, private val highs: DoubleArray) {
+    /** [boxes] in a tree. */
+    constructor(boxes: List<Aabb>) : this(cornersOf(boxes) { it.min }, cornersOf(boxes) { it.max })
+
     /** How far a search may still go, asked before each node: a function type would box each answer. */
     fun interface Within {
         fun now(): Double
@@ -21,35 +25,29 @@ internal class BoxTree(boxes: List<Aabb>) {
         fun item(index: Int)
     }
 
-    private val count = boxes.size
-    private val lows = DoubleArray(count * AXES)
-    private val highs = DoubleArray(count * AXES)
+    private val count = lows.size / AXES
 
     // The items in tree order, and each node's box, its first item and how many it holds; a node's first child follows
-    // it, and its second is at [seconds], or -1 where it is a leaf.
+    // it, and its second is at [seconds], or -1 where it is a leaf. Made in arrays of just the size the tree takes: made
+    // as lists of boxed numbers, a tree took 0.9 KB a box (2026-11-24).
     private val order = IntArray(count) { it }
-    private var growing: Growing? = Growing()
+    private val nodeCount = if (count == 0) 0 else nodesFor(count)
+    private val nodeLows = DoubleArray(nodeCount * AXES)
+    private val nodeHighs = DoubleArray(nodeCount * AXES)
+    private val firsts = IntArray(nodeCount)
+    private val sizes = IntArray(nodeCount)
+    private val seconds = IntArray(nodeCount)
+
+    /** How many nodes are made so far, as the tree is made. */
+    private var grown = 0
 
     /** How many levels below the root the tree goes. */
     private var deepest = 0
+    private val halving = Halving(lows, highs)
 
     init {
-        boxes.forEachIndexed { index, box ->
-            lows[index * AXES] = box.min.x
-            lows[index * AXES + 1] = box.min.y
-            lows[index * AXES + 2] = box.min.z
-            highs[index * AXES] = box.max.x
-            highs[index * AXES + 1] = box.max.y
-            highs[index * AXES + 2] = box.max.z
-        }
-        if (count > 0) build(0, count, growing!!, 0)
+        if (count > 0) build(0, count, 0)
     }
-
-    private val nodeLows = growing!!.lows.toDoubleArray()
-    private val nodeHighs = growing!!.highs.toDoubleArray()
-    private val firsts = growing!!.firsts.toIntArray()
-    private val sizes = growing!!.sizes.toIntArray()
-    private val seconds = growing!!.seconds.toIntArray().also { growing = null }
 
     /** How deep a search's stack of nodes waiting grows at most: each node taken off it puts two on, a level down. */
     val stackDepth: Int get() = deepest + 2
@@ -109,46 +107,57 @@ internal class BoxTree(boxes: List<Aabb>) {
     }
 
     /** The node for items [from] until [until] of [order], made with its children; its index. */
-    private fun build(from: Int, until: Int, growing: Growing, level: Int): Int {
+    private fun build(from: Int, until: Int, level: Int): Int {
         deepest = max(deepest, level)
-        val node = growing.firsts.size
-        val low = DoubleArray(AXES) { Double.POSITIVE_INFINITY }
-        val high = DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
-        for (at in from until until) {
-            val item = order[at] * AXES
+        val node = grown++
+        val at = node * AXES
+        for (axis in 0 until AXES) {
+            nodeLows[at + axis] = Double.POSITIVE_INFINITY
+            nodeHighs[at + axis] = Double.NEGATIVE_INFINITY
+        }
+        for (index in from until until) {
+            val item = order[index] * AXES
             for (axis in 0 until AXES) {
-                low[axis] = min(low[axis], lows[item + axis])
-                high[axis] = max(high[axis], highs[item + axis])
+                nodeLows[at + axis] = min(nodeLows[at + axis], lows[item + axis])
+                nodeHighs[at + axis] = max(nodeHighs[at + axis], highs[item + axis])
             }
         }
-        low.forEach(growing.lows::add)
-        high.forEach(growing.highs::add)
-        growing.firsts += from
-        growing.sizes += until - from
-        growing.seconds += -1
+        firsts[node] = from
+        sizes[node] = until - from
+        seconds[node] = -1
         if (until - from > LEAF) {
             // Halved along its longest side, by the items' middles.
-            val axis = (0 until AXES).maxBy { high[it] - low[it] }
-            Halving(lows, highs).halve(order, from, until, axis)
+            var axis = 0
+            for (other in 1 until AXES) {
+                if (nodeHighs[at + other] - nodeLows[at + other] > nodeHighs[at + axis] - nodeLows[at + axis]) axis = other
+            }
+            halving.halve(order, from, until, axis)
             val half = (from + until) / 2
-            build(from, half, growing, level + 1)
-            growing.seconds[node] = build(half, until, growing, level + 1)
+            build(from, half, level + 1)
+            seconds[node] = build(half, until, level + 1)
         }
         return node
     }
 
-    /** The nodes while they are made. */
-    private class Growing {
-        val lows = ArrayList<Double>()
-        val highs = ArrayList<Double>()
-        val firsts = ArrayList<Int>()
-        val sizes = ArrayList<Int>()
-        val seconds = ArrayList<Int>()
-    }
-
     companion object {
-        private const val AXES = 3
+        /** The numbers of a box's corner: x, y and z. */
+        const val AXES = 3
         private const val LEAF = 4
+
+        /** The corners [corner] picks of [boxes], three numbers each. */
+        private inline fun cornersOf(boxes: List<Aabb>, corner: (Aabb) -> dittocad.kernel.math.Vec3): DoubleArray {
+            val corners = DoubleArray(boxes.size * AXES)
+            boxes.forEachIndexed { index, box ->
+                val at = corner(box)
+                corners[index * AXES] = at.x
+                corners[index * AXES + 1] = at.y
+                corners[index * AXES + 2] = at.z
+            }
+            return corners
+        }
+
+        /** How many nodes a tree of [count] items has, halved as [build] halves them. */
+        private fun nodesFor(count: Int): Int = if (count <= LEAF) 1 else 1 + nodesFor(count / 2) + nodesFor(count - count / 2)
 
         /** The deepest a search's stack of nodes waiting may grow. */
         const val STACK = 128

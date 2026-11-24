@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +43,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -329,9 +326,8 @@ private fun ColourPicker(colour: Colour, begin: () -> Unit, end: () -> Unit, onC
         ) {
             Box(Modifier.offset { IntOffset((hsv.hue * bar).roundToInt() - 3, 0) }.width(6.dp).fillMaxHeight().border(2.dp, Color.White))
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Hex", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            TypedValue(colour.hex, ::hexOf, Modifier.widthIn(max = VALUE_MOST).testTag("$MATERIAL_VALUE:Hex")) { typed ->
+        ValueRow({ RowLabel("Hex", it) }) { place ->
+            TypedValue(colour.hex, ::hexOf, place.testTag("$MATERIAL_VALUE:Hex")) { typed ->
                 Colour.of(typed)?.let { picked -> emit(hsvOf(picked)) }
             }
         }
@@ -347,22 +343,23 @@ private fun Modifier.pressAndDrag(begin: () -> Unit, end: () -> Unit, pick: (Off
     val begins by rememberUpdatedState(begin)
     val ends by rememberUpdatedState(end)
     val picks by rememberUpdatedState(pick)
-    return pointerInput(Unit) {
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            down.consume()
-            begins()
-            try {
-                picks(down.position)
-                while (true) {
-                    val pointer = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    if (!pointer.pressed) break
-                    pointer.consume()
-                    picks(pointer.position)
-                }
-            } finally {
+    // Whether a press here is under way.
+    val pressing = remember { booleanArrayOf(false) }
+    return pointerSteps(Unit) { step ->
+        when (step.kind) {
+            StepKind.PRESS -> if (!step.consumed) {
+                step.consume()
+                claim()
+                pressing[0] = true
+                begins()
+                picks(step.position)
+            }
+            StepKind.MOVE -> if (pressing[0]) picks(step.position)
+            StepKind.RELEASE -> if (pressing[0]) {
+                pressing[0] = false
                 ends()
             }
+            else -> Unit
         }
     }
 }

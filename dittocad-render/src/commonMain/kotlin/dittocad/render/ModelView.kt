@@ -56,10 +56,14 @@ private const val NEAR = 0.01
 /** How far past the scene's bounds a parallel view's depth range reaches, as a share of their size, so nothing is cut. */
 private const val DEPTH_MARGIN = 0.5
 
-/** Draw groups: opaque faces first, then the edges over them, then what is seen through, farthest first. */
+/**
+ * Draw groups: opaque faces first, then the edges over them, then the grid where the model does not hide it, then what
+ * is seen through, farthest first.
+ */
 private const val OPAQUE_FACES = 1
 private const val OPAQUE_EDGES = 2
-private const val SEEN_THROUGH = 3
+private const val GRID = 3
+private const val SEEN_THROUGH = 4
 
 /** How much of the light bloom spreads round what glows is added to the picture, and how much smaller it is drawn. */
 private const val BLOOM_AMOUNT = 1f
@@ -88,7 +92,7 @@ private const val BYTE = 0xff
 
 /**
  * The model on the GPU, drawn as the painter draws it: faces lit and marked, edges and outlines, sheets and see-through
- * bodies blended over what is behind, over the grid, on the background. Each body's meshes are uploaded once, when it first shows,
+ * bodies blended over what is behind, the grid over what lies behind the ground, on the background. Each body's meshes are uploaded once, when it first shows,
  * and kept for as long as each frame shows the same body mesh; hovering or selecting changes only the face states.
  * Opaque bodies are drawn in batches ([Batches]), two draws a batch however many bodies it holds; a body seen through is
  * drawn alone, in its place in the order of what is seen through.
@@ -137,7 +141,10 @@ class ModelView(cullLines: Boolean = true) {
     private var aloneFor: Triple<Scene, BooleanArray, List<Pair<Int, BodyNode>>>? = null
     private var aloneUploads = 0
     private var sheets: Pair<List<Sheet>, List<SheetNode>> = emptyList<Sheet>() to emptyList()
-    private val grid = GridNode().also { model.addNode(it, 0) }
+    private val grid = GridNode().also {
+        it.drawGroupId = GRID
+        model.addNode(it, 0)
+    }
 
     // The move handle, in front of the model and before the frame is made opaque.
     private val gizmo = GizmoNode().also {
@@ -501,14 +508,7 @@ class ModelView(cullLines: Boolean = true) {
     /** The scene and sheets last measured, and the sphere round them: the same for every frame of a view being turned. */
     private var bounded: Triple<Scene, List<Sheet>, Pair<Vec3, Double>?>? = null
 
-    private fun measured(frame: ModelFrame): Pair<Vec3, Double>? {
-        val points = frame.scene.bodies.flatMap { body -> listOf(body.body.bounds.min, body.body.bounds.max) } +
-            frame.sheets.flatMap { it.corners }
-        if (points.isEmpty()) return null
-        val low = Vec3(points.minOf { it.x }, points.minOf { it.y }, points.minOf { it.z })
-        val high = Vec3(points.maxOf { it.x }, points.maxOf { it.y }, points.maxOf { it.z })
-        return (low + high) / 2.0 to (high - low).length / 2
-    }
+    private fun measured(frame: ModelFrame): Pair<Vec3, Double>? = sphereRound(frame.scene.bodies, frame.sheets)
 
     fun release() {
         alone.values.flatten().forEach { it.release() }
@@ -726,7 +726,9 @@ private class BodyNode(val mesh: BodyMesh, private val shaders: BodyShaders, scr
 
     /** Draws [body], whose mesh is this node's under [moved] (null: as it is). */
     fun place(body: SceneBody, moved: Transform?) {
-        centre = body.body.bounds.let { (it.min + it.max) * HALF }
+        // The mesh's box, as drawn: the body's own bounds are its exact surfaces', which a body new to the scene, as a
+        // part placed anew is, measured on this thread as it was first drawn.
+        centre = body.mesh.box?.let { (it.min + it.max) * HALF } ?: centre
         if (moved == motion) return
         motion = moved
         if (moved == null) {
@@ -793,7 +795,7 @@ private class SheetNode(sheet: Sheet) : Node("sheet") {
 }
 
 /**
- * The grid's lines on the GPU, drawn first and under everything else: one node, one shader and one mesh for as long as
+ * The grid's lines on the GPU, drawn after the opaque model, where it does not hide them: one node, one shader and one mesh for as long as
  * the view lives. A frame sets where the grid fades; the lines are written again only when they are other lines.
  */
 private class GridNode : Node("grid") {
@@ -832,6 +834,7 @@ private class GridNode : Node("grid") {
                     set(GridCorner.colour, colour)
                     set(GridCorner.other, other.toVec3f())
                     set(GridCorner.side, STRIP_SIDES[corner])
+                    set(GridCorner.spread, line.spread)
                 }
             }
             for (corner in STRIP_TRIANGLES) geometry.addIndex(first + corner)
@@ -970,4 +973,20 @@ private class SeenFaces(
 
 private fun KslShader.bind(states: FaceStates) {
     bindTexture2d(FACE_STATES).set(states.texture)
+}
+
+/**
+ * The middle and radius of a sphere round [bodies]' meshes and [sheets]' corners, or null where there are none: what is
+ * drawn, from each mesh's box, found once a mesh. The bodies' own bounds, their exact surfaces', were measured on the
+ * frames' thread for every body new to a scene: half a second for a frame of a hover or a click on a large assembly
+ * (RC buggy, 2026-11-24), the window's frames quick meanwhile.
+ */
+internal fun sphereRound(bodies: List<SceneBody>, sheets: List<Sheet>): Pair<Vec3, Double>? {
+    val boxes = bodies.mapNotNull { it.mesh.box }
+    val corners = sheets.flatMap { it.corners }
+    if (boxes.isEmpty() && corners.isEmpty()) return null
+    val points = boxes.flatMap { listOf(it.min, it.max) } + corners
+    val low = Vec3(points.minOf { it.x }, points.minOf { it.y }, points.minOf { it.z })
+    val high = Vec3(points.maxOf { it.x }, points.maxOf { it.y }, points.maxOf { it.z })
+    return (low + high) / 2.0 to (high - low).length / 2
 }

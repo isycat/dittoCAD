@@ -5,10 +5,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextDecoration
 
@@ -23,15 +21,11 @@ fun PickLink(session: Session, target: Selection, words: String, tag: String = P
     style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
     color = MaterialTheme.colorScheme.primary,
     modifier = Modifier.testTag(tag).pointerHoverIcon(PointerIcon.Hand).pointerTarget()
-        .pointerInput(target) {
-            awaitPointerEventScope {
-                while (true) {
-                    when (awaitPointerEvent().type) {
-                        PointerEventType.Enter -> session.view.pointing = target
-                        PointerEventType.Exit -> if (session.view.pointing == target) session.view.pointing = null
-                        else -> Unit
-                    }
-                }
+        .pointerPresses(target) { step ->
+            when (step.kind) {
+                StepKind.ENTER -> session.view.pointing = target
+                StepKind.EXIT -> if (session.view.pointing == target) session.view.pointing = null
+                else -> Unit
             }
         }
         .clickable {

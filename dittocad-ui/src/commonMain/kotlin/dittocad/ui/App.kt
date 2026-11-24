@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -71,10 +73,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.isPrimaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -91,6 +90,7 @@ import com.isycat.compose.components.PaletteItem
 import com.isycat.compose.components.SlimDialog
 import com.isycat.compose.ui.TitleBarWindow
 import dittocad.model.document.ElementId
+import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.assembly
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -181,9 +181,8 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
             }.focusRequester(home).focusable()
                 .onPreviewKeyEvent { shortcut(workspace, it) }
                 .onKeyEvent { handleKey(workspace, it) }
-            val sideButtons = Modifier.pointerInput(workspace) { stepOnSideButtons(workspace) }
-                .pointerInput(typingPlace) { confirmOnPressOff(typingPlace, home) }
-                .pointerInput(workspace) { keyboardStaysHome(workspace, home) }
+            val sideButtons = Modifier.stepOnSideButtons(workspace).confirmOnPressOff(typingPlace, home)
+                .keyboardStaysHome(workspace, home)
             // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab.
             val drops = workspace.files?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
             Surface(
@@ -222,20 +221,17 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
  * let go (report 585): no button, row or card keeps it to take the
  * next keys, so a click cancelled by moving off a card leaves nothing to press. Tab still moves the keyboard between them.
  */
-private suspend fun PointerInputScope.keyboardStaysHome(workspace: Workspace, home: FocusRequester) = awaitPointerEventScope {
+private fun Modifier.keyboardStaysHome(workspace: Workspace, home: FocusRequester): Modifier {
     // The other button opens a menu, which takes the keyboard for its own letters: its press is left to it.
     var primary = false
-    var pressedAt = Offset.Zero
-    while (true) {
-        val event = awaitPointerEvent(PointerEventPass.Final)
-        val at = event.changes.first().position
-        if (event.type == PointerEventType.Press) {
-            primary = event.buttons.isPrimaryPressed
-            pressedAt = at
+    return pointerPresses(workspace, PointerEventPass.Final) { step ->
+        when (step.kind) {
+            StepKind.PRESS -> primary = step.buttons.isPrimaryPressed
+            // A drag is no click: what has the keyboard keeps it (owner report 644).
+            StepKind.DRAGGED -> primary = false
+            StepKind.RELEASE -> if (primary && !workspace.typing) home.requestFocus()
+            else -> Unit
         }
-        // A drag is no click: what has the keyboard keeps it (owner report 644).
-        if (event.type == PointerEventType.Move && (at - pressedAt).getDistance() > viewConfiguration.touchSlop) primary = false
-        if (event.type == PointerEventType.Release && primary && !workspace.typing) home.requestFocus()
     }
 }
 
@@ -266,23 +262,18 @@ internal fun passesFields(event: KeyEvent): Boolean = event.isCtrlPressed && !ev
  * as Enter would, by taking the keyboard [home] (owner report 279); the press does what it does all the same, so a click
  * on another row picks it. A press into another field takes the keyboard there itself, so it is left to do so.
  */
-private suspend fun PointerInputScope.confirmOnPressOff(place: TypingPlace, home: FocusRequester) = awaitPointerEventScope {
+private fun Modifier.confirmOnPressOff(place: TypingPlace, home: FocusRequester): Modifier {
     var held: Any? = null
-    var pressedAt = Offset.Zero
-    while (true) {
-        val event = awaitPointerEvent(PointerEventPass.Final)
-        val at = event.changes.first().position
-        when (event.type) {
-            PointerEventType.Press -> {
-                held = place.owner?.takeIf { place.off(at) }
-                pressedAt = at
-            }
+    return pointerPresses(place, PointerEventPass.Final) { step ->
+        when (step.kind) {
+            StepKind.PRESS -> held = place.owner?.takeIf { place.off(step.position) }
             // A drag, as one turning or moving the view, is no click: the field keeps the keyboard (owner report 644).
-            PointerEventType.Move -> if ((at - pressedAt).getDistance() > viewConfiguration.touchSlop) held = null
-            PointerEventType.Release -> {
+            StepKind.DRAGGED -> held = null
+            StepKind.RELEASE -> {
                 if (held != null && place.owner === held) home.requestFocus()
                 held = null
             }
+            else -> Unit
         }
     }
 }
@@ -291,18 +282,15 @@ private suspend fun PointerInputScope.confirmOnPressOff(place: TypingPlace, home
  * The mouse's back and forward buttons, pressed anywhere in the window, step back and forward through where the user has
  * been, as the keys bound to the same commands do; nothing under the pointer sees the press.
  */
-@OptIn(ExperimentalComposeUiApi::class)
-private suspend fun PointerInputScope.stepOnSideButtons(workspace: Workspace) = awaitPointerEventScope {
-    while (true) {
-        val event = awaitPointerEvent(PointerEventPass.Initial)
-        val command = when (event.button.takeIf { event.type == PointerEventType.Press }) {
-            PointerButton.Back -> Commands.PREVIOUS
-            PointerButton.Forward -> Commands.NEXT
-            else -> continue
-        }
-        workspace.runCommand(command)
-        event.changes.forEach { it.consume() }
+private fun Modifier.stepOnSideButtons(workspace: Workspace): Modifier = pointerPresses(workspace, PointerEventPass.Initial) { step ->
+    if (step.kind != StepKind.PRESS) return@pointerPresses
+    val command = when (step.button) {
+        PointerButton.Back -> Commands.PREVIOUS
+        PointerButton.Forward -> Commands.NEXT
+        else -> return@pointerPresses
     }
+    workspace.runCommand(command)
+    step.consume()
 }
 
 /**
@@ -737,23 +725,27 @@ private fun Status(session: Session, modifier: Modifier) {
         } else {
             Box(Modifier.size(STATUS_DOT).background(if (problems.isEmpty()) Included else colors.error, CircleShape))
         }
-        val first = problems.firstOrNull()
+        val first = problems.firstOrNull()?.let { session.failureOf(it, fixing = false) }
         val state = when {
             session.evaluating -> "Evaluating; the last result is shown until it is done"
             first == null -> "Evaluated in ${duration(session.evaluationTime)}"
-            else -> "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.message}"
+            else -> "${problems.size} ${if (problems.size == 1) "problem" else "problems"}: ${first.what}"
         }
-        Text(
-            state,
-            style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
-            color = if (first == null) colors.onSurfaceVariant else colors.error,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp).then(
-                first?.feature?.let { feature -> Modifier.pointerTarget().clickable { session.view.select(Selection.Feature(feature)) } }
-                    ?: Modifier,
-            ),
-        )
+        // Clicked, the problems open in a list, each its failure card, read in full where they are counted (report 694).
+        var listed by remember { mutableStateOf(false) }
+        Box {
+            Text(
+                state,
+                style = MaterialTheme.typography.bodySmall.copy(shadow = halo(colors.background)),
+                color = if (first == null) colors.onSurfaceVariant else colors.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 8.dp).testTag(STATUS_PROBLEMS).then(
+                    if (first == null) Modifier else Modifier.pointerTarget().clickable { listed = !listed },
+                ),
+            )
+            if (listed && problems.isNotEmpty()) ProblemsList(session, problems) { listed = false }
+        }
         describe(session, session.view.selection)?.let {
             Text(
                 " · $it",
@@ -766,6 +758,33 @@ private fun Status(session: Session, modifier: Modifier) {
         }
     }
 }
+
+/**
+ * The part's problems, listed over the status line that counts them: each its failure card, which picks what failed
+ * when clicked, and the list closed.
+ */
+@Composable
+private fun ProblemsList(session: Session, problems: List<Problem>, close: () -> Unit) = DropdownMenu(
+    expanded = true,
+    onDismissRequest = close,
+    modifier = Modifier.width(PROBLEMS_LIST_WIDTH).heightIn(max = PROBLEMS_LIST_HEIGHT).testTag(PROBLEMS_LIST),
+) {
+    problems.forEach { problem ->
+        val failure = session.failureOf(problem)
+        Box(
+            Modifier.fillMaxWidth().pointerTarget().clickable {
+                failure.feature?.let { session.view.select(Selection.Feature(it)) }
+                close()
+            }.padding(horizontal = 12.dp),
+        ) { FailureCard(failure, inline = true) }
+    }
+}
+
+/** Marks the status line's words, which open the list of problems where there are any, and that list. */
+const val STATUS_PROBLEMS = "status-problems"
+const val PROBLEMS_LIST = "problems-list"
+private val PROBLEMS_LIST_WIDTH = 360.dp
+private val PROBLEMS_LIST_HEIGHT = 480.dp
 
 /** A tool's [keys] pressed, by its key [name], taken by [Workspace.heldKeys] where they are a tool's; returns whether they were. */
 private fun Workspace.pressTool(keys: String, name: String?): Boolean {

@@ -141,6 +141,20 @@ internal val Session.waitsForPick: Boolean get() = openTool().let {
     it == OpenTool.Reach || it == OpenTool.PickFace || it == OpenTool.PickCurves || it is OpenTool.Awaiting
 }
 
+/**
+ * Whether undo leaves the tool open, all it did not yet applied taken back as Escape does, rather than undo a step: any
+ * tool whose work is not yet an edit, a command waiting for its picks too. A feature open in its context has each change
+ * a step already, its making too: undo takes those back one by one, and leaves it once none is left since it opened.
+ */
+internal val Session.undoLeavesTool: Boolean get() = when (openTool()) {
+    is OpenTool.Awaiting -> true
+    is OpenTool.Operation -> historyLength <= (operationFrom ?: 0)
+    else -> inTool
+}
+
+/** Whether undo does anything: an edit to undo, or a tool open to leave. */
+val Session.undoes: Boolean get() = canUndo || toolOpen || waitsForPick
+
 /** Applies the tool open, as Enter or Apply does: its work becomes one edit; one waiting for a pick has nothing to make yet. */
 fun Session.applyTool() {
     when (openTool()) {
@@ -218,7 +232,7 @@ internal fun Session.cancelOperation() {
     // What it was made from is picked again, as if it had never been made.
     val picked = making?.takeIf { view.operation in it.features }?.from
     view.opening = null
-    if (historyLength > from) undo(historyLength - from, forget = true)
+    if (historyLength > from) undo(historyLength - from, forget = true, asTool = true)
     made = null
     making = null
     view.enter(view.editing)
@@ -239,13 +253,15 @@ val LocalKeys = staticCompositionLocalOf<(String) -> String?> { { null } }
  * but not offered while there is nothing to apply, so the buttons never move.
  */
 @Composable
-internal fun ToolHead(session: Session, tool: OpenTool) {
+internal fun ToolHead(session: Session, tool: OpenTool, head: (@Composable () -> Unit)? = null) {
     // A feature open as a tool is named by the panel's title already: its kind again under it says nothing more.
     if (tool is OpenTool.Operation) {
         Caption(tool.says, Modifier.padding(vertical = 4.dp).testTag(TOOL_PANEL))
     } else {
-        Heading(tool.title, Modifier.testTag(TOOL_PANEL))
-        Caption(tool.says, Modifier.padding(vertical = 4.dp))
+        // A tool of several modes is headed by its modes' toggle, which names the one it is in.
+        head?.invoke() ?: Heading(tool.title, Modifier.testTag(TOOL_PANEL))
+        // A tool that waits for nothing says nothing: its handle and its values speak for it.
+        if (tool.says.isNotEmpty()) Caption(tool.says, Modifier.padding(vertical = 4.dp))
     }
     ToolPicksRow(session)
     ToolButtons(session, tool)
@@ -297,5 +313,5 @@ const val CONSTRUCT_SAYS = "Apply to place it, or click to add or take away pick
 /** What a feature open in its own context says. */
 const val OPERATION_SAYS = "Click edges, faces or volumes to add them or take them away"
 
-/** What the move tool says while it waits for nothing. */
-const val MOVE_TOOL_SAYS = "Drag its handle or type its values; Space switches handle"
+/** What the move tool says while it waits for nothing: nothing, its handle and its values being there to use. */
+const val MOVE_TOOL_SAYS = ""

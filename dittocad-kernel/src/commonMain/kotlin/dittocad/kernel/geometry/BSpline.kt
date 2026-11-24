@@ -946,6 +946,15 @@ data class BSplineSurface(
 
     override val periodU: Double? get() = if (closedU) basisU.to - basisU.from else null
 
+    /**
+     * The line along v the surface closes on itself at, where it closes in u and its knots start there as many times
+     * over as its degree and one more: its first row of points is then that line, exactly, over the whole of v. A
+     * face's seam edge lies on it; past the edge's ends it runs on as the surface does.
+     */
+    val seam: BSplineCurve? by lazy {
+        BSplineCurve(degreeV, knotsV, net.first(), weights?.first()).takeIf { closedU && knotsU.count { it == knotsU.first() } > degreeU }
+    }
+
     /** The surface [at] parameters: its point and its derivatives along u and v there. */
     private class Value(val at: Vec2, val point: Vec3, val du: Vec3, val dv: Vec3)
 

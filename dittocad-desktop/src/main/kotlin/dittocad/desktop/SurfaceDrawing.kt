@@ -5,6 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
 import dittocad.render.SurfacePicture
 import dittocad.render.SurfaceView
@@ -72,6 +73,9 @@ internal val ModelSurface.asked: SurfaceAsked get() = (this as? WindowSurface)?.
 
 /** The model as last drawn on the window's surface, read back from the GPU, for a screenshot; null where none is. */
 internal fun ModelSurface.picture(): SurfacePicture? = (this as? WindowSurface)?.view?.picture()
+
+/** When each frame reached the window's surface, and when the window gave what it shows; null where none is drawn there. */
+internal val ModelSurface.presentTimes: PresentTimes? get() = (this as? WindowSurface)?.view?.presentTimes
 
 /** How the window's surface presents frames: Fifo, or Mailbox where asked for and offered. */
 internal val ModelSurface.presentMode: String get() = (this as? WindowSurface)?.view?.presentMode ?: ""

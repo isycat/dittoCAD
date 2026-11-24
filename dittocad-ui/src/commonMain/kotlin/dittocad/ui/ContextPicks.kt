@@ -151,10 +151,23 @@ private fun Session.contextFacesOf(): List<FaceKey> {
     // A blend's own faces from the scene's index of makers, which reads only the meshes new to the scene: each step of
     // its edit read every face's maker from its name (MiniSB, 2.5 MB over a chamfer's drag).
     val made = blend?.let { MadeFaces.of(view.shown).of(feature).mapTo(HashSet()) { it.key } }.orEmpty()
-    return view.shown.faces.filter { key ->
+    // The part edited's own bodies' faces alone, body by body: another part's are none of its features', and every face
+    // of a large assembly was looked over at each step of the edit (the RC buggy's 642 parts, 2026-11-24).
+    return ownFacesOf(view.shown) { key ->
         key.body in targets || key.body in volumes || key in made ||
             faces.any { it in key.face.origins } || (source != null && isOf(source, key))
     }
+}
+
+/** The faces of [shown]'s bodies of the part edited, each body's once, that [marks]: never another part's. */
+private inline fun ownFacesOf(shown: dittocad.viewport.Scene, marks: (FaceKey) -> Boolean): List<FaceKey> {
+    val marked = ArrayList<FaceKey>()
+    val listed = HashSet<String>()
+    for (body in shown.bodies) {
+        if (ofAnotherPart(body.id) || !listed.add(body.id)) continue
+        for (key in shown.facesOf(body.id)) if (marks(key)) marked += key
+    }
+    return marked
 }
 
 /** [feature]'s definition, where the part has it. */

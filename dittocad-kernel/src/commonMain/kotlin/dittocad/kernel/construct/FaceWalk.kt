@@ -31,6 +31,14 @@ object MoveWork {
     var sidesCarried: Long = 0L
         internal set
 
+    /** How many times a move has asked for a file's B-spline edge carried along a face moved beside it. */
+    var edgesAsked: Long = 0L
+        internal set
+
+    /** How many times such an edge has been carried, each curve, surface and distance once a move. */
+    var edgesCarried: Long = 0L
+        internal set
+
     /** How many times a moved edge has been sought along another for where it passes through a moved surface. */
     var contacts: Long = 0L
         internal set

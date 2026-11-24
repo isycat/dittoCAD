@@ -48,6 +48,7 @@ import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
+import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
 import dittocad.numbers.Message
@@ -539,11 +540,11 @@ class Session(
         return words
     }
 
-    /** Undoes the last [steps] edits, as many as there are at most; [forget]ting them, none is left to redo, as if never made. */
-    fun undo(steps: Int = 1, forget: Boolean = false) {
+    /** Undoes the last [steps] edits; [forget]ting them, none is left to redo; [asTool], a tool's own taking back. */
+    fun undo(steps: Int = 1, forget: Boolean = false, asTool: Boolean = false) {
         linkOffer = null
-        // Undo first takes back a tool still open, as Escape would, and a drag under way.
-        if (inTool) return cancelTool()
+        // Undo first leaves a tool still open, as Escape would (docs/ux-standards.md §11), and a drag under way.
+        if (!asTool && undoLeavesTool) return cancelTool()
         // A pick waited for is let go of, and the undo goes on: a pull whose handle waits is undone (report 576).
         if (waitsForPick) cancelTool()
         if (dropDrag()) return
@@ -976,16 +977,11 @@ class Session(
     }
 
     /**
-     * [body]'s mesh for the view, and why any face of it, made by [feature], could not be meshed: such a face is left out of
-     * the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it. A mesh that
+     * [body]'s mesh for the view, and why any face of it could not be meshed, said of what made the face: such a face is
+     * left out of the view, the rest drawn, and the window goes on, where one face the mesher refuses once stopped it. A mesh that
      * is [passing], a step of a drag's, takes a flat face's from [previous] with the triangles round what changed made again.
      */
-    private fun meshOf(
-        body: Body,
-        feature: FeatureId? = null,
-        previous: BodyMesh? = null,
-        passing: Boolean = false,
-    ): Pair<BodyMesh, List<Problem>> {
+    private fun meshOf(body: Body, previous: BodyMesh? = null, passing: Boolean = false): Pair<BodyMesh, List<Problem>> {
         // A mesher of its own: bodies are meshed at once on several threads, and a mesher keeps what it works on.
         val tessellator = Tessellator(CHORD_TOLERANCE, tasks = SideBySide)
         return when (val whole = tessellator.mesh(body, previous, passing)) {
@@ -997,7 +993,8 @@ class Session(
                     (mesh as? Outcome.Failed)?.failure?.let { failure ->
                         Problem(
                             Message.of("${face.name} cannot be drawn: ") + failure.said,
-                            feature,
+                            // Whose the face is: what made it, a chamfer's face the chamfer's, never the volume's maker.
+                            makerOf(face.name),
                             at = failure.at,
                             faces = listOf(face.name),
                         )
@@ -1112,7 +1109,7 @@ class Session(
         // A body an edit made anew keeps the meshes of the faces the edit left as they were.
         val was = previous?.evaluation?.bodies.orEmpty()
         val meshedPlain = inParallel(plain) { (id, body) ->
-            (body to meshOf(body, id.creator, was[id]?.let(meshed::get)?.first, dragging)).also { counted() }
+            (body to meshOf(body, was[id]?.let(meshed::get)?.first, dragging)).also { counted() }
         }.toMap()
         bodiesMeshed += sourcesWanted.size + plain.size
         val sources = HashMap<Body, BodyMesh>()
@@ -1120,7 +1117,7 @@ class Session(
         val meshes = evaluated.bodies.entries.associate { (id, body) ->
             body to (
                 before[body] ?: meshedPlain[body] ?: movedMeshOf(body, kept, sources)?.let { it to emptyList() }
-                    ?: meshOf(body, id.creator).also { bodiesMeshed++ }
+                    ?: meshOf(body).also { bodiesMeshed++ }
                 )
         }
         keepSources(evaluated.bodies.values, kept, sources)

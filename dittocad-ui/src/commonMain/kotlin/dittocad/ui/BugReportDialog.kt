@@ -2,9 +2,6 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,7 +44,6 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
@@ -71,7 +67,7 @@ fun BugReportDialog(reporting: BugReporting, draft: ReportDraft) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM))
-            .pointerInput(Unit) { detectTapGestures { } }
+            .taps(Unit) {}
             // Enter types a new line in the description: Ctrl with it files the report.
             .dialogKeys(LocalKeys.current, cancel = { reporting.cancel() }, confirm = { save() }, confirmWith = "Ctrl+"),
         contentAlignment = Alignment.Center,
@@ -156,20 +152,28 @@ private fun Cropping(screenshot: ImageBitmap, crop: Crop?, onCrop: (Crop?) -> Un
         val accent = MaterialTheme.colorScheme.primary
         val dim = MaterialTheme.colorScheme.scrim.copy(alpha = OUTSIDE_CROP)
         fun pixel(at: Offset) = (at.x / scale).roundToInt() to (at.y / scale).roundToInt()
+        // From where the button went down, while it is down, and the crop dragged out from it so far.
+        val from = remember { arrayOfNulls<Pair<Int, Int>>(1) }
+        val spanned = remember { arrayOfNulls<Crop>(1) }
         Canvas(
             Modifier.size(with(density) { shown.width.toDp() }, with(density) { shown.height.toDp() }).testTag(BUG_REPORT_SCREENSHOT)
                 // From where the button went down, not where a drag is first told apart from a click.
-                .pointerInput(screenshot) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown()
-                        val from = pixel(down.position)
-                        var spanned: Crop? = null
-                        drag(down.id) { change ->
-                            change.consume()
-                            spanned = Crop.between(from, pixel(change.position), screenshot.width, screenshot.height)
-                            spanned?.let(onCrop)
+                .pointerSteps(screenshot) { step ->
+                    when (step.kind) {
+                        StepKind.PRESS -> if (!step.consumed) {
+                            from[0] = pixel(step.position)
+                            spanned[0] = null
+                            claim()
                         }
-                        if (spanned == null) onCrop(null)
+                        StepKind.MOVE -> from[0]?.let { start ->
+                            spanned[0] = Crop.between(start, pixel(step.position), screenshot.width, screenshot.height)
+                            spanned[0]?.let(onCrop)
+                        }
+                        StepKind.RELEASE -> from[0]?.let {
+                            if (spanned[0] == null) onCrop(null)
+                            from[0] = null
+                        }
+                        else -> Unit
                     }
                 },
         ) {

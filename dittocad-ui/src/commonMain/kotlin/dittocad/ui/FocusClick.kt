@@ -1,14 +1,10 @@
 package dittocad.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerId
-import androidx.compose.ui.input.pointer.changedToDown
-import androidx.compose.ui.input.pointer.changedToUp
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 
@@ -21,7 +17,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 internal class FocusClick {
     private var pointer = Pointer.AWAY
     private var from = Offset.Zero
-    private var pressing: PointerId? = null
     private var placed: LayoutCoordinates? = null
     private var focusing = false
 
@@ -46,27 +41,23 @@ internal class FocusClick {
      * pressed counts while it is down: another moving meanwhile, as a hovering mouse does, leaves the click alone. How far
      * it went is measured in the window, so a field that grows as it takes the keyboard does not make a still pointer drag.
      */
-    fun watching(): Modifier = Modifier.onGloballyPositioned { placed = it }.pointerInput(this) {
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                when (event.type) {
-                    PointerEventType.Press -> event.changes.firstOrNull { it.changedToDown() }?.let {
-                        pointer = Pointer.DOWN
-                        pressing = it.id
-                        from = inWindow(it.position)
-                        focusing = false
-                    }
-                    PointerEventType.Move -> {
-                        val held = event.changes.firstOrNull { it.id == pressing && it.pressed }
-                        when {
-                            pointer != Pointer.DOWN -> pointer = Pointer.AWAY
-                            held != null && (inWindow(held.position) - from).getDistance() > viewConfiguration.touchSlop -> focusing = false
-                        }
-                    }
-                    PointerEventType.Release -> if (event.changes.any { it.id == pressing && it.changedToUp() }) pointer = Pointer.LET_GO
-                }
+    @Composable
+    fun watching(): Modifier = Modifier.onGloballyPositioned { placed = it }.pointerSteps(this, PointerEventPass.Initial) { step ->
+        when (step.kind) {
+            StepKind.PRESS -> {
+                pointer = Pointer.DOWN
+                from = inWindow(step.position)
+                focusing = false
             }
+            // How far it went is measured in the window: a field that grows as it takes the keyboard does not drag.
+            StepKind.MOVE -> if (pointer != Pointer.DOWN) {
+                pointer = Pointer.AWAY
+            } else if (step.pressed && (inWindow(step.position) - from).getDistance() > viewConfiguration.touchSlop) {
+                focusing = false
+            }
+            StepKind.DRAGGED -> if ((inWindow(step.position) - from).getDistance() > viewConfiguration.touchSlop) focusing = false
+            StepKind.RELEASE -> if (pointer == Pointer.DOWN) pointer = Pointer.LET_GO
+            else -> Unit
         }
     }.onPreviewKeyEvent {
         focusing = false

@@ -1,12 +1,18 @@
 package dittocad.ui
 
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 
 /**
  * What the pointer asks for, done once a frame, the latest asked for winning: so a mouse that reports four thousand
@@ -51,6 +57,41 @@ fun FlushEachFrame(perFrame: PerFrame) {
     LaunchedEffect(perFrame) {
         snapshotFlow { perFrame.kept }.collect {
             withFrameNanos { perFrame.flush() }
+        }
+    }
+}
+
+/**
+ * A drag of what this modifies followed once a frame, whatever the pointer's rate: [started] as it starts, [dragged] with
+ * how far it has gone since in the frame's last event, at most once a frame, and [ended] once the last step is done.
+ * The one way a piece of the interface follows a drag (docs/ux-standards.md, the pointer's rate): its events never
+ * reach [dragged] one by one.
+ */
+@Composable
+fun Modifier.dragEachFrame(key: Any?, started: () -> Unit, dragged: (Offset) -> Unit, ended: () -> Unit): Modifier {
+    val perFrame = remember { PerFrame() }
+    FlushEachFrame(perFrame)
+    val start by rememberUpdatedState(started)
+    val step by rememberUpdatedState(dragged)
+    val end by rememberUpdatedState(ended)
+    return pointerInput(key) {
+        var gone = Offset.Zero
+        val over = {
+            perFrame.flush()
+            end()
+        }
+        detectDragGestures(
+            onDragStart = {
+                gone = Offset.Zero
+                start()
+            },
+            onDragEnd = over,
+            onDragCancel = over,
+        ) { change, by ->
+            change.consume()
+            gone += by
+            val now = gone
+            perFrame.offer { step(now) }
         }
     }
 }

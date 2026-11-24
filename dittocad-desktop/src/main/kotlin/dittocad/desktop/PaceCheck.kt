@@ -3,6 +3,8 @@ package dittocad.desktop
 import androidx.compose.runtime.withFrameNanos
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.FeatureId
+import dittocad.render.Pace
+import dittocad.render.PresentTimes
 import dittocad.render.SurfaceAsked
 import dittocad.ui.Selection
 import dittocad.ui.Session
@@ -53,9 +55,10 @@ private const val ZOOM_FRAMES = 60
 private const val CLICK_FRAMES = 12
 private const val TAB_FRAMES = 40
 
-/** A frame longer than this is told by the stall watch, a few in each phase at most. */
+/** A frame longer than this is told by the stall watch: a few in each phase, and each slower than those told. */
 private const val STALL_NANOS = 40_000_000L
 private const val STALLS_TOLD = 3
+private const val MOST_STALLS_TOLD = 8
 
 private const val NANOS_IN_SECOND = 1_000_000_000L
 private const val NANOS_IN_MILLI = 1e6
@@ -74,7 +77,10 @@ private const val LOW_SHARE = 0.99
  * swept over the model; faces clicked; the tab switched to the start page and back; the view turned by dragging. The
  * pointer is moved by mouse events posted inside the app, never the system's, and the window is far off every screen
  * and never takes the keyboard. The frames the GPU showed are printed
- * each second, with the longest wait between two (dittocad.frameStats).
+ * each second, with the longest wait between two (dittocad.frameStats), and for each phase how evenly the model's own
+ * frames reached its surface: the waits between two, the screen's refreshes missed, of them those where the window's
+ * thread gave nothing new in time, and how long after the window gave a state its frame was presented. Off every screen
+ * Windows lets a Fifo surface present only every other refresh: there, half the screen's rate is its full pace.
  */
 internal suspend fun orbitCheck(
     workspace: Workspace,
@@ -85,6 +91,8 @@ internal suspend fun orbitCheck(
 ) {
     surfaceNow = surface
     watch = StallWatch.asked()
+    // The refresh the model's frames are measured against: the screen's nearest the window, off-screen as it is.
+    refreshPeriod = window.graphicsConfiguration.device.displayMode.refreshRate.takeIf { it > 0 }?.let { NANOS_IN_SECOND / it } ?: 0L
     val limit = seconds * NANOS_IN_SECOND
     // A large file takes long to open: its frames are measured until it has, and what it evaluates has settled.
     val opened = System.nanoTime()
@@ -222,17 +230,22 @@ private suspend fun paced(name: String, nanos: Long, each: (Int) -> Unit): Int {
 private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Boolean): Int {
     val took = ArrayList<Long>()
     var last = System.nanoTime()
+    val began = last
     val surfaceBefore = surfaceNow()
     // When the slowest frame ended, by the clock: what a recording of the run is searched at.
     var worst = 0L to java.time.LocalTime.now()
     var told = 0
+    var slowestTold = 0L
     while (more()) {
         withFrameNanos { each(took.size) }
         val now = System.nanoTime()
         took += now - last
         if (now - last > worst.first) worst = now - last to java.time.LocalTime.now()
-        if (now - last > STALL_NANOS && told < STALLS_TOLD) {
+        // The first few slow frames, and after them each slower than any told: the worst of a phase is always told.
+        val worth = told < STALLS_TOLD || now - last > slowestTold
+        if (now - last > STALL_NANOS && worth && told < MOST_STALLS_TOLD) {
             told++
+            slowestTold = maxOf(slowestTold, now - last)
             watch?.tell(name, last, now)
         }
         last = now
@@ -254,14 +267,38 @@ private suspend fun paced(name: String, each: (Int) -> Unit = {}, more: () -> Bo
             "skipped ${surface.skipped - surfaceBefore.skipped}, presenting ${surface.presentMode}; its surface was " +
             "${surface.asked - surfaceBefore.asked}",
     )
+    surface.times?.since(began, refreshPeriod)?.let { println("orbit check, $name, the model's frames: ${paceSaid(it, seconds)}") }
     return took.size
+}
+
+/** [pace], of frames presented over [seconds] seconds, in words and milliseconds. */
+internal fun paceSaid(pace: Pace, seconds: Double): String {
+    val millis = { nanos: Long -> "%.1f".format(nanos / NANOS_IN_MILLI) }
+    val refresh = if (refreshPeriod > 0) "${NANOS_IN_SECOND / refreshPeriod} Hz" else "a screen of unknown rate"
+    return "${pace.frames} presented, ${(pace.frames / seconds).toInt()} a second; a wait between two of " +
+        "${millis(pace.waits.middle)} ms in the middle, ${millis(pace.waits.low)} ms for the slowest 1%, ${millis(pace.waits.worst)} ms " +
+        "at worst; ${pace.misses.missed - pace.misses.windowMissed} refreshes of $refresh missed with a new state waiting, " +
+        "${pace.misses.windowMissed} passed with nothing new from the window (late, or nothing changed); presented " +
+        "${millis(pace.latency.middle)} ms after the window gave it in the middle, ${millis(pace.latency.low)} ms for the slowest 1%, " +
+        "${millis(pace.latency.worst)} ms at worst; made on the GPU's thread in ${millis(pace.making.middle)} ms in the middle, " +
+        "${millis(pace.making.low)} ms for the slowest 1%, ${millis(pace.making.worst)} ms at worst" +
+        if (pace.dropped) "; of the last frames only" else ""
 }
 
 /**
  * How many frames the model's own surface has presented, how many it was given but skipped, and what asking it for
- * their textures came to, since it was made.
+ * their textures came to, since it was made; when each was presented.
  */
-internal class SurfaceCounts(val presented: Int, val skipped: Int, val asked: SurfaceAsked = SurfaceAsked(), val presentMode: String = "")
+internal class SurfaceCounts(
+    val presented: Int,
+    val skipped: Int,
+    val asked: SurfaceAsked = SurfaceAsked(),
+    val presentMode: String = "",
+    val times: PresentTimes? = null,
+)
+
+/** How long the screen the window is paced by takes to refresh, in nanoseconds: 0 where it does not say. */
+private var refreshPeriod = 0L
 
 // Where the threads stood in slow frames, where asked for (-Ddittocad.stallWatch=true).
 private var watch: StallWatch? = null

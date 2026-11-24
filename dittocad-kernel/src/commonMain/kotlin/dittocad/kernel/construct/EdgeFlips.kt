@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Line
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
@@ -19,13 +20,16 @@ import dittocad.kernel.topology.withLoops
  * one end and D at the other; A and B part there, and C and D meet between them. The edge goes, each of its ends splits
  * into a corner of A, C and D and one of B, C and D, and a new edge on C and D runs between those two. [placed] gives
  * where three faces meet, unmoved and moved: each new corner stands where its faces meet unmoved, as every other corner
- * of the body does, and a [Resurfacing] then places it on the moved surfaces. The new edge lies where C and D meet
- * unmoved and runs the way it runs once moved, from the corner of the face C's loop comes in on.
+ * of the body does, and a [Resurfacing] then places it on the moved surfaces; faces that meet only once moved, as two
+ * eased bands either side of a sharp corner, stand where they meet moved. The new edge lies where C and D meet unmoved
+ * and runs the way it runs once moved, from the corner of the face C's loop comes in on. Where the two new corners come
+ * to one point, all four faces meet there: the edge closes to it, and no new edge is made.
  */
 internal class EdgeFlips(
     private val body: Body,
     private val flips: List<Edge>,
     private val placed: (List<Face>, Edge) -> Pair<Vec3, Vec3>,
+    private val tolerance: Tolerance,
 ) {
     private val facesOf: Map<Edge, List<Face>> = facesOfEdges(body)
 
@@ -71,7 +75,12 @@ internal class EdgeFlips(
         val c = third(first, a, b)
         val d = third(second, a, b)
         val meetings = mapOf(a to placed(listOf(a, c, d), edge), b to placed(listOf(b, c, d), edge))
-        val corners = meetings.mapValues { Vertex(it.value.first) }
+        val one = (meetings.getValue(a).second - meetings.getValue(b).second).length <= tolerance.linear
+        val corners = if (one) {
+            Vertex(meetings.getValue(a).first).let { at -> mapOf(a to at, b to at) }
+        } else {
+            meetings.mapValues { Vertex(it.value.first) }
+        }
         // Every other edge that ended at either end now ends at the new corner of whichever of A and B it lies on.
         listOf(first, second).forEach { end ->
             body.edges.filter { it !== edge && (it.startVertex === end || it.endVertex === end) }.forEach { other ->
@@ -79,6 +88,7 @@ internal class EdgeFlips(
                 endsAt[other to end] = on
             }
         }
+        if (one) return
         // The new edge runs on C from the corner of the face C's loop comes in on to the corner of the face it leaves
         // on, and on D the other way round.
         val (inC, outC) = turn(c, first)

@@ -167,12 +167,19 @@ class Picking(scene: Scene, previous: Picking? = null) {
                 val mesh = faces[index].second
                 if (mesh.triangles.size / CORNERS <= FEW) return null
                 triangleTrees[index]?.let { return it }
-                val boxes = (mesh.triangles.indices step CORNERS).map { t ->
-                    Aabb.of((t until t + CORNERS).map { mesh.positions[mesh.triangles[it]] })
+                // Each triangle's box written straight into the tree's numbers: a box and a list of its corners for each
+                // were most of what bounding an edit's faces made (2026-11-24).
+                val count = mesh.triangles.size / CORNERS
+                val lows = DoubleArray(count * BoxTree.AXES) { Double.POSITIVE_INFINITY }
+                val highs = DoubleArray(count * BoxTree.AXES) { Double.NEGATIVE_INFINITY }
+                for (t in 0 until count) {
+                    for (corner in 0 until CORNERS) {
+                        widen(lows, highs, t * BoxTree.AXES, mesh.positions[mesh.triangles[t * CORNERS + corner]])
+                    }
                 }
                 // Its triangles bounded, counted as the work it is.
-                work.add(boxes.size)
-                return BoxTree(boxes).also { triangleTrees[index] = it }
+                work.add(count)
+                return BoxTree(lows, highs).also { triangleTrees[index] = it }
             }
         }
     }
@@ -453,10 +460,25 @@ class Picking(scene: Scene, previous: Picking? = null) {
             return Aabb(centre - out, centre + out)
         }
 
+        /** Box [at] of [lows] and [highs], three numbers each, widened to hold [point]. */
+        fun widen(lows: DoubleArray, highs: DoubleArray, at: Int, point: Vec3) {
+            lows[at] = min(lows[at], point.x)
+            lows[at + 1] = min(lows[at + 1], point.y)
+            lows[at + 2] = min(lows[at + 2], point.z)
+            highs[at] = max(highs[at], point.x)
+            highs[at + 1] = max(highs[at + 1], point.y)
+            highs[at + 2] = max(highs[at + 2], point.z)
+        }
+
         /** The box about [points], found in one pass over them rather than one for each side. */
         fun boundsOf(points: List<Vec3>): Aabb {
-            var (lowX, lowY, lowZ) = Triple(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY)
-            var (highX, highY, highZ) = Triple(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
+            // Plain numbers: a triple of them boxed each, for every face an edit bounds.
+            var lowX = Double.POSITIVE_INFINITY
+            var lowY = Double.POSITIVE_INFINITY
+            var lowZ = Double.POSITIVE_INFINITY
+            var highX = Double.NEGATIVE_INFINITY
+            var highY = Double.NEGATIVE_INFINITY
+            var highZ = Double.NEGATIVE_INFINITY
             require(points.isNotEmpty()) { "no points to bound" }
             for (point in points) {
                 lowX = minOf(lowX, point.x)

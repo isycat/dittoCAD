@@ -75,6 +75,15 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - Tests run the real code path and check results (volumes, names, orders, pixels), not implementation details.
 - No regression is acceptable: before a commit, re-run everything the change can affect.
 - Every check is headless or off-screen: no windows, no mouse or keyboard driving.
+- **The pointer's rate never adds work.** A mouse reporting 40,000 times a second costs what one reporting 500 does.
+  In the exe every pointer move and wheel turn passes the pointer pace (`PointerPace`, installed once for every window
+  before any interface code runs), which hands the interface one a frame at most. Inside the interface, code follows the
+  pointer only through the input layer in PointerSteps.kt and PerFrame.kt (`pointerSteps` for moves and the wheel,
+  merged and handed once a frame; `pointerPresses` for presses, releases, a drag told apart and a hold; `taps`;
+  `dragEachFrame` for a drag), never by reading a pointer event itself: PointerInputRuleTest fails any other file that
+  touches `pointerInput`, `onPointerEvent`, `awaitPointerEvent`, a gesture detector or a raw move, and PointerRateWorkTest
+  drives the same motion at 500 Hz and 40 kHz and requires the same work, compositions included. A new way of following
+  the pointer joins that test's motion in the same commit.
 - The exe installs only when every step of `--ui-check` and `--window-check` passes, so a new or changed step lands on
   dev only after it has passed on the PC: `powershell -File tools\deploy\deploy-exe.ps1 -Config <settings.psd1>` with
   no `PortableDir` in the settings builds your worktree as it stands, runs every check and stops (`CHECKS OK` or

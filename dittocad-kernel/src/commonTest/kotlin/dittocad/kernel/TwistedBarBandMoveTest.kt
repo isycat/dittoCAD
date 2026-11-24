@@ -2,6 +2,7 @@ package dittocad.kernel
 
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
@@ -41,6 +42,22 @@ class TwistedBarBandMoveTest {
 
     @Test
     fun aWideBandMovedInBendsTheBandBelowAndSplitsTheCornersBetween() = assertMoves(-BY)
+
+    /**
+     * A move asks for the helix between the moved band and the band it bends at each corner it places at either end and
+     * for the edge itself, each try of the move again: each is carried along the band once for each distance tried, a
+     * nearest point found on the band at hundreds of points along it (a Voron toolhead's face: most of a refused move).
+     */
+    @Test
+    fun aBandMovedCarriesEachHelixBesideItOnceForEachDistanceTried() {
+        val body = bar(TURN)
+        val band = body.faces.single { it.name.value == "wide 0 band 0" }
+        val (asked, carried) = MoveWork.edgesAsked to MoveWork.edgesCarried
+        Shells.moveFace(body, band.name, BY).orThrow()
+        val (askedNow, carriedNow) = MoveWork.edgesAsked - asked to MoveWork.edgesCarried - carried
+        assertTrue(carriedNow > 0, "the helices carried")
+        assertTrue(askedNow >= 2 * carriedNow, "asked $askedNow times, carried $carriedNow")
+    }
 
     @Test
     fun aNarrowBandOfABarTwistedAWholeTurnABandMovedOutBendsTheBandAbove() {

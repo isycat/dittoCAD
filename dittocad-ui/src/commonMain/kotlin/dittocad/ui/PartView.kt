@@ -29,6 +29,7 @@ import dittocad.model.document.RotationAxis
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.FeatureOutcome
+import dittocad.model.evaluation.MakersRead
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.SolvedSketch
 import dittocad.model.evaluation.assembliesHolding
@@ -146,9 +147,6 @@ class PartView(internal val session: Session) {
 
     /** How many times a drag on the model has turned or moved the view: once a frame at most, however fast it reports. */
     internal var viewSteps = 0
-
-    /** A held handle's steps, each an edit, at most once a frame, the pointer's latest place winning. */
-    internal val handleFrames = PerFrame()
 
     /** The camera as the view opened, before the model was evaluated, carried as the view goes with a part opened or left. */
     internal var openedOn = camera
@@ -598,6 +596,11 @@ class PartView(internal val session: Session) {
     /** How far the faces picked can be pressed or pulled, worked out once for the bodies as they are. */
     internal val faceReach = FaceReach({ selection }) { work, done -> session.evaluations.runAside(work, done) }
 
+    /** What the moves of the faces picked keep from one to the next, made ready aside before a drag asks for them. */
+    internal val faceMovesReady = FaceMovesReady({ selection }, { overHandle != null || dragging != null }) { work, done ->
+        session.evaluations.runAside(work, done)
+    }
+
     /**
      * The net volume of what is picked, as the inspector reads it: worked out where the selection or what it measures
      * changed, never again for each frame the view turns (owner report 628).
@@ -975,7 +978,8 @@ class PartView(internal val session: Session) {
         val bodies = drawing.every
         // Each body's makers read from its faces once for each mesh, so a change reads only the bodies it changed.
         val makers = bodies.associate { body ->
-            body.mesh to (makersOf[body.mesh] ?: body.mesh.faces.mapTo(HashSet()) { makerOf(it.face.name) })
+            body.mesh to
+                (makersOf[body.mesh] ?: MakersRead().also { read -> body.mesh.faces.forEach { read.placeOf(it.face.name) } }.makers.toSet())
         }
         makersOf = makers
         // Only the part being edited's own: another part's features share its ids (F1 in every imported part), and its

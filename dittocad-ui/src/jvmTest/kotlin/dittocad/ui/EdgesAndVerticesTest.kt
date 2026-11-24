@@ -98,7 +98,9 @@ class EdgesAndVerticesTest {
         sample.view.select(Selection.Edges(listOf(topFront, topLeft, topBack)))
         setContent { App(Workspace(sample)) }
         waitForIdle()
-        onAllNodesWithText("3 edges").assertCountEquals(1)
+        // Once, as the title, with the volume they are of linked (owner, 2026-11-24).
+        onAllNodesWithText("3 edges of ").assertCountEquals(1)
+        onAllNodesWithText("3 edges").assertCountEquals(0)
         onNodeWithText("Total length").assertExists()
     }
 

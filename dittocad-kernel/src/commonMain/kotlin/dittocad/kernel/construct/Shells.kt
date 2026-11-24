@@ -72,7 +72,10 @@ object Shells {
      * A round hole sent where its faces would meet the body's differently, out of a side of it or into another hole,
      * is filled and bored again there ([Bores.shifted]): its faces keep their names, and those it comes to are cut.
      */
-    fun shiftFace(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> = outcomeOf {
+    fun shiftFace(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        body.shiftedAmong.of(Triple(face, by, tolerance)) { shifted(body, face, by, tolerance) }
+
+    private fun shifted(body: Body, face: FaceName, by: Vec3, tolerance: Tolerance): Outcome<Body> = outcomeOf {
         val shifted = body.faces.firstOrNull { it.name == face }
             ?: fail(FailureKind.INVALID_INPUT, "the face $face to move is not a face of the body")
         if (by.length <= tolerance.linear) return@outcomeOf body

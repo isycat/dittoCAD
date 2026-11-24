@@ -101,6 +101,11 @@ internal fun Session.bodiesOf(movers: List<Mover>): List<BodyId> = evaluation.bo
  */
 fun Session.openMove(handle: ToolHandle) {
     val open = view.tool ?: return openOnPicked(handle)
+    if (open.handle == handle) return
+    // Each mode waits for picks of its own: a pick waited for in the mode left is let go of.
+    open.waitingFor = null
+    open.from = null
+    open.aimed = null
     open.handle = handle
 }
 
@@ -134,9 +139,13 @@ internal fun Session.openOriginMove() {
 /** Shows the move tool's next handle: the rings after the arrows, the scale after the rings, the arrows after the scale. */
 fun Session.cycleMoveHandle() {
     val open = view.tool ?: return
-    val shown = ToolHandle.entries.filter { (it != ToolHandle.SCALE || scales(open)) && (it != ToolHandle.ROTATE || rotates(open)) }
+    val shown = handlesOf(open)
     openMove(shown[(shown.indexOf(open.handle) + 1) % shown.size])
 }
+
+/** The modes [tool] has, its toggle's and Space's: Move, Rotate where it rotates, Scale where it scales. */
+internal fun Session.handlesOf(tool: MoveTool): List<ToolHandle> =
+    ToolHandle.entries.filter { (it != ToolHandle.SCALE || scales(tool)) && (it != ToolHandle.ROTATE || rotates(tool)) }
 
 /** Whether [tool] can scale what it moves: one volume alone, about its own origin. */
 internal fun scales(tool: MoveTool): Boolean = tool.movers.singleOrNull() is Mover.Volume

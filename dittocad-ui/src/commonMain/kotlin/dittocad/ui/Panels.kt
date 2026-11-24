@@ -4,10 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -55,8 +51,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -301,11 +295,12 @@ fun FloatingPanel(
     val colors = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val carrying = rememberCarrying(panel, places)
-    val resize = rememberDraggableState { delta ->
-        val change = with(density) { delta.toDp() } * if (place.side == Side.RIGHT && place.at == null) -1f else 1f
-        val width = (places[panel].width + change).coerceIn(PanelPlace.WIDTHS)
-        places[panel] = places[panel].copy(width = width)
-    }
+    // The panel's width as a drag of its edge began, which the drag widens by how far it has gone, once a frame.
+    val widthAtStart = remember { arrayOf(0.dp) }
+    val resize = Modifier.dragEachFrame(panel, started = { widthAtStart[0] = places[panel].width }, dragged = { gone ->
+        val change = with(density) { gone.x.toDp() } * if (place.side == Side.RIGHT && place.at == null) -1f else 1f
+        places[panel] = places[panel].copy(width = (widthAtStart[0] + change).coerceIn(PanelPlace.WIDTHS))
+    }, ended = {})
     val titleHover = remember { MutableInteractionSource() }
     val lit by titleHover.collectIsHoveredAsState()
     val glow = if (lit) Brush.verticalGradient(0f to colors.primary.copy(alpha = TITLE_GLOW), GLOW_REACH to Color.Transparent) else NO_GLOW
@@ -344,7 +339,7 @@ fun FloatingPanel(
             if (!place.collapsed) {
                 Box(Modifier.matchParentSize()) {
                     val inner = if (place.side == Side.RIGHT && place.at == null) Alignment.CenterStart else Alignment.CenterEnd
-                    Box(Modifier.align(inner).width(HANDLE).fillMaxHeight().resizeCursor().draggable(resize, Orientation.Horizontal))
+                    Box(Modifier.align(inner).width(HANDLE).fillMaxHeight().resizeCursor().then(resize))
                 }
             }
         }
@@ -417,39 +412,43 @@ private fun rememberCarrying(panel: Panel, places: PanelPlaces): Carrying {
     }
     // A press that stays within the dead zone is a click; past it, the panel is carried with the pointer.
     val deadZone = with(density) { CARRY_DEAD_ZONE.toPx() }
-    val title = Modifier.pointerInput(panel) {
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            grip = down.position
-            var pulled = Offset.Zero
-            var carried = false
-            try {
-                while (true) {
-                    val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    // Where it is let go counts too: the last stretch may come with the release.
-                    pulled += change.positionChange()
-                    if (!change.pressed) {
-                        if (carried) {
-                            shift = pulled
-                        } else if (!change.isConsumed) {
-                            places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) }
-                        }
-                        break
-                    }
-                    if (!carried && pulled.getDistance() > deadZone) {
-                        carried = true
-                        area.moving = panel
-                    }
-                    if (carried) {
-                        change.consume()
-                        shift = pulled
-                        area.docking = dropped(shift).second?.let { Docking(it, lower(), places[panel].width) }
-                        area.slot = area.docking?.let { slotAt(it.side, it.bottom) }
-                    }
-                }
-            } finally {
-                if (carried) let()
+    // How far the press under way has pulled the title, and whether that carries the panel; null while none is.
+    val pull = remember { arrayOfNulls<Offset>(1) }
+    var carried by remember { mutableStateOf(false) }
+    val title = Modifier.pointerSteps(panel) { step ->
+        when (step.kind) {
+            StepKind.PRESS -> if (!step.consumed) {
+                grip = step.position
+                pull[0] = Offset.Zero
+                carried = false
             }
+            StepKind.MOVE, StepKind.RELEASE -> pull[0]?.let { was ->
+                // Where it is let go counts too: the last stretch may come with the release.
+                val pulled = was + step.moved
+                pull[0] = pulled
+                if (step.kind == StepKind.RELEASE) {
+                    pull[0] = null
+                    if (carried) {
+                        shift = pulled
+                        let()
+                    } else if (!step.consumed) {
+                        places[panel] = places[panel].let { it.copy(collapsed = !it.collapsed) }
+                    }
+                    carried = false
+                    return@let
+                }
+                if (!carried && pulled.getDistance() > deadZone) {
+                    carried = true
+                    area.moving = panel
+                    claim()
+                }
+                if (carried) {
+                    shift = pulled
+                    area.docking = dropped(shift).second?.let { Docking(it, lower(), places[panel].width) }
+                    area.slot = area.docking?.let { slotAt(it.side, it.bottom) }
+                }
+            }
+            else -> Unit
         }
     }
     // A panel gone, as the inspector with nothing selected is, holds no place among the others.

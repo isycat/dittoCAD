@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,12 +52,15 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
@@ -87,14 +91,28 @@ val LocalTyping = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 /** Tells the window keys are being recorded for a binding, so it runs none of them. */
 val LocalRecordingKeys = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
 
-/** A section heading in a panel, in the accent, as cardSTUDIO's. */
+/**
+ * A section heading in a panel: in the accent, bolder and larger than any label, field or item title under it, and
+ * set off from what is above by a rule, so it reads as the start of a section wherever it stands (report 672).
+ */
 @Composable
-fun Heading(text: String, modifier: Modifier = Modifier) = Text(
-    text,
-    style = MaterialTheme.typography.labelLarge,
-    color = MaterialTheme.colorScheme.primary,
-    modifier = modifier.padding(top = 14.dp, bottom = 6.dp),
-)
+fun Heading(text: String, modifier: Modifier = Modifier) = Column(
+    modifier.padding(top = HEADING_ABOVE, bottom = HEADING_BELOW).semantics(mergeDescendants = true) { heading() },
+) {
+    HorizontalDivider(thickness = HEADING_RULE, color = MaterialTheme.colorScheme.outlineVariant)
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = HEADING_RULE_GAP),
+    )
+}
+
+// Space above a heading's rule, between the rule and its words, and under them.
+private val HEADING_ABOVE = 12.dp
+private val HEADING_RULE_GAP = 8.dp
+private val HEADING_BELOW = 6.dp
+private val HEADING_RULE = 1.dp
 
 @Composable
 fun Caption(text: String, modifier: Modifier = Modifier) =
@@ -336,15 +354,14 @@ fun NumberField(
         }
     }
     Column(modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // The label takes the room the value leaves, wrapping where it must, never cut short; the value stands at the end.
-            val place = Modifier.weight(1f).padding(end = 8.dp)
+        val evaluated = (result as? FieldCheck.Valid)?.shown?.let { "= $it" }
+        ValueRow(
             // What stands for the label where it is more than words, as a parameter's name is, with its menu.
-            name?.invoke(place) ?: Text(label, style = MaterialTheme.typography.bodyMedium, modifier = place)
-            val evaluated = (result as? FieldCheck.Valid)?.shown?.let { "= $it" }
+            { place -> name?.invoke(place) ?: RowLabel(label, place) },
+        ) { place ->
             ValueBox(
                 edit,
-                Modifier.widthIn(max = VALUE_MOST).focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
+                place.focusRequester(focus).testTag("$NUMBER_FIELD:$label"),
                 FieldLook(invalid = result is FieldCheck.Invalid, trailing = evaluated, placeholder = placeholder, end = action),
             )
         }
@@ -551,6 +568,9 @@ private fun SharedRows(modifier: Modifier, content: @Composable () -> Unit) = La
 
 /** The widest a value's box goes: past that, what is typed scrolls in it. */
 val VALUE_MOST = 200.dp
+
+/** The narrowest a value's box goes, room for a usual value and its unit, as "100.5 mm" or "-45°" (owner, 2026-11-24). */
+val VALUE_LEAST = 72.dp
 
 // As tall as a field, so a row of choices and a row with a field take the same room down a panel (owner report 472).
 internal val CHOICE_HEIGHT = FIELD_HEIGHT

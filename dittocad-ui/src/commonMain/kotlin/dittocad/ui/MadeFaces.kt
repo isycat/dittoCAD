@@ -2,7 +2,14 @@ package dittocad.ui
 
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.FaceMesh
+import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.MakersRead
+import dittocad.model.evaluation.baseOf
+import dittocad.model.evaluation.blendSidesOf
+import dittocad.model.evaluation.featuresIn
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
@@ -22,8 +29,8 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
 
     // Each mesh's faces by their makers, as places in the mesh: a mesh drawn in the scene before keeps its own.
     // Only the part being edited's bodies: another part's features share its ids (owner report 571).
-    private val byMesh: Map<BodyMesh, Map<FeatureId, IntArray>> = scene.bodies.filterNot { ofAnotherPart(it.id) }.associate { body ->
-        body.mesh to (previous.firstNotNullOfOrNull { it.byMesh[body.mesh] } ?: makersIn(body.mesh))
+    private val byMesh: Map<BodyMesh, MeshMakers> = scene.bodies.filterNot { ofAnotherPart(it.id) }.associate { body ->
+        body.mesh to (previous.firstNotNullOfOrNull { it.byMesh[body.mesh] } ?: MeshMakers(body.mesh, makersIn(body.mesh)))
     }
 
     // Where each body's faces start among the scene's.
@@ -35,21 +42,69 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
     /** The faces [feature] made, in the scene's order of bodies and, within a body, of its mesh's faces. */
     fun of(feature: FeatureId): List<Made> = byMaker.getOrPut(feature) {
         scene.bodies.flatMapIndexed { index, body ->
-            byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) }?.get(feature)?.map { at -> made(index, body, at) }.orEmpty()
+            byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) }?.makers?.get(feature)?.map { at -> made(index, body, at) }.orEmpty()
         }
     }
 
     /** The faces any of [features] made, in the scene's order. */
     fun of(features: Set<FeatureId>): List<Made> = scene.bodies.flatMapIndexed { index, body ->
-        val makers = byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) } ?: return@flatMapIndexed emptyList()
+        val makers = byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) }?.makers ?: return@flatMapIndexed emptyList()
         features.flatMap { feature -> makers[feature]?.asList().orEmpty() }.sorted().map { at -> made(index, body, at) }
+    }
+
+    /**
+     * What [features] made as it stands in the scene, in its order: the faces they made, and each face of an edge
+     * treatment (a fillet, a chamfer, any blend) made after them that stands in for theirs, as [MeshMakers.standingIn]
+     * finds them. Only faces the scene holds: none the features after them took away.
+     */
+    fun standing(features: Set<FeatureId>): List<Made> = scene.bodies.flatMapIndexed { index, body ->
+        val mesh = byMesh[body.mesh]?.takeUnless { ofAnotherPart(body.id) } ?: return@flatMapIndexed emptyList()
+        val own = features.flatMap { feature -> mesh.makers[feature]?.asList().orEmpty() }
+        (own + mesh.standingIn(features)).sorted().map { at -> made(index, body, at) }
     }
 
     private fun made(index: Int, body: SceneBody, at: Int) = Made(body, body.mesh.faces[at], scene.faces[firsts[index] + at])
 
     private fun makersIn(mesh: BodyMesh): Map<FeatureId, IntArray> {
         work.add(mesh.faces.size)
-        return mesh.faces.indices.groupBy { makerOf(mesh.faces[it].face.name) }.mapValues { it.value.toIntArray() }
+        // Each face's maker by its place among those read, then each maker's faces in order: no place boxed.
+        val read = MakersRead()
+        val makers = IntArray(mesh.faces.size) { read.placeOf(mesh.faces[it].face.name) }
+        val counts = IntArray(read.makers.size).also { counts -> makers.forEach { counts[it]++ } }
+        val faces = Array(counts.size) { IntArray(counts[it]) }
+        val filled = IntArray(counts.size)
+        makers.forEachIndexed { at, maker -> faces[maker][filled[maker]++] = at }
+        val into = HashMap<FeatureId, IntArray>(counts.size * 2)
+        read.makers.forEachIndexed { at, maker -> into[maker] = faces[at] }
+        return into
+    }
+
+    /**
+     * A mesh's faces by their makers, read once, and its blends' faces by the features whose faces they lie between,
+     * read the first time one is asked for, once.
+     */
+    private class MeshMakers(private val mesh: BodyMesh, val makers: Map<FeatureId, IntArray>) {
+        // Each blend face's place by every feature named among the faces it lies between, however deep.
+        private val mentioning: Map<FeatureId, IntArray> by lazy {
+            val into = HashMap<FeatureId, MutableList<Int>>()
+            mesh.faces.forEachIndexed { at, face ->
+                val sides = blendSidesOf(face.face.name) ?: return@forEachIndexed
+                sides.flatMapTo(HashSet()) { featuresIn(FaceReference(it.value)) }.forEach { into.getOrPut(it, ::ArrayList) += at }
+            }
+            into.mapValues { it.value.toIntArray() }
+        }
+
+        // Every name the mesh's faces answer to, each as made before it was split.
+        private val names: Set<String> by lazy { namesIn(mesh.faces.map { it.face }) }
+
+        /** The places of the blends' faces that stand in for what [features] made ([standingIn]). */
+        fun standingIn(features: Set<FeatureId>): List<Int> {
+            val candidates = features.flatMap { mentioning[it]?.asList().orEmpty() }.distinct().sorted()
+                .filter { makerOf(mesh.faces[it].face.name) !in features }
+            if (candidates.isEmpty()) return emptyList()
+            return standingIn(candidates.map { mesh.faces[it].face.name }, names) { makerOf(it) in features }
+                .map { candidates[it] }
+        }
     }
 
     companion object {
@@ -67,5 +122,32 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
         }
 
         private const val KEPT = 4
+    }
+}
+
+/** Every name [faces] answer to, each as made before it was split: what [standingIn] asks to see whether a face is gone. */
+internal fun namesIn(faces: List<Face>): Set<String> = faces.flatMapTo(HashSet()) { face -> face.origins.map { baseOf(it).value } }
+
+/**
+ * Which of the blends' faces named [blends] stand in for faces [theirs] says are some feature's (owner, 2026-11-24), by
+ * their places among them: a blend's face between faces all theirs or standing in for theirs, as a fillet on an edge
+ * between two of a shell's inside faces; or between faces one of which is theirs and is gone from the volume, whose
+ * faces answer to [present], taken up whole by blends, as a fillet as wide as the face it rounds. Every edge treatment
+ * alike: a fillet, a chamfer, a corner where three meet.
+ */
+internal fun standingIn(blends: List<FaceName>, present: Set<String>, theirs: (FaceName) -> Boolean): List<Int> {
+    val taken = HashSet<String>()
+    val placed = ArrayList<Int>()
+    fun ours(side: FaceName) = theirs(side) || baseOf(side).value in taken
+    var left = blends.indices.filter { blendSidesOf(blends[it]) != null }
+    while (true) {
+        val (now, later) = left.partition { at ->
+            val sides = checkNotNull(blendSidesOf(blends[at]))
+            sides.all(::ours) || sides.any { ours(it) && baseOf(it).value !in present }
+        }
+        if (now.isEmpty()) return placed.sorted()
+        now.forEach { taken += baseOf(blends[it]).value }
+        placed += now
+        left = later
     }
 }

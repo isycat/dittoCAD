@@ -13,14 +13,16 @@ import kotlin.test.assertEquals
 
 /**
  * The pointer's event rate costs nothing: the same motion over the model, a face picked, hovering, panning with the
- * right button and zooming with the wheel, made with one event a frame and with eight, does the same work, compositions
- * of the interface included, frame for frame. What the window check measures in the exe, here without it.
+ * right button and zooming with the wheel, made by a mouse reporting 500 times a second and one reporting 40,000, does
+ * the same work, compositions of the interface included, frame for frame. What the window check measures in the exe,
+ * here without it and with every event reaching the interface: the exe's pointer pace hands it one a frame at most.
  */
 @OptIn(ExperimentalTestApi::class)
 class PointerRateWorkTest {
-    private fun work(perFrame: Int): Pair<Map<String, Long>, Map<String, Int>> {
+    private fun work(rate: Int): Pair<Map<String, Long>, Map<String, Int>> {
         var counted: Pair<Map<String, Long>, Map<String, Int>>? = null
         uiTest {
+            val perFrame = (rate * FRAME_MILLIS / MILLIS_PER_SECOND).toInt()
             val session = Session(SampleModel.document(), SampleModel.TITLE)
             // Made apart from the content, as the app makes it: made within, it reads the camera, and every turn of the
             // view made the window again, the test's own work.
@@ -57,17 +59,22 @@ class PointerRateWorkTest {
     }
 
     @Test
-    fun eightEventsAFrameDoNoMoreWorkThanOne() {
-        val (one, composedOne) = work(1)
-        val (eight, composedEight) = work(EIGHT)
-        println("one event a frame: $one, $composedOne\neight a frame: $eight, $composedEight")
-        assertEquals(composedOne, composedEight, "what was composed")
-        assertEquals(one, eight, "the work done")
+    fun aMouseReporting40000TimesASecondDoesNoMoreWorkThanOneReporting500() {
+        val (slow, composedSlow) = work(SLOW_HZ)
+        val (fast, composedFast) = work(FAST_HZ)
+        println("$SLOW_HZ Hz: $slow, $composedSlow\n$FAST_HZ Hz: $fast, $composedFast")
+        assertEquals(composedSlow, composedFast, "what was composed")
+        assertEquals(slow, fast, "the work done")
     }
 
     private companion object {
         const val FRAMES = 20
-        const val EIGHT = 8
+        const val SLOW_HZ = 500
+        const val FAST_HZ = 40_000
+        const val MILLIS_PER_SECOND = 1000L
+
+        // A frame of the test clock, as advanceTimeByFrame advances it.
+        const val FRAME_MILLIS = 16L
         const val STEP = 6f
     }
 }

@@ -20,9 +20,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -108,44 +105,40 @@ fun ViewCube(
     // The camera read where it is drawn and pointed at, never where it is composed: a turn of the view only draws again.
     val seen by rememberUpdatedState(cameraOf)
     val carries by rememberUpdatedState(carrying)
-    val input = Modifier.pointerInput(Unit) {
-        awaitPointerEventScope {
-            // How far the pointer has been pulled since it was pressed, while it is; and whether that carries the cube.
-            val pull = Pull(CARRY_DEAD_ZONE.toPx())
-            while (true) {
-                val event = awaitPointerEvent()
-                val change = event.changes.first()
-                val (width, height) = size.width.toFloat() to size.height.toFloat()
-                val spin = spinAt(change.position, width, height, shown = inside || event.type == PointerEventType.Enter)
-                val view = if (spin == null) viewAt(seen(), change.position, width, height) else null
-                when (event.type) {
-                    PointerEventType.Press -> pull.press()
-                    PointerEventType.Move, PointerEventType.Enter -> {
-                        inside = true
-                        hovered = view
-                        spinHovered = spin
-                    }
-                    PointerEventType.Exit -> {
-                        inside = false
-                        hovered = null
-                        spinHovered = null
-                    }
-                    PointerEventType.Release -> when {
-                        // Where it is let go counts too: the last stretch may come with the release.
-                        pull.release(change.positionChange(), carries) -> carries?.letGo?.invoke()
-                        spin != null -> spins(spin.quarters(seen()))
-                        view != null -> turns(lookFrom(seen(), view))
-                    }
-                }
-                // Pulled past the dead zone while pressed, it is carried, whatever the event: a quick pull outruns it.
-                val carry = carries
-                val far = if (event.type == PointerEventType.Press) null else pull.by(change.positionChange())
-                if (carry != null && far != null) {
-                    change.consume()
-                    hovered = null
-                    carry.carry(far)
-                }
+    // How far the pointer has been pulled since it was pressed, while it is; and whether that carries the cube.
+    val pulls = remember { arrayOfNulls<Pull>(1) }
+    val input = Modifier.pointerSteps(Unit) { step ->
+        val pull = pulls[0] ?: Pull(CARRY_DEAD_ZONE.toPx()).also { pulls[0] = it }
+        val (width, height) = size.width.toFloat() to size.height.toFloat()
+        val spin = spinAt(step.position, width, height, shown = inside || step.kind == StepKind.ENTER)
+        val view = if (spin == null) viewAt(seen(), step.position, width, height) else null
+        when (step.kind) {
+            StepKind.PRESS -> pull.press()
+            StepKind.MOVE, StepKind.ENTER -> {
+                inside = true
+                hovered = view
+                spinHovered = spin
             }
+            StepKind.EXIT -> {
+                inside = false
+                hovered = null
+                spinHovered = null
+            }
+            StepKind.RELEASE -> when {
+                // Where it is let go counts too: the last stretch may come with the release.
+                pull.release(step.moved, carries) -> carries?.letGo?.invoke()
+                spin != null -> spins(spin.quarters(seen()))
+                view != null -> turns(lookFrom(seen(), view))
+            }
+            else -> Unit
+        }
+        // Pulled past the dead zone while pressed, it is carried, whatever the step: a quick pull outruns it.
+        val carry = carries
+        val far = if (step.kind == StepKind.PRESS || step.kind == StepKind.RELEASE) null else pull.by(step.moved)
+        if (carry != null && far != null) {
+            claim()
+            hovered = null
+            carry.carry(far)
         }
     }
     // Its words measured once, not on each frame it is drawn: how legible a face's name is goes on as it is drawn.

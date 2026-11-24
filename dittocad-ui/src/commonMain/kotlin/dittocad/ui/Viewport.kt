@@ -29,25 +29,19 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerEvent
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.listenForWheelNotches
-import com.isycat.compose.ui.wheelNotches
 import dittocad.code.units.Dimension
 import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Plane
@@ -110,7 +104,6 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
     SideEffect { PanelWork.seen("Viewport") }
     val colors = MaterialTheme.colorScheme
     val grips = remember(session) { HandleGrips() }
-    FlushEachFrame(session.view.handleFrames)
     BoxWithConstraints(modifier.background(colors.background).clipToBounds().handleGrips(session, grips)) {
         SideEffect { PanelWork.seen("ViewportBody") }
         val density = LocalDensity.current
@@ -206,15 +199,11 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
                 motion?.input?.moving == true
             })
         val gestures = remember(session) { ViewportGestures(session, { current }, actions) }
-        FlushEachFrame(gestures.perFrame)
-        FlushEachFrame(gestures.wheelFrame)
         motion?.let { motion ->
             FlyEachFrame(session, motion) { orbitPivot(session, current.aim, session.view.orbitAbout, session.view.pointer) }
         }
-        val input = Modifier.pointerInput(session) {
-            listenForWheelNotches()
-            gestures.run(this)
-        }
+        remember { listenForWheelNotches() }
+        val input = Modifier.pointerSteps(session, holdMillis = { gestures.holdMillis(this) }) { gestures.on(this, it) }
         val hiddenLayers = hiddenLayers(session)
         val background = colors.background.toRgb()
         // Painted from the camera as it is when the frame is drawn.
@@ -757,87 +746,67 @@ private class ViewportGestures(private val session: Session, private val picture
     // How far apart in time and place two clicks make a double click, as the pointer's own configuration says.
     private var configuration: ViewConfiguration? = null
 
-    // What a move of the pointer asks for, hovering or dragging, done at most once a frame whatever its event rate.
-    val perFrame = PerFrame()
-
-    // The wheel's notches since the last frame, zoomed by once a frame.
-    val wheelFrame = PerFrame()
-    private var wheel = 0f
-
-    @OptIn(ExperimentalComposeUiApi::class)
-    suspend fun run(scope: PointerInputScope) = scope.awaitPointerEventScope {
-        configuration = viewConfiguration
-        while (true) {
-            val event = next() ?: continue
-            val change = event.changes.first()
-            lastAt = change.uptimeMillis
-            val at = change.position
-            followCtrl(event)
-            // Alt held while a part is dragged lets it pass through others, while it is held.
-            passing = event.keyboardModifiers.isAltPressed
-            // Ctrl held while a part free of joints is dragged turns it, while it is held.
-            turning = event.keyboardModifiers.isCtrlPressed
-            when (event.type) {
-                PointerEventType.Press -> if (held == null && !change.isConsumed) {
-                    pressedAt = change.uptimeMillis
-                    pressed(buttonOf(event), at)
-                }
-                // Coming onto the model from over a panel is a move onto it; one a handle took is over the handle.
-                PointerEventType.Move, PointerEventType.Enter -> moved(at, viewConfiguration.touchSlop, size.height, change.isConsumed)
-                PointerEventType.Release -> held?.takeIf { event.button == null || it == event.button }?.let { button ->
-                    // Where the pointer last was before letting go is where the drag ends up.
-                    perFrame.flush()
-                    released(button, at, event.keyboardModifiers.addsToSelection, change.uptimeMillis, viewConfiguration)
-                }
-                // A notch zooms as far on every platform: the browser reports pixels, the desktop notches.
-                PointerEventType.Scroll -> {
-                    // The notches of every event in a frame zoom once, about where the pointer last was.
-                    wheel += event.wheelNotches()
-                    val (width, height) = size.width to size.height
-                    wheelFrame.offer {
-                        zoom(wheel, at, width, height)
-                        wheel = 0f
-                    }
-                }
-                PointerEventType.Exit -> {
-                    perFrame.drop()
-                    actions.hover(null)
-                    session.view.pointer = null
-                }
+    /**
+     * A step of the pointer: hover, press, drag, release and the wheel, its moves and turns once a frame (pointerSteps),
+     * so the pointer's event rate costs nothing.
+     */
+    fun on(scope: PointerSteps, step: PointerStep) {
+        configuration = scope.viewConfiguration
+        lastAt = step.uptimeMillis
+        val at = step.position
+        if (step.kind == StepKind.HELD_STILL) {
+            heldStill = true
+            val sketch = actions.sketch()
+            if (sketch == null) session.listThrough(picture(), start) else session.listInSketch(sketch, start)
+            return
+        }
+        followCtrl(step)
+        // Alt held while a part is dragged lets it pass through others, while it is held.
+        passing = step.keyboardModifiers.isAltPressed
+        // Ctrl held while a part free of joints is dragged turns it, while it is held.
+        turning = step.keyboardModifiers.isCtrlPressed
+        when (step.kind) {
+            StepKind.PRESS -> if (held == null && !step.consumed) {
+                pressedAt = step.uptimeMillis
+                pressed(buttonOf(step), at)
             }
+            // Coming onto the model from over a panel is a move onto it; one a handle took is over the handle.
+            StepKind.MOVE, StepKind.ENTER -> moved(at, scope.viewConfiguration.touchSlop, scope.size.height, step.consumed)
+            StepKind.RELEASE -> held?.takeIf { step.button == null || it == step.button }?.let { button ->
+                released(button, at, step.keyboardModifiers.addsToSelection, step.uptimeMillis, scope.viewConfiguration)
+            }
+            // A notch zooms as far on every platform: the browser reports pixels, the desktop notches. The notches of
+            // every event in a frame zoom once, about where the pointer last was.
+            StepKind.SCROLL -> zoom(step.notches, at, scope.size.width, scope.size.height)
+            StepKind.EXIT -> {
+                actions.hover(null)
+                session.view.pointer = null
+            }
+            else -> Unit
         }
     }
 
     /**
-     * The pointer's next event; null where, waiting for it, a primary press held still as long as a long press listed
-     * everything under it. Work a move asked for and kept for the next frame is done by [PerFrame.FlushEachFrame], never
-     * by a timeout here: one racing an event makes Compose throw.
+     * How long after a primary press it is held still enough to list everything under it, while it may be: in a sketch
+     * only a round's list is offered, and a drag a press there began holds it no less still.
      */
-    private suspend fun AwaitPointerEventScope.next(): PointerEvent? {
+    fun holdMillis(scope: PointerSteps): Long? {
         val sketch = actions.sketch()
-        // In a sketch only a round's list is offered, and a drag a press there began holds it no less still.
         val waiting = held == PointerButton.Primary && !dragging && !heldStill && (sketch != null || !draggingPoint)
-        val left = (pressedAt + viewConfiguration.longPressTimeoutMillis - lastAt).coerceAtLeast(1L).takeIf { waiting }
-        val wait = left ?: return awaitPointerEvent()
-        withTimeoutOrNull(wait) { awaitPointerEvent() }?.let { return it }
-        lastAt += wait
-        heldStill = true
-        if (sketch == null) session.listThrough(picture(), start) else session.listInSketch(sketch, start)
-        return null
+        return scope.viewConfiguration.longPressTimeoutMillis.takeIf { waiting }
     }
 
     // Which button was pressed, from the buttons held where the event does not say, as the browser's may not.
-    @OptIn(ExperimentalComposeUiApi::class)
-    private fun buttonOf(event: PointerEvent): PointerButton = event.button ?: when {
-        event.buttons.isSecondaryPressed -> PointerButton.Secondary
-        event.buttons.isTertiaryPressed -> PointerButton.Tertiary
+    private fun buttonOf(step: PointerStep): PointerButton = step.button ?: when {
+        step.buttons.isSecondaryPressed -> PointerButton.Secondary
+        step.buttons.isTertiaryPressed -> PointerButton.Tertiary
         else -> PointerButton.Primary
     }
 
-    /** Whether Ctrl is held, as the pointer's event over the model says, for a handle waiting for a target. */
-    private fun followCtrl(event: PointerEvent) {
-        val over = event.type != PointerEventType.Exit && event.type != PointerEventType.Scroll
-        if (over) session.view.reaching?.planes = event.keyboardModifiers.isCtrlPressed
+    /** Whether Ctrl is held, as the pointer's step over the model says, for a handle waiting for a target. */
+    private fun followCtrl(step: PointerStep) {
+        val over = step.kind != StepKind.EXIT && step.kind != StepKind.SCROLL
+        if (over) session.view.reaching?.planes = step.keyboardModifiers.isCtrlPressed
     }
 
     private fun pressed(button: PointerButton, at: Offset) {
@@ -866,25 +835,22 @@ private class ViewportGestures(private val session: Session, private val picture
     }
 
     /**
-     * The pointer moved to [at]: where it is, what it is over and what it drags all follow it once a frame, the latest
-     * place winning, a drag moving by all the pointer went since the last frame, so the pointer's event rate costs
-     * nothing. The event itself only keeps the work for the frame.
+     * The pointer moved to [at], once a frame at most: where it is, what it is over and what it drags follow it, a drag
+     * moving by all the pointer went since the frame before.
      */
     private fun moved(at: Offset, slop: Float, height: Int, onHandle: Boolean) {
         val button = held
         if (button != null && !dragging && (at - start).getDistance() > slop) dragging = true
-        perFrame.offer {
-            session.view.pointer = at
-            when {
-                // Over a handle, the model under it is not what the pointer is on.
-                button == null && onHandle -> actions.hover(null)
-                button == null -> hovered(at)
-                dragging -> {
-                    dragOn(button, at, height)
-                    last = at
-                }
-                else -> last = at
+        session.view.pointer = at
+        when {
+            // Over a handle, the model under it is not what the pointer is on.
+            button == null && (onHandle || session.view.overHandle != null) -> actions.hover(null)
+            button == null -> hovered(at)
+            dragging -> {
+                dragOn(button, at, height)
+                last = at
             }
+            else -> last = at
         }
     }
 
@@ -1061,7 +1027,7 @@ private class ViewportGestures(private val session: Session, private val picture
         val input = whole ?: if (onHandle) session.inputUnderHandle(feature, under) else session.inputAt(feature, under)
         when {
             whole != null -> {
-                if (clickChanged) session.undo()
+                if (clickChanged) session.undo(asTool = true)
                 session.toggleInput(feature, whole)
                 clickChanged = false
             }
@@ -1565,10 +1531,16 @@ private fun madeFaceHandles(session: Session, face: FaceKey, of: (FeatureId) -> 
  */
 private fun movedAloneHandles(session: Session, face: FaceKey, mesh: FaceMesh?, on: BodyId?): Pair<FeatureId?, List<Handle>>? {
     val moving = session.part.faceMoving(face.face.name, on)?.let(session.part::feature)
-    val pressing = faceMoveOf(session, face, mesh, moving, on) ?: return null
-    val placing = if (moving == null) placingHandleOf(session, face, on, pressing) else null
+    // A flat face of a solid read from a file is carried along by its solid, not pressed or pulled, until a face move moves it.
+    val placed = moving == null && placedBySolid(session, face, on)
+    val pressing = faceMoveOf(session, face, mesh, moving, on, pressed = !placed) ?: return null
+    val placing = if (placed) placingHandleOf(session, face, on, pressing) else null
     return (moving?.id) to listOf(placing ?: pressing)
 }
+
+/** Whether [face] is a flat face of a solid read from a file, which holds its place ([placingHandleOf]). */
+private fun placedBySolid(session: Session, face: FaceKey, on: BodyId?): Boolean = face.face.surface is Plane &&
+    (session.part.locationHolderOf(FaceReference(face.face.name.value), on)?.definition as? ImportedFeature)?.fromFile == true
 
 /**
  * The handle that carries flat [face] of a solid read from a file along its normal as [pressing], the handle of a new
@@ -1579,10 +1551,7 @@ private fun movedAloneHandles(session: Session, face: FaceKey, mesh: FaceMesh?, 
  * neither holds.
  */
 private fun placingHandleOf(session: Session, face: FaceKey, on: BodyId?, pressing: Handle): Handle? {
-    if (face.face.surface !is Plane) return null
     val reference = FaceReference(face.face.name.value)
-    val holder = session.part.locationHolderOf(reference, on)
-    if ((holder?.definition as? ImportedFeature)?.fromFile != true) return null
     val mover = Mover.Face(reference, on)
     val term = Term(Target.Along(listOf(mover), pressing.direction), session.handleOf(mover) dot pressing.direction, 1.0)
     val away = session.faceLocationIn(session.document, mover) dot pressing.direction
@@ -1648,7 +1617,8 @@ private fun movedFaceHandles(session: Session, feature: FeatureId): List<Handle>
 /**
  * The press-pull handle of [face], [moving] the press-pull that moves it, its reach as far as the faces round it allow
  * where the move applies: on the body as the features before it leave it, so a blend or anything else after it follows
- * the move rather than limiting it (report 311).
+ * the move rather than limiting it (report 311). Where a drag of it is [pressed], a move of the face, what its next
+ * moves keep is made ready aside while the pointer is on the handle or holds it ([FaceMovesReady]).
  */
 private fun faceMoveOf(
     session: Session,
@@ -1657,6 +1627,7 @@ private fun faceMoveOf(
     moving: Feature?,
     on: BodyId?,
     moves: FaceName = face.face.name,
+    pressed: Boolean = true,
 ): Handle? {
     val values = session.evaluation.parameters.inScope
     val shown = session.view.shown.body(face.body)?.body ?: return null
@@ -1673,7 +1644,10 @@ private fun faceMoveOf(
     // Unknown while it is worked out aside (report 378): the handle drags freely until then. It is worked out only once
     // the pointer is on a handle, never for a pick alone (report 552).
     val held = session.view.dragging != null
-    val reach = session.view.faceReach.of(before ?: shown, face.face.name, distance, held, wanted = held || session.view.overHandle != null)
+    val wanted = held || session.view.overHandle != null
+    // Asked before the reach, so the drag's first step does not wait behind the reach's trial moves.
+    if (wanted && pressed && before != null) session.view.faceMovesReady.ahead(before, face.face.name, written)
+    val reach = session.view.faceReach.of(before ?: shown, face.face.name, distance, held, wanted)
         ?: Double.NEGATIVE_INFINITY..Double.POSITIVE_INFINITY
     return faceMoveHandleOf(face, mesh, moving, values, reach, on, moves)
 }

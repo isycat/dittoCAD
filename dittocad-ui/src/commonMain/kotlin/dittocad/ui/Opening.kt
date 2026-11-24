@@ -31,6 +31,22 @@ fun opening(session: Session, selection: Selection): (() -> Unit)? {
 }
 
 /**
+ * What Edit, on Enter or a menu, does with what is picked: opens its edit context where it has one; else, for faces
+ * picked on the model, as a tap on it does, opens the size of the first handle shown to type, which clicking off takes
+ * and Escape puts back: a face of a volume opens the size that moves it. Null where neither is.
+ */
+fun editing(session: Session): (() -> Unit)? = opening(session, session.view.selection) ?: session.view.selection
+    .takeIf { it is Selection.Faces }
+    ?.let { handlesShown(session) }
+    ?.let { (feature, handles) -> handles.firstOrNull { it.drags }?.let { handle -> { session.tapped(feature, listOf(handle)) } } }
+
+/**
+ * Whether Edit is offered for what is picked: what has an edit context, and faces, whose sizes it opens. Asked of
+ * what is picked alone, never by working out the handles, as the action bar asks it each time the pick changes.
+ */
+fun editable(session: Session): Boolean = session.view.selection is Selection.Faces || opening(session, session.view.selection) != null
+
+/**
  * Opens [feature] for editing, the one way every way in does (a double click, Enter, Edit on a menu, a failure's fix):
  * a sketch opens to draw in; anything else in its own edit context as a tool, picks and values there to change, failed
  * or not, with [focus], or the value it is made around, open and selected to type over.

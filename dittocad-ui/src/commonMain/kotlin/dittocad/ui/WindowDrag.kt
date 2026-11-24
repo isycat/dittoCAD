@@ -16,7 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -43,23 +42,12 @@ val LocalWindowDrag = staticCompositionLocalOf<WindowDrag?> { null }
  * takes for its own is followed too. A press becomes a drag once it moves past the touch slop.
  */
 @Composable
-fun Modifier.followsDrags(drag: WindowDrag): Modifier {
-    val slop = LocalViewConfiguration.current.touchSlop
-    return pointerInput(drag, slop) {
-        awaitPointerEventScope {
-            var from: Offset? = null
-            while (true) {
-                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: continue
-                when {
-                    !change.pressed -> {
-                        from = null
-                        drag.at = null
-                    }
-                    from == null -> from = change.position
-                    drag.at != null || (change.position - from).getDistance() > slop -> drag.at = change.position
-                }
-            }
-        }
+fun Modifier.followsDrags(drag: WindowDrag): Modifier = pointerSteps(drag, PointerEventPass.Initial) { step ->
+    when (step.kind) {
+        StepKind.DRAGGED -> drag.at = step.position
+        StepKind.MOVE -> if (step.pressed && drag.at != null) drag.at = step.position
+        StepKind.RELEASE -> if (!step.pressed) drag.at = null
+        else -> Unit
     }
 }
 

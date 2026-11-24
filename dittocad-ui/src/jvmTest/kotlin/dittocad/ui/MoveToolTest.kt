@@ -6,12 +6,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performMouseInput
+import dittocad.code.units.Dimension
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Vertex
 import dittocad.model.document.BodyId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.viewport.Annotation
 import dittocad.viewport.VertexKey
 import kotlin.math.abs
 import kotlin.test.Test
@@ -113,6 +115,28 @@ class MoveToolTest {
         sample.openMove(ToolHandle.MOVE)
         sample.applyMove()
         assertEquals(before, sample.document, "the origin it stood its handle on is no edit")
+    }
+
+    /**
+     * A ring tapped opens an angle to type, never a length: written in
+     * degrees, a bare number read as degrees, and every ring of the tool sets an angle.
+     */
+    @Test
+    fun aTappedRingTakesAnAngleInDegrees() {
+        sample.view.select(Selection.Body(plate))
+        assertTrue(workspace.runKeys("R"))
+        assertTrue(handles().all { it.dimension == Dimension.ANGLE }, "every ring sets an angle")
+        val shown = assertNotNull(handlesShown(sample))
+        sample.view.editingSize = tapKeyOf(handles().first { it.name == HandleName.TURN[0] })
+        val (size, set) = assertNotNull(tappedSize(sample, shown, emptyList()), "the tapped ring opens its angle")
+        assertEquals(Dimension.ANGLE, size.dimension)
+        assertEquals(startingAngle(0.0), size.expression, "written as an angle")
+        val note = (size.annotation as Annotation.Note).text
+        assertEquals(Dimension.ANGLE, quantityOf(note, emptyMap(), Dimension.ANGLE)?.dimension, "shown as an angle: $note")
+        set(definitionOf("90", size.dimension))
+        val turned = boundsOf(plate)
+        assertEquals(20.0, turned.max.y - turned.min.y, 1e-6, "90 typed turns it a quarter about X")
+        assertEquals(40.0, turned.max.z - turned.min.z, 1e-6)
     }
 
     /**

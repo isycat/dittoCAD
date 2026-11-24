@@ -62,7 +62,8 @@ class HoldInputsTest {
         (HoldTools.ALL + SketchWays.ALL).flatMap { it.ways }.forEach { way ->
             assertNotNull(keysReaching(workspace, way.id), "${way.title} has no keys")
         }
-        assertEquals(" (P, F)", keysOf(workspace, Commands.PLANE_ON_FACE), "its tool's key, then its letter")
+        // A sequence is written with a space: a comma would read as two separate shortcuts (owner, 2026-11-24).
+        assertEquals(" (P F)", keysOf(workspace, Commands.PLANE_ON_FACE), "its tool's key, then its letter")
     }
 
     private companion object {

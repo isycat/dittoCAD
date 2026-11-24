@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.topology.FaceName
+import dittocad.model.document.BodyId
+import dittocad.model.document.FaceReference
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.FaceKey
 import dittocad.viewport.VertexKey
@@ -72,3 +74,13 @@ private const val AXIS = "Axis"
 private const val START = "Start"
 private const val END = "End"
 private const val FACES = "Faces"
+
+/**
+ * The face [face] names on the model now, of [body] where one is named, else of whichever volume has it: as it was
+ * made, or a piece of it a later feature left. Null where no volume shown has it.
+ */
+internal fun Session.faceKeyOf(face: FaceReference, body: BodyId?): FaceKey? {
+    val name = FaceName(face.value)
+    val bodies = body?.let { listOf(it.value) } ?: evaluation.bodies.keys.map { it.value }
+    return bodies.firstNotNullOfOrNull { id -> scene.facesOf(id).firstOrNull { name in it.face.origins } }
+}

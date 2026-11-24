@@ -33,6 +33,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.HoverTooltip
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
@@ -104,11 +105,15 @@ fun Session.failedFaces(): Set<FaceName> = failing.flatMap { it.faces }.toSet()
  * [problem], one evaluating part [of] found, as a failure: the feature or parameter it is in, why, and, where [fixing],
  * what may mend it in the part being edited.
  */
-fun Session.failureOf(problem: Problem, of: Part = part, fixing: Boolean = true): Failure {
+fun Session.failureOf(found: Problem, of: Part = part, fixing: Boolean = true): Failure {
+    // Every face it names by the name a user knows, whichever check found it.
+    val problem = Names.inProblem(of, found)
     val feature = of.featureOrNull(problem.feature)
     val paused = of === part && isPaused(problem)
     val what = when {
         feature != null && paused -> "${feature.name} is paused"
+        // Made, but what it made has a problem: it did not fail, so its card does not say it did.
+        feature != null && of === part && evaluation.outcomes[feature.id] is FeatureOutcome.Done -> "Problem in ${feature.name}"
         feature != null -> "${feature.name} failed"
         problem.parameter != null -> "Parameter ${problem.parameter} has no value"
         else -> "The part failed"
@@ -138,16 +143,22 @@ private fun Session.placeOf(problem: Problem, of: Part = part): Work {
     return part.featureOrNull(problem.feature)?.let(::workOf) ?: Work()
 }
 
-/** What [feature]'s row says failed: its own problem. */
+/**
+ * What [feature]'s row says failed: why it failed, or why the first problem found in what it made is one, though it
+ * was made (a volume a check found unsound).
+ */
 internal fun Session.rowProblem(feature: Feature): String? =
     (evaluation.outcomes[feature.id] as? FeatureOutcome.Failed)?.let { Units.written(it.problem.said) }
+        ?: problemsOf(feature.id).firstOrNull()?.let { failureOf(it, fixing = false).why }
 
 /** What [element]'s row says failed within it: the first of what it holds that did, named before what it says. */
 internal fun Session.rowProblem(element: ElementId): String? {
     if (evaluation.problems.isEmpty()) return null
     val inside = part.within(element)
     return failedProblems().firstNotNullOfOrNull { problem ->
-        part.featureOrNull(problem.feature)?.takeIf { it.element in inside }?.let { "${it.name}: ${Units.written(problem.said)}" }
+        part.featureOrNull(problem.feature)?.takeIf {
+            it.element in inside
+        }?.let { "${it.name}: ${failureOf(problem, fixing = false).why}" }
     }
 }
 
@@ -339,15 +350,18 @@ private fun anchorOf(session: Session, failure: Failure): Vec3? =
     failure.at.firstOrNull() ?: session.view.shown.faces.firstOrNull { !ofAnotherPart(it.body) && it.face.name in failure.faces }
         ?.let(::faceMiddle)
 
+// Hovered, it says the failure in full; clicked, it picks what failed, whose inspector shows its card.
 @Composable
-private fun Marker(session: Session, failure: Failure) = Surface(
-    onClick = { failure.feature?.let { session.view.select(Selection.Feature(it)) } },
-    shape = CircleShape,
-    color = MaterialTheme.colorScheme.error,
-    modifier = Modifier.size(MARKER).testTag(FAILURE_MARKER),
-) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Icon(Icons.Outlined.PriorityHigh, failure.what, Modifier.size(MARKER_ICON), tint = MaterialTheme.colorScheme.onError)
+private fun Marker(session: Session, failure: Failure) = HoverTooltip(tooltip = { Tip(failure.said()) }) {
+    Surface(
+        onClick = { failure.feature?.let { session.view.select(Selection.Feature(it)) } },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.size(MARKER).testTag(FAILURE_MARKER),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.PriorityHigh, failure.what, Modifier.size(MARKER_ICON), tint = MaterialTheme.colorScheme.onError)
+        }
     }
 }
 

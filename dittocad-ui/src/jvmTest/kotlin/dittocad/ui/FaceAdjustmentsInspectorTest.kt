@@ -1,0 +1,109 @@
+package dittocad.ui
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.EdgeReference
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLocation
+import dittocad.model.document.FaceReference
+import dittocad.model.document.FaceRotation
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.RotationAxis
+import dittocad.viewport.FaceKey
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Report 672. A face's adjustments stand under a heading that reads as one, "Face adjustments", each a card of its own
+ * whose title links its face; the face picked shows them too. Enter on a picked face opens its size to type, as a tap
+ * on its handle does, never a message that Edit does not apply.
+ */
+@OptIn(ExperimentalTestApi::class)
+class FaceAdjustmentsInspectorTest {
+    private val top = FaceReference("F1.top")
+    private val side = FaceReference("F1.side0")
+    private val turn = FaceRotation(top, RotationAxis.Edge(EdgeReference(top, side)), "10 deg")
+    private val lift = FaceLocation(top, listOf("0 mm", "0 mm", "5 mm"))
+    private val block = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
+    private val adjusted = block.updating(FeatureId("F1")) { it.copy(faceRotations = listOf(turn), faceLocations = listOf(lift)) }
+
+    private fun Session.face(normal: Vec3): FaceKey = view.shown.faces.first { key ->
+        key.face.surface is Plane && key.face.normalAt(key.face.edges.first().startVertex.position).distanceTo(normal) < 0.3
+    }
+
+    @Test
+    fun theAdjustmentsStandUnderAHeadingEachCardLinkingItsFace() = uiTest {
+        val session = Session(adjusted, "block")
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        onNode(hasText(FACE_ADJUSTMENTS) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+        assertEquals(2, onAllNodes(hasTestTag(INSPECTOR_ITEM), useUnmergedTree = true).fetchSemanticsNodes().size)
+        onAllNodes(hasTestTag(ITEM_LINK), useUnmergedTree = true)[0].performClick()
+        waitForIdle()
+        val picked = assertNotNull(session.view.selection as? Selection.Faces, "the link picks the face")
+        assertTrue(picked.faces.single().face.name.value.startsWith("F1.top"), "${picked.faces}")
+    }
+
+    @Test
+    fun aPickedFaceShowsItsAdjustments() = uiTest {
+        val session = Session(adjusted, "block")
+        session.view.select(Selection.Faces(listOf(assertNotNull(session.faceKeyOf(top, null)))))
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        onNode(hasText(FACE_ADJUSTMENTS), useUnmergedTree = true).assertExists()
+        onAllNodes(hasText(ROTATION_OF), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(1, it.size) }
+        onAllNodes(hasText(LOCATION_OF), useUnmergedTree = true).fetchSemanticsNodes().let { assertEquals(1, it.size) }
+    }
+
+    @Test
+    fun aFaceNotAdjustedShowsNone() = uiTest {
+        val session = Session(adjusted, "block")
+        session.view.select(Selection.Faces(listOf(session.face(Vec3(0.0, 0.0, -1.0)))))
+        setContent { App(Workspace(session)) }
+        waitForIdle()
+        onNode(hasText(FACE_ADJUSTMENTS), useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun anEdgeAxisIsNamedByItsFaces() {
+        assertEquals("Edge between F2 bottom and F5 side of \"Shell\"", edgeName("F2 bottom of \"Shell\"", "F5 side of \"Shell\""))
+        assertEquals("Edge between F2 bottom of \"A\" and F5 side of \"B\"", edgeName("F2 bottom of \"A\"", "F5 side of \"B\""))
+        val session = Session(adjusted, "block")
+        assertTrue(turnAxisName(session, turn.about).startsWith("Edge between "), turnAxisName(session, turn.about))
+    }
+
+    @Test
+    fun enterOnAPickedFaceOpensItsSizeAsATapDoesAndEscapePutsItBack() = uiTest {
+        val session = Session(block, "block")
+        val workspace = Workspace(session)
+        session.view.select(session.face(Vec3.Z))
+        setContent { App(workspace) }
+        waitForIdle()
+        val before = session.document
+        assertTrue(workspace.runKeys("Enter"))
+        waitForIdle()
+        assertNull(session.view.announced, "no message that Edit does not apply")
+        assertNotNull(session.view.editingSize, "the face's size is open to type")
+        assertNotNull(session.view.reaching, "and waits for a click on the model, as a tap does")
+        onRoot().performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertNull(session.view.editingSize, "Escape closes it")
+        assertEquals(before, session.document, "having changed nothing")
+    }
+}

@@ -3,7 +3,6 @@ package dittocad.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,7 +39,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -98,7 +96,7 @@ fun ExportDialog(workspace: Workspace, exporting: Exporting) {
     val colors = MaterialTheme.colorScheme
     Box(
         Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM))
-            .pointerInput(Unit) { detectTapGestures { close() } }
+            .taps(Unit) { close() }
             .focusRequester(focus)
             .dialogKeys(LocalKeys.current, cancel = close, confirm = { export() })
             .focusable(),
@@ -107,9 +105,7 @@ fun ExportDialog(workspace: Workspace, exporting: Exporting) {
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = floatingColour(),
-            modifier = Modifier.widthIn(max = WIDTH).testTag(EXPORT_DIALOG).pointerInput(Unit) {
-                detectTapGestures { }
-            }.outerShadow(8.dp, MaterialTheme.shapes.medium),
+            modifier = Modifier.widthIn(max = WIDTH).testTag(EXPORT_DIALOG).taps(Unit) {}.outerShadow(8.dp, MaterialTheme.shapes.medium),
         ) {
             Column {
                 Row(

@@ -51,6 +51,24 @@ class LiveValueEscapeTest {
         assertEquals(emptyList(), session.undoSteps, "nothing of the edit left to undo")
     }
 
+    /**
+     * A box whose definition stays as it opened, as a tapped handle's does, taken live into a value, then typed back to
+     * the one it opened with: the model goes back as it stood, nothing left to undo (owner, 2026-11-24: rotated into an
+     * error, 0 typed back did nothing).
+     */
+    @Test
+    fun theValueABoxOpenedWithTypedBackPutsTheModelBack() {
+        val opened = distance()
+        val edit = edit()
+        edit.type("35")
+        assertEquals("35 mm", distance())
+        edit.type("20")
+        assertEquals(opened, distance(), "typed back, it stands as it did")
+        assertEquals(emptyList(), session.undoSteps, "nothing of the edit left to undo")
+        edit.type("36")
+        assertEquals("36 mm", distance(), "and it goes on taking what is typed")
+    }
+
     @Test
     fun enterKeepsWhatWasTypedAsAStep() {
         val edit = edit()

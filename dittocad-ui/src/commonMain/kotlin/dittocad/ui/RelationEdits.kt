@@ -11,9 +11,9 @@ import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.FeatureId
 import dittocad.model.document.RotationAxis
+import dittocad.model.document.lastRotationAbout
 import dittocad.model.document.rotatingFace
 import dittocad.model.document.rotationHolderOf
-import dittocad.model.document.rotationsOf
 import dittocad.model.evaluation.Problem
 import dittocad.model.evaluation.levelFor
 import dittocad.viewport.Annotation
@@ -62,7 +62,7 @@ internal fun Session.setTurn(still: FaceKey, turned: FaceKey, drawn: Annotation.
     val face = FaceReference(turned.face.name.value)
     val about = RotationAxis.Edge(EdgeReference(face, FaceReference(still.face.name.value)))
     // The face's rotation about the edge, an attribute of what it belongs to, set by as much more as it is turned.
-    val last = part.rotationHolderOf(face, about)?.rotationsOf(face)?.lastOrNull()?.takeIf { it.about == about }
+    val last = part.rotationHolderOf(face, about)?.lastRotationAbout(face, about)
     val before = last?.let { quantityOf(it.angle, values, Dimension.ANGLE)?.value ?: return false } ?: 0.0
     val rotation = FaceRotation(face, about, Units.written.angle(before + turn))
     change(part.rotatingFace(rotation, part.levelFor(FaceMoveFeature(face, "0 mm"), view.editing, evaluation)))

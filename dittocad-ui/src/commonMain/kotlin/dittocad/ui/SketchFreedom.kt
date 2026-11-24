@@ -22,9 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
-import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -133,11 +131,14 @@ private fun FreeList(session: Session, solved: SolvedSketch, free: List<SketchIt
             }
             Row(
                 Modifier.fillMaxWidth().testTag(FREE_ROW).padding(horizontal = 12.dp, vertical = 4.dp)
-                    .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
-                    .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null }
-                    // A press anywhere on the row but its actions, which take their own, picks what it names.
-                    .onPointerEvent(PointerEventType.Press) { event ->
-                        if (event.changes.none { it.isConsumed }) mode.pick(item, adding = event.keyboardModifiers.addsToSelection)
+                    .pointerPresses(item) { step ->
+                        when (step.kind) {
+                            StepKind.ENTER -> mode.hovered = item
+                            StepKind.EXIT -> if (mode.hovered == item) mode.hovered = null
+                            // A press anywhere on the row but its actions, which take their own, picks what it names.
+                            StepKind.PRESS -> if (!step.consumed) mode.pick(item, adding = step.keyboardModifiers.addsToSelection)
+                            else -> Unit
+                        }
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -181,14 +182,25 @@ private fun ConflictList(session: Session, solved: SolvedSketch, listed: Collect
             val item = SketchItem.Constraint(index)
             Row(
                 Modifier.fillMaxWidth().testTag(CONFLICT_ROW).padding(horizontal = 12.dp, vertical = 4.dp)
-                    .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
-                    .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null },
+                    .pointerPresses(item) { step ->
+                        when (step.kind) {
+                            StepKind.ENTER -> mode.hovered = item
+                            StepKind.EXIT -> if (mode.hovered == item) mode.hovered = null
+                            else -> Unit
+                        }
+                    },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     "${index + 1}. ${names.constraint(constraint)}",
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f).onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = false) },
+                    modifier = Modifier.weight(1f).pointerPresses(item) { step ->
+                        if (step.kind ==
+                            StepKind.PRESS
+                        ) {
+                            mode.pick(item, adding = false)
+                        }
+                    },
                 )
                 PanelButton(Icons.Outlined.Delete, DELETE_TITLE, onClick = {
                     mode.hovered = null

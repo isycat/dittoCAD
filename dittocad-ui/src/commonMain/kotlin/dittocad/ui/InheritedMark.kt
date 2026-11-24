@@ -5,8 +5,6 @@ import androidx.compose.material.icons.outlined.SubdirectoryArrowRight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 
 /**
@@ -24,15 +22,11 @@ fun InheritedMark(
 ) = PanelButton(
     icon,
     tooltip,
-    modifier = Modifier.testTag(INHERITED_MARK).pointerInput(source) {
-        awaitPointerEventScope {
-            while (true) {
-                when (awaitPointerEvent().type) {
-                    PointerEventType.Enter -> session.view.pointing = source
-                    PointerEventType.Exit -> if (session.view.pointing == source) session.view.pointing = null
-                    else -> Unit
-                }
-            }
+    modifier = Modifier.testTag(INHERITED_MARK).pointerPresses(source) { step ->
+        when (step.kind) {
+            StepKind.ENTER -> session.view.pointing = source
+            StepKind.EXIT -> if (session.view.pointing == source) session.view.pointing = null
+            else -> Unit
         }
     },
 ) { session.view.select(source) }

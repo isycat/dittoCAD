@@ -111,7 +111,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   "texture", "finish", "shader", or "colour" for the whole choice; never "transparency" or "alpha" for opacity.
 - **parameter**: a named value elements and sizes read, edited in one place. A part's own are read by the part; an
   assembly's by every part in it, however deep; the document's by every part. Where two give the same name, the one
-  nearest the part decides.
+  nearest the part decides. A size follows a parameter while its box's text reads it; a plain value typed there
+  unlinks the size and leaves the parameter as it was.
 - **locked** / **drivable** (of a parameter): a parameter is locked until made drivable. Locked, only editing the
   parameter itself changes it: no drag of a size it gives, and no sketch being solved, changes it or leaves its link.
   Drivable, dragging changes the parameter. Its field shows a closed lock or an open one, which a click
@@ -147,6 +148,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **extension**: a face carried outwards where no element's own size can move it; shown and edited as an extension.
   Pushed inwards it is a **cut**. Never "press-pull", "pull", "push" as an element's name (report 283).
 - **fillet**: a rounded edge; **chamfer**: a bevelled edge; **blend** is the code's word for both and never shown.
+- **what stands of a feature**: what a feature selected whole shows in the edit context: its own faces still there, and
+  the fillets' and chamfers' faces after it that lie between its faces or took one over whole. Never a face the edit
+  context no longer has.
 - **shell**: a volume hollowed to a wall thickness. **draft**: faces tilted by an angle.
 - **pattern**: copies placed along a line, round an axis or along a path; along a line in two **directions**, a grid.
   **Unlink** a copy to make it a feature of its own, placed where it stood.
@@ -176,7 +180,13 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **face rotation**: how a flat face is rotated, an angle about an axis picked for it (an edge, a round face's axis, a
   construction line, X, Y or Z through a chosen point, or one of the face's own two axes its rings stand on). An
   attribute of the element the face belongs to, edited in that element's inspector; never a row of its own. Never
-  "turn", "tilt".
+  "turn", "tilt". An edge picked as the axis is named by the faces it runs between ("Edge between F2 bottom and F5
+  side"), never "Edge" alone. Rotating a face again about the axis of its last rotation sets that rotation, however
+  the axis was picked (an edge by its faces in either order, a fixed line wherever along it); about another axis it
+  adds one, as rotations about different axes are not one rotation.
+- **face adjustment**: a face rotation or a face location, one card each under the heading "Face adjustments", in the
+  inspector of the element that holds it and in the inspector of the face itself; the card's title links its face.
+  Never "face change".
 - **origin**: a thing's own point, in its own coordinates, that it rotates and scales about and that stands at its
   location; where its move handle stands. Only **Set origin** (right button, or in the move tool) changes it, and it
   moves nothing. A thing never moved and never given one has its origin at its middle. Never "pivot", "centre".
@@ -185,6 +195,8 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   No row, field, arrow or tip that sets where a thing stands says "origin": a rectangle's or circle's extrusion and a
   code volume show Location only; one that makes no volume, as a cut or a sketch, calls where it is drawn its Location
   (owner, 2026-11-18).
+- **mode**: one of the ways a tool works, chosen by the toggle at its head, one at a time: the move tool's Move,
+  Rotate and Scale. Never "handle" or "tab" in what a user reads.
 - **move**: changing where something stands, its location and rotation, by the move handle, a value typed, point to
   point or a ring. Never "transform", "translate". A move is an operation: it is never an element, adds no row and
   never changes an origin (owner, 2026-11-16, 2026-11-18).

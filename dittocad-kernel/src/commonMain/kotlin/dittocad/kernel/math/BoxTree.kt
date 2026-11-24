@@ -7,7 +7,7 @@ import kotlin.math.sqrt
  * boxes near a point or a segment are found by going down only the nodes that come near it, not by testing every box,
  * so a body of thousands of faces finds the few by a point in a few dozen tests.
  */
-class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
+class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     private sealed interface Node {
         val box: Aabb
 
@@ -22,14 +22,19 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         override val most: Double = maxOf(low.most, high.most)
     }
 
-    private val root: Node? = if (boxes.isEmpty()) null else build(IntArray(boxes.size) { it }, 0, boxes.size)
+    /**
+     * The tree holds its boxes only as its leaves' corners, not as the boxes it was given: a surface's spread of
+     * points, tens of thousands to a tree, kept each point twice over and a box round it besides, and the trees of
+     * many surfaces in one search filled the memory a test may take.
+     */
+    private val root: Node? = if (boxes.isEmpty()) null else build(boxes, IntArray(boxes.size) { it }, 0, boxes.size)
 
     /**
      * The node of the boxes [indices] names from [from] up to [to]. Its halves are the boxes lower and higher along its
      * longest side, parted in place about their middle one with no sort: a spread of a surface's points, thousands to a
      * tree and a tree to each surface, is built in the time it takes to read them a few times over.
      */
-    private fun build(indices: IntArray, from: Int, to: Int): Node {
+    private fun build(boxes: List<Aabb>, indices: IntArray, from: Int, to: Int): Node {
         if (to - from <= LEAF_SIZE) {
             val box = (from + 1 until to).fold(boxes[indices[from]]) { all, at -> all.union(boxes[indices[at]]) }
             val most = ceilings?.let { given -> (from until to).maxOf { given[indices[it]] } } ?: Double.POSITIVE_INFINITY
@@ -66,13 +71,13 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
             else -> 2
         }
         val half = from + (to - from) / 2
-        part(indices, from to to - 1, half, axis)
+        part(boxes, indices, from to to - 1, half, axis)
         val box = Aabb(Vec3(least[0], least[1], least[2]), Vec3(most[0], most[1], most[2]))
-        return Split(box, build(indices, from, half), build(indices, half, to))
+        return Split(box, build(boxes, indices, from, half), build(boxes, indices, half, to))
     }
 
     /** Twice the middle of box [index] along [axis]. */
-    private fun place(index: Int, axis: Int): Double = boxes[index].let {
+    private fun place(boxes: List<Aabb>, index: Int, axis: Int): Double = boxes[index].let {
         when (axis) {
             0 -> it.min.x + it.max.x
             1 -> it.min.y + it.max.y
@@ -85,14 +90,14 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
      * than any from it on (Hoare's selection): each pass parts a stretch about one of its boxes and goes on into the
      * side that holds the middle.
      */
-    private fun part(indices: IntArray, span: Pair<Int, Int>, middle: Int, axis: Int) {
+    private fun part(boxes: List<Aabb>, indices: IntArray, span: Pair<Int, Int>, middle: Int, axis: Int) {
         var (low, high) = span
         while (low < high) {
-            val pivot = place(indices[(low + high) ushr 1], axis)
+            val pivot = place(boxes, indices[(low + high) ushr 1], axis)
             var (rising, falling) = low to high
             while (rising <= falling) {
-                while (place(indices[rising], axis) < pivot) rising++
-                while (place(indices[falling], axis) > pivot) falling--
+                while (place(boxes, indices[rising], axis) < pivot) rising++
+                while (place(boxes, indices[falling], axis) > pivot) falling--
                 if (rising <= falling) {
                     indices[rising] = indices[falling].also { indices[falling] = indices[rising] }
                     rising++
@@ -108,11 +113,12 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
     }
 
     /** The indices, in increasing order, of the boxes holding [point] within [margin]. */
-    fun holding(point: Vec3, margin: Double): List<Int> = found { it.contains(point, margin) }
+    fun holding(point: Vec3, margin: Double): List<Int> =
+        found({ it.contains(point, margin) }) { corners, k -> holds(corners, k, point, margin) }
 
     /** The indices, in increasing order, of the boxes the segment from [origin] along unit [direction] for [length] passes within [margin] of. */
     fun meeting(origin: Vec3, direction: Vec3, length: Double, margin: Double): List<Int> =
-        found { it.meetsSegment(origin, direction, length, margin) }
+        found({ it.meetsSegment(origin, direction, length, margin) })
 
     /**
      * The index of the box nearest [point] by [distance], the first of them where several are as near: what a scan of
@@ -173,7 +179,10 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
     fun any(point: Vec3, margin: Double, passed: (Double) -> Boolean, hit: (Int) -> Boolean): Boolean {
         fun anyIn(node: Node): Boolean = !passed(node.most) && node.box.contains(point, margin) &&
             when (node) {
-                is Leaf -> node.indices.any { !passed(ceiling(it)) && boxes[it].contains(point, margin) && hit(it) }
+                is Leaf -> node.indices.indices.any { k ->
+                    val index = node.indices[k]
+                    !passed(ceiling(index)) && holds(node.corners, k, point, margin) && hit(index)
+                }
                 is Split -> if (node.high.most > node.low.most) anyIn(node.high) || anyIn(node.low) else anyIn(node.low) || anyIn(node.high)
             }
         return root?.let(::anyIn) ?: false
@@ -187,8 +196,9 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         return when (node) {
             is Leaf -> {
                 var most = best
-                for (index in node.indices) {
-                    val raises = !(ceiling(index) <= most) && boxes[index].contains(near.point, near.margin)
+                for (k in node.indices.indices) {
+                    val index = node.indices[k]
+                    val raises = !(ceiling(index) <= most) && holds(node.corners, k, near.point, near.margin)
                     if (raises) most = larger(most, near.value.of(index))
                 }
                 most
@@ -212,6 +222,22 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
         else -> a
     }
 
+    /** Whether the box [k] of a leaf's [corners] holds [point] within [margin]: as [Aabb.contains], number for number. */
+    private fun holds(corners: DoubleArray, k: Int, point: Vec3, margin: Double): Boolean {
+        val at = k * CORNER_NUMBERS
+        return point.x >= corners[at] - margin &&
+            point.x <= corners[at + MOST] + margin &&
+            point.y >= corners[at + 1] - margin &&
+            point.y <= corners[at + MOST + 1] + margin &&
+            point.z >= corners[at + 2] - margin &&
+            point.z <= corners[at + MOST + 2] + margin
+    }
+
+    /** The box [k] of a leaf's [corners]. */
+    private fun boxAt(corners: DoubleArray, k: Int): Aabb = (k * CORNER_NUMBERS).let { at ->
+        Aabb(Vec3(corners[at], corners[at + 1], corners[at + 2]), Vec3(corners[at + MOST], corners[at + MOST + 1], corners[at + MOST + 2]))
+    }
+
     /** How far [point] lies outside the box whose corners start at [k] in [corners]: as [gap] of the box itself, number for number. */
     private fun gap(corners: DoubleArray, k: Int, point: Vec3): Double {
         val x = maxOf(corners[k] - point.x, 0.0, point.x - corners[k + MOST])
@@ -233,12 +259,15 @@ class BoxTree(private val boxes: List<Aabb>, private val ceilings: DoubleArray? 
      * sorted as numbers: a spline's nearest search asks this of its pieces millions of times in a clash search, and a
      * boxed list made and sorted each time was a share of it.
      */
-    private fun found(near: (Aabb) -> Boolean): List<Int> {
+    private fun found(
+        near: (Aabb) -> Boolean,
+        nearCorners: (DoubleArray, Int) -> Boolean = { corners, k -> near(boxAt(corners, k)) },
+    ): List<Int> {
         val hits = Hits()
         fun visit(node: Node) {
             if (!near(node.box)) return
             when (node) {
-                is Leaf -> for (index in node.indices) if (near(boxes[index])) hits.add(index)
+                is Leaf -> for (k in node.indices.indices) if (nearCorners(node.corners, k)) hits.add(node.indices[k])
                 is Split -> {
                     visit(node.low)
                     visit(node.high)

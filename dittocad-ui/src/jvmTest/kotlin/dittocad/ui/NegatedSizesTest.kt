@@ -36,13 +36,13 @@ class NegatedSizesTest {
     }
 
     @Test
-    fun aNegatedParameterReadsAsTheParameterAndSettingItSetsTheParameter() {
+    fun aNegatedParameterReadsAsTheParameterAndAPlainValueTypedOverItKeepsTheSign() {
         val session = sample("-thickness")
         val size = session.distance()
         assertEquals("thickness = 20", size.annotation.text)
         session.setDrivenSize(plate, size, "25 mm")
-        assertEquals("-thickness", session.written(), "still the parameter, negated")
-        assertEquals("25 mm", session.part.parameters.single { it.name == "thickness" }.expression)
+        assertEquals("-25 mm", session.written(), "the typed value, the same way it went")
+        assertEquals("20 mm", session.part.parameters.single { it.name == "thickness" }.expression, "the parameter as it was")
     }
 
     @Test

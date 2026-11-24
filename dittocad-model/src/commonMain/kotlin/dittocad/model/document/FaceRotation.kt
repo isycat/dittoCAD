@@ -2,6 +2,8 @@ package dittocad.model.document
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * The rotation of a flat face: an attribute of the element the face belongs to, never an element of its own. [angle],
@@ -97,3 +99,43 @@ sealed interface RotationAxis {
         override val namesRead get() = origin.flatMap(::namesIn).toSet()
     }
 }
+
+/**
+ * Whether this and [other] are one axis, however each was picked: an edge by its two faces in either order, a fixed
+ * line wherever along it its point was taken, run the same way; any other axis only as itself. A face turned again
+ * about one axis sets its one rotation about it, never adds a second.
+ */
+fun RotationAxis.sameAxisAs(other: RotationAxis): Boolean = when {
+    this is RotationAxis.Edge && other is RotationAxis.Edge ->
+        setOf(edge.first, edge.second) == setOf(other.edge.first, other.edge.second)
+    this is RotationAxis.Fixed && other is RotationAxis.Fixed -> sameLineAs(other)
+    else -> this == other
+}
+
+/**
+ * The rotation of [face] a turn about [about] sets: its last one, where that is about the same axis ([sameAxisAs]) for
+ * the same [body]; none where a turn about [about] adds one.
+ */
+fun Feature.lastRotationAbout(face: FaceReference, about: RotationAxis, body: BodyId? = null): FaceRotation? =
+    rotationsHeld.lastOrNull { it.face == face }?.takeIf { it.about.sameAxisAs(about) && it.body == body }
+
+private fun RotationAxis.Fixed.sameLineAs(other: RotationAxis.Fixed): Boolean {
+    val along = unit(direction) ?: return false
+    val otherAlong = unit(other.direction) ?: return false
+    val apart = origin.zip(other.origin) { a, b -> b - a }
+    val reach = maxOf(1.0, (origin + other.origin).maxOf { abs(it) })
+    return dot(along, otherAlong) >= 1.0 - SAME_LINE && length(cross(apart, along)) <= SAME_LINE * reach
+}
+
+private fun unit(v: List<Double>): List<Double>? = length(v).takeIf { it > 0.0 }?.let { size -> v.map { it / size } }
+
+private fun dot(a: List<Double>, b: List<Double>) = a.zip(b) { x, y -> x * y }.sum()
+
+private fun length(v: List<Double>) = sqrt(dot(v, v))
+
+private fun cross(a: List<Double>, b: List<Double>) =
+    listOf(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+// A fixed line is written from a point and a direction worked out in doubles: one line where they agree to this share
+// of the model's size, as two turns about the same pivot written from different carries do.
+private const val SAME_LINE = 1e-9

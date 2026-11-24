@@ -86,6 +86,23 @@ class Handle(
     /** The parameter it sets, where it sets one: what its size is shown as, "thickness = 20". */
     val parameter: String? get() = (moves as? Moves.Numbers)?.terms?.firstNotNullOfOrNull { (it.number as? Target.Parameter)?.name }
 
+    /**
+     * The kind of number it sets, which a value typed for it is written and read in: an angle for a ring, a plain number
+     * where it says something other than a length (a count, a scale), a length otherwise.
+     */
+    val dimension: Dimension get() = when {
+        ring -> Dimension.ANGLE
+        says != null -> Dimension.NONE
+        else -> Dimension.LENGTH
+    }
+
+    /** [length] as this handle shows it: by [says], or as a length. */
+    fun written(length: Double): String = says?.invoke(length) ?: startingSize(length)
+
+    /** What [expression] sets this handle to, read as its [dimension]: a ring's in degrees; null where it is not one. */
+    fun numberOf(expression: String, parameters: Map<String, Quantity>): Double? =
+        quantityOf(expression, parameters, dimension)?.value?.let { if (ring) it / RADIANS_PER_DEGREE else it }
+
     /** [length] as far as this handle goes: within its [reach]. */
     fun within(length: Double): Double = reach?.let(length::coerceIn) ?: length
 

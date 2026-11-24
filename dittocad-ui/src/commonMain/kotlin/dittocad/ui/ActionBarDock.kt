@@ -1,7 +1,5 @@
 package dittocad.ui
 
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,8 +31,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -132,22 +128,30 @@ private data class Offered(val id: String, val icon: ImageVector, val title: Str
 @Composable
 private fun Grip(carry: Carry) {
     val deadZone = with(LocalDensity.current) { CARRY_DEAD_ZONE.toPx() }
-    val input = Modifier.pointerInput(carry) {
-        awaitEachGesture {
-            val down = awaitFirstDown()
-            var pulled = Offset.Zero
-            var carried = false
-            while (true) {
-                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                pulled += change.positionChange()
-                carried = carried || pulled.getDistance() > deadZone
-                if (carried) {
-                    change.consume()
-                    carry.carry(pulled)
-                }
-                if (!change.pressed) break
+    // How far the press under way has pulled the grip, null while none is; and whether that carries the bar.
+    val pull = remember { arrayOfNulls<Offset>(1) }
+    val carried = remember { booleanArrayOf(false) }
+    val input = Modifier.pointerSteps(carry) { step ->
+        when (step.kind) {
+            StepKind.PRESS -> if (!step.consumed) {
+                pull[0] = Offset.Zero
+                carried[0] = false
             }
-            if (carried) carry.letGo()
+            StepKind.MOVE, StepKind.RELEASE -> pull[0]?.let { was ->
+                val pulled = was + step.moved
+                pull[0] = pulled
+                if (!carried[0] && pulled.getDistance() > deadZone) {
+                    carried[0] = true
+                    claim()
+                }
+                if (carried[0]) carry.carry(pulled)
+                if (step.kind == StepKind.RELEASE) {
+                    pull[0] = null
+                    if (carried[0]) carry.letGo()
+                    carried[0] = false
+                }
+            }
+            else -> Unit
         }
     }
     HoverTooltip(tooltip = { Tip(MOVE) }) {

@@ -2,8 +2,8 @@ package dittocad.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,11 +50,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -301,33 +299,25 @@ class SizeItems(val pick: (DrivenSize) -> Unit, val menu: (DrivenSize, Offset) -
 }
 
 /** The right button pressed on a size's text, which [open]s the menu on it. */
-private fun menuOn(key: String, open: () -> Unit): Modifier = Modifier.pointerInput(key) {
-    awaitPointerEventScope {
-        while (true) {
-            val event = awaitPointerEvent()
-            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                event.changes.forEach { it.consume() }
-                open()
-            }
-        }
+private fun menuOn(key: String, open: () -> Unit): Modifier = Modifier.pointerPresses(key) { step ->
+    if (step.kind == StepKind.PRESS && step.buttons.isSecondaryPressed) {
+        step.consume()
+        open()
     }
 }
 
-/** A size's text dragged by [move], from where it stands, [centre], as the drag starts: the whole drag one change. */
-private fun dragged(key: String, move: SizeMove, centre: () -> Offset): Modifier = Modifier.pointerInput(key) {
-    var at = Offset.Zero
-    detectDragGestures(
-        onDragStart = {
-            at = centre()
-            move.start()
-        },
-        onDragEnd = move.end,
-        onDragCancel = move.end,
-    ) { change, by ->
-        change.consume()
-        at += by
-        move.to(at)
-    }
+/**
+ * A size's text dragged by [move], from where it stands, [centre], as the drag starts: the whole drag one change, moved
+ * once a frame.
+ */
+@Composable
+private fun dragged(key: String, move: SizeMove, centre: () -> Offset): Modifier {
+    // Where the text stood as the drag started, kept across the compositions the drag makes.
+    val from = remember(key) { arrayOf(Offset.Zero) }
+    return Modifier.dragEachFrame(key, started = {
+        from[0] = centre()
+        move.start()
+    }, dragged = { gone -> move.to(from[0] + gone) }, ended = move.end)
 }
 
 /** What a size's text is to be placed at: where it reads best, [size] pixels, and whether it was put there by hand. */
@@ -429,7 +419,8 @@ private fun SizeEditor(
                 close()
                 home?.requestFocus()
             },
-            modifier = Modifier.width(EDITOR_WIDTH).padding(horizontal = 10.dp, vertical = 4.dp).testTag(SIZE_EDITOR)
+            // As wide as its label on one line and its value need, as every value's row is.
+            modifier = Modifier.width(IntrinsicSize.Max).padding(horizontal = 10.dp, vertical = 4.dp).testTag(SIZE_EDITOR)
                 .focusRequester(focus)
                 .onFocusChanged { state ->
                     // Escape in the field has put the value back and left it by then, so leaving never takes it.
@@ -1066,4 +1057,3 @@ private val ARROWS_APART = 4.dp
 private val OUTSIDE_TAIL = 6.dp
 private val ARROW_HALF_WIDTH = 3.dp
 private val CENTRE_DOT = 2.5.dp
-private val EDITOR_WIDTH = 280.dp

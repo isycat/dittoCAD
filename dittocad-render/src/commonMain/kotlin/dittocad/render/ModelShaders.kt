@@ -571,6 +571,9 @@ internal object GridCorner : Struct("GridCorner", MemoryLayout.TightlyPacked) {
     /** The line's other end, and which side of the line this corner stands on, as [LineQuad.side] has it. */
     val other = float3("attrOther")
     val side = float1("attrSide")
+
+    /** How many times as far as the first ring's the line's ring reaches ([dittocad.viewport.GridLine.spread]). */
+    val spread = float1("attrSpread")
 }
 
 /** How lines are drawn in a picture: how wide, in its pixels; its size in them; and how far the camera's near plane is. */
@@ -611,6 +614,15 @@ private fun KslScopeBuilder.strip(here: KslExprFloat4, there: KslExprFloat4, sid
     )
 }
 
+/** All of a grid line near its middle, falling smoothly to none at [share] one of the way to its reach. */
+private fun KslScopeBuilder.smoothFade(share: KslExprFloat1): KslExprFloat1 {
+    val left = float1Var(1f.const - clamp(share, 0f.const, 1f.const))
+    return float1Var(left * left * (3f.const - 2f.const * left))
+}
+
+// How far the ring inside a grid's ring reaches, as a share of how far it does.
+private const val RING_INSIDE = 1f / dittocad.viewport.GridLines.RING
+
 /**
  * The share of a pixel a line [width] pixels wide covers, [across] being how far the pixel is across the line's strip
  * from its middle: whole within the line, fading over a pixel at each edge. How far that is in pixels is read from how
@@ -622,16 +634,20 @@ private fun KslScopeBuilder.cover(width: KslExprFloat1, across: KslExprFloat1): 
     return float1Var(clamp(width * 0.5f.const + 0.5f.const - abs(across) / max(perPixel, 1e-6f.const), 0f.const, 1f.const))
 }
 
+// How much nearer the eye than where they lie the grid's lines are drawn, as a share of their depth as the picture keeps
+// it, nearest the largest (reversed depth): a thousandth.
+private const val GRID_NEARER = 1.001f
+
 /**
- * The grid's lines, each a strip [GRID_WIDTH] pixels wide with soft edges, drawn before the model and under all of it,
- * fading smoothly to nothing [GRID_REACH] from [GRID_CENTRE].
+ * The grid's lines, each a strip [GRID_WIDTH] pixels wide with soft edges, drawn after the opaque model and hidden only
+ * where the model is nearer the eye, so the ground shows over what is behind it (owner, 2026-11-24),
+ * fading smoothly to nothing [GRID_REACH] from [GRID_CENTRE], each further ring of coarser lines as [GridCorner.spread] says.
  */
 internal fun gridShader() = KslShader(
     "dittoCAD grid",
     PipelineConfig(
         blendMode = BlendMode.BLEND_PREMULTIPLIED_ALPHA,
         cullMethod = CullMethod.NO_CULLING,
-        depthTest = DepthCompareOp.ALWAYS,
         isWriteDepth = false,
     ),
 ) {
@@ -641,6 +657,7 @@ internal fun gridShader() = KslShader(
     val pixels = uniformFloat2(PICTURE_PIXELS)
     val place = interStageFloat3()
     val colour = interStageFloat4(interpolation = KslInterStageInterpolation.Flat)
+    val spread = interStageFloat1(interpolation = KslInterStageInterpolation.Flat)
     // Across the strip as the screen has it: a strip as wide in pixels at both ends is no flat strip in space.
     val across = interStageFloat1(interpolation = KslInterStageInterpolation.NoPerspective)
     vertexStage {
@@ -648,6 +665,7 @@ internal fun gridShader() = KslShader(
             val at by vertexAttrib(GridCorner.at)
             val other by vertexAttrib(GridCorner.other)
             colour.input set vertexAttrib(GridCorner.colour)
+            spread.input set vertexAttrib(GridCorner.spread)
             val camera = cameraData()
             val here by camera.viewProjMat * float4Value(at, 1f.const)
             val there by camera.viewProjMat * float4Value(other, 1f.const)
@@ -655,13 +673,20 @@ internal fun gridShader() = KslShader(
             // Where this corner is on the line, which is not its own end where that end lies behind the eye.
             place.input set mix(at, other, strip.moved)
             across.input set strip.across
-            outPosition set mix(OUTSIDE.const, strip.placed, strip.inFront)
+            // A shade nearer the eye than where it lies, so a face lying on the ground, as a part standing on it has, shows
+            // the lines over it rather than in and out of them.
+            val placed = float4Var(strip.placed)
+            val nearer = float4Var(float4Value(placed.x, placed.y, placed.z * GRID_NEARER.const, placed.w))
+            outPosition set mix(OUTSIDE.const, nearer, strip.inFront)
         }
     }
     fragmentStage {
         main {
-            val left by 1f.const - clamp(length(place.output - centre) / reach, 0f.const, 1f.const)
-            val alpha by colour.output.a * left * left * (3f.const - 2f.const * left) * cover(width, across.output)
+            // A ring's lines fade out at its own reach, and come in as the ring inside it fades: none inside the first.
+            val away by length(place.output - centre)
+            val outer by reach * spread.output
+            val inner by step(1.5f.const, spread.output) * smoothFade(away / (outer * RING_INSIDE.const))
+            val alpha by colour.output.a * smoothFade(away / outer) * (1f.const - inner) * cover(width, across.output)
             colorOutput(colour.output.rgb * alpha, alpha)
         }
     }

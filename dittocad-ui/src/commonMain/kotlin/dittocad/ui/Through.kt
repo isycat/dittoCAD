@@ -20,8 +20,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -100,22 +98,18 @@ fun ThroughList(session: Session, through: Through) {
                         session.pickThrough(pick, adding)
                         close()
                     },
-                    modifier = Modifier.testTag("$THROUGH:$index").pointerInput(pick) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                val event = awaitPointerEvent(PointerEventPass.Initial)
-                                when (event.type) {
-                                    PointerEventType.Enter -> {
-                                        through.pointed = pick
-                                        session.view.pointing = stands
-                                    }
-                                    PointerEventType.Exit -> if (through.pointed == pick) {
-                                        through.pointed = null
-                                        session.view.pointing = null
-                                    }
-                                    PointerEventType.Press -> adding = event.keyboardModifiers.addsToSelection
-                                }
+                    modifier = Modifier.testTag("$THROUGH:$index").pointerPresses(pick, PointerEventPass.Initial) { step ->
+                        when (step.kind) {
+                            StepKind.ENTER -> {
+                                through.pointed = pick
+                                session.view.pointing = stands
                             }
+                            StepKind.EXIT -> if (through.pointed == pick) {
+                                through.pointed = null
+                                session.view.pointing = null
+                            }
+                            StepKind.PRESS -> adding = step.keyboardModifiers.addsToSelection
+                            else -> Unit
                         }
                     },
                 )
@@ -171,16 +165,12 @@ private fun SketchItemRows(session: Session, through: Through, close: () -> Unit
                 session.chooseInSketch(feature, item, adding)
                 close()
             },
-            modifier = Modifier.testTag("$THROUGH:$index").pointerInput(item) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        when (event.type) {
-                            PointerEventType.Enter -> session.view.sketch.hovered = item
-                            PointerEventType.Exit -> if (session.view.sketch.hovered == item) session.view.sketch.hovered = null
-                            PointerEventType.Press -> adding = event.keyboardModifiers.addsToSelection
-                        }
-                    }
+            modifier = Modifier.testTag("$THROUGH:$index").pointerPresses(item, PointerEventPass.Initial) { step ->
+                when (step.kind) {
+                    StepKind.ENTER -> session.view.sketch.hovered = item
+                    StepKind.EXIT -> if (session.view.sketch.hovered == item) session.view.sketch.hovered = null
+                    StepKind.PRESS -> adding = step.keyboardModifiers.addsToSelection
+                    else -> Unit
                 }
             },
         )
@@ -188,15 +178,11 @@ private fun SketchItemRows(session: Session, through: Through, close: () -> Unit
 }
 
 /** Lights [shows] on the model while the pointer is over the row. */
-private fun Modifier.lighting(session: Session, shows: Selection): Modifier = pointerInput(shows) {
-    awaitPointerEventScope {
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            when (event.type) {
-                PointerEventType.Enter -> session.view.pointing = shows
-                PointerEventType.Exit -> if (session.view.pointing == shows) session.view.pointing = null
-            }
-        }
+private fun Modifier.lighting(session: Session, shows: Selection): Modifier = pointerPresses(shows, PointerEventPass.Initial) { step ->
+    when (step.kind) {
+        StepKind.ENTER -> session.view.pointing = shows
+        StepKind.EXIT -> if (session.view.pointing == shows) session.view.pointing = null
+        else -> Unit
     }
 }
 

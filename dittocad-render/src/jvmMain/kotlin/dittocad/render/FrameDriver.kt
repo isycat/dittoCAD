@@ -61,6 +61,14 @@ class FrameDriver<T : Any>(
         private set
     private var lastChange = 0L
 
+    /**
+     * Since when, by System.nanoTime, a state has waited to be taken up to be presented; 0 while none waits: what the
+     * stall watch looks at to see what held the frames' thread while a state waited.
+     */
+    @Volatile
+    var waitingSince = 0L
+        private set
+
     /** How many states differing from the one before them have been given since this was made. */
     var changes = 0
         private set
@@ -80,6 +88,7 @@ class FrameDriver<T : Any>(
                 lastChange = now
             }
             latest = state
+            if (waiting == null) waitingSince = System.nanoTime()
             waiting = state
             if (draining) return
             draining = true
@@ -93,6 +102,7 @@ class FrameDriver<T : Any>(
      */
     fun again() {
         synchronized(this) {
+            if (waiting == null) waitingSince = System.nanoTime()
             waiting = latest ?: return
             if (draining) return
             draining = true
@@ -103,7 +113,10 @@ class FrameDriver<T : Any>(
     private fun drain() {
         while (true) {
             val state = synchronized(this) {
-                waiting.also { waiting = null } ?: run {
+                waiting.also {
+                    waiting = null
+                    waitingSince = 0L
+                } ?: run {
                     draining = false
                     return
                 }

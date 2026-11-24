@@ -14,24 +14,16 @@ import androidx.compose.ui.text.style.TextDecoration
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
 import dittocad.model.evaluation.makerOf
+import dittocad.viewport.FaceKey
 
 /**
- * The inspector's title for one picked face, edge or vertex: what it is, then "of" what it belongs to, that name a link
- * that selects it: a face's feature, an edge's or a vertex's volume. It wraps rather than cut a name short. Null for any
- * other selection, whose title is plain.
+ * The inspector's title for picked faces, edges or vertices: what they are, one by what it is, several by how many,
+ * then "of" what they belong to, that name a link that selects it: a face's feature, an edge's or a vertex's volume,
+ * several picks' one feature or volume. It wraps rather than cut a name short. Null for any other selection, and for
+ * picks on more than one volume, whose title is plain.
  */
 fun pickHeading(session: Session): (@Composable RowScope.() -> Unit)? {
-    val (words, parent) = when (val selection = session.view.selection) {
-        is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
-            session.compositeOf(face)?.let { faceWords(face) to compositeParent(session, it) }
-                ?: session.part.featureOrNull(makerOf(face))?.let { maker ->
-                    faceWords(face) to Parent(maker.name, Selection.Feature(maker.id))
-                }
-        }
-        is Selection.Edges -> selection.edges.singleOrNull()?.let { edgeWords(session, it) to parentOf(session, it.body) }
-        is Selection.Vertices -> selection.vertices.singleOrNull()?.let { vertexWords(session, it) to parentOf(session, it.body) }
-        else -> null
-    } ?: return null
+    val (words, parent) = picksOf(session, session.view.selection) ?: return null
     return {
         val style = MaterialTheme.typography.titleSmall
         val colour = MaterialTheme.colorScheme.primary
@@ -49,6 +41,41 @@ fun pickHeading(session: Session): (@Composable RowScope.() -> Unit)? {
         }
     }
 }
+
+/** What [selection]'s picks are in words and what they all belong to; null for any other selection, or picks of several. */
+private fun picksOf(session: Session, selection: Selection): Pair<String, Parent>? = when (selection) {
+    is Selection.Faces -> selection.faces.singleOrNull()?.let { face -> facesParent(session, listOf(face))?.let { faceWords(face) to it } }
+        ?: facesParent(session, selection.faces)?.let { "${selection.faces.size} faces" to it }
+    is Selection.Edges -> selection.edges.singleOrNull()?.let { edgeWords(session, it) to parentOf(session, it.body) }
+        ?: sharedParent(session, selection.edges.map { it.body })?.let { "${selection.edges.size} edges" to it }
+    is Selection.Vertices -> selection.vertices.singleOrNull()?.let { vertexWords(session, it) to parentOf(session, it.body) }
+        ?: sharedParent(session, selection.vertices.map { it.body })?.let { "${selection.vertices.size} vertices" to it }
+    is Selection.Mixed -> mixedPicks(session, selection)
+    else -> null
+}
+
+/** Picks of several kinds, where no construction is among them, in words and what they all belong to. */
+private fun mixedPicks(session: Session, mixed: Selection.Mixed): Pair<String, Parent>? {
+    if (mixed.datums.isNotEmpty()) return null
+    val words = describe(session, mixed) ?: return null
+    val bodies = mixed.faces.map { it.body } + mixed.edges.map { it.body } + mixed.vertices.map { it.body }
+    return sharedParent(session, bodies)?.let { words to it }
+}
+
+/**
+ * What [faces] belong to, where it is one thing: a composite they are of, the feature that made them all, else the one
+ * volume they are on; null where they are of more than one.
+ */
+private fun facesParent(session: Session, faces: List<FaceKey>): Parent? {
+    session.compositeOf(faces.first())?.takeIf { composite -> faces.all { session.compositeOf(it) == composite } }
+        ?.let { return compositeParent(session, it) }
+    val makers = faces.map { makerOf(it) }.distinct()
+    return makers.singleOrNull()?.let(session.part::featureOrNull)?.let { Parent(it.name, Selection.Feature(it.id)) }
+        ?: sharedParent(session, faces.map { it.body })
+}
+
+/** What picks on [bodies] belong to, where they are all on one volume; null where they are on more than one. */
+private fun sharedParent(session: Session, bodies: List<String>): Parent? = bodies.distinct().singleOrNull()?.let { parentOf(session, it) }
 
 /** What a pick belongs to, by its name, and what selecting it selects. */
 private data class Parent(val name: String, val selection: Selection)

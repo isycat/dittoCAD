@@ -57,7 +57,13 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
     // that changes nothing shown, as each frame of a drag, does not draw the bar again.
     val words = remember(front) {
         derivedStateOf(structuralEqualityPolicy()) {
-            UndoWords(front?.undoSteps.orEmpty(), front?.redoSteps.orEmpty(), front?.canUndo == true, front?.canRedo == true)
+            UndoWords(
+                front?.undoSteps.orEmpty(),
+                front?.redoSteps.orEmpty(),
+                canUndo = front?.undoes == true,
+                canRedo = front?.canRedo == true,
+                leavesTool = front?.toolOpen == true,
+            )
         }
     }.value
     fun withKeys(label: String, command: String) = workspace.keymap.keysFor(command)?.let { "$label ($it)" } ?: label
@@ -105,7 +111,11 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
                 onUndo = { session?.undo() },
                 onRedo = { session?.redo() },
                 // Each names what it would do: "Undo Set Distance of plate to 25 mm".
-                undoTooltip = withKeys(listOfNotNull("Undo", undoSteps.firstOrNull()).joinToString(" "), Commands.UNDO),
+                // With a tool open, undo leaves it, undoing no step: it names none.
+                undoTooltip = withKeys(
+                    listOfNotNull("Undo", undoSteps.firstOrNull().takeUnless { words.leavesTool }).joinToString(" "),
+                    Commands.UNDO,
+                ),
                 redoTooltip = withKeys(listOfNotNull("Redo", redoSteps.firstOrNull()).joinToString(" "), Commands.REDO),
                 undoSteps = undoSteps,
                 redoSteps = redoSteps,
@@ -123,7 +133,14 @@ fun DittoTitleBar(workspace: Workspace, window: TitleBarWindow?, icon: Painter?)
 }
 
 /** What undo and redo would do, as the title bar names them, and whether each can. */
-private data class UndoWords(val undo: List<String>, val redo: List<String>, val canUndo: Boolean, val canRedo: Boolean)
+private data class UndoWords(
+    val undo: List<String>,
+    val redo: List<String>,
+    val canUndo: Boolean,
+    val canRedo: Boolean,
+    /** Whether undo leaves a tool open now, undoing no step. */
+    val leavesTool: Boolean,
+)
 
 /** The titles of the start page's and the settings' tabs. */
 const val START_TITLE = "Start"

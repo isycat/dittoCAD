@@ -89,18 +89,6 @@ class ParameterLockTest {
         assertEquals(emptySet(), session.lockedParameters())
     }
 
-    @Test
-    fun aValueTypedIntoASizeALockedParameterGivesIsRefusedAndSaid() {
-        val sample = Session(SampleModel.document(), SampleModel.TITLE)
-        val plate = FeatureId("F1")
-        val size = drivenSizes(sample.part.feature(plate), sample.evaluation.parameters.inScope, sample.view.camera)
-            .first { it.label == SizeField.DISTANCE.label }
-        sample.setShownSize(null, plate, size, "30 mm")
-        assertEquals("20 mm", sample.part.parameters.first { it.name == "thickness" }.expression)
-        assertEquals("thickness", (sample.part.feature(plate).definition as ExtrudeFeature).distance.trim())
-        assertEquals("thickness is locked", sample.question()?.text, "asked as every lock is")
-    }
-
     /** The buttons that come under the pointer open beside the lock, never moving it from under the click. */
     @Test
     fun aClickOnTheLockInTheInspectorOpensIt() = uiTest {

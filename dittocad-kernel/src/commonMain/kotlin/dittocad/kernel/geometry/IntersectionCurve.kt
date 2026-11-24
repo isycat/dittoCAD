@@ -94,7 +94,10 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
 
     /** Each piece's start in the parameters of a surface drawn over them, found once: the piece's points are stepped to from there. */
     private val starts: Map<TracePiece, Lazy<Vec2?>> by lazy {
-        trace.pieces.associateWith { piece -> lazy { meeting.drawn?.second?.parameters(piece.start.point) } }
+        trace.pieces.withIndex().associate { (index, piece) ->
+            val drawn = meeting.drawn?.second
+            piece to lazy { trace.drawn?.takeIf { trace.drawnOn === drawn }?.get(index) ?: drawn?.parameters(piece.start.point) }
+        }
     }
 
     override fun point(t: Double): Vec3 {
@@ -327,9 +330,23 @@ internal class Knot(val point: Vec3, val tangent: Vec3)
  * A traced branch: [points] on both surfaces in order along it, their unit [tangents], and for each piece between two
  * knots a proven bound on the curve's curvature. A closed trace runs from its last knot back to its first.
  */
-internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val closed: Boolean, private val curvatures: List<Double>) {
+internal class Trace(
+    val points: List<Vec3>,
+    val tangents: List<Vec3>,
+    val closed: Boolean,
+    private val curvatures: List<Double>,
+    /**
+     * The parameters of each knot on the surface drawn over them its curve meets ([Meeting.drawn]), as the walk that
+     * traced it followed that surface's sheet, where known: a surface that lies on itself along a line, as a coil whose
+     * turns touch, has two sheets there, and the nearest point to a knot beside that line is on either.
+     */
+    val drawn: List<Vec2?>? = null,
+    /** The surface [drawn] gives the parameters on: they hold for a curve on that surface only. */
+    val drawnOn: Surface? = null,
+) {
     init {
         require(points.size >= 2 && tangents.size == points.size) { "a trace needs two knots with tangents" }
+        require(drawn == null || drawn.size == points.size) { "a trace's knots' parameters are one a knot" }
         require(curvatures.size == pieceCount) { "a trace needs a curvature bound per piece" }
     }
 
@@ -398,6 +415,8 @@ internal class Trace(val points: List<Vec3>, val tangents: List<Vec3>, val close
         tangents.reversed().map { it * -1.0 },
         closed,
         if (closed) curvatures.dropLast(1).reversed() + curvatures.last() else curvatures.reversed(),
+        drawn?.reversed(),
+        drawnOn,
     )
 }
 

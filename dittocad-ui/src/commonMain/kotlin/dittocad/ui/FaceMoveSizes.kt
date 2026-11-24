@@ -48,18 +48,21 @@ internal fun tappedSize(
     if (sizes.any { it.key == editing }) return null
     val (feature, handles) = shown ?: return null
     val handle = handles.singleOrNull { it.drags && tapKeyOf(it) == editing } ?: return null
+    // Written and read as the handle's own kind of number: a ring's an angle, never a length (owner, 2026-11-24).
+    val shown = handle.says?.invoke(handle.length) ?: Units.onModel.length(handle.length)
     val size = DrivenSize(
         sizeLabelOf(handle),
-        startingSize(handle.length),
-        Annotation.Note(handle.at, Units.onModel.length(handle.length), fixed = true),
+        handle.written(handle.length),
+        Annotation.Note(handle.at, shown, fixed = true),
         key = editing,
+        dimension = handle.dimension,
     )
     val parameters = session.evaluation.parameters.inScope
     return size to { expression ->
-        lengthOf(expression, parameters)?.let { length ->
+        handle.numberOf(expression, parameters)?.let { length ->
             val changes = handle.drag(length)?.takeIf { handle.reach == null || length in checkNotNull(handle.reach) }
             if (changes == null) {
-                session.refuse(Problem("${handle.name} cannot be ${startingSize(length)}", at = listOf(handle.at)))
+                session.refuse(Problem("${handle.name} cannot be ${handle.written(length)}", at = listOf(handle.at)))
             } else {
                 session.dragTo(feature, changes)
             }

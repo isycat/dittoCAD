@@ -56,10 +56,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboard
@@ -506,16 +504,11 @@ fun ScriptEditor(
                                 }
                             }
                             .onPreviewKeyEvent(::keyed)
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        if (event.type == PointerEventType.Press) {
-                                            pressedWithCtrl = event.keyboardModifiers.isCtrlPressed
-                                            // A click with Alt held adds a caret where it lands; any other click leaves only that one.
-                                            others = if (event.keyboardModifiers.isAltPressed) others + state.selection else emptyList()
-                                        }
-                                    }
+                            .pointerPresses(Unit, PointerEventPass.Initial) { step ->
+                                if (step.kind == StepKind.PRESS) {
+                                    pressedWithCtrl = step.keyboardModifiers.isCtrlPressed
+                                    // A click with Alt held adds a caret where it lands; any other click leaves only that one.
+                                    others = if (step.keyboardModifiers.isAltPressed) others + state.selection else emptyList()
                                 }
                             }
                             .typingField()

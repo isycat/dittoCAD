@@ -17,12 +17,12 @@ import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
 import dittocad.model.document.Part
 import dittocad.model.document.RotationAxis
+import dittocad.model.document.lastRotationAbout
 import dittocad.model.document.locatingFace
 import dittocad.model.document.locationHolderOf
 import dittocad.model.document.locationOf
 import dittocad.model.document.rotatingFace
 import dittocad.model.document.rotationHolderOf
-import dittocad.model.document.rotationsOf
 import dittocad.model.evaluation.Locating
 import dittocad.model.evaluation.OwnMotion
 import dittocad.model.evaluation.TurnedSlide
@@ -124,7 +124,7 @@ internal fun Session.faceTurned(document: Document, mover: Mover.Face, about: Li
     val origin = own.point(about.origin)
     val direction = own.direction(about.direction).normalized()
     val axis = RotationAxis.Fixed(listOf(origin.x, origin.y, origin.z), listOf(direction.x, direction.y, direction.z))
-    val last = part.rotationHolderOf(mover.face, axis, mover.body)?.rotationsOf(mover.face)?.lastOrNull()?.takeIf { it.about == axis }
+    val last = part.rotationHolderOf(mover.face, axis, mover.body)?.lastRotationAbout(mover.face, axis, mover.body)
     val from = last?.let { quantityOf(it.angle, values, Dimension.ANGLE)?.value } ?: 0.0
     val rotation = FaceRotation(mover.face, axis, Units.written.angle(from + angle), mover.body)
     return document.updatingPart(active) { it.rotatingFace(rotation, scope) }

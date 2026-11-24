@@ -6,6 +6,7 @@ import dittocad.kernel.geometry.Meeting
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
 import dittocad.kernel.geometry.hessian
+import dittocad.kernel.geometry.projection
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI

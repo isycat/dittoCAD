@@ -10,6 +10,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
+import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import kotlin.test.Test
@@ -33,7 +34,7 @@ class SizeUndoTest {
         onModel("Distance").performTextReplacement("25")
         onModel("Distance").performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
-        assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression, "into the parameter it follows")
+        assertEquals("25 mm", (sample.part.feature(FeatureId("F1")).definition as ExtrudeFeature).distance, "the distance's own")
         sample.undo()
         assertEquals(before, sample.part)
         assertFalse(sample.canUndo, "the size's edit was the only one")

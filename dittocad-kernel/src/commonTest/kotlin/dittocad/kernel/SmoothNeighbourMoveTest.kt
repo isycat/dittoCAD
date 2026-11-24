@@ -1,25 +1,15 @@
 package dittocad.kernel
 
 import dittocad.kernel.check.boundedArea
-import dittocad.kernel.construct.Axis2
 import dittocad.kernel.construct.MoveWork
-import dittocad.kernel.construct.Profile
-import dittocad.kernel.construct.ProfileLoop
-import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Shells
-import dittocad.kernel.construct.Solids
 import dittocad.kernel.construct.smoothAlong
-import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.math.Frame
-import dittocad.kernel.math.Vec2
-import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
-import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,7 +24,7 @@ import kotlin.test.assertTrue
 class SmoothNeighbourMoveTest {
     @Test
     fun eachBandMovedAloneStillMeetsItsNeighboursSmoothly() {
-        val body = bottle()
+        val body = turnedBottle()
         val kinds = listOf(Cylinder::class, BSplineSurface::class, Cone::class)
         kinds.forEach { kind ->
             val band = body.faces.single { kind.isInstance(it.surface) }
@@ -56,7 +46,7 @@ class SmoothNeighbourMoveTest {
     fun theBandsBesideAreMadeReadyOnceForEveryStepOfADrag() {
         // Each step of a drag moves the band from the body as it was: the bands beside it are made ready to be carried
         // at the first step, its wall run on with them, and each step after carries them from there.
-        val body = bottle()
+        val body = turnedBottle()
         val band = body.faces.single { it.surface is BSplineSurface }.name
         val readied = MoveWork.sidesReadied
         val first = Shells.moveFace(body, band, MOVE).orThrow()
@@ -72,7 +62,7 @@ class SmoothNeighbourMoveTest {
     fun aBandBesideIsCarriedOnceForEachDistanceAsked() {
         // The trial moves of one move, and a drag that comes back to where it was, ask a side carried as far again:
         // it is carried once and kept.
-        val body = bottle()
+        val body = turnedBottle()
         val band = body.faces.single { it.surface is BSplineSurface }.name
         val carried = MoveWork.sidesCarried
         val first = Shells.moveFace(body, band, MOVE).orThrow()
@@ -102,44 +92,7 @@ class SmoothNeighbourMoveTest {
         other !== band && band.edges.any { it in other.edges && smoothAlong(it, band, other, Tolerance.DEFAULT) }
     }
 
-    /**
-     * The bottle: a floor of radius [RADIUS], a cylinder up to [SHOULDER], a cubic band that leaves the cylinder upright
-     * and runs into the cone at [NECK] along the cone's own slope, the cone up to the flat top.
-     */
-    private fun bottle(): Body {
-        val (foot, neck, top) = listOf(Vec2(RADIUS, SHOULDER), Vec2(NECK_RADIUS, NECK), Vec2(TOP_RADIUS, HEIGHT))
-        val slope = (top - neck).let { it * (1.0 / it.length) }
-        val band = BSplineCurve(
-            3,
-            listOf(0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0),
-            listOf(foot, foot + Vec2(0.0, REACH), neck - slope * REACH, neck).map { Vec3(it.x, it.y, 0.0) },
-        )
-        val outline = listOf(
-            Segment.LineTo(Vec2(RADIUS, 0.0)),
-            Segment.LineTo(foot),
-            Segment.CurveTo(neck, band),
-            Segment.LineTo(top),
-            Segment.LineTo(Vec2(0.0, HEIGHT)),
-            Segment.LineTo(Vec2(0.0, 0.0)),
-        )
-        return Solids.revolve(
-            Profile(ProfileLoop.Path(Vec2(0.0, 0.0), outline)),
-            Frame.WORLD,
-            Axis2(Vec2(0.0, 0.0), Vec2(0.0, 1.0)),
-            2 * PI,
-            "bottle",
-        )
-            .orThrow()
-    }
-
     private companion object {
-        const val RADIUS = 30.0
-        const val SHOULDER = 20.0
-        const val NECK_RADIUS = 20.0
-        const val NECK = 35.0
-        const val TOP_RADIUS = 14.0
-        const val HEIGHT = 60.0
-        const val REACH = 5.0
         const val MOVE = 0.05
         const val STEPS = 4
 

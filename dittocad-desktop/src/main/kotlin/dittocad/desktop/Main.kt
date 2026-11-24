@@ -321,7 +321,7 @@ private fun runningBuild(): String = runCatching {
 /** The counts of [drawing]'s surface as they are when asked, where it draws on a surface of its own. */
 private fun surfaceCounts(drawing: Any?): () -> SurfaceCounts = {
     (drawing as? ModelSurface).let {
-        SurfaceCounts(it?.presented ?: 0, it?.skipped ?: 0, it?.asked ?: SurfaceAsked(), it?.presentMode ?: "")
+        SurfaceCounts(it?.presented ?: 0, it?.skipped ?: 0, it?.asked ?: SurfaceAsked(), it?.presentMode ?: "", it?.presentTimes)
     }
 }
 

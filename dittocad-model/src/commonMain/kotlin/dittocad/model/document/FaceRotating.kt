@@ -44,13 +44,13 @@ fun Part.rotatingFace(rotation: FaceRotation, element: ElementId?): Part {
 fun Feature.rotatedTo(rotation: FaceRotation): Feature {
     val held = rotationsHeld
     val last = held.indexOfLast { it.face == rotation.face }.takeIf {
-        it >= 0 && held[it].about == rotation.about &&
-            held[it].body == rotation.body
+        it >= 0 && held[it].about.sameAxisAs(rotation.about) && held[it].body == rotation.body
     }
     val next = when {
         last == null -> held + rotation
         isNothing(rotation.angle) -> held.filterIndexed { index, _ -> index != last }
-        else -> held.mapIndexed { index, old -> if (index == last) rotation else old }
+        // The axis stays as it was first picked: the same line picked another way changes nothing stored.
+        else -> held.mapIndexed { index, old -> if (index == last) rotation.copy(about = old.about) else old }
     }
     return holding(next)
 }

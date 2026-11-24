@@ -3,6 +3,9 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CenterFocusStrong
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.OpenWith
+import androidx.compose.material.icons.outlined.Rotate90DegreesCcw
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.runtime.Composable
@@ -16,26 +19,56 @@ import androidx.compose.ui.platform.testTag
 import dittocad.code.units.Dimension
 
 /**
- * The move tool in the inspector while it is open, whatever is selected: its Apply and Cancel with their keys, what it
- * moves, and where one thing alone stands, its location and its rotation, each typed as any value is (owner,
- * 2026-11-18: rotation is not location). Never its origin, which Set origin sets on
- * the model, nothing moved. Move: Point to point, a point and where it goes. Rotate: Pick axis, a line on the model to
- * rotate about. Scale, for one volume alone: the factor it grows by about its origin.
+ * The move tool in the inspector while it is open, whatever is selected: one mode at a time, Move, Rotate or Scale,
+ * chosen by its toggle (or Space), then its Apply and Cancel, what it moves, and that mode's own values and picks alone.
+ * Move: where one thing alone stands, its location, and Point to point, a point and where it goes. Rotate: its rotation
+ * (rotation is not location), Pick axis, a line on the model to rotate about, and Pick pivot. Scale, for one volume alone:
+ * the factor it grows by about its origin. Never its origin, which Set origin sets on the model, nothing moved.
  */
 @Composable
 internal fun MoveToolInspector(session: Session, tool: MoveTool) {
-    ToolHead(session, OpenTool.Move(tool))
+    ToolHead(session, OpenTool.Move(tool)) { MoveModes(session, tool) }
     ReadOnlyRow(MOVING, tool.movers.joinToString { session.moverName(it) }.ifEmpty { NOTHING_PICKED })
-    tool.movers.singleOrNull()?.let { StandingFields(session, it) }
+    val one = tool.movers.singleOrNull()
     when (tool.handle) {
-        ToolHandle.MOVE -> InspectorButtons { WaitAction(tool, POINT_TO_POINT, Icons.Outlined.Timeline, Waiting.POINTS) }
-        ToolHandle.ROTATE -> InspectorButtons {
-            WaitAction(tool, PICK_AXIS, Icons.Outlined.Straighten, Waiting.AXIS)
-            WaitAction(tool, PICK_PIVOT, Icons.Outlined.CenterFocusStrong, Waiting.PIVOT)
+        ToolHandle.MOVE -> {
+            one?.let { StandingFields(session, it, rotation = false) }
+            InspectorButtons { WaitAction(tool, POINT_TO_POINT, Icons.Outlined.Timeline, Waiting.POINTS) }
         }
-        ToolHandle.SCALE -> (tool.movers.singleOrNull() as? Mover.Volume)?.let { ScaleField(session, it) }
+        ToolHandle.ROTATE -> {
+            one?.let { StandingFields(session, it, location = false) }
+            InspectorButtons {
+                WaitAction(tool, PICK_AXIS, Icons.Outlined.Straighten, Waiting.AXIS)
+                WaitAction(tool, PICK_PIVOT, Icons.Outlined.CenterFocusStrong, Waiting.PIVOT)
+            }
+        }
+        ToolHandle.SCALE -> (one as? Mover.Volume)?.let { ScaleField(session, it) }
     }
     if (tool.movers.size == 1) InspectorButtons { WaitAction(tool, SET_ORIGIN_TITLE, Icons.Outlined.MyLocation, Waiting.ORIGIN) }
+}
+
+/** The move tool's modes as one toggle, the one shown lit, each with its keys in its tooltip. */
+@Composable
+private fun MoveModes(session: Session, tool: MoveTool) {
+    val keys = LocalKeys.current
+    val modes = session.handlesOf(tool).map { Mode(it.title, it.icon, withKeys(it.title, keys(it.command))) }
+    ModeToggle(modes, tool.handle.title, Modifier.testTag(TOOL_PANEL)) { title ->
+        session.openMove(ToolHandle.entries.first { it.title == title })
+    }
+}
+
+/** What each mode of the move tool is drawn with, as its command is. */
+private val ToolHandle.icon: ImageVector get() = when (this) {
+    ToolHandle.MOVE -> Icons.Outlined.OpenWith
+    ToolHandle.ROTATE -> Icons.Outlined.Rotate90DegreesCcw
+    ToolHandle.SCALE -> Icons.Outlined.OpenInFull
+}
+
+/** The command that opens the move tool in each mode, whose keys its toggle's tooltip names. */
+private val ToolHandle.command: String get() = when (this) {
+    ToolHandle.MOVE -> MoveCommands.MOVE
+    ToolHandle.ROTATE -> MoveCommands.ROTATE
+    ToolHandle.SCALE -> MoveCommands.SCALE
 }
 
 /** The action that has [tool] wait for [waiting] on the model, shown not offered while it waits for it already. */
@@ -50,18 +83,25 @@ internal fun StandingFields(session: Session, selection: Selection) {
     mover?.let { StandingFields(session, it) }
 }
 
-/** Where [mover] stands: its location, three lengths, and its rotation, three angles, X then Y then Z. */
+/**
+ * Where [mover] stands: its location, three lengths, and its rotation, three angles, X then Y then Z; only the
+ * [location] or only the [rotation] where the move tool shows one mode.
+ */
 @Composable
-internal fun StandingFields(session: Session, mover: Mover) {
+internal fun StandingFields(session: Session, mover: Mover, location: Boolean = true, rotation: Boolean = true) {
     // Read through derived state, so an edit elsewhere composes this again only where it changes what stands here.
     val standing by remember(session, mover) { derivedStateOf(structuralEqualityPolicy()) { session.standingOf(mover) } }
-    val (location, rotation) = standing ?: return
+    val (at, turned) = standing ?: return
     val values = session.evaluation.parameters.inScope
-    XyzField(LOCATION_ROW, location, expressionCheck(values, Dimension.LENGTH)) { axis, written ->
-        session.dragTo(null, listOf(Change(Target.Location(mover, axis), written)))
+    if (location) {
+        XyzField(LOCATION_ROW, at, expressionCheck(values, Dimension.LENGTH)) { axis, written ->
+            session.dragTo(null, listOf(Change(Target.Location(mover, axis), written)))
+        }
     }
-    XyzField(ROTATION_ROW, rotation, expressionCheck(values, Dimension.ANGLE)) { axis, written ->
-        session.dragTo(null, listOf(Change(Target.Rotation(mover, axis), written)))
+    if (rotation) {
+        XyzField(ROTATION_ROW, turned, expressionCheck(values, Dimension.ANGLE)) { axis, written ->
+            session.dragTo(null, listOf(Change(Target.Rotation(mover, axis), written)))
+        }
     }
 }
 

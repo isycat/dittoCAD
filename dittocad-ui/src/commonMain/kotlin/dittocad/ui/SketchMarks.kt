@@ -10,8 +10,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
@@ -109,9 +107,14 @@ fun ConstraintMarks(session: Session, camera: () -> Camera, width: Int, height: 
                 shape = MaterialTheme.shapes.extraSmall,
                 color = if (item == mode.hovered || picked) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
                 modifier = Modifier.offset { IntOffset(x, y) }.size(MARK).testTag("$CONSTRAINT_MARK:${mark.index}")
-                    .onPointerEvent(PointerEventType.Enter) { mode.hovered = item }
-                    .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == item) mode.hovered = null }
-                    .onPointerEvent(PointerEventType.Press) { mode.pick(item, adding = it.keyboardModifiers.addsToSelection) },
+                    .pointerPresses(item) { step ->
+                        when (step.kind) {
+                            StepKind.ENTER -> mode.hovered = item
+                            StepKind.EXIT -> if (mode.hovered == item) mode.hovered = null
+                            StepKind.PRESS -> mode.pick(item, adding = step.keyboardModifiers.addsToSelection)
+                            else -> Unit
+                        }
+                    },
             ) {
                 Box(Modifier.padding(MARK_PADDING)) { Icon(mark.kind.icon, mark.kind.title, tint = tint) }
             }

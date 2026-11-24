@@ -16,6 +16,7 @@ import dittocad.model.document.HandleNames
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.SnapLink
+import dittocad.model.document.lastRotationAbout
 import dittocad.model.document.locatedAt
 import dittocad.model.document.locationsHeld
 import dittocad.model.document.rotatedTo
@@ -126,7 +127,7 @@ private fun Feature.turnedAbout(
     val origin = own.point(line.origin)
     val direction = own.direction(line.direction).normalized()
     val about = RotationAxis.Fixed(listOf(origin.x, origin.y, origin.z), listOf(direction.x, direction.y, direction.z))
-    val last = rotationsHeld.lastOrNull { it.face == owner.face }?.takeIf { it.about == about && it.body == owner.body }
+    val last = lastRotationAbout(owner.face, about, owner.body)
     val from = last?.let { evaluateExpression(it.angle, reached.parameters).valueOrNull() }
         ?.let { if (it.dimension == Dimension.ANGLE) it.value else return null } ?: 0.0
     return rotatedTo(FaceRotation(owner.face, about, writes.angle(from + angle), owner.body))

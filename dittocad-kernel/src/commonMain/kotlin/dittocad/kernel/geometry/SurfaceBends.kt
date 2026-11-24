@@ -5,6 +5,7 @@ import dittocad.kernel.math.BoxTree
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.ceil
+import kotlin.math.sqrt
 
 /**
  * How sharply a B-spline surface bends, as a search for where it meets another surface asks: at each of a spread of
@@ -15,8 +16,23 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
     /** How sharply the surface bends at [point], no number where the net folds there; [closing] where the net closes to that point. */
     class Bend(val point: Vec3, val bend: Double, val closing: Boolean)
 
-    /** Those of the spread where the net does not close to a point, each standing for the surface about it; without bound at a fold. */
-    private val bends: List<Bend> = sampled.filterNot { it.closing }
+    /**
+     * Those of the spread where the net does not close to a point, each standing for the surface about it: their points
+     * number by number, and their bends, without bound at a fold. Kept as numbers, not as the bends read: a spread of
+     * tens of thousands to a surface, on many surfaces in one search, filled the memory a test may take.
+     */
+    private val xs: DoubleArray
+    private val ys: DoubleArray
+    private val zs: DoubleArray
+    private val values: DoubleArray
+
+    init {
+        val open = sampled.filterNot { it.closing }
+        xs = DoubleArray(open.size) { open[it].point.x }
+        ys = DoubleArray(open.size) { open[it].point.y }
+        zs = DoubleArray(open.size) { open[it].point.z }
+        values = DoubleArray(open.size) { open[it].bend }
+    }
 
     /** The points the net closes to, each once, however many of the spread a side of the net brings to it. */
     val closings: List<Vec3> = sampled.filter { it.closing }.fold(emptyList()) { kept, at ->
@@ -24,12 +40,23 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
     }
 
     /** The spread in a tree: the few near a point are found without measuring to every one, thousands on a file's surface. */
-    private val tree = BoxTree(bends.map { Aabb(it.point, it.point) }, DoubleArray(bends.size) { unbounded(bends[it].bend) })
+    private val tree =
+        BoxTree(List(values.size) { pointAt(it).let { p -> Aabb(p, p) } }, DoubleArray(values.size) { unbounded(values[it]) })
 
     /** The sharpest bend at any of them. */
-    private val sharpest: Double = bends.maxOfOrNull { unbounded(it.bend) } ?: Double.POSITIVE_INFINITY
+    private val sharpest: Double = values.maxOfOrNull { unbounded(it) } ?: Double.POSITIVE_INFINITY
 
     private fun unbounded(bend: Double) = if (bend.isNaN()) Double.POSITIVE_INFINITY else bend
+
+    private fun pointAt(at: Int) = Vec3(xs[at], ys[at], zs[at])
+
+    /** How far the point of the spread [at] lies from [p]. */
+    private fun distance(at: Int, p: Vec3): Double {
+        val x = xs[at] - p.x
+        val y = ys[at] - p.y
+        val z = zs[at] - p.z
+        return sqrt(x * x + y * y + z * z)
+    }
 
     /**
      * A bound taken for the principal curvatures of the surface's points within [reach] of [p]: the most among those
@@ -47,9 +74,8 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
         // A node all of whose points lie beyond reach, or nearer the closing point than [clear], holds none that stand.
         val holds = { box: Aabb -> nearest(box, p) <= near && (closing == null || farthest(box, closing) >= clear) }
         val most = tree.largest(p, near, holds) { at ->
-            val point = bends[at].point
-            val stands = point.distanceTo(p) <= near && (closing == null || point.distanceTo(closing) >= clear)
-            if (stands) unbounded(bends[at].bend) else Double.NaN
+            val stands = distance(at, p) <= near && (closing == null || distance(at, closing) >= clear)
+            if (stands) unbounded(values[at]) else Double.NaN
         }
         val towards = closing?.let { towards(it, p, reach, bendNear) }
         return maxOf(most ?: if (towards == null) sharpest else 0.0, towards ?: 0.0) * BEND_MARGIN
@@ -67,8 +93,8 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
             closings.any { it.distanceTo(p) <= near } -> fits(Double.POSITIVE_INFINITY)
             fitting(sharpest) -> true
             else -> {
-                val standing = { at: Int -> bends[at].point.distanceTo(p) <= near }
-                val fails = tree.any(p, near, fitting) { at -> standing(at) && !fitting(unbounded(bends[at].bend)) }
+                val standing = { at: Int -> distance(at, p) <= near }
+                val fails = tree.any(p, near, fitting) { at -> standing(at) && !fitting(unbounded(values[at])) }
                 !fails && tree.any(p, near, { false }, standing)
             }
         }

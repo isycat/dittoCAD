@@ -29,9 +29,12 @@ import java.util.concurrent.TimeUnit
  * showing. A JVM that shows its model this way does not use [Offscreen].
  */
 class SurfaceView(private val surface: Component) {
-    private val watch = SlowFrames()
+    private val watch = SlowFrames { driver.waitingSince to frames }
+
+    /** The thread frames are made on, once it is. */
+    @Volatile private var frames: Thread? = null
     private val thread = Executors.newSingleThreadExecutor {
-        Thread(it, "kool").apply {
+        Thread(it, "kool").also { frames = it }.apply {
             isDaemon = true
             // What a frame throws is told with its trace, never lost: the driver goes on to the next frame (report 398).
             setUncaughtExceptionHandler { _, thrown ->
@@ -85,7 +88,13 @@ class SurfaceView(private val surface: Component) {
      * off the calling thread, unless it draws as the frame shown last does in the same place. [shown] is called from
      * that thread once the frame is presented, where it is the first of its scene to be.
      */
-    fun show(frame: ModelFrame, at: Rectangle? = null, shown: () -> Unit = {}) = driver.show(Shown(frame, at, shown))
+    fun show(frame: ModelFrame, at: Rectangle? = null, shown: () -> Unit = {}) = driver.show(Shown(frame, at, shown, System.nanoTime()))
+
+    /** When each frame reached the surface, and when the window gave what it shows: what the pace check measures. */
+    val presentTimes = PresentTimes()
+
+    /** When the frame being presented was begun on the frames' thread. */
+    private var began = 0L
 
     /** Whether the warm-up was asked for and is not done yet: it is done when the surface first shows. */
     @Volatile private var warmPending = false
@@ -184,6 +193,7 @@ class SurfaceView(private val surface: Component) {
     private fun present(shown: Shown): Boolean {
         if (!showing()) return false
         warmIfPending()
+        began = System.nanoTime()
         return watch.over { presentOn(shown) }.also { presented ->
             if (presented) {
                 tries = TRIES
@@ -234,6 +244,10 @@ class SurfaceView(private val surface: Component) {
             backend?.isLastFramePresented != false
         }.also { if (!it) return false }
         stats?.count(driver.changeInterval)
+        // A state presented again, as the window was moved or a present was refused, was not given anew: it is timed from
+        // when it was begun again, not from when the window first gave it, which counted a still view as a late frame.
+        presentTimes.record(System.nanoTime(), if (shown.presented) began else shown.given, began)
+        shown.presented = true
         if (shown.frame.scene !== scene) {
             scene = shown.frame.scene
             shown.shown()
@@ -323,7 +337,10 @@ class SurfaceView(private val surface: Component) {
     }
 
     /** A frame and where on the surface it is shown. */
-    private class Shown(val frame: ModelFrame, val at: Rectangle?, val shown: () -> Unit)
+    private class Shown(val frame: ModelFrame, val at: Rectangle?, val shown: () -> Unit, val given: Long) {
+        /** Whether it has been presented once already. */
+        var presented = false
+    }
 }
 
 /**
@@ -332,23 +349,62 @@ class SurfaceView(private val surface: Component) {
  * a drag presented nothing for 30 s once, and nothing said why). It watches from a thread of its own that sleeps between
  * looks, and writes once a frame.
  */
-private class SlowFrames {
+private class SlowFrames(private val waiting: () -> Pair<Long, Thread?>) {
     /** The thread making a frame, and when it began, in nanoseconds; null between frames. */
     @Volatile private var making: Pair<Thread, Long>? = null
 
+    /**
+     * Where the frame being made stood each time it was looked at, past [SAMPLE_AFTER_MILLIS], where the JVM is started
+     * with -Ddittocad.stallWatch=true: what a frame slower than [TOLD_MILLIS] is told with. Guarded by this.
+     */
+    private val samples: HashMap<String, Int>? = if (System.getProperty(STALL_WATCH) == "true") HashMap() else null
+    private var told = 0
+
     init {
         Thread({
-            var told: Pair<Thread, Long>? = null
+            var slowTold: Pair<Thread, Long>? = null
+            var looked = 0L
             while (true) {
-                Thread.sleep(LOOK_MILLIS)
+                Thread.sleep(if (samples != null) SAMPLE_MILLIS else LOOK_MILLIS)
                 val now = making
-                if (now != null && now !== told && System.nanoTime() - now.second > SLOW_SECONDS * NANOS) {
-                    told = now
+                val took = now?.let { System.nanoTime() - it.second } ?: 0L
+                if (now != null && samples != null && took > SAMPLE_AFTER_MILLIS * NANOS_PER_MILLI) {
+                    val at = now.first.stackTrace.take(SAMPLED_FRAMES).joinToString(" < ")
+                    synchronized(this) { if (making === now) samples.merge(at, 1, Int::plus) }
+                }
+                if (now == null && samples != null) heldWhileWaiting()
+                val slow = now != null && took > SLOW_SECONDS * NANOS
+                if (slow && now !== slowTold && System.nanoTime() - looked > NANOS) {
+                    slowTold = now
+                    looked = System.nanoTime()
                     System.err.println("dittoCAD: a frame has taken over $SLOW_SECONDS s; its thread is at:")
-                    now.first.stackTrace.forEach { System.err.println("    at $it") }
+                    checkNotNull(now).first.stackTrace.forEach { System.err.println("    at $it") }
                 }
             }
         }, "slow frames").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Where the frames' thread stood while a state waited past [SAMPLE_AFTER_MILLIS] and no frame was being made: what
+     * held it, told as the frame is begun. A hover's frame was presented 0.85 s after the window gave it on the RC
+     * buggy, made in under 15 ms (2026-11-24).
+     */
+    private val held = HashMap<String, Int>()
+    private var heldSince = 0L
+
+    private fun heldWhileWaiting() {
+        // Asked as the view is still being made, the driver is not there yet.
+        val (since, frames) = runCatching(waiting).getOrNull() ?: return
+        if (since == 0L || frames == null || System.nanoTime() - since < SAMPLE_AFTER_MILLIS * NANOS_PER_MILLI) return
+        val at = frames.stackTrace.take(SAMPLED_FRAMES).joinToString(" < ")
+        synchronized(this) {
+            if (making != null) return
+            if (heldSince != since) {
+                held.clear()
+                heldSince = since
+            }
+            held.merge(at, 1, Int::plus)
+        }
     }
 
     /** The frame being made now, if any: for how long, and where its thread stands. */
@@ -360,12 +416,38 @@ private class SlowFrames {
 
     /** Runs [frame], watched. */
     fun <T> over(frame: () -> T): T {
-        making = Thread.currentThread() to System.nanoTime()
+        val began = Thread.currentThread() to System.nanoTime()
+        making = began
         try {
             return frame()
         } finally {
-            making = null
+            synchronized(this) {
+                making = null
+                tell(began.second)
+            }
         }
+    }
+
+    /** Prints where a frame that began at [began] stood, where it took over [TOLD_MILLIS] and few have been told. */
+    private fun tell(began: Long) {
+        val samples = samples ?: return
+        if (held.isNotEmpty()) {
+            val waited = (began - heldSince) / NANOS_PER_MILLI
+            if (waited > TOLD_MILLIS && told < MOST_TOLD) {
+                told++
+                println("stall watch, the model's frame: begun $waited ms after its state was given, ${held.values.sum()} looks")
+                held.entries.sortedByDescending { it.value }.take(TOLD_PLACES).forEach { (at, count) -> println("    $count x $at") }
+            }
+            held.clear()
+            heldSince = 0L
+        }
+        val millis = (System.nanoTime() - began) / NANOS_PER_MILLI
+        if (millis > TOLD_MILLIS && told < MOST_TOLD) {
+            told++
+            println("stall watch, the model's frame: $millis ms on the GPU's thread, ${samples.values.sum()} looks")
+            samples.entries.sortedByDescending { it.value }.take(TOLD_PLACES).forEach { (at, count) -> println("    $count x $at") }
+        }
+        samples.clear()
     }
 
     private companion object {
@@ -374,6 +456,17 @@ private class SlowFrames {
         const val NANOS = 1_000_000_000L
         const val NANOS_PER_MILLI = 1_000_000L
         const val SHOWN_FRAMES = 12
+        const val STALL_WATCH = "dittocad.stallWatch"
+
+        /** How often a frame being made is looked at, once it has taken [SAMPLE_AFTER_MILLIS]. */
+        const val SAMPLE_MILLIS = 5L
+        const val SAMPLE_AFTER_MILLIS = 20L
+
+        /** A frame slower than this is told, [MOST_TOLD] of them at most, each by its [TOLD_PLACES] places looked at most. */
+        const val TOLD_MILLIS = 60L
+        const val MOST_TOLD = 30
+        const val TOLD_PLACES = 6
+        const val SAMPLED_FRAMES = 25
     }
 }
 

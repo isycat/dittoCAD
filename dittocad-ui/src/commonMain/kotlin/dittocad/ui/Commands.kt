@@ -305,7 +305,7 @@ object Commands {
             it.exporting = Exporting(it.session)
         },
         Command(SETTINGS, "Settings", FILE, Icons.Outlined.Settings) { it.openSettings() },
-        Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.document?.canUndo == true }) { it.document?.undo() },
+        Command(UNDO, "Undo", EDIT, Icons.AutoMirrored.Outlined.Undo, available = { it.document?.undoes == true }) { it.document?.undo() },
         Command(REDO, "Redo", EDIT, Icons.AutoMirrored.Outlined.Redo, available = { it.document?.canRedo == true }) { it.document?.redo() },
         // One copy and paste for the whole app, each kind pasted in the edit context it was copied in; text being
         // typed copies and pastes as text.
@@ -444,8 +444,8 @@ object Commands {
             Icons.Outlined.Edit,
             // On the menu of anything with an edit context, opening it as a double click does (owner report 293).
             forSelection = true,
-            available = { it.onPart { session -> opening(session, session.view.selection) != null } },
-        ) { workspace -> workspace.session.let { session -> opening(session, session.view.selection)?.invoke() } },
+            available = { it.onPart(::editable) },
+        ) { workspace -> editing(workspace.session)?.invoke() },
         Command(
             RENAME,
             "Rename",

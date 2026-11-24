@@ -65,12 +65,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -1054,6 +1052,7 @@ private fun ElementRow(session: Session, row: ListRow.OfElement) {
         if (problem == null) Icons.Outlined.Category else Icons.Outlined.ErrorOutline,
         if (problem == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         toggle,
+        failed = problem,
         opens = { session.view.enter(element.id) },
         takes = Into(element.id),
         relation = relation,
@@ -1168,6 +1167,7 @@ private fun VolumeRow(session: Session, row: ListRow.OfVolume, said: State<Pair<
         tint,
         toggle,
         iconWord = wordOf(feature, way),
+        failed = problem,
         opens = opens,
         takes = takes,
         relation = relation,
@@ -1449,6 +1449,8 @@ private fun TreeRow(
     tint: Color,
     toggle: () -> Unit,
     iconWord: String? = null,
+    // What failed, said in full by the row's icon's tooltip where its icon marks a failure.
+    failed: String? = null,
     opens: (() -> Unit)? = null,
     // The row it is as a place to carry rows into.
     takes: Into? = null,
@@ -1501,53 +1503,48 @@ private fun TreeRow(
                 if (takes != null && !carried) carry?.stands(takes, it.boundsInWindow())
                 if (carries && !carried) carry?.row(stands, it.boundsInWindow())
             }
-            .pointerInput(stands, row.depth, gutter) {
+            .pointerSteps(Triple(stands, row.depth, gutter)) { step ->
                 val deadZone = CARRY_DEAD_ZONE.toPx()
                 val arrowEnd = (ROW_PADDING + leadOf(row.depth, gutter)).toPx()
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        when (event.type) {
-                            PointerEventType.Enter -> session.view.pointing = stands
-                            PointerEventType.Exit -> if (session.view.pointing == stands) session.view.pointing = null
-                            // The right button picks the row, keeping the rows picked with it, and opens the menu for
-                            // them where the pointer is.
-                            // On the fold arrow, a press is the arrow's, no press on the row (report 656).
-                            PointerEventType.Press -> if (row.fold != null && event.changes.first().position.x < arrowEnd) {
-                                Unit
-                            } else if (event.buttons.isSecondaryPressed) {
-                                if (stands !in session.view.selection.rows) session.view.select(stands)
-                                event.changes.forEach { it.consume() }
-                                menu(origin + event.changes.first().position)
-                            } else {
-                                val at = event.changes.first().uptimeMillis
-                                again = lastPress?.let { at - it <= doubleClick } == true
-                                toggling = event.keyboardModifiers.let { it.isCtrlPressed || it.isMetaPressed }
-                                ranging = event.keyboardModifiers.isShiftPressed
-                                lastPress = at
-                                wasSelected = session.view.selection == stands
-                                pressedAt = event.changes.first().position
-                            }
-                            // Pulled past the dead zone, the row is carried with the pointer; what it stands for goes
-                            // where it is let go.
-                            PointerEventType.Move -> pressedAt?.takeIf { carries && carry != null }?.let { from ->
-                                val change = event.changes.first()
-                                val pulled = change.position - from
-                                if (carry?.carried != stands && pulled.getDistance() > deadZone) carry?.take(stands)
-                                if (carry?.carried == stands) {
-                                    change.consume()
-                                    carry.pull(pulled, origin + change.position)
-                                }
-                            }
-                            PointerEventType.Release -> {
-                                pressedAt = null
-                                if (carry?.carried == stands) {
-                                    event.changes.forEach { it.consume() }
-                                    carry.letGo()
-                                }
-                            }
+                when (step.kind) {
+                    StepKind.ENTER -> session.view.pointing = stands
+                    StepKind.EXIT -> if (session.view.pointing == stands) session.view.pointing = null
+                    // The right button picks the row, keeping the rows picked with it, and opens the menu for
+                    // them where the pointer is.
+                    // On the fold arrow, a press is the arrow's, no press on the row (report 656).
+                    StepKind.PRESS -> if (row.fold != null && step.position.x < arrowEnd) {
+                        Unit
+                    } else if (step.buttons.isSecondaryPressed) {
+                        if (stands !in session.view.selection.rows) session.view.select(stands)
+                        step.consume()
+                        menu(origin + step.position)
+                    } else {
+                        val at = step.uptimeMillis
+                        again = lastPress?.let { at - it <= doubleClick } == true
+                        toggling = step.keyboardModifiers.let { it.isCtrlPressed || it.isMetaPressed }
+                        ranging = step.keyboardModifiers.isShiftPressed
+                        lastPress = at
+                        wasSelected = session.view.selection == stands
+                        pressedAt = step.position
+                    }
+                    // Pulled past the dead zone, the row is carried with the pointer; what it stands for goes
+                    // where it is let go.
+                    StepKind.MOVE -> pressedAt?.takeIf { carries && carry != null }?.let { from ->
+                        val pulled = step.position - from
+                        if (carry?.carried != stands && pulled.getDistance() > deadZone) carry?.take(stands)
+                        if (carry?.carried == stands) {
+                            claim()
+                            carry.pull(pulled, origin + step.position)
                         }
                     }
+                    StepKind.RELEASE -> {
+                        pressedAt = null
+                        if (carry?.carried == stands) {
+                            step.consume()
+                            carry.letGo()
+                        }
+                    }
+                    else -> Unit
                 }
             }
             .graphicsLayer { translationY = if (carried) carry.by.y else 0f }
@@ -1607,7 +1604,10 @@ private fun TreeRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowLead(row.depth, row.fold, toggle)
-        Icon(icon, iconWord, Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
+        val kindIcon = @Composable {
+            Icon(icon, iconWord, Modifier.padding(horizontal = 6.dp).size(ROW_ICON).testTag(ROW_KIND_ICON), tint = tint)
+        }
+        if (failed == null) kindIcon() else HoverTooltip(tooltip = { Tip(failed) }, content = kindIcon)
         content()
     }
 }

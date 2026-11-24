@@ -250,28 +250,19 @@ internal fun sameRadius(a: Annotation, b: Annotation.Radius): Boolean {
 
 /**
  * Sets the number [size] stands for, of extrusion [feature], or the literal of code volume [feature]'s script, to
- * [expression]. Where the number is a parameter and a plain value is typed, the link is kept: the parameter is set,
- * where [feature] alone reads it; else the number is set and the heads-up place says it no longer follows it. A locked
- * parameter is neither set nor left: the heads-up place says it is locked.
+ * [expression], as written: what the box holds is what the number is (owner, 2026-11-24). An expression that reads a
+ * parameter follows it; a plain value typed over one that did is the feature's own, the parameter left as it is, and
+ * the heads-up place says the number no longer follows it. Dragging the size's handle sets the parameter instead.
  */
 internal fun Session.setDrivenSize(feature: FeatureId, size: DrivenSize, expression: String) {
     size.drive?.let { drive ->
         drivenSetting(drive, expression)?.let { setControl(feature, drive.control.id, it) }
         return
     }
-    val parameter = size.expression.trim().takeIf { name -> part.parameters.any { it.name == name } }
+    val parameters = part.parameters.map { it.name }.toSet()
+    val followed = parseMaths(size.expression).valueOrNull()?.readNames().orEmpty().filter { it in parameters }
     val plain = parseMaths(expression).valueOrNull()?.readNames()?.isEmpty() == true
-    if (parameter != null && plain) {
-        if (parameter in lockedParameters()) {
-            view.unlockOffer = Unlocking.OfParameter(parameter)
-            return
-        }
-        if (evaluation.owns(feature, parameter, part)) {
-            setParameter(parameter, expression)
-            return
-        }
-        view.announce("${size.label} no longer follows $parameter")
-    }
+    if (followed.isNotEmpty() && plain) view.announce("${size.label} no longer follows ${followed.joinToString(" and ")}")
     update(feature) {
         val target = size.half?.let(Target::Half) ?: HandleName.ORIGIN.indexOf(size.label).takeIf { it >= 0 }?.let(Target::Origin)
             ?: Target.Size(SizeField.entries.first { field -> field.label == size.label })

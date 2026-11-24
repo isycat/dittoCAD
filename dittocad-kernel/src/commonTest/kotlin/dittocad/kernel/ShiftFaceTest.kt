@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.MoveWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
@@ -12,6 +13,7 @@ import kotlin.math.acos
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 /** A face carried whole across its body, the faces round it meeting it anew: a hole moved across its plate, or made wider. */
 class ShiftFaceTest {
@@ -31,6 +33,21 @@ class ShiftFaceTest {
         val axis = (moved.hole().surface as Cylinder).frame.origin
         assertEquals(30.0, axis.x, 1e-9)
         assertEquals(15.0, axis.y, 1e-9)
+    }
+
+    /**
+     * The faces a file's solid holds in places of their own are carried one after another from the solid as read, and
+     * each step of a drag of the last carries the ones before it again: a face carried as before is the body made before.
+     */
+    @Test
+    fun aFaceCarriedAgainAsBeforeIsTheBodyMadeBefore() {
+        val plate = holed()
+        val first = Shells.shiftFace(plate, plate.hole().name, Vec3(10.0, -5.0, 0.0)).orThrow()
+        val begun = MoveWork.begun
+        assertSame(first, Shells.shiftFace(plate, plate.hole().name, Vec3(10.0, -5.0, 0.0)).orThrow())
+        assertEquals(begun, MoveWork.begun, "nothing moved again")
+        val further = Shells.shiftFace(plate, plate.hole().name, Vec3(11.0, -5.0, 0.0)).orThrow()
+        assertEquals(31.0, (further.hole().surface as Cylinder).frame.origin.x, 1e-9, "carried further, it goes further")
     }
 
     @Test

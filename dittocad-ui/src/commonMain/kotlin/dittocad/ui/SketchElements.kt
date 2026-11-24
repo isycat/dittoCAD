@@ -17,8 +17,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,9 +62,14 @@ fun SketchElementRows(session: Session, sketch: FeatureId, indent: Dp) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT).testTag("$SKETCH_ELEMENT_ROW:${line.item}")
                 .background(if (picked) colors.secondaryContainer else Color.Transparent, MaterialTheme.shapes.small)
-                .onPointerEvent(PointerEventType.Enter) { mode.hovered = line.item }
-                .onPointerEvent(PointerEventType.Exit) { if (mode.hovered == line.item) mode.hovered = null }
-                .onPointerEvent(PointerEventType.Press) { mode.pick(line.item, adding = it.keyboardModifiers.addsToSelection) },
+                .pointerPresses(line.item) { step ->
+                    when (step.kind) {
+                        StepKind.ENTER -> mode.hovered = line.item
+                        StepKind.EXIT -> if (mode.hovered == line.item) mode.hovered = null
+                        StepKind.PRESS -> mode.pick(line.item, adding = step.keyboardModifiers.addsToSelection)
+                        else -> Unit
+                    }
+                },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Spacer(Modifier.width(indent))

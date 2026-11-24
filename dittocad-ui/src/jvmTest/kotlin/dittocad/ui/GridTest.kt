@@ -23,6 +23,32 @@ class GridTest {
 
     private fun stepOf(camera: Camera): Double = gridOf(camera).let { (it.reach / LINES) }
 
+    /**
+     * Looked at from below the ground, a box standing on it low in the view, the line of sight through the middle meeting
+     * the ground near the eye: the grid shows all the way to where the box stands, not only round where that line meets
+     * the ground (owner, 2026-11-24: a grid of small cells near the eye that stopped short of the box read as a second
+     * plane somewhere else, and the right one came back only once the view was turned further down).
+     */
+    @Test
+    fun fromBelowTheGroundTheGridReachesWhereTheModelStands() {
+        val footprint =
+            listOf(Vec3(0.0, 0.0, 0.0), Vec3(80.0, 0.0, 0.0), Vec3(0.0, 40.0, 0.0), Vec3(80.0, 40.0, 0.0), Vec3(40.0, 20.0, 0.0))
+        for (pitch in listOf(-0.3, -0.4, -0.5, -0.6)) {
+            for (yaw in listOf(0.3, 1.0, 2.2)) {
+                val camera = Camera(target = Vec3(40.0, 20.0, 60.0), distance = 250.0, yaw = yaw, pitch = pitch)
+                assertTrue(camera.eye.z < 0, "the eye is below the ground: ${camera.eye}")
+                val grid = gridOf(camera)
+                footprint.filter { point -> camera.project(point, size.first, size.second)?.pixel?.let { inView(it.x, it.y) } == true }
+                    .forEach { point ->
+                        val shown = grid.shownAt(point)
+                        assertTrue(shown >= SHOWN, "pitch $pitch, yaw $yaw: the grid shows $shown at $point, where the box stands")
+                    }
+            }
+        }
+    }
+
+    private fun inView(x: Double, y: Double) = x in 0.0..size.first.toDouble() && y in 0.0..size.second.toDouble()
+
     /** Two cameras at one place looking one way, one turning about a point near it, one about a point far off. */
     @Test
     fun theSameViewHasTheSameGridHoweverItWasComeTo() {
@@ -77,3 +103,6 @@ class GridTest {
         const val FRAMES = 1000
     }
 }
+
+// How much of the grid at least shows where the model stands.
+private const val SHOWN = 0.5f

@@ -20,6 +20,13 @@ class PointerRateCheckTest {
     }
 
     @Test
+    fun aSlowerRunHeldBackTurnedTheViewInFewerFramesAndComposedAsMuchForEach() {
+        // ed649af's install, trained for its start: the slower run turned the view in 126 frames, the faster in 330, and
+        // each turn composed the picked face's sizes, its handles and the two together once (124 and 327 each).
+        assertNull(grewWithRate(motion(380, 126, hoverLooks = 149, handed = 543), motion(981, 330, hoverLooks = 181, handed = 596), SCREEN))
+    }
+
+    @Test
     fun compositionsForEachEventAreGrowthWhateverTheFramesTurned() {
         assertNotNull(grewWithRate(motion(1260, 400), motion(1260 * 2, 410), SCREEN))
     }

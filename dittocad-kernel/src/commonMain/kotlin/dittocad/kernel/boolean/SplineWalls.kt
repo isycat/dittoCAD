@@ -15,6 +15,8 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.over
 import kotlin.math.abs
+import kotlin.math.log2
+import kotlin.math.roundToInt
 
 /** Faces, some laid on [walls]: surfaces each made of pieces a file wrote apart and that close on themselves together. */
 internal class SplineWalls(val faces: List<Face>, val walls: Set<Surface>)
@@ -192,6 +194,20 @@ fun Body.runOnReach(distance: Double): Double {
     while (reach / 2 >= abs(distance) * RUN_PAST && reach / 2 >= most / RUN_LEAST) reach /= 2
     return reach
 }
+
+/**
+ * How far a move goes, the way [distance] goes, before a move past it runs the B-spline walls beside its face on further
+ * than [distance]'s does ([runOnReach]): every move up to there moves the face on the same walls, and shares what is
+ * worked out of them; a move past there works it out anew. Without end where the walls run on the most already.
+ */
+fun Body.runOnFurtherPast(distance: Double): Double {
+    val reach = runOnReach(distance)
+    val way = if (distance < 0.0) -1.0 else 1.0
+    return way * if (reach >= bounds.size.length * RUN_ON) Double.POSITIVE_INFINITY else reach / RUN_PAST
+}
+
+/** How many reaches a B-spline wall may run on to ([runOnReach]): the most, and each halving of it down to the least. */
+internal val RUN_ON_REACHES = log2(RUN_LEAST).roundToInt() + 1
 
 /** How many times a solid's size a B-spline wall runs on past where its file ends it, at most. */
 private const val RUN_ON = 4.0

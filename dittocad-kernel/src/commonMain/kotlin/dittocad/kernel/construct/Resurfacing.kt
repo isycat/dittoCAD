@@ -238,6 +238,8 @@ internal class Resurfacing(
     /** Whether the move leaves [face] on its surface. */
     private fun stays(face: Face): Boolean = surfaces.getValue(face) == face.surface
 
+    private val seams = SeamCorners(facesOf::getValue, facesAt::getValue, { edgesAt.getValue(it) }, ::stays, surfaces::getValue, tolerance)
+
     private val vertices: Map<Vertex, Vertex> = body.vertices.associateWith { vertex ->
         val splitting = move.flips && depth < LEVELS
         when {
@@ -409,7 +411,7 @@ internal class Resurfacing(
         }
 
     /** The body with each of [flips] given up for the edge the faces at its ends meet on ([EdgeFlips]), and those edges. */
-    private fun flipped(flips: List<Edge>): Pair<Body, Set<Edge>> = EdgeFlips(body, flips, ::meetingOf).let { it.result() to it.made }
+    private fun flipped(flips: List<Edge>) = EdgeFlips(body, flips, ::meetingOf, tolerance).let { it.result() to it.made }
 
     /** The change that closes the edges [collapsing] finds to points, or else takes out a corner's column that sinks ([sinkingChange]). */
     private fun reshaping(): Change? = collapsing().takeIf { it.isNotEmpty() }?.let(::collapse) ?: sinkingChange() ?: partingChange()
@@ -621,11 +623,12 @@ internal class Resurfacing(
     }
 
     /**
-     * Where [faces] meet, unmoved and moved: found from [edge]'s middle, and from between its moved corners.
+     * Where [faces] meet, unmoved and moved: found from [edge]'s middle, and from between its moved corners
+     * ([TouchingCorners.flipMeeting]).
      */
     private fun meetingOf(faces: List<Face>, edge: Edge): Pair<Vec3, Vec3> {
         val moved = (vertices.getValue(edge.startVertex).position + vertices.getValue(edge.endVertex).position) / 2.0
-        return meetingOf(faces.map { it.surface }, edge.midpoint) to meetingOf(faces.map(surfaces::getValue), moved)
+        return touching.flipMeeting(faces, edge.midpoint, moved, ::meetingOf)
     }
 
     private fun meetingOf(on: List<Surface>, near: Vec3): Vec3 {
@@ -694,7 +697,7 @@ internal class Resurfacing(
     private fun meeting(vertex: Vertex): Vec3 {
         val faces = facesAt.getValue(vertex)
         val found = within(
-            touching.corner(vertex, faces) ?: alongKept(vertex) ?: meeting(faces, vertex.position),
+            touching.corner(vertex, faces) ?: alongKept(vertex) ?: seams.corner(vertex) ?: meeting(faces, vertex.position),
             vertex.position,
         )
         // Settled on the far crossing of the edge between two that stay: the near one on the corner's side is taken.
@@ -978,8 +981,8 @@ internal class Resurfacing(
     private fun kept(edge: Edge, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? = if (edge.isClosed && edge.curve.period == null) {
         Triple(edge.curve, edge.start, edge.end).takeIf { start.distanceTo(edge.startVertex.position) <= tolerance.linear }
     } else {
-        // A file's straight edge written as a B-spline runs on past its ends as the line it is.
-        listOfNotNull(edge.curve, straight(edge.curve, tolerance)).firstNotNullOfOrNull { kept ->
+        // A file's straight edge written as a B-spline runs on past its ends as the line it is, and a seam as its surface's.
+        listOfNotNull(edge.curve, straight(edge.curve, tolerance), seams.of(edge)).firstNotNullOfOrNull { kept ->
             spanOf(kept, start, end, edge.isClosed, tolerance).takeIf { (curve, from, to) ->
                 from < to && curve.point(from).distanceTo(start) <= tolerance.linear && curve.point(to).distanceTo(end) <= tolerance.linear
             }

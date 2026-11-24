@@ -87,8 +87,7 @@ class ValueKeysTest {
         onModel("Distance").press(Key.Enter)
         waitForIdle()
         onNodeWithTag(SIZE_EDITOR).assertDoesNotExist()
-        assertEquals("25 mm", sample.part.parameters.single { it.name == "thickness" }.expression, "Enter takes it and closes the editor")
-        assertEquals("thickness", distance(), "into the parameter the distance follows")
+        assertEquals("25 mm", distance(), "Enter takes it and closes the editor")
         onNodeWithTag(APP_ROOT).assertIsFocused()
     }
 

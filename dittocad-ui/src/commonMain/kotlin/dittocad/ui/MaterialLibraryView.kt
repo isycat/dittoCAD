@@ -30,9 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,13 +111,8 @@ private fun SavedRow(library: MaterialLibrary, saved: SavedMaterial, pick: () ->
         Row(
             Modifier.fillMaxWidth().height(ROW_HEIGHT).clip(MaterialTheme.shapes.small).testTag("$MATERIAL_SAVED:${saved.name}")
                 .clickable(onClick = pick)
-                .pointerInput(saved.name) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) menu = true
-                        }
-                    }
+                .pointerPresses(saved.name) { step ->
+                    if (step.kind == StepKind.PRESS && step.buttons.isSecondaryPressed) menu = true
                 }
                 .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

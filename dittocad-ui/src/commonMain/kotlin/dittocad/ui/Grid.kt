@@ -14,6 +14,7 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.tan
 
 /** A grid's lines about [apart] pixels apart and [lineWidth] wide, in [line], its X axis in [xAxis], its Y axis in [yAxis]. */
@@ -41,6 +42,10 @@ internal class Grids {
      * Its spacing hangs only on how far the camera is from the ground along the line of sight through the middle of the
      * view ([groundDepth]), so turning about where that line meets the ground keeps it, and the same view, however it
      * was come to, has the same grid. It fades from where that line meets the ground, or, looking up, the eye's foot.
+     *
+     * [RINGS] rings of coarser lines round it reach a hundred times as far over the ground, whatever the view: where that line
+     * meets the ground near the eye, as looking up at a model from below, the first ring's lines alone stopped well short
+     * of the model and read as a second ground somewhere else (owner, 2026-11-24).
      */
     fun of(framing: Framing, style: GridStyle, frame: Transform = Transform.IDENTITY): GridLines {
         val (camera, width, height) = framing
@@ -50,7 +55,8 @@ internal class Grids {
         val centre = meets?.let { origin + direction * it } ?: Vec3(origin.x, origin.y, 0.0)
         val step = gridStep(camera, height, style.apart, groundDepth(origin, direction))
         val drawnFrom = frame.inverse()
-        val lattice = Lattice(Vec3(floor(centre.x / step) * step, floor(centre.y / step) * step, 0.0), step, style, drawnFrom)
+        val start = Vec3(floor(centre.x / step) * step, floor(centre.y / step) * step, 0.0)
+        val lattice = Lattice(start, step, style, drawnFrom)
         val lines = made?.takeIf { it.first == lattice }?.second ?: linesOf(lattice).also {
             made = lattice to it
             linesMade++
@@ -67,13 +73,23 @@ internal class Grids {
 internal fun groundDepth(origin: Vec3, direction: Vec3): Double = abs(origin.z) / maxOf(abs(direction.z), LEVEL)
 
 /**
- * Where a grid's lattice starts on the world's ground ([start]), how far apart its lines are, its style, and how the
- * world is carried to where the model is drawn ([drawnFrom]): all its lines depend on.
+ * Where a grid's lattice starts on the world's ground ([start]), how far apart its lines are, its style, how the world
+ * is carried to where the model is drawn ([drawnFrom]): all its lines depend on.
  */
 private data class Lattice(val start: Vec3, val step: Double, val style: GridStyle, val drawnFrom: Transform)
 
-private fun linesOf(lattice: Lattice): List<GridLine> {
-    val (start, step, style, drawnFrom) = lattice
+/** Each ring's lines, the first's first: a ring's lattice starts where the first's does, to its own spacing. */
+private fun linesOf(lattice: Lattice): List<GridLine> = (0 until RINGS).flatMap { level ->
+    val spread = GridLines.RING.toDouble().pow(level)
+    val step = lattice.step * spread
+
+    // The first ring's start, to whole steps of this ring's: as the centre itself is, a step of the first ring being a
+    // whole share of this ring's.
+    fun to(at: Double) = floor((at / lattice.step).roundToLong().toDouble() / spread) * step
+    ringOf(Vec3(to(lattice.start.x), to(lattice.start.y), 0.0), step, lattice.style, lattice.drawnFrom, level)
+}
+
+private fun ringOf(start: Vec3, step: Double, style: GridStyle, drawnFrom: Transform, level: Int): List<GridLine> {
     val (x0, y0) = start.x to start.y
     val (line, xAxis, yAxis) = Triple(style.line, style.xAxis, style.yAxis)
     val reach = step * LINES
@@ -90,8 +106,8 @@ private fun linesOf(lattice: Lattice): List<GridLine> {
     return (-LINES..LINES).flatMap { k ->
         val (x, y) = x0 + k * step to y0 + k * step
         listOf(
-            GridLine(at(x, y0 - reach), at(x, y0 + reach), colour(x, yAxis, k + (x0 / step).roundToInt())),
-            GridLine(at(x0 - reach, y), at(x0 + reach, y), colour(y, xAxis, k + (y0 / step).roundToInt())),
+            GridLine(at(x, y0 - reach), at(x, y0 + reach), colour(x, yAxis, k + (x0 / step).roundToInt()), level),
+            GridLine(at(x0 - reach, y), at(x0 + reach, y), colour(y, xAxis, k + (y0 / step).roundToInt()), level),
         )
     }
 }
@@ -128,4 +144,8 @@ private const val GRAZING = 1e-9
 
 // How far off level, as the sine of the angle, a line of sight is taken as tilted at least: about a degree.
 private const val LEVEL = 0.02
+
+// The rings a grid is drawn in, the last reaching a hundred times as far as the first: so it reaches the ground far off
+// however near the eye the view's middle meets it, and the same for every view, so turning makes no lines.
+private const val RINGS = 3
 private const val MIN_STEP = 1e-6

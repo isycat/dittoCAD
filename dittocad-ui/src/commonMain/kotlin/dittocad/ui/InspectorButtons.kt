@@ -160,3 +160,61 @@ const val RELINK_TITLE = "Link again"
 const val HIDE_TITLE = "Hide"
 const val SHOW_TITLE = "Show"
 const val ISOLATE_TITLE = "Isolated view"
+
+/** One of a [ModeToggle]'s modes: its [title], its [icon], and the [tip] its tooltip says, keys and all. */
+data class Mode(val title: String, val icon: ImageVector, val tip: String = title)
+
+/**
+ * A tool's modes side by side, joined as one control, [chosen] filled in the accent: a click on another switches the tool
+ * to it. Each says its word and its icon, its keys in its tooltip alone (owner, 2026-11-20: no key in a label).
+ */
+@Composable
+fun ModeToggle(modes: List<Mode>, chosen: String, modifier: Modifier = Modifier, choose: (String) -> Unit) {
+    val colours = MaterialTheme.colorScheme
+    Row(
+        modifier
+            .padding(top = 10.dp, bottom = 4.dp)
+            .height(ACTION_HEIGHT)
+            .border(1.dp, colours.outlineVariant, MaterialTheme.shapes.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        modes.forEach { mode -> HoverTooltip(tooltip = { Tip(mode.tip) }) { ModeChip(mode, mode.title == chosen) { choose(mode.title) } } }
+    }
+}
+
+@Composable
+private fun ModeChip(mode: Mode, chosen: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val colours = MaterialTheme.colorScheme
+    val tint = when {
+        chosen -> colours.onPrimaryContainer
+        hovered -> colours.onSurface
+        else -> colours.onSurfaceVariant
+    }
+    Row(
+        Modifier
+            .testTag("$MODE_TAG:${mode.title}")
+            .height(ACTION_HEIGHT)
+            .background(
+                when {
+                    chosen -> colours.primaryContainer
+                    hovered -> colours.surfaceVariant
+                    else -> colours.surface
+                },
+                MaterialTheme.shapes.small,
+            )
+            .hoverable(interaction)
+            .pointerTarget()
+            .clickable(interaction, indication = null, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(mode.icon, null, Modifier.size(ACTION_ICON), tint = tint)
+        Text(mode.title, style = MaterialTheme.typography.labelMedium, color = tint)
+    }
+}
+
+/** Tags each of a [ModeToggle]'s modes, followed by its title. */
+const val MODE_TAG = "mode"

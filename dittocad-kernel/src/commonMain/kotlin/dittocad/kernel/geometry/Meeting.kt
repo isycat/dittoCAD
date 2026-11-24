@@ -55,8 +55,46 @@ internal fun IntersectionCurve.runsOnPast(p: Vec3, within: Double): Boolean =
  */
 internal fun Surface.joined(p: Vec3, q: Vec3): Boolean = splineBase?.let { it.joined(parameters(p), parameters(q)) } ?: true
 
+/**
+ * The curve's point in the plane through [near] square to [direction], or null where Newton's method does not
+ * settle. Both signed distances and the plane's are linear to first order, so it converges quadratically wherever
+ * the surfaces cross. Its steps follow each spline's sheet from [beside] ([Sheet]), and a point they settle on is
+ * taken where it lies on each surface as its nearest over the whole spread says: else, past a border where the
+ * nearest jumps between a thread's turns, they are taken again over the whole spread. Each step searching each
+ * spline's whole spread was a tenth of MiniSB's clash search.
+ */
+internal fun Meeting.projection(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3? {
+    val drawnOn = drawn?.second
+    return projectionOnSheets(
+        near,
+        direction,
+        OnSheets(
+            beside,
+            from.takeIf {
+                drawnOn === first
+            },
+            from.takeIf { drawnOn === second },
+        ),
+    )?.point
+}
+
+/** [Meeting.pieceCurvature] between [p] and [q], each surface's nearest point to each searched for over its whole spread. */
+internal fun Meeting.pieceCurvature(p: Vec3, q: Vec3): Double? = pieceCurvature(OnSheets(p), OnSheets(q))
+
+/** As [Surface.joined], the nearest points taken where the parameters each point is given with are known, on a spline. */
+private fun Surface.joined(p: Pair<Vec3, Vec2?>, q: Pair<Vec3, Vec2?>): Boolean {
+    val (atP, atQ) = p.second to q.second
+    return if (this is BSplineSurface && atP != null && atQ != null) joined(atP, atQ) else joined(p.first, q.first)
+}
+
 /** Whether neither surface's nearest point jumps a gap between [p] and [q]: past it the curve is another, on another slope. */
 internal fun Meeting.joined(p: Vec3, q: Vec3): Boolean = first.joined(p, q) && second.joined(p, q)
+
+/**
+ * A point of a curve where two surfaces meet, with its parameters on each that is a spline where they are known
+ * ([first] on the first surface, [second] on the second): the sheet of each the curve is followed along.
+ */
+internal class OnSheets(val point: Vec3, val first: Vec2? = null, val second: Vec2? = null)
 
 /** Where two surfaces meet: what every branch of their curve asks of both at once. */
 internal class Meeting(val first: Surface, val second: Surface) {
@@ -89,11 +127,15 @@ internal class Meeting(val first: Surface, val second: Surface) {
     /**
      * A proven bound on the curvature of the curve between its points [p] and [q], or null where the surfaces cannot
      * be shown to cross all along it, the piece may bend by more than [PIECE_BEND], or a surface's nearest point jumps
-     * a gap between them. The curvature vector lies across the curve, its share along each surface's normal that
+     * a gap between them, taken on the sheet each point's parameters on a spline say where they are known. The curvature vector lies across the curve, its share along each surface's normal that
      * surface's normal curvature, so it is at most the sum of the surfaces' curvatures over the sine of their crossing
      * angle; that sine changes no faster than the normals turn.
      */
-    fun pieceCurvature(p: Vec3, q: Vec3): Double? {
+    fun pieceCurvature(p: OnSheets, q: OnSheets): Double? = bendBetween(p.point, q.point)?.takeIf {
+        first.joined(p.point to p.first, q.point to q.first) && second.joined(p.point to p.second, q.point to q.second)
+    }
+
+    private fun bendBetween(p: Vec3, q: Vec3): Double? {
         val chord = p.distanceTo(q)
         val middle = (p + q) * HALF
         val bounded = { bending: Double ->
@@ -105,31 +147,29 @@ internal class Meeting(val first: Surface, val second: Surface) {
         val about = chord * (1.0 + HALF)
         val curvature = bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord))
             ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about))
-        return curvature?.takeIf { joined(p, q) }
+        return curvature
     }
 
     /**
-     * The curve's point in the plane through [near] square to [direction], or null where Newton's method does not
-     * settle. Both signed distances and the plane's are linear to first order, so it converges quadratically wherever
-     * the surfaces cross. Its steps follow each spline's sheet from [beside] ([Sheet]), and a point they settle on is
-     * taken where it lies on each surface as its nearest over the whole spread says: else, past a border where the
-     * nearest jumps between a thread's turns, they are taken again over the whole spread. Each step searching each
-     * spline's whole spread was a tenth of MiniSB's clash search.
+     * As [projection], from a point of the curve [beside] whose parameters on each spline are known, giving the point
+     * with its own: steps from those follow the sheet the curve is on. A surface that lies on itself along a line, as a
+     * coil whose turns touch, has two sheets there, and a point within the tolerance of both has its nearest on either.
      */
-    fun projection(near: Vec3, direction: Vec3, beside: Vec3 = near, from: Vec2? = null): Vec3? =
-        drawn?.let { (formed, surface) -> overParameters(formed, surface, Aim(near, direction, beside, from)) }
-            ?: alongSheets(near, direction, beside)
-            ?: settled(near, inPlane(near, direction))
+    fun projectionOnSheets(near: Vec3, direction: Vec3, beside: OnSheets): OnSheets? = drawn?.let { (formed, surface) ->
+        overParameters(formed, surface, Aim(near, direction, beside.point, if (surface === first) beside.first else beside.second))
+            ?.let { found -> if (surface === first) OnSheets(found.point, found.uv, null) else OnSheets(found.point, null, found.uv) }
+    } ?: alongSheets(near, direction, beside) ?: settled(near, inPlane(near, direction))?.let(::OnSheets)
 
     /** Whether either surface is a B-spline, whose nearest point is searched for over its spread. */
     private val splined = first is BSplineSurface || second is BSplineSurface
 
     /** The curve's point in the plane through [near] square to [direction] by steps along each spline's sheet from [beside], as [projection] takes it. */
-    private fun alongSheets(near: Vec3, direction: Vec3, beside: Vec3): Vec3? = if (splined) {
-        settled(
-            near,
-            inPlane(near, direction, Sheet(first, beside, kept = false)::at, Sheet(second, beside, kept = false)::at),
-        )?.takeIf(::settledOnBoth)
+    private fun alongSheets(near: Vec3, direction: Vec3, beside: OnSheets): OnSheets? = if (splined) {
+        val (onFirst, onSecond) = Sheet(first, beside.point, kept = false, beside.first) to
+            Sheet(second, beside.point, kept = false, beside.second)
+        settled(near, inPlane(near, direction, onFirst::at, onSecond::at))?.takeIf(::settledOnBoth)?.let {
+            OnSheets(it, onFirst.uv, onSecond.uv)
+        }
     } else {
         null
     }
@@ -158,7 +198,7 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * surface where a step in space asks for its nearest point. Null where a step leaves the surface's own parameters
      * or none settles: past a border the surface is its slope carried on, which its parameters do not draw.
      */
-    private fun overParameters(formed: Surface, surface: Surface, aim: Aim): Vec3? {
+    private fun overParameters(formed: Surface, surface: Surface, aim: Aim): OnParameters? {
         val base = checkNotNull(surface.splineBase)
         val (near, direction) = aim.near to aim.direction
         val steps = generateSequence((aim.from ?: surface.parameters(aim.beside)) to Double.MAX_VALUE) { (uv, _) ->
@@ -178,9 +218,12 @@ internal class Meeting(val first: Surface, val second: Surface) {
                 (surface as? OffsetSurface)?.known(p, uv)
                 // The point's parameters are these: its normal, asked for next, is not searched for.
                 (surface as? BSplineSurface)?.parametersNear(p, uv, SETTLED * (1.0 + p.largestComponent))
-                p
+                OnParameters(p, uv)
             }
     }
+
+    /** A point of the curve found over a surface's parameters, with them. */
+    private class OnParameters(val point: Vec3, val uv: Vec2)
 
     /**
      * Where a point of the curve is sought: in the plane through [near] square to [direction], from [beside], a point
@@ -243,8 +286,11 @@ internal class Meeting(val first: Surface, val second: Surface) {
      * One surface's sheet of the distance a Newton search follows from [start]: a spline's nearest point searched for from
      * the last one's, the first from the whole spread; any other surface's in closed form.
      */
-    private class Sheet(private val surface: Surface, start: Vec3, private val kept: Boolean = true) {
-        private var at: Vec2? = (surface as? BSplineSurface)?.parameters(start)
+    private class Sheet(private val surface: Surface, start: Vec3, private val kept: Boolean = true, from: Vec2? = null) {
+        private var at: Vec2? = (surface as? BSplineSurface)?.let { from ?: it.parameters(start) }
+
+        /** The parameters of the last point asked about, on a spline. */
+        val uv: Vec2? get() = at
 
         /**
          * The gradient of the surface's signed distance at [p], and the distance. Where [kept], the parameters found are

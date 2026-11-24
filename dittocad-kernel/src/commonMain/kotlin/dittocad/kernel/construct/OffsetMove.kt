@@ -28,6 +28,7 @@ import dittocad.kernel.geometry.offset
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.remembered
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import kotlin.math.abs
@@ -45,6 +46,25 @@ internal class OffsetMove(
     override val merges: Boolean = false,
 ) : SurfaceMove {
     override fun distanceOf(face: Face): Double = distances(face)
+
+    /**
+     * The B-spline edges carried along a face ([carried]), each with the face and how far: a move asks one each time it
+     * places a corner at either end of it and again for the edge itself, about a dozen times a move of a file's face
+     * whose curved neighbours are carried with it, each a nearest point searched for at every one of hundreds of points.
+     */
+    private val carriedCurves = HashMap<Carrying, BSplineCurve?>()
+
+    /**
+     * A curve carried along a surface, the way it faces, so far: the same curve and surface, not ones alike, for each
+     * holds what its searches last found. Faces made anew for each try of a move stand on the same surfaces.
+     */
+    private class Carrying(val curve: BSplineCurve, val surface: Surface, val forward: Boolean, val distance: Double) {
+        override fun equals(other: Any?): Boolean = other is Carrying && other.curve === curve && other.surface === surface &&
+            other.forward == forward && other.distance.equals(distance)
+
+        override fun hashCode(): Int = ((curve.points.size * HASH + surface::class.hashCode()) * HASH + forward.hashCode()) * HASH +
+            distance.hashCode()
+    }
 
     /** The radius [face]'s surface has once moved, where it has one that the move takes towards nothing. */
     private fun radiusOf(face: Face): Double? {
@@ -202,6 +222,12 @@ internal class OffsetMove(
      * that goes there, within the tolerance; null where its control points cannot follow so.
      */
     private fun carried(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? =
+        carriedCurves.remembered(Carrying(curve, face.surface, face.forward, distance).also { MoveWork.edgesAsked++ }) {
+            MoveWork.edgesCarried++
+            followedOn(curve, face, distance)
+        }
+
+    private fun followedOn(curve: BSplineCurve, face: Face, distance: Double): BSplineCurve? =
         curve.carriedRunOn(distance, tolerance) { piece ->
             piece.followed({ t -> face.normalAt(piece.point(t)) * distance }, tolerance.linear)
         }
@@ -224,6 +250,7 @@ internal class OffsetMove(
         const val ACROSS = 1.0
         const val CORNER = 3
         const val HALF = 0.5
+        const val HASH = 31
         const val CROSSING_STEPS = 12
     }
 }

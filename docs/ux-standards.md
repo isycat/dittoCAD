@@ -62,10 +62,10 @@ planes, lines and points. It is not a history of things done to that stuff.
   is about, its distance), what it is made of, what it is linked to, and any change to those: these live on the element
   they belong to and are edited in its inspector. A move is the element's location changing; a face's rotation is an
   attribute of the element the face belongs to; a delete is the element going.
-- **A value typed keeps its link.** A plain value typed into a size a named parameter drives, in its arrow's field or
-  the inspector, sets that parameter where the element alone reads it, so the link stays. Where others read it too,
-  it stays as it is and the element's own number is set; the heads-up place then says the size no longer follows it.
-  Nothing drops a link silently.
+- **The box holds what the size is.** Text typed into a size's box, in its arrow's field or the inspector, is the
+  size as written (owner, 2026-11-24): an expression that reads a parameter follows it, and a plain value typed over
+  one that did unlinks the size, the parameter left as it was, locked or not. The heads-up place says the size no
+  longer follows it, so nothing drops a link silently. Dragging the size's handle is what sets a drivable parameter.
 - **The set of element kinds is closed.** The kinds an element can be are pinned by `ElementKindsTest`
   (dittocad-model): exactly the kinds of 2026-11-15, which the owner confirmed were all fine. Adding a kind fails that
   test until the owner has agreed to it and it is listed here, under [Element kinds](#element-kinds), with the reason
@@ -293,7 +293,9 @@ click on the button's corner round the mark (14 dp; the report of 2026-11-17, th
 
 - **Each way is a command of its own**, with its name ("Plane from 3 points"), its icon, and its own rebindable key;
   the palette (Ctrl+Space) lists each one. Its tooltip, its palette row and its menu row name the keys that reach it:
-  its own, or its tool's key and then its letter in the menu, "P, F" (owner report 627; HoldInputsTest).
+  its own, or its tool's key and then its letter in the menu, "P F" (owner report 627; HoldInputsTest). Keys pressed one
+  after another are written with a space between them, never a comma, which would read as separate shortcuts (owner,
+  2026-11-24): "L C", not "L, C".
 - **Every way can be chosen, whatever is picked.** An every-way menu's rows never move, vanish or grey out (the
   layout never shifts); the first row the picks place is lit. Each method of an inferred tool is chosen in the tool. A way chosen whose picks place it is placed at once. A way chosen
   whose picks are not all there opens as an operation ([§11](#11-tools-open-set-up-show-confirm)), what is picked
@@ -533,9 +535,15 @@ to, an extrusion, mirror or script waiting for a face, a sweep or pattern waitin
 feature open in its own context (a fillet just made, a feature opened to edit). While one is open (ToolPanelTest):
 
 - **Its panel shows**, whatever is selected, nothing included, and opens where the inspector was folded. Its head names
-  the tool, says in a line what it waits for, and offers **Apply (Enter)** and **Cancel (Escape)**, each named with the
-  keys bound to it now. Apply is shown, not offered, while there is nothing to apply yet (a pick still to make), so the
+  the tool, says in a line what it waits for (nothing, while it waits for no pick), and offers **Apply** and
+  **Cancel**, each with the keys bound to it now in its tooltip alone. Apply is shown, not offered, while there is nothing to apply yet (a pick still to make), so the
   buttons never move.
+- **A tool with modes shows one mode at a time.** Its head is a toggle of its modes, side by side as one control,
+  the one it is in lit; a click on another switches the tool to it, still open, all it did kept, a pick the mode left
+  waited for let go of. Each mode shows its own values and picks alone. The move tool's modes are **Move** (location,
+  Point to point), **Rotate** (rotation, Pick axis, Pick pivot) and **Scale** where one volume alone is moved (its
+  factor); Set origin is in every mode. M, R and S open it in their mode, or switch it there; Space goes to the next
+  mode. Each mode's tooltip names its keys; no label or line of text does (ToolPanelTest).
 - **A face rotated is a rotation of the element it belongs to.** R on a flat face shows rings that tilt it about an axis
   picked (an edge, a round face's axis, a construction line) or its own axes; however often it is rotated, it holds one
   rotation per axis, an attribute of the feature that made the face, with no row of its own (report 616). A face no one
@@ -648,7 +656,12 @@ Already built, each held by its test:
 - a double click on a face, a vertex or a construction item selects what it belongs to whole, and a second one opens
   that, one edit context at a time: ClimbingTest (report 292). This holds for a face too: a double click on a face of
   what is not selected (a code block, a volume, a composite) selects it and opens nothing; only a double click on it once
-  selected opens the feature that made the face (report 647; owner, 2026-11-20);
+  selected opens the feature that made the face (report 647; owner, 2026-11-20). What a feature selected whole shows is
+  what stands of it in the edit context: its own faces there, and each face of an edge treatment after it (a fillet, a
+  chamfer, a corner, any blend) that lies between faces of its own, or that took one of its faces over whole; a blend
+  between its face and another feature's that is still there is not its. A face the edit context no longer has is never
+  selected or lit. An element selected whole shows its features' faces so: BlendsStandInTest (report 704; owner,
+  2026-11-24);
 - a double click on an edge selects its chain of linked edges: on through each corner while the next edge leaves it
   within 30° of the reference plane, that of a face next to the edge selected before, else of the edge's face the view
   sees more squarely; a box's face comes as one chain, its upright edges left out: EdgeChainTest (owner, 2026-11-16). A
@@ -725,12 +738,22 @@ Already built, each held by its test:
   zooms towards what is under the pointer (a volume, else the ground) as fast as that is far; the view's centre, which
   it orbits about and the view cube turns about, is what is at the middle of the view once a pan, zoom or turn is let
   go: ViewHoweverComeToTest, FlightTest.
+- **The pointer's rate never adds work** (owner, 2026-11-12, 2026-11-19 and 2026-11-24). The same motion costs the same
+  however often the mouse reports, from 500 to 40,000 times a second: hovering, dragging, panning, turning and the wheel
+  each do their work once a frame, the frame's last position (or its wheel turns added up) winning. The exe's pointer
+  pace hands the interface one move a frame at most; the interface follows the pointer only through its one input layer
+  (`pointerSteps`, `pointerPresses`, `taps`, `dragEachFrame`), which no other file can bypass: PointerInputRuleTest, PointerRateWorkTest (500 Hz against 40 kHz), and in the
+  exe the window check's pointer rate.
 - **The grid lies on the world's ground**, its red and green axes on the world's X and Y, wherever the part the view
   is drawn from stands (Support Wabeco looked sunk into a grid drawn through its first part; the RC buggy's grid turned
   as it loaded): GridOnWorldGroundTest. Its spacing hangs only on the distance from the camera to the grid's plane along
   the line of sight through the middle of the view, so orbiting about where that line meets the grid keeps it, and the
-  same view has the same grid however it was come to. A frame asks nothing of the model for the grid, and makes its
-  lines again only when the spacing or the cell it is centred in changes: GridTest.
+  same view has the same grid however it was come to. Rings of lines ten and a hundred times as far apart carry it a
+  hundred times as far, so it reaches the model however near the eye that line meets the ground (from below, a grid
+  of the first ring alone stopped short of the model and read as a second ground: owner, 2026-11-24). A frame asks
+  nothing of the model for the grid, and makes its lines again only when the spacing or the cell it is centred in
+  changes: GridTest. Being the ground, it shows over whatever lies behind the ground as the eye sees it, a model looked
+  up at from below included, and the model hides it only where the model is nearer: GridPictureTest.
   Every other preference kept between runs (which sizes a face shows, when handles show, edge smoothing, selection
   through objects) is in Settings, View, and not in the menu (report 499): WindowContentTest, ViewSettingsTest.
 - F12 (Report a bug) takes a screenshot of the window's own pixels, before anything opens over it, then a dialog shows
@@ -878,15 +901,30 @@ FileTypesOfferTest checks the bar stays one line high.
 
 **A label is never cut short** (owner, 2026-11-19). A menu row's title stays on one line, whole, and a menu is as wide as its
 widest row with its keys (`MenuRow`, MenuRowTest). No label of a row, in the settings, an inspector, a tool or a popup,
-ends in "…" or runs under what stands beside it. A row's label (`FieldLabel`, and a value row's label) takes the room its
-value leaves and wraps onto another line where it must. `LabelsWholeTest` checks every text of the settings and of the
-part's and document's inspectors.
+ends in "…" or runs under what stands beside it. A row's label (`FieldLabel`, `RowLabel`) stays on one line, whole: it
+never wraps (owner, 2026-11-24). `LabelsWholeTest` checks every text of the settings and of the part's and document's
+inspectors, and that every value row's label keeps one line.
 
 **A value stands at its row's end** (owner, 2026-11-19). A value's box (`ValueBox`, which every typed value uses) is as
 wide as its value needs, up to `VALUE_MOST`, past which what is typed scrolls in it; it stands at the right end of its
 row, and its number is set against the box's right side, so the values of a panel line up as numbers do. A count with
 buttons, as Decimals, stands at the end the same way. `LabelsWholeTest` checks the document's overlap threshold and
 decimals.
+
+**A value's box is as wide as its value, everywhere**. A value's box never fills
+its row and never stretches to its widest: it is as wide as what it holds needs, never narrower than `VALUE_LEAST` (room
+for a usual value and its unit) nor wider than `VALUE_MOST`. It is sized as it stood when it took the keyboard and does
+not resize while it is typed in, pointed at or selected. Every typed value, in the inspector, the settings and a box on
+the model, is laid out by one row (`ValueRow`): its label on one line, then its box at the row's end; no row sizes its
+box itself (`ValueRowsShareOneLayoutTest`). A box on the model is as wide as its label and value need, nothing more.
+
+**A value is typed in its own kind** (owner, 2026-11-24). A value's box writes and reads the kind of number it sets: an
+angle in degrees (°), a length in the length unit, a count or a scale as a plain number. A handle's box takes its kind
+from the handle (`Handle.dimension`): a ring's is an angle, never a length (`MoveToolTest`).
+
+**Typing back a value puts the model back** (owner, 2026-11-24). A value typed live that the model refuses can be
+undone by typing back the value the box opened with: the model stands as it did, nothing of the edit left to undo
+(`LiveValueEscapeTest`).
 
 **A link is text** (owner, 2026-11-19). What something links to (a sketch it follows, a face, a part) is named as a text
 link, in the link colour and underlined, never as a button. Cutting a link is an x icon at the row's end, named Unlink
@@ -947,8 +985,13 @@ A tool that makes or changes something from inputs (the cut, the move tool) has 
 5. **Confirmed by Enter or a click on Apply.** Never by filling its last input: what was set up from the selection
    still waits. What it made becomes **one** undo step, named as the action, and is selected. Enter with an input
    still missing does nothing.
-6. **Cancelled by Escape, a right click or a click on Cancel.** Everything it showed is taken back, no undo step is
-   left, and it closes, back to plain picking ([Open tools](#open-tools)). Undo while it is open cancels it.
+6. **Cancelled by Escape, a right click, a click on Cancel or Undo.** Everything it showed is taken back, no undo step
+   is left, and it closes, back to plain picking ([Open tools](#open-tools)). Undo (Ctrl+Z, its button, its menu row)
+   while a tool is open, a command waiting for its picks included, does exactly what Cancel does and undoes nothing
+   more: a person undoes what a tool shows as readily as what it made. A feature open in its own context makes each
+   change a step already, its making too: undo takes those back one at a time (each can be redone), and with none left
+   since it opened, leaves it. Undo is offered whenever a tool is open, an edit to undo or not, and its tooltip names
+   no step then (ToolPanelTest).
 7. **One at a time.** While a tool is open no other tool opens; its Enter and Escape win over the same keys
    elsewhere (Settings, Keys: "In a tool").
 
@@ -960,8 +1003,8 @@ The cut follows it (CutToolTest); the move tool follows it, with its handles as 
 9. **Never left open half done** (report 590). Going anywhere else while a tool is open (another
    edit context, a part or the document whole, another tab, another tool started from a key, a button or the palette) ends it first, by one path (`Session.leaveTool`): what it
    has to apply is applied, as clicking away from a move keeps it; one with nothing to apply yet, waiting for a pick, is
-   cancelled. Undo cancels a tool and lets go of a pick waited for; redo does the same, and keeps a feature open in its
-   context as it is. ToolLeavesTest goes through every tool and every way out.
+   cancelled. Undo cancels a tool (item 6); a handle's wait for a pick after an edit already made is let go of and
+   that edit undone (report 576); redo cancels a tool too, and keeps a feature open in its context as it is. ToolLeavesTest goes through every tool and every way out.
 10. **No fault reaches the user bare**. Whatever nothing
    else caught, on any thread, is logged whole, takes back what was under way (a drag, an open tool), and the tab's
    notice says what failed and where (`Workspace.caught`, FaultsTest).
@@ -1018,11 +1061,27 @@ has a test:
   models (a solid, construction geometry, a sketch, an element, Delete, a view command) is in it; those are on the
   toolbar, in hold menus, beside the selection, on their keys and in the palette (owner report 657).
 
-- **A list of items, each deleted on its own** (reports 584, 672). A list has a heading (a face's "Face changes").
+- **A list of items, each deleted on its own** (reports 584, 672). A list has a heading (a face's "Face adjustments").
   Each item is a bounded card, headed by its title in the title style (never grey caption text), with an icon alone
   to delete it at the title's end, named Delete by its tooltip; its own rows follow inside the card, and cards stand a
   clear gap apart, so where one ends and the next begins is plain. Every such list goes through `InspectorItem`
   (ImportedSolidTest, FaceAttributeItemsTest).
+- **A section heading reads as one** (report 672). Every heading in a panel (`Heading`) is bold, in the accent, larger
+  than any label, field or item title under it, with a rule above it, so where a section starts is plain wherever it
+  stands.
+- **Picks name what they belong to** (owner, 2026-11-24). One face, edge or vertex picked, or several on one volume, is
+  titled by what it is or how many, then "of" what it belongs to, a link that selects it ("3 edges of block"); never
+  "on 1 volume", never with no owner. A face picked shows its face adjustments too, each card's title linking its face.
+- **Every problem can be read wherever it shows** (report 694). The status line's count opens the list of problems,
+  each its failure card; a row's error icon and a marker on the model say the failure in full on their tooltips; the
+  inspector of what has a problem (the feature, its element, its volume) has its card at its foot. A problem found in
+  what a feature made is that feature's, the feature that made the face it is about, never the volume's first maker,
+  and its card says "Problem in", not "failed", where the feature was made.
+- **Enter edits what is picked** (owner, 2026-11-24). On what has an edit context Enter opens it; on what has none, as
+  a face, it opens the size of its first handle to type, as a tap on that handle does, which clicking off takes and
+  Escape puts back. It never answers with a message that Edit does not apply.
+- **Every menu is the app's** (owner, 2026-11-24). A menu the platform gives, as a text field's Cut, Copy, Paste and
+  Select all, works as the platform's does and is drawn in the app's menu colours (`PlatformMenus`), never white.
 - **One selector for one thing** (report 672). Choosing one of the part's things (a plane, an axis, a path) is one
   select field: it shows what is chosen, and its list holds every option, the chosen one ticked, and last, where the
   thing can be picked on the model, "Pick ... on the model", after which the field says it waits. No button beside it,
@@ -1101,12 +1160,12 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | 2 straight edges apart, not in one plane | Frame selection, Fillet, Chamfer, Create plane from ..., Create line from ... |
 | circle edge | Frame selection, Fillet, Chamfer, Line from circle, Point at centre, Plane of circle, Point along edge |
 | straight edge and vertex off it | Frame selection, Plane through line and point, Plane normal to line at point, Point at centroid, Line normal to line at point, Line parallel through point |
-| flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve |
-| 2 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
-| 2 parallel flat faces | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep |
-| 3 flat faces meeting | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut, Extrude, Revolve, Sweep |
-| cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
-| flat and cylindrical face | Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
+| flat face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Cut with this face, Move, Plane on face, Point at centroid, Sketch on it, Extrude, Cut, Sweep, Rotate, Create line from ..., Revolve |
+| 2 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make parallel, Swap roles, Line where 2 planes meet, Point at centroid, Cut, Create plane from ..., Extrude, Revolve, Sweep |
+| 2 parallel flat faces | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Link distance, Swap roles, Make coincident, Plane midway between 2 planes, Point at centroid, Cut, Create line from ..., Extrude, Revolve, Sweep |
+| 3 flat faces meeting | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move face, Point at centroid, Point where 3 planes meet, Cut, Extrude, Revolve, Sweep |
+| cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Select the element that made it, Fillet, Chamfer, Shell, Draft, Move, Line from cylinder, Point at centre, Cut, Create plane from ... |
+| flat and cylindrical face | Edit, Delete, Frame selection, Hide, Isolated view, Fillet, Chamfer, Shell, Draft, Move face, Rotate face, Make tangent, Swap roles, Point at centroid, Cut |
 | flat face and vertex | Frame selection, Hide, Isolated view, Plane parallel through point, Point at centroid, Line normal to plane at point |
 | construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Sketch on it, Plane offset from plane, Create line from ..., Create point from ... |
 | 2 construction planes meeting | Frame selection, Line where 2 planes meet, Create plane from ..., Create point from ... |

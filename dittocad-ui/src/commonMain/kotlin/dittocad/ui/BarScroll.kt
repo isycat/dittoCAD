@@ -31,10 +31,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -92,20 +90,19 @@ fun BoxScope.HorizontalScrollHints(state: ScrollableState, modifier: Modifier = 
     }
 }
 
-/** The wheel turned over a horizontal scrollable [state] scrolls it along, each notch as far as a vertical list's. */
-fun Modifier.wheelScrollsAlong(state: ScrollableState): Modifier = pointerInput(state) {
-    awaitPointerEventScope {
-        while (true) {
-            val event = awaitPointerEvent()
-            if (event.type != PointerEventType.Scroll) continue
-            val change = event.changes.first()
-            val delta = change.scrollDelta
-            // A vertical turn moves along; a sideways one, from a trackpad or a tilted wheel, as it is.
-            val along = if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) delta.y else delta.x
-            if (along != 0f && state.dispatchRawDelta(along * WHEEL_STEP) != 0f) change.consume()
-        }
+/**
+ * The wheel turned over a horizontal scrollable [state] scrolls it along, each notch as far as a vertical list's, once
+ * a frame for the turns of the frame; while it can scroll, the wheel is its alone.
+ */
+@Composable
+fun Modifier.wheelScrollsAlong(state: ScrollableState): Modifier =
+    pointerSteps(state, claimsWheel = state.canScrollForward || state.canScrollBackward) { step ->
+        if (step.kind != StepKind.SCROLL) return@pointerSteps
+        val delta = step.scrolled
+        // A vertical turn moves along; a sideways one, from a trackpad or a tilted wheel, as it is.
+        val along = if (kotlin.math.abs(delta.y) > kotlin.math.abs(delta.x)) delta.y else delta.x
+        if (along != 0f) state.dispatchRawDelta(along * WHEEL_STEP)
     }
-}
 
 // How far one notch of the wheel moves a row along, in pixels.
 private const val WHEEL_STEP = 48f

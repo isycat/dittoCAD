@@ -4,12 +4,15 @@ import dittocad.exchange.step.StepExport
 import dittocad.exchange.step.StepPart
 import dittocad.exchange.step.StepSolid
 import dittocad.exchange.step.StepSplit
+import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.BlendShape
 import dittocad.model.document.BodyId
 import dittocad.model.document.ImportedFeature
 import dittocad.model.exchange.assemblyOf
+import dittocad.viewport.EdgeKey
 import dittocad.viewport.SceneBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -77,6 +80,25 @@ class PartScopedIdsTest {
         assertNotEquals(solid, makerOf(theirs), "a face of another part is made by none of this part's features")
         assertNotEquals(solid, featureOf(Selection.Faces(listOf(theirs))))
         assertEquals(solid, makerOf(view.shown.faces.first { !ofAnotherPart(it.body) }))
+    }
+
+    /**
+     * A blend's edit context marks the faces of the part edited alone: another part's faces share its faces' names, as
+     * every imported box's do, and its bodies' faces were all looked over for each step of the blend's edit.
+     */
+    @Test
+    fun aBlendsContextMarksThePartEditedsFacesAlone() {
+        val session = opened()
+        val own = session.view.drawing.every.first { !ofAnotherPart(it.id) }
+        val faces = own.body.faces
+        val (a, b) = faces.first() to faces.first { other -> other !== faces.first() && other.edges.any { it in faces.first().edges } }
+        val edge = Blends.edgesBetween(own.body, a.name, b.name).first()
+        session.blend(Blended(listOf(EdgeKey(own.id, edge, setOf(a.name, b.name)))), BlendShape.CHAMFER)
+        val chamfer = session.part.features.last().id
+        session.view.enter(null, chamfer)
+        val marked = session.contextFaces()
+        assertTrue(marked.isNotEmpty(), "the chamfer marks its faces")
+        assertTrue(marked.none { ofAnotherPart(it.body) }, "the block's faces are not the base's chamfer's: $marked")
     }
 
     private fun makerOfAny(body: SceneBody) = makerOfName(body.mesh.faces.first().face.name)

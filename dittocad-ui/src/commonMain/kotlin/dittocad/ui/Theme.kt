@@ -68,13 +68,21 @@ val PanelCornerRadius = 12.dp
 
 private val DittoShapes = Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(PanelCornerRadius))
 
-/** The theme: the colours, the shapes, and every text style in the title bar's bundled Roboto. */
+/** The colours of every menu, the app's own and those the platform draws. */
+val DittoMenuColours = menuColoursOf(DittoColorScheme)
+
+/**
+ * The theme: the colours, the shapes, every text style in the title bar's bundled Roboto, and the platform's menus in
+ * the app's menu colours.
+ */
 @Composable
 fun DittoTheme(content: @Composable () -> Unit) {
     // Made once: a typography made anew would compose every text under the theme again.
     val family = TitleBarDefaults.fontFamily()
     val typography = remember(family) { Typography().inFamily(family) }
-    MaterialTheme(colorScheme = DittoColorScheme, shapes = DittoShapes, typography = typography, content = content)
+    MaterialTheme(colorScheme = DittoColorScheme, shapes = DittoShapes, typography = typography) {
+        PlatformMenus(DittoMenuColours, content)
+    }
 }
 
 /** A theme colour as the viewport's renderer takes it. */

@@ -2042,8 +2042,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // A placed solid of a file is the feature's own volume; a whole file's solids are named as the file names them.
         val own = definition.placing != null && solids.size == 1
         val made = solids.associate { solid ->
-            val named = solid.body.renamed { FaceName(scope + it.value) }
-            (if (own) BodyId.of(id) else BodyId.of(id, solid.name)) to if (by == null) named else named.transformed(by)
+            (if (own) BodyId.of(id) else BodyId.of(id, solid.name)) to stepFiles.named(solid, scope, by)
         }
         val found = solids.flatMap { solid ->
             solid.findings.map { finding ->

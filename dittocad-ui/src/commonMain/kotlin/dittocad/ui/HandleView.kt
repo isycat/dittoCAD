@@ -25,16 +25,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import androidx.compose.ui.input.pointer.AwaitPointerEventScope
-import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
@@ -258,58 +253,50 @@ class HandleGrips {
 
 /**
  * The pointer over [session]'s handles, ahead of everything in the view this is on: lighting the one it is on, and
- * holding one pressed until it is let go. It sees each event before what is under it does, and takes those that are
+ * holding one pressed until it is let go. It sees each step before what is under it does, and takes those that are
  * the handles', so the model, sizes and marks under a handle never do.
  */
-fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier = pointerInput(session, grips) {
-    val (reach, deadZone) = HIT.toPx() to DEAD_ZONE.toPx()
+@Composable
+fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
     // The last click let go, so a handle its first click brought under the pointer leaves the second to the model, which
-    // counts the two as a double click (owner report 294); the handle still shows at once.
-    var lastClick: LetGo? = null
-    awaitPointerEventScope {
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val change = event.changes.firstOrNull() ?: continue
-            val now = grips.now
-            val on = now?.let { grabAt(it.drawn, change.position, reach) }
-            when (event.type) {
-                PointerEventType.Move, PointerEventType.Enter -> {
-                    session.view.overHandle = on?.key
-                    // The model under a handle is not what the pointer is on.
-                    if (on != null) change.consume()
-                }
-                PointerEventType.Exit -> session.view.overHandle = null
-                PointerEventType.Release -> lastClick = LetGo(change.position, change.uptimeMillis, null)
-                PointerEventType.Press -> {
-                    val second = lastClick?.pairs(on?.key, change, viewConfiguration) == true
-                    val taken = on?.takeIf { event.buttons.isPrimaryPressed && !change.isConsumed && !second }
-                    if (now != null && taken != null) {
-                        change.consume()
-                        val steps = session.view.handleSteps
-                        holdGrab(session, taken.grab, change, now, deadZone)
-                        val letGo = currentEvent.changes.first()
-                        // A drag let go is no click: a press straight after it, where the handle it moved now stands,
-                        // takes the handle again, never pairing with it as a double click (report 576).
-                        lastClick = LetGo(letGo.position, letGo.uptimeMillis, taken.key).takeIf { session.view.handleSteps == steps }
-                        session.view.overHandle = grips.now?.let { grabAt(it.drawn, letGo.position, reach) }?.key
-                    }
+    // counts the two as a double click (owner report 294); the handle still shows at once. And the handle held.
+    val lastClick = remember { arrayOfNulls<LetGo>(1) }
+    val holding = remember { arrayOfNulls<HandleHeld>(1) }
+    return pointerSteps(session to grips, PointerEventPass.Initial) { step ->
+        val reach = HIT.toPx()
+        holding[0]?.let { held ->
+            if (!held.on(step)) return@pointerSteps
+            holding[0] = null
+            // A drag let go is no click: a press straight after it, where the handle it moved now stands, takes the
+            // handle again, never pairing with it as a double click (report 576).
+            lastClick[0] = held.letGo?.let { LetGo(step.position, it, held.key).takeIf { !held.moved } }
+            session.view.overHandle = grips.now?.let { grabAt(it.drawn, step.position, reach) }?.key
+            return@pointerSteps
+        }
+        val now = grips.now
+        val on = now?.let { grabAt(it.drawn, step.position, reach) }
+        when (step.kind) {
+            StepKind.MOVE, StepKind.ENTER -> {
+                session.view.overHandle = on?.key
+                // The model under a handle is not what the pointer is on.
+                takesMoves = on != null
+            }
+            StepKind.EXIT -> {
+                session.view.overHandle = null
+                takesMoves = false
+            }
+            StepKind.RELEASE -> lastClick[0] = LetGo(step.position, step.uptimeMillis, null)
+            StepKind.PRESS -> {
+                val second = lastClick[0]?.pairs(on?.key, step, viewConfiguration) == true
+                val taken = on?.takeIf { step.buttons.isPrimaryPressed && !step.consumed && !second }
+                if (now != null && taken != null) {
+                    step.consume()
+                    claim()
+                    holding[0] = HandleHeld.of(HoldStart(session, taken.key, step, DEAD_ZONE.toPx(), viewConfiguration), taken.grab, now)
                 }
             }
+            else -> Unit
         }
-    }
-}
-
-/**
- * Holds [grab] pressed at [down] until it is let go. The move handle of what is placed by its own origin opens the move
- * tool first: what it does is applied or cancelled as the tool's is.
- */
-private suspend fun AwaitPointerEventScope.holdGrab(session: Session, grab: Grab, down: PointerInputChange, now: Grips, deadZone: Float) {
-    if (grab.moves()) session.openOriginMove()
-    when (grab) {
-        is Grab.Along -> holdAlong(session, grab, down, now.actions, deadZone)
-        is Grab.Across -> holdAcross(session, grab, down, now, deadZone)
-        is Grab.Centre -> holdCentre(session, grab, down, now, deadZone)
-        is Grab.Ring -> holdRing(session, grab, down, now, deadZone)
     }
 }
 
@@ -323,68 +310,110 @@ private fun Grab.moves(): Boolean = when (this) {
 /** Where and when a click was let go, and the handle that took it, if one did. */
 private class LetGo(val where: Offset, val at: Long, val handle: String?) {
     /** Whether [press], on the handle [on] if any, is the second click of a double click this let go, on what was there first. */
-    fun pairs(on: String?, press: PointerInputChange, configuration: ViewConfiguration): Boolean =
+    fun pairs(on: String?, press: PointerStep, configuration: ViewConfiguration): Boolean =
         on != handle && press.uptimeMillis - at <= configuration.doubleTapTimeoutMillis &&
             (press.position - where).getDistance() <= configuration.touchSlop
 }
 
-/**
- * Holds a handle pressed at [down] until it is let go, taking every event of it, the release too, so nothing under it
- * takes them as its own: once the pointer has moved past [deadZone] it drags, [step] given each event and the pointer's
- * place, as one edit of [session]. Whether it dragged, and when it was let go; null where the right button was pressed
- * while it was held, which takes back the drag and cancels the tool open, as a right click does (owner: right click
- * discards and exits), taking every event until both buttons are let go.
- */
-private suspend fun AwaitPointerEventScope.hold(
-    session: Session,
-    down: PointerInputChange,
-    deadZone: Float,
-    step: (PointerEvent, Offset) -> Unit,
-): Pair<Boolean, Long>? {
-    var moving = false
-    var letGo = down.uptimeMillis
-    // Each step is an edit of the document: one a frame at most, the pointer's latest place winning, whatever its rate;
-    // one kept for the next frame is done there (FlushEachFrame), never by a timeout racing the pointer's events.
-    val perFrame = session.view.handleFrames
-    val stepsBefore = perFrame.done
-    while (true) {
-        val event = awaitPointerEvent(PointerEventPass.Initial)
-        val change = event.changes.firstOrNull { it.id == down.id }?.also { it.consume() }
-        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) return cancelHeld(session, moving)
-        letGo = change?.uptimeMillis ?: letGo
-        if (change == null || !change.pressed) break
-        if (!moving && (change.position - down.position).getDistance() > deadZone) {
-            moving = true
-            session.beginGesture()
-        }
-        val at = change.position
-        if (moving) perFrame.offer { step(event, at) }
-    }
-    // Where the pointer last was before letting go is where the drag ends up.
-    perFrame.flush()
-    session.view.handleSteps += perFrame.done - stepsBefore
-    session.view.dragging = null
-    if (moving) session.endGesture()
-    return moving to letGo
-}
+/** How a hold began: [session]'s handle [key] pressed at [down], dragging past [deadZone], as [configuration] times clicks. */
+private class HoldStart(
+    val session: Session,
+    val key: String,
+    val down: PointerStep,
+    val deadZone: Float,
+    val configuration: ViewConfiguration,
+)
 
 /**
- * The right button pressed while a handle is held: the drag taken back and the tool open cancelled, every event taken
- * until no button is held, so neither the let-go nor the right click reaches the model. Null, as [hold] says.
+ * A handle held pressed at [down] until it is let go, every step of it taken, the release too, so nothing under it
+ * takes them as its own: once the pointer has moved past [deadZone] it drags, [drag] given each step, once a frame,
+ * as one edit of [session]. The right button pressed while it is held takes back the drag and cancels the tool open, as
+ * a right click does (owner: right click discards and exits), taking every step until both buttons are let go.
  */
-private suspend fun AwaitPointerEventScope.cancelHeld(session: Session, moving: Boolean): Pair<Boolean, Long>? {
-    session.view.handleFrames.drop()
-    if (moving) {
-        session.backToGestureStart()
-        session.endGesture()
+private abstract class HandleHeld(start: HoldStart) {
+    val session = start.session
+    val key = start.key
+    val down = start.down
+    private val deadZone = start.deadZone
+    private val configuration = start.configuration
+
+    var moved = false
+        private set
+
+    /** When it was let go, once it was; null where the right button took it back. */
+    var letGo: Long? = null
+        private set
+    private var cancelled = false
+
+    /** Drags it to [step]'s place. */
+    abstract fun drag(step: PointerStep)
+
+    /** Let go at [release], having [moved] or not. */
+    open fun done(release: PointerStep) = Unit
+
+    /** Takes [step]: whether the hold is over. */
+    fun on(step: PointerStep): Boolean {
+        if (cancelled) return step.kind == StepKind.RELEASE && !step.pressed
+        when (step.kind) {
+            StepKind.PRESS -> if (step.buttons.isSecondaryPressed) {
+                cancel()
+                return false
+            }
+            StepKind.MOVE -> {
+                if (!moved && (step.position - down.position).getDistance() > deadZone) {
+                    moved = true
+                    session.beginGesture()
+                }
+                if (moved) {
+                    drag(step)
+                    session.view.handleSteps++
+                }
+            }
+            StepKind.RELEASE -> if (!step.pressed) {
+                session.view.dragging = null
+                if (moved) session.endGesture()
+                letGo = step.uptimeMillis
+                done(step)
+                return true
+            }
+            else -> Unit
+        }
+        return false
     }
-    session.view.dragging = null
-    if (session.toolOpen) session.cancelTool()
-    do {
-        val event = awaitPointerEvent(PointerEventPass.Initial)
-        event.changes.forEach { it.consume() }
-    } while (event.changes.any { it.pressed })
-    return null
+
+    private fun cancel() {
+        if (moved) {
+            session.backToGestureStart()
+            session.endGesture()
+        }
+        session.view.dragging = null
+        if (session.toolOpen) session.cancelTool()
+        cancelled = true
+    }
+
+    /**
+     * Whether, let go at [release] without having moved, it was a click the handle takes: one quick enough, and not one
+     * the model under it takes first (report 345).
+     */
+    fun clicked(release: PointerStep, actions: HandleActions): Boolean =
+        !moved && release.uptimeMillis - down.uptimeMillis <= configuration.longPressTimeoutMillis &&
+            !actions.model(down.position, release.uptimeMillis, release.keyboardModifiers.addsToSelection)
+
+    companion object {
+        /**
+         * The hold of [grab] as [start] took it; null where it takes nothing. The move handle of what is placed by its own
+         * origin opens the move tool first: what it does is applied or cancelled as the tool's is.
+         */
+        fun of(start: HoldStart, grab: Grab, now: Grips): HandleHeld? {
+            if (grab.moves()) start.session.openOriginMove()
+            return when (grab) {
+                is Grab.Along -> HeldAlong(start, grab, now.actions)
+                is Grab.Across -> HeldAcross.of(start, grab, now)
+                is Grab.Centre -> HeldCentre.of(start, grab, now)
+                is Grab.Ring -> HeldRing.of(start, grab, now)
+            }
+        }
+    }
 }
 
 /** [this] setting of numbers, or nothing where any of [handles] would set a locked parameter. */
@@ -402,149 +431,183 @@ private class Setting(private val session: Session, private val set: (List<Chang
     }
 }
 
-/** Holds the arrow [grab] pressed at [down]: drags it along itself past [deadZone], or is a click that picks it. */
-private suspend fun AwaitPointerEventScope.holdAlong(
-    session: Session,
-    grab: Grab.Along,
-    down: PointerInputChange,
-    actions: HandleActions,
-    deadZone: Float,
-) {
+/** The arrow [grab] held: dragged along itself past the dead zone, or a click that picks it. */
+private class HeldAlong(begun: HoldStart, grab: Grab.Along, private val actions: HandleActions) : HandleHeld(begun) {
     // Measured along the arrow as it was pressed, from the size it had then.
-    val along = grab.screen
-    val pressed = grab.handle
-    val start = pressed.length
-    session.view.dragging = LiveDrag(pressed, start, Snap.ZOOM)
-    val setting = Setting(session, if (pressed.locked != null) ({}) else actions.set)
-    val (moved, letGo) = hold(session, down, deadZone) { event, at ->
-        val snap = snapOf(event)
-        val step = stepFor(1.0 / along.pixelsPerMillimetre, snap)
-        val travel = at - down.position
+    private val along = grab.screen
+    private val pressed = grab.handle
+    private val start = pressed.length
+    private val setting = Setting(session, if (pressed.locked != null) ({}) else actions.set)
+
+    init {
+        session.view.dragging = LiveDrag(pressed, start, Snap.ZOOM)
+    }
+
+    override fun drag(step: PointerStep) {
+        val snap = snapOf(step)
+        val stepped = stepFor(1.0 / along.pixelsPerMillimetre, snap)
+        val travel = step.position - down.position
         // The change of the number it sets snaps, not the size: back where it was pressed, the size is exactly what it was.
         val travelled = ((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble()
-        val onStep = steppedLength(pressed, start + travelled, step)
+        val onStep = steppedLength(pressed, start + travelled, stepped)
         // A size never goes below one step; a position goes where it is dragged; neither past where what it moves stops.
-        val length = pressed.within(onStep.let { if (pressed.free) it else it.coerceAtLeast(step) })
+        val length = pressed.within(onStep.let { if (pressed.free) it else it.coerceAtLeast(stepped) })
         // A locked parameter's size stays as it is, and says so, however far it is dragged.
         session.view.dragging = LiveDrag(pressed, if (pressed.locked != null) start else length, snap)
         setting.to(if (length == start || pressed.locked != null) null else pressed.drag(length))
-    } ?: return
-    if (moved && pressed.locked != null) session.view.unlockOffer = Unlocking.OfParameter(pressed.locked)
-    // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
-    if (clicked(moved, down, letGo, actions)) actions.pick(listOf(pressed))
+    }
+
+    override fun done(release: PointerStep) {
+        if (moved && pressed.locked != null) session.view.unlockOffer = Unlocking.OfParameter(pressed.locked)
+        // A click picks the handle for a target; a press held still and let go is no click, and changes nothing.
+        if (clicked(release, actions)) actions.pick(listOf(pressed))
+    }
 }
 
 /**
- * Whether a press at [down] let go at [letGo] without having [moved] is a click the handle takes: one quick enough, and
- * not one the model under it takes first (report 345).
+ * The move handle's origin point [grab] held: past the dead zone, the origin goes where the pointer takes it across the
+ * view, each coordinate snapped as an arrow's is, and exactly onto a corner or an edge of anything else the pointer
+ * comes within a few pixels of, all three coordinates as one edit; a click waits for the place to bring it to.
  */
-private fun AwaitPointerEventScope.clicked(moved: Boolean, down: PointerInputChange, letGo: Long, actions: HandleActions): Boolean =
-    !moved && letGo - down.uptimeMillis <= viewConfiguration.longPressTimeoutMillis &&
-        !actions.model(down.position, letGo, currentEvent.keyboardModifiers.addsToSelection)
+private class HeldCentre private constructor(
+    start: HoldStart,
+    private val arrows: List<Handle>,
+    private val now: Grips,
+    private val plane: PlaneSeen,
+    private val from: Vec3,
+    private val millimetresPerPixel: Double,
+) : HandleHeld(start) {
+    private val setting = Setting(session, now.actions.set.unlessLocked(arrows))
+    private var snappedOnto: SnapTarget? = null
 
-/**
- * Holds the move handle's origin point [grab] pressed at [down]: past [deadZone], the origin goes where the pointer
- * takes it across the view, each coordinate snapped as an arrow's is, and exactly onto a corner or an edge of anything
- * else the pointer comes within a few pixels of, all three coordinates as one edit; a click waits for the place to
- * bring it to.
- */
-private suspend fun AwaitPointerEventScope.holdCentre(
-    session: Session,
-    grab: Grab.Centre,
-    down: PointerInputChange,
-    now: Grips,
-    deadZone: Float,
-) {
-    val arrows = grab.arrows
-    val camera = now.seen.camera
-    val plane = PlaneSeen(arrows.first().at, camera.facing, now.seen)
-    val from = plane.at(down.position) ?: return
-    val millimetresPerPixel = gizmoReach(arrows.first(), camera, now.seen.width, now.seen.height, 1f) ?: return
-    fun held(lengths: List<Double>, snap: Snap) =
+    init {
+        session.view.dragging = held(arrows.map { it.length }, Snap.ZOOM)
+    }
+
+    private fun held(lengths: List<Double>, snap: Snap) =
         arrows.zip(lengths).reversed().fold(null as LiveDrag?) { across, (arrow, length) -> LiveDrag(arrow, length, snap, across) }
-    session.view.dragging = held(arrows.map { it.length }, Snap.ZOOM)
-    val setting = Setting(session, now.actions.set.unlessLocked(arrows))
-    var snappedOnto: SnapTarget? = null
-    val (moved, letGo) = hold(session, down, deadZone) { event, at ->
-        val snap = snapOf(event)
+
+    override fun drag(step: PointerStep) {
+        val at = step.position
+        val snap = snapOf(step)
         snappedOnto = now.actions.snap(at)
         session.view.draggedOnto = snappedOnto
         val onto = snappedOnto?.point
         val lengths = if (onto != null) {
             arrows.map { it.lengthReaching(onto) }
         } else {
-            val to = plane.at(at) ?: return@hold
-            val step = stepFor(millimetresPerPixel, snap)
-            arrows.map { it.length + stepped((to - from) dot it.direction, step) }
+            val to = plane.at(at) ?: return
+            val stepped = stepFor(millimetresPerPixel, snap)
+            arrows.map { it.length + stepped((to - from) dot it.direction, stepped) }
         }
         session.view.dragging = held(lengths, snap)
         // Dropped on a corner or an edge, exactly there, to the micrometre; else to the step.
         val write: (Double) -> String = if (onto != null) ({ Units.shown.length(it) }) else ::startingSize
         val unchanged = arrows.zip(lengths).all { (arrow, length) -> length == arrow.length }
         setting.to(if (unchanged) null else arrows.zip(lengths).flatMap { (arrow, length) -> arrow.drag(length, write).orEmpty() })
-    } ?: return
-    session.view.draggedOnto = null
-    if (clicked(moved, down, letGo, now.actions)) now.actions.pick(arrows)
-    snappedOnto?.takeIf { moved }?.let { now.actions.snapped(arrows, it) }
-}
+    }
 
-/**
- * Holds the move handle's square [grab] pressed at [down]: past [deadZone], the origin goes where the pointer takes the
- * point of the square's plane it was pressed on, each coordinate snapped as an arrow's is, as one edit.
- */
-private suspend fun AwaitPointerEventScope.holdAcross(
-    session: Session,
-    grab: Grab.Across,
-    down: PointerInputChange,
-    now: Grips,
-    deadZone: Float,
-) {
-    val (first, second) = grab.first to grab.second
-    val plane = PlaneSeen(first.at, (first.direction cross second.direction).normalized(), now.seen)
-    val from = plane.at(down.position) ?: return
-    val millimetresPerPixel = gizmoReach(first, now.seen.camera, now.seen.width, now.seen.height, 1f) ?: return
-    session.view.dragging = LiveDrag(first, first.length, Snap.ZOOM, LiveDrag(second, second.length, Snap.ZOOM))
-    val setting = Setting(session, now.actions.set.unlessLocked(listOf(first, second)))
-    hold(session, down, deadZone) { event, at ->
-        val to = plane.at(at) ?: return@hold
-        val snap = snapOf(event)
-        val step = stepFor(millimetresPerPixel, snap)
-        val (a, b) = listOf(first, second).map { it.length + stepped((to - from) dot it.direction, step) }
-        session.view.dragging = LiveDrag(first, a, snap, LiveDrag(second, b, snap))
-        setting.to(if (a == first.length && b == second.length) null else first.drag(a).orEmpty() + second.drag(b).orEmpty())
+    override fun done(release: PointerStep) {
+        session.view.draggedOnto = null
+        if (clicked(release, now.actions)) now.actions.pick(arrows)
+        snappedOnto?.takeIf { moved }?.let { now.actions.snapped(arrows, it) }
+    }
+
+    companion object {
+        fun of(start: HoldStart, grab: Grab.Centre, now: Grips): HandleHeld? {
+            val arrows = grab.arrows
+            val camera = now.seen.camera
+            val plane = PlaneSeen(arrows.first().at, camera.facing, now.seen)
+            val from = plane.at(start.down.position) ?: return null
+            val perPixel = gizmoReach(arrows.first(), camera, now.seen.width, now.seen.height, 1f) ?: return null
+            return HeldCentre(start, arrows, now, plane, from, perPixel)
+        }
     }
 }
 
 /**
- * Holds the move tool's ring [grab] pressed at [down]: past [deadZone], the angle follows the pointer round the ring's
- * axis, from where it was pressed, snapped to whole steps of a degree as Ctrl and Shift say, as one edit of the move; a
- * click picks the ring, its angle open for typing.
+ * The move handle's square [grab] held: past the dead zone, the origin goes where the pointer takes the point of the
+ * square's plane it was pressed on, each coordinate snapped as an arrow's is, as one edit.
  */
-private suspend fun AwaitPointerEventScope.holdRing(
-    session: Session,
-    grab: Grab.Ring,
-    down: PointerInputChange,
+private class HeldAcross private constructor(
+    start: HoldStart,
+    grab: Grab.Across,
     now: Grips,
-    deadZone: Float,
-) {
-    val pressed = grab.handle
-    val plane = PlaneSeen(pressed.at, pressed.direction, now.seen)
-    val from = plane.at(down.position)?.minus(pressed.at) ?: return
-    session.view.dragging = LiveDrag(pressed, pressed.length, Snap.ZOOM)
-    val setting = Setting(session, now.actions.set.unlessLocked(listOf(pressed)))
-    var turned = 0.0
-    var last = from
-    val (moved, letGo) = hold(session, down, deadZone) { event, at ->
-        val to = plane.at(at)?.minus(pressed.at) ?: return@hold
+    private val plane: PlaneSeen,
+    private val from: Vec3,
+    private val millimetresPerPixel: Double,
+) : HandleHeld(start) {
+    private val first = grab.first
+    private val second = grab.second
+    private val setting = Setting(session, now.actions.set.unlessLocked(listOf(first, second)))
+
+    init {
+        session.view.dragging = LiveDrag(first, first.length, Snap.ZOOM, LiveDrag(second, second.length, Snap.ZOOM))
+    }
+
+    override fun drag(step: PointerStep) {
+        val to = plane.at(step.position) ?: return
+        val snap = snapOf(step)
+        val stepped = stepFor(millimetresPerPixel, snap)
+        val (a, b) = listOf(first, second).map { it.length + stepped((to - from) dot it.direction, stepped) }
+        session.view.dragging = LiveDrag(first, a, snap, LiveDrag(second, b, snap))
+        setting.to(if (a == first.length && b == second.length) null else first.drag(a).orEmpty() + second.drag(b).orEmpty())
+    }
+
+    companion object {
+        fun of(start: HoldStart, grab: Grab.Across, now: Grips): HandleHeld? {
+            val (first, second) = grab.first to grab.second
+            val plane = PlaneSeen(first.at, (first.direction cross second.direction).normalized(), now.seen)
+            val from = plane.at(start.down.position) ?: return null
+            val perPixel = gizmoReach(first, now.seen.camera, now.seen.width, now.seen.height, 1f) ?: return null
+            return HeldAcross(start, grab, now, plane, from, perPixel)
+        }
+    }
+}
+
+/**
+ * The move tool's ring [grab] held: past the dead zone, the angle follows the pointer round the ring's axis, from where
+ * it was pressed, snapped to whole steps of a degree as Ctrl and Shift say, as one edit of the move; a click picks the
+ * ring, its angle open for typing.
+ */
+private class HeldRing private constructor(
+    start: HoldStart,
+    private val pressed: Handle,
+    private val now: Grips,
+    private val plane: PlaneSeen,
+    from: Vec3,
+) : HandleHeld(start) {
+    private val setting = Setting(session, now.actions.set.unlessLocked(listOf(pressed)))
+    private var turned = 0.0
+    private var last = from
+
+    init {
+        session.view.dragging = LiveDrag(pressed, pressed.length, Snap.ZOOM)
+    }
+
+    override fun drag(step: PointerStep) {
+        val to = plane.at(step.position)?.minus(pressed.at) ?: return
         // Each step's turn added on, so a drag past half a turn goes on round rather than jumping back.
         turned += atan2((last cross to) dot pressed.direction.normalized(), last dot to) * DEGREES_PER_RADIAN
         last = to
-        val snap = snapOf(event)
+        val snap = snapOf(step)
         val length = pressed.length + stepped(turned, angleStepOf(snap))
         session.view.dragging = LiveDrag(pressed, length, snap)
         setting.to(if (length == pressed.length) null else pressed.drag(length))
-    } ?: return
-    if (clicked(moved, down, letGo, now.actions)) now.actions.pick(listOf(pressed))
+    }
+
+    override fun done(release: PointerStep) {
+        if (clicked(release, now.actions)) now.actions.pick(listOf(pressed))
+    }
+
+    companion object {
+        fun of(start: HoldStart, grab: Grab.Ring, now: Grips): HandleHeld? {
+            val pressed = grab.handle
+            val plane = PlaneSeen(pressed.at, pressed.direction, now.seen)
+            val from = plane.at(start.down.position)?.minus(pressed.at) ?: return null
+            return HeldRing(start, pressed, now, plane, from)
+        }
+    }
 }
 
 /** The step in degrees a ring's angle snaps to, as the keys held say. */
@@ -867,10 +930,9 @@ fun onScreen(handle: Handle, camera: Camera, width: Int, height: Int): ScreenHan
 }
 
 /** How the keys held while dragging snap the size. */
-@OptIn(ExperimentalComposeUiApi::class)
-private fun snapOf(event: PointerEvent): Snap = when {
-    event.keyboardModifiers.isShiftPressed -> Snap.NONE
-    event.keyboardModifiers.isCtrlPressed -> Snap.LARGE
+private fun snapOf(step: PointerStep): Snap = when {
+    step.keyboardModifiers.isShiftPressed -> Snap.NONE
+    step.keyboardModifiers.isCtrlPressed -> Snap.LARGE
     else -> Snap.ZOOM
 }
 

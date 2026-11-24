@@ -471,7 +471,12 @@ internal fun BSplineCurve.followed(
     // A curve of a low degree, as a ruled face's straight line, follows a move that bends along it only roughly however
     // fine its pieces: where it does not as it is, it is raised and tried again.
     val raised = generateSequence(this) { c -> c.takeIf { it.degree < FOLLOWING_DEGREE && it.clamped }?.raised() }.last()
-    return followedAsIs(move, within, ends, endsWithin) ?: raised.takeIf { it !== this }?.followedAsIs(move, within, ends, endsWithin)
+    // Each try asks where the move takes points it asked of the tries before, about half of them at the very same
+    // parameter, and the raised curve's tries all of them again: each is asked once. A move along a file's B-spline face
+    // finds the face's normal at each, a whole search for the nearest point (Voron toolhead: most of a refused move).
+    val asked = HashMap<Double, Vec3>()
+    val once = { t: Double -> asked.getOrPut(t) { move(t) } }
+    return followedAsIs(once, within, ends, endsWithin) ?: raised.takeIf { it !== this }?.followedAsIs(once, within, ends, endsWithin)
 }
 
 private fun BSplineCurve.followedAsIs(move: (Double) -> Vec3, within: Double, ends: Pair<Vec3, Vec3>?, endsWithin: Double): BSplineCurve? {

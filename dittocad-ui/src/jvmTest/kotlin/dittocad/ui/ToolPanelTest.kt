@@ -5,10 +5,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -128,6 +128,26 @@ class ToolPanelTest {
         }
     }
 
+    /**
+     * Undo (Ctrl+Z) leaves every tool as Escape does, all it did not yet applied taken back, nothing open after it and
+     * nothing changed. A feature just made in its own context had its making as a step already: undo takes that step
+     * back, which can be redone; every other tool leaves no step to redo (docs/ux-standards.md §11).
+     */
+    @Test
+    fun undoLeavesEveryToolTakingBackWhatItDid() = kinds.forEach { kind ->
+        val fresh = ToolPanelTest()
+        val before = fresh.sample.document
+        val steps = fresh.sample.historyLength
+        fresh.open(kind)
+        assertEquals(kind::class, fresh.sample.openTool()?.let { it::class }, "$kind is open")
+        fresh.assertRan(assertNotNull(fresh.workspace.keymap.commandFor("Ctrl+Z", fresh.workspace.keyScopes())))
+        assertNull(fresh.sample.openTool(), "$kind is closed")
+        assertNull(fresh.sample.view.operation, "$kind leaves no context open")
+        assertEquals(before, fresh.sample.document, "$kind took back all it did")
+        assertEquals(steps, fresh.sample.historyLength, "$kind left no step to undo")
+        assertEquals(kind is OpenTool.Operation, fresh.sample.canRedo, "$kind: only a making already a step is redone")
+    }
+
     private fun assertRan(command: String) = assertTrue(workspace.runCommand(command), "$command ran")
 
     @Test
@@ -154,11 +174,16 @@ class ToolPanelTest {
         assertEquals("12 mm", sample.part.feature(plate.creator).location[2])
     }
 
+    /**
+     * The move tool is in one mode at a time, Move, Rotate or Scale, its toggle at its head naming all three and lit on
+     * the one it is in; each mode shows its own values and picks alone, location in Move and rotation in Rotate, and no
+     * line of explanation naming a key.
+     */
     @Test
-    fun moveRotateAndScaleEachShowOnlyTheirOwnFieldsUnderTheirOwnTitle() {
+    fun moveRotateAndScaleAreModesEachShowingOnlyItsOwnFields() {
         val own = mapOf(
-            ToolHandle.MOVE to listOf(POINT_TO_POINT),
-            ToolHandle.ROTATE to listOf(PICK_AXIS),
+            ToolHandle.MOVE to listOf(POINT_TO_POINT, LOCATION_ROW),
+            ToolHandle.ROTATE to listOf(PICK_AXIS, PICK_PIVOT, ROTATION_ROW),
             ToolHandle.SCALE to listOf("Scale"),
         )
         own.forEach { (handle, shown) ->
@@ -168,13 +193,39 @@ class ToolPanelTest {
             uiTest {
                 setContent { App(fresh.workspace) }
                 waitForIdle()
-                onNodeWithTag(TOOL_PANEL).assertTextEquals(handle.title)
-                // Scale's field is named as its title is: both show.
-                shown.forEach { onAllNodesWithText(it).assertCountEquals(if (it == handle.title) 2 else 1) }
+                ToolHandle.entries.forEach { onNodeWithTag("$MODE_TAG:${it.title}").assertIsDisplayed() }
+                // A mode's name is on its toggle in every mode: Scale's field, named as its mode is, shows in Scale alone.
+                val toggled = ToolHandle.entries.map { it.title }.toSet()
+                shown.forEach { onAllNodesWithText(it).assertCountEquals(if (it in toggled) 2 else 1) }
                 (own.values.flatten() - shown.toSet()).forEach { other ->
-                    assertEquals(0, onAllNodesWithText(other).fetchSemanticsNodes().size, "${handle.title} shows no $other")
+                    val count = onAllNodesWithText(other).fetchSemanticsNodes().size
+                    assertEquals(if (other in toggled) 1 else 0, count, "${handle.title} shows no $other")
                 }
+                assertEquals(0, onAllNodesWithText("Space switches", substring = true).fetchSemanticsNodes().size, "no line naming a key")
             }
         }
+    }
+
+    /** A click on another mode switches the open tool to it, letting go of a pick the mode left waited for. */
+    @Test
+    fun clickingAModeSwitchesTheToolToIt() {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.MOVE)
+        val tool = assertNotNull(sample.view.tool)
+        tool.waitingFor = Waiting.POINTS
+        uiTest {
+            setContent { App(workspace) }
+            waitForIdle()
+            onNodeWithTag("$MODE_TAG:${ToolHandle.ROTATE.title}").performClick()
+            waitForIdle()
+            assertEquals(ToolHandle.ROTATE, sample.view.tool?.handle, "Rotate chosen")
+            assertNull(tool.waitingFor, "point to point no longer waits")
+            onNodeWithText(ROTATION_ROW).assertIsDisplayed()
+            assertEquals(0, onAllNodesWithText(LOCATION_ROW).fetchSemanticsNodes().size, "Rotate shows no location")
+            onNodeWithTag("$MODE_TAG:${ToolHandle.MOVE.title}").performClick()
+            waitForIdle()
+            assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "Move chosen again")
+        }
+        assertTrue(tool === sample.view.tool, "the same tool, still open")
     }
 }

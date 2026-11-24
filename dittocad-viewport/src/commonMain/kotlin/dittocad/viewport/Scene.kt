@@ -140,12 +140,18 @@ class Scene(val bodies: List<SceneBody>) {
     private val placesById: Map<String, List<Int>> by lazy { bodies.indices.groupBy { bodies[it].id } }
 
     /** The faces of the bodies of id [body], in order: looked up, never found by asking every face of the scene. */
-    fun facesOf(body: String): List<FaceKey> = placesById[body].orEmpty().flatMap { at ->
+    fun facesOf(body: String): List<FaceKey> {
+        val places = placesById[body].orEmpty()
+        // A body drawn once, as nearly every one is, gives its mesh's keys themselves, never a copy of them.
+        return places.singleOrNull()?.let { keysAt(it, body) } ?: places.flatMap { keysAt(it, body) }
+    }
+
+    private fun keysAt(at: Int, body: String): List<FaceKey> {
         val mesh = bodies[at].mesh
         // The body's own keys, never every face of the scene's named to find them: a size drawn on a picked edge asked
         // after one volume's faces each frame of a turning view, and the RC buggy's every face was named for each new
         // drawing, 9 MB over sixty frames of a chamfer's drag (2026-11-20).
-        keysOfMeshes[mesh]?.takeIf { it.size == mesh.faces.size && (it.isEmpty() || it.first().body == body) }
+        return keysOfMeshes[mesh]?.takeIf { it.size == mesh.faces.size && (it.isEmpty() || it.first().body == body) }
             ?: mesh.faces.map { FaceKey(body, it.face) }.also { work.add(it.size) }
     }
 

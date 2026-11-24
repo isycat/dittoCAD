@@ -40,12 +40,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -342,26 +340,21 @@ private fun ParameterName(session: Session, scope: ParameterScope, parameter: Pa
             problem(null)
         }
     }
-    val opens = Modifier.pointerInput(Unit) {
-        // When the last press of the main button came: a second soon after it makes a double click.
-        var lastPress: Long? = null
-        awaitPointerEventScope {
-            while (true) {
-                val event = awaitPointerEvent()
-                if (event.type != PointerEventType.Press) continue
-                if (event.buttons.isSecondaryPressed) {
-                    event.changes.forEach { it.consume() }
-                    menu = true
-                } else if (event.buttons.isPrimaryPressed) {
-                    val at = event.changes.first().uptimeMillis
-                    if (lastPress?.let { at - it <= viewConfiguration.doubleTapTimeoutMillis } == true) {
-                        event.changes.forEach { it.consume() }
-                        lastPress = null
-                        renaming = true
-                    } else {
-                        lastPress = at
-                    }
-                }
+    // When the last press of the main button came: a second soon after it makes a double click.
+    val lastPress = remember { arrayOfNulls<Long>(1) }
+    val opens = Modifier.pointerPresses(Unit) { step ->
+        if (step.kind != StepKind.PRESS) return@pointerPresses
+        if (step.buttons.isSecondaryPressed) {
+            step.consume()
+            menu = true
+        } else if (step.buttons.isPrimaryPressed) {
+            val at = step.uptimeMillis
+            if (lastPress[0]?.let { at - it <= viewConfiguration.doubleTapTimeoutMillis } == true) {
+                step.consume()
+                lastPress[0] = null
+                renaming = true
+            } else {
+                lastPress[0] = at
             }
         }
     }

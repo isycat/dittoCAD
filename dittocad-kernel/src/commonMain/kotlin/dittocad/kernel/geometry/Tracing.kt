@@ -875,7 +875,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
     fun trace(seed: Vec3): Trace? {
         val ahead = meeting.tangentAt(seed, a.gradient(seed) cross b.gradient(seed))
         val forward = walk(seed, ahead)
-        if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures)
+        if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures, forward.drawn, meeting.drawn?.second)
         val backward = walk(seed, -ahead)
         val points = backward.points.drop(1).asReversed() + forward.points
         if (points.size < 2) return null
@@ -883,17 +883,24 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         // Between them each point's tangent is the heading its walk took there: found on the way, not searched for again.
         val between = backward.tangents.drop(1).asReversed().map { -it } + forward.tangents
         val tangents = listOfNotNull(backward.arrived?.let { -it }) + between + listOfNotNull(forward.arrived)
-        return Trace(points, tangents, false, backward.curvatures.asReversed() + forward.curvatures)
+        val drawn = backward.drawn.drop(1).asReversed() + forward.drawn
+        return Trace(points, tangents, false, backward.curvatures.asReversed() + forward.curvatures, drawn, meeting.drawn?.second)
     }
+
+    /** The parameters [on] gives the point on the surface drawn over them ([Meeting.drawn]), where there is one and they are known. */
+    private fun drawnOf(on: OnSheets): Vec2? = meeting.drawn?.second?.let { if (it === a) on.first else on.second }
 
     /** A walk from [start] along [heading] until it leaves the region or reaches a point where [stop] holds: its points and steps' bends. */
     fun walkOut(start: Vec3, heading: Vec3, stop: (Vec3) -> Boolean): Pair<List<Vec3>, List<Double>> {
         val points = arrayListOf(start)
         val curvatures = arrayListOf<Double>()
         var ahead = heading
+        var on = OnSheets(start)
         repeat(MAX_STEPS) {
             stillWanted()
-            val (next, curvature) = step(points.last(), ahead) ?: return points to curvatures
+            val (reached, curvature) = step(on, ahead) ?: return points to curvatures
+            val next = reached.point
+            on = reached
             points += next
             curvatures += curvature
             ahead = meeting.tangentAt(next, ahead)
@@ -909,6 +916,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      */
     private class Walk(
         val points: List<Vec3>,
+        val drawn: List<Vec2?>,
         val tangents: List<Vec3>,
         val curvatures: List<Double>,
         val closed: Boolean,
@@ -944,18 +952,23 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         val curvatures = arrayListOf<Double>()
         val tangents = arrayListOf(direction)
         var heading = direction
+        var on = OnSheets(seed)
+        val drawn = arrayListOf(drawnOf(on))
         repeat(MAX_STEPS) {
             stillWanted()
             val here = points.last()
-            val ended = closing(here, heading, seed, points.size)?.let { Walk(points, tangents, curvatures + it, true) }
-                ?: arrival(here, heading)?.let { Walk(points + it.point, tangents, curvatures + it.bend, false, it.heading) }
+            val ended = closing(here, heading, seed, points.size)?.let { Walk(points, drawn, tangents, curvatures + it, true) }
+                ?: arrival(here, heading)?.let { Walk(points + it.point, drawn + null, tangents, curvatures + it.bend, false, it.heading) }
             if (ended != null) return ended
-            val (next, curvature) = step(here, heading) ?: return Walk(points, tangents, curvatures, false)
+            val (reached, curvature) = step(on, heading) ?: return Walk(points, drawn, tangents, curvatures, false)
+            val next = reached.point
+            on = reached
+            drawn += drawnOf(reached)
             points += next
             curvatures += curvature
             heading = meeting.tangentAt(next, heading)
             tangents += heading
-            if (left(next, here)) return Walk(points, tangents, curvatures, false)
+            if (left(next, here)) return Walk(points, drawn, tangents, curvatures, false)
         }
         fail(FailureKind.UNSUPPORTED_GEOMETRY, "a curve where two surfaces meet does not close or leave its region", listOf(seed))
     }
@@ -993,7 +1006,8 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
      * One that comes to a crease of either surface ends there too, as a B-spline's piece does at its crease
      * ([creased]): no step across it is proven, and none is wanted, for each side is another surface.
      */
-    private fun step(here: Vec3, heading: Vec3): Pair<Vec3, Double>? {
+    private fun step(from: OnSheets, heading: Vec3): Pair<OnSheets, Double>? {
+        val here = from.point
         val sine = meeting.crossingSine(here)
         val (outA, outB) = a.beyond(here) to b.beyond(here)
         val shortest = if (maxOf(outA, outB) > reach * OFF_SURFACE) margin * NEAR_JUMP else 0.0
@@ -1004,9 +1018,12 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
             length * (a.bendAbout(here, length) { outA } + b.bendAbout(here, length) { outB }) <= PIECE_BEND * sine
         }.firstNotNullOfOrNull { length ->
             // A projection that lands back where the walk stands, as onto a crease it cannot pass, is no step.
-            meeting.projection(here + heading * length, heading, here)?.takeIf { ((it - here) dot heading) > 0.0 }?.let { next ->
-                meeting.pieceCurvature(here, next)?.takeIf {
-                    (meeting.tangentAt(next, heading) dot heading) > TURN_LIMIT
+            // Each step goes on from the parameters the last had, along the sheet of each surface the walk is on.
+            meeting.projectionOnSheets(here + heading * length, heading, from)?.takeIf {
+                ((it.point - here) dot heading) > 0.0
+            }?.let { next ->
+                meeting.pieceCurvature(from, next)?.takeIf {
+                    (meeting.tangentAt(next.point, heading) dot heading) > TURN_LIMIT
                 }?.let { next to it }
             }
         } ?: if (shortest > 0.0 || creased(here, heading)) {

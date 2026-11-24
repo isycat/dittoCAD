@@ -90,8 +90,9 @@ internal class TouchingCorners(
     /**
      * Where [vertex], a corner of [faces], goes on such a curve: where a face of the corner crosses it at an angle, or,
      * where the faces lie on no more than two surfaces between them, as four pieces of a tube's straight and bend, where
-     * two of the curves cross. Null where no such curve ends at the corner, or the point found is not on every face's
-     * moved surface.
+     * two of the curves cross; under an offset, else on the curve two that meet smoothly touch along once offset alike
+     * ([onOffsetCurves]). Null where no such curve ends at the corner, or the point found is not on every face's moved
+     * surface.
      */
     fun corner(vertex: Vertex, faces: List<Face>): Vec3? {
         val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
@@ -102,6 +103,57 @@ internal class TouchingCorners(
             lines.indices.flatMap { i -> (i + 1 until lines.size).map { lines[i].second to lines[it].second } }
                 .firstNotNullOfOrNull { (one, other) -> crossingOf(one, other, start, tolerance)?.takeIf(holds) }?.let { return it }
         }
+        return crossed(vertex, faces, lines) ?: if (seams) null else onOffsetCurves(vertex, faces)
+    }
+
+    /**
+     * Where [faces] meet for a flip ([EdgeFlips]), unmoved from [unmoved] and moved from [moved], each by [steps] from
+     * there, the moved one first on the line two of them that meet smoothly touch along ([onOffsetPair]). Faces that come
+     * to meet only once moved, as two eased bands either side of a corner whose chamfers' walls move in past them, have
+     * no meeting unmoved: the corner stands where they meet moved, and is found there again.
+     */
+    fun flipMeeting(faces: List<Face>, unmoved: Vec3, moved: Vec3, steps: (List<Surface>, Vec3) -> Vec3): Pair<Vec3, Vec3> {
+        val after = onOffsetPair(faces, moved) ?: steps(faces.map(surfaces::getValue), moved)
+        return (tried { steps(faces.map { it.surface }, unmoved) } ?: after) to after
+    }
+
+    /**
+     * Where [vertex], a corner of [faces], goes under an offset on the curve two of them that meet smoothly there touch
+     * along once both are offset alike, where a third crosses it at an angle: an eased band and the chamfer it runs
+     * into, moved in, still touch along their shared line carried along its normal, and steps towards where they meet a
+     * third slide along that line and stop off it by more than the corner's edges reach. Null under any other move, or
+     * where no such curve ends at the corner or the point found is not on every face's moved surface.
+     */
+    private fun onOffsetCurves(vertex: Vertex, faces: List<Face>): Vec3? =
+        if (move is OffsetMove) crossed(vertex, faces, curves(vertex, faces, offsets = true)) else null
+
+    /**
+     * Where [three] faces meet near [near] under an offset, two of them meeting smoothly along an edge of the body: both
+     * offset alike, they touch along that edge's curve carried along its normal, where the third crosses it at an angle.
+     * Steps towards where all three meet stall beside such a line, and may stop on the point another two of them meet
+     * at, as two eased bands either side of where two chamfers come together. Null under any other move, or where no
+     * two of them meet smoothly along an edge, or the point found is not on every face's moved surface.
+     */
+    private fun onOffsetPair(three: List<Face>, near: Vec3): Vec3? {
+        if (move !is OffsetMove) return null
+        val lines = facesOf.entries.mapNotNull { (edge, faces) ->
+            val (a, b) = faces.takeIf { it.size == 2 && it[0] !== it[1] && it.all(three::contains) } ?: return@mapNotNull null
+            if (!smoothAlong(edge, a, b, tolerance)) return@mapNotNull null
+            tried { move.smooth(edge, a, b, near, near) }?.let { edge to it }
+        }
+        val holds = { at: Vec3 -> three.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+        return lines.sortedBy { (edge, _) ->
+            edge.curve.point(edge.curve.parameter(near)).distanceTo(near)
+        }.firstNotNullOfOrNull { (edge, curve) ->
+            val other = three.single { it !in facesOf.getValue(edge) }
+            val surface = surfaces.getValue(other)
+            crossingOn(curve, surface, near, STEPS)?.takeIf { at -> holds(at) && crosses(curve, surface, at) }
+        }
+    }
+
+    /** Where a face of [faces] not on one of [lines]' edges crosses that line at an angle, on every face's moved surface. */
+    private fun crossed(vertex: Vertex, faces: List<Face>, lines: List<Pair<Edge, Curve>>): Vec3? {
+        val holds = { at: Vec3 -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
         return lines.firstNotNullOfOrNull { (edge, curve) ->
             val near = curve.point(if (vertex === edge.startVertex) edge.start else edge.end)
             faces.filter { it !in facesOf.getValue(edge) }.firstNotNullOfOrNull { other ->

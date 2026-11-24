@@ -3,8 +3,14 @@ package dittocad.model.evaluation
 import dittocad.exchange.step.ImportedSolid
 import dittocad.exchange.step.StepException
 import dittocad.exchange.step.StepImport
+import dittocad.kernel.KeptAmong
 import dittocad.kernel.Tasks
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.math.Transform
+import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.renamed
+import dittocad.kernel.topology.transformed
 import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 
@@ -17,6 +23,7 @@ import dittocad.model.document.Part
 internal class StepFiles(private val tolerance: Tolerance, private val tasks: Tasks) {
     private val solids = HashMap<String, List<ImportedSolid>>()
     private var heldLastRun = emptySet<String>()
+    private val named = HashMap<ImportedSolid, KeptAmong<Body>>()
 
     /** STEP files read into solids rather than taken from those kept. */
     var read = 0
@@ -24,6 +31,17 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
 
     /** The solids [step], a STEP file's text, holds: read the first time it is asked for. */
     fun solidsOf(step: String): List<ImportedSolid> = solids.getOrPut(step) { StepImport.read(step, tolerance, tasks).also { read++ } }
+
+    /**
+     * [solid]'s body with its faces named into [scope] and, where [by] is given, carried by it: the same body each time it
+     * is asked for so. Each step of a drag of one of its faces computes the feature anew, and a
+     * body made anew has none of what was worked out of the last, so every step's move began cold (a Voron toolhead's
+     * flat face: a step 100-200 ms where it is 30-50 ms on the body kept).
+     */
+    fun named(solid: ImportedSolid, scope: String, by: Transform?): Body = named.getOrPut(solid) { KeptAmong(PLACINGS) }.of(scope to by) {
+        val named = solid.body.renamed { FaceName(scope + it.value) }
+        if (by == null) named else named.transformed(by)
+    }
 
     /**
      * Reads every file the features of [part] that are not suppressed hold and that is not kept yet, all handed to the
@@ -68,5 +86,11 @@ internal class StepFiles(private val tolerance: Tolerance, private val tasks: Ta
         val held = part.features.mapNotNullTo(HashSet()) { (it.definition as? ImportedFeature)?.takeIf { it.fromFile }?.step }
         solids.keys.retainAll(held + heldLastRun)
         heldLastRun = held
+        named.keys.retainAll(solids.values.flatten().toSet())
+    }
+
+    private companion object {
+        // The placings of one solid kept: the file's solid placed twice, each where it was and where it is moved to.
+        const val PLACINGS = 4
     }
 }

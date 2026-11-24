@@ -96,15 +96,18 @@ object Names {
     private fun ofBlendFace(part: Part, feature: Feature?, rest: String): String? {
         if (!rest.startsWith('[')) return null
         val close = closingOf(rest) ?: return null
-        val sides = topLevel(rest.substring(1, close), '|').takeIf { it.size == 2 } ?: return null
+        val sides = topLevel(rest.substring(1, close), '|').takeIf { it.size >= 2 } ?: return null
         val word = when ((feature?.definition as? BlendFeature)?.shape) {
             BlendShape.CHAMFER -> "bevel"
             else -> "round"
         }
+        // Where three or more faces meet, the blend's corner there.
         val after = rest.substring(close + 1).split('.').filter { it.isNotEmpty() }.joinToString(" ")
+            .ifEmpty { if (sides.size > 2) CORNER else "" }
         val what = listOf(after, word).filter { it.isNotEmpty() }.joinToString(" of the ")
         val owner = feature?.let { " of \"${it.name}\"" }.orEmpty()
-        return "$what$owner between ${ofFace(part, sides[0])} and ${ofFace(part, sides[1])}"
+        val named = sides.map { ofFace(part, it) }
+        return "$what$owner between ${named.dropLast(1).joinToString(", ")} and ${named.last()}"
     }
 
     // Where the bracket [text] opens with closes, those within it passed over; null where it never does.
@@ -211,6 +214,7 @@ object Names {
     private const val PIECE = '@'
     private const val VOLUME_GONE = "a volume no longer there"
     private const val FACE = "a face"
+    private const val CORNER = "corner"
 
     // A face as the model names it: its feature's id, its place there, and the cuts that split it, `F1.top~[F3.side0]#0`.
     private const val SPLITS = """(?:~\[[^\]]*](?:#\d+)?|#\d+)*"""

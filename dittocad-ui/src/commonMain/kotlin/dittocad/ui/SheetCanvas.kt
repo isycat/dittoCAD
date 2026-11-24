@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,8 +18,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextMeasurer
@@ -27,7 +26,6 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
-import com.isycat.compose.ui.wheelNotches
 import dittocad.exchange.sheet.SheetMark
 import dittocad.exchange.sheet.SheetPicture
 import dittocad.exchange.sheet.TextAlign
@@ -102,44 +100,39 @@ fun SheetCanvas(picture: SheetPicture, framing: SheetFraming, hand: SheetHand, m
     val shownPicture by rememberUpdatedState(picture)
     val shownHand by rememberUpdatedState(hand)
     val desk = MaterialTheme.colorScheme.surfaceContainerLowest
+    // Where the press under way went down and was last, and whether it moved past the slop and grabbed a mark.
+    val sheetDown = remember { arrayOfNulls<Offset>(1) }
+    val sheetLast = remember { arrayOfNulls<Offset>(1) }
+    val sheetMoved = remember { booleanArrayOf(false) }
+    val sheetGrabbed = remember { booleanArrayOf(false) }
     Canvas(
-        modifier.testTag(DRAWING_SHEET).pointerInput(framing) {
-            var down: Offset? = null
-            var last = Offset.Zero
-            var grabbed = false
-            var moved = false
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.first()
-                    val map = SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
-                    when (event.type) {
-                        PointerEventType.Scroll -> zoomAbout(framing, map, change.position, event.wheelNotches()) {
-                            SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
-                        }
-                        PointerEventType.Press -> {
-                            down = change.position
-                            last = change.position
-                            moved = false
-                            grabbed = shownHand.grab(map.sheet(change.position))
-                        }
-                        PointerEventType.Move -> down?.let { from ->
-                            moved = moved || (change.position - from).getDistance() > slop
-                            if (moved) {
-                                val by = change.position - last
-                                if (grabbed) shownHand.carry(map.along(by)) else framing.pan += by
-                                last = change.position
-                            }
-                        }
-                        PointerEventType.Release -> {
-                            if (down != null && !moved) shownHand.click(map.sheet(change.position))
-                            if (grabbed) shownHand.release()
-                            down = null
-                            grabbed = false
-                        }
-                        else -> Unit
+        modifier.testTag(DRAWING_SHEET).pointerSteps(framing) { step ->
+            val map = SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
+            when (step.kind) {
+                StepKind.SCROLL -> zoomAbout(framing, map, step.position, step.notches) {
+                    SheetToScreen(shownPicture.width, shownPicture.height, size, framing)
+                }
+                StepKind.PRESS -> {
+                    sheetDown[0] = step.position
+                    sheetLast[0] = step.position
+                    sheetMoved[0] = false
+                    sheetGrabbed[0] = shownHand.grab(map.sheet(step.position))
+                }
+                StepKind.MOVE -> sheetDown[0]?.let { from ->
+                    sheetMoved[0] = sheetMoved[0] || (step.position - from).getDistance() > slop
+                    if (sheetMoved[0]) {
+                        val by = step.position - checkNotNull(sheetLast[0])
+                        if (sheetGrabbed[0]) shownHand.carry(map.along(by)) else framing.pan += by
+                        sheetLast[0] = step.position
                     }
                 }
+                StepKind.RELEASE -> {
+                    if (sheetDown[0] != null && !sheetMoved[0]) shownHand.click(map.sheet(step.position))
+                    if (sheetGrabbed[0]) shownHand.release()
+                    sheetDown[0] = null
+                    sheetGrabbed[0] = false
+                }
+                else -> Unit
             }
         },
     ) {

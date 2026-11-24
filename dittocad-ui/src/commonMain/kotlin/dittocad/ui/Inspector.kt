@@ -64,6 +64,7 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Across
 import dittocad.model.document.AssemblyId
 import dittocad.model.document.Axis
@@ -526,7 +527,7 @@ private fun JointsSection(session: Session) {
 @Composable
 private fun Problems(session: Session, result: Session.PartResult, fixing: Boolean) {
     if (result.evaluation.problems.isEmpty()) return
-    Heading("Problems")
+    Heading(PROBLEMS)
     result.evaluation.problems.forEach { FailureCard(session.failureOf(it, result.part, fixing), inline = true) }
 }
 
@@ -578,6 +579,8 @@ private fun ElementInspector(session: Session, element: Element) {
             session.view.select(Selection.Feature(feature.id))
         }
     }
+    val inside = part.within(holder)
+    ProblemsFoot(session) { problem -> part.featureOrNull(problem.feature)?.element in inside }
 }
 
 @Composable
@@ -635,7 +638,7 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
         session.evaluation.outcomes[id] as? FeatureOutcome.Failed
     }?.let { FailureCard(session.failureOf(it.problem), inline = true) }
     // A face's rotation is an attribute of what it belongs to: edited where that is, never apart.
-    FaceRotations(session, feature, face?.let { FaceReference(it.face.name.value) })
+    FaceAdjustments(session, listOf(feature)) { adjusted, _ -> face == null || FaceName(adjusted.value) in face.face.origins }
     if (face == null) StandingFields(session, Selection.Feature(feature.id))
     // A face picked has its own Material row, which says where the volume's comes from: one is shown, not two.
     if (face == null) VolumeMaterialRow(session, id, feature.material)
@@ -643,7 +646,24 @@ private fun FeatureInspector(session: Session, feature: Feature, face: FaceKey? 
     controls()
     // Controls before calculations (docs/ux-standards.md §13): what it reads, under all that edits it.
     FeatureReadings(session, feature)
+    // Made, but with a problem a check of what it made found: said at its foot, as every failure is somewhere it can be read.
+    if (!failing) ProblemsFoot(session) { it.feature == id }
 }
+
+/**
+ * The problems found in what is selected that [ours] takes, each the failure card that says what, where, why and what
+ * may mend it, under all else (report 694): where a marker, a row's icon or the status line said one, it is read here.
+ */
+@Composable
+private fun ProblemsFoot(session: Session, ours: (Problem) -> Boolean) {
+    val problems = watched(session) { session.failedProblems().filter(ours) }
+    if (problems.isEmpty()) return
+    Heading(PROBLEMS)
+    problems.forEach { FailureCard(session.failureOf(it), inline = true, actions = false) }
+}
+
+/** What the list of problems found in what is selected is headed. */
+internal const val PROBLEMS = "Problems"
 
 /** A solid read from a file: the file, and how many volumes it gave where it holds a whole file. */
 @Composable
@@ -770,14 +790,6 @@ private fun Session.failsOrWarns(feature: Feature): Boolean = evaluation.outcome
     ((feature.definition as? ImportedFeature)?.fromFile == true && evaluation.problems.any { it.feature == feature.id })
 
 /**
- * What [read] finds in [session], read so that only a change of what it finds composes its reader again: an
- * evaluation made anew every frame of a drag that leaves this as it was composes nothing.
- */
-@Composable
-private fun <T> watched(session: Session, vararg keys: Any?, read: () -> T): T =
-    remember(session, *keys) { derivedStateOf(structuralEqualityPolicy(), read) }.value
-
-/**
  * What the volumes [feature] makes look like: the material the user chose, or else the colours a file gave them, or
  * else the part's colour, which they inherit. A feature that makes no volume has none.
  */
@@ -858,83 +870,6 @@ private fun ImportProblems(session: Session, feature: FeatureId) {
     watched(session, feature) {
         session.evaluation.problems.filter { it.feature == feature }
     }.forEachIndexed { index, problem -> FailureCard(session.failureOf(problem), inline = true, actions = index == 0) }
-}
-
-/**
- * The rotations of faces [holder] holds, attributes of what it makes or of the extension or cut it is: for each, the
- * face, the axis it rotates about, an edge or round face's axis it was picked about, X, Y or Z through a point, or a
- * construction line of the part, and how far.
- */
-@Composable
-private fun FaceRotations(session: Session, holder: Feature, only: FaceReference?) {
-    val shown = holder.rotationsHeld.any { only == null || it.face == only } || holder.locationsHeld.any { only == null || it.face == only }
-    // The list is named, each change a card of its own under it (report 672).
-    if (shown) Heading(FACE_CHANGES)
-    holder.rotationsHeld.forEachIndexed { index, rotation ->
-        if (only != null && rotation.face != only) return@forEachIndexed
-        val set = { changed: FaceRotation ->
-            session.update(holder.id) { it.holding(it.rotationsHeld.mapIndexed { at, old -> if (at == index) changed else old }) }
-        }
-        // Each an item of its own: deleted, its face stands unrotated (report 664).
-        val deleted = { session.update(holder.id) { it.holding(it.rotationsHeld.filterIndexed { at, _ -> at != index }) } }
-        InspectorItem("Rotation of ${Names.ofFace(session.part, rotation.face.value, session.evaluation)}", deleted) {
-            FaceRotationEditor(session, holder.id, rotation, set)
-        }
-    }
-    holder.locationsHeld.forEachIndexed { index, location ->
-        if (only != null && location.face != only) return@forEachIndexed
-        val placed = { next: List<FaceLocation> -> session.update(holder.id) { it.locating(next) } }
-        // Deleted, its face stands where what made it put it.
-        InspectorItem("Location of ${Names.ofFace(session.part, location.face.value, session.evaluation)}", {
-            placed(holder.locationsHeld - location)
-        }) {
-            XyzField("Location", location.location, expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)) {
-                    axis,
-                    written,
-                ->
-                val moved = location.copy(location = location.location.mapIndexed { at, old -> if (at == axis) written else old })
-                placed(holder.locationsHeld.mapIndexed { at, old -> if (at == index) moved else old })
-            }
-        }
-    }
-}
-
-@Composable
-private fun FaceRotationEditor(session: Session, holder: FeatureId, rotation: FaceRotation, set: (FaceRotation) -> Unit) {
-    val scope = session.evaluation.parameters.inScope
-    val principal = Axis.entries.map { axis ->
-        (rotation.about as? RotationAxis.Principal)?.takeIf { it.axis == axis } ?: RotationAxis.Principal(axis)
-    }
-    val lines = session.part.features.filter { (it.definition as? ConstructionFeature)?.datum is Datum.Line }
-        .map { RotationAxis.Construction(it.id) }
-    val axes = (listOf(rotation.about) + principal + lines).distinct()
-    // Any axis input takes a round face's axis (docs/ux-standards.md §1, report 521), in the one field (report 672).
-    val picking = session.pickingOnModel(holder, OnModel.ROUND_FACE)
-    val pick = PickOnModel(OnModel.ROUND_FACE.pick, OnModel.ROUND_FACE.waiting, picking) { session.pickOnModel(holder, OnModel.ROUND_FACE) }
-    SelectField("About", axes, rotation.about, { turnAxisName(session, it) }, pick) { set(rotation.copy(about = it)) }
-    (rotation.about as? RotationAxis.Principal)?.let { through ->
-        XyzField("Through", through.origin, expressionCheck(scope, Dimension.LENGTH)) { index, written ->
-            set(rotation.copy(about = through.copy(origin = through.origin.mapIndexed { at, old -> if (at == index) written else old })))
-        }
-    }
-    NumberField("Angle", rotation.angle, expressionCheck(scope, Dimension.ANGLE), { set(rotation.copy(angle = it)) })
-}
-
-/** What the list of a volume's face changes, each a location or a rotation of one of its faces, is headed. */
-const val FACE_CHANGES = "Face changes"
-
-/** What [axis] is called in the inspector: the edge or the axis it was made about, X, Y or Z, or its construction line's name. */
-internal fun turnAxisName(session: Session, axis: RotationAxis): String = when (axis) {
-    is RotationAxis.Edge -> "Edge"
-    is RotationAxis.OfFace -> "Axis of ${Names.ofFace(session.part, axis.face.value, session.evaluation)}"
-    is RotationAxis.Principal -> axis.axis.name
-    is RotationAxis.Construction -> session.part.features.firstOrNull { it.id == axis.feature }?.name ?: axis.feature.value
-    is RotationAxis.Fixed -> "Fixed line"
-    is RotationAxis.OwnAxis -> "Own axis ${if (axis.which == 0) "U" else "V"} of ${Names.ofFace(
-        session.part,
-        axis.face.value,
-        session.evaluation,
-    )}"
 }
 
 /** Faces deleted from a solid, the gap healed: the faces it took out. */
@@ -1034,6 +969,8 @@ private fun BodyInspector(session: Session, body: BodyId) {
         }
     }
     session.part.featureOrNull(body.creator)?.let { VolumeMaterialRow(session, it.id, it.material) }
+    val makers = composition.volumes.map { it.feature }.toSet() + body.creator
+    ProblemsFoot(session) { it.feature in makers }
 }
 
 @Composable
@@ -1043,10 +980,8 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     val bodies = selection.faces.map { it.body }.distinct()
     // Several faces: what relates two of them, and what they measure together.
     if (selection.faces.size > 1) {
-        Caption(
-            "${selection.faces.size} faces on ${bodies.size} ${if (bodies.size == 1) "volume" else "volumes"}",
-            Modifier.padding(top = 6.dp),
-        )
+        // On one volume the title links it; on several it says how many.
+        if (bodies.size > 1) Caption("${selection.faces.size} faces on ${bodies.size} volumes", Modifier.padding(top = 6.dp))
         Heading("Measures")
         val shown = session.view.shown
         remember(shown, selection.faces) {
@@ -1073,7 +1008,18 @@ private fun FacesInspector(session: Session, selection: Selection.Faces) {
     // move this face stand here, under the element's name: an extrusion's far end its extent and distance (on no other
     // face: "extend and distance are relevant for the \"opposite\" face of an extrude"), any face the sizes of it its
     // element's numbers drive.
-    FaceSizeRows(session, maker, face)
+    FaceSizeRows(session, maker, face) {
+        // What adjusts this face, wherever it is held: what made it, or an extension or cut of it (report 672).
+        val shows = { adjusted: FaceReference, body: BodyId? ->
+            FaceName(adjusted.value) in face.face.origins && (body == null || body.value == face.body)
+        }
+        val holders = watched(session, face) {
+            session.part.features.filter { holder ->
+                holder.rotationsHeld.any { shows(it.face, it.body) } || holder.locationsHeld.any { shows(it.face, it.body) }
+            }
+        }
+        FaceAdjustments(session, holders, shows)
+    }
     // A flat round face: where its centre is and which way it faces, against the model's axes. A curved one shows
     // neither, nor its diameter: its radius stands among its sizes already (report 673).
     val measures = session.view.faceMeasures
@@ -1108,7 +1054,7 @@ private const val HASH = 31
  * face's own heading, its material and the sizes nothing drives, to read.
  */
 @Composable
-private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey) {
+private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey, adjustments: @Composable () -> Unit) {
     val rows = watched(session, face) {
         var side = 0
         session.faceSizeFields(face).map { (own, size) ->
@@ -1137,6 +1083,7 @@ private fun FaceSizeRows(session: Session, maker: Feature, face: FaceKey) {
         })
     }
     if (farEnd) DeclaredFields(session, maker.id, checkNotNull(extrusion).extentValues(session))
+    adjustments()
     Heading("Face")
     FaceMaterialRow(session, face)
     own.forEach { ReadOnlyRow(it.label, it.text) }

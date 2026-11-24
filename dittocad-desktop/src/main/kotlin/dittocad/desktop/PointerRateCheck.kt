@@ -76,11 +76,16 @@ internal fun grewWithRate(slow: Motion, fast: Motion, perSecond: Long): String? 
     }
 }
 
-/** How many times as often [fast] did what [causes] count as [slow] did, at least once. */
-private fun framesChanged(slow: Motion, fast: Motion, causes: List<String>): Double {
-    val (before, after) = causes.sumOf { slow.work[it] ?: 0L } to causes.sumOf { fast.work[it] ?: 0L }
-    return maxOf(1.0, after.toDouble() / maxOf(1L, before))
-}
+/**
+ * How many times as often [fast] did what the cause of [causes] that grew most counts as [slow] did, at least once. Each
+ * cause composes for itself: a turn of the view composes the picked face's sizes and handles, a look under the pointer
+ * what it lights, so their sum weighs the one that grew by the one that did not. A run whose window was held back, as
+ * the exe is while it is trained for its start (ed649af's, 63 frames a second turning against the faster run's 165),
+ * turned the view in fewer frames and composed as much for each of them, and is no growth.
+ */
+private fun framesChanged(slow: Motion, fast: Motion, causes: List<String>): Double = causes.maxOf { cause ->
+    (fast.work[cause] ?: 0L).toDouble() / maxOf(1L, slow.work[cause] ?: 0L)
+}.coerceAtLeast(1.0)
 
 internal class Motion(val work: Map<String, Long>, val came: Long, val handed: Long, val composed: Map<String, Int>)
 
@@ -146,7 +151,7 @@ private fun <T> onWindow(action: () -> T): T {
 }
 
 private const val BASE_RATE = 500
-private const val FASTER = 8
+private const val FASTER = 80
 private const val NOTCHES = 4.0
 private const val SWEEP = 150
 private const val SETTLE_MILLIS = 300L

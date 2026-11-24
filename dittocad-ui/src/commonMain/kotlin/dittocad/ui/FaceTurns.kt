@@ -5,9 +5,9 @@ import dittocad.model.document.Document
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.RotationAxis
+import dittocad.model.document.lastRotationAbout
 import dittocad.model.document.rotatingFace
 import dittocad.model.document.rotationHolderOf
-import dittocad.model.document.rotationsOf
 import dittocad.model.evaluation.levelFor
 
 /**
@@ -22,7 +22,7 @@ internal fun Session.faceSpun(target: Target.FaceSpin, expression: String): Docu
     val start = gestureFrom
     val held = start.partsById[active] ?: return start
     val about = target.axis ?: RotationAxis.OwnAxis(target.face, target.which)
-    val last = held.rotationHolderOf(target.face, about)?.rotationsOf(target.face)?.lastOrNull()?.takeIf { it.about == about }
+    val last = held.rotationHolderOf(target.face, about)?.lastRotationAbout(target.face, about)
     val from = last?.let { quantityOf(it.angle, values, Dimension.ANGLE)?.value } ?: 0.0
     val rotation = FaceRotation(target.face, about, Units.written.angle(from + turn))
     val level = held.levelFor(FaceMoveFeature(target.face, "0 mm"), view.editing, evaluation)

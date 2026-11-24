@@ -1,9 +1,6 @@
 package dittocad.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
@@ -22,9 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.withTimeoutOrNull
@@ -52,7 +47,7 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
         menus.onBar += tool
         onDispose { menus.onBar -= tool }
     }
-    Box(Modifier.pointerInput(tool, hasMenu) { if (hasMenu) holdOpens { menus.open(tool, workspace) } }) {
+    Box(if (hasMenu) Modifier.holdOpens(tool) { menus.open(tool, workspace) } else Modifier) {
         // Lit while its menu is open, and while its key is held past the long-press time, so the hold is seen to be taken.
         ToolButton(icon, description, lit || open || workspace.heldKeys.holding(tool.tool), enabled) { workspace.runCommand(tool.tool) }
         // The mark is seen at a glance and is easy to hit: a click on its corner opens the menu at once (owner,
@@ -60,7 +55,7 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
         if (hasMenu) {
             Box(
                 Modifier.align(Alignment.BottomEnd).size(HOLD_MARK_REACH).testTag(HOLD_MARK_AREA)
-                    .pointerInput(tool) { detectTapGestures { menus.open(tool, workspace) } },
+                    .taps(tool) { menus.open(tool, workspace) },
             ) {
                 Box(
                     Modifier.align(Alignment.BottomEnd).padding(HOLD_MARK_INSET).size(HOLD_MARK_SIZE).testTag(HOLD_MARK)
@@ -76,17 +71,34 @@ fun HoldToolButton(workspace: Workspace, tool: HoldTool, icon: ImageVector, desc
  * Waits for each press here: a right click calls [opens] at once (report 612); a press still down at the long-press
  * time calls it and keeps its release from clicking.
  */
-private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.holdOpens(opens: () -> Unit) = awaitEachGesture {
-    val press = awaitPointerEvent(PointerEventPass.Initial).takeIf { it.type == PointerEventType.Press } ?: return@awaitEachGesture
-    val letGo = if (press.buttons.isSecondaryPressed) {
-        null
-    } else {
-        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { waitForUpOrCancellation(PointerEventPass.Initial) }
-    }
-    if (letGo == null) {
-        press.changes.forEach { it.consume() }
-        opens()
-        waitForUpOrCancellation(PointerEventPass.Initial)?.consume()
+private fun Modifier.holdOpens(key: Any?, opens: () -> Unit): Modifier {
+    // Whether the press under way opened the menu, so its release clicks nothing.
+    var opened = false
+    var waiting = false
+    return pointerPresses(key, PointerEventPass.Initial, holdMillis = {
+        viewConfiguration.longPressTimeoutMillis.takeIf { waiting }
+    }) { step ->
+        when (step.kind) {
+            StepKind.PRESS -> if (step.buttons.isSecondaryPressed) {
+                step.consume()
+                opens()
+                opened = true
+            } else {
+                waiting = true
+                opened = false
+            }
+            StepKind.HELD_STILL -> if (waiting) {
+                waiting = false
+                opens()
+                opened = true
+            }
+            StepKind.RELEASE -> {
+                if (opened) step.consume()
+                opened = false
+                waiting = false
+            }
+            else -> Unit
+        }
     }
 }
 

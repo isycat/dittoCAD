@@ -1,6 +1,7 @@
 package dittocad.kernel.topology
 
 import dittocad.kernel.KeptAmong
+import dittocad.kernel.boolean.RUN_ON_REACHES
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.Finding
 import dittocad.kernel.check.Integrals
@@ -337,7 +338,8 @@ internal class FaceWork(face: Face) {
 
     val sweptAmong = KeptAmong<Swept?>()
 
-    val carriedAmong = KeptAmong<CarriedFace?>()
+    // One for each reach the walls beside it run on to: a range's trial moves keep what a drag's steps ask.
+    val carriedAmong = KeptAmong<CarriedFace?>(RUN_ON_REACHES)
 }
 
 /**
@@ -528,9 +530,17 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
     /**
      * The body with the B-spline walls beside a face run on past their borders, kept with the face, the tolerance and
      * how far they run on ([dittocad.kernel.boolean.withWallsRunOnBeside]): each step of a drag of a face moves it from
-     * the body as it was, and the faces run on are the same faces, with all that is worked out of them.
+     * the body as it was, and the faces run on are the same faces, with all that is worked out of them. One for each
+     * reach, so a range's trial moves, which run them on to many, keep the one a drag's next step asks.
      */
-    internal val runOnAmong = KeptAmong<Body>()
+    internal val runOnAmong = KeptAmong<Body>(RUN_ON_REACHES)
+
+    /**
+     * The bodies this makes with a face carried whole ([dittocad.kernel.construct.Shells.shiftFace]), kept with the face,
+     * how far and the tolerance: the faces a part's solid read from a file holds in places of their own are carried one
+     * after another from the solid as read, and each step of a drag of the last carries the ones before it again.
+     */
+    internal val shiftedAmong = KeptAmong<Outcome<Body>>()
 
     val vertices: List<Vertex> by cached {
         known?.vertices ?: edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
