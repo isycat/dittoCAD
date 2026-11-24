@@ -498,11 +498,11 @@ private const val EIGHT_POINT_EXACT_DEGREE = 4
  * quotient of two, or of a degree too high for that rule, which is a millionth out across a half circle in one piece:
  * it is halved until two rules agree to [HALF_AGREED].
  */
-private fun Face.acrossPiece(polynomial: Boolean, low: Double, high: Double, at: (Double) -> Vec2): Integrals =
+private fun Face.acrossPiece(polynomial: Boolean, low: Double, high: Double, at: ParametersAt): Integrals =
     pieceSum(polynomial, low, high) { integrands(at(it)) }
 
 /** [f] summed from [low] to [high] within one piece of a patch: by the 8-point rule where it sums the patch exactly that way. */
-private fun pieceSum(polynomial: Boolean, low: Double, high: Double, f: (Double) -> Integrals): Integrals =
+private fun pieceSum(polynomial: Boolean, low: Double, high: Double, f: Integrand): Integrals =
     if (polynomial) gauss(low, high, EIGHT_POINT, f) else settled(low, high, ACROSS, f = f)
 
 /**
@@ -840,13 +840,12 @@ private fun Face.agreed(): Integrals {
  * across a place where [f] is not smooth or along a piece that winds far round its surface, each half is integrated
  * so, to [halvings] deep, and there the finest rule stands.
  */
-private fun settled(a: Double, b: Double, check: Check, halvings: Int = HALVINGS, f: (Double) -> Integrals): Integrals =
-    if (halvings == 0) {
-        gauss(a, b, check.rules.last(), f)
-    } else {
-        agreeing(check, check.rules.drop(1), gauss(a, b, check.rules.first(), f)) { sized(a, b, it, f) }
-            ?: ((a + b) / 2).let { settled(a, it, check, halvings - 1, f) + settled(it, b, check, halvings - 1, f) }
-    }
+private fun settled(a: Double, b: Double, check: Check, halvings: Int = HALVINGS, f: Integrand): Integrals = if (halvings == 0) {
+    gauss(a, b, check.rules.last(), f)
+} else {
+    agreeing(check, check.rules.drop(1), gauss(a, b, check.rules.first(), f)) { sized(a, b, it, f) }
+        ?: ((a + b) / 2).let { settled(a, it, check, halvings - 1, f) + settled(it, b, check, halvings - 1, f) }
+}
 
 /**
  * The sum by the first of [rules] that agrees with the rule before it, which gave [coarser], or null where none does.
@@ -874,13 +873,19 @@ private class Check(
 )
 
 /** The integral of [f] from [a] to [b] by [rule], and the same of the sizes of what [f] gives: how large the sums were. */
-private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Pair<Integrals, Integrals> {
+private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Integrand): Pair<Integrals, Integrals> {
     val half = (b - a) * 0.5
     val mid = (a + b) * 0.5
-    return rule.fold(Integrals.ZERO to Integrals.ZERO) { (sum, sizes), (x, w) ->
-        val (above, below) = f(mid + half * x) to f(mid - half * x)
-        (sum + (above + below) * w) to (sizes + (above.sizes + below.sizes) * w)
-    }.let { (sum, sizes) -> sum * half to sizes * abs(half) }
+    val sum = Adding()
+    val sizes = Adding()
+    for (node in rule.indices) {
+        val (x, w) = rule[node]
+        val above = f(mid + half * x)
+        val below = f(mid - half * x)
+        sum.add(above, below, w)
+        sizes.addSizes(above, below, w)
+    }
+    return sum.times(half) to sizes.times(abs(half))
 }
 
 private const val OFFSET_EDGE_FIT = 10 * LOOSEST_FIT
@@ -917,17 +922,80 @@ private const val TUBE_SAMPLES = 8
  * The integral of [f] from [from] to [to] by [rule], in pieces of at most [MAX_PIECE_ANGLE]: a torus's tube angle or a
  * sphere's latitude can run most of a turn, further than one rule integrates their sines and cosines exactly.
  */
-private fun acrossFrom(from: Double, to: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Integrals {
+private fun acrossFrom(from: Double, to: Double, rule: List<Pair<Double, Double>>, f: Integrand): Integrals {
     val pieces = max(1, ceil(abs(to - from) / MAX_PIECE_ANGLE).toInt())
     val step = (to - from) / pieces
     return (0 until pieces).fold(Integrals.ZERO) { sum, k -> sum + gauss(from + step * k, from + step * (k + 1), rule, f) }
 }
 
 /** The integral of [f] from [a] to [b] by the symmetric Gauss–Legendre [rule]. */
-private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: (Double) -> Integrals): Integrals {
+private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Integrand): Integrals {
     val half = (b - a) * 0.5
     val mid = (a + b) * 0.5
-    return rule.fold(Integrals.ZERO) { sum, (x, w) -> sum + (f(mid + half * x) + f(mid - half * x)) * w } * half
+    val sum = Adding()
+    for (node in rule.indices) {
+        val (x, w) = rule[node]
+        sum.add(f(mid + half * x), f(mid - half * x), w)
+    }
+    return sum.times(half)
+}
+
+/** An integrand along one parameter, asked with the number itself: a function type boxed every parameter it was asked at. */
+private fun interface Integrand {
+    operator fun invoke(t: Double): Integrals
+}
+
+/** Where along a piece a parameter is on its face's surface, asked with the number itself, as an [Integrand] is. */
+private fun interface ParametersAt {
+    operator fun invoke(t: Double): Vec2
+}
+
+/**
+ * A sum of integrals added to in place, a rule's nodes one pair after another: every number as [Integrals.plus] and
+ * [Integrals.times] work it out, in the same order, so the same sum to the last bit, without the three sums and their
+ * six vectors each pair of nodes made on the way, a third of what a clash search's volumes left behind them.
+ */
+private class Adding {
+    private var volume = 0.0
+    private var area = 0.0
+    private var mx = 0.0
+    private var my = 0.0
+    private var mz = 0.0
+    private var sx = 0.0
+    private var sy = 0.0
+    private var sz = 0.0
+    private var sweep = 0.0
+
+    /** Adds [above] and [below] weighed by [w]: the sum + (above + below) * w. */
+    fun add(above: Integrals, below: Integrals, w: Double) {
+        volume += (above.volume + below.volume) * w
+        area += (above.area + below.area) * w
+        mx += (above.moment.x + below.moment.x) * w
+        my += (above.moment.y + below.moment.y) * w
+        mz += (above.moment.z + below.moment.z) * w
+        sx += (above.surfaceMoment.x + below.surfaceMoment.x) * w
+        sy += (above.surfaceMoment.y + below.surfaceMoment.y) * w
+        sz += (above.surfaceMoment.z + below.surfaceMoment.z) * w
+        sweep += (above.sweep + below.sweep) * w
+    }
+
+    /** Adds the sizes of [above] and [below] weighed by [w]: the sizes + (above.sizes + below.sizes) * w. */
+    fun addSizes(above: Integrals, below: Integrals, w: Double) {
+        volume += (abs(above.volume) + abs(below.volume)) * w
+        area += (abs(above.area) + abs(below.area)) * w
+        mx += (abs(above.moment.x) + abs(below.moment.x)) * w
+        my += (abs(above.moment.y) + abs(below.moment.y)) * w
+        mz += (abs(above.moment.z) + abs(below.moment.z)) * w
+    }
+
+    /** What is summed, times [factor]. */
+    fun times(factor: Double) = Integrals(
+        volume * factor,
+        area * factor,
+        Vec3(mx * factor, my * factor, mz * factor),
+        Vec3(sx * factor, sy * factor, sz * factor),
+        sweep * factor,
+    )
 }
 
 /** The node and weight of the 2-point rule, positive half: exact for polynomials up to degree three. */

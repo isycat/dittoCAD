@@ -27,15 +27,55 @@ class Picking(scene: Scene, previous: Picking? = null) {
     // A mesh new to the scene, as an edit's result is, keeps the faces of the meshes it replaces that it shares with
     // them, their boxes and their triangles' trees: an edit of one face of a large part bounds that face again, not the
     // part's every face as the first ray of each step of a drag looked (MiniSB's chamfer, 7 MB a step, 2026-11-24).
-    private val bounded: Map<BodyMesh, BodyFaces> = HashMap<BodyMesh, BodyFaces>().also { made ->
-        val sources = scene.bodies.mapTo(HashSet()) { it.mesh.motion?.source ?: it.mesh }
-        val replaced = previous?.bounded?.filterKeys { it !in sources }?.values.orEmpty()
-        val donated = if (replaced.isEmpty()) null else Donated(replaced.toList())
-        for (body in scene.bodies) {
-            val source = body.mesh.motion?.source ?: body.mesh
-            if (source !in made) made[source] = previous?.bounded?.get(source) ?: BodyFaces(source, donated)
+    //
+    // The scene's own bodies are one section, the bodies it draws after them ([Scene.after]) another: that one is the
+    // picking before's while the scene draws the same bodies after its own, so a step of one part's edit walks that part's
+    // bodies alone, however many other parts there are (558 parts, every body walked at each result, 2026-11-24).
+    private val head: Section
+    private val tail: Section?
+
+    // Whether [tail] is this picking's own, not the picking before's.
+    private val tailMade: Boolean
+
+    init {
+        val after = scene.after
+        val apart = scene.own.none { it.id in after.first }
+        val before = listOfNotNull(previous?.head, previous?.tail)
+        val kept = previous?.tail?.takeIf { apart && it.from === after }
+        when {
+            kept != null -> {
+                val own = scene.own.mapTo(HashSet()) { sourceOf(it) }
+                val was = checkNotNull(previous).head
+                head = Section(scene.own, null, before, was, donatedOf(was) { it in own || it in kept.bounded })
+                tail = kept
+                tailMade = false
+            }
+            apart && after.bodies.isNotEmpty() -> {
+                val drawn = scene.bodies.mapTo(HashSet()) { sourceOf(it) }
+                val donated = donatedOf(before) { it in drawn }
+                head = Section(scene.own, null, before, previous?.head, donated)
+                tail = Section(after.bodies, after, before + head, previous?.tail, donated)
+                tailMade = true
+            }
+            else -> {
+                val drawn = scene.bodies.mapTo(HashSet()) { sourceOf(it) }
+                head = Section(scene.bodies, null, before, previous?.head, donatedOf(before) { it in drawn })
+                tail = null
+                tailMade = false
+            }
         }
     }
+
+    // How many bodies the head has: a body's place in the picking is in the head below it, in the tail past it.
+    private val headCount = head.bodies.size
+
+    /** How many bodies' boxes this picking has put in trees of its own, the first ray made them for. */
+    val bodiesTreed: Int get() = head.bodiesTreed + if (tailMade) checkNotNull(tail).bodiesTreed else 0
+
+    private fun placedAt(at: Int): Placed = if (at < headCount) head.bodies[at] else checkNotNull(tail).bodies[at - headCount]
+
+    // Where the faces of the body at [at] start in the scene's order.
+    private fun startOf(at: Int): Int = if (at < headCount) head.starts[at] else head.faceCount + checkNotNull(tail).starts[at - headCount]
 
     /** A face's box and its triangles' tree, where made, as a mesh no longer drawn had them. */
     private class FaceBounds(val positions: List<Vec3>, val bounds: Aabb, val triangles: BoxTree?)
@@ -46,6 +86,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
      * bounded, for all of them.
      */
     private class Donated(private var from: List<BodyFaces>?) {
+        /** The bodies' faces it is of, whose trees a new mesh keeps where it shares most of their faces. */
+        val donors: List<BodyFaces> = from.orEmpty()
+
         val faces: Map<IntArray, FaceBounds> by lazy {
             HashMap<IntArray, FaceBounds>().also { into -> checkNotNull(from).forEach { it.donate(into) } }.also { from = null }
         }
@@ -54,63 +97,83 @@ class Picking(scene: Scene, previous: Picking? = null) {
         fun of(mesh: FaceMesh): FaceBounds? = faces[mesh.triangles]?.takeIf { it.positions === mesh.positions }
     }
 
-    // Each body's faces once, in the scene's order, where it is drawn: a face found at the same distance as one before it
-    // gives way to it. A body drawn as it was, by the same mesh, is the one [previous] placed, its box found once.
-    // Looked for where it stood before first, as the scene keeps its order, and among them all only where it moved.
-    private val bodies: List<Placed> = run {
-        val before = previous?.bodies.orEmpty()
-        val byId by lazy { before.associateBy { it.body.id } }
-        scene.bodies.distinctBy { it.id }.mapIndexed { at, body ->
-            val motion = body.mesh.motion
-            val was = before.getOrNull(at)?.takeIf { it.body.id == body.id } ?: if (before.isEmpty()) null else byId[body.id]
-            was?.takeIf { it.body.mesh === body.mesh } ?: Placed(body, bounded.getValue(motion?.source ?: body.mesh), motion?.transform)
+    /**
+     * A run of the scene's bodies: each body's faces once, in the scene's order, where it is drawn, and its meshes' faces
+     * [bounded], each taken from the sections [before] where one bounded it. A face found at the same distance as one
+     * before it gives way to it. A body drawn as it was, by the same mesh, is the one [was] placed, its box found once:
+     * looked for where it stood before first, as the scene keeps its order, and among them all only where it moved. The
+     * bodies drawn after a scene's own are [from] those, kept by the next picking while it draws them after its own.
+     */
+    private class Section(drawn: List<SceneBody>, val from: SceneBodies?, before: List<Section>, was: Section?, donated: Donated?) {
+        val bounded: Map<BodyMesh, BodyFaces> = HashMap<BodyMesh, BodyFaces>().also { made ->
+            for (body in drawn) {
+                val source = sourceOf(body)
+                if (source !in made) made[source] = before.firstNotNullOfOrNull { it.bounded[source] } ?: BodyFaces(source, donated)
+            }
+        }
+
+        val bodies: List<Placed> = run {
+            val earlier = was?.bodies.orEmpty()
+            val byId by lazy { earlier.associateBy { it.body.id } }
+            drawn.distinctBy { it.id }.mapIndexed { at, body ->
+                val motion = body.mesh.motion
+                val placed = earlier.getOrNull(at)?.takeIf { it.body.id == body.id } ?: if (earlier.isEmpty()) null else byId[body.id]
+                placed?.takeIf { it.body.mesh === body.mesh } ?: Placed(body, bounded.getValue(sourceOf(body)), motion?.transform)
+            }
+        }
+
+        // Where each body's faces start among the section's, and the bodies with faces, in a tree of their boxes: a ray
+        // asks after the bodies it passes through, not after every body there is. Made as the first ray comes, never as
+        // the picking is made: each step of a drag draws anew, and nothing is picked meanwhile (the RC buggy's thousands
+        // of volumes, half a megabyte a step on the window's thread, 2026-11-19).
+        val starts: IntArray by lazy { bodies.runningFold(0) { at, body -> at + body.faces.count }.toIntArray() }
+        val faceCount: Int get() = starts.last()
+        private val drawnAt: IntArray by lazy { bodies.indices.filter { bodies[it].bounds != null }.toIntArray() }
+
+        // The tree of the bodies' boxes [was] searched, kept for the bodies drawn as they were: an edit of one part makes
+        // a tree of its own bodies alone, never one of every part's again (the RC buggy's 642, a third of a megabyte each
+        // step of a chamfer's drag as its sizes looked for what they stood over, 2026-11-20). Made again whole once those
+        // gone from it and those beside it are more than a [CHANGED_SHARE]th of it.
+        private val inherited: Grove? = was?.let { it.groveMade ?: it.inherited }
+        private var groveMade: Grove? = null
+
+        /** How many bodies' boxes it has put in trees of its own, the first ray made them for. */
+        var bodiesTreed = 0
+            private set
+        val trees by lazy { treesOf(inherited).also { groveMade = it.kept } }
+
+        // Whether every mesh's faces and triangles' trees have been made ahead of the pointer.
+        var warmed = false
+
+        private fun treesOf(grove: Grove?): Trees {
+            if (grove != null) {
+                // Each body drawn marked with where it is drawn here, as no map of them is made: a body shared with a
+                // section before is marked anew, that section's trees made as its first ray came.
+                val token = Any()
+                drawnAt.forEach { bodies[it].mark(token, it) }
+                val keptAt = IntArray(grove.placed.size) { grove.placed[it].at(token) }
+                val inGrove = BooleanArray(bodies.size).also { inIt -> keptAt.forEach { if (it >= 0) inIt[it] = true } }
+                val restAt = drawnAt.filter { !inGrove[it] }.toIntArray()
+                if (keptAt.count { it < 0 } + restAt.size <= grove.placed.size / CHANGED_SHARE) {
+                    bodiesTreed = restAt.size
+                    val rest = restAt.takeIf { it.isNotEmpty() }?.let { BoxTree(it.map { body -> checkNotNull(bodies[body].bounds) }) }
+                    return Trees(grove, keptAt, rest, restAt)
+                }
+            }
+            val placed = drawnAt.map { bodies[it] }
+            bodiesTreed = placed.size
+            return Trees(Grove(placed, BoxTree(placed.map { checkNotNull(it.bounds) })), drawnAt, null, IntArray(0))
         }
     }
-
-    // Where each body's faces start in the scene's order, and the bodies with faces in a tree of their boxes: a ray asks
-    // after the bodies it passes through, not after every body there is. Made as the first ray comes, never as the
-    // picking is made: each step of a drag draws anew, and nothing is picked meanwhile (the RC buggy's thousands of
-    // volumes, half a megabyte a step on the window's thread, 2026-11-19).
-    private val starts: IntArray by lazy { bodies.runningFold(0) { at, body -> at + body.faces.count }.toIntArray() }
-    private val drawn: IntArray by lazy { bodies.indices.filter { bodies[it].bounds != null }.toIntArray() }
-
-    // The tree of the bodies' boxes [previous] searched, kept for the bodies drawn as they were: an edit of one part makes
-    // a tree of its own bodies alone, never one of every part's again (the RC buggy's 642, a third of a megabyte each
-    // step of a chamfer's drag as its sizes looked for what they stood over, 2026-11-20). Made again whole once those
-    // gone from it and those beside it are more than a [CHANGED_SHARE]th of it.
-    private val inherited: Grove? = previous?.let { it.groveMade ?: it.inherited }
-    private var groveMade: Grove? = null
-
-    /** How many bodies' boxes this picking has put in trees of its own, the first ray made them for. */
-    var bodiesTreed = 0
-        private set
-    private val trees by lazy { treesOf(inherited).also { groveMade = it.kept } }
 
     /** Bodies in a tree of their boxes, each by its place in the tree's list. */
     private class Grove(val placed: List<Placed>, val tree: BoxTree)
 
-    /** The bodies with faces in trees: [kept], each of its bodies where it is in this scene, or -1; and the rest's own. */
+    /**
+     * The bodies of a section with faces in trees: [kept], each of its bodies where it is in the section, or -1; and the
+     * rest's own.
+     */
     private class Trees(val kept: Grove, val keptAt: IntArray, val rest: BoxTree?, val restAt: IntArray)
-
-    private fun treesOf(grove: Grove?): Trees {
-        if (grove != null) {
-            // Each body drawn marked with where it is drawn here, as no map of them is made: a body shared with a picking
-            // before is marked anew, that picking's trees made as its first ray came.
-            val token = Any()
-            drawn.forEach { bodies[it].mark(token, it) }
-            val keptAt = IntArray(grove.placed.size) { grove.placed[it].at(token) }
-            val inGrove = BooleanArray(bodies.size).also { inIt -> keptAt.forEach { if (it >= 0) inIt[it] = true } }
-            val restAt = drawn.filter { !inGrove[it] }.toIntArray()
-            if (keptAt.count { it < 0 } + restAt.size <= grove.placed.size / CHANGED_SHARE) {
-                bodiesTreed = restAt.size
-                val rest = restAt.takeIf { it.isNotEmpty() }?.let { BoxTree(it.map { body -> checkNotNull(bodies[body].bounds) }) }
-                return Trees(grove, keptAt, rest, restAt)
-            }
-        }
-        val placed = drawn.map { bodies[it] }
-        bodiesTreed = placed.size
-        return Trees(Grove(placed, BoxTree(placed.map { checkNotNull(it.bounds) })), drawn, null, IntArray(0))
-    }
 
     /**
      * A mesh's faces, each by its place in the mesh, bounded, in a tree a ray finds those it passes through by: bounded
@@ -124,62 +187,41 @@ class Picking(scene: Scene, previous: Picking? = null) {
         val bounds: Aabb? get() = mesh.box
 
         // Made by whichever thread asks first; two at once make the same, and either is kept.
-        private var made: Made? = null
+        private var made: FacesMade? = null
+
+        /** Its faces bounded where they have been, for the meshes after it to keep. */
+        val madeSoFar: FacesMade? get() = made
 
         /**
          * Its faces bounded, bounded now where they were not and no mesh it replaced had them, the points bounded
-         * added to [work].
+         * added to [work]: in the trees of the mesh it replaced that shares most of them, where one was made, only
+         * those not there bounded and treed anew.
          */
-        fun made(work: Work): Made = made ?: run {
+        fun made(work: Work): FacesMade = made ?: run {
             val kept = donated
-            val faces = mesh.faces.mapIndexedNotNull { index, face ->
-                if (face.positions.isEmpty()) return@mapIndexedNotNull null
-                val was = kept?.of(face)
-                if (was == null) work.add(face.positions.size)
-                Triple(index, face, was?.bounds ?: boundsOf(face.positions))
-            }
-            Made(faces) { kept?.of(it)?.triangles }.also {
+            val bases = kept?.donors?.mapNotNull { it.madeSoFar?.base }?.distinct().orEmpty()
+            (FacesMade.from(mesh.faces, bases, work) ?: anew(kept, work)).also {
                 made = it
                 donated = null
             }
         }
 
+        // Its faces bounded each, those a replaced mesh had taken from it.
+        private fun anew(kept: Donated?, work: Work): FacesMade {
+            val at = mesh.faces.indices.filter { mesh.faces[it].positions.isNotEmpty() }.toIntArray()
+            val was = at.map { kept?.of(mesh.faces[it]) }
+            val bounds = at.mapIndexed { index, face ->
+                was[index]?.bounds ?: mesh.faces[face].positions.also { work.add(it.size) }.let(::boundsOf)
+            }
+            return FacesMade(FaceLayer(at, at.map { mesh.faces[it] }, bounds, Array(at.size) { was[it]?.triangles }))
+        }
+
         /** Its faces' boxes and the trees of their triangles made so far, each by its triangles, into [into]. */
         fun donate(into: MutableMap<IntArray, FaceBounds>) {
             val made = made ?: return
-            made.faces.forEachIndexed { index, (_, face, bounds) ->
-                into[face.triangles] = FaceBounds(face.positions, bounds, made.treeMade(index))
-            }
-        }
-
-        class Made(val faces: List<Triple<Int, FaceMesh, Aabb>>, kept: (FaceMesh) -> BoxTree?) {
-            val tree = BoxTree(faces.map { it.third })
-
-            // A large face's triangles in a tree of their own, made the first time a ray reaches the face, or kept from
-            // the mesh it replaces.
-            private val triangleTrees = Array(faces.size) { kept(faces[it].second) }
-
-            /** The tree of face [index]'s triangles, where it has been made. */
-            fun treeMade(index: Int): BoxTree? = triangleTrees[index]
-
-            /** The tree of face [index]'s triangles, or null where it has too few for one to help. */
-            fun trianglesOf(index: Int, work: Work): BoxTree? {
-                val mesh = faces[index].second
-                if (mesh.triangles.size / CORNERS <= FEW) return null
-                triangleTrees[index]?.let { return it }
-                // Each triangle's box written straight into the tree's numbers: a box and a list of its corners for each
-                // were most of what bounding an edit's faces made (2026-11-24).
-                val count = mesh.triangles.size / CORNERS
-                val lows = DoubleArray(count * BoxTree.AXES) { Double.POSITIVE_INFINITY }
-                val highs = DoubleArray(count * BoxTree.AXES) { Double.NEGATIVE_INFINITY }
-                for (t in 0 until count) {
-                    for (corner in 0 until CORNERS) {
-                        widen(lows, highs, t * BoxTree.AXES, mesh.positions[mesh.triangles[t * CORNERS + corner]])
-                    }
-                }
-                // Its triangles bounded, counted as the work it is.
-                work.add(count)
-                return BoxTree(lows, highs).also { triangleTrees[index] = it }
+            for (entry in 0 until made.size) {
+                val face = made.meshOf(entry) ?: continue
+                into[face.triangles] = FaceBounds(face.positions, made.boundsOf(entry), made.treeMade(entry))
             }
         }
     }
@@ -227,7 +269,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         }
 
         /** The key of its face [index] of [faces]: the body's own face there. */
-        fun keyOf(index: Int, made: BodyFaces.Made) = FaceKey(body.id, body.mesh.faces[made.faces[index].first].face)
+        fun keyOf(index: Int, made: FacesMade) = FaceKey(body.id, body.mesh.faces[made.placeOf(index)].face)
     }
 
     /**
@@ -236,18 +278,25 @@ class Picking(scene: Scene, previous: Picking? = null) {
      * kept from the scene before keeps its trees.
      */
     fun warm(going: () -> Boolean) {
-        // Every mesh's faces bounded first, then their triangles.
-        for (body in bounded.values) {
+        // Every mesh's faces bounded first, then their triangles; a section kept warm from the picking before, as the
+        // bodies after a scene's own are, asked nothing.
+        val cold = listOfNotNull(head, tail).filterNot { it.warmed }
+        val meshes = cold.flatMap { it.bounded.values }
+        for (body in meshes) {
             if (!going()) return
             body.made(work)
         }
-        for (body in bounded.values) {
-            val made = body.made(work)
-            for (index in made.faces.indices) {
-                if (!going()) return
-                made.trianglesOf(index, work)
-            }
+        if (meshes.all { trianglesWarmed(it, going) }) cold.forEach { it.warmed = true }
+    }
+
+    // Whether every large face of [body] has its triangles' tree, made while [going] says to.
+    private fun trianglesWarmed(body: BodyFaces, going: () -> Boolean): Boolean {
+        val made = body.made(work)
+        for (index in 0 until made.size) {
+            if (!going()) return false
+            if (made.meshOf(index) != null) made.trianglesOf(index, work)
         }
+        return true
     }
 
     /** The face [ray] meets first, or null where it meets none. */
@@ -271,13 +320,16 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     /** Every face [ray] meets, each once where it first meets it and how far along the ray that is, nearest first. */
-    fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = bodies.flatMap { body ->
+    fun hitsAlong(ray: Ray): List<Pair<FaceKey, Double>> = listOfNotNull(head, tail).flatMap { it.bodies }.flatMap { body ->
         val along = body.rayFor(ray)
         val made = body.faces.made(work)
-        made.faces.also { work.add(it.size) }.mapIndexedNotNull { index, (_, mesh, bounds) ->
-            val met = if (entry(along, bounds).isInfinite()) Double.POSITIVE_INFINITY else nearestHit(along, mesh)
-            met.takeIf { it.isFinite() }?.let { body.keyOf(index, made) to it }
-        }
+        work.add(made.size)
+        // In the mesh's order of faces where two are met as far, as they always were.
+        (0 until made.size).mapNotNull { index ->
+            val mesh = made.meshOf(index) ?: return@mapNotNull null
+            val met = if (entry(along, made.boundsOf(index)).isInfinite()) Double.POSITIVE_INFINITY else nearestHit(along, mesh)
+            met.takeIf { it.isFinite() }?.let { Triple(body.keyOf(index, made), it, made.orderOf(index)) }
+        }.sortedBy { it.third }.map { it.first to it.second }
     }.sortedBy { it.second }
 
     // A ray's search is one object, its limit and what it finds kept in fields, each tree's stack kept with it: as
@@ -298,9 +350,20 @@ class Picking(scene: Scene, previous: Picking? = null) {
         BoxTree.Found {
         private var at = IntArray(0)
 
+        // Where the section searched starts among the picking's bodies.
+        private var offset = 0
+
         fun run(ray: Ray): Int {
-            val trees = trees
+            val tail = tail
+            var work = runIn(head, 0, ray)
+            if (tail != null) work += runIn(tail, headCount, ray)
+            return work
+        }
+
+        private fun runIn(section: Section, first: Int, ray: Ray): Int {
+            val trees = section.trees
             val stack = IntArray(maxOf(trees.kept.tree.stackDepth, trees.rest?.stackDepth ?: 0))
+            offset = first
             at = trees.keptAt
             var work = trees.kept.tree.entered(ray, this, this, stack)
             trees.rest?.let { rest ->
@@ -315,7 +378,7 @@ class Picking(scene: Scene, previous: Picking? = null) {
         // A body gone from the scene, kept in the tree till it is made again, is passed.
         override fun item(index: Int) {
             val body = at[index]
-            if (body >= 0) visits.visit(body)
+            if (body >= 0) visits.visit(offset + body)
         }
     }
 
@@ -330,7 +393,10 @@ class Picking(scene: Scene, previous: Picking? = null) {
         private var stack = IntArray(STACK)
         private val triangles = TriangleSearch()
         private lateinit var placed: Placed
-        private lateinit var body: BodyFaces.Made
+        private lateinit var body: FacesMade
+
+        // Where the tree searched starts among the body's faces.
+        private var shift = 0
         private var along = ray
         var nearest = Double.POSITIVE_INFINITY
         var found: FaceKey? = null
@@ -344,21 +410,27 @@ class Picking(scene: Scene, previous: Picking? = null) {
         override fun reach() = now()
 
         override fun visit(at: Int) {
-            placed = bodies[at]
+            placed = placedAt(at)
             body = placed.faces.made(work)
             along = placed.rayFor(ray)
-            start = starts[at]
-            stack = stackOf(stack, body.tree)
-            work.add(body.tree.entered(along, this, this, stack))
+            start = startOf(at)
+            if (stack.size < body.stackDepth) stack = IntArray(body.stackDepth)
+            for (tree in body.trees.indices) {
+                shift = body.shifts[tree]
+                work.add(body.trees[tree].entered(along, this, this, stack))
+            }
         }
 
         override fun item(index: Int) {
-            val distance = triangles.nearest(along, body.faces[index].second, body.trianglesOf(index, work))
-            val tieBefore = distance == nearest && start + index < foundAt
+            val entry = index + shift
+            val mesh = body.meshOf(entry) ?: return
+            val distance = triangles.nearest(along, mesh, body.trianglesOf(entry, work))
+            val order = start + body.orderOf(entry)
+            val tieBefore = distance == nearest && order < foundAt
             if (distance < nearest || (tieBefore && distance.isFinite())) {
                 nearest = distance
-                found = placed.keyOf(index, body)
-                foundAt = start + index
+                found = placed.keyOf(entry, body)
+                foundAt = order
             }
         }
     }
@@ -370,8 +442,9 @@ class Picking(scene: Scene, previous: Picking? = null) {
         BodyVisits {
         private var stack = IntArray(STACK)
         private val triangles = TriangleSearch()
-        private lateinit var body: BodyFaces.Made
+        private lateinit var body: FacesMade
         private var along = ray
+        private var shift = 0
         var met = false
 
         override fun now() = if (met) Double.NEGATIVE_INFINITY else limit
@@ -379,14 +452,20 @@ class Picking(scene: Scene, previous: Picking? = null) {
         override fun reach() = now()
 
         override fun visit(at: Int) {
-            body = bodies[at].faces.made(work)
-            along = bodies[at].rayFor(ray)
-            stack = stackOf(stack, body.tree)
-            work.add(body.tree.entered(along, this, this, stack))
+            val placed = placedAt(at)
+            body = placed.faces.made(work)
+            along = placed.rayFor(ray)
+            if (stack.size < body.stackDepth) stack = IntArray(body.stackDepth)
+            for (tree in body.trees.indices) {
+                shift = body.shifts[tree]
+                work.add(body.trees[tree].entered(along, this, this, stack))
+            }
         }
 
         override fun item(index: Int) {
-            if (!met && triangles.nearest(along, body.faces[index].second, body.trianglesOf(index, work), limit) < limit) met = true
+            val entry = index + shift
+            val mesh = body.meshOf(entry) ?: return
+            if (!met && triangles.nearest(along, mesh, body.trianglesOf(entry, work), limit) < limit) met = true
         }
     }
 
@@ -437,6 +516,18 @@ class Picking(scene: Scene, previous: Picking? = null) {
     }
 
     private companion object {
+        /** The mesh whose faces [body]'s are, moved where it is drawn: its own where it is not moved. */
+        fun sourceOf(body: SceneBody): BodyMesh = body.mesh.motion?.source ?: body.mesh
+
+        /**
+         * The faces [sections] bounded of the meshes no longer [drawn], for the new meshes to take where they share them;
+         * null where none is gone.
+         */
+        fun donatedOf(sections: List<Section>, drawn: (BodyMesh) -> Boolean): Donated? =
+            sections.flatMap { section -> section.bounded.filterKeys { !drawn(it) }.values }.takeIf { it.isNotEmpty() }?.let(::Donated)
+
+        fun donatedOf(section: Section, drawn: (BodyMesh) -> Boolean): Donated? = donatedOf(listOf(section), drawn)
+
         // The share of a kept tree that may be gone from the scene or drawn beside it before it is made again whole.
         const val CHANGED_SHARE = 4
 
@@ -458,37 +549,6 @@ class Picking(scene: Scene, previous: Picking? = null) {
             val reach = { row: Vec3 -> abs(row.x) * half.x + abs(row.y) * half.y + abs(row.z) * half.z }
             val out = Vec3(reach(move.row0), reach(move.row1), reach(move.row2))
             return Aabb(centre - out, centre + out)
-        }
-
-        /** Box [at] of [lows] and [highs], three numbers each, widened to hold [point]. */
-        fun widen(lows: DoubleArray, highs: DoubleArray, at: Int, point: Vec3) {
-            lows[at] = min(lows[at], point.x)
-            lows[at + 1] = min(lows[at + 1], point.y)
-            lows[at + 2] = min(lows[at + 2], point.z)
-            highs[at] = max(highs[at], point.x)
-            highs[at + 1] = max(highs[at + 1], point.y)
-            highs[at + 2] = max(highs[at + 2], point.z)
-        }
-
-        /** The box about [points], found in one pass over them rather than one for each side. */
-        fun boundsOf(points: List<Vec3>): Aabb {
-            // Plain numbers: a triple of them boxed each, for every face an edit bounds.
-            var lowX = Double.POSITIVE_INFINITY
-            var lowY = Double.POSITIVE_INFINITY
-            var lowZ = Double.POSITIVE_INFINITY
-            var highX = Double.NEGATIVE_INFINITY
-            var highY = Double.NEGATIVE_INFINITY
-            var highZ = Double.NEGATIVE_INFINITY
-            require(points.isNotEmpty()) { "no points to bound" }
-            for (point in points) {
-                lowX = minOf(lowX, point.x)
-                lowY = minOf(lowY, point.y)
-                lowZ = minOf(lowZ, point.z)
-                highX = maxOf(highX, point.x)
-                highY = maxOf(highY, point.y)
-                highZ = maxOf(highZ, point.z)
-            }
-            return Aabb(Vec3(lowX, lowY, lowZ), Vec3(highX, highY, highZ))
         }
 
         /** How far along [ray] it enters [box], or infinity where it misses. */
@@ -554,9 +614,6 @@ class Picking(scene: Scene, previous: Picking? = null) {
 
 /** Corners of a triangle, and axes of space. */
 private const val CORNERS = 3
-
-// Faces of no more triangles than this are tested triangle by triangle: a tree would cost more than it saves.
-private const val FEW = 32
 private const val AXES = 3
 
 // Half of a box's width, from its centre.

@@ -1090,6 +1090,12 @@ data class Document(
 
     fun part(id: PartId): Part = partsById[id] ?: throw NoSuchElementException("no part $id")
 
+    /**
+     * Which parts each assembly holds, in it or in an assembly inside it, however deep, in the document's order: found
+     * once for every document an edit makes that leaves which parts there are and where they are held as they were.
+     */
+    internal val holding: AssemblyHolding by lazy { AssemblyHolding.of(parts, assemblies) }
+
     /** Each part's place by the part, found once a document as [partsById] finds parts; the first of a part. */
     val placesByPart: Map<PartId, PartPlace> by lazy { places.asReversed().associateBy { it.part } }
 

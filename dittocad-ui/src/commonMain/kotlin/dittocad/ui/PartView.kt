@@ -41,6 +41,7 @@ import dittocad.viewport.BLACK_LEVEL
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import dittocad.viewport.Smoothing
 import dittocad.viewport.TangentEdges
@@ -139,6 +140,9 @@ class PartView(internal val session: Session) {
     /** What the pointer looks things up in for the scene shown, kept while the view is not on the screen. */
     internal val picks = LastPicks()
 
+    // The marks of the other parts' faces as last made, kept while they are marked alike.
+    internal val marksKept = MarksKept()
+
     /** How many times the pointer's place has been looked up under it, hovering: once a frame at most, however fast it reports. */
     internal var hoverPicks = 0
 
@@ -147,6 +151,9 @@ class PartView(internal val session: Session) {
 
     /** How many times a drag on the model has turned or moved the view: once a frame at most, however fast it reports. */
     internal var viewSteps = 0
+
+    /** How many times what the view turns about has been looked for: once as each turn starts, however long it goes on. */
+    internal var pivotsFound = 0
 
     /** The camera as the view opened, before the model was evaluated, carried as the view goes with a part opened or left. */
     internal var openedOn = camera
@@ -209,7 +216,10 @@ class PartView(internal val session: Session) {
             session.active,
             session.seenAs,
             session.scene,
-            session.document.parts.map { session.resultOf(it.id).scene },
+            // Every part's result, as one: each step of an edit makes it anew, a pick or a view placed anew leaves it.
+            session.evaluated.parts,
+            // Which parts there are, in order: an edit of a part's features makes the document's list anew, not this.
+            partsListed(session.document.parts),
             session.joined().placements,
             frame,
             session.gesturing,
@@ -219,6 +229,24 @@ class PartView(internal val session: Session) {
             session.pickedClash()?.takeUnless { inPart }?.let { session.clashing?.overlapOf(it) },
         )
         lastDrawing?.takeIf { it.first == made }?.second ?: drawingOf(tool).also { lastDrawing = made to it }
+    }
+
+    // The document's parts as the last drawing listed them, by their ids, and what stood for them in what it was made of.
+    private var partsDrawn: Pair<List<Part>, Any>? = null
+
+    /**
+     * What stands for which parts [parts] lists, in order, in what a drawing is made of: the same while those are, however
+     * often the list is made anew. Each step of a chamfer's drag made it anew, and the drawing with it, for the frames
+     * that took no result (558 parts: 50 drawings in 60 frames for 20 results, 2026-11-24).
+     */
+    private fun partsListed(parts: List<Part>): Any {
+        partsDrawn?.let { (was, listed) ->
+            if (was === parts || (was.size == parts.size && parts.indices.all { was[it].id == parts[it].id })) {
+                partsDrawn = parts to listed
+                return listed
+            }
+        }
+        return Any().also { partsDrawn = parts to it }
     }
 
     // The drawing last made, with what it was made of: a pick that leaves all that as it was, the tool shown among it,
@@ -277,12 +305,10 @@ class PartView(internal val session: Session) {
         // Listed straight into lists of their size: a list of every part made on the way to each was made again.
         val seenAs = session.seenAs
         val parts = session.document.parts
-        val theirs = ArrayList<TheirBodies>(parts.size)
-        parts.forEach { if (it.id != seenAs) theirs.add(theirBodiesOf(it.id, fromView, placements)) }
-        val all = ArrayList<SceneBody>(own.size + theirs.sumOf { it.bodies.size }).apply {
-            addAll(own)
-            theirs.forEach { addAll(it.bodies) }
+        val theirs = theirsNow(parts.size) { into ->
+            parts.forEach { if (it.id != seenAs) into(theirBodiesOf(it.id, fromView, placements)) }
         }
+        val after = othersDrawnOf(theirs)
         // With the document looked at whole, a tool stands where its part does, and where parts clash is drawn see-through
         // in red over them.
         val shownTools = if (inPart) {
@@ -290,15 +316,49 @@ class PartView(internal val session: Session) {
         } else {
             tools.map { if (placedOwn == Transform.IDENTITY) it else it.movedBy(placedOwn) } + session.clashBodies()
         }
-        val unhidden = if (hidden.isEmpty()) all else all.filter { BodyId(it.id) !in hidden }
-        return Drawing(
-            Scene(if (shownTools.isEmpty()) unhidden else unhidden + shownTools),
-            all,
-            othersOf(theirs),
-            own,
-            session.seenAs,
-            shownTools,
-        )
+        // The other parts' volumes drawn after the part's own as found for the drawing before, where nothing is hidden and
+        // no tool shown: a step of one part's edit finds where its own volumes' faces stand alone.
+        val joined = Scene(own, after)
+        val scene = if (hidden.isEmpty() && shownTools.isEmpty()) {
+            joined
+        } else {
+            Scene(joined.bodies.filter { BodyId(it.id) !in hidden } + shownTools)
+        }
+        return Drawing(scene, joined.bodies, othersOf(theirs), own, session.seenAs, shownTools)
+    }
+
+    // The other parts' bodies as last drawn, and them drawn in order after the part's own.
+    private var othersDrawn: Pair<List<TheirBodies>, SceneBodies>? = null
+
+    /**
+     * The other parts' bodies as [each] hands them, [count] at most: the list drawn last while each is as it was then,
+     * so a drawing where no other part changed lists none of them again.
+     */
+    private fun theirsNow(count: Int, each: ((TheirBodies) -> Unit) -> Unit): List<TheirBodies> {
+        val last = othersDrawn?.first.orEmpty()
+        var made: ArrayList<TheirBodies>? = null
+        var at = 0
+        each { their ->
+            val into = made
+            when {
+                into != null -> into += their
+                at < last.size && last[at] === their -> Unit
+                else -> made = ArrayList<TheirBodies>(count).apply {
+                    addAll(last.subList(0, at))
+                    add(their)
+                }
+            }
+            at++
+        }
+        return made ?: if (at == last.size) last else last.subList(0, at).toList()
+    }
+
+    /** [theirs]' bodies in order, as drawn last while they are the same. */
+    private fun othersDrawnOf(theirs: List<TheirBodies>): SceneBodies {
+        othersDrawn?.takeIf { it.first === theirs }?.let { return it.second }
+        val bodies = ArrayList<SceneBody>(theirs.sumOf { it.bodies.size })
+        theirs.forEach { their -> their.bodies.forEach { bodies += it } }
+        return SceneBodies(bodies).also { othersDrawn = theirs to it }
     }
 
     /**
@@ -339,6 +399,7 @@ class PartView(internal val session: Session) {
      */
     private fun othersOf(theirs: List<TheirBodies>): OthersSorted {
         val kept = othersSorted?.let { (was, sorted) ->
+            if (was === theirs) return@let sorted
             if (was.size != theirs.size || was.indices.any { was[it].part != theirs[it].part }) return@let null
             val changed = theirs.indices.filter { was[it].scene !== theirs[it].scene }
             if (changed.isEmpty()) return sorted
@@ -382,6 +443,10 @@ class PartView(internal val session: Session) {
         val ids = drawn.mapTo(HashSet(drawn.size)) { it.value }
         if (drawn.isEmpty()) base.scene else Scene(base.scene.bodies + base.every.filter { it.id in ids })
     }
+
+    // Each assembly's bodies as last found, with its parts' bodies they were found from, in order ([bodiesIn]). Read and
+    // written on the window's thread alone; an entry an assembly.
+    internal val assemblyBodies = HashMap<AssemblyId, Pair<List<Set<BodyId>>, Set<BodyId>>>()
 
     /**
      * [PartView.reaches] for the view as it is now, read once: asking it of every face of a scene reads nothing more of
@@ -969,22 +1034,21 @@ class PartView(internal val session: Session) {
     }
 
     /** Every body of the part being edited there is to draw, hidden or not. */
-    internal val drawnBodies: Set<BodyId> by derivedStateOf {
-        drawing.every.filterNot { ofAnotherPart(it.id) }.mapTo(HashSet()) { BodyId(it.id) }
-    }
+    internal val drawnBodies: Set<BodyId> by derivedStateOf { drawing.own.mapTo(HashSet()) { BodyId(it.id) } }
 
     /** Every body there is to draw, hidden or not, by each feature that made one of its faces. */
     internal val bodiesByMaker: Map<FeatureId, Set<BodyId>> by derivedStateOf {
-        val bodies = drawing.every
+        // Only the part being edited's own: another part's features share its ids (F1 in every imported part), and its
+        // bodies counted as this part's made one solid's eye hide the whole document (owner report 571). The others'
+        // are never read: each of 558 parts' bodies was put in a map at each result (2026-11-24).
+        val bodies = drawing.own
         // Each body's makers read from its faces once for each mesh, so a change reads only the bodies it changed.
         val makers = bodies.associate { body ->
             body.mesh to
                 (makersOf[body.mesh] ?: MakersRead().also { read -> body.mesh.faces.forEach { read.placeOf(it.face.name) } }.makers.toSet())
         }
         makersOf = makers
-        // Only the part being edited's own: another part's features share its ids (F1 in every imported part), and its
-        // bodies counted as this part's made one solid's eye hide the whole document (owner report 571).
-        bodies.filterNot { ofAnotherPart(it.id) }.flatMap { body -> makers.getValue(body.mesh).map { it to BodyId(body.id) } }
+        bodies.flatMap { body -> makers.getValue(body.mesh).map { it to BodyId(body.id) } }
             .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
     }
 
@@ -1104,7 +1168,8 @@ class Drawing internal constructor(
     val scene: Scene,
     val every: List<SceneBody>,
     private val others: OthersSorted,
-    private val own: List<SceneBody>,
+    /** The bodies of the part being edited, hidden or not. */
+    internal val own: List<SceneBody>,
     private val active: PartId,
     /** The tool volume of an operation shown: painted see-through, and picked like any body. */
     val tools: List<SceneBody> = emptyList(),

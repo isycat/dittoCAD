@@ -80,8 +80,8 @@ internal fun SurfaceIntersection.onto(a: Surface, b: Surface, asA: Surface, asB:
         moved.getOrPut(curve) {
             when {
                 curve !is IntersectionCurve -> curve
-                curve.first === a && curve.second === b -> IntersectionCurve(asA, asB, curve.trace)
-                curve.first === b && curve.second === a -> IntersectionCurve(asB, asA, curve.trace)
+                curve.first === a && curve.second === b -> curve.onto(asA, asB)
+                curve.first === b && curve.second === a -> curve.onto(asB, asA)
                 else -> curve
             }
         }
@@ -107,7 +107,7 @@ internal fun Surface.unshared(): Surface = if (this is BSplineSurface) copy() el
 internal fun Curve.unshared(): Curve = when (this) {
     is Line, is Circle, is Ellipse -> this
     is BSplineCurve -> copy()
-    is IntersectionCurve -> IntersectionCurve(first.unshared(), second.unshared(), trace)
+    is IntersectionCurve -> onto(first.unshared(), second.unshared())
     else -> transformed(Transform.IDENTITY)
 }
 

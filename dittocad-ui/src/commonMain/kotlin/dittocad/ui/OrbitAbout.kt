@@ -16,18 +16,21 @@ enum class OrbitAbout { SELECTION, CENTRE, CURSOR }
 
 /**
  * The point the view turns about. Never a point the user did not point at or look at (reports 390 to 392); each choice
- * falls back to the next where it has nothing to turn about (owner, 2026-11-19):
+ * falls back to the next where it has nothing to turn about (owner, 2026-11-19). It is looked for once, as a turn starts,
+ * and kept for the whole turn ([PartView.pivotsFound] counts the looks):
  *
  * - the selection ([OrbitAbout.SELECTION]) is the middle of what is selected; with nothing selected, as the pointer;
  * - the pointer ([OrbitAbout.CURSOR]) at [at] is where its ray first meets a volume the view shows, any of them, as
- *   [aim] has them; over none, as the view's centre;
+ *   [aim] has them; over none, the point of the model drawn nearest it ([Aim.nearestDrawnTo], owner 2026-11-24); with
+ *   nothing drawn, as the view's centre;
  * - the view's centre ([OrbitAbout.CENTRE]) is the camera's own target, the point it looks at and turns about already,
  *   whatever the model or the pointer.
  */
 fun orbitPivot(session: Session, aim: Aim, about: OrbitAbout, at: Offset? = null): Vec3 {
+    session.view.pivotsFound++
     val picked = if (about == OrbitAbout.SELECTION) pickedBounds(session, session.view.selection)?.center else null
     val pointed = if (about == OrbitAbout.CENTRE) null else at
-    return picked ?: pointed?.let { pointedAt(aim, it) } ?: aim.camera.target
+    return picked ?: pointed?.let { pointedAt(aim, it) ?: aim.nearestDrawnTo(it) } ?: aim.camera.target
 }
 
 /** Where the pointer at [at] first meets a volume [aim] shows; null over none. */

@@ -125,7 +125,7 @@ internal fun branchNear(a: Surface, b: Surface, near: Vec3, region: Aabb): Inter
     val meeting = Meeting(a, b)
     val seed = meeting.nearest(near) ?: return null
     TracingWork.followed++
-    return Marcher(meeting, region, closedOn(meeting, region)).trace(seed)?.let { IntersectionCurve(a, b, it) }
+    return Marcher(meeting, region, closedOn(meeting, region)).trace(seed)?.let { IntersectionCurve(a, b, it, meeting.drawn?.second) }
 }
 
 /** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */
@@ -142,7 +142,7 @@ private class Branches(private val meeting: Meeting, private val region: Aabb, p
     fun take(seed: Found.Seed) {
         if (passes(seed)) return
         val trace = Marcher(meeting, region, closed).trace(seed.point) ?: return
-        val made = IntersectionCurve(meeting.first, meeting.second, trace)
+        val made = IntersectionCurve(meeting.first, meeting.second, trace, meeting.drawn?.second)
         traced.removeAll { old ->
             val knots = old.trace.points
             listOf(knots.first(), knots[knots.size / 2], knots.last()).all { made.trace.passes(it, made.errorBound + old.errorBound) }
@@ -875,7 +875,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
     fun trace(seed: Vec3): Trace? {
         val ahead = meeting.tangentAt(seed, a.gradient(seed) cross b.gradient(seed))
         val forward = walk(seed, ahead)
-        if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures, forward.drawn, meeting.drawn?.second)
+        if (forward.closed) return Trace(forward.points, forward.tangents, true, forward.curvatures, forward.drawn)
         val backward = walk(seed, -ahead)
         val points = backward.points.drop(1).asReversed() + forward.points
         if (points.size < 2) return null
@@ -884,7 +884,7 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         val between = backward.tangents.drop(1).asReversed().map { -it } + forward.tangents
         val tangents = listOfNotNull(backward.arrived?.let { -it }) + between + listOfNotNull(forward.arrived)
         val drawn = backward.drawn.drop(1).asReversed() + forward.drawn
-        return Trace(points, tangents, false, backward.curvatures.asReversed() + forward.curvatures, drawn, meeting.drawn?.second)
+        return Trace(points, tangents, false, backward.curvatures.asReversed() + forward.curvatures, drawn)
     }
 
     /** The parameters [on] gives the point on the surface drawn over them ([Meeting.drawn]), where there is one and they are known. */

@@ -36,10 +36,11 @@ import kotlin.math.sqrt
  * least of the sketch's sizes that moves it alone, else the curve itself where it is free to move, so the sketch and
  * everything made from it follow; one its constraints hold says so.
  */
-internal fun wallHandles(sketch: SketchedProfile, solved: SolvedSketch, regions: List<String>?, halfway: Vec3, seen: Vec3): List<Handle> {
+internal fun wallHandles(sketch: SketchedProfile, solved: SolvedSketch, regions: List<String>?, halfway: Vec3, seen: () -> Vec3): List<Handle> {
     val walls = KeptWalls.of(sketch.definition, solved, regions)
     if (walls.isEmpty()) return emptyList()
-    val seenInPlane = solved.frame.toLocal(solved.frame.origin + seen).let { Vec2(it.x, it.y) }
+    // Asked of the view only where a whole circle's wall needs it: no other wall moves as the view turns.
+    val seenInPlane = { solved.frame.toLocal(solved.frame.origin + seen()).let { Vec2(it.x, it.y) } }
     val placed = walls.map { it.placed(solved.geometry, seenInPlane) }
     val moves = WALL_MOVES.of(sketch, solved, placed)
     val counts = HashMap<String, Int>()
@@ -65,20 +66,20 @@ private sealed interface Wall {
     val curve: SketchCurve
 
     /** The wall placed as [geometry] solves it, its handle on the [seen] side of a whole circle. */
-    fun placed(geometry: SketchGeometry, seen: Vec2): PlacedWall
+    fun placed(geometry: SketchGeometry, seen: () -> Vec2): PlacedWall
 }
 
 /** A straight wall from a line, the way [out] of the regions, at [middle], the middle of its longest piece. */
 private class StraightWall(override val curve: SketchCurve.Line, val out: Vec2, val middle: Vec2) : Wall {
-    override fun placed(geometry: SketchGeometry, seen: Vec2) = PlacedWall(curve, middle, out, null)
+    override fun placed(geometry: SketchGeometry, seen: () -> Vec2) = PlacedWall(curve, middle, out, null)
 }
 
 /** A round wall from a circle or an arc, its handle at [at] on the arc, or on a whole circle's seen side. */
 private class RoundWall(override val curve: SketchCurve, val at: Vec2?) : Wall {
-    override fun placed(geometry: SketchGeometry, seen: Vec2): PlacedWall {
+    override fun placed(geometry: SketchGeometry, seen: () -> Vec2): PlacedWall {
         val centre = geometry.points.getValue(checkNotNull(curve.centre))
         val radius = geometry.radii.getValue(curve.id)
-        val on = at ?: (centre + seen * radius)
+        val on = at ?: (centre + seen() * radius)
         return PlacedWall(curve, on, unit(on - centre), centre)
     }
 }

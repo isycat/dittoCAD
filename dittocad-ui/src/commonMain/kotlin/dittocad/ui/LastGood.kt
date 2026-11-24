@@ -22,9 +22,13 @@ internal fun Session.lastGoodBodies(): List<SceneBody> {
 /** Whether the body [body] of what the viewport paints is of the last good result, drawn faded beside a failure. */
 internal fun lastGood(body: String): Boolean = body.startsWith(LAST_GOOD)
 
-/** [scene] with what of the last good result a failure changed or took away beside it, faded. */
+/**
+ * [scene] with what of the last good result a failure changed or took away beside it, faded: drawn after the scene's own
+ * bodies and before those drawn after them, which stay as found for the scene, so a failed step of one part's edit
+ * paints the other parts' faces as it did (558 parts, every body marked anew at each failed step, 2026-11-24).
+ */
 internal fun Session.withLastGood(scene: Scene): Scene =
-    lastGoodBodies().takeIf { it.isNotEmpty() }?.let { Scene(scene.bodies + it) } ?: scene
+    lastGoodBodies().takeIf { it.isNotEmpty() }?.let { Scene(scene.own + it, scene.after) } ?: scene
 
 // The faces of [held] that [now] does not draw as it did, under an id of their own; null where none changed.
 private fun changedOf(held: SceneBody, now: SceneBody?): SceneBody? {

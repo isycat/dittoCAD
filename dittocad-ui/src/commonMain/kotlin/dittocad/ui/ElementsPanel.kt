@@ -760,8 +760,10 @@ internal fun Session.listRows(
             other(member.id, depth)
         }
     }
-    val rows = assemblyLevel(listing, Folds(folded, openedIn), null, 0, parts) +
-        listing.drawings.map(ListRow::OfDrawing)
+    // A part not edited lists its rows from its result: listed as before while it is the same.
+    val listedFrom = { member: ListedPart -> resultOf(document.sourceOf(member.id)) }
+    val levels = assemblyLevel(listing, Folds(folded, openedIn), parts, listedFrom)
+    val rows = if (listing.drawings.isEmpty()) levels else levels + listing.drawings.map(ListRow::OfDrawing)
     return folding(rows, folded)
 }
 
@@ -847,53 +849,86 @@ private fun piecesOf(
 }
 
 /**
- * The rows of level [at] of the document, [depth] deep: its parts, the one being edited open by [editedLevel], then its
- * assemblies, each holding a level, those [folded] left closed.
+ * The rows of the document's levels: its parts, the one being edited open by [folds], then its assemblies, each holding
+ * a level, those folded left closed. Where only the part being edited can have changed, as at each step of a drag, the
+ * rows of every other part and assembly are those listed last, and only the edited part's are listed anew: however many
+ * parts the document has. [listedFrom] says what a part not being edited lists its rows from.
  */
 private fun assemblyLevel(
     listing: Listing,
     folds: Folds,
-    at: AssemblyId?,
-    depth: Int,
     // A part's rows, [depth] deep: the one edited's, or another's, read only.
     partLevel: (ListedPart, Int) -> List<ListRow>,
+    listedFrom: (ListedPart) -> Any,
 ): List<ListRow> {
-    val made = HashMap<ListedPart, ListRow.OfPart>()
-    return ArrayList<ListRow>().also { rows ->
-        assemblyLevelInto(rows, LevelAsked(listing, folds, partLevel, partRowsMade, made), at, depth)
-        partRowsMade = made
-    }
+    val folded = folds.folded.toMap()
+    val openedIn = folds.openedIn.toMap()
+    levelsListed?.takeIf { was ->
+        was.listing == listing && was.folded == folded && was.openedIn == openedIn &&
+            was.othersOpen.all { (member, from) -> listedFrom(member) === from }
+    }?.let { was -> return was.withEdited(partLevel) }
+    val asked = LevelAsked(listing, folds, partLevel, partRowsMade, HashMap(), listedFrom)
+    val rows = ArrayList<ListRow>().also { assemblyLevelInto(it, asked, null, 0) }
+    partRowsMade = asked.made
+    levelsListed = LevelsListed(listing, folded, openedIn, asked.othersOpen, rows, asked.edited)
+    return rows
 }
 
-/** What every level of [assemblyLevel] is listed with, and the part rows listed last and now. */
+/** What every level of [assemblyLevel] is listed with, the part rows listed last and now, and what was found listing them. */
 private class LevelAsked(
     val listing: Listing,
     val folds: Folds,
     val partLevel: (ListedPart, Int) -> List<ListRow>,
     val before: Map<ListedPart, ListRow.OfPart>,
     val made: MutableMap<ListedPart, ListRow.OfPart>,
-)
+    val listedFrom: (ListedPart) -> Any,
+) {
+    /** Each part listed open but not edited, with what its rows were listed from. */
+    val othersOpen = ArrayList<Pair<ListedPart, Any>>()
+
+    /** Where the edited part's own rows stand, listed open: the part, its rows' depth, the first's place and how many. */
+    var edited: EditedRows? = null
+}
+
+/** Where the rows of [part], the part being edited, stand among a listing's: [count] of them from [first], [depth] deep. */
+private class EditedRows(val part: ListedPart, val depth: Int, val first: Int, val count: Int)
+
+/**
+ * The document's levels as last listed, from [listing] with rows [folded] and parts [openedIn], each part open but not
+ * edited from what [othersOpen] says: the same listing again lists the same rows, only the edited part's anew.
+ */
+private class LevelsListed(
+    val listing: Listing,
+    val folded: Map<String, Boolean>,
+    val openedIn: Map<String, Boolean>,
+    val othersOpen: List<Pair<ListedPart, Any>>,
+    private val rows: List<ListRow>,
+    private val edited: EditedRows?,
+) {
+    /** The rows listed, the edited part's listed anew by [partLevel]. */
+    fun withEdited(partLevel: (ListedPart, Int) -> List<ListRow>): List<ListRow> {
+        val at = edited ?: return rows
+        val own = partLevel(at.part, at.depth)
+        return ArrayList<ListRow>(rows.size - at.count + own.size).apply {
+            addAll(rows.subList(0, at.first))
+            addAll(own)
+            addAll(rows.subList(at.first + at.count, rows.size))
+        }
+    }
+}
 
 // Each part's row as last listed: a part listed as it was is listed by the same row, its key made once, not once an
 // edit (the RC buggy's 642, each step of a drag, 2026-11-20). Read and written on the window's thread alone.
 private var partRowsMade: Map<ListedPart, ListRow.OfPart> = emptyMap()
 
+// The document's levels as last listed. Read and written on the window's thread alone.
+private var levelsListed: LevelsListed? = null
+
 private fun assemblyLevelInto(rows: MutableList<ListRow>, asked: LevelAsked, at: AssemblyId?, depth: Int) {
     val (listing, folds) = asked.listing to asked.folds
     for (member in listing.members[at].orEmpty()) {
         when (member) {
-            is ListedPart -> {
-                val editing = member.id == listing.editing
-                val was = asked.before[member]
-                val key = was?.key ?: "part:${member.id.value}"
-                // The part edited stands open until folded; every other folded until opened, its rows then read only.
-                val open = if (editing) folds.folded[key] != true else folds.openedIn[key] == true
-                val row = was?.takeIf { it.editing == editing && it.depth == depth && it.fold == open }
-                    ?: ListRow.OfPart(member.id, member.name, editing, depth, member.source, member.imported, open)
-                asked.made[member] = row
-                rows.add(row)
-                if (open) rows.addAll(asked.partLevel(member, depth + 1))
-            }
+            is ListedPart -> partRowsInto(rows, asked, member, depth)
             is ListedAssembly -> {
                 val open = folds.folded["assembly:${member.id.value}"] != true
                 rows.add(
@@ -910,6 +945,24 @@ private fun assemblyLevelInto(rows: MutableList<ListRow>, asked: LevelAsked, at:
             }
         }
     }
+}
+
+/** The row of [member], a part, [depth] deep, and where it is open the rows of what it holds after it. */
+private fun partRowsInto(rows: MutableList<ListRow>, asked: LevelAsked, member: ListedPart, depth: Int) {
+    val editing = member.id == asked.listing.editing
+    val was = asked.before[member]
+    val key = was?.key ?: "part:${member.id.value}"
+    // The part edited stands open until folded; every other folded until opened, its rows then read only.
+    val open = if (editing) asked.folds.folded[key] != true else asked.folds.openedIn[key] == true
+    val row = was?.takeIf { it.editing == editing && it.depth == depth && it.fold == open }
+        ?: ListRow.OfPart(member.id, member.name, editing, depth, member.source, member.imported, open)
+    asked.made[member] = row
+    rows.add(row)
+    if (!open) return
+    val first = rows.size
+    if (!editing) asked.othersOpen += member to asked.listedFrom(member)
+    rows.addAll(asked.partLevel(member, depth + 1))
+    if (editing) asked.edited = EditedRows(member, depth + 1, first, rows.size - first)
 }
 
 /** A part or an assembly as the elements panel lists it, in assembly [at] or at the document's own level. */
@@ -941,6 +994,8 @@ private data class Listing(
     val assembly: AssemblyId?,
     val scope: ElementId?,
     val drawings: List<Drawing>,
+    // Whether rows free of dependencies are listed first, in the parts not being edited as in the one that is.
+    val freeFirst: Boolean,
 )
 
 private fun Session.listing(): Listing = Listing(
@@ -949,6 +1004,7 @@ private fun Session.listing(): Listing = Listing(
     view.assembly,
     view.editing,
     document.drawings,
+    listings.freeFirst,
 )
 
 // The members last listed, and the parts and assemblies they were listed from: an edit that changes no part's name,

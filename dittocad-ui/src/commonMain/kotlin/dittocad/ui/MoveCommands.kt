@@ -13,8 +13,8 @@ import dittocad.model.document.BodyId
 import dittocad.viewport.VertexKey
 
 /**
- * The move tool, opened with its arrows, its rings or its scale handle on what is picked, or switched to them while it is open; applied,
- * its work one edit, or cancelled, all it did taken back.
+ * The move tool, opened with its arrows or its rings on what is picked, or switched between them while it is open, and
+ * the scale tool, opened on one volume; applied, its work one edit, or cancelled, all it did taken back.
  */
 object MoveCommands {
     const val MOVE = "feature.move"
@@ -36,7 +36,7 @@ object MoveCommands {
 
     private fun Workspace.inMoveTool() = front?.view?.tool != null
 
-    /** What the move tool moves, rotates and scales: faces, volumes, elements and parts. */
+    /** What the move tool moves and rotates: faces, volumes, elements and parts. */
     private val MOVED = setOf(PickKind.FACE, PickKind.VOLUME, PickKind.FEATURE, PickKind.ELEMENT, PickKind.PART)
 
     val ALL: List<Command> = listOf(
@@ -80,6 +80,8 @@ object MoveCommands {
         ) {
             it.front?.openMove(ToolHandle.ROTATE)
         },
+        // Found by its name, its key and the right-click menu, never on the action bar: a size is set by its own value,
+        // and a scale is for what has none to set, as a volume read from a file in the wrong unit.
         Command(
             SCALE,
             ToolHandle.SCALE.title,
@@ -87,7 +89,8 @@ object MoveCommands {
             Icons.Outlined.OpenInFull,
             forSelection = true,
             available = { it.front?.canScale() == true },
-            inputs = listOf(ToolInput.Picks(MOVED, "Pick what to scale")),
+            inBar = false,
+            inputs = listOf(ToolInput.Picks(setOf(PickKind.VOLUME, PickKind.FEATURE), "Pick a volume to scale")),
         ) {
             it.front?.openMove(ToolHandle.SCALE)
         },
@@ -107,7 +110,7 @@ object MoveCommands {
         Command(TOOL_CANCEL, CANCEL, EDIT, Icons.Outlined.Close, available = { it.inTool() }) { it.front?.cancelTool() },
         Command(
             TOOL_HANDLE,
-            "Switch between moving, rotating and scaling",
+            "Switch between moving and rotating",
             EDIT,
             Icons.Outlined.SwapHoriz,
             available = { it.inMoveTool() },
@@ -118,8 +121,8 @@ object MoveCommands {
 }
 
 /**
- * Whether the move tool can open on what is picked with its rings or its scale handle, or is open: two points move point
- * to point, and never turn or grow.
+ * Whether the move tool can open on what is picked with its rings, or is open: two points move point to point, and
+ * never turn.
  */
 internal fun Session.canRotate(): Boolean = view.tool != null ||
     (!inTool && view.sketch.feature == null && (volumesPicked())) || faceToTurn() != null
@@ -138,8 +141,9 @@ internal fun Session.openSetOrigin() {
 /** Set origin, as menus name it. */
 const val SET_ORIGIN_TITLE = "Set origin"
 
-/** Whether the move tool can open on what is picked with its scale handle, or is open: whole volumes alone. */
-internal fun Session.canScale(): Boolean = view.tool != null || (!inTool && view.sketch.feature == null && volumesPicked())
+/** Whether the scale tool can open on what is picked, or is open: one whole volume alone, and no other tool open. */
+internal fun Session.canScale(): Boolean = view.tool?.handle == ToolHandle.SCALE ||
+    (!inTool && view.sketch.feature == null && volumesPicked() && scales(moversOf()))
 
 /** Whether what is picked is two points, and Move moves the first's volume to put it on the second. */
 internal fun Session.movesPointToPoint(): Boolean = view.tool == null && view.sketch.feature == null && twoPointsPicked() != null

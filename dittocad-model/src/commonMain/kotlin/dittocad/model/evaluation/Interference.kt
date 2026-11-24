@@ -8,14 +8,15 @@ import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
-import dittocad.kernel.remembered
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
+import dittocad.kernel.topology.unsearched
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.numbers.Order
 import dittocad.numbers.Real
 import kotlin.concurrent.atomics.AtomicInt
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.incrementAndFetch
 
@@ -120,9 +121,6 @@ object Interference {
         private inner class Worker(val copies: Boolean) {
             val placed = HashMap<PartId, List<Pair<Body, Body>>>()
 
-            // Each body's mesh placed where its part stands, once however many pairs it is in.
-            val meshes = HashMap<Pair<PartId, Body>, MeshOverlap.Placed?>()
-
             // Each body as its part has it, and placed where the part stands.
             @OptIn(ExperimentalAtomicApi::class)
             fun placedOf(part: PartId): List<Pair<Body, Body>> = placed.getOrPut(part) {
@@ -130,11 +128,29 @@ object Interference {
                 own.getValue(part).map { it to if (at == Transform.IDENTITY && !copies) it else it.transformed(at) }
                     .also { placedSoFar.addAndFetch(it.size) }
             }
+        }
 
-            fun meshPlaced(part: PartId, body: Body): MeshOverlap.Placed? = meshes.remembered(part to body) {
-                meshOf(part, body)?.let { MeshOverlap.Placed(it, placements[part] ?: Transform.IDENTITY) }
+        /**
+         * A body's mesh placed where its part stands: placed once however many pairs it is in and whichever worker asks,
+         * since a placed mesh is only read; let go once no pair left to ask is of its part ([keepOnly]). Each worker
+         * placed every mesh of its own once, as many copies as workers of every part's triangles.
+         */
+        @OptIn(ExperimentalAtomicApi::class)
+        private inner class PlacedMesh(val part: PartId, val body: Body) {
+            private val kept = AtomicReference<Any?>(null)
+
+            fun get(): MeshOverlap.Placed? = (kept.load() ?: placed().also { kept.compareAndSet(null, it) }) as? MeshOverlap.Placed
+
+            private fun placed(): Any =
+                meshOf(part, body)?.let { MeshOverlap.Placed(it, placements[part] ?: Transform.IDENTITY) } ?: NO_MESH
+
+            fun drop() {
+                kept.store(null)
             }
         }
+
+        private val meshes: Map<PartId, Map<Body, PlacedMesh>> =
+            own.mapValues { (part, bodies) -> bodies.associateWith { PlacedMesh(part, it) } }
 
         private val workers = arrayListOf(Worker(copies = false))
 
@@ -150,7 +166,7 @@ object Interference {
          */
         fun keepOnly(worker: Int, needed: Set<PartId>) {
             workers[worker].placed.keys.retainAll(needed)
-            workers[worker].meshes.keys.retainAll { it.first in needed }
+            meshes.forEach { (part, placed) -> if (part !in needed) placed.values.forEach(PlacedMesh::drop) }
         }
 
         @OptIn(ExperimentalAtomicApi::class)
@@ -176,9 +192,9 @@ object Interference {
 
         /** Whether [one] of part [a] and [other] of part [b], as each part has them, may take up the same space. */
         @OptIn(ExperimentalAtomicApi::class)
-        private fun Worker.mayMeet(a: PartId, one: Body, b: PartId, other: Body): Boolean {
-            val first = meshPlaced(a, one) ?: return true
-            val second = meshPlaced(b, other) ?: return true
+        private fun mayMeet(a: PartId, one: Body, b: PartId, other: Body): Boolean {
+            val first = meshes.getValue(a).getValue(one).get() ?: return true
+            val second = meshes.getValue(b).getValue(other).get() ?: return true
             return MeshOverlap.mayOverlap(first, second, near).also { if (!it) apartSoFar.incrementAndFetch() }
         }
 
@@ -204,7 +220,7 @@ object Interference {
             val by = workers[worker]
             val overlap = by.placedOf(a).flatMap { (ownOne, one) ->
                 by.placedOf(b).filter { (ownOther, other) ->
-                    other.bounds.overlaps(one.bounds) && by.mayMeet(a, ownOne, b, ownOther)
+                    other.bounds.overlaps(one.bounds) && mayMeet(a, ownOne, b, ownOther)
                 }.mapNotNull { (_, other) ->
                     exactSoFar.incrementAndFetch()
                     when (val met = Booleans.intersect(one, other, split = split, going = going) ?: return ClashAnswer.Dropped) {
@@ -228,15 +244,26 @@ object Interference {
             }
             // Thicker than the threshold, compared exactly with the threshold as written: a warning; else counted apart.
             val (above, below) = clashing.partition { (_, mass) -> Real.of(thickness(mass)).compare(threshold) == Order.Greater }
-            return ClashAnswer.Compared(clashOf(a, b, above), threads, clashOf(a, b, below))
+            // Kept on copies of their surfaces with nothing found on them: an answer is kept as long as its two parts stand
+            // unchanged, and on the searched surfaces it held all that the search found there, every pair's, for good.
+            return ClashAnswer.Compared(clashOf(a, b, above), threads.map(Body::unsearched), clashOf(a, b, below))
         }
 
         private fun clashOf(a: PartId, b: PartId, pieces: List<Pair<Body, MassProperties>>): Clash? = pieces.takeIf {
             it.isNotEmpty()
         }?.let {
-            Clash(a, b, it.sumOf { (_, mass) -> mass.volume }, it.map { (piece, _) -> piece }, it.maxOf { (_, mass) -> thickness(mass) })
+            Clash(
+                a,
+                b,
+                it.sumOf { (_, mass) -> mass.volume },
+                it.map { (piece, _) -> piece.unsearched() },
+                it.maxOf { (_, mass) -> thickness(mass) },
+            )
         }
     }
+
+    /** A body with no mesh, placed: its pairs are intersected exactly. */
+    private val NO_MESH = Any()
 
     /** How thick a piece is on average: its volume over half its area, a slab's own thickness. */
     private fun thickness(mass: MassProperties): Double = if (mass.area > 0.0) 2 * mass.volume / mass.area else 0.0

@@ -2,7 +2,6 @@ package dittocad.ui
 
 import dittocad.model.document.BodyId
 import dittocad.model.document.FeatureId
-import dittocad.model.evaluation.partsWithin
 
 /**
  * What something shows in the view, to hide or show together: [bodies], and construction geometry by the [datums]
@@ -71,7 +70,7 @@ fun PartView.holds(picked: Selection): Set<BodyId> = when (picked) {
         session.part.features.filter { it.element in inside }.flatMapTo(HashSet()) { actedOnBy(it.id) }
     }
     is Selection.Part -> drawing.bodiesOf(picked.id)
-    is Selection.Assembly -> session.document.partsWithin(picked.id).flatMapTo(HashSet()) { drawing.bodiesOf(it.id) }
+    is Selection.Assembly -> bodiesIn(picked.id)
     is Selection.Rows -> picked.rows.flatMapTo(HashSet()) { holds(it) }
 }
 

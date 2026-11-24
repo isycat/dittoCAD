@@ -1492,11 +1492,7 @@ internal class Chart(
                 is Cone -> (surface.radius.takeIf { abs(it) > 0.0 } ?: widestAbout(face, surface)).let { scale ->
                     Chart(face, scale, scale * surface.periodU, ruled)
                 }
-                is Ruled -> {
-                    val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
-                    val width = surface.first.point(0.0).distanceTo(surface.second.point(0.0))
-                    Chart(face, speed, surface.periodU?.let { it * speed }, width, curved = true)
-                }
+                is Ruled -> ruled(face, surface, rims)
                 // A pipe bends round its balls as they do, and along its spine as the spine does on the side it turns towards.
                 is Pipe -> {
                     val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
@@ -1511,6 +1507,19 @@ internal class Chart(
                 is SetbackPatch -> Chart(face, surface.scale, null, surface.scale, curved = true)
                 is BSplineSurface, is OffsetSurface -> fitted(face, tolerance, rims, even, reach)
             }
+        }
+
+        /**
+         * The chart of a [face] on [surface], ruled between two curves: as long along them as they run, and as wide as
+         * they stand apart across the face itself, never where u is 0. A chamfer's foot on a curved face is there only
+         * near its edge, and u 0 can lie far past the face, where the curve has no point at all ([rims] are its loops).
+         */
+        private fun ruled(face: Face, surface: Ruled, rims: List<List<Vec3>>): Chart {
+            val speed = face.edges.maxOf { edge -> edge.curve.derivative((edge.start + edge.end) / 2).length }
+            val u = face.edges.firstOrNull { it.curve == surface.first }?.let { (it.start + it.end) / 2 }
+                ?: rims.firstOrNull { it.isNotEmpty() }?.let { surface.parameters(it.first()).x } ?: 0.0
+            val width = surface.first.point(u).distanceTo(surface.second.point(u))
+            return Chart(face, speed, surface.periodU?.let { it * speed }, width, curved = true)
         }
 
         /**

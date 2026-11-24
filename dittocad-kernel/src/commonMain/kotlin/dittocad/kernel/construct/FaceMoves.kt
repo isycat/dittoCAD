@@ -113,7 +113,10 @@ internal object FaceMoves {
         val around = if (made is Outcome.Done) null else unrounded(move, ready)
         // What cutting a chamfer again could not carry on, the face moved alone may still reach; where neither goes,
         // the chamfer's refusal names what stood in its way.
-        made.orNull() ?: around?.orNull() ?: otherwise(move, ready, withBoth(recut ?: made, around))
+        // A round that tapers to nothing between two flat faces, where it cannot be offset, slides along the line they
+        // meet on ([TaperedRounds]).
+        made.orNull() ?: around?.orNull() ?: TaperedRounds.moved(body, face, distance, tolerance)
+            ?: otherwise(move, ready, withBoth(recut ?: made, around))
     }
 
     /** [move] made with the fillets beside its face off and put back round it moved, taken off once for every distance; null where none lie beside it. */

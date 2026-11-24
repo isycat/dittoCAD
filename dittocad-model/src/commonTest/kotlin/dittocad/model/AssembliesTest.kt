@@ -72,6 +72,28 @@ class AssembliesTest {
         assertEquals(moved.parts.map { it.assembly }, read.parts.map { it.assembly }, "and which each part is in")
     }
 
+    /**
+     * The parts an assembly holds are those of the document asked, as an edit of one part leaves which parts there are
+     * and where they are held: the edited part itself, not the one before. A part moved to another assembly, or an
+     * assembly moved into another, is found where it is now.
+     */
+    @Test
+    fun anAssemblyHoldsTheDocumentsOwnPartsAfterEachEditAndFollowsAPartMoved() {
+        val (start, pin, _) = hinge()
+        val (withOuter, outer) = start.addingAssembly("Machine")
+        val (document, inner) = withOuter.addingAssembly("Arm", outer)
+        val held = document.movingPart(first, inner).movingPart(pin, outer)
+        assertEquals(listOf(first, pin), held.partsWithin(outer).map { it.id }, "the machine holds both parts, in order")
+        assertEquals(listOf(first), held.partsWithin(inner).map { it.id }, "the arm holds the first")
+        val edited = held.copy(parts = held.parts.map { if (it.id == first) it.adding("plate", plate("30 mm")).first else it })
+        assertSame(edited.parts.first { it.id == first }, edited.partsWithin(inner).single(), "the part as this document has it")
+        val moved = edited.movingPart(first, outer)
+        assertEquals(emptyList(), moved.partsWithin(inner).map { it.id }, "the arm holds nothing once the part is moved out")
+        assertEquals(listOf(first, pin), moved.partsWithin(outer).map { it.id })
+        val apart = moved.movingAssembly(inner, null).movingPart(pin, inner)
+        assertEquals(listOf(first), apart.partsWithin(outer).map { it.id }, "the machine no longer holds the arm's part")
+    }
+
     @Test
     fun aPartInstanceIsMadeAsItsSourceFollowsItsEditsAndUnlinksToACopy() {
         val (document, pin, _) = hinge()

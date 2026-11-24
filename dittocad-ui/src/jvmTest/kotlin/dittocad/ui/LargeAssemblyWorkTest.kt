@@ -24,6 +24,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.time.Instant
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.cos
 import kotlin.math.sin
@@ -162,6 +164,8 @@ class LargeAssemblyWorkTest {
     private fun chamferWhileTurning(counter: Counter, session: Session): Phase? {
         val chamfer = chamferInSomePart(session) { counter.frame() } ?: return null
         return counter.phase("editing a chamfer while turning") {
+            val taken = Collections.newSetFromMap(IdentityHashMap<Evaluated, Boolean>()).apply { add(session.evaluated) }
+            val drawn = Collections.newSetFromMap(IdentityHashMap<Drawing, Boolean>()).apply { add(session.view.drawing) }
             session.beginGesture()
             repeat(FRAMES) { at ->
                 session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0)
@@ -172,8 +176,11 @@ class LargeAssemblyWorkTest {
                     }
                 }
                 frame()
+                taken.add(session.evaluated)
+                drawn.add(session.view.drawing)
             }
             session.endGesture()
+            resultsTaken(taken.size - 1, drawn.size - 1)
             // The engine's work for each step too, and its tasks': where an edit's wait goes.
             everyThread = true
         }
@@ -191,15 +198,24 @@ class LargeAssemblyWorkTest {
         session.view.select(face)
         counter.frame()
         return counter.phase("dragging a face while turning") {
+            val taken = Collections.newSetFromMap(IdentityHashMap<Evaluated, Boolean>()).apply { add(session.evaluated) }
+            val drawn = Collections.newSetFromMap(IdentityHashMap<Drawing, Boolean>()).apply { add(session.view.drawing) }
             session.beginGesture()
             repeat(FRAMES) { at ->
                 session.view.camera = session.view.camera.orbited(ORBIT_STEP, 0.0)
                 if (at % 2 == 0) session.dragPickedFace(FACE_STEP)
                 frame()
+                taken.add(session.evaluated)
+                drawn.add(session.view.drawing)
             }
             session.endGesture()
             val start = System.nanoTime()
-            while ((handing || session.evaluating) && System.nanoTime() - start < LIMIT_NANOS) frame()
+            while ((handing || session.evaluating) && System.nanoTime() - start < LIMIT_NANOS) {
+                frame()
+                taken.add(session.evaluated)
+                drawn.add(session.view.drawing)
+            }
+            resultsTaken(taken.size - 1, drawn.size - 1)
             everyThread = true
         }
     }
@@ -229,6 +245,16 @@ class LargeAssemblyWorkTest {
 
         /** What the phase run says of itself, written first in its report. */
         var note = ""
+
+        /**
+         * Notes the [count] of the engine's results the window took over the phase's frames, and the [drawings] made for
+         * them: the engine runs as it runs, so a phase's bytes are those of as many results as came, and each result's
+         * share is what compares runs.
+         */
+        fun resultsTaken(count: Int, drawings: Int) {
+            val bytes = checkNotNull(frames).sumOf { it.first }
+            note = "$count results taken, ${if (count > 0) bytes / count / KB else 0} KB a result, $drawings drawings made"
+        }
 
         /** Whether the phase's report tallies the samples of every thread, the engine's and its tasks' too. */
         var everyThread = false

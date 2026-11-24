@@ -95,6 +95,44 @@ class PickingTreeTest {
     }
 
     /**
+     * A scene that draws the same bodies after its own as the scene before, as each step of one part's edit draws every
+     * other part, walks and trees its own bodies alone: the bodies after are the picking before's. A ray finds what
+     * measuring every face finds, the bodies after included, and once they change they are walked again.
+     */
+    @Test
+    fun theBodiesDrawnAfterAScenesOwnAreThePickingBeforesWhileTheyAreTheSame() {
+        val (own, rest) = scene.bodies.partition { it.id == "b00" || it.id == "c1" }
+        val after = SceneBodies(rest)
+        val down = Ray(Vec3(0.5, 0.5, 10.0), Vec3(0.0, 0.0, -1.0))
+        val first = Picking(Scene(own, after)).also { it.hitAt(down) }
+        assertEquals(scene.bodies.size, first.bodiesTreed, "the first picking trees every body")
+        var before = first
+        repeat(STEPS) { step ->
+            val frame = Frame(Vec3(0.0, 0.0, 1.0 + step * 0.25), Frame.WORLD.x, Frame.WORLD.y)
+            val box = Solids.box(Vec3(1.0, 1.0, 1.0), "b00", frame).orThrow()
+            val edited = Scene(listOf(SceneBody("b00", box, Tessellator().mesh(box).orThrow(), grey)) + own.drop(1), after)
+            val picking = Picking(edited, before)
+            assertEquals(picking.hitsAlong(down).firstOrNull(), picking.hitAt(down), "the ray down onto the body changed")
+            assertEquals(own.size, picking.bodiesTreed, "step $step: the scene's own bodies alone put in a tree again")
+            val random = Random(step + 40)
+            repeat(100) {
+                val origin = Vec3(random.nextDouble(-5.0, 13.0), random.nextDouble(-5.0, 17.0), random.nextDouble(4.0, 12.0))
+                val ray = Ray(origin, (Vec3(random.nextDouble(0.0, 8.0), random.nextDouble(0.0, 12.0), 1.0) - origin).normalized())
+                assertEquals(picking.hitsAlong(ray).firstOrNull(), picking.hitAt(ray), "step $step, the ray from $origin")
+                assertEquals(Picking(edited).hitAt(ray), picking.hitAt(ray), "step $step, as a picking made anew finds")
+            }
+            before = picking
+        }
+        // The bodies after changed, one gone: walked again, and the one gone found no more.
+        val fewer = Scene(own, SceneBodies(rest.drop(1)))
+        val changed = Picking(fewer, before)
+        val onGone = Ray(checkNotNull(rest.first().mesh.box).let { (it.min + it.max) * 0.5 } + Vec3(0.0, 0.0, 10.0), Vec3(0.0, 0.0, -1.0))
+        assertEquals(changed.hitsAlong(onGone).firstOrNull(), changed.hitAt(onGone))
+        assertTrue(changed.hitAt(onGone)?.first?.body != rest.first().id, "the body gone is not found")
+        assertTrue(changed.bodiesTreed > 0, "the bodies after put in a tree again")
+    }
+
+    /**
      * A body's new mesh that keeps most faces' meshes from the one it replaces, as the mesher keeps every face an edit
      * left alone, bounds only the faces it changed: their boxes and their triangles' trees are the mesh before's. Each
      * step of a chamfer's drag on a large part bounded the part's every face again as its size looked where it is seen.

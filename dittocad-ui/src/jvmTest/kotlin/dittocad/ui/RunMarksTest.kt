@@ -8,6 +8,7 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Mark
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBodies
 import dittocad.viewport.SceneBody
 import kotlin.random.Random
 import kotlin.test.Test
@@ -96,5 +97,44 @@ class RunMarksTest {
         )
         val outOfReach = (firstOf(4) until firstOf(5)).map { failing[it] }.distinct()
         assertEquals(1, outOfReach.size, "a body out of reach faded whole, a face of the same name or not: $outOfReach")
+    }
+
+    /**
+     * The marks of the bodies drawn after a scene's own, kept from the scene before, are those made anew: while they are
+     * the same, marked alike and none of their faces lit, they are not made again; once one is reached otherwise, seen
+     * through, or a face of it lit, they are marked as it now says.
+     */
+    @Test
+    fun theMarksOfTheBodiesAfterAScenesOwnAreKeptOnlyWhileTheyAreMarkedAlike() {
+        val bodies = (0 until 6).map { index ->
+            val solid = Solids.box(Vec3(10.0, 10.0, 10.0), "box $index").orThrow()
+            SceneBody("box $index", solid, Tessellator(0.01).mesh(solid).orThrow(), Rgb(200, 200, 200))
+        }
+        val after = SceneBodies(bodies.drop(2))
+        val kept = MarksKept()
+        val faceOf = { body: Int, face: Int -> FaceKey(bodies[body].id, bodies[body].body.faces[face]) }
+        var reached = setOf("box 0", "box 1")
+        var through = emptySet<String>()
+        val reach = PicksReach({ it in reached }) { it.body in reached }
+        val seeThrough = { id: String -> id in through }
+        fun same(lit: Highlights, step: String) {
+            val scene = Scene(bodies.take(2), after)
+            assertEquals(
+                marksOf(scene, lit, reach, DittoColorScheme, seeThrough).toList(),
+                marksOf(scene, lit, reach, DittoColorScheme, seeThrough, kept).toList(),
+                step,
+            )
+        }
+        val ownLit = Highlights(listOf(faceOf(0, 1)), listOf(faceOf(1, 2)), emptySet(), whole = false)
+        same(ownLit, "first made")
+        repeat(3) { same(ownLit, "again, the bodies after kept") }
+        assertEquals(1, kept.madeAgain, "the bodies after marked once while they are marked alike")
+        reached = reached + "box 4"
+        same(ownLit, "a body after reached")
+        through = setOf("box 3")
+        same(ownLit, "a body after seen through")
+        same(Highlights(listOf(faceOf(5, 0)), emptyList(), emptySet(), whole = false), "a face after picked")
+        same(Highlights(emptyList(), emptyList(), setOf(bodies[4].body.faces[1].name), whole = false), "a failure named")
+        assertEquals(4, kept.madeAgain, "made again for each change but the face picked, which marks them all anew")
     }
 }

@@ -10,8 +10,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * What a traced branch keeps for each of its pieces: its knots, shared with the pieces beside it, and no points or lists
- * of its own. A branch where threads touch has millions of pieces, and the cubic's control points and their differences
+ * What a traced branch makes for each of its pieces: its knots' numbers, shared with the pieces beside it, and no points
+ * or lists of its own. A branch where threads touch has millions of pieces, and the cubic's control points and their differences
  * each piece kept held more than half of the RC buggy's 6.9 GB heap (2026-11-19). Counted in bytes made, never timed.
  */
 class TraceKeptJvmTest {
@@ -41,7 +41,8 @@ class TraceKeptJvmTest {
         val trace = Trace(points, tangents, true, curvatures)
         val perPiece = (threads.getThreadAllocatedBytes(me) - before) / PIECES
         assertTrue(perPiece <= MOST_PER_PIECE, "$perPiece bytes made for each piece of a trace")
-        assertTrue(trace.pieces.zipWithNext().all { (a, b) -> a.end === b.start }, "a knot shared by the pieces either side of it")
+        val joined = trace.pieces.zipWithNext().all { (a, b) -> a.end.point == b.start.point && a.end.tangent == b.start.tangent }
+        assertTrue(joined, "a knot shared by the pieces either side of it")
     }
 
     @Test
@@ -67,7 +68,8 @@ class TraceKeptJvmTest {
         const val PIECES = 20_000
         const val RADIUS = 5.0
 
-        // The piece, its knot, and its share of the lengths: 182 counted, where it was 720 when each kept its cubic.
+        // Its knot's numbers and its share of the lengths, and the chord measured: 182 counted when each piece and knot was
+        // an object, 720 when each kept its cubic.
         const val MOST_PER_PIECE = 250L
     }
 }

@@ -48,6 +48,12 @@ class PointerRateWorkTest {
             view.performMouseInput { press(MouseButton.Secondary) }
             frames { frame, part -> moveTo(along(FRAMES - frame, -part), delayMillis = 0) }
             view.performMouseInput { release(MouseButton.Secondary) }
+            // Turned by a drag from over nothing: what it turns about is looked for once, as it starts, not with each move.
+            val clear = Offset(size.width / 2f, size.height * CLEAR)
+            view.performMouseInput { moveTo(clear) }
+            view.performMouseInput { press(MouseButton.Primary) }
+            frames { frame, part -> moveTo(clear + Offset((frame + part) * STEP, 0f), delayMillis = 0) }
+            view.performMouseInput { release(MouseButton.Primary) }
             frames { frame, _ -> scroll(if (frame < FRAMES / 2) -1f / perFrame else 1f / perFrame, ScrollWheel.Vertical) }
             mainClock.autoAdvance = true
             waitForIdle()
@@ -65,6 +71,7 @@ class PointerRateWorkTest {
         println("$SLOW_HZ Hz: $slow, $composedSlow\n$FAST_HZ Hz: $fast, $composedFast")
         assertEquals(composedSlow, composedFast, "what was composed")
         assertEquals(slow, fast, "the work done")
+        assertEquals(1L, fast["orbit pivots"], "what the turn is about, looked for once for the whole drag")
     }
 
     private companion object {
@@ -76,5 +83,8 @@ class PointerRateWorkTest {
         // A frame of the test clock, as advanceTimeByFrame advances it.
         const val FRAME_MILLIS = 16L
         const val STEP = 6f
+
+        // How far down the view, as a share of its height, the turn starts over nothing.
+        const val CLEAR = 0.12f
     }
 }

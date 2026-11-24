@@ -1,6 +1,7 @@
 package dittocad.ui
 
 import dittocad.model.document.AssemblyId
+import dittocad.model.document.BodyId
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.addingAssembly
 import dittocad.model.evaluation.partsWithin
@@ -53,3 +54,17 @@ fun Session.canUnlinkAssembly(assembly: AssemblyId): Boolean = document.whyNotUn
 
 /** What a new assembly is called, before its number. */
 const val ASSEMBLY = "Assembly"
+
+/**
+ * The bodies of every part in [assembly], however deep, hidden or not: those found last while each part's are those
+ * they were found from, as at each step of a drag of a part elsewhere; each assembly row asks at each step.
+ */
+internal fun PartView.bodiesIn(assembly: AssemblyId): Set<BodyId> {
+    val parts = session.document.partsWithin(assembly)
+    val drawing = drawing
+    assemblyBodies[assembly]?.let { (from, bodies) ->
+        if (from.size == parts.size && parts.indices.all { drawing.bodiesOf(parts[it].id) === from[it] }) return bodies
+    }
+    val from = parts.map { drawing.bodiesOf(it.id) }
+    return from.flatMapTo(HashSet()) { it }.also { assemblyBodies[assembly] = from to it }
+}

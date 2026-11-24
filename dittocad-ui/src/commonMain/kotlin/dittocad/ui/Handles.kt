@@ -278,20 +278,22 @@ data class Change(val number: Target, val expression: String)
  * The handles of [feature]'s faces, where it is an extrusion whose numbers all evaluate: the end it sweeps to, which
  * its distance moves, and the start, which its origin and distance move together; a rectangle's sides, its far sides by
  * its width and height, its near ones by its origin with them; a circle's side by its radius, where its radius size
- * ends on the end the viewer [facing] sees, on the edge of the circle as seen, pointing out towards the screen's [right]. A sketched extrusion's end moves
+ * ends on the end the viewer sees, on the edge of the circle as seen, pointing out towards the screen's right. A sketched extrusion's end moves
  * by its distance; its start moves its sketch, [drawn] gives it, along its normal, its distance with it; each of its
  * walls moves what places it in the sketch ([wallHandles]). An extrusion of a face, linked or unlinked, stands on the
  * outline it swept, [swept] for a linked one as the last evaluation found it; its end moves by its distance, its start
  * is the face's.
+ *
+ * The view, [view], is asked only by a handle placed by it, a circle's radius, so the rest are found once for what
+ * they are of, however the view turns.
  */
-fun handlesOf(
+internal fun handlesOf(
     feature: Feature,
     parameters: Map<String, Quantity>,
     sketches: Map<FeatureId, SolvedSketch>,
-    right: Vec3,
+    view: HandleSight,
     swept: ProfileDefinition.Frozen? = null,
     scope: Transform = Transform.IDENTITY,
-    facing: Vec3 = Vec3.ZERO,
     locked: Set<String> = emptySet(),
     drawn: (FeatureId) -> SketchDefinition? = { null },
 ): List<Handle> {
@@ -313,12 +315,15 @@ fun handlesOf(
     }
     val start = startOf(numbers, sketched?.first, frame, middle, distance)
     // A radius drags from any side: from the edge the screen's right points to, across the view, never at the eye.
-    val seen = (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
+    val seen = {
+        val right = view.right()
+        (right - frame.z * (right dot frame.z)).takeIf { it.length > SIDE_ON }?.normalized() ?: frame.x
+    }
     val walls = sketched?.let { (sketch, profile) ->
         sketches[profile.sketch]?.let { wallHandles(sketch, it, profile.regions, sweep * HALF, seen) }
     }.orEmpty()
     // A circle's radius drags from where its size ends, on the end its size is drawn on (report 582).
-    val capSeen = if ((out dot facing) > 0) sweep else Vec3.ZERO
+    val capSeen = { if ((out dot view.facing()) > 0) sweep else Vec3.ZERO }
     return Profile(frame, sweep * HALF, capSeen, seen, numbers).handles(extrude.profile) + walls + end + start
 }
 
@@ -425,15 +430,16 @@ internal fun lengthOf(expression: String, parameters: Map<String, Quantity>): Do
  * A profile drawn in [frame], the handles of its sides placed [halfway] along the sweep, a circle's on its [seen] side
  * at the end [capSeen] along the sweep, where its radius is drawn.
  */
-private class Profile(val frame: Frame, val halfway: Vec3, val capSeen: Vec3, val seen: Vec3, val numbers: Numbers) {
+private class Profile(val frame: Frame, val halfway: Vec3, val capSeen: () -> Vec3, val seen: () -> Vec3, val numbers: Numbers) {
     fun handles(profile: ProfileDefinition): List<Handle> = when (profile) {
         is ProfileDefinition.Rectangle -> rectangle(numbers.length(profile.width), numbers.length(profile.height))
         is ProfileDefinition.Circle -> numbers.length(profile.radius)?.let { radius ->
             val terms = listOf(numbers.size(SizeField.RADIUS, 1.0))
+            val seen = seen()
             listOf(
                 numbers.handle(
                     HandleName.RADIUS,
-                    frame.origin + seen * radius + capSeen,
+                    frame.origin + seen * radius + capSeen(),
                     seen,
                     radius,
                     terms,

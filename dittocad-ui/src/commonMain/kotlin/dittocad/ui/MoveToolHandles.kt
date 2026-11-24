@@ -7,8 +7,8 @@ import dittocad.model.document.FeatureId
 import kotlin.math.PI
 
 /**
- * The handle the open move tool shows, with the volume's maker where it scales one: three arrows along what it moves'
- * own axes from its origin, as every move handle has, rings about those axes through it, or the scale arrow. With a
+ * The handle the open move tool shows, with the volume's maker where it moves one: three arrows along what it moves'
+ * own axes from its origin, as every move handle has, or rings about those axes through it; the scale tool's, its arrow. With a
  * line picked to rotate about, one ring about that line. Every ring rotates from where what moves stands as the drag
  * starts, so rotations compose into the one rotation (owner, 2026-11-18). None
  * while the tool is closed or moves nothing.
@@ -40,7 +40,7 @@ private fun Session.ringsOf(open: MoveTool): List<Handle> {
 }
 
 /**
- * The scale handle of the open move tool, scaling one volume about its own origin: an arrow up and out towards the
+ * The handle of the open scale tool, scaling one volume about its own origin: an arrow up and out towards the
  * viewer's right, as long as half the volume's box is across, so dragging its tip out grows it in step with it and in
  * shrinks it. None while its scale does not evaluate.
  */

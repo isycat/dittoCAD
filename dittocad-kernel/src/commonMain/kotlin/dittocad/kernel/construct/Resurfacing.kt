@@ -697,7 +697,7 @@ internal class Resurfacing(
     private fun meeting(vertex: Vertex): Vec3 {
         val faces = facesAt.getValue(vertex)
         val found = within(
-            touching.corner(vertex, faces) ?: alongKept(vertex) ?: seams.corner(vertex) ?: meeting(faces, vertex.position),
+            touching.corner(vertex, faces) ?: alongKept(vertex) ?: seams.corner(vertex) ?: meeting(faces, vertex.position, reachAt(vertex)),
             vertex.position,
         )
         // Settled on the far crossing of the edge between two that stay: the near one on the corner's side is taken.
@@ -733,7 +733,7 @@ internal class Resurfacing(
      */
     private fun alongKept(vertex: Vertex): Vec3? {
         val faces = facesAt.getValue(vertex)
-        if (faces.size != CORNER || faces.count(::stays) != 2 || carried(faces, vertex.position) != null) return null
+        if (faces.size != CORNER || faces.count(::stays) != 2 || carried(faces, vertex.position, reachAt(vertex)) != null) return null
         val kept = edgesAt.getValue(vertex).filter { edge -> facesOf.getValue(edge).let { pair -> pair.size == 2 && pair.all(::stays) } }
         val smooth = kept.firstOrNull { edge -> facesOf.getValue(edge).let { pair -> smoothAlong(edge, pair[0], pair[1], tolerance) } }
         val moving = surfaces.getValue(faces.single { !stays(it) })
@@ -797,20 +797,26 @@ internal class Resurfacing(
 
     /**
      * Where the corner of [faces] at [p] goes with a face carried whole, if the move says so and that point lies on every
-     * moved surface: a face shifted along carries its corners straight, which holds only where the faces that stay run
-     * on along the shift, and not where a thread's flanks wind round.
+     * moved surface, within [reach]: a face shifted along carries its corners straight, which holds only where the faces
+     * that stay run on along the shift, and not where a thread's flanks wind round.
      */
-    private fun carried(faces: List<Face>, p: Vec3): Vec3? = move.cornerCarried(faces, p)
-        ?.takeIf { at -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= tolerance.linear } }
+    private fun carried(faces: List<Face>, p: Vec3, reach: Double = tolerance.linear): Vec3? = move.cornerCarried(faces, p)
+        ?.takeIf { at -> faces.all { abs(surfaces.getValue(it).signedDistance(at)) <= reach } }
+
+    /**
+     * How near its faces [vertex] carried is held: a file's corner at a loose edge's end as near as a cut's curve reaches
+     * it there ([Began.loose]), the faces having met there no more nearly; any other to the tolerance.
+     */
+    private fun reachAt(vertex: Vertex): Double = maxOf(tolerance.linear, given.loose[vertex] ?: 0.0)
 
     /** Where the offsets of [faces], which meet at [p], now meet. */
-    private fun meeting(faces: List<Face>, p: Vec3): Vec3 {
+    private fun meeting(faces: List<Face>, p: Vec3, reach: Double = tolerance.linear): Vec3 {
         val normals = faces.map { it.normalAt(p) }
         val distances = faces.map(move::distanceOf)
         val start = p + leastSquares(normals, distances)
         val moved = faces.map(surfaces::getValue)
         // A corner of a face carried whole goes with it, where the faces that stay run on along the move.
-        carried(faces, p)?.let { return it }
+        carried(faces, p, reach)?.let { return it }
         // Faces that all meet smoothly here and move alike carry the corner straight along their shared normal: steps
         // towards where their offsets meet would crawl along the curve those touch on and stop beside it.
         val carried = p + normals.first() * distances.first()

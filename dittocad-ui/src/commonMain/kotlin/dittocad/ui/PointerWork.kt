@@ -8,6 +8,7 @@ package dittocad.ui
 fun Session.pointerWork(): Map<String, Long> = mapOf(
     "hover looks" to view.hoverPicks.toLong(),
     "view steps" to view.viewSteps.toLong(),
+    "orbit pivots" to view.pivotsFound.toLong(),
     "handle steps" to view.handleSteps.toLong(),
     "compositions" to PanelWork.by.values.sumOf { it.toLong() },
     "camera changes" to view.cameraChanges,

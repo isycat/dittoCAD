@@ -138,6 +138,27 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
         return Reach(point, onScreen(point) ?: pixel, handle.lengthReaching(point), Snapped.PLANE, plane, handle.free)
     }
 
+    /**
+     * The point of the model drawn nearest [pixel] on the screen, however far: the nearest point of an edge drawn there,
+     * seen or not, looked up in the index of where edges are drawn a ring of cells wider at a time, so it is a few
+     * lookups whatever the model's size; null where no edge is drawn at all. For a pointer over no volume, the model's
+     * outline is drawn by its edges, so this is where the model is nearest it.
+     */
+    fun nearestDrawnTo(pixel: Offset): Vec3? {
+        val ray = camera.ray(pixel.x.toDouble(), pixel.y.toDouble(), size.first, size.second)
+        val furthest = FURTHEST * maxOf(size.first, size.second)
+        var reach = snap.coerceAtLeast(1f)
+        while (true) {
+            val nearest = screen.edgesNear(pixel, reach).map { segmentOf[it].second }
+                .mapNotNull { (a, b) -> closestToRay(a, b, ray.origin, ray.direction) }
+                .mapNotNull { point -> onScreen(point)?.let { point to (it - pixel).getDistance() } }
+                .filter { it.second <= reach }.minByOrNull { it.second }
+            if (nearest != null) return nearest.first
+            if (reach >= furthest) return null
+            reach *= 2
+        }
+    }
+
     /** The face drawn where [point] is on the screen, in front of it or behind it; null where only the background is. */
     fun drawnAt(point: Vec3): FaceKey? = picking.hitAt(camera.sightOf(point).first)?.first
 
@@ -156,6 +177,9 @@ class Aim(val scene: Scene, val picking: Picking, val camera: Camera, val size: 
         onScreen(point)?.let { (it - pixel).getDistance() }?.takeIf { it <= snap }?.let { point to it }
 
     private companion object {
+        // How far from the pointer, as a share of the view's longer side, the model's nearest point is looked for.
+        const val FURTHEST = 2f
+
         // How much nearer than a point, as a share of its distance, something may be and the point still be seen.
         const val SEEN = 1e-4
         const val PARALLEL = 1e-12

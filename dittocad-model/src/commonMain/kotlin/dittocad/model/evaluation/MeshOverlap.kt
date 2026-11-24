@@ -29,8 +29,8 @@ internal object MeshOverlap {
         val size = met.max - met.min
         val narrowest = min(size.x, min(size.y, size.z))
         val spacing = max(narrowest / SAMPLES_ACROSS, near)
-        return one.pointsWithin(met, spacing).any { other.nearInside(it, near) } ||
-            other.pointsWithin(met, spacing).any { one.nearInside(it, near) }
+        return one.anyPointWithin(met, spacing) { x, y, z -> other.nearInside(x, y, z, near) } ||
+            other.anyPointWithin(met, spacing) { x, y, z -> one.nearInside(x, y, z, near) }
     }
 
     /** [box] grown by [by] on every side. */
@@ -67,73 +67,133 @@ internal object MeshOverlap {
             count = all / CORNERS
             box = boxOf(corners)
             cells = sqrt(count.toDouble() / PER_CELL).toInt().coerceIn(1, MOST_CELLS)
-            val lists = Array(cells * cells) { ArrayList<Int>() }
-            for (t in 0 until count) {
-                val (x0, x1) = span(t, 0)
-                val (y0, y1) = span(t, 1)
-                for (i in cellOf(x0, box.min.x, box.max.x)..cellOf(x1, box.min.x, box.max.x)) {
-                    for (j in cellOf(y0, box.min.y, box.max.y)..cellOf(y1, box.min.y, box.max.y)) lists[i * cells + j] += t
-                }
-            }
-            grid = Array(lists.size) { lists[it].toIntArray() }
+            // Each cell's triangles in order, counted first and then laid in arrays of their own: no number boxed.
+            val counts = IntArray(cells * cells)
+            forEachCell { _, cell -> counts[cell]++ }
+            grid = Array(counts.size) { IntArray(counts[it]) }
+            counts.fill(0)
+            forEachCell { t, cell -> grid[cell][counts[cell]++] = t }
         }
 
-        private fun span(triangle: Int, axis: Int): Pair<Double, Double> {
+        /** Each triangle, in order, with each cell of the grid its box across X and Y covers. */
+        private inline fun forEachCell(each: (Int, Int) -> Unit) {
+            for (t in 0 until count) {
+                val i1 = cellOf(highest(t, 0), box.min.x, box.max.x)
+                val j1 = cellOf(highest(t, 1), box.min.y, box.max.y)
+                for (i in cellOf(lowest(t, 0), box.min.x, box.max.x)..i1) {
+                    for (j in cellOf(lowest(t, 1), box.min.y, box.max.y)..j1) each(t, i * cells + j)
+                }
+            }
+        }
+
+        private fun lowest(triangle: Int, axis: Int): Double {
             val base = triangle * CORNERS * AXES + axis
-            val (a, b, c) = Triple(corners[base], corners[base + AXES], corners[base + 2 * AXES])
-            return min(a, min(b, c)) to max(a, max(b, c))
+            return min(corners[base], min(corners[base + AXES], corners[base + 2 * AXES]))
+        }
+
+        private fun highest(triangle: Int, axis: Int): Double {
+            val base = triangle * CORNERS * AXES + axis
+            return max(corners[base], max(corners[base + AXES], corners[base + 2 * AXES]))
         }
 
         private fun cellOf(value: Double, low: Double, high: Double): Int =
             if (high <= low) 0 else ((value - low) / (high - low) * cells).toInt().coerceIn(0, cells - 1)
 
-        /** The corners of the triangles within [met], and points along their edges no further apart than [spacing]. */
-        fun pointsWithin(met: Aabb, spacing: Double): Sequence<Vec3> = sequence {
+        /**
+         * Whether [test] holds at any of the corners of the triangles within [met], or of the points along their edges
+         * no further apart than [spacing]: each point tested as it is reached, in order, and no point made an object.
+         * Every pair of parts whose boxes meet tests thousands, on the RC buggy millions as its search went on.
+         */
+        fun anyPointWithin(met: Aabb, spacing: Double, test: PointTest): Boolean {
             var taken = 0
             for (t in 0 until count) {
                 for (edge in 0 until CORNERS) {
-                    val from = corner(t, edge)
-                    val to = corner(t, (edge + 1) % CORNERS)
-                    val steps = ((to - from).length / spacing).toInt().coerceIn(1, MOST_STEPS)
-                    for (step in 0 until steps) {
-                        val p = from + (to - from) * (step.toDouble() / steps)
-                        if (met.contains(p)) {
-                            yield(p)
-                            if (++taken >= MOST_POINTS) return@sequence
-                        }
-                    }
+                    val tested = alongEdge(t * CORNERS + edge, met, spacing, test, MOST_POINTS - taken)
+                    if (tested == FOUND) return true
+                    taken += tested
+                    if (taken >= MOST_POINTS) return false
                 }
             }
+            return false
         }
 
-        private fun corner(triangle: Int, which: Int): Vec3 {
-            val base = (triangle * CORNERS + which) * AXES
-            return Vec3(corners[base], corners[base + 1], corners[base + 2])
+        /**
+         * The points from triangle corner [corner] towards the next corner round no further apart than [spacing], those
+         * within [met] tested in order, at most [room] of them: [FOUND] where [test] holds at one, else how many were
+         * tested.
+         */
+        private fun alongEdge(corner: Int, met: Aabb, spacing: Double, test: PointTest, room: Int): Int {
+            val from = corner * AXES
+            val to = (corner - corner % CORNERS + (corner % CORNERS + 1) % CORNERS) * AXES
+            var tested = 0
+            val fx = corners[from]
+            val fy = corners[from + 1]
+            val fz = corners[from + 2]
+            val dx = corners[to] - fx
+            val dy = corners[to + 1] - fy
+            val dz = corners[to + 2] - fz
+            val steps = (sqrt(dx * dx + dy * dy + dz * dz) / spacing).toInt().coerceIn(1, MOST_STEPS)
+            for (step in 0 until steps) {
+                val share = step.toDouble() / steps
+                val x = fx + dx * share
+                val y = fy + dy * share
+                val z = fz + dz * share
+                if (!met.holds(x, y, z)) continue
+                if (test.at(x, y, z)) return FOUND
+                if (++tested >= room) break
+            }
+            return tested
         }
 
-        /** Whether [p] is inside the mesh, or within [near] of it along an axis. */
-        fun nearInside(p: Vec3, near: Double): Boolean = inside(p) || (near > 0.0 && AROUND.any { inside(p + it * near) })
+        /** Whether the point at [x], [y], [z] is inside the mesh, or within [near] of it along an axis. */
+        fun nearInside(x: Double, y: Double, z: Double, near: Double): Boolean = inside(x, y, z) ||
+            (
+                near > 0.0 && (
+                    inside(x + near, y, z) || inside(x - near, y, z) || inside(x, y + near, z) ||
+                        inside(x, y - near, z) || inside(x, y, z + near) || inside(x, y, z - near)
+                    )
+                )
 
-        /** Whether [p] is inside the mesh: a ray up Z from it, nudged off the mesh's edges, crosses it an odd number of times. */
-        private fun inside(p: Vec3): Boolean {
-            if (!box.contains(p)) return false
-            val x = p.x + NUDGE
-            val y = p.y + NUDGE * NUDGE_Y
+        /**
+         * Whether the point at [px], [py], [pz] is inside the mesh: a ray up Z from it, nudged off the mesh's edges,
+         * crosses it an odd number of times.
+         */
+        private fun inside(px: Double, py: Double, pz: Double): Boolean {
+            if (!box.holds(px, py, pz)) return false
+            val x = px + NUDGE
+            val y = py + NUDGE * NUDGE_Y
             var crossings = 0
             for (t in grid[cellOf(x, box.min.x, box.max.x) * cells + cellOf(y, box.min.y, box.max.y)]) {
-                val (ax, ay, az) = corner(t, 0).let { Triple(it.x, it.y, it.z) }
-                val (bx, by, bz) = corner(t, 1).let { Triple(it.x, it.y, it.z) }
-                val (cx, cy, cz) = corner(t, 2).let { Triple(it.x, it.y, it.z) }
-                val area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
-                if (area == 0.0) continue
-                val u = ((bx - x) * (cy - y) - (cx - x) * (by - y)) / area
-                val v = ((cx - x) * (ay - y) - (ax - x) * (cy - y)) / area
-                val w = 1.0 - u - v
-                if (u < 0.0 || v < 0.0 || w < 0.0) continue
-                if (u * az + v * bz + w * cz > p.z) crossings++
+                if (crossedAbove(t, x, y, pz)) crossings++
             }
             return crossings % 2 == 1
         }
+
+        /** Whether triangle [t] lies over the point at [x], [y] across X and Y, higher than [z] there. */
+        private fun crossedAbove(t: Int, x: Double, y: Double, z: Double): Boolean {
+            val base = t * CORNERS * AXES
+            val ax = corners[base]
+            val ay = corners[base + 1]
+            val bx = corners[base + AXES]
+            val by = corners[base + AXES + 1]
+            val cx = corners[base + 2 * AXES]
+            val cy = corners[base + 2 * AXES + 1]
+            val area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+            if (area == 0.0) return false
+            val u = ((bx - x) * (cy - y) - (cx - x) * (by - y)) / area
+            val v = ((cx - x) * (ay - y) - (ax - x) * (cy - y)) / area
+            val w = 1.0 - u - v
+            return u >= 0.0 && v >= 0.0 && w >= 0.0 &&
+                u * corners[base + 2] + v * corners[base + AXES + 2] + w * corners[base + 2 * AXES + 2] > z
+        }
+    }
+
+    /** Whether the point at [x], [y], [z] is within this box, its sides included. */
+    private fun Aabb.holds(x: Double, y: Double, z: Double): Boolean = x in min.x..max.x && y in min.y..max.y && z in min.z..max.z
+
+    /** A test of a point, given as its three coordinates: no point made an object to be asked. */
+    fun interface PointTest {
+        fun at(x: Double, y: Double, z: Double): Boolean
     }
 
     private fun boxOf(corners: DoubleArray): Aabb {
@@ -159,9 +219,10 @@ internal object MeshOverlap {
     private const val MOST_STEPS = 64
     private const val MOST_POINTS = 200_000
 
+    // What a walk along an edge gives where a point passed the test: no count of points tested is below nothing.
+    private const val FOUND = -1
+
     // How far a ray is nudged off the point it starts from, so it never runs along an edge the triangles share.
     private const val NUDGE = 1.234_567e-7
     private const val NUDGE_Y = 0.7_654_321
-
-    private val AROUND = listOf(Vec3.X, -Vec3.X, Vec3.Y, -Vec3.Y, Vec3.Z, -Vec3.Z)
 }

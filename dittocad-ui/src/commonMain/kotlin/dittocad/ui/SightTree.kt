@@ -27,12 +27,17 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
     private val count = lows.size / AXES
 
     // The items in tree order, and each node's box, its first item and how many it holds; a node's children follow it.
+    // Written into plain arrays as large as the nodes can be, at most two for each item: lists of boxed numbers made a
+    // box for every number of every node, most of what an edited body's trees cost (2026-11-24).
     private val order = IntArray(count) { it }
-    private val growingLows = ArrayList<Double>()
-    private val growingHighs = ArrayList<Double>()
-    private val growingFirsts = ArrayList<Int>()
-    private val growingSizes = ArrayList<Int>()
-    private val growingSeconds = ArrayList<Int>()
+    private val most = 2 * count + 1
+    private var nodes = 0
+    private val halving = Halving(lows, highs)
+    private var nodeLows = DoubleArray(most * AXES)
+    private var nodeHighs = DoubleArray(most * AXES)
+    private var firsts = IntArray(most)
+    private var sizes = IntArray(most)
+    private var seconds = IntArray(most)
 
     // How many levels below the root the tree goes.
     private var deepest = 0
@@ -42,14 +47,13 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
 
     init {
         if (count > 0) build(0, count, 0)
+        // Cut to the nodes made, so a tree kept holds no more than it uses.
+        nodeLows = nodeLows.copyOf(nodes * AXES)
+        nodeHighs = nodeHighs.copyOf(nodes * AXES)
+        firsts = firsts.copyOf(nodes)
+        sizes = sizes.copyOf(nodes)
+        seconds = seconds.copyOf(nodes)
     }
-
-    // The nodes as flat arrays once built, so looking things up boxes and allocates nothing.
-    private val nodeLows = growingLows.toDoubleArray()
-    private val nodeHighs = growingHighs.toDoubleArray()
-    private val firsts = growingFirsts.toIntArray()
-    private val sizes = growingSizes.toIntArray()
-    private val seconds = growingSeconds.toIntArray()
 
     /**
      * Each item whose box comes within [reach] of [ray] at its distance along the ray: [reach] the width a pick reaches
@@ -101,27 +105,32 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
     /** The node for items [from] until [until] of [order], made with its children; its index. */
     private fun build(from: Int, until: Int, level: Int): Int {
         deepest = max(deepest, level)
-        val node = growingFirsts.size
-        val box = DoubleArray(AXES) { Double.POSITIVE_INFINITY } to DoubleArray(AXES) { Double.NEGATIVE_INFINITY }
+        val node = nodes++
+        val base = node * AXES
+        for (axis in 0 until AXES) {
+            nodeLows[base + axis] = Double.POSITIVE_INFINITY
+            nodeHighs[base + axis] = Double.NEGATIVE_INFINITY
+        }
         for (at in from until until) {
             val item = order[at] * AXES
             for (axis in 0 until AXES) {
-                box.first[axis] = min(box.first[axis], lows[item + axis])
-                box.second[axis] = max(box.second[axis], highs[item + axis])
+                nodeLows[base + axis] = min(nodeLows[base + axis], lows[item + axis])
+                nodeHighs[base + axis] = max(nodeHighs[base + axis], highs[item + axis])
             }
         }
-        box.first.forEach(growingLows::add)
-        box.second.forEach(growingHighs::add)
-        growingFirsts += from
-        growingSizes += until - from
-        growingSeconds += -1
+        firsts[node] = from
+        sizes[node] = until - from
+        seconds[node] = -1
         if (until - from > LEAF) {
             // Halved along its longest side, by the items' middles.
-            val axis = (0 until AXES).maxBy { box.second[it] - box.first[it] }
-            Halving(lows, highs).halve(order, from, until, axis)
+            var axis = 0
+            for (next in 1 until AXES) {
+                if (nodeHighs[base + next] - nodeLows[base + next] > nodeHighs[base + axis] - nodeLows[base + axis]) axis = next
+            }
+            halving.halve(order, from, until, axis)
             val half = (from + until) / 2
             build(from, half, level + 1)
-            growingSeconds[node] = build(half, until, level + 1)
+            seconds[node] = build(half, until, level + 1)
         }
         return node
     }
@@ -146,17 +155,24 @@ internal class SightTree(private val lows: DoubleArray, private val highs: Doubl
             return SightTree(flat, flat)
         }
 
-        /** Straight pieces, each from one point to the next: their boxes. */
-        fun ofPieces(pieces: List<Pair<Vec3, Vec3>>): SightTree {
-            val lows = DoubleArray(pieces.size * AXES)
-            val highs = DoubleArray(pieces.size * AXES)
-            pieces.forEachIndexed { index, (a, b) ->
-                lows[index * AXES] = min(a.x, b.x)
-                lows[index * AXES + 1] = min(a.y, b.y)
-                lows[index * AXES + 2] = min(a.z, b.z)
-                highs[index * AXES] = max(a.x, b.x)
-                highs[index * AXES + 1] = max(a.y, b.y)
-                highs[index * AXES + 2] = max(a.z, b.z)
+        /** The straight pieces of [lines], each from one point of a line to the next: their boxes, line by line. */
+        fun ofPieces(lines: List<List<Vec3>>): SightTree {
+            val count = lines.sumOf { maxOf(0, it.size - 1) }
+            val lows = DoubleArray(count * AXES)
+            val highs = DoubleArray(count * AXES)
+            var index = 0
+            for (points in lines) {
+                for (at in 0 until points.size - 1) {
+                    val a = points[at]
+                    val b = points[at + 1]
+                    lows[index * AXES] = min(a.x, b.x)
+                    lows[index * AXES + 1] = min(a.y, b.y)
+                    lows[index * AXES + 2] = min(a.z, b.z)
+                    highs[index * AXES] = max(a.x, b.x)
+                    highs[index * AXES + 1] = max(a.y, b.y)
+                    highs[index * AXES + 2] = max(a.z, b.z)
+                    index++
+                }
             }
             return SightTree(lows, highs)
         }

@@ -9,8 +9,11 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceReference
@@ -21,14 +24,57 @@ import dittocad.model.document.SketchPlane
 import dittocad.model.document.locationHolderOf
 import kotlin.math.abs
 
-/** The features [this] anchor reads: each that made or split a face it is named by, and the creators of their bodies. */
-fun Anchor.reads(): Set<FeatureId> = when (this) {
-    is Anchor.Corner -> faces
-    is Anchor.OnEdge -> faces
-    is Anchor.Centre -> faces
-    is Anchor.OnFace -> listOf(face)
-    is Anchor.OnPlane -> emptyList()
-}.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet()
+/**
+ * The features [this] anchor reads: each that made a face it is named by, each that split one where the place depends on
+ * the split ([whole]), and the creators of their bodies.
+ */
+fun Anchor.reads(): Set<FeatureId> = whole().faces.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet()
+
+/**
+ * [this] place named by whole faces where their surfaces alone find it: a corner, a round's centre and a point on a face
+ * lie where surfaces meet or pass, and a cut that splits a face leaves its surface as it was, so such a place reads no
+ * cut that split a face it lies on. A cut that makes the place has a face of its own among those it is named by. A point
+ * along an edge keeps the pieces it names: where it lies along the edge changes with what trims it. Where two pieces of
+ * one face name it, it stays as it is.
+ */
+fun Anchor.whole(): Anchor = when (this) {
+    is Anchor.Corner -> faces.wholeOrNull()?.let { copy(faces = it) } ?: this
+    is Anchor.Centre -> faces.wholeOrNull()?.let { copy(faces = it) } ?: this
+    is Anchor.OnFace -> copy(face = face.whole())
+    is Anchor.OnEdge, is Anchor.OnPlane -> this
+}
+
+/** The document with each place a link made by snapping, or construction geometry, reaches named as [whole] names it. */
+fun Document.placesWhole(): Document = copy(
+    snapLinks = snapLinks.map { it.copy(to = it.to.whole()) },
+    parts = parts.map { part ->
+        part.copy(
+            features = part.features.map { feature ->
+                (feature.definition as? ConstructionFeature)?.let { construction ->
+                    construction.datum.placesWhole()?.let { feature.copy(definition = construction.copy(datum = it)) }
+                } ?: feature
+            },
+        )
+    },
+)
+
+private fun Datum.placesWhole(): Datum? = when (this) {
+    is Datum.Between -> copy(ends = ends.map { it.whole() })
+    is Datum.Through -> copy(places = places.map { it.whole() })
+    else -> null
+}
+
+/** [this] place named by whole faces, as [whole] names it, where it is found at the same point among [bodies]. */
+private inline fun <reified A : Anchor> A.wholeWhereSame(bodies: Map<BodyId, Body>): A {
+    val whole = whole() as? A ?: return this
+    if (whole == this) return this
+    val at = point(bodies) ?: return this
+    return whole.takeIf { found -> found.point(bodies)?.let { (it - at).length <= ON } == true } ?: this
+}
+
+private fun FaceLink.whole() = FaceLink(body, baseOf(FaceName(made)).value)
+
+private fun List<FaceLink>.wholeOrNull(): List<FaceLink>? = map { it.whole() }.distinct().takeIf { it.size == size }
 
 /**
  * What each feature of part [part] reads through the links made by snapping that hold its numbers, or its element's
@@ -75,7 +121,7 @@ fun centreAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>)
                     PARTED
             }
         }
-        ?.let { Anchor.Centre(part, it, point.list()) }
+        ?.let { Anchor.Centre(part, it, point.list()).wholeWhereSame(bodies) }
 }
 
 /**
@@ -88,6 +134,7 @@ fun cornerAt(part: PartId, body: BodyId, point: Vec3, bodies: Map<BodyId, Body>)
         ?: found.faces.filter { face -> face.surface is Plane && abs(face.surface.signedDistance(point)) <= ON }
     return Anchor.Corner(part, meeting.map { linkTo(body, it.name) }.distinct(), point.list())
         .takeIf { anchor -> anchor.faces.size >= MEETING && anchor.point(bodies)?.let { (it - point).length <= ON } == true }
+        ?.wholeWhereSame(bodies)
 }
 
 /**
@@ -106,7 +153,7 @@ fun edgePointAt(part: PartId, body: BodyId, point: Vec3, near: Double, bodies: M
 fun facePointAt(part: PartId, body: BodyId, face: Face, point: Vec3, bodies: Map<BodyId, Body>): Anchor.OnFace? {
     val link = linkTo(body, face.name)
     val at = face.surface.parameters(point)
-    return Anchor.OnFace(part, link, listOf(at.x, at.y)).takeIf { link.faces(bodies).firstOrNull() === face }
+    return Anchor.OnFace(part, link, listOf(at.x, at.y)).takeIf { link.faces(bodies).firstOrNull() === face }?.wholeWhereSame(bodies)
 }
 
 /** The point [point] on principal plane [plane], in part [part]. */

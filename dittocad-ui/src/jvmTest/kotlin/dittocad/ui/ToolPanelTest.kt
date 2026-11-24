@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -175,16 +176,15 @@ class ToolPanelTest {
     }
 
     /**
-     * The move tool is in one mode at a time, Move, Rotate or Scale, its toggle at its head naming all three and lit on
-     * the one it is in; each mode shows its own values and picks alone, location in Move and rotation in Rotate, and no
-     * line of explanation naming a key.
+     * The move tool is in one mode at a time, Move or Rotate, its toggle at its head naming both and lit on the one it
+     * is in; each mode shows its own values and picks alone, location in Move and rotation in Rotate, and no line of
+     * explanation naming a key. Scale is no mode of it: its toggle never names it.
      */
     @Test
-    fun moveRotateAndScaleAreModesEachShowingOnlyItsOwnFields() {
+    fun moveAndRotateAreModesEachShowingOnlyItsOwnFields() {
         val own = mapOf(
             ToolHandle.MOVE to listOf(POINT_TO_POINT, LOCATION_ROW),
             ToolHandle.ROTATE to listOf(PICK_AXIS, PICK_PIVOT, ROTATION_ROW),
-            ToolHandle.SCALE to listOf("Scale"),
         )
         own.forEach { (handle, shown) ->
             val fresh = ToolPanelTest()
@@ -193,15 +193,35 @@ class ToolPanelTest {
             uiTest {
                 setContent { App(fresh.workspace) }
                 waitForIdle()
-                ToolHandle.entries.forEach { onNodeWithTag("$MODE_TAG:${it.title}").assertIsDisplayed() }
-                // A mode's name is on its toggle in every mode: Scale's field, named as its mode is, shows in Scale alone.
-                val toggled = ToolHandle.entries.map { it.title }.toSet()
-                shown.forEach { onAllNodesWithText(it).assertCountEquals(if (it in toggled) 2 else 1) }
+                own.keys.forEach { onNodeWithTag("$MODE_TAG:${it.title}").assertIsDisplayed() }
+                assertEquals(0, onAllNodesWithTag("$MODE_TAG:${ToolHandle.SCALE.title}").fetchSemanticsNodes().size, "no Scale mode")
+                assertEquals(0, onAllNodesWithText(ToolHandle.SCALE.title).fetchSemanticsNodes().size, "${handle.title} shows no Scale")
+                shown.forEach { onAllNodesWithText(it).assertCountEquals(1) }
                 (own.values.flatten() - shown.toSet()).forEach { other ->
-                    val count = onAllNodesWithText(other).fetchSemanticsNodes().size
-                    assertEquals(if (other in toggled) 1 else 0, count, "${handle.title} shows no $other")
+                    assertEquals(0, onAllNodesWithText(other).fetchSemanticsNodes().size, "${handle.title} shows no $other")
                 }
                 assertEquals(0, onAllNodesWithText("Space switches", substring = true).fetchSemanticsNodes().size, "no line naming a key")
+            }
+        }
+    }
+
+    /** The scale tool is a tool of its own: headed by its name, no toggle of modes, its factor and what it scales alone. */
+    @Test
+    fun theScaleToolHasItsOwnPanelAndNoModes() {
+        sample.view.select(Selection.Body(plate))
+        sample.openMove(ToolHandle.SCALE)
+        assertEquals(ToolHandle.SCALE, sample.view.tool?.handle)
+        uiTest {
+            setContent { App(workspace) }
+            waitForIdle()
+            ToolHandle.entries.forEach {
+                assertEquals(0, onAllNodesWithTag("$MODE_TAG:${it.title}").fetchSemanticsNodes().size, "no ${it.title} mode")
+            }
+            // Its heading and its factor's row, both named Scale.
+            onAllNodesWithText(ToolHandle.SCALE.title).assertCountEquals(2)
+            onNodeWithText(SCALING).assertIsDisplayed()
+            listOf(MOVING, LOCATION_ROW, ROTATION_ROW, POINT_TO_POINT, PICK_AXIS, PICK_PIVOT).forEach { other ->
+                assertEquals(0, onAllNodesWithText(other).fetchSemanticsNodes().size, "Scale shows no $other")
             }
         }
     }

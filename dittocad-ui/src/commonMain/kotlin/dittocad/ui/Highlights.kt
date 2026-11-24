@@ -7,6 +7,8 @@ import dittocad.viewport.FaceKey
 import dittocad.viewport.Mark
 import dittocad.viewport.Rgb
 import dittocad.viewport.Scene
+import dittocad.viewport.SceneBodies
+import dittocad.viewport.SceneBody
 
 /** The faces marked over their shading: those picked, those pointed at, and those failures name. */
 internal class Highlights(val picked: List<FaceKey>, val pointed: List<FaceKey>, val failed: Set<FaceName>, val whole: Boolean)
@@ -15,7 +17,8 @@ internal class Highlights(val picked: List<FaceKey>, val pointed: List<FaceKey>,
  * The marks over each face id: the faces out of [reach] while an element is edited in place faded into the background,
  * the faces a failure names in the error colour, the picked faces in [HIGHLIGHT], those pointed at more lightly, every
  * other face unmarked; the faces of a body [seeThrough] says is, a tool volume, painted see-through; and the last good
- * result drawn beside a failure faded and see-through.
+ * result drawn beside a failure faded and see-through. The marks of the bodies drawn after the scene's own are those
+ * [kept] made last while those bodies are the same and each is marked as it was then, none of its faces lit.
  */
 internal fun marksOf(
     scene: Scene,
@@ -23,43 +26,83 @@ internal fun marksOf(
     reach: PicksReach,
     colors: ColorScheme,
     seeThrough: (String) -> Boolean,
+    kept: MarksKept? = null,
 ): List<Mark?> {
-    val marking = Marking(scene, highlights, colors)
-    val marks = RunMarks.Making(scene.faceCount + 1)
-    // Body by body, its faces' ids in a run: what holds for a whole body asked once, a face named only where its reach
-    // is asked of it alone, and a body all of whose faces are marked alike held as one run, not a mark a face (every
-    // face of a large file's 642 parts named and marked one by one as each new result was drawn, 2026-11-19).
-    var id = 0
-    for (body in scene.bodies) {
-        val clear = seeThrough(body.id)
-        val reached = reach.ofBody(body.id)
-        val old = lastGood(body.id)
-        val faces = body.mesh.faces.size
-        marks.body(id + 1, faces)
-        // A body none of whose faces is lit or named by a failure, its reach the same for all of them, is marked whole
-        // without a look at each face: a frame asks this of every body, and few have any face lit.
-        val whole = reached?.let { marking.ofWhole(id + 1, id + faces, old, it) }
-        if (whole != null) {
-            marks.alike(if (clear) marking.seenThrough(whole.mark) else whole.mark)
-            id += faces
-            continue
-        }
-        for (face in body.mesh.faces) {
-            id++
-            val mark = marking.of(id, old, face.face, reached ?: reach.ofFace(FaceKey(body.id, face.face)))
-            marks.face(if (clear) marking.seenThrough(mark) else mark)
-        }
+    val marking = Marking(scene, highlights, colors, reach, seeThrough)
+    val after = scene.after
+    val ownFaces = scene.faceCount - after.faceCount
+    val lastId = scene.faceCount
+    if (kept == null || after.bodies.isEmpty() || marking.litIn(ownFaces + 1, lastId)) {
+        return RunMarks.Making(lastId + 1).also { marking.mark(it, scene.bodies, 0, 0) }.made()
     }
-    return marks.made()
+    val own = RunMarks.Making(ownFaces + 1).also { marking.mark(it, scene.own, 0, 0) }.made()
+    return Followed(own, kept.marksOf(after, ownFaces, marking))
+}
+
+/**
+ * The marks of the bodies drawn after a scene's own, as last made: made again only where those bodies are others, or one
+ * of them is marked otherwise. Each step of one part's edit marked every other part's faces anew (558 parts, 2026-11-24).
+ */
+internal class MarksKept {
+    private var bodies: SceneBodies? = null
+    private var made: RunMarks? = null
+    private var key: List<Any?>? = null
+
+    // How each body was marked whole, by its place: see-through, of the last good result, and reached or not.
+    private var ways = ByteArray(0)
+
+    /** How many times the marks of the bodies after a scene's own were made: work, counted and never timed. */
+    var madeAgain = 0
+        private set
+
+    /** The marks of [after]'s faces, by their place among its faces, drawn after a scene's own [ownFaces] faces. */
+    fun marksOf(after: SceneBodies, ownFaces: Int, marking: Marking): RunMarks {
+        val key = marking.key
+        val last = made
+        val same = after === bodies && key == this.key
+        if (last != null && same && markedAsBefore(after, marking)) return last
+        madeAgain++
+        ways = ByteArray(after.bodies.size) { marking.wayOf(after.bodies[it].id) }
+        this.key = key
+        bodies = after
+        val making = RunMarks.Making(after.faceCount)
+        marking.mark(making, after.bodies, ownFaces, -ownFaces - 1)
+        return making.made().also { made = it }
+    }
+
+    // Whether each of [after]'s bodies is marked whole as it was: asked of each, nothing made.
+    private fun markedAsBefore(after: SceneBodies, marking: Marking): Boolean {
+        if (ways.size != after.bodies.size) return false
+        for (at in after.bodies.indices) {
+            if (ways[at] != marking.wayOf(after.bodies[at].id)) return false
+        }
+        return true
+    }
+}
+
+/** [own]'s marks, then [after]'s, read through: the background's and the scene's own faces' first. */
+private class Followed(private val own: RunMarks, private val after: RunMarks) : AbstractList<Mark?>() {
+    override val size: Int get() = own.size + after.size
+
+    override fun get(index: Int): Mark? = if (index < own.size) own[index] else after[index - own.size]
 }
 
 /** How a face of [scene] is marked over its shading, as [highlights] light it, in [colors]. */
-private class Marking(scene: Scene, private val highlights: Highlights, colors: ColorScheme) {
+internal class Marking(
+    scene: Scene,
+    private val highlights: Highlights,
+    colors: ColorScheme,
+    private val reach: PicksReach,
+    private val seeThrough: (String) -> Boolean,
+) {
     private val faded = Mark(colors.background.toRgb(), FADED)
     private val failure = Mark(colors.error.toRgb(), FAILED)
     private val gone = Mark(colors.background.toRgb(), FADED, opacity = LAST_GOOD)
     private val lit = litMarks(highlights.whole)
     private val clear = Mark(colors.primary.toRgb(), 0.0)
+
+    /** What marks a face neither lit nor failing in [highlights]: the faces a failure names, and the colours. */
+    val key: List<Any?> = listOf(highlights.failed, faded, failure, gone, clear)
 
     // Each mark made see-through once, not once a face.
     private val seen = HashMap<Mark?, Mark>()
@@ -68,6 +111,49 @@ private class Marking(scene: Scene, private val highlights: Highlights, colors: 
     // without boxing its id, as a set of them did (the RC buggy's every face, a chamfer picked, 2026-11-19).
     private val picked = highlights.picked.map { scene.idOf(it) }.toIntArray().apply { sort() }
     private val pointed = highlights.pointed.map { scene.idOf(it) }.toIntArray().apply { sort() }
+
+    /** How body [body] is marked whole: whether it is reached, or its faces asked one by one, seen through, or of the last good result. */
+    fun wayOf(body: String): Byte {
+        val reached = when (reach.ofBody(body)) {
+            null -> FACE_BY_FACE
+            true -> REACHED
+            false -> 0
+        }
+        return (reached or (if (seeThrough(body)) SEEN_THROUGH else 0) or (if (lastGood(body)) LAST_GOOD_BODY else 0)).toByte()
+    }
+
+    /** Whether any face of ids [first] to [last] is picked or pointed at. */
+    fun litIn(first: Int, last: Int): Boolean = picked.anyIn(first, last) || pointed.anyIn(first, last)
+
+    /**
+     * Marks [bodies]' faces into [marks], the first of them of id [before] + 1, each made at its id moved by [shift]:
+     * body by body, its faces' ids in a run. What holds for a whole body is asked once, a face named only where its reach
+     * is asked of it alone, and a body all of whose faces are marked alike held as one run, not a mark a face (every face
+     * of a large file's 642 parts named and marked one by one as each new result was drawn, 2026-11-19).
+     */
+    fun mark(marks: RunMarks.Making, bodies: List<SceneBody>, before: Int, shift: Int) {
+        var id = before
+        for (body in bodies) {
+            val clear = seeThrough(body.id)
+            val reached = reach.ofBody(body.id)
+            val old = lastGood(body.id)
+            val faces = body.mesh.faces.size
+            marks.body(id + 1 + shift, faces)
+            // A body none of whose faces is lit or named by a failure, its reach the same for all of them, is marked
+            // whole without a look at each face: a frame asks this of every body, and few have any face lit.
+            val whole = reached?.let { ofWhole(id + 1, id + faces, old, it) }
+            if (whole != null) {
+                marks.alike(if (clear) seenThrough(whole.mark) else whole.mark)
+                id += faces
+                continue
+            }
+            for (face in body.mesh.faces) {
+                id++
+                val mark = of(id, old, face.face, reached ?: reach.ofFace(FaceKey(body.id, face.face)))
+                marks.face(if (clear) seenThrough(mark) else mark)
+            }
+        }
+    }
 
     /** The mark of face [face], of id [id], of the last good result where [old] says: faded where not [reached]. */
     fun of(id: Int, old: Boolean, face: Face, reached: Boolean): Mark? {
@@ -187,6 +273,12 @@ internal class RunMarks private constructor(
         }
     }
 }
+
+// How a body is marked whole, a bit each.
+private const val REACHED = 1
+private const val FACE_BY_FACE = 2
+private const val SEEN_THROUGH = 4
+private const val LAST_GOOD_BODY = 8
 
 /** How many runs of marks there is room for at first. */
 private const val RUNS = 64

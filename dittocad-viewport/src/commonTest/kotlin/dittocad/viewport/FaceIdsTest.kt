@@ -40,11 +40,11 @@ class FaceIdsTest {
             SceneBody("box$at", box, Tessellator().mesh(box).orThrow(), grey)
         }
         val scene = Scene(bodies)
-        scene.faces
+        scene.faces.toList()
         val moved = Solids.box(Vec3(3.0, 2.0, 3.0), "box2", Frame.WORLD).orThrow()
         val next = Scene(bodies.take(2) + SceneBody("box2", moved, Tessellator().mesh(moved).orThrow(), grey))
         val before = next.work.count
-        next.faces
+        next.faces.toList()
         assertEquals(6L, next.work.count - before, "faces named for the one body made anew")
         scene.faces.take(12).zip(next.faces.take(12)).forEach { (was, now) -> assertSame(was, now, "a kept body's face, named once") }
     }

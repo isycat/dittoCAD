@@ -246,8 +246,8 @@ see-through and picked like a tool volume, its construction geometry as when sho
 A key bound to a tool can be tapped or held, and both mean something. The same holds for a tool's button pressed with
 the pointer.
 
-- The construction tools have keys of their own: P plane, L line, O point (with whole volumes picked, M, R
-  and S open the move tool with its arrows, its rings or its scale handle; with two points picked, M moves point to
+- The construction tools have keys of their own: P plane, L line, O point (with whole volumes picked, M and R
+  open the move tool with its arrows or its rings, and with one volume picked S opens the scale tool; with two points picked, M moves point to
   point; in a sketch, L and R are the sketch's line and rectangle).
 - **Tap** (pressed and released before the hold time, Settings, General, "Hold time", 300 ms at first; every hold, a
   key's, a button's or a press on the model's, reads that one setting, never a constant; report 626, the hold felt
@@ -530,7 +530,7 @@ Held by SelectionGroupTest.
 
 ### Open tools
 
-A tool is open while it waits for the user: the move tool (M, R, S), a handle clicked and waiting for what it reaches
+A tool is open while it waits for the user: the move tool (M, R), the scale tool (S), a handle clicked and waiting for what it reaches
 to, an extrusion, mirror or script waiting for a face, a sweep or pattern waiting for its path, the cut tool, and a
 feature open in its own context (a fillet just made, a feature opened to edit). While one is open (ToolPanelTest):
 
@@ -541,9 +541,18 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
 - **A tool with modes shows one mode at a time.** Its head is a toggle of its modes, side by side as one control,
   the one it is in lit; a click on another switches the tool to it, still open, all it did kept, a pick the mode left
   waited for let go of. Each mode shows its own values and picks alone. The move tool's modes are **Move** (location,
-  Point to point), **Rotate** (rotation, Pick axis, Pick pivot) and **Scale** where one volume alone is moved (its
-  factor); Set origin is in every mode. M, R and S open it in their mode, or switch it there; Space goes to the next
-  mode. Each mode's tooltip names its keys; no label or line of text does (ToolPanelTest).
+  Point to point) and **Rotate** (rotation, Pick axis, Pick pivot); Set origin is in both. M and R open it in their
+  mode, or switch it there; Space goes to the other. Each mode's tooltip names its keys; no label or line of text does
+  (ToolPanelTest).
+- **Scale is a tool of its own, found and never offered.** A move or a rotation keeps every size; a scale changes them
+  all at once and leaves each feature's own values saying what they said, so a size is changed by its own value, and a
+  scale is for what has no value to change: a volume read from a file in the wrong unit, a shape wanted larger or
+  smaller whole. So Scale is never a mode of the move tool, Space never reaches it, and it is not on the action bar
+  ([§14](#14-what-a-selection-offers)). It is found by its name and by what it is wanted for in the command list
+  ("resize", "convert units", "inches to millimetres"), in the right-click menu of one volume, and by its key, S. Its
+  panel is headed Scale, with no toggle: what it scales, its factor to type (25.4 for a file drawn in inches) or to drag
+  by its handle, and Set origin, as it scales about the volume's origin. While it is open M and R do nothing, as S does
+  nothing in the move tool: one is applied or cancelled before the other opens (MoveToolTest, ToolPanelTest).
 - **A face rotated is a rotation of the element it belongs to.** R on a flat face shows rings that tilt it about an axis
   picked (an edge, a round face's axis, a construction line) or its own axes; however often it is rotated, it holds one
   rotation per axis, an attribute of the feature that made the face, with no row of its own (report 616). A face no one
@@ -569,14 +578,14 @@ feature open in its own context (a fillet just made, a feature opened to edit). 
   FaceRelationsTest, RoundSizesTest). Drawings keep their own choice of radius or diameter.
 - **Every size drags** (owner, 2026-11-16). Each
   size a feature is made with has a handle on the model, as it is made and whenever it is picked after: a sphere's
-  radius, the move tool's scale, a pattern's spacing, angle, count and distance along its path (MadeHandlesTest,
+  radius, the scale tool's factor, a pattern's spacing, angle, count and distance along its path (MadeHandlesTest,
   SphereCommandTest, MoveToolTest). Typing the number is the second way, never the only one.
 - **Cancel means gone** (owner, 2026-11-16). Cancel, Escape and a right click on the model all do the same: everything
   the tool did is taken back, a feature it made with it, and the tool **closes**, its context left, back to plain
   picking. Nothing is left to undo or redo. Cancel never resets a tool and leaves it open. Apply (Enter) keeps what it
   did and closes it the same way, what it made picked.
 - **The panel is titled with the tool**, never with what is picked (owner, 2026-11-16): Move, Rotate or Scale, each with
-  its own fields and no others. Rotate has no point to point and no pivot: it picks an axis, then an angle.
+  its own fields and no others, Scale a tool of its own. Rotate has no point to point and no pivot: it picks an axis, then an angle.
 - **Every point, axis or plane is picked on the model** by a button on its row (Pick axis, Pick centre, Point to point),
   with snapping; its numbers are a readout to type into, never the only way (owner, 2026-11-16).
 
@@ -732,7 +741,9 @@ Already built, each held by its test:
 - The view menu (the eye at the status line's end) holds how the view looks now: the projection, ortho when face-on,
   what the view orbits about (also in Settings, View: the owner wants it at hand, 2026-11-19), the grid and Reset view.
   Orbit around offers Selection, Cursor and View in that order, each falling back to the next: nothing selected, the
-  view turns about what is under the pointer; over nothing, about the view's centre (OrbitAboutTest).
+  view turns about what is under the pointer; over nothing, about the point of the model drawn nearest the pointer
+  (owner, 2026-11-24); with nothing drawn, about the view's centre. What it turns about is looked for once, as the
+  turn starts, never with each move (OrbitAboutTest, PointerRateWorkTest).
 - **The view has no hidden state** (2026-11-20). How the view behaves hangs only on where the eye is, which way it
   looks, and what it actually sees, never on how it was come to. A pan moves what was grabbed with the pointer; a wheel
   zooms towards what is under the pointer (a volume, else the ground) as fast as that is far; the view's centre, which
@@ -1100,7 +1111,9 @@ ignore part of the selection (a fillet with a vertex picked too) or do nothing u
 not offered; an action whose inputs are all picked is, whatever the order they were picked in. Two points offer a line
 through them, three a plane, three or more their centroid; a round thing offers its axis and centre; a face offers to be
 moved, sketched on, cut with and built from; two planes offer where they meet, or midway between them; whole volumes
-offer Move, Rotate, Scale and Cut, and two points Move point to point. A volume with a face, an edge or construction
+offer Move, Rotate and Cut, and two points Move point to point. Scale alone acts on a volume and is kept off the bar,
+in its right-click menu: the bar offers what a design is built with, and a scale is a repair
+([Open tools](#open-tools)). A volume with a face, an edge or construction
 geometry picked beside it offers what takes both: Mirror in a flat face or plane, Pattern along an edge, a line or an
 axis, Cut with a flat face or plane; Move, Group and Delete, which would leave the pick beside it out, are not offered.
 
@@ -1177,19 +1190,19 @@ A new action joins the row of every selection it acts on, and a new kind of sele
 | construction line and point | Frame selection, Plane through line and point, Plane normal to line at point, Line normal to line at point, Line parallel through point |
 | construction line and flat face | Frame selection, Hide, Isolated view, Point where line meets plane |
 | construction plane and point | Frame selection, Plane parallel through point, Line normal to plane at point |
-| volume | Delete, Frame selection, Combine, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
-| extrusion | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Scale, Set origin |
+| volume | Delete, Frame selection, Combine, Hide, Isolated view, Select the element that made it, Pattern, Mirror, Move, Rotate, Shell, Cut, Set origin |
+| extrusion | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Pattern, Mirror, Move, Rotate, Shell, Cut, Set origin |
 | volume and flat face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Cut, Pattern, Mirror |
 | volume and cylindrical face | Delete, Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
 | volume and straight edge | Frame selection, Hide, Isolated view, Select the element that made it, Pattern |
 | volume and construction plane | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Cut, Mirror |
 | volume and construction line | Delete, Suppress, Frame selection, Lock, Combine, Hide, Isolated view, Pattern |
-| 2 volumes | Delete, Suppress, Frame selection, Lock, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate, Scale |
+| 2 volumes | Delete, Suppress, Frame selection, Lock, Combine, Ungroup, Hide, Isolated view, Cut, Move, Rotate |
 | flat face and straight edge | Frame selection, Hide, Isolated view, Fillet, Chamfer, Rotate face, Point at centroid, Point where line meets plane, Extrude, Revolve, Sweep |
 | sketch | Delete, Suppress, Frame selection, Lock, Edit, Combine, Extrude, Cut, Revolve, Sweep |
-| element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Scale, Set origin, Pattern, Mirror |
-| fillet across elements | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate, Scale |
-| part | Frame selection, Lock, Hide, Isolated view, Move, Rotate, Cut, Scale |
+| element | Delete, Frame selection, Edit, Combine, Ungroup, Lock, Hide, Isolated view, Move, Rotate, Shell, Cut, Set origin, Pattern, Mirror |
+| fillet across elements | Delete, Suppress, Frame selection, Lock, Edit, Combine, Hide, Isolated view, Shell, Cut, Pattern, Mirror, Move, Rotate |
+| part | Frame selection, Lock, Hide, Isolated view, Move, Rotate, Cut |
 | assembly | Frame selection, Edit, Hide, Isolated view |
 
 A part imported from another document, or an assembly of them (report 516), offers what a part or an assembly does, and Open its document on its menu. Its row is marked with the open-in-new mark, which opens its document, and so does its inspector's title, "Imported from …". Only its name, its place and its parameters change here.

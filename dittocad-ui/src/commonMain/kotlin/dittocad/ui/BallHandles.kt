@@ -21,12 +21,12 @@ import kotlin.math.sin
  * surface out from its centre along [way], where its radius and centre evaluate with [parameters]; none for any other
  * feature. [scope] is where its element stands, which carries its centre.
  */
-internal fun ballHandlesOf(feature: Feature, parameters: Map<String, Quantity>, way: Vec3, scope: Transform): List<Handle> {
+internal fun ballHandlesOf(feature: Feature, parameters: Map<String, Quantity>, way: () -> Vec3, scope: Transform): List<Handle> {
     val definition = feature.definition as? ImportedFeature ?: return emptyList()
     val ball = definition.sphere ?: return emptyList()
     val radius = lengthOf(ball.radius, parameters) ?: return emptyList()
     val (x, y, z) = definition.origin.map { lengthOf(it, parameters) ?: return emptyList() }
-    val out = way.normalized()
+    val out = way().normalized()
     val moves = termOf(Target.Size(SizeField.RADIUS), ball.radius, parameters, 1.0)?.let { Moves.Numbers(listOf(it)) } ?: Moves.Not(FORMULA)
     return listOf(Handle(HandleName.RADIUS, scope.point(Vec3(x, y, z)) + out * radius, out, radius, moves))
 }
@@ -84,6 +84,6 @@ private const val UP_RIGHT = 1e-3
 internal fun Session.ballFaceHandles(face: FaceKey, maker: FeatureId, mesh: FaceMesh?): List<Handle>? {
     val feature = part.featureOrNull(maker)?.takeIf { (it.definition as? ImportedFeature)?.sphere != null } ?: return null
     val middle = mesh?.let { middleOf(face.face, it) } ?: return null
-    return ballHandlesOf(feature, evaluation.parameters.inScope, face.face.normalAt(middle), evaluation.frameOf(feature.element))
+    return ballHandlesOf(feature, evaluation.parameters.inScope, { face.face.normalAt(middle) }, evaluation.frameOf(feature.element))
         .takeIf { it.isNotEmpty() }
 }

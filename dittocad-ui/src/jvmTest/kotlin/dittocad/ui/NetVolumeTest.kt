@@ -65,6 +65,39 @@ class NetVolumeTest {
         assertNull(session.netVolume())
     }
 
+    /** A drag measures nothing while it goes on, however long, and what it came to once, as it ends. */
+    @Test
+    fun aDragMeasuresTheVolumeOnceAsItEnds() {
+        val waiting = ArrayList<() -> Unit>()
+        val aside = object : Evaluations {
+            override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) = done(ended(work))
+
+            override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
+                waiting += { done(work()) }
+            }
+        }
+        fun letRun() = waiting.toList().also { waiting.clear() }.forEach { it() }
+        val session = Session(Part().adding("block", block()).first, "volumes", evaluations = aside)
+        session.view.select(Selection.Feature(FeatureId("F1")))
+        session.netVolume()
+        letRun()
+        assertNear(2000.0, session.netVolume()?.cubicMillimetres, "20 x 10 x 10")
+        assertEquals(1, session.volumes.measured)
+        session.beginGesture()
+        // Each step's measuring let run before the next, as a drag slower than measuring is.
+        (11..15).forEach { height ->
+            session.change(session.part.updating(FeatureId("F1")) { it.copy(definition = block(height = "$height mm")) })
+            assertNear(2000.0, session.netVolume()?.cubicMillimetres, "what was measured before the drag, at $height mm")
+            letRun()
+        }
+        assertEquals(1, session.volumes.measured, "nothing measured while the drag goes on")
+        session.endGesture()
+        session.netVolume()
+        letRun()
+        assertEquals(2, session.volumes.measured, "what the drag came to, once")
+        assertNear(3000.0, session.netVolume()?.cubicMillimetres, "15 mm tall")
+    }
+
     @Test
     fun aVolumeSelectedIsMeasuredNeverWrittenOnTheModelAndSelectingItAgainMeasuresNothing() {
         val session = session("block" to block())

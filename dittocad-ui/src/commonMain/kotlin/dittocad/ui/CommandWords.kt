@@ -24,7 +24,7 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "element.make-independent" to listOf("Unlink instance", "Break instance", "Detach", "Dissolve instance"),
     "feature.move" to listOf("Translate", "Transform", "Move body", "Push pull", "Press pull", "Offset face", "Extend face", "Move faces"),
     "feature.rotate" to listOf("Turn", "Transform", "Spin"),
-    "feature.scale" to listOf("Resize", "Grow", "Transform"),
+    "feature.scale" to listOf("Resize", "Grow", "Shrink", "Transform", "Convert units", "Wrong units", "Inches to millimetres"),
     "feature.separate" to listOf("Split by element"),
     "feature.clone-for-each" to listOf("Copy per interaction"),
     "feature.suppress" to listOf("Disable", "Turn off"),

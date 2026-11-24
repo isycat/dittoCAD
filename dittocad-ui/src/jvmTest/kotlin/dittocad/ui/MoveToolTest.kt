@@ -161,9 +161,46 @@ class MoveToolTest {
         assertEquals(70.0, twice.max.z - twice.min.z, 1e-6, "its own Z, after the first turn, lay along the view's Y")
         assertEquals(3, plateFeature().rotation.size, "one rotation, three angles: ${plateFeature().rotation}")
         assertTrue(workspace.runKeys("Space"))
-        assertEquals(ToolHandle.SCALE, sample.view.tool?.handle, "Space switches to the scale handle")
+        assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "Space switches back to the arrows, never to a scale")
         assertTrue(workspace.runKeys("Space"))
-        assertEquals(ToolHandle.MOVE, sample.view.tool?.handle, "then to the arrows")
+        assertEquals(ToolHandle.ROTATE, sample.view.tool?.handle, "then to the rings")
+    }
+
+    /** Scale is a tool of its own: the move tool never becomes it, nor it the move tool, by a key, Space or a mode. */
+    @Test
+    fun scaleIsNeverAModeOfTheMoveTool() {
+        sample.view.select(Selection.Body(plate))
+        assertTrue(workspace.runKeys("M"))
+        val moving = assertNotNull(sample.view.tool)
+        assertEquals(listOf(ToolHandle.MOVE, ToolHandle.ROTATE), sample.handlesOf(moving), "the move tool's modes")
+        workspace.runKeys("S")
+        sample.openMove(ToolHandle.SCALE)
+        assertEquals(ToolHandle.MOVE, moving.handle, "moving is not left for scaling")
+        assertTrue(handles().none { it.name == HandleName.SCALE }, "no scale handle while moving")
+        assertTrue(workspace.runKeys("Escape"))
+        sample.view.select(Selection.Body(plate))
+        assertTrue(workspace.runKeys("S"))
+        val scaling = assertNotNull(sample.view.tool)
+        assertEquals(listOf(ToolHandle.SCALE), sample.handlesOf(scaling), "the scale tool has its own mode alone")
+        workspace.runKeys("Space")
+        workspace.runKeys("M")
+        workspace.runKeys("R")
+        assertEquals(ToolHandle.SCALE, scaling.handle, "scaling is not left for moving or rotating")
+        assertEquals(listOf(HandleName.SCALE), handles().map { it.name })
+    }
+
+    /** Scale is offered beside one volume in its right-click menu, never on the action bar, and not for what it cannot scale. */
+    @Test
+    fun scaleIsInTheMenuOfOneVolumeAndNeverOnTheBar() {
+        val scale = workspace.commands.first { it.id == MoveCommands.SCALE }
+        sample.view.select(Selection.Body(plate))
+        assertTrue(scale.inMenu(workspace), "in the right-click menu of a volume")
+        assertTrue(!scale.onBar(workspace), "not on the action bar")
+        assertTrue(workspace.offers.now(workspace).none { it.second.title == ToolHandle.SCALE.title }, "nor among what the bar offers")
+        sample.view.select(Selection.Part(sample.active))
+        assertTrue(!scale.inMenu(workspace), "not offered for a part, which it cannot scale")
+        workspace.runKeys("S")
+        assertNull(sample.view.tool, "and its key opens nothing there")
     }
 
     private fun turn(name: String, degrees: Double) {

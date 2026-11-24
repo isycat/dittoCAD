@@ -12,6 +12,7 @@ import dittocad.model.evaluation.centreAt
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.linkTo
 import dittocad.model.evaluation.point
+import dittocad.model.evaluation.whole
 import dittocad.viewport.EdgeKey
 
 /**
@@ -26,7 +27,7 @@ internal object LinkedWays {
             ?.takeIf { picked -> picked.size == THREE && picked.all { it.face.surface is Plane && toolOf(it.body) == null } }
             ?: return fixed
         val corner = Anchor.Corner(session.active, faces.map { linkTo(BodyId(it.body), it.face.name) }.distinct(), listOf(at.x, at.y, at.z))
-        return Datum.Between(listOf(corner)).takeIf { found(session, corner, at) } ?: fixed
+        return listOf(corner.whole(), corner).firstOrNull { found(session, it, at) }?.let { Datum.Between(listOf(it)) } ?: fixed
     }
 
     /** The line where the two flat faces picked meet along an edge they share, linked to its ends; [fixed] otherwise. */

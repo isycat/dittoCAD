@@ -48,7 +48,9 @@ internal fun BSplineSurface.sideOf(params: List<Vec2>, within: Double): Side? = 
 /**
  * This surface cut where every one of [params] lies at one u or one v, within [within] of its span, to the part on the
  * side of that line where most of [inside] lie, the line then a side of its parameters, with that side: what of a wall
- * run on past a face's edge lies beyond it is cut away. Null where the params lie along no such line.
+ * run on past a face's edge lies beyond it is cut away. Points of [inside] on the line itself, as the middles of other
+ * edges along it, say nothing of the side. Null where the params lie along no such line, or no point of [inside] lies
+ * off it.
  */
 internal fun BSplineSurface.cutAt(params: List<Vec2>, inside: List<Vec2>, within: Double): Pair<BSplineSurface, Side>? {
     // A line at a knot is cut at the knot itself: cut a rounding off it, the part would end in a piece too short to bend.
@@ -57,18 +59,42 @@ internal fun BSplineSurface.cutAt(params: List<Vec2>, inside: List<Vec2>, within
         params.map(at).let { values -> values.average().takeIf { values.max() - values.min() <= width } }
             ?.let { line -> knots.firstOrNull { kotlin.math.abs(it - line) <= width } ?: line }
             ?.takeIf { it > span.start && it < span.endInclusive }
+            ?.let { line -> line to inside.map { line - at(it) }.filter { kotlin.math.abs(it) > width }.sumOf { sign(it) } }
+            ?.takeIf { (_, before) -> before != 0.0 }
     }
-    val alongV = { v: Double ->
-        val (before, after) = partedAlongV(v)
-        if (inside.sumOf { sign(v - it.y) } > 0.0) before to Side.END_V else after to Side.START_V
+    val alongV = { (v, before): Pair<Double, Double> ->
+        val (first, second) = partedAlongV(v)
+        if (before > 0.0) first to Side.END_V else second to Side.START_V
     }
-    val alongU = { u: Double ->
-        val (before, after) = transposed().partedAlongV(u).let { (a, b) -> a.transposed() to b.transposed() }
-        if (inside.sumOf { sign(u - it.x) } > 0.0) before to Side.END_U else after to Side.START_U
+    val alongU = { (u, before): Pair<Double, Double> ->
+        val (first, second) = transposed().partedAlongV(u).let { (a, b) -> a.transposed() to b.transposed() }
+        if (before > 0.0) first to Side.END_U else second to Side.START_U
     }
     return sideOf(params, within)?.let { this to it }
         ?: along({ it.y }, spanV, knotsV)?.let(alongV)
         ?: along({ it.x }, spanU, knotsU)?.let(alongU)
+}
+
+/** Whether every one of [params] lies at one u or one v of this surface, within [within] of its span that way. */
+internal fun BSplineSurface.oneLine(params: List<Vec2>, within: Double): Boolean =
+    listOf(params.map { it.x } to spanU, params.map { it.y } to spanV)
+        .any { (values, span) -> values.max() - values.min() <= within * (span.endInclusive - span.start) }
+
+/**
+ * [params], points along an edge, with each taken to one end of the parameters where the surface closes on itself and
+ * the edge runs along its seam, within [within] of its span: the end nearer the points of [inside], the side of the seam
+ * the face lies on. A point on the seam is found at either end, and an edge read on it may lie half at each.
+ */
+internal fun BSplineSurface.seamed(params: List<Vec2>, inside: List<Vec2>, within: Double): List<Vec2> {
+    val onSeam = { at: (Vec2) -> Double, span: ClosedFloatingPointRange<Double> ->
+        val width = within * (span.endInclusive - span.start)
+        val ends = listOf(span.start, span.endInclusive)
+        ends.takeIf { params.all { uv -> ends.any { kotlin.math.abs(at(uv) - it) <= width } } }
+            ?.minByOrNull { end -> inside.sumOf { kotlin.math.abs(at(it) - end) } }
+    }
+    val u = periodU?.let { onSeam({ it.x }, spanU) }
+    val v = periodV?.let { onSeam({ it.y }, spanV) }
+    return params.map { Vec2(u ?: it.x, v ?: it.y) }
 }
 
 /** Where along [this] side [uv] lies: v along a side at an end of u, u along one at an end of v. */

@@ -13,6 +13,7 @@ import dittocad.model.evaluation.BodyMaterials
 import dittocad.model.evaluation.Evaluation
 import dittocad.viewport.Finish
 import dittocad.viewport.Rgb
+import dittocad.viewport.Scene
 import dittocad.viewport.SceneBody
 
 /**
@@ -107,3 +108,14 @@ internal val INHERITED_FINISH = Finish(metallic = 0.6, roughness = 0.3)
 /** The material a volume with no material of its own is drawn as, in [colour]: what the popup opens on for it. */
 internal fun inheritedMaterial(colour: Rgb): Material =
     Material(Colour(colour.red, colour.green, colour.blue), INHERITED_FINISH.metallic, INHERITED_FINISH.roughness)
+
+/** [bodies] as the view draws them, each with its mesh, [meshOf]: see [Painting.sceneBody]. */
+internal fun Painting.sceneOf(bodies: Map<BodyId, Body>, meshOf: (Body) -> BodyMesh): List<SceneBody> =
+    bodies.entries.map { (id, body) -> sceneBody(id, body, meshOf(body)) }
+
+/**
+ * A scene of [drawn], each body [before] drew as it is drawn now drawn by the same scene body, with what it keeps of
+ * itself: a volume an edit left as it was is not named anew.
+ */
+internal fun List<SceneBody>.keepingBodiesOf(before: Scene?): Scene =
+    Scene(if (before == null) this else map { drawn -> before.body(drawn.id)?.takeIf { it.looksAs(drawn) } ?: drawn })

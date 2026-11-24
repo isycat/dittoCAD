@@ -11,6 +11,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import kotlin.concurrent.Volatile
 
 /** A colour as 8-bit red, green and blue. */
 data class Rgb(val red: Int, val green: Int, val blue: Int) {
@@ -83,6 +84,17 @@ class SceneBody(
 
     /** Whether any of it is seen through by its own finish, whatever marks it. */
     val seenThrough: Boolean = finish.opacity < 1.0 || faceFinishes.values.any { it.opacity < 1.0 } || shown.any { it < 1.0 }
+
+    /** Whether it draws as [other] does: the same id, body and mesh, in the same colours and finishes, as much shown. */
+    fun looksAs(other: SceneBody): Boolean = id == other.id && body === other.body && mesh === other.mesh && color == other.color &&
+        faceColors == other.faceColors && finish == other.finish && faceFinishes == other.faceFinishes && shown == other.shown
+
+    // Its faces as keys, named the first time a scene asks: once a body, however many scenes draw it.
+    @Volatile
+    private var keys: List<FaceKey>? = null
+
+    /** Its faces as keys, in its mesh's order, [work] counting each face named. */
+    internal fun keys(work: Work): List<FaceKey> = keys ?: keysNamed(id, mesh, work).also { keys = it }
 }
 
 /** One face of one scene body: what a pick returns and a selection holds. */
@@ -97,66 +109,150 @@ data class EdgeKey(val body: String, val edge: Edge, val faces: Set<FaceName>)
 /** One vertex of one scene body, as a pick of a vertex returns it and a selection holds it, with the [faces] that meet there. */
 data class VertexKey(val body: String, val vertex: Vertex, val faces: Set<FaceName>)
 
-/** Everything the viewport draws, with every face numbered for the identity buffer (0 is the background). */
-class Scene(val bodies: List<SceneBody>) {
-    /** The faces, corners and pieces of edges indexed and looked up, and what has been asked of them. */
-    val work = Work()
-
-    /** Every face, in id order: listed only when asked, so a scene made each step of a drag indexes no face it does not draw anew. */
-    val faces: List<FaceKey> by lazy { facesOf(bodies, work) }
-
-    // Where each body's faces start among [faces]: a face's id is found from its body and its place in the body's mesh,
-    // which the mesh keeps however many scenes draw it, so a scene with one body changed indexes only that body's faces.
-    private val firsts = IntArray(bodies.size).also { firsts ->
+/**
+ * Bodies drawn in order, with where each one's faces start among theirs, how many faces they have, and where each id
+ * stands among them: found once, however many scenes draw them after their own ([Scene]). The volumes of every part but
+ * the one being edited, drawn alike at each step of its edit.
+ */
+class SceneBodies(val bodies: List<SceneBody>) {
+    // Where each body's faces start among theirs.
+    internal val firsts = IntArray(bodies.size).also { firsts ->
         bodies.indices.fold(0) { first, at -> first.also { firsts[at] = it } + bodies[at].mesh.faces.size }
     }
 
-    /** How many faces the scene draws: the highest id a face has. */
+    /** How many faces they have. */
     val faceCount: Int = bodies.sumOf { it.mesh.faces.size }
 
-    private val indexById: Map<String, Int> by lazy { bodies.indices.reversed().associateBy { bodies[it].id } }
+    // Each body id's first place among [bodies], and the places of the few ids drawn more than once: one map entry a
+    // body, no list for each.
+    internal val first: Map<String, Int> get() = index.first
+    internal val repeated: Map<String, List<Int>> get() = index.second
 
-    fun idOf(key: FaceKey): Int {
-        work.add()
-        val at = indexById[key.body] ?: return 0
-        val face = bodies[at].mesh.faceIndex[key.face] ?: return 0
-        return firsts[at] + face + 1
+    private val index: Pair<Map<String, Int>, Map<String, List<Int>>> by lazy {
+        val first = HashMap<String, Int>(bodies.size * 2)
+        val repeated = HashMap<String, MutableList<Int>>()
+        bodies.forEachIndexed { at, body ->
+            first.put(body.id, at)?.let { was ->
+                first[body.id] = was
+                repeated.getOrPut(body.id) { mutableListOf(was) } += at
+            }
+        }
+        first to repeated
     }
 
-    fun keyOf(id: Int): FaceKey? {
-        if (id < 1 || id > faceCount) return null
-        val face = id - 1
-        // The last body whose faces start at or before the face holds it: every body after that one starts past it.
+    /** The places of the bodies of id [id] among them, in order. */
+    internal fun placesOf(id: String): List<Int> = repeated[id] ?: first[id]?.let(::listOf).orEmpty()
+
+    // The last body whose faces start at or before [face] holds it: every body after that one starts past it.
+    internal fun holding(face: Int): Int {
         var low = 0
         var high = firsts.size - 1
         while (low < high) {
             val middle = (low + high + 1) / 2
             if (firsts[middle] <= face) low = middle else high = middle - 1
         }
-        return FaceKey(bodies[low].id, bodies[low].mesh.faces[face - firsts[low]].face)
+        return low
     }
 
-    // Each body id's places among [bodies], in order.
-    private val placesById: Map<String, List<Int>> by lazy { bodies.indices.groupBy { bodies[it].id } }
+    companion object {
+        /** No bodies. */
+        val NONE = SceneBodies(emptyList())
+    }
+}
+
+/** [head]'s items, then [tail]'s, read through, never copied. */
+private class Joined<T>(private val head: List<T>, private val tail: List<T>) : AbstractList<T>() {
+    override val size: Int get() = head.size + tail.size
+
+    override fun get(index: Int): T = if (index < head.size) head[index] else tail[index - head.size]
+}
+
+/**
+ * Everything the viewport draws, with every face numbered for the identity buffer (0 is the background): its [own]
+ * bodies, then those drawn [after] them. What is found of [after], where its faces start and where its ids stand, is
+ * found once however many scenes draw it, so a scene made each step of an edit of one part finds only its own bodies'.
+ */
+class Scene(
+    /** Its own bodies, drawn first. */
+    val own: List<SceneBody>,
+    /** The bodies drawn after its own, as found once however many scenes draw them. */
+    val after: SceneBodies,
+) {
+    constructor(bodies: List<SceneBody>) : this(bodies, SceneBodies.NONE)
+
+    private val ownIndex = SceneBodies(own)
+
+    /** Every body drawn: its own, then those after them. */
+    val bodies: List<SceneBody> = if (after.bodies.isEmpty()) own else Joined(own, after.bodies)
+
+    /** The faces, corners and pieces of edges indexed and looked up, and what has been asked of them. */
+    val work = Work()
+
+    private val ownCount = own.size
+
+    /** How many faces the scene draws: the highest id a face has. */
+    val faceCount: Int = ownIndex.faceCount + after.faceCount
+
+    // Where the faces of the body at [at] start among the scene's: a face's id is found from its body and its place in
+    // the body's mesh, which the mesh keeps however many scenes draw it.
+    private fun firstOf(at: Int): Int = if (at < ownCount) ownIndex.firsts[at] else ownIndex.faceCount + after.firsts[at - ownCount]
+
+    /**
+     * Every face, in id order: each body's keys read through, never copied into one list, so a scene made each step of
+     * a drag lists no face of the bodies it draws as they were, however many the model has.
+     */
+    val faces: List<FaceKey> = object : AbstractList<FaceKey>() {
+        override val size: Int get() = faceCount
+
+        override fun get(index: Int): FaceKey {
+            if (index !in 0 until faceCount) throw IndexOutOfBoundsException("face $index of $faceCount")
+            val at = bodyHolding(index)
+            return keyAt(at, index - firstOf(at))
+        }
+
+        override fun iterator(): Iterator<FaceKey> = bodies.indices.asSequence().flatMap { keysOf(it) }.iterator()
+    }
+
+    /** The key of the face at [face] in the mesh of the body at [body] among [bodies]. */
+    fun keyAt(body: Int, face: Int): FaceKey = keysOf(body)[face]
+
+    private fun keysOf(at: Int): List<FaceKey> = bodies[at].keys(work)
+
+    private fun bodyHolding(face: Int): Int = if (face < ownIndex.faceCount ||
+        after.bodies.isEmpty()
+    ) {
+        ownIndex.holding(face)
+    } else {
+        ownCount + after.holding(face - ownIndex.faceCount)
+    }
+
+    // The first place of a body of id [id] among [bodies]; null where none is.
+    private fun placeOf(id: String): Int? = ownIndex.first[id] ?: after.first[id]?.let { it + ownCount }
+
+    fun idOf(key: FaceKey): Int {
+        work.add()
+        val at = placeOf(key.body) ?: return 0
+        val face = bodies[at].mesh.faceIndex[key.face] ?: return 0
+        return firstOf(at) + face + 1
+    }
+
+    fun keyOf(id: Int): FaceKey? {
+        if (id < 1 || id > faceCount) return null
+        val at = bodyHolding(id - 1)
+        return keyAt(at, id - 1 - firstOf(at))
+    }
 
     /** The faces of the bodies of id [body], in order: looked up, never found by asking every face of the scene. */
     fun facesOf(body: String): List<FaceKey> {
-        val places = placesById[body].orEmpty()
+        val (inOwn, inAfter) = ownIndex.first[body] to after.first[body]
+        val once = body !in ownIndex.repeated && body !in after.repeated
         // A body drawn once, as nearly every one is, gives its mesh's keys themselves, never a copy of them.
-        return places.singleOrNull()?.let { keysAt(it, body) } ?: places.flatMap { keysAt(it, body) }
-    }
-
-    private fun keysAt(at: Int, body: String): List<FaceKey> {
-        val mesh = bodies[at].mesh
-        // The body's own keys, never every face of the scene's named to find them: a size drawn on a picked edge asked
-        // after one volume's faces each frame of a turning view, and the RC buggy's every face was named for each new
-        // drawing, 9 MB over sixty frames of a chamfer's drag (2026-11-20).
-        return keysOfMeshes[mesh]?.takeIf { it.size == mesh.faces.size && (it.isEmpty() || it.first().body == body) }
-            ?: mesh.faces.map { FaceKey(body, it.face) }.also { work.add(it.size) }
+        if (once && (inOwn == null || inAfter == null)) return (inOwn ?: inAfter?.let { it + ownCount })?.let(::keysOf).orEmpty()
+        return (ownIndex.placesOf(body) + after.placesOf(body).map { it + ownCount }).flatMap(::keysOf)
     }
 
     /** The first body of id [id], or null where none is. */
-    fun body(id: String): SceneBody? = indexById[id]?.let(bodies::get)
+    fun body(id: String): SceneBody? = placeOf(id)?.let(bodies::get)
 
     /** The display mesh of [key], or null where the scene draws no such face. */
     fun meshOf(key: FaceKey): FaceMesh? = body(key.body)?.mesh?.let { mesh -> mesh.faceIndex[key.face]?.let(mesh.faces::get) }
@@ -192,20 +288,19 @@ class Scene(val bodies: List<SceneBody>) {
     }
 }
 
-// Each mesh's faces as keys, as the scene listed last named them. A body drawn as it was, in a scene made anew by each
-// evaluation, keeps its keys: only a changed body's faces are named again, however many faces the model has.
-private var keysOfMeshes: Map<BodyMesh, List<FaceKey>> = emptyMap()
+// The keys of the meshes last named, the latest first, for a body drawn anew with a mesh drawn before: an edit makes
+// the edited part's volumes it left as they were anew, each with the mesh it had. A few, so no mesh a drag left behind is
+// held for long.
+private var keysOfMeshes: List<Pair<BodyMesh, List<FaceKey>>> = emptyList()
 
-private fun facesOf(bodies: List<SceneBody>, work: Work): List<FaceKey> {
+private const val MESHES_KEPT = 8
+
+/** The faces of [mesh] as keys of body [id], as named last for it, else named, [work] counting each face named. */
+private fun keysNamed(id: String, mesh: BodyMesh, work: Work): List<FaceKey> {
     val kept = keysOfMeshes
-    val named = HashMap<BodyMesh, List<FaceKey>>(bodies.size)
-    val faces = ArrayList<FaceKey>(bodies.sumOf { it.mesh.faces.size })
-    for (body in bodies) {
-        val keys = (named[body.mesh] ?: kept[body.mesh])?.takeIf { it.isEmpty() || it.first().body == body.id }
-            ?: body.mesh.faces.map { FaceKey(body.id, it.face) }.also { work.add(it.size) }
-        named[body.mesh] = keys
-        faces.addAll(keys)
+    kept.firstOrNull { (named, keys) -> named === mesh && (keys.isEmpty() || keys.first().body == id) }?.let { return it.second }
+    return mesh.faces.map { FaceKey(id, it.face) }.also { keys ->
+        work.add(keys.size)
+        keysOfMeshes = (listOf(mesh to keys) + kept).take(MESHES_KEPT)
     }
-    keysOfMeshes = named
-    return faces
 }

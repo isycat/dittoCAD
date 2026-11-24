@@ -6,8 +6,10 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
+import dittocad.kernel.mesh.onto
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.transformed
+import dittocad.kernel.topology.unsearched
 import dittocad.model.document.Document
 import dittocad.model.document.PartId
 import dittocad.model.evaluation.Clash
@@ -286,9 +288,12 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
 
         private fun drawn(answer: ClashAnswer): List<SceneBody> {
             val compared = answer as? ClashAnswer.Compared ?: return emptyList()
+            // Each overlap meshed on a copy of itself: what meshing searched and kept on its surfaces is let go with the
+            // copy, and the overlap kept for as long as its pair's answer stands holds nothing of it.
             return listOfNotNull(compared.clash, compared.thinner).flatMap { it.overlap }.mapNotNull { body ->
-                (Tessellator(Session.CHORD_TOLERANCE).mesh(body) as? Outcome.Done)?.value?.let { mesh ->
-                    SceneBody(CLASH, body, mesh, CLASH_COLOUR)
+                val meshed = body.unsearched()
+                (Tessellator(Session.CHORD_TOLERANCE).mesh(meshed) as? Outcome.Done)?.value?.let { mesh ->
+                    SceneBody(CLASH, body, mesh.onto(body, meshed), CLASH_COLOUR)
                 }
             }
         }

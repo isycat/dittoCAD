@@ -22,7 +22,17 @@ import kotlin.math.sqrt
  * polyline keeps within [errorBound] millimetres of the curve, a bound proven from the surfaces' curvatures and the
  * angle at which they cross.
  */
-class IntersectionCurve internal constructor(val first: Surface, val second: Surface, internal val trace: Trace) : Curve {
+class IntersectionCurve internal constructor(
+    val first: Surface,
+    val second: Surface,
+    internal val trace: Trace,
+    /**
+     * Which of its two surfaces the trace's knots' parameters hold on ([Trace.drawn]), where they do: the one the walk
+     * that traced it followed, or, for a curve traced on copies of the two and put back on them ([onto]), the one that
+     * stands in its place here. The trace names no surface of its own, so a curve put back holds no copy.
+     */
+    private val drawnOn: Surface? = null,
+) : Curve {
     private val meeting = Meeting(first, second)
 
     override val period: Double? get() = trace.period
@@ -34,7 +44,7 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     val leastRadius: Double get() = trace.leastRadius
 
     /** Where the parametrisation's pieces join: the trace's knots, whose parameters are the chord lengths up to them. */
-    val knots: List<Double> by lazy { trace.lengths.dropLast(if (trace.closed) 1 else 0) }
+    val knots: List<Double> get() = trace.knots
 
     /**
      * A box the curve keeps within from [from] to [to]: the box of the knots of the pieces holding that span, grown by
@@ -75,10 +85,10 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     private fun onCurve(t: Double, at: Double, piece: TracePiece): Vec3 {
         val slot = slotFor(t.hashCode(), FOUND_SLOT_BITS)
         found[slot]?.takeIf { it.first == t }?.let { return it.second }
-        val knot = knots.binarySearch(t).takeIf { it >= 0 }
+        val knot = searched(trace.numbers.along, t, trace.numbers.count).takeIf { it >= 0 }
         knot?.let { atKnots[it] }?.let { return it }
         TracingWork.curvePoints += 1
-        return meeting.projectOnto(piece.position(at), piece.velocity(at), piece.start.point, starts.getValue(piece).value)
+        return meeting.projectOnto(piece.position(at), piece.velocity(at), trace.points[piece.index], startOf(piece.index))
             .also { point ->
                 found[slot] = t to point
                 knot?.let { atKnots[it] = point }
@@ -90,14 +100,21 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
      * every time it is asked, as each trial of a move asks again of an edge it leaves where it was. Two threads may
      * both find one; either is the same.
      */
-    private val atKnots: Array<Vec3?> by lazy { arrayOfNulls(knots.size) }
+    private val atKnots: Array<Vec3?> by lazy { arrayOfNulls(trace.points.size) }
 
-    /** Each piece's start in the parameters of a surface drawn over them, found once: the piece's points are stepped to from there. */
-    private val starts: Map<TracePiece, Lazy<Vec2?>> by lazy {
-        trace.pieces.withIndex().associate { (index, piece) ->
-            val drawn = meeting.drawn?.second
-            piece to lazy { trace.drawn?.takeIf { trace.drawnOn === drawn }?.get(index) ?: drawn?.parameters(piece.start.point) }
-        }
+    /**
+     * Each piece's start in the parameters of a surface drawn over them, found once, [NO_START] where there is none: the
+     * piece's points are stepped to from there. A slot an index, and no map or lazy for each of a trace's millions of
+     * pieces; two threads may both find one, the same.
+     */
+    private val starts: Array<Any?> by lazy { arrayOfNulls(trace.pieces.size) }
+
+    private fun startOf(index: Int): Vec2? {
+        starts[index]?.let { return it as? Vec2 }
+        val drawn = meeting.drawn?.second
+        val found = trace.numbers.drawnAt(index).takeIf { drawnOn === drawn } ?: drawn?.parameters(trace.points[index])
+        starts[index] = found ?: NO_START
+        return found
     }
 
     override fun point(t: Double): Vec3 {
@@ -152,7 +169,24 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
     }
 
     /** The same curve run the other way, the surfaces it lies on taken in the other order, so that its tangent turns with it. */
-    internal fun reversed(): IntersectionCurve = IntersectionCurve(second, first, trace.reversed())
+    internal fun reversed(): IntersectionCurve = IntersectionCurve(second, first, trace.reversed(), drawnOn)
+
+    /**
+     * The same curve on [first] and [second] in place of its own two surfaces, the same surfaces as values, as copies of
+     * them are: its trace's knots' parameters hold on the one that stands in for the surface they held on, so the curve
+     * finds every point as it did, to the last bit, whichever of the copies traced it.
+     */
+    internal fun onto(first: Surface, second: Surface): IntersectionCurve = IntersectionCurve(
+        first,
+        second,
+        trace,
+        when {
+            drawnOn == null -> null
+            drawnOn === this.first -> first
+            drawnOn === this.second -> second
+            else -> null
+        },
+    )
 
     override fun transformed(transform: Transform) =
         IntersectionCurve(first.transformed(transform), second.transformed(transform), trace.transformed(transform))
@@ -234,6 +268,9 @@ class IntersectionCurve internal constructor(val first: Surface, val second: Sur
         /** How many points' parameters are kept: a point's distance and normal, and the point stepped to after it. */
         const val FEET = 2
         const val FOUND_SLOT_BITS = 6
+
+        /** What a piece's slot of [starts] holds where its start has no parameters. */
+        val NO_START = Any()
 
         /** The cosine of [RUN_TURN]. */
         val RUN_COSINE = cos(RUN_TURN)
@@ -327,62 +364,190 @@ private const val FLAT_LENGTH = 1e-9
 internal class Knot(val point: Vec3, val tangent: Vec3)
 
 /**
- * A traced branch: [points] on both surfaces in order along it, their unit [tangents], and for each piece between two
- * knots a proven bound on the curve's curvature. A closed trace runs from its last knot back to its first.
+ * A trace's knots, tangents, chord lengths, bends and parameters on a surface drawn over them, as plain numbers: a
+ * knot's three coordinates and its tangent's side by side, and no object for a knot, a piece or a length. A branch
+ * where threads touch has millions of pieces, and the RC buggy's traces, kept as vectors, knots, pieces and boxed
+ * lengths, held 3.6 GB of its 4 GB live heap (2026-11-24).
  */
-internal class Trace(
-    val points: List<Vec3>,
-    val tangents: List<Vec3>,
+internal class TraceNumbers(
+    private val at: DoubleArray,
+    private val heading: DoubleArray,
     val closed: Boolean,
-    private val curvatures: List<Double>,
-    /**
-     * The parameters of each knot on the surface drawn over them its curve meets ([Meeting.drawn]), as the walk that
-     * traced it followed that surface's sheet, where known: a surface that lies on itself along a line, as a coil whose
-     * turns touch, has two sheets there, and the nearest point to a knot beside that line is on either.
-     */
-    val drawn: List<Vec2?>? = null,
-    /** The surface [drawn] gives the parameters on: they hold for a curve on that surface only. */
-    val drawnOn: Surface? = null,
+    private val bends: DoubleArray,
+    private val sheet: DoubleArray?,
 ) {
-    init {
-        require(points.size >= 2 && tangents.size == points.size) { "a trace needs two knots with tangents" }
-        require(drawn == null || drawn.size == points.size) { "a trace's knots' parameters are one a knot" }
-        require(curvatures.size == pieceCount) { "a trace needs a curvature bound per piece" }
-    }
+    /** How many knots it has. */
+    val count: Int = at.size / AXES
 
-    private val pieceCount: Int get() = if (closed) points.size else points.size - 1
+    val pieceCount: Int get() = if (closed) count else count - 1
 
-    private fun next(index: Int) = (index + 1) % points.size
+    /** Whether its knots' parameters on a surface drawn over them are kept. */
+    val drawn: Boolean get() = sheet != null
+
+    fun next(index: Int) = (index + 1) % count
+
+    /** Coordinate [axis] of knot [index]. */
+    fun coordinate(index: Int, axis: Int): Double = at[index * AXES + axis]
+
+    /** Coordinate [axis] of knot [index]'s tangent. */
+    fun headingOf(index: Int, axis: Int): Double = heading[index * AXES + axis]
+
+    fun point(index: Int) = Vec3(at[index * AXES], at[index * AXES + 1], at[index * AXES + 2])
+
+    fun tangent(index: Int) = Vec3(heading[index * AXES], heading[index * AXES + 1], heading[index * AXES + 2])
+
+    /** Knot [index] with its tangent. */
+    fun knot(index: Int): Knot = Knot(point(index), tangent(index))
+
+    /** Knot [index]'s parameters on the surface drawn over them, where known. */
+    fun drawnAt(index: Int): Vec2? = sheet?.let { uv -> uv[index * 2].takeIf { !it.isNaN() }?.let { Vec2(it, uv[index * 2 + 1]) } }
 
     /** Chord lengths from the first knot to each knot, and to the first again on a closed trace. */
-    val lengths: List<Double> = (0 until pieceCount).runningFold(0.0) { sum, index -> sum + points[index].distanceTo(points[next(index)]) }
+    val along: DoubleArray = DoubleArray(pieceCount + 1).also { sums ->
+        for (index in 0 until pieceCount) sums[index + 1] = sums[index] + point(index).distanceTo(point(next(index)))
+    }
 
-    val period: Double? = lengths.last().takeIf { closed }
+    /** The curvature bound of piece [index]. */
+    fun curvatureOf(index: Int): Double = bends[index]
 
-    // Each knot made once, shared by the pieces either side of it.
-    val pieces: List<TracePiece> = points.indices.map { Knot(points[it], tangents[it]) }.let { knots ->
-        (0 until pieceCount).map { index ->
-            TracePiece(lengths[index]..lengths[index + 1], knots[index], knots[next(index)], curvatures[index])
+    /** The most any piece bends. */
+    val mostBent: Double = bends.max()
+
+    /** The bends, a list made as it is asked. */
+    val curvatures: List<Double> get() = bends.toList()
+
+    /** The piece holding [t], a parameter within the trace; outside an open trace, its end piece. */
+    fun pieceIndexAt(t: Double): Int = searched(along, t, pieceCount + 1).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieceCount - 1)
+
+    companion object {
+        const val AXES = 3
+    }
+}
+
+/** As [List.binarySearch] over the first [size] of [sorted], in the same steps, reading numbers that are never boxed. */
+internal fun searched(sorted: DoubleArray, t: Double, size: Int): Int {
+    var low = 0
+    var high = size - 1
+    while (low <= high) {
+        val middle = (low + high).ushr(1)
+        val order = sorted[middle].compareTo(t)
+        when {
+            order < 0 -> low = middle + 1
+            order > 0 -> high = middle - 1
+            else -> return middle
+        }
+    }
+    return -(low + 1)
+}
+
+/** [index] itself, where it is one of [size]. */
+private fun checked(index: Int, size: Int): Int = index.also { if (it !in 0 until size) throw IndexOutOfBoundsException("$it of $size") }
+
+/**
+ * A traced branch: [points] on both surfaces in order along it, their unit [tangents], and for each piece between two
+ * knots a proven bound on the curve's curvature. A closed trace runs from its last knot back to its first. Kept as
+ * [numbers]; its points, tangents, lengths and pieces are read as lists, each made as it is read.
+ */
+internal class Trace private constructor(internal val numbers: TraceNumbers) {
+    constructor(
+        points: List<Vec3>,
+        tangents: List<Vec3>,
+        closed: Boolean,
+        curvatures: List<Double>,
+        /**
+         * The parameters of each knot on the surface drawn over them its curve meets ([Meeting.drawn]), as the walk that
+         * traced it followed that surface's sheet, where known; the curve names that surface. A surface that lies on itself
+         * along a line, as a coil whose turns touch, has two sheets there, and the nearest point to a knot beside that line
+         * is on either.
+         */
+        drawn: List<Vec2?>? = null,
+    ) : this(
+        TraceNumbers(
+            coordinates(points.also { require(it.size >= 2 && tangents.size == it.size) { "a trace needs two knots with tangents" } }),
+            coordinates(tangents),
+            closed,
+            curvatures.toDoubleArray().also {
+                require(it.size == if (closed) points.size else points.size - 1) { "a trace needs a curvature bound per piece" }
+            },
+            drawn?.let { all ->
+                require(all.size == points.size) { "a trace's knots' parameters are one a knot" }
+                DoubleArray(all.size * 2) { all[it / 2]?.let { uv -> if (it % 2 == 0) uv.x else uv.y } ?: Double.NaN }
+            },
+        ),
+    )
+
+    val closed: Boolean get() = numbers.closed
+
+    val points: List<Vec3> = object : AbstractList<Vec3>() {
+        override val size: Int get() = numbers.count
+
+        override fun get(index: Int): Vec3 = numbers.point(checked(index, numbers.count))
+    }
+
+    val tangents: List<Vec3> = object : AbstractList<Vec3>() {
+        override val size: Int get() = numbers.count
+
+        override fun get(index: Int): Vec3 = numbers.tangent(checked(index, numbers.count))
+    }
+
+    val drawn: List<Vec2?>? = if (!numbers.drawn) {
+        null
+    } else {
+        object : AbstractList<Vec2?>() {
+            override val size: Int get() = numbers.count
+
+            override fun get(index: Int): Vec2? = numbers.drawnAt(checked(index, numbers.count))
         }
     }
 
-    /** The largest distance from a chord to its arc: the sagitta of a circle of the bounding curvature over the chord. */
-    val errorBound: Double = pieces.maxOf { sagitta(it.curvature, it.length) }
+    /** Chord lengths from the first knot to each knot, and to the first again on a closed trace. */
+    val lengths: List<Double> = object : AbstractList<Double>() {
+        override val size: Int get() = numbers.pieceCount + 1
 
-    val leastRadius: Double = 1.0 / max(curvatures.max(), Double.MIN_VALUE)
+        override fun get(index: Int): Double = numbers.along[checked(index, numbers.pieceCount + 1)]
+    }
+
+    /** The parameters of the knots: on a closed trace the length back to the first is none. */
+    val knots: List<Double> = object : AbstractList<Double>() {
+        override val size: Int get() = numbers.count
+
+        override fun get(index: Int): Double = numbers.along[checked(index, numbers.count)]
+    }
+
+    val period: Double? = numbers.along[numbers.pieceCount].takeIf { closed }
+
+    val pieces: List<TracePiece> = object : AbstractList<TracePiece>() {
+        override val size: Int get() = numbers.pieceCount
+
+        override fun get(index: Int): TracePiece = TracePiece(numbers, checked(index, numbers.pieceCount), numbers.next(index))
+    }
+
+    /** The largest distance from a chord to its arc: the sagitta of a circle of the bounding curvature over the chord. */
+    val errorBound: Double = numbers.along.let { along ->
+        (1 until numbers.pieceCount).fold(sagitta(numbers.curvatureOf(0), along[1] - along[0])) { most, index ->
+            maxOf(most, sagitta(numbers.curvatureOf(index), along[index + 1] - along[index]))
+        }
+    }
+
+    val leastRadius: Double = 1.0 / max(numbers.mostBent, Double.MIN_VALUE)
 
     /** The most the pieces bend whose chords pass within [within] of [p] and as far again as the curve keeps to them: nothing where none. */
-    fun curvatureNear(p: Vec3, within: Double): Double = chords.holding(p, within + errorBound).maxOfOrNull { pieces[it].curvature } ?: 0.0
+    fun curvatureNear(p: Vec3, within: Double): Double =
+        chords.holding(p, within + errorBound).maxOfOrNull { numbers.curvatureOf(it) } ?: 0.0
 
     /** The most the pieces bend that the parameters from [from] to [to] run over, wrapped on a closed trace; all of it where that wraps round. */
     fun curvatureOver(from: Double, to: Double): Double {
         val (low, high) = within(minOf(from, to)) to within(maxOf(from, to))
         val wraps = period != null && (high < low || maxOf(from, to) - minOf(from, to) >= checkNotNull(period))
-        return if (wraps) {
-            curvatures.max()
-        } else {
-            pieces.filter { it.to >= low && it.from <= high }.maxOfOrNull { it.curvature } ?: pieceAt(low).curvature
+        if (wraps) return numbers.mostBent
+        val along = numbers.along
+        var most: Double? = null
+        for (index in 0 until numbers.pieceCount) {
+            if (along[index + 1] >= low && along[index] <= high) {
+                most = most?.let { maxOf(it, numbers.curvatureOf(index)) } ?: numbers.curvatureOf(index)
+            }
         }
+        return most ?: numbers.curvatureOf(numbers.pieceIndexAt(low))
     }
 
     /** The piece holding parameter [t], wrapped on a closed trace, with [t] itself; outside an open trace, its end piece. */
@@ -392,11 +557,12 @@ internal class Trace(
     fun within(t: Double): Double = period?.let { wrapped(t, 0.0, it) } ?: t
 
     /** The piece holding [at], a parameter [within] the trace; outside an open trace, its end piece. */
-    fun pieceAt(at: Double): TracePiece =
-        pieces[lengths.binarySearch(at).let { if (it >= 0) it else -it - 2 }.coerceIn(0, pieces.lastIndex)]
+    fun pieceAt(at: Double): TracePiece = numbers.pieceIndexAt(at).let { TracePiece(numbers, it, numbers.next(it)) }
 
     /** The chords' boxes, so the pieces near a point are found without reading every one. */
-    private val chords: BoxTree by lazy { BoxTree(pieces.map { Aabb.of(listOf(it.start.point, it.end.point)) }) }
+    private val chords: BoxTree by lazy {
+        BoxTree(List(numbers.pieceCount) { Aabb.of(listOf(numbers.point(it), numbers.point(numbers.next(it)))) })
+    }
 
     /** The parameter of the point on the polyline nearest [p]. */
     fun nearest(p: Vec3): Double = pieces[chords.nearest(p) { pieces[it].chordDistance(p) } ?: 0].chordParameter(p)
@@ -404,20 +570,33 @@ internal class Trace(
     /** Whether a chord passes within [within] of [p]. */
     fun passes(p: Vec3, within: Double): Boolean = chords.holding(p, within).any { pieces[it].chordDistance(p) <= within }
 
-    fun transformed(transform: Transform) = Trace(points.map(transform::point), tangents.map(transform::direction), closed, curvatures)
+    fun transformed(transform: Transform) =
+        Trace(points.map(transform::point), tangents.map(transform::direction), closed, numbers.curvatures)
 
     /** Grown by [by]: its knots moved, its tangents as they were, its bends the less as it is the larger. */
-    fun grown(by: Similarity) = Trace(points.map(by::point), tangents, closed, curvatures.map { it / by.factor })
+    fun grown(by: Similarity) = Trace(points.map(by::point), tangents, closed, numbers.curvatures.map { it / by.factor })
 
     /** The same branch run the other way: on a closed trace the piece back from the first knot to the last stays last. */
-    fun reversed(): Trace = Trace(
-        points.reversed(),
-        tangents.reversed().map { it * -1.0 },
-        closed,
-        if (closed) curvatures.dropLast(1).reversed() + curvatures.last() else curvatures.reversed(),
-        drawn?.reversed(),
-        drawnOn,
-    )
+    fun reversed(): Trace {
+        val curvatures = numbers.curvatures
+        return Trace(
+            points.reversed(),
+            tangents.reversed().map { it * -1.0 },
+            closed,
+            if (closed) curvatures.dropLast(1).reversed() + curvatures.last() else curvatures.reversed(),
+            drawn?.reversed(),
+        )
+    }
+
+    private companion object {
+        fun coordinates(of: List<Vec3>): DoubleArray = DoubleArray(of.size * TraceNumbers.AXES).also { all ->
+            of.forEachIndexed { index, p ->
+                all[index * TraceNumbers.AXES] = p.x
+                all[index * TraceNumbers.AXES + 1] = p.y
+                all[index * TraceNumbers.AXES + 2] = p.z
+            }
+        }
+    }
 }
 
 /** The work traces are asked for, counted the same on every machine. */
@@ -434,70 +613,92 @@ internal fun sagitta(curvature: Double, length: Double): Double {
 }
 
 /**
- * The piece of a trace between knots [start] and [end] over parameters [span], with a proven bound on the curve's
- * [curvature] along it. Its cubic, in Bézier form with control points a third of the chord along each knot's tangent,
- * only guides projection onto the curve.
+ * Piece [index] of [trace], between its knot [index] and its knot [ends], over the parameters between their lengths,
+ * with a proven bound on the curve's [curvature] along it. Its cubic, in Bézier form with control points a third of the
+ * chord along each knot's tangent, only guides projection onto the curve. It reads its trace's numbers as it is asked
+ * and keeps none of its own.
  */
-internal class TracePiece(span: ClosedFloatingPointRange<Double>, val start: Knot, val end: Knot, val curvature: Double) {
-    val from: Double = span.start
-    val to: Double = span.endInclusive
-    val length: Double = to - from
+internal class TracePiece(private val trace: TraceNumbers, val index: Int, private val ends: Int) {
+    val from: Double get() = trace.along[index]
+    val to: Double get() = trace.along[index + 1]
+    val length: Double get() = to - from
+    val curvature: Double get() = trace.curvatureOf(index)
+
+    /** Its first knot, made as it is asked. */
+    val start: Knot get() = trace.knot(index)
+
+    /** Its last knot, made as it is asked. */
+    val end: Knot get() = trace.knot(ends)
 
     /** How far the tangent turns over the piece, at most. */
-    val bend: Double = curvature * length * ARC_PER_CHORD
+    val bend: Double get() = curvature * length * ARC_PER_CHORD
 
-    // Its cubic's control points [index], a coordinate at a time, and their differences, worked out as they are read and
+    // Its cubic's control points [point], a coordinate at a time, and their differences, worked out as they are read and
     // never kept: a branch where threads touch has millions of pieces, and the points and differences each kept, nine
     // vectors in three lists, held more than half of the RC buggy's 6.9 GB heap (2026-11-19). The same sums as were kept.
-    private inline fun control(index: Int, of: (Vec3) -> Double): Double = when (index) {
-        0 -> of(start.point)
-        1 -> of(start.point) + of(start.tangent) * (length / CUBIC)
-        2 -> of(end.point) - of(end.tangent) * (length / CUBIC)
-        else -> of(end.point)
+    private fun control(point: Int, axis: Int): Double = when (point) {
+        0 -> trace.coordinate(index, axis)
+        1 -> trace.coordinate(index, axis) + trace.headingOf(index, axis) * (length / CUBIC)
+        2 -> trace.coordinate(ends, axis) - trace.headingOf(ends, axis) * (length / CUBIC)
+        else -> trace.coordinate(ends, axis)
     }
 
-    private inline fun firstDifference(index: Int, of: (Vec3) -> Double): Double = control(index + 1, of) - control(index, of)
+    private fun firstDifference(point: Int, axis: Int): Double = control(point + 1, axis) - control(point, axis)
 
-    private inline fun secondDifference(index: Int, of: (Vec3) -> Double): Double =
-        firstDifference(index + 1, of) - firstDifference(index, of)
+    private fun secondDifference(point: Int, axis: Int): Double = firstDifference(point + 1, axis) - firstDifference(point, axis)
 
     private fun fraction(t: Double) = (t - from) / length
 
     fun position(t: Double): Vec3 = fraction(t).let { s ->
         Vec3(
-            casteljau(CONTROLS, s) { control(it, Vec3::x) },
-            casteljau(CONTROLS, s) { control(it, Vec3::y) },
-            casteljau(CONTROLS, s) { control(it, Vec3::z) },
+            casteljau(CONTROLS, s) { control(it, X) },
+            casteljau(CONTROLS, s) { control(it, Y) },
+            casteljau(CONTROLS, s) { control(it, Z) },
         )
     }
 
     fun velocity(t: Double): Vec3 = fraction(t).let { s ->
         Vec3(
-            casteljau(CONTROLS - 1, s) { firstDifference(it, Vec3::x) },
-            casteljau(CONTROLS - 1, s) { firstDifference(it, Vec3::y) },
-            casteljau(CONTROLS - 1, s) { firstDifference(it, Vec3::z) },
+            casteljau(CONTROLS - 1, s) { firstDifference(it, X) },
+            casteljau(CONTROLS - 1, s) { firstDifference(it, Y) },
+            casteljau(CONTROLS - 1, s) { firstDifference(it, Z) },
         ) * (CUBIC / length)
     }
 
     fun acceleration(t: Double): Vec3 = fraction(t).let { s ->
         Vec3(
-            casteljau(CONTROLS - 2, s) { secondDifference(it, Vec3::x) },
-            casteljau(CONTROLS - 2, s) { secondDifference(it, Vec3::y) },
-            casteljau(CONTROLS - 2, s) { secondDifference(it, Vec3::z) },
+            casteljau(CONTROLS - 2, s) { secondDifference(it, X) },
+            casteljau(CONTROLS - 2, s) { secondDifference(it, Y) },
+            casteljau(CONTROLS - 2, s) { secondDifference(it, Z) },
         ) * (CUBIC * (CUBIC - 1) / (length * length))
     }
 
-    fun chordParameter(p: Vec3): Double = from + (((p - start.point) dot chord) / (length * length)).coerceIn(0.0, 1.0) * length
+    // The chord from the first knot to the last, a coordinate at a time.
+    private fun chord(axis: Int): Double = trace.coordinate(ends, axis) - trace.coordinate(index, axis)
+
+    /** The share of the chord to the foot of [p] on it, kept to the chord: the same sums as from its vectors. */
+    private fun share(p: Vec3): Double {
+        val along = (p.x - trace.coordinate(index, X)) * chord(X) + (p.y - trace.coordinate(index, Y)) * chord(Y) +
+            (p.z - trace.coordinate(index, Z)) * chord(Z)
+        return (along / (length * length)).coerceIn(0.0, 1.0)
+    }
+
+    fun chordParameter(p: Vec3): Double = from + share(p) * length
 
     fun chordDistance(p: Vec3): Double {
         TraceWork.chordsRead++
-        return (start.point + chord * ((chordParameter(p) - from) / length)).distanceTo(p)
+        val share = (chordParameter(p) - from) / length
+        val dx = trace.coordinate(index, X) + chord(X) * share - p.x
+        val dy = trace.coordinate(index, Y) + chord(Y) * share - p.y
+        val dz = trace.coordinate(index, Z) + chord(Z) * share - p.z
+        return sqrt(dx * dx + dy * dy + dz * dz)
     }
-
-    private val chord: Vec3 get() = end.point - start.point
 
     private companion object {
         const val CUBIC = 3.0
+        const val X = 0
+        const val Y = 1
+        const val Z = 2
     }
 }
 
@@ -540,12 +741,19 @@ internal fun IntersectionCurve.chords(from: Double, to: Double, perPiece: (Doubl
     } else {
         ((floor(low / period).toInt() - 1)..(ceil(high / period).toInt() + 1)).map { it * period }
     }
-    return trace.pieces.sumOf { piece ->
-        shifts.sumOf { shift ->
-            val overlap = minOf(high, piece.to + shift) - maxOf(low, piece.from + shift)
-            if (overlap <= 0.0 || piece.length <= 0.0) 0.0 else perPiece(piece.length, piece.curvature) * overlap / piece.length
+    // Each piece read from the trace's numbers, as millions of a branch where threads touch are, and none made.
+    var sum = 0.0
+    for (index in trace.pieces.indices) {
+        val (start, end) = trace.numbers.along[index] to trace.numbers.along[index + 1]
+        val length = end - start
+        var inPiece = 0.0
+        for (shift in shifts) {
+            val overlap = minOf(high, end + shift) - maxOf(low, start + shift)
+            inPiece += if (overlap <= 0.0 || length <= 0.0) 0.0 else perPiece(length, trace.numbers.curvatureOf(index)) * overlap / length
         }
+        sum += inPiece
     }
+    return sum
 }
 
 /**
@@ -608,13 +816,13 @@ private fun IntersectionCurve.ownSide(t: Double): Int {
  * curvature bound of the chord from each to the next, the last to [t] itself.
  */
 private fun IntersectionCurve.stretchTo(t: Double, own: Int): List<Pair<Knot, Double>> {
-    val (lengths, pieces) = trace.lengths to trace.pieces
+    val lengths = trace.lengths
     return if (own < 0) {
-        trace.points.indices.filter { lengths[it] < t }.map { Knot(trace.points[it], trace.tangents[it]) to pieces[it].curvature }
+        trace.points.indices.filter { lengths[it] < t }.map { Knot(trace.points[it], trace.tangents[it]) to trace.numbers.curvatureOf(it) }
     } else {
         trace.points.indices.filter { lengths[it] > t }.asReversed().map {
             Knot(trace.points[it], -trace.tangents[it]) to
-                pieces[it - 1].curvature
+                trace.numbers.curvatureOf(it - 1)
         }
     }
 }

@@ -33,9 +33,6 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
         body.mesh to (previous.firstNotNullOfOrNull { it.byMesh[body.mesh] } ?: MeshMakers(body.mesh, makersIn(body.mesh)))
     }
 
-    // Where each body's faces start among the scene's.
-    private val firsts = scene.bodies.runningFold(0) { first, body -> first + body.mesh.faces.size }
-
     // Each feature's faces, found the first time a feature is asked after: once a body, never once a face.
     private val byMaker = HashMap<FeatureId, List<Made>>()
 
@@ -63,7 +60,7 @@ internal class MadeFaces private constructor(val scene: Scene, previous: List<Ma
         (own + mesh.standingIn(features)).sorted().map { at -> made(index, body, at) }
     }
 
-    private fun made(index: Int, body: SceneBody, at: Int) = Made(body, body.mesh.faces[at], scene.faces[firsts[index] + at])
+    private fun made(index: Int, body: SceneBody, at: Int) = Made(body, body.mesh.faces[at], scene.keyAt(index, at))
 
     private fun makersIn(mesh: BodyMesh): Map<FeatureId, IntArray> {
         work.add(mesh.faces.size)

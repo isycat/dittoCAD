@@ -45,9 +45,12 @@ internal fun Session.netVolume(selection: Selection = view.selection): NetVolume
     val (cuts, rest) = rows.partition { row -> row is Selection.Feature && cutOf(row) != null }
     val solids = rest.flatMap { view.bodiesOf(it) }.distinct().mapNotNull { evaluation.bodies[it] }
     val cutting = cuts.mapNotNull { cutOf(it as Selection.Feature) }
+    // While a drag goes on, what was measured last is shown, and what it comes to is measured once it ends: each step
+    // measured the volume edited anew, a step's worth of work aside, however long the drag.
+    val now = !gesturing
     return when {
-        solids.isNotEmpty() -> volumes.of(rows, solids)
-        cutting.isNotEmpty() -> volumes.taken(rows, cutting.flatMap { it.first }, cutting.flatMap { it.second })
+        solids.isNotEmpty() -> volumes.of(rows, solids, now)
+        cutting.isNotEmpty() -> volumes.taken(rows, cutting.flatMap { it.first }, cutting.flatMap { it.second }, now)
         else -> null
     }
 }
@@ -102,18 +105,21 @@ class VolumeMeasures(private val aside: (() -> Measured, (Measured) -> Unit) -> 
 
     /**
      * The space [bodies] take up together, each place once where they overlap, as [rows] select them: what was shown of
-     * the same rows last while the bodies are being measured, and null where the rows had none yet.
+     * the same rows last while the bodies are being measured, or, unless [now], until they are asked about again; null
+     * where the rows had none yet.
      */
-    fun of(rows: List<Selection>, bodies: List<Body>): NetVolume? = shownOf(rows, Asked(bodies, null))
+    fun of(rows: List<Selection>, bodies: List<Body>, now: Boolean = true): NetVolume? = shownOf(rows, Asked(bodies, null), now)
 
     /**
      * What cuts take away, negative, as [rows] select them: the space the volumes they cut took up [before] them less
-     * what they take up [after]; what was shown of the same rows last while it is measured.
+     * what they take up [after]; what was shown of the same rows last while it is measured, or, unless [now], until it is
+     * asked about again.
      */
-    fun taken(rows: List<Selection>, before: List<Body>, after: List<Body>): NetVolume? = shownOf(rows, Asked(before + after, before.size))
+    fun taken(rows: List<Selection>, before: List<Body>, after: List<Body>, now: Boolean = true): NetVolume? =
+        shownOf(rows, Asked(before + after, before.size), now)
 
-    private fun shownOf(rows: List<Selection>, question: Asked): NetVolume? {
-        if (question !in totals && question != asked) measure(question)
+    private fun shownOf(rows: List<Selection>, question: Asked, now: Boolean): NetVolume? {
+        if (now && question !in totals && question != asked) measure(question)
         val total = totals[question] ?: return shown?.takeIf { it.first == rows }?.second
         shown = rows to total
         return total

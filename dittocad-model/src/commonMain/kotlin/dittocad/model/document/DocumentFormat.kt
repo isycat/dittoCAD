@@ -1,6 +1,7 @@
 package dittocad.model.document
 
 import dittocad.model.evaluation.LocationsResolved
+import dittocad.model.evaluation.placesWhole
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -52,7 +53,8 @@ object DocumentFormat {
         val document =
             instances?.let { decoded.copy(parts = decoded.parts.mapIndexed { index, part -> it.linked(index, part) }) } ?: decoded
         val apart = tidied(document, written)
-        val resolved = located?.let { LocationsResolved.of(apart, it.turns, it.partOrigins) } ?: apart
+        // A place a link reaches is named by whole faces where a cut that split one does not move it, as one made now is.
+        val resolved = (located?.let { LocationsResolved.of(apart, it.turns, it.partOrigins) } ?: apart).placesWhole()
         // A document never shows fewer places than the fewest a document may set, whatever a file says (report 353).
         return resolved.copy(
             version = Document.VERSION,

@@ -412,6 +412,14 @@ the foot of a wall and its round along the floor (`CarriedChamferTest`, the door
 under a top's lip, which keeps its size as the top moves (`RoundAnewTest`). The owner chose this on 2026-11-18: met
 anew, a chamfer would grow, shrink or close up by the move.
 
+A face that stays and met a moved face smoothly is carried along the edges the two share (`SmoothNeighbours`,
+`CarriedFace`): its side there goes with the moved face and keeps its slope, and the bend fades out short of its far
+edges, which stay. The edges along one line of the face's parameters go as one side, fitted together, so a corner
+between two of them goes once; sides along other lines are carried in turn, each from where the ones before left the
+face. Where a side runs along a line inside the face's surface, the surface is cut there to the part the face lies on,
+judged by the face's other edges that lie off that line: edges along the line say nothing of the side. An edge along the
+seam of a surface closed on itself is read on the side of the seam the face lies on (`CarriedFaceTest`).
+
 Corners on the curves two faces touch along are placed on those curves (`TouchingCorners`), and a split's short edge
 closes again where a move brings its corners together (`EdgeCollapses`). A new corner of a split whose moved face is
 the middle of its three, the other two staying, lies on the curve those two meet along, where the moved face crosses

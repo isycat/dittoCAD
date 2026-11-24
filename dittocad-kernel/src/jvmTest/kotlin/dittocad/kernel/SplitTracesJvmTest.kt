@@ -79,4 +79,30 @@ class SplitTracesJvmTest {
         assertTrue(traced.isNotEmpty())
         traced.forEach { curve -> assertTrue(surfaces.any { it === curve.first } && surfaces.any { it === curve.second }) }
     }
+
+    /**
+     * Shared out again and again, which piece traces which pair of faces changing from one run to the next, the
+     * Boolean is the very same every time: a curve traced on a piece's copies finds its points as one traced on the
+     * surfaces themselves.
+     */
+    @Test
+    fun tracesSharedOutGiveTheSameBooleanEveryRun() {
+        val volumes = (0 until RUNS).map {
+            val split = OnThreads(3)
+            val (block, ridge) = operands()
+            try {
+                onAFreshThread {
+                    val made = assertIs<Outcome.Done<Body>>(Booleans.intersect(block, ridge, split = split) { true }).value
+                    MassProperties.of(made).let { it.volume.toRawBits() to it.area.toRawBits() }
+                }
+            } finally {
+                split.close()
+            }
+        }
+        assertEquals(1, volumes.distinct().size, "the volume and area of each run: $volumes")
+    }
+
+    private companion object {
+        const val RUNS = 8
+    }
 }

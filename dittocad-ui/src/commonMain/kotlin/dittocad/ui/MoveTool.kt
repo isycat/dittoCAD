@@ -15,7 +15,11 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.axisOfFace
 import dittocad.model.evaluation.lineOfEdge
 
-/** The handle the move tool shows on the model: arrows that move what it moves, rings that rotate it, or one that scales it. */
+/**
+ * The handle shown on the model: arrows that move what the move tool moves, or rings that rotate it, its two modes; or
+ * the scale tool's arrow. Scale is a tool of its own, never a mode of the move tool: a move keeps every size, a scale
+ * changes them all.
+ */
 enum class ToolHandle(val title: String) { MOVE("Move"), ROTATE("Rotate"), SCALE("Scale") }
 
 /**
@@ -96,12 +100,13 @@ internal fun Session.bodiesOf(movers: List<Mover>): List<BodyId> = evaluation.bo
 }.sorted()
 
 /**
- * Opens the move tool on what is picked, showing [handle]; with it open already, shows [handle] instead. Nothing
- * changes where nothing that moves is picked.
+ * Opens the move tool on what is picked, showing [handle], or the scale tool on the one volume picked; with it open
+ * already, shows [handle] instead where it is one of its modes. Nothing changes where nothing that moves is picked, nor
+ * between moving and scaling: the one is applied or cancelled before the other opens.
  */
 fun Session.openMove(handle: ToolHandle) {
     val open = view.tool ?: return openOnPicked(handle)
-    if (open.handle == handle) return
+    if (open.handle == handle || handle !in handlesOf(open)) return
     // Each mode waits for picks of its own: a pick waited for in the mode left is let go of.
     open.waitingFor = null
     open.from = null
@@ -121,7 +126,7 @@ private fun Session.openOnPicked(handle: ToolHandle) {
     }
     val points = twoPointsPicked()
     val movers = points?.let { moversOf(Selection.Body(BodyId(it.first.body))) } ?: moversOf()
-    if (movers.isEmpty()) return
+    if (movers.isEmpty() || (handle == ToolHandle.SCALE && !scales(movers))) return
     toolEdit.open()
     view.tool = MoveTool(movers, if (points == null) handle else ToolHandle.MOVE)
     // The first point is on what moves, so the second is offered as a link.
@@ -136,19 +141,22 @@ internal fun Session.openOriginMove() {
     view.tool = MoveTool(movers, ToolHandle.MOVE, picked = view.selection)
 }
 
-/** Shows the move tool's next handle: the rings after the arrows, the scale after the rings, the arrows after the scale. */
+/** Shows the move tool's other handle: the rings after the arrows, the arrows after the rings. */
 fun Session.cycleMoveHandle() {
     val open = view.tool ?: return
     val shown = handlesOf(open)
     openMove(shown[(shown.indexOf(open.handle) + 1) % shown.size])
 }
 
-/** The modes [tool] has, its toggle's and Space's: Move, Rotate where it rotates, Scale where it scales. */
-internal fun Session.handlesOf(tool: MoveTool): List<ToolHandle> =
-    ToolHandle.entries.filter { (it != ToolHandle.SCALE || scales(tool)) && (it != ToolHandle.ROTATE || rotates(tool)) }
+/** The modes [tool] has, its toggle's and Space's: Move, and Rotate where it rotates; the scale tool has its own alone. */
+internal fun Session.handlesOf(tool: MoveTool): List<ToolHandle> = when {
+    tool.handle == ToolHandle.SCALE -> listOf(ToolHandle.SCALE)
+    rotates(tool) -> listOf(ToolHandle.MOVE, ToolHandle.ROTATE)
+    else -> listOf(ToolHandle.MOVE)
+}
 
-/** Whether [tool] can scale what it moves: one volume alone, about its own origin. */
-internal fun scales(tool: MoveTool): Boolean = tool.movers.singleOrNull() is Mover.Volume
+/** Whether [movers] are what the scale tool scales: one volume alone, about its own origin. */
+internal fun scales(movers: List<Mover>): Boolean = movers.singleOrNull() is Mover.Volume
 
 /** Makes what the move tool did one edit that can be undone, and closes it. */
 fun Session.applyMove() {

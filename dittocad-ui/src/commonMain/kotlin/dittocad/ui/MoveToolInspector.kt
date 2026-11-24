@@ -19,16 +19,22 @@ import androidx.compose.ui.platform.testTag
 import dittocad.code.units.Dimension
 
 /**
- * The move tool in the inspector while it is open, whatever is selected: one mode at a time, Move, Rotate or Scale,
- * chosen by its toggle (or Space), then its Apply and Cancel, what it moves, and that mode's own values and picks alone.
+ * The move tool in the inspector while it is open, whatever is selected: one mode at a time, Move or Rotate, chosen by
+ * its toggle (or Space), then its Apply and Cancel, what it moves, and that mode's own values and picks alone.
  * Move: where one thing alone stands, its location, and Point to point, a point and where it goes. Rotate: its rotation
- * (rotation is not location), Pick axis, a line on the model to rotate about, and Pick pivot. Scale, for one volume alone:
- * the factor it grows by about its origin. Never its origin, which Set origin sets on the model, nothing moved.
+ * (rotation is not location), Pick axis, a line on the model to rotate about, and Pick pivot. The scale tool, a tool of
+ * its own with no toggle, for one volume alone: the factor it grows by about its origin. Never its origin, which Set
+ * origin sets on the model, nothing moved.
  */
 @Composable
 internal fun MoveToolInspector(session: Session, tool: MoveTool) {
-    ToolHead(session, OpenTool.Move(tool)) { MoveModes(session, tool) }
-    ReadOnlyRow(MOVING, tool.movers.joinToString { session.moverName(it) }.ifEmpty { NOTHING_PICKED })
+    val scaling = tool.handle == ToolHandle.SCALE
+    // A tool of one mode is headed by its name alone: a toggle of one says nothing.
+    ToolHead(session, OpenTool.Move(tool), if (session.handlesOf(tool).size > 1) ({ MoveModes(session, tool) }) else null)
+    ReadOnlyRow(
+        if (scaling) SCALING else MOVING,
+        tool.movers.joinToString { session.moverName(it) }.ifEmpty { if (scaling) NOTHING_TO_SCALE else NOTHING_PICKED },
+    )
     val one = tool.movers.singleOrNull()
     when (tool.handle) {
         ToolHandle.MOVE -> {
@@ -123,4 +129,8 @@ const val POINT_TO_POINT = "Point to point"
 /** The row naming what the move tool moves, and what it says while that is nothing. */
 const val MOVING = "Moving"
 const val NOTHING_PICKED = "Nothing: pick what to move"
+
+/** The row naming what the scale tool scales, and what it says while that is nothing. */
+const val SCALING = "Scaling"
+const val NOTHING_TO_SCALE = "Nothing: pick a volume to scale"
 private const val SCALE = "Scale"

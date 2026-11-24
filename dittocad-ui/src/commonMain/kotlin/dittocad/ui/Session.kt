@@ -446,6 +446,9 @@ class Session(
         failures()
     }
 
+    /** The handles the selection shows, found once for what is selected and made, however the view turns. */
+    internal val handlesKept = HandlesKept(this)
+
     /** How many times the part's failures were worked out: work, counted. */
     internal var failuresWorkedOut = 0
         private set
@@ -1123,7 +1126,7 @@ class Session(
         keepSources(evaluated.bodies.values, kept, sources)
         // Each part's colours start further along the palette, so parts side by side tell apart.
         val painting = Painting(part, evaluated, colours, PALETTE)
-        val scene = Scene(evaluated.bodies.entries.map { (id, body) -> painting.sceneBody(id, body, meshes.getValue(body).first) })
+        val scene = painting.sceneOf(evaluated.bodies) { meshes.getValue(it).first }.keepingBodiesOf(previous?.scene)
         // A face that cannot be drawn is named as the user calls it, in the user's words, as every problem is.
         val refused = meshes.values.flatMap { it.second }.map { Names.inProblem(part, it) }
         return PartResult(
@@ -1180,6 +1183,11 @@ class Session(
         /** Whether this is [part]'s mirror image, made for a part that is one. */
         internal val reflected: Boolean = false,
     ) {
+        /** Whether all of it holds: no problem, and no feature failed. Found once a result. */
+        internal val holds: Boolean by lazy {
+            evaluation.problems.isEmpty() && evaluation.outcomes.values.none { it is FeatureOutcome.Failed }
+        }
+
         /** Whether this is the part as opening the document shows it: every step in its order, and no mesh a step of a drag patched. */
         internal val atRest: Boolean get() = evaluation.inOrder && meshes.byBody.values.none { it.first.passing }
 
@@ -1336,8 +1344,8 @@ private fun movedMeshOf(body: Body, kept: Map<Body, BodyMesh>, sources: MutableM
  * over every part's every outcome (the RC buggy's 642, at each step of a chamfer edited, 2026-11-20).
  */
 private fun heldGood(made: Map<PartId, Session.PartResult>, held: Map<PartId, Session.PartResult>): Map<PartId, Session.PartResult> {
-    fun holds(id: PartId, now: Session.PartResult) = held[id] === now ||
-        (now.evaluation.problems.isEmpty() && now.evaluation.outcomes.values.none { it is FeatureOutcome.Failed })
+    // Each result says once whether it holds: only one that does not is looked up in what held, its id boxed.
+    fun holds(id: PartId, now: Session.PartResult) = now.holds || held[id] === now
     if (made.all { (id, now) -> holds(id, now) }) return made
     return made.mapNotNull { (id, now) -> (if (holds(id, now)) now else held[id])?.let { id to it } }.toMap()
 }

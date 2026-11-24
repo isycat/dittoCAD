@@ -64,3 +64,16 @@ private class MovedPoints(private val source: List<Vec3>, private val move: (Vec
 
     override fun get(index: Int): Vec3 = moved[index]
 }
+
+/**
+ * This mesh of [source] as the mesh of [body], whose faces and edges are [source]'s in the same order, unmoved: the
+ * same points, on [body]'s own faces and edges. A body kept long after it is meshed, as a clash's overlap is, is
+ * meshed on a copy of itself ([dittocad.kernel.topology.unsearched]), so what meshing searched and kept stays with
+ * the copy, and is let go with it.
+ */
+fun BodyMesh.onto(body: Body, source: Body): BodyMesh = BodyMesh(
+    faces.mapIndexed { index, mesh ->
+        FaceMesh(body.faces[placeOf(mesh.face, source.faces, index)], mesh.positions, mesh.normals, mesh.triangles, mesh.passing)
+    },
+    edges.mapIndexed { index, line -> EdgePolyline(body.edges[placeOf(line.edge, source.edges, index)], line.points) },
+)

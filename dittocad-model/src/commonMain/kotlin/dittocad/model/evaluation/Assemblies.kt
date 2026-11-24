@@ -20,8 +20,7 @@ fun Document.assembliesWithin(assembly: AssemblyId): Set<AssemblyId> =
     assemblies.filter { it.parent == assembly }.flatMap { assembliesWithin(it.id) }.toSet() + assembly
 
 /** Every part in [assembly], in it or in an assembly inside it, however deep. */
-fun Document.partsWithin(assembly: AssemblyId): List<Part> =
-    assembliesWithin(assembly).let { inside -> parts.filter { it.assembly in inside } }
+fun Document.partsWithin(assembly: AssemblyId): List<Part> = holding.partsIn(assembly, parts)
 
 /** The assemblies [part] is in, the nearest first; empty for a part of the document's own level. */
 fun Document.assembliesHolding(part: PartId): List<AssemblyId> =

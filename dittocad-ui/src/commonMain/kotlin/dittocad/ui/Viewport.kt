@@ -168,7 +168,8 @@ fun Viewport(session: Session, menu: (Offset) -> Unit, opens: (Pick?, Selection)
         val drawnAs = listOf(lineWidth, sheetColours, tangentEdges, blackLevel)
         val look =
             remember(painted, picked, whole, pointed, colors, editing, sketching, part, inPart, failed, drawnAs) {
-                val marks = marksOf(painted, Highlights(picked, pointed, failed, whole), reach, colors, session.view::seeThrough)
+                val highlights = Highlights(picked, pointed, failed, whole)
+                val marks = marksOf(painted, highlights, reach, colors, session.view.seesThrough(), session.view.marksKept)
                 Look(marks, EDGES, lineWidth, sheetColours, tangentEdges, blackLevel)
             }
         val corner = with(density) { CORNER_SNAP.toPx() }
@@ -295,7 +296,9 @@ private fun SizesAndHandles(
             val aim = aimNow()
             val over = overOf(session, aim)
             // The handles found once: on a many-sided sketch's wall each is costly, and a face's typed move reads them too.
-            val handles = handlesShown(session)
+            // Found once for what is selected and made, never as the view only turns: only the side of a size shown,
+            // and a handle the view places, a circle's radius, follow it.
+            val handles = session.handlesKept.found?.facing(aim.camera.facing)
             val sized = typableSizes(session, aim, over, labelPixels, handles)
             val follows = session.view.reaching != null || handles != null || drawingSizes(session).isNotEmpty() ||
                 dragSize(session, sized.first).isNotEmpty() || sized.first.isNotEmpty() ||
@@ -1300,12 +1303,10 @@ private suspend fun easeView(session: Session, to: Camera, shorter: Boolean) {
 }
 
 /**
- * The drag handles the selection shows, with the feature whose sizes they drag: a selected extrusion's, with the move
- * handle at a selected feature's origin where it has one, or the one that moves a selected face of an extrusion along
- * its normal; a selected element's or part's move handle, of no feature, null. None while a sketch is open, nor
- * while the move tool waits for a click on the model.
+ * [handlesShown] found for what is selected and made, whichever way the view looks: of a size's two sides, the one
+ * turned most to the eye is chosen as the view turns ([FoundHandles.facing]), and nothing else is found again.
  */
-internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
+internal fun handlesFound(session: Session): FoundHandles? {
     if (session.view.sketch.feature != null) return null
     // While the move tool waits for a click on the model, point to point, a centre or an axis, its handle is not the
     // input and would only be in the way of the click: none is shown or picked until the wait ends.
@@ -1314,9 +1315,8 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
     // A size a locked parameter gives does not drag, whichever handle sets it.
     val locked = session.lockedParameters()
     session.toolHandles()?.let { (move, handles) ->
-        return (move to handles.map { it.lockedBy(locked) }.filter { it.drags }).takeIf { handles.isNotEmpty() }
+        return FoundHandles(move, handles.map { listOf(it) to listOf(it.lockedBy(locked)) }, shownEmpty = true).takeIf { handles.isNotEmpty() }
     }
-    val values = session.evaluation.parameters.inScope
     fun of(id: FeatureId) = sizeHandlesOf(session, id)
     // A move handle dragged open stays on what was picked as it opened, whatever is picked after, until applied or cancelled.
     return when (val selection = session.view.tool?.picked?.takeIf { it != Selection.Empty } ?: session.view.selection) {
@@ -1325,18 +1325,18 @@ internal fun handlesShown(session: Session): Pair<FeatureId?, List<Handle>>? {
         is Selection.Feature ->
             // Of a size's two sides, the one turned most to the eye of those that drag: a sketched extrusion's start,
             // which its sketch moves, never hides its depth's end, from wherever it is seen.
-            selection.id to towardsViewer(of(selection.id).filter { it.drags }, session.view.camera.facing) +
-                placeHandles(session, selection.id) + movedFaceHandles(session, selection.id)
+            selection.id to of(selection.id).filter { it.drags }.groupBy(::sizeLabelOf).values.toList() +
+                (placeHandles(session, selection.id) + movedFaceHandles(session, selection.id)).map { listOf(it) }
         is Selection.Faces -> selection.faces.singleOrNull()?.let { face ->
             if (session.view.faceRings) null to session.faceRingsOf(face) else faceHandles(session, face, ::of)
-        } ?: facesHandles(session, selection.faces, locked, ::of)
+        }.let { it ?: facesHandles(session, selection.faces, locked, ::of) }?.alone()
         // An element, or a part among the document's parts, by its location, along its own axes from its origin.
-        is Selection.Element, is Selection.Part -> null to session.locationHandlesOf(session.moversOf(selection))
+        is Selection.Element, is Selection.Part -> (null to session.locationHandlesOf(session.moversOf(selection))).alone()
         else -> null
         // A handle that cannot drag is not shown: it would only be in the way.
-    }?.let { (maker, handles) ->
-        maker to handles.map { it.lockedBy(locked).ownedIn(session, maker) }.filter { it.drags }
-    }?.takeIf { it.second.isNotEmpty() }
+    }?.let { (maker, sides) ->
+        FoundHandles(maker, sides.map { it to it.map { handle -> handle.lockedBy(locked).ownedIn(session, maker) } })
+    }
 }
 
 /**
@@ -1413,14 +1413,14 @@ private fun sizeHandlesOf(session: Session, feature: FeatureId): List<Handle> =
                 it,
                 values,
                 session.evaluation.sketches,
-                session.view.camera.right,
+                // The view asked only by what it places, so the rest are not found again as it turns.
+                HandleSight({ session.view.camera.right }, { session.view.camera.facing }),
                 session.sweptBy(feature),
                 scope,
-                session.view.camera.facing,
                 session.lockedParameters(),
             ) { sketch ->
                 sketchOf(session, sketch)
-            } + ballHandlesOf(it, values, clearOfAxes(session.view.camera), scope)
+            } + ballHandlesOf(it, values, { clearOfAxes(session.view.camera) }, scope)
             ).map { handle -> motion?.let(handle::carried) ?: handle } +
             madeHandlesOf(it, values, session.view.shown, session.evaluation.turnOf(feature), session.evaluation.pathLengthOf(feature))
     }.orEmpty() + session.offsetHandlesOf(feature) + session.ownScriptHandlesOf(feature) + session.codeFaceHandlesOf(feature)
@@ -1662,10 +1662,6 @@ private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
     val centre = DatumReach.of(session).centreOf(plane)
     return originHandlesOf(found, values, scope).map { it.movedTo(centre) }.ifEmpty { normalHandleOf(found, values, plane.frame, centre) }
 }
-
-/** Of the handles that set one size from either side, the one whose arrow points most towards the viewer. */
-private fun towardsViewer(handles: List<Handle>, facing: Vec3): List<Handle> =
-    handles.groupBy(::sizeLabelOf).values.map { pair -> pair.maxBy { it.direction dot facing } }
 
 /** The sizes of what the open sketch's tool would draw next, live as the pointer moves, in the sketch's plane. */
 private fun drawingSizes(session: Session): List<Annotation> {

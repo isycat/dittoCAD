@@ -195,13 +195,13 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   No row, field, arrow or tip that sets where a thing stands says "origin": a rectangle's or circle's extrusion and a
   code volume show Location only; one that makes no volume, as a cut or a sketch, calls where it is drawn its Location
   (owner, 2026-11-18).
-- **mode**: one of the ways a tool works, chosen by the toggle at its head, one at a time: the move tool's Move,
-  Rotate and Scale. Never "handle" or "tab" in what a user reads.
+- **mode**: one of the ways a tool works, chosen by the toggle at its head, one at a time: the move tool's Move
+  and Rotate. Never "handle" or "tab" in what a user reads.
 - **move**: changing where something stands, its location and rotation, by the move handle, a value typed, point to
   point or a ring. Never "transform", "translate". A move is an operation: it is never an element, adds no row and
   never changes an origin (owner, 2026-11-16, 2026-11-18).
-- **scale**: growing or shrinking a volume the same every way about its origin, by a factor; part of a move. Never
-  "resize", "stretch".
+- **scale**: growing or shrinking a volume the same every way about its origin, by a factor, with the scale tool. A
+  tool of its own, never part of a move: a move keeps every size. Never "resize", "stretch".
 - **operation**: anything a person does to elements (move, rotate, scale, delete, edit). An operation changes the
   parameters of the elements it acts on, and is never an element itself, never a row, never stored: the document is (owner, 2026-11-16). See
   [ux-standards.md §0](ux-standards.md#0-object-model).
