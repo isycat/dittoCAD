@@ -169,8 +169,19 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
     fun largest(point: Vec3, margin: Double, value: IndexValue): Double? = largest(point, margin, { true }, value)
 
     /** As [largest], where a node whose box [holds] fails for, every box in which [value] gives nothing for, is not read. */
-    fun largest(point: Vec3, margin: Double, holds: (Aabb) -> Boolean, value: IndexValue): Double? =
-        root?.let { largestIn(it, Near(point, margin, holds, value), Double.NaN) }?.takeUnless { it.isNaN() }
+    fun largest(point: Vec3, margin: Double, holds: (Aabb) -> Boolean, value: IndexValue): Double? = largestOf(
+        point,
+        margin,
+        object : LargestOf {
+            override fun holds(box: Aabb) = holds(box)
+
+            override fun of(index: Int) = value.of(index)
+        },
+    ).takeUnless { it.isNaN() }
+
+    /** As [largest], asked of [of] alone, with nothing boxed: not a number where no box gives one. */
+    fun largestOf(point: Vec3, margin: Double, of: LargestOf): Double =
+        root?.let { largestIn(it, point, margin, of, Double.NaN) } ?: Double.NaN
 
     /**
      * Whether [hit] holds for any of the boxes holding [point] within [margin], asked in turn until one does. A node is
@@ -188,26 +199,24 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
         return root?.let(::anyIn) ?: false
     }
 
-    private class Near(val point: Vec3, val margin: Double, val holds: (Aabb) -> Boolean, val value: IndexValue)
-
     /** The larger of [best] and the largest under [node]: a node none of whose boxes may give more than [best] is not read. */
-    private fun largestIn(node: Node, near: Near, best: Double): Double {
-        if (node.most <= best || !node.box.contains(near.point, near.margin) || !near.holds(node.box)) return best
+    private fun largestIn(node: Node, point: Vec3, margin: Double, of: LargestOf, best: Double): Double {
+        if (node.most <= best || !node.box.contains(point, margin) || !of.holds(node.box)) return best
         return when (node) {
             is Leaf -> {
                 var most = best
                 for (k in node.indices.indices) {
                     val index = node.indices[k]
-                    val raises = !(ceiling(index) <= most) && holds(node.corners, k, near.point, near.margin)
-                    if (raises) most = larger(most, near.value.of(index))
+                    val raises = !(ceiling(index) <= most) && holds(node.corners, k, point, margin)
+                    if (raises) most = larger(most, of.of(index))
                 }
                 most
             }
             // The half that may give more is read first, so the other is the likelier passed over.
             is Split -> if (node.high.most > node.low.most) {
-                largestIn(node.low, near, largestIn(node.high, near, best))
+                largestIn(node.low, point, margin, of, largestIn(node.high, point, margin, of, best))
             } else {
-                largestIn(node.high, near, largestIn(node.low, near, best))
+                largestIn(node.high, point, margin, of, largestIn(node.low, point, margin, of, best))
             }
         }
     }
@@ -310,4 +319,9 @@ class BoxTree(boxes: List<Aabb>, private val ceilings: DoubleArray? = null) {
 /** A number for the box of an index, asked with no number boxed: not a number where the box gives none. */
 fun interface IndexValue {
     fun of(index: Int): Double
+}
+
+/** What [BoxTree.largestOf] reads: whether a node's box [holds] any box worth reading, and what each box gives. */
+interface LargestOf : IndexValue {
+    fun holds(box: Aabb): Boolean
 }

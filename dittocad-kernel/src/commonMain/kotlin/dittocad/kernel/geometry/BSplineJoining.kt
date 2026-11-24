@@ -34,14 +34,62 @@ fun BSplineSurface.reversedV(): BSplineSurface = BSplineSurface(
 )
 
 /**
- * The ways this surface may be laid, each the same points with u and v swapped or run back, with whether its normal
- * turns the other way so: each swap or run back turns it once.
+ * One way a surface may be laid: u and v [swapped] or not, then u run back or not, then v run back or not; each swap
+ * or run back turns its normal once.
  */
-internal fun BSplineSurface.layings(): List<Pair<BSplineSurface, Boolean>> {
-    val clamped = clamped()
-    return listOf(clamped to false, clamped.transposed() to true).flatMap { (s, turned) ->
-        listOf(s to turned, s.reversedU() to !turned, s.reversedV() to !turned, s.reversedU().reversedV() to turned)
+internal class Laying private constructor(private val swapped: Boolean, private val backU: Boolean, private val backV: Boolean) {
+    /** Whether a surface laid so faces the other way. */
+    val turns: Boolean get() = swapped xor backU xor backV
+
+    /** [surface] laid so. */
+    fun of(surface: BSplineSurface): BSplineSurface {
+        JoiningWork.laid++
+        val turned = if (swapped) surface.transposed() else surface
+        val alongU = if (backU) turned.reversedU() else turned
+        return if (backV) alongU.reversedV() else alongU
     }
+
+    /**
+     * Whether [surface] laid so has the degrees of [next] laid as [nextLaying] and its last row along u lies on their
+     * first row within [tolerance], point by point: what [followedBy] asks first, asked of the nets as they are,
+     * without laying either.
+     */
+    fun meets(surface: BSplineSurface, nextLaying: Laying, next: BSplineSurface, tolerance: Tolerance): Boolean {
+        if (degreeU(surface) != nextLaying.degreeU(next) || degreeV(surface) != nextLaying.degreeV(next)) return false
+        val size = rowSize(surface)
+        if (nextLaying.rowSize(next) != size) return false
+        return (0 until size).none { j ->
+            rowPoint(surface, last = true, j).distanceTo(nextLaying.rowPoint(next, last = false, j)) >
+                tolerance.linear
+        }
+    }
+
+    private fun degreeU(surface: BSplineSurface): Int = if (swapped) surface.degreeV else surface.degreeU
+
+    private fun degreeV(surface: BSplineSurface): Int = if (swapped) surface.degreeU else surface.degreeV
+
+    private fun rowSize(surface: BSplineSurface): Int = if (swapped) surface.net.size else surface.net.first().size
+
+    /** Point [j] of the first or [last] row along u of [surface] laid so. */
+    private fun rowPoint(surface: BSplineSurface, last: Boolean, j: Int): Vec3 {
+        val rows = if (swapped) surface.net.first().size else surface.net.size
+        val row = if (last != backU) rows - 1 else 0
+        val across = if (backV) rowSize(surface) - 1 - j else j
+        return if (swapped) surface.net[across][row] else surface.net[row][across]
+    }
+
+    companion object {
+        /** Every way, in the order they are tried: as written, run back along u, along v, both; then the same swapped. */
+        val ALL: List<Laying> = listOf(false, true).flatMap { swapped ->
+            listOf(false to false, true to false, false to true, true to true).map { (u, v) -> Laying(swapped, u, v) }
+        }
+    }
+}
+
+/** The surfaces laid while joining B-spline pieces ([Laying.of]): work, counted and never timed. */
+internal object JoiningWork {
+    @kotlin.concurrent.Volatile
+    var laid = 0L
 }
 
 /**

@@ -23,8 +23,10 @@ import kotlin.test.assertEquals
 /**
  * The kernel comparison's Wabeco "Anneau gradué" (report 405): a ring's tick marks, each a pocket in its round wall under
  * a ceiling, its sides 0.054 mm wide at 45° and a 0.3 mm round at the back, and one inside edge between a side and the
- * ceiling filleted or chamfered half a millimetre, nine times wider than the side. The blend fills the corner and runs
- * on past the side, into the open: what it adds stops at the ring's wall, as the pocket's own does.
+ * ceiling filleted or chamfered, wider than the side. The blend fills the corner and runs on past the side, into the
+ * open: what it adds stops at the ring's wall, as the pocket's own does. At the edge's inner end the side runs on into
+ * the back's round without a crease; a blend narrower than the round runs on into it and is cut off by it, and one wider
+ * stops square to its edge there.
  */
 class TickMarkBlendTest {
     /** A ring of radius 15 and 10 high, with a tick pocket in its wall from 0.46 up to 2.6, and its neighbours either side. */
@@ -59,29 +61,47 @@ class TickMarkBlendTest {
     }.also { assertEquals(1, it.size, "one edge between the side and the ceiling") }
 
     @Test
-    fun aBlendWiderThanATickMarksSideFillsTheCornerToTheWall() {
+    fun aBlendWiderThanATickMarksSideStopsSquareAtTheBacksRound() {
         val body = ring()
         val before = checkedProperties(body).volume
-        val made = listOf(
-            Blends.fillet(body, notchTop(body), SIZE, "f") to filled { s -> SIZE - sqrt(SIZE * SIZE - (SIZE - s) * (SIZE - s)) },
-            Blends.chamfer(body, notchTop(body), SIZE, "c") to filled { s -> SIZE - s },
+        // Its end square to the edge where the round turns away from the blend.
+        blendsFill(body, before, WIDE, setOf("[$CORNER]", "[$CORNER].end")) { 0.0 }
+    }
+
+    @Test
+    fun aBlendNarrowerThanTheBacksRoundRunsOnIntoItAndIsCutOffByIt() {
+        val body = ring()
+        val before = checkedProperties(body).volume
+        // Each line of the section runs back past the edge's inner end to the round.
+        NARROW.forEach { size -> blendsFill(body, before, size, setOf("[$CORNER]")) { s -> -sqrt(BACK * BACK - (s - BACK) * (s - BACK)) } }
+    }
+
+    /**
+     * A fillet and a chamfer of [size] on the middle pocket's edge each add what lies under them in the pocket, each line
+     * of the section from [start] along the edge, and make the faces named [made] after the blend's kind.
+     */
+    private fun blendsFill(body: Body, before: Double, size: Double, made: Set<String>, start: (Double) -> Double) {
+        val blends = listOf(
+            Triple("f", Blends.fillet(body, notchTop(body), size, "f")) { s: Double -> size - sqrt(size * size - (size - s) * (size - s)) },
+            Triple("c", Blends.chamfer(body, notchTop(body), size, "c")) { s: Double -> size - s },
         )
-        made.zip(listOf("f", "c")).forEach { (blend, kind) ->
-            val blended = blend.first.orThrow()
+        blends.forEach { (kind, blend, height) ->
+            val blended = blend.orThrow()
             val added = checkedProperties(blended).volume - before
-            assertEquals(blend.second, added, blend.second * 1e-6, "the blend adds what lies under it in the pocket")
-            // The blend's face, and its end square to the edge where the pocket's back turns away; what it adds at the
-            // wall lies on the wall's face.
+            val under = filled(size, start, height)
+            assertEquals(under, added, under * 1e-6, "the $kind of $size adds what lies under it in the pocket")
+            // What it adds at the walls lies on the walls' faces.
             val names = blended.faces.map { it.name.value }.toSet()
-            assertEquals(body.faces.map { it.name.value }.toSet() + setOf("$kind[$CORNER]", "$kind[$CORNER].end"), names)
+            assertEquals(body.faces.map { it.name.value }.toSet() + made.map { kind + it }, names, "the $kind of $size")
         }
     }
 
     /**
-     * What a blend whose section stands [height] under the ceiling at [s] from the side fills of the middle pocket: along
-     * each line of the section, parallel to the edge, from the square through the edge's inner end out to the ring's wall.
+     * What a blend of [size] whose section stands [height] under the ceiling at [s] from the side fills of the middle
+     * pocket: along each line of the section, parallel to the edge, from [start] along it from the edge's inner end out to
+     * the ring's wall.
      */
-    private fun filled(height: (Double) -> Double): Double {
+    private fun filled(size: Double, start: (Double) -> Double, height: (Double) -> Double): Double {
         val deep = Vec3(0.21213203435596367, 14.960060323160816, 0.0)
         val along = (Vec3(0.24998842608667585, 14.997916714891527, 0.0) - deep).normalized()
         val across = Vec3(-along.y, along.x, 0.0)
@@ -89,10 +109,10 @@ class TickMarkBlendTest {
             val from = deep + across * s
             val b = from dot along
             val c = (from dot from) - RADIUS * RADIUS
-            if (b * b - c < 0.0) 0.0 else max(0.0, -b + sqrt(b * b - c))
+            if (b * b - c < 0.0) 0.0 else max(0.0, -b + sqrt(b * b - c) - start(s))
         }
         val steps = 200_000
-        val step = SIZE / steps
+        val step = size / steps
         return (0..steps).sumOf { i ->
             val weight = when {
                 i == 0 || i == steps -> 1.0
@@ -113,7 +133,13 @@ class TickMarkBlendTest {
         /** The faces either side of the middle pocket's edge. */
         const val CORNER = "tick0.side5|tick0.top"
 
-        /** The blend's radius or distance, nine times the side's width. */
-        const val SIZE = 0.5
+        /** The radius of the round at the pocket's back. */
+        const val BACK = 0.3
+
+        /** A blend's radius or distance nine times the side's width, wider than the round. */
+        const val WIDE = 0.5
+
+        /** Radii or distances narrower than the round, the narrowest about the side's width. */
+        val NARROW = listOf(0.05, 0.1, 0.2, 0.25)
     }
 }

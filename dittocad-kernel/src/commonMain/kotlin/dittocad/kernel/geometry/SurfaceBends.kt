@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
+import dittocad.kernel.math.LargestOf
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.ceil
@@ -71,14 +72,23 @@ internal class SurfaceBends(sampled: List<Bend>, private val spread: Double, pri
         val near = reach + spread
         val closing = closings.minByOrNull { it.distanceTo(p) }?.takeIf { it.distanceTo(p) <= near }
         val clear = closing?.let { it.distanceTo(p) - reach } ?: 0.0
-        // A node all of whose points lie beyond reach, or nearer the closing point than [clear], holds none that stand.
-        val holds = { box: Aabb -> nearest(box, p) <= near && (closing == null || farthest(box, closing) >= clear) }
-        val most = tree.largest(p, near, holds) { at ->
-            val stands = distance(at, p) <= near && (closing == null || distance(at, closing) >= clear)
-            if (stands) unbounded(values[at]) else Double.NaN
-        }
+        val most = tree.largestOf(p, near, Standing(p, near, closing, clear))
         val towards = closing?.let { towards(it, p, reach, bendNear) }
-        return maxOf(most ?: if (towards == null) sharpest else 0.0, towards ?: 0.0) * BEND_MARGIN
+        return maxOf(if (most.isNaN()) (if (towards == null) sharpest else 0.0) else most, towards ?: 0.0) * BEND_MARGIN
+    }
+
+    /**
+     * The bends of the spread that stand within [near] of [p], and no nearer [closing], where there is one, than [clear]:
+     * a node all of whose points lie beyond reach, or nearer the closing point than that, holds none that stand. One
+     * object for each bound asked, not two functions, a search state and the bound boxed.
+     */
+    private inner class Standing(val p: Vec3, val near: Double, val closing: Vec3?, val clear: Double) : LargestOf {
+        override fun holds(box: Aabb): Boolean = nearest(box, p) <= near && (closing == null || farthest(box, closing) >= clear)
+
+        override fun of(index: Int): Double {
+            val stands = distance(index, p) <= near && (closing == null || distance(index, closing) >= clear)
+            return if (stands) unbounded(values[index]) else Double.NaN
+        }
     }
 
     /**

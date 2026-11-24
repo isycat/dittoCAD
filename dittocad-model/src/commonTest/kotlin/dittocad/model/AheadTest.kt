@@ -99,7 +99,7 @@ class AheadTest {
         val part = plates()
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
-        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertEquals(part.features.size, evaluator.computedAhead, "each step made ahead once")
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
         assertAsOnOneProcessor(part, evaluation)
     }
@@ -126,7 +126,7 @@ class AheadTest {
         val part = importedPlates()
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
-        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertEquals(part.features.size, evaluator.computedAhead, "each step made ahead once")
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
         assertEquals(1, evaluator.filesRead, "the file read once, its solids lent to every chain")
         assertAsOnOneProcessor(part, evaluation)
@@ -142,7 +142,7 @@ class AheadTest {
         }
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
-        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead, the copy among them: ${evaluator.computedAhead}")
+        assertEquals(part.features.size, evaluator.computedAhead, "each step made ahead once, the copy among them")
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
         assertAsOnOneProcessor(part, evaluation)
     }
@@ -154,6 +154,7 @@ class AheadTest {
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
+        assertEquals(part.features.size + 1, evaluator.computedAhead, "each step made ahead once, the slot twice")
         assertAsOnOneProcessor(part, evaluation)
     }
 
@@ -169,12 +170,48 @@ class AheadTest {
         assertEquals(3, evaluator.computations - all, "the plate edited, its hole and its pattern")
     }
 
+    /** [plates], every hole's radius read from the parameter r, [radius]. */
+    private fun platesOfRadius(radius: String): Part = plates().withParameter("r", radius).let { part ->
+        part.features.filter { (it.definition as? ExtrudeFeature)?.operation is Operation.Cut }.fold(part) { into, hole ->
+            into.updating(hole.id) { it.copy(definition = (it.definition as ExtrudeFeature).copy(profile = ProfileDefinition.Circle("r"))) }
+        }
+    }
+
+    @Test
+    fun anEditReachingSeveralChainsMakesThemAgainSideBySide() {
+        val evaluator = Evaluator(tasks = Backwards)
+        evaluator.evaluate(platesOfRadius("3 mm"))
+        val (ahead, all) = evaluator.computedAhead to evaluator.computations
+        val wider = platesOfRadius("2.5 mm")
+        assertAsOnOneProcessor(wider, evaluator.evaluate(wider))
+        assertEquals(8, evaluator.computedAhead - ahead, "every plate's hole and pattern made again ahead, no plate")
+        assertEquals(8, evaluator.computations - all, "and the evaluation in order computes none of them anew")
+    }
+
+    @Test
+    fun anEditOfTwoPlatesMakesTheirChainsAgainAheadAndNoOther() {
+        val part = plates()
+        val evaluator = Evaluator(tasks = Backwards)
+        evaluator.evaluate(part)
+        val (ahead, all) = evaluator.computedAhead to evaluator.computations
+        val taller = listOf(FeatureId("F1"), FeatureId("F7")).fold(part) { into, plate ->
+            into.updating(plate) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "11 mm")) }
+        }
+        assertAsOnOneProcessor(taller, evaluator.evaluate(taller))
+        assertEquals(6, evaluator.computedAhead - ahead, "the two plates, their holes and patterns made ahead")
+        assertEquals(6, evaluator.computations - all, "and nothing computed anew in order")
+        evaluator.evaluate(taller)
+        assertEquals(6, evaluator.computations - all, "evaluated again unchanged, nothing is made")
+    }
+
     @Test
     fun aCutThroughEverythingIsMadeWithEveryChainItRunsThrough() {
         val part = plates().adding("slot", slot(10, Extent.ThroughAll(Direction.BOTH))).first
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
+        // The slot, made after the holes of the plates it runs through, once again with them.
+        assertEquals(part.features.size + 1, evaluator.computedAhead, "each step made ahead once, the slot twice")
         assertAsOnOneProcessor(part, evaluation)
     }
 
@@ -211,7 +248,7 @@ class AheadTest {
         val part = plates().adding("script", scriptBlock).first
         val evaluator = Evaluator(scripts = KotlinScripts(), tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
-        assertTrue(evaluator.computedAhead >= part.features.size - 1, "every plate's step made ahead: ${evaluator.computedAhead}")
+        assertEquals(part.features.size - 1, evaluator.computedAhead, "every plate's step made ahead once")
         assertEquals(1, evaluator.computations - evaluator.computedAhead, "the script alone left to the evaluation in order")
         assertEquals(made(Evaluator(scripts = KotlinScripts()).evaluate(part)), made(evaluation))
     }
@@ -221,7 +258,7 @@ class AheadTest {
         val part = plates().adding("across", acrossTheFirst).first
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
-        assertTrue(evaluator.computedAhead >= part.features.size - 1, "every plate's step made ahead: ${evaluator.computedAhead}")
+        assertEquals(part.features.size - 1, evaluator.computedAhead, "every plate's step made ahead once")
         assertEquals(1, evaluator.computations - evaluator.computedAhead, "the cutting plane alone left to the evaluation in order")
         assertAsOnOneProcessor(part, evaluation)
     }
@@ -255,7 +292,7 @@ class AheadTest {
         val part = elements()
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
-        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertEquals(part.features.size, evaluator.computedAhead, "each step made ahead once")
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
         assertAsOnOneProcessor(part, evaluation)
     }
@@ -300,7 +337,7 @@ class AheadTest {
         }
         val evaluator = Evaluator(tasks = Backwards)
         val evaluation = evaluator.evaluate(part)
-        assertTrue(evaluator.computedAhead >= part.features.size, "each step made ahead: ${evaluator.computedAhead}")
+        assertEquals(part.features.size, evaluator.computedAhead, "each step made ahead once")
         assertAsOnOneProcessor(part, evaluation)
         assertEquals(0, evaluator.computations - evaluator.computedAhead, "steps the evaluation in order computed anew")
     }

@@ -39,6 +39,17 @@ object MoveWork {
     var edgesCarried: Long = 0L
         internal set
 
+    /** How many times the faces beside a moved face have been carried along with it, for one move of a body. */
+    var neighboursCarried: Long = 0L
+        internal set
+
+    /**
+     * How many times an edge of a face carried along a face moved could not be fitted as the face goes there: each such
+     * fit tries every halving of the curve's pieces before it says so.
+     */
+    var edgesRefused: Long = 0L
+        internal set
+
     /** How many times a moved edge has been sought along another for where it passes through a moved surface. */
     var contacts: Long = 0L
         internal set

@@ -416,20 +416,15 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     override fun extremes(axis: Vec3): List<Double> = extremesOver(axis, pieces())
 
     /**
-     * Over a stretch of a traced centre path, or one through a point where the faces' offsets touch, only its pieces between [from] and [to] are bounded: past the edge on it
-     * the path may run on where a ball as large as the surface is sharp would not fit, and its turn there has no bound.
+     * Over a stretch only its pieces between [from] and [to] are bounded: past the edge on it the path may run on where
+     * a ball as large as the surface is sharp would not fit, as round a traced centre path, one through a point where
+     * the faces' offsets touch, or a contact on a face lifted past its hollow, and its turn there has no bound.
      */
     override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
-        if ((spine is IntersectionCurve || spine is TouchingBranch) &&
-            from < to
-        ) {
-            extremesOver(axis, pieces(from to to)).filter { it > from && it < to }
-        } else {
-            super.extremes(axis, from, to)
-        }
+        if (from < to) extremesOver(axis, pieces(from to to)).filter { it > from && it < to } else super.extremes(axis, from, to)
 
     private fun extremesOver(axis: Vec3, pieces: List<Triple<Double, Double, Double>>): List<Double> = pieces.flatMap { (from, to, bend) ->
-        val rate = { t: Double -> derivative(t).normalized() dot axis }
+        val rate = { t: Double -> (derivative(t).normalized() dot axis).also { ContactWork.rates += 1 } }
         rootsOfRate(from to rate(from), to to rate(to), bend, rate = rate)
     }
 
@@ -454,13 +449,44 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
             val (p, q) = point(from) to point(to)
             val bending = surface.curvatureBound((p + q) / 2.0, p.distanceTo(q))
             val ends = listOf(from, to).map(::leaning)
-            val margin = if (evenlyAt(from, to)) 1.0 else HESSIAN_MARGIN
-            val shrink = ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * margin
-            val stretch = ends.maxOf { -it.start }.coerceAtLeast(0.0) * margin
+            val margin = if (evenlyAt(from, to)) 1.0 else marginOver(from, to)
+            val (shrinkMost, stretchMost) = leaningMost(from, to, bending)
+            val shrink = minOf(ends.maxOf { it.endInclusive }.coerceAtLeast(0.0) * margin, shrinkMost)
+            val stretch = minOf(ends.maxOf { -it.start }.coerceAtLeast(0.0) * margin, stretchMost)
             val curvature = ((1 + stretch) * spine.curvatureOver(from, to) + bending * (1 + THIRD_ORDER * maxOf(stretch, shrink))) /
                 ((1 - shrink) * (1 - shrink))
             Triple(from, to, if (shrink < 1.0) curvature * p.distanceTo(q) * ARC_PER_CHORD else Double.POSITIVE_INFINITY)
         }
+    }
+
+    /**
+     * How far above its ends' the Hessian over the piece from [from] to [to] is taken to be: the distance function's
+     * second derivatives, each about one over the distance to a centre of the surface's curvature, change over a move
+     * of the ball's centre by about twice the move over that distance, here doubled again; and at most the margin of a
+     * 64th of a turn. A piece of a short stretch, as of an edge, so keeps its ends' own leaning. That is taken from the
+     * ends' second derivatives, not proven.
+     */
+    private fun marginOver(from: Double, to: Double): Double {
+        val sharpest = listOf(from, to).maxOf { t ->
+            surface.hessian(spine.point(t)).symmetricEigenRange().let { maxOf(-it.start, it.endInclusive) }
+        }
+        return (1.0 + HESSIAN_CHANGE * spine.point(from).distanceTo(spine.point(to)) * sharpest).coerceAtMost(HESSIAN_MARGIN)
+    }
+
+    /**
+     * The most the map onto the surface may shrink and stretch the spine's motion over the piece from [from] to [to],
+     * proven from [bending], a bound on the surface's curvatures there, where the ball keeps one distance off it: a
+     * curvature k at distance f gives the distance function a second derivative k / (1 + f k), so the map scales by
+     * 1 / (1 + f k), which shrinks by less than f k / (1 + f k) and stretches by less than f k / (1 − f k). Without
+     * bound where the distance changes along the piece, taken from its ends and middle as [evenlyAt] takes it, or where
+     * a hollow is as sharp as the ball.
+     */
+    private fun leaningMost(from: Double, to: Double, bending: Double): Pair<Double, Double> {
+        val (start, middle, end) = listOf(from, (from + to) / 2, to).map(::offset)
+        val near = EVEN_OFFSET * (1.0 + abs(start))
+        if (abs(middle - start) > near || abs(end - start) > near) return Double.POSITIVE_INFINITY to Double.POSITIVE_INFINITY
+        val most = maxOf(abs(start), abs(middle), abs(end)) * bending
+        return most / (1.0 + most) to if (most < 1.0) most / (1.0 - most) else Double.POSITIVE_INFINITY
     }
 
     /**
@@ -490,13 +516,20 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
         const val PIECES = 64
         const val PARAMETER_STEPS = 16
 
-        /** The spine moves a 64th of a turn over a piece, so its Hessian there is taken as at most this much above its ends'. */
+        /** Where the spine moves a 64th of a turn over a piece its Hessian there is taken as at most this much above its ends'. */
         const val HESSIAN_MARGIN = 1.25
+        const val HESSIAN_CHANGE = 4.0
 
         /** Distances of a ball's centre from the surface that agree this nearly, against their size, are one. */
         const val EVEN_OFFSET = 1e-9
         const val THIRD_ORDER = 3.0
     }
+}
+
+/** The work contacts are asked for, counted the same on every machine. */
+internal object ContactWork {
+    /** How many times a contact's tangent was measured along an axis in a search for its extremes. */
+    var rates: Long = 0L
 }
 
 /**
@@ -507,7 +540,7 @@ internal fun Curve.curvatureBound(): Double = when (this) {
     is Line -> 0.0
     is Circle -> 1.0 / radius
     is Ellipse -> maxOf(major / (minor * minor), minor / (major * major))
-    is TorusSection, is MitreSeam, is NormalFoot, is SectionAcross, is BSplineCurve -> Double.POSITIVE_INFINITY
+    is TorusSection, is MitreSeam, is NormalFoot, is ChordSide, is SectionAcross, is BSplineCurve -> Double.POSITIVE_INFINITY
     is ConicalSpiral -> curvatureBound
     is EasedSpine -> curvatureBound
     is Parabola -> curvatureBound

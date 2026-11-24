@@ -45,8 +45,11 @@ class MeasureGarbageJvmTest {
     private fun face(name: String, surface: Surface, vararg coedges: Coedge) =
         Face(surface, true, listOf(Loop(coedges.toList())), FaceName(name))
 
-    /** A block under a wave along x, its top one B-spline face, with [weights] along the wave where it is rational. */
-    private fun blockUnderWave(weights: List<Double>?): Body {
+    /**
+     * A block under a wave along x, its top one B-spline face, with [weights] along the wave where it is rational, and
+     * the edges along the wave fitted [loose] above it, as a file fits them.
+     */
+    private fun blockUnderWave(weights: List<Double>?, loose: Double = 0.0): Body {
         val (near, far) = profile(0.0) to profile(DEPTH)
         val low = listOf(Vec3.ZERO, Vec3(WIDTH, 0.0, 0.0), Vec3(WIDTH, DEPTH, 0.0), Vec3(0.0, DEPTH, 0.0)).map(::Vertex)
         val high = listOf(near.first(), near.last(), far.last(), far.first()).map(::Vertex)
@@ -63,7 +66,8 @@ class MeasureGarbageJvmTest {
             line(low[0], low[3]),
         )
         val posts = low.zip(high, line)
-        val (south, north) = along(near, high[0], high[1]) to along(far, high[3], high[2])
+        val lifted = { points: List<Vec3> -> points.map { it + Vec3(0.0, 0.0, loose) } }
+        val (south, north) = along(lifted(near), high[0], high[1]) to along(lifted(far), high[3], high[2])
         val (west, east) = line(high[0], high[3]) to line(high[1], high[2])
         val (on, back) = { edge: Edge -> Coedge(edge, true) } to { edge: Edge -> Coedge(edge, false) }
         val top = BSplineSurface(
@@ -104,6 +108,12 @@ class MeasureGarbageJvmTest {
         assertTrue(each.all { it <= BYTES_EACH }, "${each.joinToString(" and ")} bytes left by each evaluation, polynomial and rational")
     }
 
+    @Test
+    fun measuringAFaceWithLooseEdgesLeavesLittleBehindEachPointOfIt() {
+        val each = leftByEach(blockUnderWave(null, LOOSE).faces.first())
+        assertTrue(each <= BYTES_EACH_LOOSE, "$each bytes left by each evaluation, the edges loose")
+    }
+
     private companion object {
         const val WIDTH = 4.0
         const val DEPTH = 3.0
@@ -116,5 +126,15 @@ class MeasureGarbageJvmTest {
          * the other tests, and 382 and 379 before.
          */
         const val BYTES_EACH = 280L
+
+        /** How far above the face a file's edges are fitted. */
+        const val LOOSE = 2e-5
+
+        /**
+         * The most bytes measuring a face whose edges lie off it may leave behind for each evaluation: 111 measured alone,
+         * up to 145 among the other tests, and 162 alone while each piece across the patch at each point of an edge made
+         * its list, sums and scratch anew.
+         */
+        const val BYTES_EACH_LOOSE = 160L
     }
 }

@@ -31,6 +31,7 @@ internal fun Surface.bendAbout(p: Vec3, reach: Double, out: () -> Double = { bey
  * nothing where the nearest point to it lies inside the border. Out there its signed distance is from that slope carried on.
  */
 internal fun Surface.beyond(p: Vec3): Double {
+    if (this is Ruled) return beyondFace(p)
     val spline = splineBase ?: return 0.0
     val uv = parameters(p)
     val insideU = periodU != null || (uv.x > spline.spanU.start && uv.x < spline.spanU.endInclusive)
@@ -138,17 +139,28 @@ internal class Meeting(val first: Surface, val second: Surface) {
     private fun bendBetween(p: Vec3, q: Vec3): Double? {
         val chord = p.distanceTo(q)
         val middle = (p + q) * HALF
-        val bounded = { bending: Double ->
-            val crossing = minOf(crossingSine(p), crossingSine(q)) - bending * chord * ARC_PER_CHORD
+        val bounded = { bending: Double, sine: (Vec3) -> Double ->
+            val crossing = minOf(sine(p), sine(q)) - bending * chord * ARC_PER_CHORD
             (bending / crossing).takeIf { crossing > 0.0 && it * chord * ARC_PER_CHORD <= PIECE_BEND }
         }
         // Past a side the piece is asked about from its start, whose nearest points are known: what lies within a chord
         // of its middle lies within half as much again of its start.
         val about = chord * (1.0 + HALF)
-        val curvature = bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord))
-            ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about))
+        val curvature = bounded(first.curvatureBound(middle, chord) + second.curvatureBound(middle, chord), ::crossingSine)
+            ?: tubes?.let { pair ->
+                // The curve is where either tube meets the level of their squared distances' difference ([TubePair]).
+                pair.at(middle, chord)?.bendOfLevel?.let { level ->
+                    listOf(first, second).mapNotNull { tube ->
+                        bounded(level + tube.curvatureBound(middle, chord)) { x -> pair.crossingSine(tube, x) }
+                    }.minOrNull()
+                }
+            }
+            ?: bounded(first.bendAbout(p, about) + second.bendAbout(p, about), ::crossingSine)
         return curvature
     }
+
+    /** Where both surfaces are tubes, the level of their squared distances' difference they meet on. */
+    val tubes: TubePair? = TubePair.of(first, second)
 
     /**
      * As [projection], from a point of the curve [beside] whose parameters on each spline are known, giving the point

@@ -2,10 +2,11 @@ package dittocad.kernel.boolean
 
 import dittocad.kernel.construct.smoothAlong
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.Laying
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.clamped
 import dittocad.kernel.geometry.followedBy
-import dittocad.kernel.geometry.layings
 import dittocad.kernel.geometry.runOnPastBorders
 import dittocad.kernel.geometry.screwedOnPast
 import dittocad.kernel.geometry.smoothAcross
@@ -116,10 +117,13 @@ private fun laidOn(joined: Pair<BSplineSurface, List<Boolean>>, face: Face, tole
     laidAfter(joined.first, face, tolerance)?.let { (next, turns) -> next to joined.second + turns }
 
 /** [surface] with [face]'s surface laid on after it, whichever way it joins smoothly, and whether it was turned so; null where it does not. */
-private fun laidAfter(surface: BSplineSurface, face: Face, tolerance: Tolerance): Pair<BSplineSurface, Boolean>? =
-    (face.surface as BSplineSurface).layings().firstNotNullOfOrNull { (laying, turns) ->
-        surface.followedBy(laying, tolerance)?.takeIf { it.smoothAcross(surface.knotsU.last(), tolerance) }?.let { it to turns }
+private fun laidAfter(surface: BSplineSurface, face: Face, tolerance: Tolerance): Pair<BSplineSurface, Boolean>? {
+    val next = (face.surface as BSplineSurface).clamped()
+    return Laying.ALL.firstNotNullOfOrNull { laying ->
+        laying.takeIf { AS_WRITTEN.meets(surface, it, next, tolerance) }?.let { surface.followedBy(it.of(next), tolerance) }
+            ?.takeIf { it.smoothAcross(surface.knotsU.last(), tolerance) }?.let { it to laying.turns }
     }
+}
 
 /** [surface] with its last row along u laid on its first exactly, so that it closes on itself; null where the two lie apart. */
 private fun closedOf(surface: BSplineSurface, tolerance: Tolerance): BSplineSurface? {
@@ -137,14 +141,20 @@ private class Joining(val surface: BSplineSurface, val firstTurned: Boolean, val
 
 /** [a] followed by [b] as one surface, each laid whichever way they join smoothly; null where they do not. */
 private fun joining(a: BSplineSurface, b: BSplineSurface, tolerance: Tolerance): Joining? {
-    val (aLayings, bLayings) = a.layings() to b.layings()
-    return aLayings.firstNotNullOfOrNull { (first, firstTurned) ->
-        bLayings.firstNotNullOfOrNull { (next, nextTurned) ->
-            first.followedBy(next, tolerance)?.takeIf { it.smoothAcross(first.knotsU.last(), tolerance) }
-                ?.let { Joining(it, firstTurned, nextTurned) }
+    val (aClamped, bClamped) = a.clamped() to b.clamped()
+    return Laying.ALL.firstNotNullOfOrNull { aLaying ->
+        val first = lazy { aLaying.of(aClamped) }
+        Laying.ALL.firstNotNullOfOrNull { bLaying ->
+            bLaying.takeIf { aLaying.meets(aClamped, it, bClamped, tolerance) }
+                ?.let { first.value.followedBy(it.of(bClamped), tolerance) }
+                ?.takeIf { it.smoothAcross(first.value.knotsU.last(), tolerance) }
+                ?.let { Joining(it, aLaying.turns, bLaying.turns) }
         }
     }
 }
+
+/** A surface laid as it is written. */
+private val AS_WRITTEN = Laying.ALL.first()
 
 /** The share a closing row's weights may differ from the first row's by. */
 private const val WEIGHT_CLOSE = 1e-9

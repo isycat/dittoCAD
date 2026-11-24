@@ -115,6 +115,35 @@ internal interface SurfaceMove {
 
     /** [edge]'s curve carried whole with its faces [a] and [b]; null where the two meet anew. */
     fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = null
+
+    /**
+     * [edge]'s curve where one of its faces [a] and [b] is carried along it, gone as that face goes there, its ends
+     * wherever that takes them: a corner sought on it is checked against it, not fitted to it. Null where neither is.
+     */
+    fun curveGone(edge: Edge, a: Face, b: Face): Gone? = null
+
+    /**
+     * [edge]'s curve from [start] to [end] where one of its faces [a] and [b] is carried along it as the other goes, so
+     * the two go alike there, smooth or not; null where neither is.
+     */
+    fun goneAlike(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? = null
+}
+
+/**
+ * An edge's curve gone as the face carrying it goes ([SurfaceMove.curveGone]), its ends free; [curve] null where the
+ * edge cannot follow the face so, nor then pinned at both ends to a corner.
+ */
+internal class Gone(val curve: Curve?)
+
+/**
+ * [edge]'s curve between its moved corners [ends] as this move carries it with its [faces]: whole with both, gone alike
+ * with both, or along the line they meet smoothly on; null where they cross and meet anew.
+ */
+private fun SurfaceMove.carriedCurve(edge: Edge, faces: Pair<Face, Face>, ends: Pair<Vec3, Vec3>, tolerance: Tolerance): Curve? {
+    val (a, b) = faces
+    val (start, end) = ends
+    return curveCarried(edge, a, b) ?: goneAlike(edge, a, b, start, end)
+        ?: if (smoothAlong(edge, a, b, tolerance)) smooth(edge, a, b, start, end) else null
 }
 
 /**
@@ -965,7 +994,7 @@ internal class Resurfacing(
      */
     private fun carried(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Triple<Curve, Double, Double>? =
         pieces.laidSeam(edge, a, b, start, end)
-            ?: (move.curveCarried(edge, a, b) ?: if (smoothAlong(edge, a, b, tolerance)) move.smooth(edge, a, b, start, end) else null)
+            ?: move.carriedCurve(edge, a to b, start to end, tolerance)
                 ?.let { closedAsBefore(it, edge, start) ?: spanOf(it, start, end, edge.isClosed, tolerance) }
 
     /**
@@ -1125,11 +1154,20 @@ internal class Rejoined(val edges: Set<Edge>, val corners: Set<Vertex>, val join
     }
 }
 
+/** How many times as far as a file's edge lies off its faces a curve may pass a corner the edge ends at. */
+private const val LOOSE_REACH = 4.0
+
+/**
+ * How far from a file's edge lying [by] off its faces a curve or a line of a surface's parameters may pass and still be
+ * where the edge is, as a cut's curve holds it ([Body.looseness]): within [LOOSEST_FIT], or [LOOSE_REACH] times as far
+ * where that is further. Across a tangent face a small stray across the edge is a larger one along the face.
+ */
+internal fun looseReach(by: Double): Double = maxOf(LOOSEST_FIT, by * LOOSE_REACH)
+
 /**
  * What [whole], the body a move began on, held as a file left it: its [edges], one of which at rest is kept as it is,
  * its vertices off its curve's ends or not; and how [loose] each corner one of its loose edges ends at is held, as a
- * cut's curve holds it ([Body.looseness]): within [LOOSEST_FIT], or [REACH] times as far as the edge lies off its faces
- * where that is further.
+ * cut's curve holds it ([looseReach]).
  */
 internal class Began(whole: Body) {
     val edges: Set<Edge> = whole.edges.toSet()
@@ -1138,7 +1176,7 @@ internal class Began(whole: Body) {
     val placed = Placed()
 
     val loose: Map<Vertex, Double> by lazy {
-        whole.looseness.flatMap { (edge, by) -> listOf(edge.startVertex, edge.endVertex).map { it to maxOf(LOOSEST_FIT, by * REACH) } }
+        whole.looseness.flatMap { (edge, by) -> listOf(edge.startVertex, edge.endVertex).map { it to looseReach(by) } }
             .groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
     }
 
@@ -1148,9 +1186,6 @@ internal class Began(whole: Body) {
     fun another(): Boolean = others++ < OTHER_WAYS
 
     private companion object {
-        /** How many times as far as a file's edge lies off its faces a curve may pass a corner the edge ends at. */
-        const val REACH = 4.0
-
         /** How many other ways of making its changes one move may try. */
         const val OTHER_WAYS = 2
     }

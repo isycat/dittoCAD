@@ -177,7 +177,8 @@ internal class TouchingCorners(
         val curve = when {
             a === b || !smoothAlong(edge, a, b, tolerance) || coincident(a, b, tolerance) -> null
             stays(a) && stays(b) -> edge.curve
-            else -> move.curveCarried(edge, a, b) ?: tried { move.smooth(edge, a, b, at, at) }
+            else -> move.curveCarried(edge, a, b)
+                ?: move.curveGone(edge, a, b).let { gone -> if (gone != null) gone.curve else tried { move.smooth(edge, a, b, at, at) } }
         }
         val off = curve?.let { it.point(it.parameter(at)).distanceTo(at) }
         off == null || off <= tolerance.linear

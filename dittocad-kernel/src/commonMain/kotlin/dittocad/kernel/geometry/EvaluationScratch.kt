@@ -7,3 +7,9 @@ package dittocad.kernel.geometry
  * the app stood still.
  */
 internal expect fun evaluationScratch(size: Int): DoubleArray
+
+/**
+ * The calling thread, as what it keeps is told apart by: a kept evaluation is rewritten in place only by the thread that
+ * made it, and read only by that thread.
+ */
+internal expect fun evaluatingThread(): Any

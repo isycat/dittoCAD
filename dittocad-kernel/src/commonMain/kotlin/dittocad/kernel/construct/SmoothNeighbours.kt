@@ -44,10 +44,9 @@ import kotlin.math.abs
 internal class SmoothNeighbours private constructor(
     private val inner: SurfaceMove,
     private val offset: OffsetMove,
-    carried: Map<FaceName, Pair<Surface, (Vec3) -> Vec3>>,
+    carried: Map<FaceName, BentFace>,
     private val carriedBy: Map<FaceName, Set<FaceName>>,
     private val tolerance: Tolerance,
-    private val loose: Map<Edge, Double>,
 ) : SurfaceMove {
     private val bent = carried.mapValues { it.value.first }
     private val goes = carried.mapValues { it.value.second }
@@ -77,8 +76,30 @@ internal class SmoothNeighbours private constructor(
     override fun smooth(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve = movedBeside(a, b)
         ?.let { moved -> offset.carriedAlong(edge, moved, if (moved === a) b else a, distanceOf(moved)) }
         ?: a.takeIf { it === b && it.name in bent }?.let { goneWith(edge, it, start, end) }
-        ?: carrierOf(a, b)?.let { goneWith(edge, it, start, end) }
+        ?: carrierOf(a, b)?.let { goneWith(edge, nearerOf(edge, a, b), start, end) }
         ?: inner.smooth(edge, a, b, start, end)
+
+    override fun curveGone(edge: Edge, a: Face, b: Face): Gone? = if (movedBeside(a, b) != null) {
+        null
+    } else {
+        (a.takeIf { it === b && it.name in bent } ?: carrierOf(a, b)?.let { nearerOf(edge, a, b) })?.let { face ->
+            gone.getOrPut(edge) { Gone(tried { goneWith(edge, face, null) }) }
+        } ?: inner.curveGone(edge, a, b)
+    }
+
+    /** Each edge's curve gone as the face carrying it goes, its ends free ([curveGone]): a move asks it at each corner it checks. */
+    private val gone = HashMap<Edge, Gone>()
+
+    override fun goneAlike(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? =
+        carrierOf(a, b)?.let { goneWith(edge, nearerOf(edge, a, b), start, end) } ?: inner.goneAlike(edge, a, b, start, end)
+
+    /**
+     * Of [a] and [b], both carried, the one [edge] lay nearer: the edge goes as that face's points there went, and stays
+     * as near it as it lay. A file's edge on one face and loose off the other, as a corner patch's edge beside a round,
+     * stays on the first: each face carried is fitted to the edge only as near as it must be, and an edge that went as
+     * the other did would lie off both.
+     */
+    private fun nearerOf(edge: Edge, a: Face, b: Face): Face = listOf(a, b).minBy { face -> face.strays[edge] ?: 0.0 }
 
     /** The face of [a] and [b] that carries the other along the edge they share, itself carried. */
     private fun carrierOf(a: Face, b: Face): Face? = listOf(a to b, b to a).firstOrNull { (carrier, carried) ->
@@ -89,25 +110,29 @@ internal class SmoothNeighbours private constructor(
      * [edge] of [face], which is carried: each point of it gone as far as the face's point there went, its ends at its
      * moved corners [start] and [end] where it ends where the edge does.
      */
-    private fun goneWith(edge: Edge, face: Face, start: Vec3, end: Vec3): Curve {
+    private fun goneWith(edge: Edge, face: Face, start: Vec3, end: Vec3): Curve = goneWith(edge, face, start to end)
+
+    /** [edge] of [face] gone as [goneWith] says, its ends at [ends] where it ends where the edge does, or free where null. */
+    private fun goneWith(edge: Edge, face: Face, ends: Pair<Vec3, Vec3>?): Curve {
         val gone = goes.getValue(face.name)
         val curve = edge.curve as? BSplineCurve ?: edge.curve.asCubic(edge.start, edge.end, tolerance.linear)
         val goes = { t: Double -> gone(curve.point(t)) }
-        // A file's seam that lies off its face stays as near. Its ends go to its corners, which that looseness may put a
-        // little off where the face's points there went: so far off they may lie, and it no further off anywhere else.
-        val within = tolerance.linear + (loose[edge] ?: 0.0)
         val whole = abs(edge.start - curve.from) + abs(edge.end - curve.to) <= (curve.to - curve.from) * WHOLE
-        val off = if (whole) {
+        val off = ends?.takeIf { whole }?.let { (start, end) ->
             maxOf(start.distanceTo(curve.point(curve.from) + goes(curve.from)), end.distanceTo(curve.point(curve.to) + goes(curve.to)))
-        } else {
-            0.0
+        } ?: 0.0
+        // A file's edge that lies off its face stays as near. Its ends go to its corners, which that looseness may put a
+        // little off where the face's points there went: so far off they may lie, and it no further off anywhere else.
+        val within = Tolerance.DEFAULT.linear * FIT_SHARE + (face.strays[edge] ?: 0.0)
+        return curve.followed(goes, within, ends?.takeIf { whole }, within + off) ?: run {
+            MoveWork.edgesRefused++
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "an edge of a face carried along with one moved beside it cannot follow it",
+                listOf(edge.midpoint),
+                listOf(face.name),
+            )
         }
-        return curve.followed(goes, within, (start to end).takeIf { whole }, within + off) ?: fail(
-            FailureKind.UNSUPPORTED_GEOMETRY,
-            "an edge of a face carried along with one moved beside it cannot follow it",
-            listOf(edge.midpoint),
-            listOf(face.name),
-        )
     }
 
     /**
@@ -159,7 +184,8 @@ internal class SmoothNeighbours private constructor(
          * [inner], each face of [body] that stays and meets a face [offset] moves smoothly carried along the edges the
          * two share, but for those [inner] makes anew ([kept]), where it can be: a B-spline, a B-spline's offset, a
          * cone, a cylinder or a torus whose edge with the moved face runs along a line of its parameters. A face that
-         * cannot is left as it is, and the move says where it parts.
+         * cannot is left as it is, and the move says where it parts. Two such faces side by side, as two rounds a file
+         * writes along one edge, go alike along the edge they share ([sharedWith]).
          */
         fun around(body: Body, inner: SurfaceMove, offset: OffsetMove, kept: Set<FaceName>, tolerance: Tolerance): SurfaceMove {
             val facesOf = facesOfEdges(body)
@@ -171,24 +197,65 @@ internal class SmoothNeighbours private constructor(
                     }?.let { it to (edge to moved) }
                 }
             }.groupBy({ it.first }, { it.second })
-            val first = besides.mapNotNull { (face, along) ->
-                CarriedFace.of(face, along, tolerance, body.looseness)?.let { carrying ->
-                    carrying.carried(offset)?.let { face.name to (it to carrying.goneTo(it)) }
-                }
-            }.toMap()
+            val (first, beside) = firstRing(besides, facesOf, offset, tolerance, body.looseness)
             val second = body.faces.filter { face ->
                 offset.distanceOf(face) == 0.0 && face.name !in kept && face.name !in first && face !in besides
             }.mapNotNull { face -> secondRing(face, facesOf, first.keys, corners(body, offset), tolerance)?.let { face to it } }
-            val going = Going.Carried(first.mapValues { it.value.first }, first.mapValues { it.value.second })
+            val going = Going(offset::distanceOf, first)
             val then = second.mapNotNull { (face, along) ->
-                CarriedFace.of(face, along, tolerance, body.looseness)?.let { carrying ->
-                    carrying.carried(going)?.let { face.name to (it to carrying.goneTo(it)) }
-                }
+                carriedOf(face, along, going, tolerance, body.looseness)?.let { face.name to it }
             }.toMap()
             val all = first + then
-            val carriedBy = second.filter { (face, _) -> face.name in then }
+            val carriedBy = beside + second.filter { (face, _) -> face.name in then }
                 .associate { (face, along) -> face.name to along.map { it.second.name }.toSet() }
-            return if (all.isEmpty()) inner else SmoothNeighbours(inner, offset, all, carriedBy, tolerance, body.looseness)
+            if (all.isEmpty()) return inner
+            MoveWork.neighboursCarried++
+            return SmoothNeighbours(inner, offset, all, carriedBy, tolerance)
+        }
+
+        /**
+         * Each face of [besides] carried along its edges with the faces moved beside it, and in turn along its edges with
+         * the faces carried before it, as those went there ([sharedWith]); with the faces each was carried along so.
+         */
+        private fun firstRing(
+            besides: Map<Face, List<Pair<Edge, Face>>>,
+            facesOf: Map<Edge, List<Face>>,
+            offset: OffsetMove,
+            tolerance: Tolerance,
+            loose: Map<Edge, Double>,
+        ): Pair<Map<FaceName, BentFace>, Map<FaceName, Set<FaceName>>> =
+            besides.entries.fold(emptyMap<FaceName, BentFace>() to emptyMap()) { (done, by), (face, along) ->
+                val shared = sharedWith(face, along, facesOf, done.keys)
+                val going = Going(offset::distanceOf, done)
+                val withShared = shared.takeIf { it.isNotEmpty() }?.let { carriedOf(face, along + it, going, tolerance, loose) }
+                when {
+                    withShared != null -> (done + (face.name to withShared)) to (by + (face.name to shared.map { it.second.name }.toSet()))
+                    else -> carriedOf(face, along, going, tolerance, loose)?.let { (done + (face.name to it)) to by } ?: (done to by)
+                }
+            }
+
+        /** [face] carried along each of [along], an edge with the face beside it there, as those go ([going]); null where it cannot be. */
+        private fun carriedOf(
+            face: Face,
+            along: List<Pair<Edge, Face>>,
+            going: Going,
+            tolerance: Tolerance,
+            loose: Map<Edge, Double>,
+        ): BentFace? =
+            CarriedFace.of(face, along, tolerance, loose)?.let { carrying -> carrying.carried(going)?.let { it to carrying.goneTo(it) } }
+
+        /**
+         * The edges but [along] that [face] shares with faces carried already ([done]), each with that face, smooth or
+         * not: carried along them too, as those went there, the two go alike along the edge between them, and neither
+         * bend parts from the other's. Where it cannot be carried so, it is carried along [along] alone.
+         */
+        private fun sharedWith(
+            face: Face,
+            along: List<Pair<Edge, Face>>,
+            facesOf: Map<Edge, List<Face>>,
+            done: Set<FaceName>,
+        ): List<Pair<Edge, Face>> = face.edges.filter { edge -> along.none { it.first === edge } }.mapNotNull { edge ->
+            facesOf.getValue(edge).firstOrNull { other -> other !== face && other.name in done }?.let { edge to it }
         }
 
         /** The corners of the faces [offset] moves. */
@@ -218,6 +285,17 @@ internal class SmoothNeighbours private constructor(
     }
 }
 
+/**
+ * The share of the model's resolution an edge carried with a face, and a face's side carried along an edge, each follow
+ * where they go within, past how far off the edge lay: the edge lies on the face beside, itself fitted so near, and the
+ * two misses add. The resolution, not the coarser one a solid with a file's loose edges is worked at: an edge that lay on
+ * a face stays on it, however loose its other edges.
+ */
+private const val FIT_SHARE = 0.5
+
+/** A face's surface carried, and how each point of the face goes. */
+internal typealias BentFace = Pair<Surface, (Vec3) -> Vec3>
+
 /** Points along [edge], [count] pieces of it apart. */
 private fun samples(edge: Edge, count: Int = SAMPLES): List<Vec3> =
     (0..count).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / count) }
@@ -239,7 +317,7 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
      * until its points there follow the moved faces as near as the edges lay to them; each side from where the sides
      * before it left the face. Null where an edge runs along no line of its parameters, or it cannot be made to follow.
      */
-    fun carried(offset: OffsetMove): Surface? = carried(Going.Offset(offset::distanceOf))
+    fun carried(offset: OffsetMove): Surface? = carried(Going(offset::distanceOf))
 
     /** The face's surface carried along each side in turn as the faces beside it go as [going] says; null where it cannot be. */
     fun carried(going: Going): Surface? = sides.fold(laid.spline as BSplineSurface?) { carrying, side ->
@@ -277,7 +355,13 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
         /** Where the middles of the face's other edges lie: the side of a cut the face keeps. */
         private val inside = others.map { laid.paramsOf(it.midpoint) }
 
-        private val params = laid.spline.seamed(edges.flatMap { samples(it) }.map(laid.paramsOf), inside, ON_SIDE)
+        private val params = laid.spline.seamed(
+            along.zip(loose).flatMap { (pair, by) ->
+                paramsAlong(laid, pair.first, by)
+            },
+            inside,
+            ON_SIDE,
+        )
 
         /** The face's other edges, but at their ends, which may be the side's, each edge's points in a run of their own. */
         private val staying = others.map { other -> samples(other).drop(1).dropLast(1).map(laid.paramsOf) }
@@ -331,7 +415,8 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
             // The side's own points go as the edges' do: a file's edge that lies off its faces stays as near.
             private val gaps = sides.zip(within) { uv, (p, _, by) -> gapAt(uv, p, by) }
 
-            private fun gapAt(uv: Vec2, p: Vec3, loose: Double): Double = was.point(uv).distanceTo(p) + tolerance.linear + loose
+            private fun gapAt(uv: Vec2, p: Vec3, loose: Double): Double =
+                was.point(uv).distanceTo(p) + Tolerance.DEFAULT.linear * FIT_SHARE + loose
 
             /**
              * How far the face's point at [uv] has gone already, a side carried before this one having taken it: a corner
@@ -371,24 +456,21 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
 
             private fun carriedAnew(going: Going): BSplineSurface? {
                 MoveWork.sidesCarried++
-                val past = (going as? Going.Offset)?.let { offset ->
-                    along.zip(loose).flatMap { (pair, by) ->
-                        val (edge, beside) = pair
-                        runOnPoints(edge.curve, offset.distanceOf(beside), SAMPLES).filter { p ->
-                            was.point(was.parameters(p)).distanceTo(p) <= tolerance.linear &&
-                                side.along(laid.paramsOf(p)).let { t -> (held + spans).none { t in it } }
-                        }.map { Triple(it, beside, by) }
-                    }
-                }.orEmpty()
+                val past = along.zip(loose).filter { (pair, _) -> !going.carries(pair.second) }.flatMap { (pair, by) ->
+                    val (edge, beside) = pair
+                    runOnPoints(edge.curve, going.distanceOf(beside), SAMPLES).filter { p ->
+                        was.point(was.parameters(p)).distanceTo(p) <= tolerance.linear &&
+                            side.along(laid.paramsOf(p)).let { t -> (held + spans).none { t in it } }
+                    }.map { Triple(it, beside, by) }
+                }
                 val pastSides = past.map { surface.onSide(side, laid.paramsOf(it.first)) }
                 val points = within.map { it.first } + past.map { it.first }
                 val feet = sides + pastSides
                 val gapsAll = gaps + pastSides.zip(past) { uv, (p, _, by) -> gapAt(uv, p, by) }
-                val goes = when (going) {
-                    is Going.Offset -> within.indices.map { normals[it] * going.distanceOf(within[it].second) } +
-                        past.map { (p, beside, _) -> beside.normalAt(p) * going.distanceOf(beside) }
-                    is Going.Carried -> within.map { (p, beside, _) -> going.at(beside, p) }
-                }
+                val goes = within.indices.map { i ->
+                    val (p, beside, _) = within[i]
+                    if (going.carries(beside)) going.at(beside, p) else normals[i] * going.distanceOf(beside)
+                } + past.map { (p, beside, _) -> beside.normalAt(p) * going.distanceOf(beside) }
                 val moves = feet.zip(goes) { uv, by -> side.along(uv) to by - gone(uv) } + stays
                 val misses = { made: BSplineSurface ->
                     val carried = laid.surfaceOf(made)
@@ -430,8 +512,8 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
          */
         private fun lines(laid: Laid, face: Face, along: List<Pair<Pair<Edge, Face>, Double>>): List<List<Pair<Pair<Edge, Face>, Double>>> {
             val inside = face.edges.map { laid.paramsOf(it.midpoint) }
-            val paramsOf = along.associate { (pair, _) ->
-                pair.first to laid.spline.seamed(samples(pair.first).map(laid.paramsOf), inside, ON_SIDE)
+            val paramsOf = along.associate { (pair, by) ->
+                pair.first to laid.spline.seamed(paramsAlong(laid, pair.first, by), inside, ON_SIDE)
             }
             val onOne = { line: List<Pair<Pair<Edge, Face>, Double>> ->
                 laid.spline.oneLine(line.flatMap { paramsOf.getValue(it.first.first) }, ON_SIDE)
@@ -440,6 +522,28 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
                 val at = lines.indexOfFirst { line -> onOne(line + edge) }
                 if (at < 0) lines + listOf(listOf(edge)) else lines.mapIndexed { i, line -> if (i == at) line + edge else line }
             }
+        }
+
+        /**
+         * Where along [edge] [laid]'s parameters lie, a point a piece of it. A file's edge lying [loose] off its faces
+         * that runs along no one line of them within [ON_SIDE], but lies all along within its reach ([looseReach]) of
+         * the line its ends lie on, as a round's rail written off it, is read on that line.
+         */
+        private fun paramsAlong(laid: Laid, edge: Edge, loose: Double): List<Vec2> {
+            val points = samples(edge)
+            val params = points.map(laid.paramsOf)
+            if (loose == 0.0 || laid.spline.oneLine(params, ON_SIDE)) return params
+            val was = laid.surfaceOf(laid.spline)
+            val (first, last) = params.first() to params.last()
+            val reach = looseReach(loose)
+            val ways = listOf(
+                Triple(laid.spline.spanU, abs(first.x - last.x)) { uv: Vec2 -> Vec2((first.x + last.x) / 2, uv.y) },
+                Triple(laid.spline.spanV, abs(first.y - last.y)) { uv: Vec2 -> Vec2(uv.x, (first.y + last.y) / 2) },
+            )
+            return ways.filter { (span, apart, _) -> apart <= ON_SIDE * (span.endInclusive - span.start) }
+                .map { (_, _, onto) -> params.map(onto) }
+                .firstOrNull { line -> line.zip(points).all { (uv, p) -> was.point(uv).distanceTo(p) <= reach } }
+                ?: params
         }
 
         /** [face]'s surface written as a B-spline, with its parameters and the way back to a surface of its kind. */
@@ -488,21 +592,17 @@ internal class CarriedFace private constructor(private val laid: Laid, private v
     }
 }
 
-/** How the faces beside a carried face go, at the points of the edges they share with it. */
-internal sealed interface Going {
-    /** What a side carried as they go is kept by: how far each of [faces] goes. */
-    fun keyOf(faces: List<Face>): List<Any?>
+/**
+ * How the faces beside a carried face go, at the points of the edges they share with it: a face moved along its normal as
+ * far as [distanceOf] says, a face carried itself ([carried]) onto its surface now, each point of it gone as it says.
+ */
+internal class Going(val distanceOf: (Face) -> Double, private val carried: Map<FaceName, BentFace> = emptyMap()) {
+    /** What a side carried as [faces] go is kept by: each one's surface now where it is carried, else how far it goes. */
+    fun keyOf(faces: List<Face>): List<Any?> = faces.map { carried[it.name]?.first ?: distanceOf(it).toRawBits() }
 
-    /** Each face beside moved along its normal as far as [distanceOf] says. */
-    class Offset(val distanceOf: (Face) -> Double) : Going {
-        override fun keyOf(faces: List<Face>): List<Any?> = faces.map { distanceOf(it).toRawBits() }
-    }
+    /** Whether [beside] is carried itself, not moved. */
+    fun carries(beside: Face): Boolean = beside.name in carried
 
-    /** Each face beside carried itself onto [now], its point at [p] gone as [goes] says. */
-    class Carried(private val now: Map<FaceName, Surface>, private val goes: Map<FaceName, (Vec3) -> Vec3>) : Going {
-        override fun keyOf(faces: List<Face>): List<Any?> = faces.map { now[it.name] }
-
-        /** Where [beside]'s point at [p] went: nowhere, where it was not carried. */
-        fun at(beside: Face, p: Vec3): Vec3 = goes[beside.name]?.invoke(p) ?: Vec3.ZERO
-    }
+    /** Where [beside]'s point at [p] went, as it was carried. */
+    fun at(beside: Face, p: Vec3): Vec3 = carried[beside.name]?.second?.invoke(p) ?: Vec3.ZERO
 }

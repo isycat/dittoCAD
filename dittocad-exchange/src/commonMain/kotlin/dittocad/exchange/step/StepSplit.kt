@@ -74,9 +74,11 @@ object StepSplit {
      * of it to read without parsing what was just parsed.
      */
     private fun alone(file: StepFile, solid: StepEntity, context: StepEntity, styles: List<StepEntity>, uses: Int): String {
-        val kept = closure(file, listOf(solid.id, context.id))
-        val styling = styles.filter { style -> StepStyles.attributesOf(style).getOrNull(ITEM)?.let(::referenceOf) in kept }
-        val all = (kept + closure(file, styling.map { it.id })).sorted()
+        val kept = Ids()
+        reach(file, intArrayOf(solid.id, context.id), kept)
+        val styling = styles.filter { style -> styledItem(style)?.let(kept::contains) ?: false }
+        reach(file, IntArray(styling.size) { styling[it].id }, kept)
+        val all = kept.sorted()
         val next = file.lastId + 1
         val entities = LinkedHashMap<Int, StepEntity>()
         val text = buildString {
@@ -89,9 +91,9 @@ object StepSplit {
             appendLine("DATA;")
             all.forEach { id ->
                 val entity = file.entities.getValue(id)
-                val source = file.source(entity)
-                entities[id] = StepEntity(id, entity.records, length until length + source.length)
-                appendLine(source)
+                val source = entity.source
+                entities[id] = StepEntity(id, entity.records, length until length + (source.last + 1 - source.first))
+                append(file.text, source.first, source.last + 1).append('\n')
             }
             val representation = "#$next=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#${solid.id}),#${context.id});"
             entities[next] = StepEntity(
@@ -113,27 +115,28 @@ object StepSplit {
         return text
     }
 
-    /** [from] and every instance they refer to, through any depth. */
-    private fun closure(file: StepFile, from: List<Int>): Set<Int> {
-        val seen = HashSet<Int>()
-        val waiting = ArrayDeque(from)
+    /** [from] and every instance they refer to, through any depth, added to [seen]: those already in it are not followed again. */
+    private fun reach(file: StepFile, from: IntArray, seen: Ids) {
+        val waiting = Waiting(from)
         while (waiting.isNotEmpty()) {
-            val id = waiting.removeLast()
+            val id = waiting.take()
             if (!seen.add(id)) continue
             val entity = file.entities[id] ?: throw StepException("#$id is referred to but not in the file")
             entity.records.values.forEach { attributes -> attributes.forEach { references(it, waiting) } }
         }
-        return seen
     }
 
-    private fun references(value: StepValue, into: ArrayDeque<Int>) {
+    private fun references(value: StepValue, into: Waiting) {
         when (value) {
-            is StepValue.Reference -> into.addLast(value.id)
+            is StepValue.Reference -> into.put(value.id)
             is StepValue.Items -> value.values.forEach { references(it, into) }
             is StepValue.Typed -> references(value.value, into)
             else -> Unit
         }
     }
+
+    /** The instance [style] colours. */
+    private fun styledItem(style: StepEntity): Int? = StepStyles.attributesOf(style).getOrNull(ITEM)?.let(::referenceOf)
 
     private fun referenceOf(value: StepValue): Int? = (value as? StepValue.Reference)?.id
 
@@ -149,6 +152,94 @@ object StepSplit {
 
     /** An assembly usage's used definition, after its id, name, description and the assembly's definition. */
     private const val USED = 4
+}
+
+/**
+ * Instance numbers, each once, held as numbers: a solid's own file gathers every instance it is made of, tens of
+ * thousands for a cast part, and a set of boxed numbers made one object for each and a table entry besides.
+ */
+private class Ids {
+    private var slots = IntArray(FIRST_ROOM) { NONE }
+    private var size = 0
+
+    /** Adds [id]: false where it was held already. */
+    fun add(id: Int): Boolean {
+        if ((size + 1) * LOAD_DENOMINATOR > slots.size * LOAD_NUMERATOR) grow()
+        return put(slots, id).also { if (it) size++ }
+    }
+
+    operator fun contains(id: Int): Boolean {
+        var at = slotOf(id, slots.size)
+        while (true) {
+            val held = slots[at]
+            if (held == NONE) return false
+            if (held == id) return true
+            at = (at + 1) and (slots.size - 1)
+        }
+    }
+
+    /** Every number held, lowest first. */
+    fun sorted(): IntArray {
+        val out = IntArray(size)
+        var next = 0
+        slots.forEach { if (it != NONE) out[next++] = it }
+        return out.also { it.sort() }
+    }
+
+    private fun grow() {
+        val larger = IntArray(slots.size * 2) { NONE }
+        slots.forEach { if (it != NONE) put(larger, it) }
+        slots = larger
+    }
+
+    private fun put(into: IntArray, id: Int): Boolean {
+        var at = slotOf(id, into.size)
+        while (true) {
+            val held = into[at]
+            if (held == id) return false
+            if (held == NONE) {
+                into[at] = id
+                return true
+            }
+            at = (at + 1) and (into.size - 1)
+        }
+    }
+
+    /** The slot [id] is looked for from in a table of [room] slots, a power of two: the top bits of its product with [SPREAD]. */
+    private fun slotOf(id: Int, room: Int): Int = (id * SPREAD) ushr (room.countLeadingZeroBits() + 1)
+
+    private companion object {
+        // No instance is numbered below nothing.
+        const val NONE = -1
+        const val FIRST_ROOM = 256
+
+        // Held no more than half full, so a number is found within a few slots.
+        const val LOAD_NUMERATOR = 1
+        const val LOAD_DENOMINATOR = 2
+
+        // An odd multiplier that spreads numbers written one after another over the table (Fibonacci hashing).
+        const val SPREAD = -0x61c88647
+    }
+}
+
+/** Instance numbers waiting to be followed, the last put the first taken. */
+private class Waiting(from: IntArray) {
+    private var held = from.copyOf(maxOf(from.size, FIRST_ROOM))
+    private var size = from.size
+
+    fun isNotEmpty(): Boolean = size > 0
+
+    /** The number put last, taken off. */
+    fun take(): Int = held[--size]
+
+    fun put(id: Int) {
+        if (size == held.size) held = held.copyOf(size * 2)
+        held[size++] = id
+    }
+
+    private companion object {
+        const val FIRST_ROOM = 64
+    }
 }
 
 /**

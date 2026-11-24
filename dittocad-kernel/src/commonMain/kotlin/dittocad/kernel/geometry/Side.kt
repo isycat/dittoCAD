@@ -134,7 +134,7 @@ internal class CarriedSide(surface: BSplineSurface, side: Side, private val stri
     /** The surface laid and raised, made finer across until the strip holds rows enough, and each row's share of the move. */
     private val ready: Pair<BSplineSurface, List<Double>>? by lazy {
         val raised = generateSequence(laying.first) { s ->
-            s.takeIf { it.knotsU.distinct().size == 2 && it.degreeU < LEAST_DEGREE }?.raisedAcross()
+            s.takeIf { it.degreeU < LEAST_DEGREE && it.clampedU }?.raisedAcross()
         }.last().let { across ->
             // A side one piece of a low degree along, as a ruled face's straight line, cannot bend as a moved face's edge
             // does: raised along it first, its pieces made finer then follow the edge as near as they need.

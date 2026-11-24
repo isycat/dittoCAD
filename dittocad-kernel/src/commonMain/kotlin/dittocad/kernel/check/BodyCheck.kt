@@ -58,6 +58,10 @@ object CheckWork {
     /** How many edges have been held against the others of their face, to find the pairs that might cross. */
     var edges: Long = 0L
         internal set
+
+    /** How many faces have had the area their loops bound worked out in full, to see that they bound some. */
+    var areas: Long = 0L
+        internal set
 }
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
@@ -453,10 +457,18 @@ object BodyCheck {
      * less than nothing: every edge of such a face can be used rightly and lie on it, and the solid's volume still be
      * wrong. Where the surface is a formula the area is integrated; where its points are found by a search, as a
      * B-spline's, the integral would cost more than all the rest of the check, and the area is read in the surface's
-     * parameters from a few points of each edge. A searched surface that closes to a point is not asked.
+     * parameters from a few points of each edge. A searched surface that closes to a point is not asked, nor a face a
+     * rough sum shows bounds more than nothing ([boundsClearlyMoreThan]).
      */
     private fun boundedArea(face: Face): Double? = when {
-        !face.surface.isSearched -> face.boundedArea()
+        // A face that bounds more than nothing, as a rough sum tells beyond doubt, has nothing to find.
+        !face.surface.isSearched -> if (outcomeOf { face.boundsClearlyMoreThan(0.0) }.orNull() ==
+            true
+        ) {
+            null
+        } else {
+            face.boundedArea().also { CheckWork.areas++ }
+        }
         face.surface.closings().isNotEmpty() -> null
         else -> outcomeOf { face.parameterArea() }.orNull()
     }

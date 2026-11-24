@@ -430,7 +430,10 @@ internal object Wedges {
         val chain = rounds.flatMap { it.chain }.toSet()
         val rails = rounds.flatMap(Round::rails).toSet()
         val neighbours = facesOfEdges(body)
-        return body.faces.filter { it.name in chain }.flatMap { face ->
+        // A piece of the chain not among [rounds], as one that rounded an edge of a fillet taken off with it, is not put
+        // back: what it ran along says nothing of what crosses the rest.
+        val back = rounds.mapTo(HashSet()) { it.face }
+        return body.faces.filter { it.name in chain && (it.name in back || it.surface is Sphere) }.flatMap { face ->
             face.edges.filter { it !in rails }.flatMap { edge -> neighbours[edge].orEmpty() }
         }.filter { it.name !in chain && it.surface !is Plane }.distinct().map { face ->
             val cylinder = face.surface as? Cylinder

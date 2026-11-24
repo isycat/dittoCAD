@@ -73,8 +73,11 @@ private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
     private val along = touches.filter { it.directions.isNotEmpty() }.takeIf { it.isNotEmpty() }
         ?.let { touchingBranches(meeting, it, region) }.orEmpty()
 
-    /** Whether [seed] lies on a curve the surfaces touch along, which is followed as one of those. */
-    fun holds(seed: Found.Seed): Boolean = along.any { it.passesWithin(seed.point, seed.radius) }
+    /**
+     * Whether [seed] lies on a curve the surfaces touch along, which is followed as one of those: beside one, or nearer
+     * its touching point than its caps reach, where the curve runs nowhere else.
+     */
+    fun holds(seed: Found.Seed): Boolean = along.any { it.passesWithin(seed.point, seed.radius) || it.nearTouch(seed.point) }
 
     /**
      * All the surfaces share: these with the [plain] branches and the [level] curves they touch along, and the points of
@@ -270,6 +273,7 @@ private class Cover(
     private val soughtPast = past?.let { minOf(margin, maxOf(it, margin * NEAR_JUMP)) } ?: margin
     private var visited = 0
     private val walks = Marcher(meeting, region)
+    private val tubes = TubePair.of(a, b)
 
     /** Whether a seed lies on a branch followed already, which no one need ask whether it is followed as far as. */
     var passed: (Found.Seed) -> Boolean = { false }
@@ -299,13 +303,21 @@ private class Cover(
         val (alongU, alongV) = stretches(base.breaksU, base.degreeU) to stretches(base.breaksV, base.degreeV)
         val seed = { from: Vec2, radius: Double -> seeded(formed, surface, from, radius) }
         val within = Sheet(surface::point, surface::normal, bendFrom(surface) { it }, seed)
-        // Each patch's corners are mostly its neighbours' too: the surface is asked once at each.
-        val net = HashMap<Vec2, Vec3>()
-        val corner = { u: Double, v: Double -> Vec2(u, v).let { uv -> net.getOrPut(uv) { surface.point(uv) } } }
-        val inside = alongU.flatMap { (fromU, toU) ->
-            alongV.flatMap { (fromV, toV) ->
+        // Each patch's corners are mostly its neighbours' too: the surface is asked once at each, kept by its place each way.
+        val (endsU, endsV) = StretchEnds(alongU) to StretchEnds(alongV)
+        val net = arrayOfNulls<Vec3>(endsU.count * endsV.count)
+
+        // A function, not a lambda: a lambda's parameters were boxed at every corner asked.
+        fun corner(k: Int, l: Int): Vec3 =
+            net[k * endsV.count + l] ?: surface.point(Vec2(endsU[k], endsV[l])).also { net[k * endsV.count + l] = it }
+        val inside = alongU.indices.flatMap { a ->
+            alongV.indices.flatMap { b ->
+                val fromU = endsU.from[a]
+                val toU = endsU.to[a]
+                val fromV = endsV.from[b]
+                val toV = endsV.to[b]
                 val corners = Corners(corner(fromU, fromV), corner(toU, toV), corner(fromU, toV), corner(toU, fromV))
-                patch(formed, surface, within, Vec2(fromU, fromV) to Vec2(toU, toV), corners)
+                patch(formed, surface, within, Vec2(endsU[fromU], endsV[fromV]) to Vec2(endsU[toU], endsV[toV]), corners)
             }
         }
         val borders = listOfNotNull(
@@ -711,12 +723,15 @@ private class Cover(
         val ka = a.bendAbout(centre, radius)
         val kb = b.bendAbout(centre, radius)
         val flat = radius * max(ka, kb) <= FLAT
-        val spread = PI * (ka + kb) * radius
         val (normalA, normalB) = a.gradient(centre) to b.gradient(centre)
-        val angle = acos((normalA dot normalB).coerceIn(-1.0, 1.0))
-        val crossing = flat && angle > spread && angle < PI - spread
+        // Two tubes are told apart, or crossing, by how their spines' squared distances differ where they lie close beside each other.
+        val squares = tubes?.at(centre, radius)
+        val crossing = crosses(normalA to normalB, ka to kb, radius) || squares?.normal?.let { level ->
+            crosses(normalA to level, ka to squares.bendOfLevel, radius) || crosses(normalB to level, kb to squares.bendOfLevel, radius)
+        } == true
         val level = flat && level(toA to toB, normalA to normalB, ka + kb, radius)
         return when {
+            squares?.clear == true -> emptyList()
             crossing -> listOf(Found.Crossing(box))
             flat && apart(toA to toB, normalA to normalB, ka + kb, radius) -> emptyList()
             radius <= closing && (a.closesWithin(centre, radius) || b.closesWithin(centre, radius)) -> throughClosing(centre)
@@ -726,6 +741,17 @@ private class Cover(
             radius <= smallest -> listOfNotNull(Found.Unresolved(centre).takeIf { meeting.beyond(centre) <= radius })
             else -> halves(box).flatMap { cell(it, soughtBelow(level, radius, sought)) }
         }
+    }
+
+    /**
+     * Whether two surfaces, their unit [normals] at a cell's centre and bending by no more than [bends] within its
+     * [radius], are both nearly flat in it and cross there: their normals' spreads cannot close the angle between them.
+     */
+    private fun crosses(normals: Pair<Vec3, Vec3>, bends: Pair<Double, Double>, radius: Double): Boolean {
+        val (ka, kb) = bends
+        val spread = PI * (ka + kb) * radius
+        val angle = acos((normals.first dot normals.second).coerceIn(-1.0, 1.0))
+        return radius * max(ka, kb) <= FLAT && angle > spread && angle < PI - spread
     }
 
     /**
@@ -1015,7 +1041,8 @@ internal class Marcher(private val meeting: Meeting, private val region: Aabb, p
         // proven ([ends]), and the halvings alone stop short of it by up to half again.
         val halvings = generateSequence(reach * FIRST_STEP) { it / 2 }.take(MAX_HALVINGS).takeWhile { it > shortest }
         return (if (shortest > 0.0) halvings + shortest else halvings).filter { length ->
-            length * (a.bendAbout(here, length) { outA } + b.bendAbout(here, length) { outB }) <= PIECE_BEND * sine
+            val bends = a.bendAbout(here, length) { outA } to b.bendAbout(here, length) { outB }
+            length * (bends.first + bends.second) <= PIECE_BEND * sine || meeting.mayStepOnLevel(here, length, bends)
         }.firstNotNullOfOrNull { length ->
             // A projection that lands back where the walk stands, as onto a crease it cannot pass, is no step.
             // Each step goes on from the parameters the last had, along the sheet of each surface the walk is on.

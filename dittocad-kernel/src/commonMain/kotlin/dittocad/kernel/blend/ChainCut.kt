@@ -26,9 +26,10 @@ import kotlin.math.abs
  * What blends along a chain of edges that run on smoothly into each other cut away, as one solid: each edge's section
  * ([VaryingSection]) carried along its own stretch, from the plane of the section where it meets the edge before to
  * the one where it meets the edge after, the two stretches sharing that section's corners and edges, so no face of
- * the cutter ends where the next begins. The section's sides stand on its contacts square to the faces, out to a lift
- * that leaves the faces' corner inside it at every place, and it is closed across from one side's far end to the
- * other's. A chain that closes on itself has no ends; an open one ends in the planes of its sections at [ends], each
+ * the cutter ends where the next begins. The section's sides stand on its contacts square to the chord between them,
+ * out to a lift that leaves the faces' corner inside it at every place, and it is closed across from one side's far end
+ * to the other's. Square to the faces they would turn as fast as the faces do, and past a round smaller than the lift
+ * they would meet at its core. A chain that closes on itself has no ends; an open one ends in the planes of its sections at [ends], each
  * the parameter of its end piece's path there, past its edge's end where the cut runs on into the open.
  */
 internal class ChainCut(
@@ -158,10 +159,13 @@ internal class ChainCut(
         val seam = leaving.edges.firstOrNull { edge ->
             entering.edges.any { it === edge } && (edge.startVertex === vertex || edge.endVertex === vertex)
         } ?: return start
-        val along = seam.curve.derivative(if (seam.startVertex === vertex) seam.start else seam.end).normalized()
-        val across = (along cross leaving.normalAt(vertex.position)).normalized()
         val contact = if (leaving === piece.first) piece.onFirst else piece.onSecond
-        val off = { t: Double -> (contact.point(t) - vertex.position) dot across }
+        val off = { t: Double ->
+            val p = contact.point(t)
+            val at = seam.curve.parameter(p)
+            val foot = seam.curve.point(at)
+            (p - foot) dot (seam.curve.derivative(at) cross leaving.normalAt(foot)).normalized()
+        }
         return (0 until SETTLING).fold(start) { t, _ ->
             val step = SETTLING_STEP * (1.0 + abs(t))
             val rate = (off(t + step) - off(t - step)) / (2 * step)
@@ -185,12 +189,12 @@ internal class ChainCut(
     private val kind: String get() = if (pieces.first().radius != null) "fillet" else "chamfer"
 
     /**
-     * The cutter at the least lift, doubling from the blend's size, that clears every section's corner. Refused where
-     * none does, or where two stretches' sections do not meet where one runs on into the next.
+     * The cutter at the one lift that clears every section's corner. Refused where its sides fold, or where two
+     * stretches' sections do not meet where one runs on into the next.
      */
     fun cutter(): Body {
         val lift = lift()
-        val curves = stretches.map { curves(it, checkNotNull(it.piece.lifted(lift))) }
+        val curves = stretches.map { curves(it, it.piece.lifted(lift, it.low..it.high)) }
         requireMeeting(curves)
         // The chain's sections: where it starts, between each two stretches, and where it ends.
         val (first, last) = stretches.first() to stretches.last()
@@ -224,18 +228,45 @@ internal class ChainCut(
         return listOf(start, end).map { (plane, edges, name) -> Face(plane, true, listOf(closedLoop(edges, plane, true)), name) }
     }
 
-    /** The least lift, doubling from the blend's size, that clears every section's corner; refused where none does. */
-    private fun lift(): Double = generateSequence(pieces.maxOf { it.size }) { it * 2 }.take(MAX_LIFTS).firstOrNull { lift ->
-        stretches.all { stretch ->
-            val lifted = stretch.piece.lifted(lift) ?: return@all false
-            (0..SAMPLES).all { i -> clears(stretch, stretch.low + (stretch.high - stretch.low) * i / SAMPLES, lifted) }
+    /**
+     * The lift at which every section's far side passes beyond the corner the two faces' tangents make in it by a quarter
+     * of the blend's size, and no less than that size: each side, square to the chord, then leaves both faces and the
+     * cutter holds the whole corner the blend takes off. Refused where a side does not leave its face, where the lifted
+     * curve runs back along its contact, as past a hollow rounded more tightly than the lift, or where the faces turn so
+     * far towards each other that their tangents do not cross ahead of the chord.
+     */
+    private fun lift(): Double {
+        val lift = stretches.maxOf { stretch -> samples(stretch).maxOf { t -> reach(stretch, t) } }.coerceAtLeast(pieces.maxOf { it.size })
+        val leaves = lift.isFinite() && stretches.all { stretch ->
+            val lifted = stretch.piece.lifted(lift, stretch.low..stretch.high)
+            samples(stretch).all { t -> leaves(stretch, t, lifted) }
         }
-    } ?: fail(
-        FailureKind.UNSUPPORTED_GEOMETRY,
-        "the faces beside the edges turn so far towards each other that the $kind's section cannot be carried along them",
-        pieces.map { it.edge.midpoint },
-        pieces.flatMap { listOf(it.first.name, it.second.name) }.distinct(),
-    )
+        return lift.takeIf { leaves } ?: fail(
+            FailureKind.UNSUPPORTED_GEOMETRY,
+            "the faces beside the edges turn so far towards each other that the $kind's section cannot be carried along them",
+            pieces.map { it.edge.midpoint },
+            pieces.flatMap { listOf(it.first.name, it.second.name) }.distinct(),
+        )
+    }
+
+    /** The parameters of [stretch] its sections are checked at, evenly spread. */
+    private fun samples(stretch: Stretch): List<Double> = (0..SAMPLES).map { stretch.low + (stretch.high - stretch.low) * it / SAMPLES }
+
+    /**
+     * How far out from the chord, square to it, the section's far side must lie at [t] to pass beyond the corner the
+     * faces' tangents make there by a quarter of the blend's size; infinite where the tangents do not cross ahead of it.
+     */
+    private fun reach(stretch: Stretch, t: Double): Double {
+        val piece = stretch.piece
+        val (one, other) = piece.onFirst.point(t) to piece.onSecond.point(t)
+        val (normal, otherNormal) = piece.first.normalAt(one).normalized() to piece.second.normalAt(other).normalized()
+        val out = piece.lifted(1.0, stretch.low..stretch.high).first.point(t) - one
+        // Where the tangents at the two contacts cross: from each contact along its face, square to its normal, in the section.
+        val along = (piece.path.derivative(t).normalized() cross normal).normalized()
+        val rate = (along dot otherNormal).takeIf { abs(it) > FOLDED } ?: return Double.POSITIVE_INFINITY
+        val corner = one + along * (((other - one) dot otherNormal) / rate)
+        return ((corner - one) dot out).takeIf { it > 0.0 }?.let { it + piece.size * CLEARANCE } ?: Double.POSITIVE_INFINITY
+    }
 
     /**
      * Where one stretch runs on into the next their sections, of [curves], must be one: a fillet's ball's are, and a
@@ -279,7 +310,7 @@ internal class ChainCut(
         val middle = (from + to) / 2
         val inside = (midOfBlend(stretch, curves, middle) + (curves[1].point(middle) + curves[2].point(middle)) * HALF) * HALF
         val sides = (0 until SIDES).map { k ->
-            val surface = between(curves[k], curves[k + 1])
+            val surface = between(curves[k], curves[k + 1], minOf(from, to)..maxOf(from, to))
             val at = (curves[k].point(middle) + curves[k + 1].point(middle)) * HALF
             val bounds = listOf(long[k], long[k + 1], across.first[k], across.second[k])
             face(surface, at, inside, bounds, FaceName("${stretch.name.value}.${SIDE_NAMES[k]}"))
@@ -292,13 +323,13 @@ internal class ChainCut(
     private fun edgeAlong(curve: Curve, from: Double, to: Double, enter: Vertex, leave: Vertex): Edge =
         if (from <= to) Edge(curve, from, to, enter, leave) else Edge(curve, to, from, leave, enter)
 
-    /** The surface between two of the section's curves: a plane between two parallel lines, else ruled. */
-    private fun between(one: Curve, other: Curve): Surface {
+    /** The surface between two of the section's curves over [span] of them: a plane between two parallel lines, else ruled. */
+    private fun between(one: Curve, other: Curve, span: ClosedFloatingPointRange<Double>): Surface {
         if (one is Line && other is Line && (one.direction cross other.direction).length <= PARALLEL) {
             val across = other.origin - one.origin
             return Plane(Frame.fromZ(one.origin, one.direction cross across, one.direction))
         }
-        return Ruled(one, other)
+        return Ruled(one, other, span)
     }
 
     /** A face of the cutter on [surface], its outward normal away from [inside], bounded by [edges]. */
@@ -346,24 +377,20 @@ internal class ChainCut(
         return centre + ((one + other) * HALF - centre).normalized() * checkNotNull(stretch.piece.radius)
     }
 
-    /**
-     * Whether the far side at [t] passes beyond the corner the two faces' tangents make in the section, by a quarter of
-     * the blend's size, each side leaving its face outward: the cutter then holds the whole corner the blend takes off.
-     */
-    private fun clears(stretch: Stretch, t: Double, lifted: Pair<Curve, Curve>): Boolean {
+    /** Whether at [t] each side of [stretch] leaves its face outward, its far curve of [lifted] running on the way its contact does. */
+    private fun leaves(stretch: Stretch, t: Double, lifted: Pair<Curve, Curve>): Boolean {
         val piece = stretch.piece
         val (one, other) = piece.onFirst.point(t) to piece.onSecond.point(t)
-        val (a, b) = lifted.first.point(t) to lifted.second.point(t)
-        val (up, otherUp) = (a - one).normalized() to (b - other).normalized()
-        val normal = piece.path.derivative(t).normalized()
-        if (1.0 + (up dot otherUp) <= FOLDED) return false
-        // Where the tangents at the two contacts cross: from each contact along its face, square to its normal.
-        val along = (normal cross up).normalized()
-        val rate = (along dot otherUp).takeIf { abs(it) > FOLDED } ?: return false
-        val corner = one + along * (((other - one) dot otherUp) / rate)
-        val chord = (b - a).normalized()
-        val away = ((a - one) - chord * ((a - one) dot chord)).normalized()
-        return ((a - corner) dot away) >= piece.size * CLEARANCE
+        val (normal, otherNormal) = piece.first.normalAt(one).normalized() to piece.second.normalAt(other).normalized()
+        return ((lifted.first.point(t) - one).normalized() dot normal) > FOLDED &&
+            ((lifted.second.point(t) - other).normalized() dot otherNormal) > FOLDED &&
+            !folds(piece.onFirst, lifted.first, t) && !folds(piece.onSecond, lifted.second, t)
+    }
+
+    /** Whether [lifted] off [contact] runs back the other way at [t], or all but stops: lifted past the face's hollow. */
+    private fun folds(contact: Curve, lifted: Curve, t: Double): Boolean {
+        val (on, off) = contact.derivative(t) to lifted.derivative(t)
+        return (on dot off) <= FOLDED * on.length * off.length.coerceAtLeast(on.length)
     }
 
     private companion object {
@@ -371,7 +398,6 @@ internal class ChainCut(
         const val SETTLING = 40
         const val SETTLING_STEP = 1e-7
         const val SETTLED = 1e-12
-        const val MAX_LIFTS = 5
         const val CLEARANCE = 0.25
         const val FOLDED = 0.05
         const val HALF = 0.5

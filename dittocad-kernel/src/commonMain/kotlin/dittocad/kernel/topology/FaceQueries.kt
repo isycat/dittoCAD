@@ -5,6 +5,7 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.ARC_PER_CHORD
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.ChordSide
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Closing
 import dittocad.kernel.geometry.Cone
@@ -180,7 +181,7 @@ private fun BSplineSurface.endsShortOf(derivatives: Pair<Vec3, Vec3>, uv: Vec2, 
 /** How many times the tolerance a point lies from a B-spline surface before it is no point of a face on it. */
 private const val OFF_SURFACE = 1000.0
 
-private val AXES = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+internal val AXES = listOf(Vec3.X, Vec3.Y, Vec3.Z)
 
 /** [rim] grown to hold each of [points] that lies outside it and on the face. */
 private fun Face.swollen(rim: Aabb, points: List<Vec3>): Aabb {
@@ -191,15 +192,6 @@ private fun Face.swollen(rim: Aabb, points: List<Vec3>): Aabb {
                 ?: (locate(point, Tolerance.DEFAULT) != Containment.OUTSIDE)
             )
     }.fold(rim, Aabb::including)
-}
-
-/** Where the torus turns back along [axis]: its highest and lowest points along it and the two saddles between. */
-private fun Torus.turningPoints(axis: Vec3): List<Vec3> {
-    val along = axis dot frame.z
-    val across = axis - frame.z * along
-    val u = atan2(across dot frame.y, across dot frame.x)
-    val v = atan2(along, across.length)
-    return listOf(Vec2(u, v), Vec2(u, v + PI), Vec2(u + PI, PI - v), Vec2(u + PI, -v)).map(::point)
 }
 
 /** Whether [p], near this face's surface, lies inside the face, on its boundary or outside it. */
@@ -568,7 +560,9 @@ private fun Curve.polylineSteps(from: Double, to: Double): Int = polylineSteps(t
 
 private fun Curve.polylineSteps(span: Double, from: Double, to: Double): Int = when (this) {
     is Line -> 1
-    is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot, is SectionAcross, is ConicalSpiral, is EasedSpine -> max(
+    is Circle, is Ellipse, is TorusSection, is MitreSeam, is NormalFoot, is ChordSide, is SectionAcross, is ConicalSpiral,
+    is EasedSpine,
+    -> max(
         MIN_ARC_STEPS,
         ceil(abs(span) / (PI / ARC_STEPS_PER_HALF_TURN)).toInt(),
     )

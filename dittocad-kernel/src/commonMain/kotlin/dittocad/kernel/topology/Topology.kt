@@ -75,19 +75,21 @@ class Vertex(val position: Vec3) {
 
 /**
  * How a face sums along an edge: on [surface], the face [outward] or not, the edge run [forward] or back, its area
- * [alone] or with its volume and moments.
+ * [alone] or with its volume and moments, in full or [rough]ly, as a check that asks only whether a face bounds any
+ * area sums it.
  */
-internal class Summing(val surface: Surface, val outward: Boolean, val forward: Boolean, val alone: Boolean) {
+internal class Summing(val surface: Surface, val outward: Boolean, val forward: Boolean, val alone: Boolean, val rough: Boolean = false) {
     /** Whether [other] sums the same: on this very surface, the same ways. */
     fun sameAs(other: Summing): Boolean =
-        surface === other.surface && outward == other.outward && forward == other.forward && alone == other.alone
+        surface === other.surface && outward == other.outward && forward == other.forward && alone == other.alone && rough == other.rough
 }
 
 /**
  * What a face summed along an edge, its `H` integrated from [base], and how far u runs along the edge, [sweep], where
  * the surface's own formula gives what a shift of base adds: `H` from another base differs by as much at every u.
+ * Summed roughly, how far two rules [spread] on it.
  */
-internal class EdgeSum(val base: Double, val sum: Integrals, val sweep: Double?)
+internal class EdgeSum(val base: Double, val sum: Integrals, val sweep: Double?, val spread: Integrals = Integrals.ZERO)
 
 /** Where an edge met [surface] at [tolerance], as [Edge.contactWith] keeps it. */
 internal class Contact(val surface: Surface, val tolerance: Tolerance, val found: CurveContact)
@@ -187,15 +189,21 @@ class Edge internal constructor(
     @Volatile
     private var sums: List<Pair<Summing, EdgeSum>> = emptyList()
 
+    // Rough sums kept apart, so as to push out none in full.
+    @Volatile
+    private var roughSums: List<Pair<Summing, EdgeSum>> = emptyList()
+
     /**
      * What a face summed along this edge as [summing] says, if one has: kept for the faces a move changes but leaves
      * this edge to, as the cone beside a face that moves, of a hundred edges, one of which moved.
      */
-    internal fun summed(summing: Summing): EdgeSum? = sums.firstOrNull { it.first.sameAs(summing) }?.second
+    internal fun summed(summing: Summing): EdgeSum? =
+        (if (summing.rough) roughSums else sums).firstOrNull { it.first.sameAs(summing) }?.second
 
     /** Keeps [sum] as what a face sums along this edge as [summing] says. Two threads may both keep one; either is the same. */
     internal fun keep(summing: Summing, sum: EdgeSum) {
-        sums = (sums.filterNot { it.first.sameAs(summing) } + (summing to sum)).takeLast(KEPT)
+        val kept = { all: List<Pair<Summing, EdgeSum>> -> (all.filterNot { it.first.sameAs(summing) } + (summing to sum)).takeLast(KEPT) }
+        if (summing.rough) roughSums = kept(roughSums) else sums = kept(sums)
     }
 
     /** Where the edge met the last few surfaces it was sought through ([contactWith]). */
@@ -218,22 +226,22 @@ class Edge internal constructor(
     /**
      * What the loop of [uses], this edge among them, adds to the area of a face on [surface] that faces [forward], as
      * [integrate] finds it: found once for that loop on that very surface, kept with each of its edges, and given
-     * again to every face that holds the same loop, as a face cut only in its outline holds its holes.
+     * again to every face that holds the same loop, as a face cut only in its outline holds its holes. With nothing to
+     * [integrate] it by, what was kept, or null.
      */
-    internal fun areaWithin(surface: Surface, forward: Boolean, uses: List<Coedge>, integrate: () -> Integrals): Integrals {
+    internal fun areaWithin(surface: Surface, forward: Boolean, uses: List<Coedge>, integrate: (() -> Integrals)?): Integrals? {
         val loop = uses.toSet()
         areas.firstOrNull { it.surface === surface && it.forward == forward && it.uses == loop }?.let {
             Kept.count()
             return it.area
         }
-        val found = LoopArea(surface, forward, loop, integrate())
+        val found = LoopArea(surface, forward, loop, (integrate ?: return null)())
         uses.forEach { use -> use.edge.areas = (use.edge.areas + found).takeLast(KEPT) }
         return found.area
     }
 
     /** The parameters strictly within this edge's span where its curve's height along [axis] has a local extreme. */
-    fun extremes(axis: Vec3): List<Double> =
-        if (curve.period == null) curve.extremes(axis, start, end) else withinSpan(curve.extremes(axis))
+    fun extremes(axis: Vec3): List<Double> = curve.extremes(axis, start, end)
 
     /** The parameters among [values], moved by whole periods, that lie strictly within this edge's span. */
     fun withinSpan(values: List<Double>): List<Double> {

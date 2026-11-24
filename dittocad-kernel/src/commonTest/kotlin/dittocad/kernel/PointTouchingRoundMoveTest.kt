@@ -1,6 +1,7 @@
 package dittocad.kernel
 
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.Finding
 import dittocad.kernel.check.boundedArea
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.smoothAlong
@@ -21,6 +22,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Message
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,15 +37,35 @@ import kotlin.test.assertTrue
  */
 class PointTouchingRoundMoveTest {
     @Test
-    fun aCornerPatchTouchingAMovedFaceAtAPointGoesWithTheBendsBesideIt() {
-        val body = network()
-        assertEquals(emptyList(), BodyCheck.findings(body).map { it.message }, "the network is sound")
+    fun aCornerPatchTouchingAMovedFaceAtAPointGoesWithTheBendsBesideIt() = movesWithTheBends(CUBIC)
+
+    /** The bends and the corner patch written as quadratic pieces across, as a file's rounds may be. */
+    @Test
+    fun aCornerPatchOfQuadraticPiecesGoesWithTheBendsBesideIt() = movesWithTheBends(QUADRATIC)
+
+    /**
+     * A bend written a little off the edge it shares with the corner patch, which lies on that edge, as a file's round
+     * may be: moved, the edge stays on the corner patch, and lies no further off the bend than it did.
+     */
+    @Test
+    fun anEdgeOnTheCornerPatchAndLooseOffTheBendStaysOnThePatch() = movesWithTheBends(QUADRATIC, loose = LOOSE)
+
+    private fun movesWithTheBends(shape: Shape, loose: Double = 0.0) {
+        val body = network(shape, loose)
+        val was = BodyCheck.findings(body)
+        assertEquals(if (loose == 0.0) emptyList() else listOf(BEND_X), was.flatMap { it.faces }.distinct(), "the network is sound")
         val top = body.faces.single { it.name == TOP }
         listOf(MOVE, -MOVE).forEach { by ->
             val what = "moved $by:"
             val moved = Shells.moveFace(body, TOP, by).orThrow()
-            assertEquals(emptyList(), BodyCheck.findings(moved).map { it.message }, "$what the body is sound")
-            val grown = checkedProperties(moved).volume - checkedProperties(body).volume
+            val found = BodyCheck.findings(moved)
+            val lengths = { finding: Finding -> finding.said.sizes.mapNotNull { (it as? Message.Size.Length)?.millimetres } }
+            found.zip(was).forEach { (now, before) ->
+                assertTrue(lengths(now).zip(lengths(before)).all { (a, b) -> a <= b * 2 }, "$what no looser: ${now.message}")
+            }
+            // A loose body's check finds its loose edge, and only its volume is read.
+            val volume = { b: Body -> if (loose == 0.0) checkedProperties(b).volume else b.properties.volume }
+            val grown = volume(moved) - volume(body)
             val share = top.boundedArea() * by
             val most = body.faces.filter { it.name in CARRIED }.sumOf { it.boundedArea() } * abs(by) + abs(share)
             assertTrue(grown * by > 0.0 && abs(grown) >= abs(share) * SHARE && abs(grown) <= most, "$what volume grew by $grown")
@@ -72,11 +94,11 @@ class PointTouchingRoundMoveTest {
     /**
      * The network: a top [SIDE] square at [HIGH], written as a flat B-spline, its two edges at x = [SIDE] and y = [SIDE]
      * bent down by a cubic that leaves it level and arrives [BEND] out and [BEND] down, leaning [LEAN] out, not an arc of
-     * a circle. The corner patch is the sum of the two bends' edges at the corner, so it runs along each smoothly and
+     * a circle, written as [shape] says. The corner patch is the sum of the two bends' edges at the corner, so it runs along each smoothly and
      * touches the top only there; its far edges lie on the upright walls at x and y = [SIDE] + [BEND], which meet the
      * bends at a crease. Its walls at x = 0 and y = 0 and its floor are flat.
      */
-    private fun network(): Body {
+    private fun network(shape: Shape, loose: Double): Body {
         val low = HIGH - BEND
         val out = SIDE + BEND
         val v = { x: Double, y: Double, z: Double -> Vertex(Vec3(x, y, z)) }
@@ -95,18 +117,18 @@ class PointTouchingRoundMoveTest {
         val kg = v(out, out, 0.0)
         // The bend's profile, from the top's edge out and down: how far out and how high, as a cubic's points.
         val profile = listOf(Vec2(0.0, HIGH), Vec2(PULL, HIGH), Vec2(BEND - PULL * LEAN, low + PULL), Vec2(BEND, low))
-        val bendOut = { at: Vec3, way: Vec3 -> cubic(profile.map { at + way * it.x + Vec3.Z * (it.y - at.z) }) }
+        val bendOut = { at: Vec3, way: Vec3 -> shape.curve(profile.map { at + way * it.x + Vec3.Z * (it.y - at.z) }) }
         val edges = listOf(
             line(o, a), line(a, c), line(c, b), line(b, o),
-            edge(bendOut(b.position, Vec3.Y), b, b1), edge(bendOut(c.position, Vec3.Y), c, c1), line(b1, c1),
-            edge(bendOut(a.position, Vec3.X), a, a2), edge(bendOut(c.position, Vec3.X), c, c2), line(a2, c2),
-            edge(cubic(profile.map { Vec3(out, SIDE + it.x, it.y - BEND) }), c2, k),
-            edge(cubic(profile.map { Vec3(SIDE + it.x, out, it.y - BEND) }), c1, k),
+            shape.edge(bendOut(b.position, Vec3.Y), b, b1), shape.edge(bendOut(c.position, Vec3.Y), c, c1), line(b1, c1),
+            shape.edge(bendOut(a.position, Vec3.X), a, a2), shape.edge(bendOut(c.position, Vec3.X), c, c2), line(a2, c2),
+            shape.edge(shape.curve(profile.map { Vec3(out, SIDE + it.x, it.y - BEND) }), c2, k),
+            shape.edge(shape.curve(profile.map { Vec3(SIDE + it.x, out, it.y - BEND) }), c1, k),
             line(k, kg), line(kg, a2g), line(a2g, a2), line(kg, b1g), line(b1g, b1),
             line(og, o), line(b1g, og), line(a2g, og),
         )
         val loop = { at: List<Vertex> -> loopOf(edges, at) }
-        val (flatTop, bendX, bendY, corner) = patches(profile)
+        val (flatTop, bendX, bendY, corner) = patches(profile, shape, loose)
         val face = { surface: Surface, outward: Vec3, name: FaceName, at: List<Vertex> ->
             Face(surface, surface.normal(Vec2(HALF, HALF)) dot outward > 0.0, listOf(loop(at)), name)
         }
@@ -127,19 +149,29 @@ class PointTouchingRoundMoveTest {
 
     /**
      * The top, the bends along x and y = [SIDE] and the corner patch, as B-splines: the bends extruded from [profile], the
-     * corner patch the sum of their profiles.
+     * corner patch the sum of their profiles, each across as [shape] says.
      */
-    private fun patches(profile: List<Vec2>): List<BSplineSurface> {
-        val cubicKnots = List(4) { 0.0 } + List(4) { 1.0 }
+    private fun patches(profile: List<Vec2>, shape: Shape, loose: Double): List<BSplineSurface> {
+        val (degree, cubicKnots) = shape.degree to shape.knots
         val lineKnots = listOf(0.0, 0.0, 1.0, 1.0)
         val ends = listOf(0.0, SIDE)
         return listOf(
             BSplineSurface(1, 1, lineKnots, lineKnots, ends.map { x -> ends.map { y -> Vec3(x, y, HIGH) } }),
-            BSplineSurface(3, 1, cubicKnots, lineKnots, profile.map { p -> ends.map { y -> Vec3(SIDE + p.x, y, p.y) } }),
-            BSplineSurface(1, 3, lineKnots, cubicKnots, ends.map { x -> profile.map { p -> Vec3(x, SIDE + p.x, p.y) } }),
+            // [loose] pushes the bend's inner point at the corner's end out along its slope: its edges at the top and the
+            // foot stay on it, the one with the corner patch lies off it.
             BSplineSurface(
-                3,
-                3,
+                degree,
+                1,
+                cubicKnots,
+                lineKnots,
+                profile.mapIndexed { i, p ->
+                    ends.map { y -> Vec3(SIDE + p.x, y, p.y) + if (i == 2 && y == SIDE) Vec3(loose, 0.0, loose) else Vec3.ZERO }
+                },
+            ),
+            BSplineSurface(1, degree, lineKnots, cubicKnots, ends.map { x -> profile.map { p -> Vec3(x, SIDE + p.x, p.y) } }),
+            BSplineSurface(
+                degree,
+                degree,
                 cubicKnots,
                 cubicKnots,
                 profile.map { p ->
@@ -158,9 +190,12 @@ class PointTouchingRoundMoveTest {
         },
     )
 
-    private fun cubic(points: List<Vec3>): Curve = BSplineCurve(3, List(4) { 0.0 } + List(4) { 1.0 }, points)
+    /** How a bend is written across: a B-spline of [degree] over [knots], each piece's curve and edge so too. */
+    private class Shape(val degree: Int, val knots: List<Double>) {
+        fun curve(points: List<Vec3>): Curve = BSplineCurve(degree, knots, points)
 
-    private fun edge(curve: Curve, from: Vertex, to: Vertex): Edge = Edge(curve, 0.0, 1.0, from, to)
+        fun edge(curve: Curve, from: Vertex, to: Vertex): Edge = Edge(curve, knots.first(), knots.last(), from, to)
+    }
 
     private fun line(from: Vertex, to: Vertex): Edge {
         val chord = to.position - from.position
@@ -183,6 +218,15 @@ class PointTouchingRoundMoveTest {
         /** How much of the top's own share of the volume a move at least makes: the faces carried only add to it. */
         const val SHARE = 0.99
         const val NEAR = 1e-6
+
+        /** How far a bend's control point is put off the edge it shares with the corner patch: a few times the resolution. */
+        const val LOOSE = 5e-7
+
+        /** One cubic across. */
+        val CUBIC = Shape(3, List(4) { 0.0 } + List(4) { 1.0 })
+
+        /** Two quadratic pieces across, the same four control points. */
+        val QUADRATIC = Shape(2, listOf(0.0, 0.0, 0.0, HALF, 1.0, 1.0, 1.0))
 
         val TOP = FaceName("top")
         val BEND_X = FaceName("bend +x")

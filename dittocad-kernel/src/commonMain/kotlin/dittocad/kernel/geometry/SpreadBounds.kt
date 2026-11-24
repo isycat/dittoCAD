@@ -27,7 +27,13 @@ internal object SpreadWork {
 }
 
 /** The places in [Basis.samples] from one end of [piece] to the other, both counted. */
-internal fun Basis.endsAsRange(piece: Int): IntRange = endsOf(piece).let { (low, high) -> low..high }
+internal fun Basis.endsAsRange(piece: Int): IntRange = lowEnd(piece)..highEnd(piece)
+
+/** The place in [Basis.samples] of the end of [piece] at its low parameter. */
+internal fun Basis.lowEnd(piece: Int): Int = piece * perPiece
+
+/** The place in [Basis.samples] of the end of [piece] at its high parameter. */
+internal fun Basis.highEnd(piece: Int): Int = (piece + 1) * perPiece
 
 // Each neighbour's place in turn round a point of the spread.
 internal const val ON_ALONG_U = 0
@@ -52,16 +58,30 @@ private const val AROUND = 4
  * a point beside the flank was a search to start, modelled and passed over, about sixteen to each point asked. Read
  * again from the neighbours for each point asked, the triangles were then the most of the search.
  */
-internal class SpreadFans(private val basisU: Basis, private val basisV: Basis) {
+internal class SpreadFans(
+    private val basisU: Basis,
+    private val basisV: Basis,
+    private val lay: (i: Int, j: Int, rows: IntRange, columns: IntRange) -> DoubleArray,
+) {
     // Laid out by whichever thread asks first: two that ask at once lay out the same numbers.
     private val known = arrayOfNulls<PieceFans>(basisU.pieces.size * basisV.pieces.size)
 
-    /** The parts beside the points of piece [at], `[a * pieces along v + b]`, each laid out by [lay] when first asked. */
-    fun of(at: Int, lay: (Int, Int) -> DoubleArray): PieceFans = known[at] ?: run {
+    /**
+     * The parts beside the points of piece [at], `[a * pieces along v + b]`, each laid out by [lay] when first asked,
+     * given the rows and the columns of the piece.
+     */
+    fun of(at: Int): PieceFans = known[at] ?: run {
         val (rows, columns) = basisU.endsAsRange(at / basisV.pieces.size) to basisV.endsAsRange(at % basisV.pieces.size)
         val wide = columns.last - columns.first + 1
         val numbers = DoubleArray((rows.last - rows.first + 1) * wide * FAN_STRIDE)
-        for (i in rows) for (j in columns) lay(i, j).copyInto(numbers, ((i - rows.first) * wide + j - columns.first) * FAN_STRIDE)
+        for (i in rows) {
+            for (j in columns) {
+                lay(i, j, rows, columns).copyInto(
+                    numbers,
+                    ((i - rows.first) * wide + j - columns.first) * FAN_STRIDE,
+                )
+            }
+        }
         val count = rows.last - rows.first + 1
         val reaches = DoubleArray(count) { row -> (0 until wide).maxOf { numbers[(row * wide + it) * FAN_STRIDE + REACH_AT] } }
         PieceFans(numbers, rows.first, columns.first, wide, reaches, columnBoxes(numbers, count, wide)).also { known[at] = it }

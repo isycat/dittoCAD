@@ -10,14 +10,21 @@ import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Ruled
 import dittocad.kernel.geometry.SetbackPatch
 import dittocad.kernel.geometry.Sphere
+import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.curvatureBound
+import dittocad.kernel.geometry.ends
+import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
- * A box holding the whole face: its bounds, or for a pipe's face those grown by its widest ball, and for a set-back
- * corner's its patch's own box. A file's face whose edges stray off its surface reaches that much past them
+ * A box holding the whole face: its bounds, or for a pipe's face those grown by its widest ball and brought in to the
+ * face where its reach is known ([spanAlong]), and for a set-back corner's its patch's own box. A file's face whose edges stray off its surface reaches that much past them
  * ([Face.reach]): a cylinder's fitted edges 1.6 µm inside its bulge leave the bulge outside their box.
  */
 internal fun extentOf(face: Face): Aabb = with(face) {
@@ -28,7 +35,8 @@ internal fun extentOf(face: Face): Aabb = with(face) {
             val widest = edges.flatMap { edge -> listOf(edge.start, edge.end, (edge.start + edge.end) / 2).map(edge.curve::point) }
                 .maxOf { shape.radiusAt(shape.spine.parameter(it)) }
             val swollen = Vec3(widest, widest, widest).let { swell -> Aabb(bounds.min - swell * 2.0, bounds.max + swell * 2.0) }
-            pipeBox(shape)?.intersection(swollen) ?: swollen
+            val loose = pipeBox(shape)?.intersection(swollen) ?: swollen
+            closeBox(loose).intersection(loose)
         }
         is SetbackPatch -> shape.box
     }
@@ -47,17 +55,86 @@ private fun Face.pipeBox(pipe: Pipe): Aabb? {
     val spine = pipe.spine
     val bend = spine.curvatureBound()
     if (spine.period != null || !bend.isFinite()) return null
-    val us = edges.flatMap { edge ->
-        (0..PIPE_EDGE_SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / PIPE_EDGE_SAMPLES) }
-    }
-        .map { pipe.parameters(it).x }
-    val (from, to) = us.min() to us.max()
+    val (from, to) = spanOf(pipe)
     val along = (0..PIPE_SPINE_SAMPLES).map { spine.point(from + (to - from) * it / PIPE_SPINE_SAMPLES) }
     val stray = along.zipWithNext().maxOf { (a, b) -> (a.distanceTo(b) * ARC_PER_CHORD).let { bend * it * it / 8 } }
     val widest = maxOf(pipe.radiusAt(from), pipe.radiusAt(to), pipe.law?.largest ?: 0.0)
     return Aabb.of(along).grown(widest + stray)
 }
 
+/**
+ * Whether the face's [extent] reaches no further than the face itself does along each axis, and its reach along any
+ * other is known ([spanAlong]): on a surface met by formulas, a ruled surface, or a pipe of one radius.
+ */
+internal val Face.closelyBoxed: Boolean get() = surface.let { !it.isSearched || it is Ruled || (it is Pipe && !it.varies) }
+
+/**
+ * How far along [axis], a unit direction, the face reaches either way. A face is highest and lowest along an axis on its
+ * edges or where its normal lies along the axis: nowhere else on a plane, a cylinder or a ruled surface, whose points
+ * of a normal along any axis run on in a line to the edges at one height; at a cone's apex, a sphere's two poles about
+ * the axis and a torus's turning points; and on a pipe of one radius at its [crests]. Null where that is not known but
+ * by a search of the face.
+ */
+internal fun Face.spanAlong(axis: Vec3): ClosedFloatingPointRange<Double>? {
+    val crests = when (val shape = surface) {
+        is Plane, is Cylinder, is Ruled -> emptyList()
+        is Cone -> shape.ends().map { it.point }
+        is Sphere -> listOf(shape.frame.origin + axis * shape.radius, shape.frame.origin - axis * shape.radius)
+        is Torus -> shape.turningPoints(axis)
+        is Pipe -> crests(shape, axis) ?: return null
+        is BSplineSurface, is OffsetSurface, is SetbackPatch -> return null
+    }
+    val rim = edges.flatMap { edge ->
+        listOf(edge.startVertex.position, edge.endVertex.position) + edge.extremes(axis).map(edge.curve::point)
+    }
+    val heights = (rim + crests.filter { locate(it, Tolerance.DEFAULT) != Containment.OUTSIDE }).map { it dot axis }
+    return if (heights.isEmpty()) null else (heights.min() - reach)..(heights.max() + reach)
+}
+
+/**
+ * The points of a pipe of one radius where its normal lies along [axis]: its normals are square to the spine, each
+ * from the spine's point out to the surface, so they lie at a turn of the spine's height along the axis, the radius
+ * either way along it, over the face's span of the spine. Null where the pipe's radius varies, its normals leaning
+ * along the spine, or its spine may run level along the axis over a stretch, as one in a plane square to it does, and
+ * turns nowhere that can be listed.
+ */
+private fun Face.crests(pipe: Pipe, axis: Vec3): List<Vec3>? {
+    if (pipe.varies) return null
+    val spine = pipe.spine
+    val (from, to) = spine.period?.let { 0.0 to it } ?: spanOf(pipe)
+    val rises = (0..PIPE_SPINE_SAMPLES).map { k ->
+        abs(spine.derivative(from + (to - from) * k / PIPE_SPINE_SAMPLES).normalized() dot axis)
+    }
+    if (rises.zipWithNext().any { (a, b) -> a <= LEVEL && b <= LEVEL }) return null
+    return spine.extremes(axis, from, to).flatMap { u ->
+        spine.point(u).let { centre -> listOf(centre + axis * pipe.radius, centre - axis * pipe.radius) }
+    }
+}
+
+/** A box holding a pipe's face, no larger along each axis than the face where its reach along it is known ([spanAlong]), else [loose]'s. */
+private fun Face.closeBox(loose: Aabb): Aabb = AXES.fold(loose) { box, axis ->
+    spanAlong(axis)?.let { span ->
+        Aabb(box.min + axis * (span.start - (box.min dot axis)), box.max + axis * (span.endInclusive - (box.max dot axis)))
+    } ?: box
+}
+
+/** The pipe's span of u over the face, from points along its edges. */
+private fun Face.spanOf(pipe: Pipe): Pair<Double, Double> = edges.flatMap { edge ->
+    (0..PIPE_EDGE_SAMPLES).map { edge.curve.point(edge.start + (edge.end - edge.start) * it / PIPE_EDGE_SAMPLES) }
+}.map { pipe.parameters(it).x }.let { it.min() to it.max() }
+
+/** The share along an axis below which a spine's tangent is taken as level with it. */
+private const val LEVEL = 1e-9
+
 /** Points along each edge of a pipe's face its span of u is taken over, and along the spine over that span. */
 private const val PIPE_EDGE_SAMPLES = 8
 private const val PIPE_SPINE_SAMPLES = 32
+
+/** Where the torus turns back along [axis]: its highest and lowest points along it and the two saddles between. */
+internal fun Torus.turningPoints(axis: Vec3): List<Vec3> {
+    val along = axis dot frame.z
+    val across = axis - frame.z * along
+    val u = atan2(across dot frame.y, across dot frame.x)
+    val v = atan2(along, across.length)
+    return listOf(Vec2(u, v), Vec2(u, v + PI), Vec2(u + PI, PI - v), Vec2(u + PI, -v)).map(::point)
+}

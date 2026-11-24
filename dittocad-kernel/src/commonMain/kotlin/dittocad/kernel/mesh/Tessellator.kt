@@ -12,6 +12,7 @@ import dittocad.kernel.diagnostics.refusingFaults
 import dittocad.kernel.exact.Predicates
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.ChordSide
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Closing
 import dittocad.kernel.geometry.Cone
@@ -385,6 +386,7 @@ class Tessellator(
                 is MitreSeam -> ceil(span / turnFor(curve.radius))
                 is TouchingBranch -> ceil(curve.chords(edge.start, edge.end, chordsFor))
                 is NormalFoot -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))
+                is ChordSide -> ceil(span / (curve.reach / FOOT_STEPS_PER_TURN))
                 is SectionAcross -> ceil(span * SECTION_STEPS)
                 is ConicalSpiral -> ceil(span / turnFor(curve.rho + abs(curve.rhoRate) * maxOf(abs(edge.start), abs(edge.end))))
                 is EasedSpine -> (1.0 / curve.curvatureBound).let { radius ->

@@ -91,6 +91,8 @@ Curves: line, circle, ellipse, parabola, B-spline; and curves defined by the sur
 - `TouchingBranch`: a branch that leaves a point where two surfaces touch rather than cross.
 - `ContactCurve`, `NormalFoot`, `SectionAcross`, `MitreSeam`: where a rolling ball touches a face, where a chamfer cuts
   one, where a face cuts a blend across its sections, where two fillets of one radius meet.
+- `ChordSide`: the far curve of a side of a blend's cutter, each point a fixed lift out from a contact square to the
+  chord between the blend's two contacts.
 
 Nothing is fitted. A fillet on a curved edge is not approximated by a B-spline surface, and the curve where two faces
 meet is not approximated by a B-spline curve. B-splines appear only where data arrives as B-splines (a STEP file's
@@ -311,14 +313,22 @@ of the volume, or of the face inside a rim narrower than the blend. The result i
 The cut also runs along edges whose section changes along them, as where a slanted top meets an upright round in an
 ellipse (`VaryingSection`, report 638). The edges of a smooth chain are cut with one solid (`ChainCut`): each edge's
 section is carried along its own stretch, the stretches sharing the section where one runs on into the next, and the
-section's sides stand on its contacts out along each face's normal far enough to hold the corner the blend takes off.
+section's sides stand on its contacts square to the chord between them (`ChordSide`), away from a fillet's ball centre
+and towards a chamfer's edge, all lifted by one length that holds every section's corner the blend takes off. Sides
+along each face's normal would fold over a hollow rounded less than they are long, as a cavity's rounded inside
+corner, where those normals all meet; sides square to the chord turn with the blend's section instead.
 A fillet's ball rolls on from one edge into the next where its contact on the face that changes crosses the seam to
 the next face; over a slanted top that is not the section through the vertex. A chamfer's sections are square to its
 edges and are one at the vertex: the chamfer whose cut reaches the seam first is carried on past it in the next face
-up to the vertex, the band `SmoothRun` builds in a sweep. A lifted cut (`NormalFoot.lifted`) is a chamfer's cut moved
-along its face's normal, which such a side stands on. Not built yet: the cut where the section's side would have to
-lift off a hollow face further than the hollow is round (an inside corner of a cavity rounded less than the blend is
-wide), and a blend exactly as wide as the wall, whose cut lies along the wall's inner rim.
+up to the vertex, the band `SmoothRun` builds in a sweep. Both rims of a wall are cut past it, and the inner rim
+exactly as wide as the wall, where a blend's contact lies along the other rim: a curve found within the tolerance of a
+surface all along a span, by its ends and its slope's rate, lies along it there. Both rims at the width where their
+blends touch along the middle of the top (a fillet or chamfer of 1 mm on the cat door handle): where the top widens over
+the floor's rounds, the two blends touch at one point, a cylinder and a pipe whose end ball is the cylinder's, and are
+not searched for where their surfaces meet, as faces either side of a plane. A pipe face of one radius is boxed no
+larger than it is (its crests lie where its spine's height turns, the radius along the axis), and where a surface would
+be searched the plane may also be square to an axis of either face. Not built yet: both rims filleted just past that
+width (1.01 to 1.05 mm), where the fillets cross at so shallow an angle that the search is refused at its work limit.
 
 ### Moving and deleting faces
 

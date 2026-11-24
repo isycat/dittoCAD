@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.topology.Body
 import dittocad.model.document.BodyId
+import dittocad.model.document.FeatureId
 
 /**
  * One thing a feature's computation saw of the bodies it was given. Its result stands for as long as everything it saw
@@ -196,3 +197,12 @@ internal class Leads {
         const val NOWHERE = -1
     }
 }
+
+/** The steps that made the volumes these saw of: each read, and each met where the rest lay clear of a box. */
+internal fun List<Seen>.makersMet(): Set<FeatureId> = flatMap { seen ->
+    when (seen) {
+        is Seen.Is -> listOfNotNull(seen.id.takeIf { seen.identity != null })
+        is Seen.Apart -> seen.met
+        else -> emptyList()
+    }
+}.mapTo(HashSet()) { it.creator }

@@ -303,8 +303,11 @@ class Evaluator(
     }
 }
 
-/** One part's evaluations and their caches. */
-private class PartEvaluator(val tolerance: Tolerance, private val scripts: Frontend?, val tasks: Tasks) {
+/**
+ * One part's evaluations and their caches; of a chain made ahead, with the evaluator whose results it reads and never
+ * writes, its [lender].
+ */
+private class PartEvaluator(val tolerance: Tolerance, private val scripts: Frontend?, val tasks: Tasks, val lender: PartEvaluator? = null) {
     /**
      * What each feature made, by all that decides it but the bodies it was given: of those, each result keeps what its
      * computation saw, and stands while that holds.
@@ -356,6 +359,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     val instructionsBuilt: Int get() = instructions.builds + did.builtAhead
 
+    val since = Since()
+
     fun evaluate(
         given: Part,
         shared: List<Parameter>,
@@ -385,7 +390,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val problems = scope.problems + placements.problems + datumProblems
         stepFiles.readFor(part)
         if (!passing && tasks.sideBySide) {
-            run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut) { it in fronts.stepKeys } }
+            val chains = run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut, since.met::get) }
+            since.edited(part, parameters.mapValues { it.value.key }, chains.orEmpty(), ::referencedNames)
                 ?.let { ahead(part, it, shared, links, superseded) }
         }
         return try {
@@ -431,6 +437,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         ledger.problems += edgeless.values
         ledger.used += run.uses.usedKeys
         val end = ledger.made()
+        since.made(ledger.met.toMap())
         keepAfter(run, end)
         val colouring = Colouring.of(part, end.bodies, end.colours)
         return Evaluation(
@@ -845,7 +852,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             id,
             listOf("sketch", id, fronts.sketchTexts.of(id, sketch), read, on, parent?.key, scope, later),
         )
-        return sketchResults.getOrPut(key) {
+        return sketchResults[key] ?: lender?.sketchResults?.get(key) ?: sketchResults.getOrPut(key) {
             did.computations++
             runCatching {
                 val offset = offsetOf(sketch, parameters)
@@ -912,10 +919,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      * else a principal plane where its [scope] stands.
      */
     private data class Lying(val on: DatumGeometry?, val scope: Transform, val later: Boolean = false)
-
-    /** Whether [sketch] lies on its construction plane and nothing else. */
-    private fun onPlaneAlone(sketch: SketchDefinition): Boolean =
-        sketch.on != null && listOf(sketch.parent, sketch.fixed, sketch.faceLink, sketch.face).all { it == null }
 
     /**
      * The scope of [element], or of the part when that is null, applied in its order: each of its elements taken in, as
@@ -1079,7 +1082,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val (unnamed, named) = unnamedLevel(features, run.part.elements.filter { it.id in inside }) { fronts.namesOf(run.features, it) }
         val key = fronts.levelKeys.written(element, listOf("element $element", unnamed, read, swept, around, run.placements.of(element)))
         run.consulted += key
-        val result = elementResults[key]?.takeIf { (said, made) -> made.problems.isEmpty() || said == named }?.second
+        val result = (elementResults[key] ?: lender?.elementResults?.get(key))
+            ?.takeIf { (said, made) -> made.problems.isEmpty() || said == named }?.second
             ?: Ledger(Lineage(steps)).also { it.scope(element, run, outside) }.made().also {
                 // What a drag under way made out of order is made in order once the drag ends.
                 if (it.inOrder) elementResults[key] = named to it
@@ -1129,6 +1133,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val results = cache.getOrPut(given, ::ArrayList)
         // The names of what it reads decide only what it says: a result that says nothing stands through a rename.
         val known = known(results.filter { it.made.saysNothing || it.named == names }, tolerance.linear) { did.resultsChecked++ }
+            ?: lent(given, names, this)
         return known ?: watching(tolerance.linear).let { watched ->
             did.computations++
             val computed = Computation(feature, run, watched, ::volumesOf, outside.bodies).result().let {
@@ -1149,6 +1154,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         left(OrderStep.Apply(feature.id), result.leads, { result.made.bodies.keys + result.made.removed }) { ++states }
         used += result.key
         givens[feature.id] = given
+        met[feature.id] = result.seen.makersMet()
     }
 
     /** Parameter names a feature's expressions or script read; a sketch a feature sweeps reads its own. */
@@ -2139,16 +2145,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         return DatumGeometry.Plane(frame.copy(origin = frame.toWorld(Vec3(x, y, z))))
     }
 
-    /** Where [axis] lies in a frozen outline's plane: its own fixed line, or the plane's x or y axis. */
-    private fun fixedAxis(axis: RevolveAxis): Pair<Vec2, Vec2> = when (axis) {
-        is RevolveAxis.Fixed -> Vec2(axis.point[0], axis.point[1]) to Vec2(axis.direction[0], axis.direction[1])
-        is RevolveAxis.OfSketch -> ORIGIN_2D to if (axis.direction == SketchDirection.X) Vec2(1.0, 0.0) else Vec2(0.0, 1.0)
-        is RevolveAxis.Line -> throw FeatureFailure(
-            Problem("the line it turns about belongs to a sketch it is no longer linked to", remedy = "link it again"),
-        )
-        is RevolveAxis.About -> throw FeatureFailure(notInPlane())
-    }
-
     /**
      * What [thrown], out of a feature's computation, a sketch's or a datum's, says of that feature: the problem it carries,
      * or, for an exception nothing foresaw, a fault of dittoCAD's own, what the exception says kept for a report. A
@@ -2176,8 +2172,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         const val PAST = 1.0
 
         val AXES = mapOf(Axis.X to Vec3.X, Axis.Y to Vec3.Y, Axis.Z to Vec3.Z)
-
-        val ORIGIN_2D = Vec2(0.0, 0.0)
 
         /** A length in millimetres as an expression, written exactly as the double it is. */
         fun exactly(millimetres: Double): Expression {
@@ -2222,10 +2216,11 @@ private fun pathSteps(
 }
 
 /**
- * [part]'s chains of steps each made in an evaluator of its own, side by side, and what they made kept in this one for
- * its evaluation in order to find; the chains whose volumes meet are then made again together, from what each made
- * alone. Nothing is done where the part has no chains to make apart ([Ahead.chainsOf]), nor kept of a request
- * [superseded] on the way.
+ * Of [part]'s [chains], those not [Chain.kept] each made in an evaluator of its own, side by side, and what they made kept in
+ * this one for its evaluation in order to find; the chains whose volumes meet are then made again together, from what
+ * each made alone. A chain that waits is made after the rest, among the volumes of every chain that does not, and those
+ * that met the same volume are then made again together. Nothing is done where the part has no chains to make apart
+ * ([Ahead.chainsOf]), nor kept of a request [superseded] on the way.
  */
 private fun PartEvaluator.ahead(
     part: Part,
@@ -2236,7 +2231,7 @@ private fun PartEvaluator.ahead(
 ) {
     val apart = { chain: Chain, from: List<PartEvaluator>, around: (FeatureId) -> Aabb? ->
         {
-            PartEvaluator(tolerance, null, Tasks.ONE_BY_ONE).let { alone ->
+            PartEvaluator(tolerance, null, Tasks.ONE_BY_ONE, lender = this).let { alone ->
                 // A file's solids, read once here, are the chain's too.
                 stepFiles.lend(alone.stepFiles, chain.part)
                 from.forEach(alone::take)
@@ -2244,11 +2239,20 @@ private fun PartEvaluator.ahead(
             }
         }
     }
-    val alone = tasks.all(chains.map { apart(it, emptyList()) { null } })
+    val (waiting, first) = chains.filterNot { it.kept }.partition { it.waits }
+    val alone = tasks.all(first.map { apart(it, emptyList()) { null } })
     val made = alone.map { it.second ?: return }
-    val again = Ahead.again(part, chains, made, tolerance.linear)
+    val again = Ahead.again(part, first, made, tolerance.linear)
     val together = tasks.all(again.map { (chain, from, around) -> apart(chain, from.map { alone[it].first }, around) })
-    (alone + together).forEach { (evaluator, _) ->
+    val lent = (alone + together).map { it.first }
+    // The steps of every chain that does not wait, made just now or kept from before: the volumes one that waits meets.
+    val standing = chains.filterNot { it.waits }.flatMap { it.steps }
+    val among = { met: List<Chain> -> Ahead.together(part, met.flatMap { it.steps } + standing) }
+    val after = tasks.all(waiting.map { apart(among(listOf(it)), lent) { null } })
+    if (after.any { it.second == null }) return
+    val meeting = Ahead.meeting(waiting, after.map { it.first.since.met })
+    val last = tasks.all(meeting.map { met -> apart(among(met.map(waiting::get)), lent + met.map { after[it].first }) { null } })
+    (alone + together + after + last).forEach { (evaluator, _) ->
         take(evaluator)
         did.computations += evaluator.did.computations
         did.ahead += evaluator.did.computations
@@ -2256,6 +2260,32 @@ private fun PartEvaluator.ahead(
         filesReadAhead += evaluator.filesRead
     }
 }
+
+/** Whether [sketch] lies on its construction plane and nothing else. */
+private fun onPlaneAlone(sketch: SketchDefinition): Boolean =
+    sketch.on != null && listOf(sketch.parent, sketch.fixed, sketch.faceLink, sketch.face).all { it == null }
+
+/** Where [axis] lies in a frozen outline's plane: its own fixed line, or the plane's x or y axis. */
+private fun fixedAxis(axis: RevolveAxis): Pair<Vec2, Vec2> = when (axis) {
+    is RevolveAxis.Fixed -> Vec2(axis.point[0], axis.point[1]) to Vec2(axis.direction[0], axis.direction[1])
+    is RevolveAxis.OfSketch -> ORIGIN_2D to if (axis.direction == SketchDirection.X) Vec2(1.0, 0.0) else Vec2(0.0, 1.0)
+    is RevolveAxis.Line -> throw FeatureFailure(
+        Problem("the line it turns about belongs to a sketch it is no longer linked to", remedy = "link it again"),
+    )
+    is RevolveAxis.About -> throw FeatureFailure(notInPlane())
+}
+
+private val ORIGIN_2D = Vec2(0.0, 0.0)
+
+/**
+ * Of what the [PartEvaluator.lender] keeps as [given] decides it, saying what it reads by [names], the result that holds
+ * of [ledger]'s volumes, held against what it saw as a result taken from another evaluator is.
+ */
+private fun PartEvaluator.lent(given: String, names: List<String?>, ledger: Ledger): Remembered<Computed>? =
+    lender?.cache?.get(given)?.let { results ->
+        val held = results.filter { it.made.saysNothing || it.named == names }.map { Remembered(it.key, it.seen, it.made, it.named) }
+        ledger.known(held, tolerance.linear) { did.resultsChecked++ }
+    }
 
 /** Keeps what [other] made of each step as results of this one's own, to stand where what they saw of the volumes holds. */
 private fun PartEvaluator.take(other: PartEvaluator) = other.cache.forEach { (given, results) ->
@@ -2619,6 +2649,7 @@ private class Ledger(private val lineage: Lineage) {
     private val derived = LinkedHashMap<BodyId, Derivation>()
     val colours = LinkedHashMap<BodyId, BodyColours>()
     val givens = HashMap<FeatureId, String>()
+    val met = HashMap<FeatureId, Set<FeatureId>>()
     val joins = LinkedHashMap<ElementId, Map<BodyId, Set<BodyId>>>()
 
     /** Whether every step so far applied in its place in the order. */

@@ -335,6 +335,12 @@ class TouchingBranch internal constructor(
         return onTail || start.passesWithin(p, radius) || end?.passesWithin(p, radius) == true
     }
 
+    /**
+     * Whether [p] lies nearer a touching point the branch leaves or comes into than its cap there reaches: there the
+     * surfaces meet only along the null directions, so every point of their curve so near is on one of its caps.
+     */
+    internal fun nearTouch(p: Vec3): Boolean = listOfNotNull(start, end).any { p.distanceTo(it.touch.point) <= it.length }
+
     /** Grown by [by]: the surfaces, the caps' touching points and lengths and the traced part, all by length. */
     internal fun grown(by: Similarity): TouchingBranch? {
         val grownFirst = by.surface(first) ?: return null
@@ -396,14 +402,17 @@ private const val LONGEST_CAP = 0.125
 /**
  * The cap leaving [touch] in [direction], out to where the surfaces cross at [HANDOVER]. Surfaces that cross only gently
  * there, as two blends of one radius on one face whose edges meet at a shallow angle, may not come to cross that steeply
- * as far out as the cap is exact: the cap then goes out as far as it is exact, and the walk takes over there wherever
- * they cross clear of touching ([LEAST_HANDOVER]). Only where they do not even that is it osculating.
+ * as far out as the cap is exact. Two tubes whose spines cross at a shallow angle hand over where either crosses the
+ * level they meet on that steeply ([Meeting.levelSine]), which the walk's steps are proven by; any other pair's cap goes
+ * out as far as it is exact, and the walk takes over there wherever they cross clear of touching ([LEAST_HANDOVER]).
+ * Only where they do not even that is it osculating.
  */
 internal fun capOf(meeting: Meeting, touch: Touch, direction: Vec3, region: Aabb): Cap {
     val size = region.size.length
     val longest = maxOf(size * LONGEST_CAP, minOf(size, touch.reach))
     val caps = generateSequence(size * FIRST_CAP) { it * 2 }.takeWhile { it <= longest }.map { Cap(touch, direction, it) }
     return caps.firstOrNull { meeting.crossingSine(it.point(it.length)) >= HANDOVER }
+        ?: caps.firstOrNull { it.length <= touch.reach && meeting.levelSine(it.point(it.length)) >= HANDOVER }
         ?: caps.lastOrNull { it.length <= touch.reach }?.takeIf { meeting.crossingSine(it.point(it.length)) >= LEAST_HANDOVER }
         ?: fail(
             FailureKind.UNSUPPORTED_GEOMETRY,
@@ -440,7 +449,8 @@ internal fun touchingBranches(meeting: Meeting, touches: List<Touch>, region: Aa
                 away = away || p.distanceTo(way.first.point) >= reach.getValue(way.first)
                 touches.any { p.distanceTo(it.point) < reach.getValue(it) && (away || it !== way.first) }
             }
-            val arrival = touches.firstOrNull { outward.last().distanceTo(it.point) < reach.getValue(it) }
+            // A walk that leaves the region before it leaves the reach of the point it set out from has not come back to it.
+            val arrival = touches.firstOrNull { outward.last().distanceTo(it.point) < reach.getValue(it) && (away || it !== way.first) }
             // Walk on in until as near the touching point as its caps reach, so the last step to a cap is a short one.
             val (inward, inBends) = if (arrival == null) {
                 emptyList<Vec3>() to emptyList()

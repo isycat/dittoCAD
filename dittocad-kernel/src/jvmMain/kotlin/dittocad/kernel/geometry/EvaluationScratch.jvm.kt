@@ -5,3 +5,5 @@ private val scratch = ThreadLocal<DoubleArray>()
 
 internal actual fun evaluationScratch(size: Int): DoubleArray =
     scratch.get()?.takeIf { it.size >= size } ?: DoubleArray(size).also(scratch::set)
+
+internal actual fun evaluatingThread(): Any = Thread.currentThread()

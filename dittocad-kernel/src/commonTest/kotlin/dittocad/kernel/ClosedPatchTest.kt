@@ -48,40 +48,55 @@ class ClosedPatchTest {
     private val radius = 5.0
     private val turn = 40.0 * PI / 180.0
     private val top = 12.0
-    private val apex = Vec3(3.0, -2.0, top)
-    private val foot = apex - Vec3.Z * radius
 
-    private fun rim(angle: Double) = apex + Vec3(cos(angle), sin(angle), 0.0) * radius
+    /** The corner whose arc at the top runs about [apex]. */
+    private inner class Corner(val apex: Vec3) {
+        val foot = apex - Vec3.Z * radius
 
-    /** Row 0 the arc at the top, about the apex; row 1 the apex; row 2 the point on the axis the quarter circles end at. */
-    private val patch: BSplineSurface = run {
-        val half = turn / 2
-        val middle = apex + Vec3(cos(half), sin(half), 0.0) * (radius / cos(half))
-        val across = listOf(1.0, cos(half), 1.0)
-        val down = listOf(1.0, sqrt(0.5), 1.0)
-        BSplineSurface(
-            2,
-            2,
-            listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
-            listOf(0.0, 0.0, 0.0, turn, turn, turn),
-            listOf(listOf(rim(0.0), middle, rim(turn)), List(3) { apex }, List(3) { foot }),
-            down.map { u -> across.map { v -> u * v } },
-        )
+        fun rim(angle: Double) = apex + Vec3(cos(angle), sin(angle), 0.0) * radius
+
+        /** Row 0 the arc at the top, about the apex; row 1 the apex; row 2 the point on the axis the quarter circles end at. */
+        val patch: BSplineSurface = run {
+            val half = turn / 2
+            val middle = apex + Vec3(cos(half), sin(half), 0.0) * (radius / cos(half))
+            val across = listOf(1.0, cos(half), 1.0)
+            val down = listOf(1.0, sqrt(0.5), 1.0)
+            BSplineSurface(
+                2,
+                2,
+                listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0),
+                listOf(0.0, 0.0, 0.0, turn, turn, turn),
+                listOf(listOf(rim(0.0), middle, rim(turn)), List(3) { apex }, List(3) { foot }),
+                down.map { u -> across.map { v -> u * v } },
+            )
+        }
+
+        /** The quarter circle from the point on the axis up to the top's arc at [angle], about the point under the arc's end. */
+        fun quarter(angle: Double): Circle {
+            val out = Vec3(cos(angle), sin(angle), 0.0)
+            return Circle(Frame(rim(angle) - Vec3.Z * radius, -out, Vec3.Z), radius)
+        }
+
+        /** The patch's face, its quarter circles meeting at a corner at [corner]: the point they come down to, or beside it. */
+        fun face(corner: Vec3 = foot): Face {
+            val (low, from, to) = Triple(Vertex(corner), Vertex(rim(0.0)), Vertex(rim(turn)))
+            val arc = Edge(Circle(Frame(apex, Vec3.X, Vec3.Y), radius), 0.0, turn, from, to)
+            val up = Edge(quarter(0.0), 0.0, PI / 2, low, from)
+            val down = Edge(quarter(turn), 0.0, PI / 2, low, to)
+            return Face(patch, false, listOf(Loop(listOf(Coedge(up, true), Coedge(arc, true), Coedge(down, false)))), FaceName("corner"))
+        }
     }
 
-    /** The quarter circle from the point on the axis up to the top's arc at [angle], about the point under the arc's end. */
-    private fun quarter(angle: Double): Circle {
-        val out = Vec3(cos(angle), sin(angle), 0.0)
-        return Circle(Frame(rim(angle) - Vec3.Z * radius, -out, Vec3.Z), radius)
-    }
+    private val corner = Corner(Vec3(3.0, -2.0, top))
+    private val apex = corner.apex
+    private val foot = corner.foot
+    private val patch = corner.patch
 
-    private fun face(): Face {
-        val (low, from, to) = Triple(Vertex(foot), Vertex(rim(0.0)), Vertex(rim(turn)))
-        val arc = Edge(Circle(Frame(apex, Vec3.X, Vec3.Y), radius), 0.0, turn, from, to)
-        val up = Edge(quarter(0.0), 0.0, PI / 2, low, from)
-        val down = Edge(quarter(turn), 0.0, PI / 2, low, to)
-        return Face(patch, false, listOf(Loop(listOf(Coedge(up, true), Coedge(arc, true), Coedge(down, false)))), FaceName("corner"))
-    }
+    private fun rim(angle: Double) = corner.rim(angle)
+
+    private fun quarter(angle: Double) = corner.quarter(angle)
+
+    private fun face() = corner.face()
 
     @Test
     fun thePatchHasANormalWhereItsQuarterCirclesMeet() {
@@ -92,6 +107,25 @@ class ClosedPatchTest {
             assertTrue((normal cross expected).length <= 1e-5, "the normal at the point, come to along $angle: $normal")
             val inside = patch.normal(Vec2(1.0 - 1e-9, angle))
             assertTrue((inside cross expected).length <= 1e-5, "the normal just inside along $angle: $inside")
+        }
+    }
+
+    /**
+     * A file writes the corner where the quarter circles meet a little off the point they come down to, 0.06 µm on the
+     * owner's door stop. The face is summed across that gap too, along which the patch's parameters have no rate, and
+     * its area came to no number: the solid's volume was none either, and the delete audit took a delete beside the
+     * corner for a body made wrong (report 425). Its area is the face's with the corner on the point.
+     */
+    @Test
+    fun aFaceWhoseCornerLiesBesideThePointHasTheAreaItHasThere() {
+        // At the origin the patch's derivatives there are nothing to the last bit, as on the door stop; elsewhere rounding.
+        listOf(corner, Corner(Vec3.Z * radius)).forEach { at ->
+            val exact = at.face().boundedArea()
+            assertTrue(exact > 0.0, "the face's area: $exact")
+            listOf(Vec3.X, Vec3(cos(turn / 2), sin(turn / 2), 0.0), Vec3(0.3, -0.4, 0.5).normalized()).forEach { way ->
+                val loose = at.face(at.foot + way * LOOSE_CORNER).boundedArea()
+                assertTrue(abs(loose - exact) <= 1e-6, "the corner at ${at.foot} off it along $way: $loose, where $exact")
+            }
         }
     }
 
@@ -248,6 +282,9 @@ class ClosedPatchTest {
     }
 
     private companion object {
+        // How far off the point a file writes the corner there, in millimetres: as the owner's door stop does.
+        const val LOOSE_CORNER = 6e-8
+
         const val CORNERS = 3
         const val RAY = 3.0
 

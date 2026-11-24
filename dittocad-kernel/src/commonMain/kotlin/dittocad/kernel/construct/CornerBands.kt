@@ -386,4 +386,9 @@ internal class PartedMove(private val inner: SurfaceMove, private val from: Map<
     override fun cornerCarried(faces: List<Face>, p: Vec3): Vec3? = inner.cornerCarried(faces.map(::asWas), p)
 
     override fun curveCarried(edge: Edge, a: Face, b: Face): Curve? = inner.curveCarried(edge, asWas(a), asWas(b))
+
+    override fun curveGone(edge: Edge, a: Face, b: Face): Gone? = inner.curveGone(edge, asWas(a), asWas(b))
+
+    override fun goneAlike(edge: Edge, a: Face, b: Face, start: Vec3, end: Vec3): Curve? =
+        inner.goneAlike(edge, asWas(a), asWas(b), start, end)
 }

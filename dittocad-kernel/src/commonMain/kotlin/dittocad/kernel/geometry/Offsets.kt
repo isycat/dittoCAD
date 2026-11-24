@@ -171,6 +171,7 @@ internal fun Curve.curvature(t: Double): Vec3 = when (this) {
     is BSplineCurve -> bending(derivative(t), secondDerivative(t))
     is MitreSeam -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along two blends' seam is not built yet")
     is NormalFoot -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's edge is not built yet")
+    is ChordSide -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a blend cutter's side is not built yet")
     is ConicalSpiral -> bending(derivative(t), secondDerivative(t))
     is EasedSpine -> bending(derivative(t), secondDerivative(t))
     is SectionAcross -> fail(FailureKind.UNSUPPORTED_GEOMETRY, "a ball rolling along a chamfer's end is not built yet")

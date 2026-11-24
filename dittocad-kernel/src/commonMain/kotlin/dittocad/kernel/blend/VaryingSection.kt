@@ -1,14 +1,14 @@
 package dittocad.kernel.blend
 
 import dittocad.kernel.diagnostics.outcomeOf
+import dittocad.kernel.geometry.ChordSide
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
-import dittocad.kernel.geometry.NormalFoot
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
-import dittocad.kernel.geometry.offset
+import dittocad.kernel.geometry.plainest
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
@@ -21,9 +21,8 @@ import dittocad.kernel.topology.Face
  * from where it meets [first] to where it meets [second]. For a fillet [path] is its ball's centre path and the arc is
  * the ball's, of [radius]; for a chamfer it is the edge, and the line runs between the faces' cuts at the chamfer's
  * distance. Along a straight edge between flat faces the section is the same all along; along a curved one, as where a
- * slanted flat face meets a round upright along an ellipse, it changes as it goes. [outward] gives, for a lift, the
- * curves that far out from each face along its normal, in the same planes and at the same parameters: the cutter's
- * sides stand on the contacts and leave the body square to its faces.
+ * slanted flat face meets a round upright along an ellipse, it changes as it goes. The cutter's sides stand on the
+ * contacts and leave the body square to the chord between them ([lifted]).
  */
 internal class VaryingSection private constructor(
     val edge: Edge,
@@ -31,7 +30,6 @@ internal class VaryingSection private constructor(
     val size: Double,
     val surface: Surface,
     contacts: Pair<Curve, Curve>,
-    private val outward: (Double) -> Pair<Curve, Curve>,
     val path: Curve = edge.curve,
     val radius: Double? = null,
 ) {
@@ -72,8 +70,14 @@ internal class VaryingSection private constructor(
     /** The ball's centre in the section at [t], for a fillet. */
     fun centreAt(t: Double): Vec3? = radius?.let { path.point(t) }
 
-    /** The curves out from the first face and from the second, [lift] off each; null where a face has no offset that far. */
-    fun lifted(lift: Double): Pair<Curve, Curve>? = outcomeOf { outward(lift) }.orNull()
+    /**
+     * The far curves of the cutter's sides off the first face and off the second, each [lift] out from its contact
+     * square to the chord between the contacts ([ChordSide]), made for the stretch [over] of the path: away from a
+     * fillet's ball centre, towards a chamfer's edge.
+     */
+    fun lifted(lift: Double, over: ClosedFloatingPointRange<Double>): Pair<Curve, Curve> =
+        ChordSide(onFirst, onSecond, path, radius != null, lift, over).plainest() to
+            ChordSide(onSecond, onFirst, path, radius != null, lift, over).plainest()
 
     /**
      * The section's span along [path] for [edge]: from the section through its start to the one through its end, the way
@@ -102,11 +106,8 @@ internal class VaryingSection private constructor(
             val uses = listOf(first to Coedge(edge, true), second to Coedge(edge, false))
             val ball = RollingBall(edge, uses, Section.Round(radius), name, tolerance)
             val path = ball.path
-            val outward = { lift: Double ->
-                footOf(path, liftedSurface(first, lift), tolerance) to footOf(path, liftedSurface(second, lift), tolerance)
-            }
             val (onFirst, onSecond) = footOf(path, first.surface, tolerance) to footOf(path, second.surface, tolerance)
-            VaryingSection(edge, faces, radius, ball.surface, onFirst to onSecond, outward, path, radius)
+            VaryingSection(edge, faces, radius, ball.surface, onFirst to onSecond, path, radius)
         }.orNull()
 
         /** The chamfer of [distance] along [edge] between [first] and [second]: each face cut at that distance in the edge's normal planes. */
@@ -120,32 +121,26 @@ internal class VaryingSection private constructor(
         ): VaryingSection? = outcomeOf {
             val uses = listOf(first to Coedge(edge, true), second to Coedge(edge, false))
             val band = ChamferBand(edge, uses, distance, name, over)
-            val outward = { lift: Double ->
-                listOf(first, second).map { face -> (band.contactOn(face) as NormalFoot).lifted(lift * if (face.forward) 1.0 else -1.0) }
-                    .let { it[0] to it[1] }
-            }
-            VaryingSection(edge, first to second, distance, band.surface, band.contactOn(first) to band.contactOn(second), outward)
+            VaryingSection(edge, first to second, distance, band.surface, band.contactOn(first) to band.contactOn(second))
         }.orNull()
 
         /**
          * The blend along a straight edge whose section is the same all along ([Wedge]), where it runs on into curved
-         * edges blended with it: its contacts, its lifted curves and its ball's centre path are lines, its fillet a
-         * cylinder and its chamfer a plane. [radius] is the fillet's, null for a chamfer.
+         * edges blended with it: its contacts, its lifted curves and its ball's centre path are lines, run by the edge's
+         * own parameter, its fillet a cylinder and its chamfer a plane. [radius] is the fillet's, null for a chamfer.
          */
         fun straight(wedge: Wedge, radius: Double?): VaryingSection {
-            val direction = (wedge.edge.curve as Line).direction
-            val normal = { face: Face, at: Vec3 -> face.normalAt(at).normalized() }
+            val line = wedge.edge.curve as Line
+            val direction = line.direction
             val centre = wedge.centre
-            val path = if (centre != null) Line(centre, direction) else Line(wedge.start, direction)
-            val (onFirst, onSecond) = Line(wedge.onFirst, direction) to Line(wedge.onSecond, direction)
+            // Each line runs by the edge's own parameter, as a chamfer carried past a seam along it is found by it.
+            val along = { at: Vec3 -> Line(at - direction * line.parameter(wedge.start), direction) }
+            val path = along(centre ?: wedge.start)
+            val (onFirst, onSecond) = along(wedge.onFirst) to along(wedge.onSecond)
             val surface: Surface = if (centre != null) {
                 Cylinder(Frame.fromZ(centre, direction, centre - wedge.start), checkNotNull(radius))
             } else {
                 Plane(Frame.fromZ(wedge.onFirst, direction cross (wedge.onSecond - wedge.onFirst), direction))
-            }
-            val outward = { lift: Double ->
-                Line(wedge.onFirst + normal(wedge.first, wedge.onFirst) * lift, direction) to
-                    Line(wedge.onSecond + normal(wedge.second, wedge.onSecond) * lift, direction)
             }
             return VaryingSection(
                 wedge.edge,
@@ -153,13 +148,9 @@ internal class VaryingSection private constructor(
                 radius ?: wedge.size,
                 surface,
                 onFirst to onSecond,
-                outward,
                 path,
                 radius,
             )
         }
-
-        /** [face]'s surface moved [lift] out of the body along the face's normal. */
-        private fun liftedSurface(face: Face, lift: Double): Surface = face.surface.offset(lift * if (face.forward) 1.0 else -1.0)
     }
 }

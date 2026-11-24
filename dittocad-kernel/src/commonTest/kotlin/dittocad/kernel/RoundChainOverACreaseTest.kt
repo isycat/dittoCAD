@@ -30,6 +30,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /**
  * A rib, a sector of a thick ring about x with the edge between its curved wall and one flat side rounded, standing on
@@ -114,6 +115,21 @@ class RoundChainOverACreaseTest {
             val afresh = ribbed(small = true, wall = WALL + distance).properties.volume
             assertNear(afresh, moved.properties.volume, 1e-9, "the wall moved $distance, beside one made so:")
         }
+    }
+
+    /**
+     * A corner the round's edges reach is checked against where an edge goes as the face carrying it goes, fitted once
+     * for each carrying of the faces beside the wall, its ends free: an edge that cannot follow its face so is not
+     * tried again pinned at both ends to each point checked, nor on each body the move begins on its way.
+     */
+    @Test
+    fun theWallMovedTriesACarriedEdgeItCannotFollowOnceForEachCarrying() {
+        val body = ribbed(small = true)
+        val wall = body.faces.single { (it.surface as? Cylinder)?.radius?.let { radius -> abs(radius - WALL) < 1e-9 } == true }.name
+        val (refused, carryings) = MoveWork.edgesRefused to MoveWork.neighboursCarried
+        Shells.moveFace(body, wall, -0.2).orThrow()
+        val (tried, carried) = MoveWork.edgesRefused - refused to MoveWork.neighboursCarried - carryings
+        assertTrue(tried <= carried, "carried edges whose fit was refused: $tried, for $carried carryings of the faces beside")
     }
 
     /**

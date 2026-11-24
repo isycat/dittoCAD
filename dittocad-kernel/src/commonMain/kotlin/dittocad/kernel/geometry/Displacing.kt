@@ -359,13 +359,67 @@ internal fun BSplineCurve.raised(): BSplineCurve {
         }
         if (piece == 0) points else points.drop(1)
     }
-    return BSplineCurve(
+    val joined = BSplineCurve(
         p + 1,
         List(p + 2) { knots.first() } + inner.flatMap { t -> List(p + 1) { t } } + List(p + 2) { knots.last() },
         raised.map { (q, w) -> q / w },
         weights?.let { raised.map { it.second } },
     )
+    // Each join written once more than it was, as smooth as before: the knots the parting put in taken out again.
+    return inner.fold(joined) { curve, t ->
+        (0 until p - knots.count { it == t }).fold(curve) { c, _ -> c.withoutKnot(t) ?: c }
+    }
 }
+
+/**
+ * This curve with knot [t] inside it written once less, the same points over the same parameters (The NURBS Book,
+ * algorithm A5.8): null where it cannot be, the curve turning there more than a net without it can.
+ */
+private fun BSplineCurve.withoutKnot(t: Double): BSplineCurve? {
+    val p = degree
+    val r = knots.lastIndexOf(t)
+    val s = knots.count { it == t }
+    val inside = t > knots.first() && t < knots.last()
+    if (r < 0 || s < 1 || !inside) return null
+    val lifted = points.indices.map { i -> (weights?.get(i) ?: 1.0).let { w -> points[i] * w to w } }
+    val first = r - p
+    val last = r - s
+    val off = first - 1
+    val temp = MutableList(last - off + 2) { lifted[off] }
+    temp[last + 1 - off] = lifted[last + 1]
+    val share = { i: Int -> (t - knots[i]) / (knots[i + p + 1] - knots[i]) }
+    var (i, j) = first to last
+    while (j - i > 0) {
+        val (ai, aj) = share(i) to share(j)
+        temp[i - off] = (lifted[i] - temp[i - off - 1] * (1 - ai)) / ai
+        temp[j - off] = (lifted[j] - temp[j - off + 1] * aj) / (1 - aj)
+        i++
+        j--
+    }
+    // The point the removal reaches from either end, which agree where the knot goes exactly.
+    val (left, right) = if (j < i) {
+        temp[i - off - 1] to temp[j - off + 1]
+    } else {
+        lifted[i] to temp[i - off + 1] * share(i) + temp[i - off - 1] * (1 - share(i))
+    }
+    val size = points.maxOf { maxOf(abs(it.x), abs(it.y), abs(it.z)) } + 1.0
+    if (left.first.distanceTo(right.first) > size * EXACT_REMOVAL || abs(left.second - right.second) > EXACT_REMOVAL) return null
+    val kept = lifted.toMutableList()
+    for (k in first..last) kept[k] = temp[k - off]
+    kept.removeAt((2 * r - s - p) / 2)
+    return BSplineCurve(p, knots.filterIndexed { k, _ -> k != r }, kept.map { (q, w) -> q / w }, weights?.let { kept.map { it.second } })
+}
+
+/** How near, against the curve's size, the two ways of reaching a removed knot's point agree for it to go exactly. */
+private const val EXACT_REMOVAL = 1e-10
+
+private operator fun Pair<Vec3, Double>.minus(o: Pair<Vec3, Double>) = first - o.first to second - o.second
+
+private operator fun Pair<Vec3, Double>.plus(o: Pair<Vec3, Double>) = first + o.first to second + o.second
+
+private operator fun Pair<Vec3, Double>.times(k: Double) = first * k to second * k
+
+private operator fun Pair<Vec3, Double>.div(k: Double) = first / k to second / k
 
 /**
  * [middle] with [before] put on ahead of its start and [after] past its end, where given: clamped curves whose

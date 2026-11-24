@@ -2,6 +2,7 @@ package dittocad.kernel.check
 
 import dittocad.kernel.geometry.BSplineCurve
 import dittocad.kernel.geometry.BSplineSurface
+import dittocad.kernel.geometry.ChordSide
 import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
@@ -83,6 +84,127 @@ internal fun Face.boundedArea(): Double = if (tiled) {
         if (surface is Cylinder && abs(round.sweep) > PI) Double.NEGATIVE_INFINITY else -round.area
     }
 }
+
+/**
+ * Whether [this] face's loops bound more than [least] of its surface, where a rough sum tells it beyond doubt: the
+ * integral [boundedArea] takes, each piece its rule does not sum exactly taken by the two- and the four-point rule
+ * alone, and the finer sum less [ROUGH_MARGIN] times how far the two differ, piece by piece, still above [least].
+ * Two rules differ by far more than the finer of them is out, and the full sum is within a millionth of a millionth of
+ * the face's size of the true one, so it comes out above [least] as well. False where the rough sum leaves it open,
+ * or the face is summed another way: its area is then worked out in full. Checking a file's solids asks only whether
+ * each face bounds any area at all, and the full sum, to the last bit, was a fifth of reading MiniSB's solids.
+ */
+internal fun Face.boundsClearlyMoreThan(least: Double): Boolean {
+    if (tiled || surface.splineBase != null || roundsATube()) return false
+    val base = baseLevel()
+    val rough = Rough()
+    for (loop in loops) {
+        val kept = if (keepsItsArea()) loop.coedges.first().edge.areaWithin(surface, forward, loop.coedges, null) else null
+        if (kept != null) {
+            rough.exactly(kept)
+        } else {
+            loop.coedges.forEach { roughly(it, base, rough) }
+        }
+        rough.exactly(closedSides(loop, base))
+    }
+    // Round a cylinder a ring that runs more than half a turn bounds no band ([boundedArea]): the full sum tells which.
+    if (surface is Cylinder && abs(rough.sweep) + ROUGH_MARGIN * rough.sweepSpread >= PI) return false
+    val size = bounds.size.let { it dot it }
+    return -rough.area - ROUGH_MARGIN * rough.spread - size * ROUNDED > least
+}
+
+/** Whether this face lies on a torus and goes round its tube, so is summed across u ([torusAcrossU]). */
+private fun Face.roundsATube(): Boolean = surface is Torus && roundTube() != null
+
+/**
+ * What [coedge] adds to the area of this face, as [keptIntegral] gives it where it was kept, and otherwise summed
+ * roughly into [rough]: the same integrand along the same pieces, the pieces it has no exact rule for by two rules.
+ * What is summed roughly is kept with the edge and on the thread too, as a sum in full is, and given again.
+ */
+private fun Face.roughly(coedge: Coedge, base: Double, rough: Rough) {
+    val (from, to) = coedge.startParameter to coedge.endParameter
+    val asked = Summed(surface, forward, true, base, coedge.edge.curve, from, to, coedge.startVertex.position, coedge.endVertex.position)
+    val summing = Summing(surface, forward, coedge.forward, alone = true, rough = true)
+    val lately = roughLately.get()
+    kept(coedge, base, asked, summing, lately)?.let { (sum, spread) -> return rough.add(sum, spread) }
+    val own = Rough()
+    bridgedBy(coedge, pieces(coedge), pointSums(areaAlone = true, crossing = null, base = base)) { curve, a, b, at ->
+        val exact = exactRule(curve, areaAlone = true)
+        when {
+            exact != null -> gauss(a, b, exact, passing(curve, at)).also(own::exactly)
+            curve is IntersectionCurve && inRuns(curve) -> curve.runs(a, b).forEach { run ->
+                spans(run, curve).zipWithNext().forEach { (low, high) -> own.piece(low, high) { at(run.at(it)) } }
+            }
+            else -> own.piece(a, b, passing(curve, at))
+        }
+        Integrals.ZERO
+    }
+    coedge.edge.keep(summing, EdgeSum(base, own.sum, null, own.spreads))
+    lately[asked] = own.sum to own.spreads
+    rough.add(own.sum, own.spreads)
+}
+
+/**
+ * What [coedge] adds to the area of this face from [base], with how far two rules spread on it, where it was kept: in
+ * full with the edge or on the thread, which spread on it not at all, or roughly, as [summing] keeps it, the same.
+ */
+private fun Face.kept(
+    coedge: Coedge,
+    base: Double,
+    asked: Summed,
+    summing: Summing,
+    lately: Recent<Summed, Pair<Integrals, Integrals>>,
+): Pair<Integrals, Integrals>? {
+    val full = coedge.edge.summed(Summing(surface, forward, coedge.forward, true))?.let { from(it, base) } ?: summedLately.get()[asked]
+    if (full != null) return full to Integrals.ZERO
+    coedge.edge.summed(summing)?.takeIf { it.base == base }?.let { return it.sum to it.spread }
+    return lately[asked]?.also { (sum, spread) -> coedge.edge.keep(summing, EdgeSum(base, sum, null, spread)) }
+}
+
+/** What coedges summed to roughly on each thread lately, with how far two rules spread on it ([summedLately]). */
+private val roughLately = perThread { Recent<Summed, Pair<Integrals, Integrals>>(SUMS_KEPT) }
+
+/** A rough sum of a face's area ([boundsClearlyMoreThan]): the area and u's sweep, and how far two rules spread on each. */
+private class Rough {
+    var area = 0.0
+        private set
+    var spread = 0.0
+        private set
+    var sweep = 0.0
+        private set
+    var sweepSpread = 0.0
+        private set
+
+    /** The area and the sweep summed. */
+    val sum: Integrals get() = Integrals(0.0, area, Vec3.ZERO, sweep = sweep)
+
+    /** How far two rules spread on the area and on the sweep. */
+    val spreads: Integrals get() = Integrals(0.0, spread, Vec3.ZERO, sweep = sweepSpread)
+
+    /** Adds what was summed exactly, or kept from a full sum. */
+    fun exactly(sum: Integrals) = add(sum, Integrals.ZERO)
+
+    /** Adds [sum], over which two rules [spread] as far as it says. */
+    fun add(sum: Integrals, spread: Integrals) {
+        area += sum.area
+        this.spread += spread.area
+        sweep += sum.sweep
+        sweepSpread += spread.sweep
+    }
+
+    /** Adds the piece of [f] from [a] to [b] by the four-point rule, and how far the two-point rule differs from it. */
+    fun piece(a: Double, b: Double, f: (Double) -> Integrals) {
+        val coarse = gauss(a, b, TWO_POINT, f)
+        val fine = gauss(a, b, FOUR_POINT, f)
+        add(fine, Integrals(0.0, abs(fine.area - coarse.area), Vec3.ZERO, sweep = abs(fine.sweep - coarse.sweep)))
+    }
+}
+
+/** How many times over two rules' spread a rough sum must clear what it is asked against ([boundsClearlyMoreThan]). */
+private const val ROUGH_MARGIN = 4.0
+
+/** A share of a face's size squared past which rounding leaves no doubt of where its area lies. */
+private const val ROUNDED = 1e-9
 
 /** The area of [this] face: what its loops bound on its surface. */
 fun Face.area(): Double = boundedArea()
@@ -207,7 +329,7 @@ private fun Face.boundaryIntegral(areaAlone: Boolean): Integrals {
     return loops.fold(crossing?.takeIf { it.acrossU }?.let(::roundTurns) ?: Integrals.ZERO) { sum, loop ->
         val round = { loop.coedges.fold(Integrals.ZERO) { inLoop, coedge -> inLoop + keptIntegral(coedge, areaAlone, crossing, base) } }
         val own = if (areaAlone && keepsItsArea()) {
-            loop.coedges.first().edge.areaWithin(surface, forward, loop.coedges, round)
+            checkNotNull(loop.coedges.first().edge.areaWithin(surface, forward, loop.coedges, round))
         } else {
             round()
         }
@@ -365,8 +487,15 @@ private fun Face.from(kept: EdgeSum, base: Double): Integrals? = if (kept.base =
 
 private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Crossing?, base: Double): Integrals {
     if (crossing != null && crossing.acrossU) return patchAcrossU(crossing, coedge)
+    val at = pointSums(areaAlone, crossing, base)
+    return bridged(coedge, pieces(coedge), areaAlone, at)
+}
+
+/** What a coedge adds at each point it passes, the integrand [coedgeIntegral] sums along its curve. */
+private fun Face.pointSums(areaAlone: Boolean, crossing: Crossing?, base: Double): (Passing) -> Integrals {
     val feet = Feet(surface)
-    val at = { passing: Passing ->
+    val sums = PieceSums()
+    return { passing: Passing ->
         val uv = feet.of(passing.point)
         val foot = surface.footRate(uv, passing.point, passing.rate)
         val du = foot?.x ?: surface.uRate(uv, passing.rate)
@@ -376,21 +505,30 @@ private fun Face.coedgeIntegral(coedge: Coedge, areaAlone: Boolean, crossing: Cr
             // patch drawn to a point its parameters have no rate.
             du == 0.0 || du.isNaN() || (uv.y == base && !du.isFinite()) -> Integrals.ZERO
             area != null -> Integrals(0.0, (if (forward) area else -area) * du, Vec3.ZERO, sweep = du)
-            else -> across(base, uv, crossing?.patch) * du
+            else -> across(base, uv, crossing?.patch, sums) * du
         } + if (areaAlone) Integrals.ZERO else surface.stripAt(uv, passing, foot)
     }
-    return bridged(coedge, pieces(coedge), areaAlone, at)
 }
 
+/** How one smooth piece of a curve, from a parameter to another, is summed by an integrand at the points it passes. */
+private typealias PieceSum = (curve: Curve, a: Double, b: Double, at: (Passing) -> Integrals) -> Integrals
+
 /** [coedge] summed by [at] along its curve's [pieces], and across from its vertices to where its curve ends ([bridge]). */
-private fun Face.bridged(coedge: Coedge, pieces: List<Double>, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals {
+private fun Face.bridged(coedge: Coedge, pieces: List<Double>, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals =
+    bridgedBy(coedge, pieces, at) { curve, a, b, f -> along(curve, a, b, areaAlone, f) }
+
+/**
+ * [coedge] summed by [at] along its curve's [pieces], each by [piece], and across from its vertices to where its curve
+ * ends ([bridge]).
+ */
+private fun bridgedBy(coedge: Coedge, pieces: List<Double>, at: (Passing) -> Integrals, piece: PieceSum): Integrals {
     val curve = coedge.edge.curve
-    val own = pieces.zipWithNext().fold(Integrals.ZERO) { sum, (a, b) -> sum + along(curve, a, b, areaAlone, at) }
+    val own = pieces.zipWithNext().fold(Integrals.ZERO) { sum, (a, b) -> sum + piece(curve, a, b, at) }
     if (coedge.edge.endGap <= BRIDGED) return own
     val (from, to) = coedge.startParameter to coedge.endParameter
     // A bridge is summed as at its curve's end: on a surface closed along u its curve's parameter says on which turn.
-    val reaching = bridge(coedge.startVertex.position, curve.point(from), areaAlone) { at(Passing(from, it.point, it.rate)) }
-    return reaching + own + bridge(curve.point(to), coedge.endVertex.position, areaAlone) { at(Passing(to, it.point, it.rate)) }
+    val reaching = bridge(coedge.startVertex.position, curve.point(from), piece) { at(Passing(from, it.point, it.rate)) }
+    return reaching + own + bridge(curve.point(to), coedge.endVertex.position, piece) { at(Passing(to, it.point, it.rate)) }
 }
 
 /**
@@ -401,11 +539,11 @@ private fun Face.bridged(coedge: Coedge, pieces: List<Double>, areaAlone: Boolea
  * and the solid's volume came out less than nothing. Every face that meets the edge sums the same way, the other face
  * the other way round, so the solid closes as its vertices do.
  */
-private fun Face.bridge(from: Vec3, to: Vec3, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals {
+private fun bridge(from: Vec3, to: Vec3, piece: PieceSum, at: (Passing) -> Integrals): Integrals {
     val gap = to - from
     val length = gap.length
     if (length <= BRIDGED) return Integrals.ZERO
-    return along(Line(from, gap / length), 0.0, length, areaAlone, at)
+    return piece(Line(from, gap / length), 0.0, length, at)
 }
 
 // How far a curve's end may lie from its vertex for the gap to add nothing worth summing: as near as an edge lies on its
@@ -459,15 +597,36 @@ private fun Surface.stripAt(uv: Vec2, passing: Passing, foot: Vec2?): Integrals 
     if (foot == null) return Integrals.ZERO
     val (su, sv) = derivatives(uv)
     val gap = point(uv) - passing.point
-    val footRate = su * foot.x + sv * foot.y
-    return gauss(0.0, 1.0, TWO_POINT) { s ->
-        val p = passing.point + gap * s
-        val element = gap cross (passing.rate + (footRate - passing.rate) * s)
-        Integrals(
-            volume = (p dot element) / SPACE_DIMENSIONS,
-            area = 0.0,
-            moment = Vec3(p.x * p.x * element.x, p.y * p.y * element.y, p.z * p.z * element.z) / 2.0,
-        )
+    return gauss(0.0, 1.0, TWO_POINT, StripIntegrand(passing, gap, su * foot.x + sv * foot.y))
+}
+
+/**
+ * What the strip from where an edge runs, at [passing], across [gap] to its foot running at [footRate], adds at [s]
+ * across it ([stripAt]): worked out number by number into the point a rule sums, as [Vec3]'s operators work each.
+ */
+private class StripIntegrand(private val passing: Passing, private val gap: Vec3, private val footRate: Vec3) : Integrand {
+    override fun invoke(t: Double): Integrals = AtPoint().also { into(t, it) }.integrals
+
+    override fun into(t: Double, point: AtPoint) {
+        val px = passing.point.x + gap.x * t
+        val py = passing.point.y + gap.y * t
+        val pz = passing.point.z + gap.z * t
+        val rate = passing.rate
+        val rx = rate.x + (footRate.x - rate.x) * t
+        val ry = rate.y + (footRate.y - rate.y) * t
+        val rz = rate.z + (footRate.z - rate.z) * t
+        val ex = gap.y * rz - gap.z * ry
+        val ey = gap.z * rx - gap.x * rz
+        val ez = gap.x * ry - gap.y * rx
+        point.volume = (px * ex + py * ey + pz * ez) / SPACE_DIMENSIONS
+        point.area = 0.0
+        point.mx = px * px * ex / 2.0
+        point.my = py * py * ey / 2.0
+        point.mz = pz * pz * ez / 2.0
+        point.sx = 0.0
+        point.sy = 0.0
+        point.sz = 0.0
+        point.sweep = 0.0
     }
 }
 
@@ -484,8 +643,10 @@ private fun Surface.footRate(uv: Vec2, point: Vec3, rate: Vec3): Vec2? {
     val across = su cross sv
     val off = if (across.length == 0.0) 0.0 else (point - point(uv)) dot across.normalized()
     if (abs(off) <= ON_SURFACE) return null
-    val nu = normalRate(Vec2(uv.x + NORMAL_STEP, uv.y), Vec2(uv.x - NORMAL_STEP, uv.y))
-    val nv = normalRate(Vec2(uv.x, uv.y + NORMAL_STEP), Vec2(uv.x, uv.y - NORMAL_STEP))
+    val frame = DoubleArray(Framed.SIZE)
+    val normals = DoubleArray(2 * COORDINATES)
+    val nu = normalRate(uv, true, frame, normals)
+    val nv = normalRate(uv, false, frame, normals)
     val (a, b) = (su dot su) + off * (nu dot su) to (sv dot su) + off * (nv dot su)
     val (c, d) = (su dot sv) + off * (nu dot sv) to (sv dot sv) + off * (nv dot sv)
     val det = a * d - b * c
@@ -499,14 +660,18 @@ private const val NORMAL_STEP = 1e-6
 private const val COORDINATES = 3
 
 /**
- * How the unit normal, the derivatives crossed, changes from [behind] to [ahead], over the [NORMAL_STEP] each lies off the
- * parameters between: worked number by number, as at every point of every edge of a face its foot's rate is asked.
+ * How the unit normal, the derivatives crossed, changes along u at [uv] if [alongU], else along v: from [NORMAL_STEP]
+ * behind it to as far ahead. Worked number by number in [frame] and [normals], as at every point of every edge of a
+ * face its foot's rate is asked.
  */
-private fun Surface.normalRate(ahead: Vec2, behind: Vec2): Vec3 {
-    val frame = DoubleArray(Framed.SIZE)
-    val normals = DoubleArray(2 * COORDINATES)
-    unitNormal(ahead, frame, normals, 0)
-    unitNormal(behind, frame, normals, COORDINATES)
+private fun Surface.normalRate(uv: Vec2, alongU: Boolean, frame: DoubleArray, normals: DoubleArray): Vec3 {
+    if (alongU) {
+        unitNormal(uv.x + NORMAL_STEP, uv.y, frame, normals, 0)
+        unitNormal(uv.x - NORMAL_STEP, uv.y, frame, normals, COORDINATES)
+    } else {
+        unitNormal(uv.x, uv.y + NORMAL_STEP, frame, normals, 0)
+        unitNormal(uv.x, uv.y - NORMAL_STEP, frame, normals, COORDINATES)
+    }
     val step = 2 * NORMAL_STEP
     return Vec3(
         (normals[0] - normals[COORDINATES]) / step,
@@ -515,9 +680,9 @@ private fun Surface.normalRate(ahead: Vec2, behind: Vec2): Vec3 {
     )
 }
 
-/** The derivatives at [uv] crossed and made a unit long, as [Vec3.normalized] does, written into [into] from [at], read by way of [frame]. */
-private fun Surface.unitNormal(uv: Vec2, frame: DoubleArray, into: DoubleArray, at: Int) {
-    framed(uv.x, uv.y, frame)
+/** The derivatives at [u] and [v] crossed and made a unit long, as [Vec3.normalized] does, written into [into] from [at], read by way of [frame]. */
+private fun Surface.unitNormal(u: Double, v: Double, frame: DoubleArray, into: DoubleArray, at: Int) {
+    framed(u, v, frame)
     val ux = frame[Framed.ALONG_U]
     val uy = frame[Framed.ALONG_U + 1]
     val uz = frame[Framed.ALONG_U + 2]
@@ -535,10 +700,13 @@ private fun Surface.unitNormal(uv: Vec2, frame: DoubleArray, into: DoubleArray, 
 }
 
 /** `H` at [uv] from [base], by a rule across the surface. */
-private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?): Integrals = when {
+private fun Face.across(base: Double, uv: Vec2, patch: BSplineSurface?, sums: PieceSums): Integrals = when {
     surface.linearInV -> gauss(base, uv.y, TWO_POINT, integrand(ParametersAt.alongV(uv.x)))
-    patch != null -> between(patch.breaksV, base, uv.y).zipWithNext()
-        .fold(Integrals.ZERO) { sum, (low, high) -> sum + acrossPiece(exactAlongV(patch), low, high, ParametersAt.alongV(uv.x)) }
+    patch != null -> sums.apply {
+        across.clear()
+        val f = integrand(ParametersAt.alongV(uv.x))
+        forEachPiece(patch.breaksV, base, uv.y) { low, high -> add(exactAlongV(patch), low, high, f) }
+    }.across.integrals
     else -> acrossFrom(base, uv.y, EIGHT_POINT, integrand(ParametersAt.alongV(uv.x)))
 }
 
@@ -570,6 +738,30 @@ private fun Face.acrossPiece(polynomial: Boolean, low: Double, high: Double, at:
 /** [f] summed from [low] to [high] within one piece of a patch: by the 8-point rule where it sums the patch exactly that way. */
 private fun pieceSum(polynomial: Boolean, low: Double, high: Double, f: Integrand): Integrals =
     if (polynomial) gauss(low, high, EIGHT_POINT, f) else settled(low, high, ACROSS, f = f)
+
+/**
+ * What the pieces across a patch add at one point of an edge, summed in place ([across]), with the scratch the rule sums
+ * each piece's nodes in: one for all the points of a coedge, as each runs the rule over every piece between it and the base.
+ */
+private class PieceSums {
+    private val nodes = Adding()
+    private val above = AtPoint()
+    private val below = AtPoint()
+    val across = Adding()
+
+    /** Adds [pieceSum] to [across]. */
+    fun add(polynomial: Boolean, low: Double, high: Double, f: Integrand) {
+        val half = (high - low) * 0.5
+        if (polynomial) {
+            across.add(
+                nodeSum(low, high, EIGHT_POINT, f, nodes, above, below),
+                half,
+            )
+        } else {
+            across.add(settled(low, high, ACROSS, f = f))
+        }
+    }
+}
 
 /**
  * Across which parameter of its [patch] a face is integrated, u or v, and the [base] it is integrated from. Across u,
@@ -648,11 +840,41 @@ private fun Face.roundTurns(crossing: Crossing): Integrals = crossing.turned.fol
  * in turn. On a surface that repeats each [period] the breaks come round again every turn.
  */
 private fun between(breaks: List<Double>, from: Double, to: Double, period: Double? = null): List<Double> {
-    if (from == to) return listOf(from)
-    val (low, high) = minOf(from, to) to maxOf(from, to)
-    val turns = period?.let { floor((low - breaks.first()) / it).toInt()..floor((high - breaks.first()) / it).toInt() } ?: 0..0
-    val inner = turns.flatMap { turn -> breaks.map { it + turn * (period ?: 0.0) } }.filter { it > low && it < high }.distinct()
-    return listOf(from) + (if (from <= to) inner else inner.asReversed()) + to
+    val ends = arrayListOf(from)
+    forEachPiece(breaks, from, to, period) { _, high -> ends += high }
+    return ends
+}
+
+/**
+ * Each piece from [from] to [to] between the [breaks] met on the way ([between]), its [low] and [high] end in the order
+ * met, with no list made: along every edge the rule across a patch runs over them at each of its points. The breaks
+ * of each turn come in order, so a break met twice, at the end of one turn and the start of the next, is met at once again.
+ */
+private inline fun forEachPiece(
+    breaks: List<Double>,
+    from: Double,
+    to: Double,
+    period: Double? = null,
+    piece: (low: Double, high: Double) -> Unit,
+) {
+    if (from == to) return
+    val low = minOf(from, to)
+    val high = maxOf(from, to)
+    val firstTurn = if (period == null) 0 else floor((low - breaks.first()) / period).toInt()
+    val lastTurn = if (period == null) 0 else floor((high - breaks.first()) / period).toInt()
+    val count = (lastTurn - firstTurn + 1) * breaks.size
+    var start = from
+    var last = Double.NaN
+    for (k in 0 until count) {
+        val n = if (from <= to) k else count - 1 - k
+        val end = breaks[n % breaks.size] + (firstTurn + n / breaks.size) * (period ?: 0.0)
+        if (end > low && end < high && end.toBits() != last.toBits()) {
+            piece(start, end)
+            start = end
+            last = end
+        }
+    }
+    piece(start, to)
 }
 
 /**
@@ -668,6 +890,7 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
         if (inRuns(curve)) listOf(from, to) else breaks(curve, from, to)
     }
     val feet = Feet(surface)
+    val sums = PieceSums()
     return bridged(coedge, pieces, areaAlone = false) { passing ->
         val uv = feet.of(passing.point)
         val (du, dv) = surface.derivatives(uv)
@@ -675,13 +898,17 @@ private fun Face.patchAcrossU(crossing: Crossing, coedge: Coedge): Integrals {
         val foot = surface.footRate(uv, passing.point, passing.rate)
         val vRate = foot?.y ?: (((du cross passing.rate) dot normal) / (normal dot normal))
         val strip = surface.stripAt(uv, passing, foot)
-        strip + if (vRate == 0.0) {
+        val to = drawn(passing.t, uv.x)
+        // At the level summed from, which a patch closing to a point is summed from, the sum across is nothing, whatever
+        // the rate: there the parameters have none, and a corner a file leaves a little off the point summed to no number.
+        strip + if (vRate == 0.0 || to == crossing.base) {
             Integrals.ZERO
         } else {
-            between(patch.breaksU, crossing.base, drawn(passing.t, uv.x), patch.periodU).zipWithNext()
-                .fold(Integrals.ZERO) { inner, (low, high) ->
-                    inner + acrossPiece(exactAlongU(patch), low, high, ParametersAt.alongU(uv.y))
-                } * -vRate
+            sums.apply {
+                across.clear()
+                val f = integrand(ParametersAt.alongU(uv.y))
+                forEachPiece(patch.breaksU, crossing.base, to, patch.periodU) { low, high -> add(exactAlongU(patch), low, high, f) }
+            }.across.times(-vRate)
         }
     }
 }
@@ -768,6 +995,7 @@ private fun Face.torusAcrossU(from: Double, coedge: Coedge, areaAlone: Boolean):
  */
 private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when (curve) {
     is NormalFoot -> breaks(curve.edge, from, to)
+    is ChordSide -> breaks(curve.contact, from, to)
     is IntersectionCurve -> {
         val (low, high) = minOf(from, to) to maxOf(from, to)
         val knots = curve.knots.flatMap { knot -> curve.period?.let { listOf(knot - it, knot, knot + it) } ?: listOf(knot) }
@@ -811,15 +1039,8 @@ private fun breaks(curve: Curve, from: Double, to: Double): List<Double> = when 
  * Every other curve's pieces are cut short enough for one rule.
  */
 private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, at: (Passing) -> Integrals): Integrals {
-    val exact = when {
-        surface !is Plane -> null
-        curve is Line -> TWO_POINT
-        curve is BSplineCurve && curve.weights == null ->
-            EXACT_RULES.firstOrNull { (points, _) -> points >= if (areaAlone) curve.degree else 2 * curve.degree }?.second
-        else -> null
-    }
-    // The tangent first: a B-spline curve keeps the point it found it at.
-    val f = { t: Double -> curve.derivative(t).let { at(Passing(t, curve.point(t), it)) } }
+    val exact = exactRule(curve, areaAlone)
+    val f = passing(curve, at)
     return when {
         exact != null -> gauss(a, b, exact, f)
         curve is BSplineCurve -> settled(a, b, Check(agreed()), f = f)
@@ -832,6 +1053,19 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
         else -> gauss(a, b, SIXTEEN_POINT, f)
     }
 }
+
+/** The rule that sums [curve] along this face exactly, where what is summed along it is a polynomial ([along]); null otherwise. */
+private fun Face.exactRule(curve: Curve, areaAlone: Boolean): List<Pair<Double, Double>>? = when {
+    surface !is Plane -> null
+    curve is Line -> TWO_POINT
+    curve is BSplineCurve && curve.weights == null ->
+        EXACT_RULES.firstOrNull { (points, _) -> points >= if (areaAlone) curve.degree else 2 * curve.degree }?.second
+    else -> null
+}
+
+/** [at] at the point of [curve] at each parameter, the tangent found first: a B-spline curve keeps the point it found it at. */
+private fun passing(curve: Curve, at: (Passing) -> Integrals): (Double) -> Integrals =
+    { t: Double -> curve.derivative(t).let { at(Passing(t, curve.point(t), it)) } }
 
 /**
  * Whether [curve] is summed along this face in runs: a curve where two surfaces meet, on a surface whose parameters are
@@ -999,17 +1233,29 @@ private fun acrossFrom(from: Double, to: Double, rule: List<Pair<Double, Double>
 /** The integral of [f] from [a] to [b] by the symmetric Gauss–Legendre [rule]. */
 private fun gauss(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Integrand): Integrals {
     val half = (b - a) * 0.5
+    return nodeSum(a, b, rule, f).times(half)
+}
+
+/** What [gauss] sums at the nodes of [rule], weighed, before it is scaled to the piece from [a] to [b]. */
+private fun nodeSum(
+    a: Double,
+    b: Double,
+    rule: List<Pair<Double, Double>>,
+    f: Integrand,
+    sum: Adding = Adding(),
+    above: AtPoint = AtPoint(),
+    below: AtPoint = AtPoint(),
+): Adding {
+    val half = (b - a) * 0.5
     val mid = (a + b) * 0.5
-    val sum = Adding()
-    val above = AtPoint()
-    val below = AtPoint()
+    sum.clear()
     for (node in rule.indices) {
         val (x, w) = rule[node]
         f.into(mid + half * x, above)
         f.into(mid - half * x, below)
         sum.add(above, below, w)
     }
-    return sum.times(half)
+    return sum
 }
 
 /** An integrand along one parameter, asked with the number itself: a function type boxed every parameter it was asked at. */
@@ -1102,6 +1348,48 @@ private class Adding {
         my += (abs(above.my) + abs(below.my)) * w
         mz += (abs(above.mz) + abs(below.mz)) * w
     }
+
+    /** Sets the sum to nothing, as one made anew. */
+    fun clear() {
+        volume = 0.0
+        area = 0.0
+        mx = 0.0
+        my = 0.0
+        mz = 0.0
+        sx = 0.0
+        sy = 0.0
+        sz = 0.0
+        sweep = 0.0
+    }
+
+    /** Adds [integrals]: the sum + integrals, as [Integrals.plus] works each number out. */
+    fun add(integrals: Integrals) {
+        volume += integrals.volume
+        area += integrals.area
+        mx += integrals.moment.x
+        my += integrals.moment.y
+        mz += integrals.moment.z
+        sx += integrals.surfaceMoment.x
+        sy += integrals.surfaceMoment.y
+        sz += integrals.surfaceMoment.z
+        sweep += integrals.sweep
+    }
+
+    /** Adds what [other] sums times [factor]: the sum + other.times(factor). */
+    fun add(other: Adding, factor: Double) {
+        volume += other.volume * factor
+        area += other.area * factor
+        mx += other.mx * factor
+        my += other.my * factor
+        mz += other.mz * factor
+        sx += other.sx * factor
+        sy += other.sy * factor
+        sz += other.sz * factor
+        sweep += other.sweep * factor
+    }
+
+    /** What is summed. */
+    val integrals: Integrals get() = Integrals(volume, area, Vec3(mx, my, mz), Vec3(sx, sy, sz), sweep)
 
     /** What is summed, times [factor]. */
     fun times(factor: Double) = Integrals(

@@ -58,6 +58,7 @@ internal class Similarity(val factor: Double, val about: Vec3) {
             surface(curve.surface)?.let { GrownCurve(ContactCurve(spine.curve, it), spine.rate) }
         }
         is NormalFoot -> curve.grown(this)
+        is ChordSide -> curve.grown(this)
         // Runs from 0 to 1 across the section, however large.
         is SectionAcross -> curve.grown(this)?.let { GrownCurve(it, 1.0) }
         // Runs by the angle φ the balls' section turns through.
@@ -113,7 +114,8 @@ internal class Similarity(val factor: Double, val about: Vec3) {
     private fun ruled(ruled: Ruled): Ruled? {
         val first = curve(ruled.first) ?: return null
         val second = curve(ruled.second) ?: return null
-        return Ruled(first.curve, second.curve).takeIf { first.rate == second.rate }
+        val within = ruled.within?.let { it.start * first.rate..it.endInclusive * first.rate }
+        return Ruled(first.curve, second.curve, within).takeIf { first.rate == second.rate }
     }
 
     private fun side(side: PatchSide): PatchSide? = when (side) {

@@ -7,12 +7,17 @@ import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.diagnostics.outcomeOf
 import dittocad.kernel.diagnostics.wanting
 import dittocad.kernel.diagnostics.whileWanted
+import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Ellipse
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Meet
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.SurfaceIntersection
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.geometry.TouchingBranch
 import dittocad.kernel.geometry.beyond
 import dittocad.kernel.geometry.closings
@@ -28,6 +33,7 @@ import dittocad.kernel.geometry.runsOnPast
 import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec3
+import dittocad.kernel.topology.AXES
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Containment
@@ -36,9 +42,11 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.LOOSEST_FIT
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.closelyBoxed
 import dittocad.kernel.topology.holds
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
+import dittocad.kernel.topology.spanAlong
 import dittocad.numbers.Message
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
@@ -655,18 +663,47 @@ internal class Arrangement(
     }
 
     /**
-     * Whether the two faces lie either side of a plane square to an axis, each reaching away from it, and so share no
-     * more than points of it: there each lies at its own farthest, on its boundary or touching the plane, so neither
-     * passes through the other and neither is cut. Their surfaces may meet beyond the faces all the same, and in no
-     * simple curve: two fillets that touch at one point lie on a cylinder and a torus that share a whole circle. Only
-     * faces whose boxes are their own, on surfaces met by formulas, are told apart so.
+     * Whether the two faces lie either side of a plane, each reaching away from it, and so share no more than points of
+     * it: there each lies at its own farthest, on its boundary or touching the plane, so neither passes through the other
+     * and neither is cut. Their surfaces may meet beyond the faces all the same, and in no simple curve: two fillets
+     * that touch at one point lie on a cylinder and a torus that share a whole circle, or on a cylinder and a pipe whose
+     * end ball is the cylinder's. The plane is square to an axis, or, where a surface would be searched, to an axis of
+     * either face: of its cylinder, cone or torus, or of a circle or ellipse it ends on, where two fillets that meet
+     * along a slanted rim part. Only faces whose reach along an axis is their own ([closelyBoxed]) are told apart so.
      */
     private fun eitherSideOfAPlane(face: Face, other: Face): Boolean {
-        if (face.surface.isSearched || other.surface.isSearched || coincident(face, other, tolerance)) return false
+        if (!face.closelyBoxed || !other.closelyBoxed || coincident(face, other, tolerance)) return false
         val (a, b) = face.extent to other.extent
-        return listOf<(Vec3) -> Double>(Vec3::x, Vec3::y, Vec3::z).any { along ->
-            val shared = minOf(along(a.max), along(b.max)) - maxOf(along(a.min), along(b.min))
-            shared <= tolerance.linear && along(a.max) - along(a.min) > tolerance.linear && along(b.max) - along(b.min) > tolerance.linear
+        val square = AXES.any { axis -> apart((a.min dot axis)..(a.max dot axis), (b.min dot axis)..(b.max dot axis)) }
+        if (square || !(face.surface.isSearched || other.surface.isSearched)) return square
+        return (axesOf(face) + axesOf(other)).any { axis ->
+            val (along, otherAlong) = (face.spanAlong(axis) ?: return@any false) to (other.spanAlong(axis) ?: return@any false)
+            apart(along, otherAlong)
+        }
+    }
+
+    /** Whether two spans along an axis share no more than a point, each reaching away from it. */
+    private fun apart(span: ClosedFloatingPointRange<Double>, other: ClosedFloatingPointRange<Double>): Boolean =
+        minOf(span.endInclusive, other.endInclusive) - maxOf(span.start, other.start) <= tolerance.linear &&
+            span.endInclusive - span.start > tolerance.linear && other.endInclusive - other.start > tolerance.linear
+
+    /** The axes of [face]'s surface and of the circles and ellipses it ends on, other than the three a box is square to. */
+    private fun axesOf(face: Face): List<Vec3> {
+        val own = when (val shape = face.surface) {
+            is Cylinder -> listOf(shape.frame.z)
+            is Cone -> listOf(shape.frame.z)
+            is Torus -> listOf(shape.frame.z)
+            else -> emptyList()
+        }
+        val ends = face.edges.mapNotNull { edge ->
+            when (val curve = edge.curve) {
+                is Circle -> curve.frame.z
+                is Ellipse -> curve.frame.z
+                else -> null
+            }
+        }
+        return (own + ends).fold(emptyList()) { kept, axis ->
+            if ((AXES + kept).any { (it cross axis).length <= tolerance.angular }) kept else kept + axis
         }
     }
 

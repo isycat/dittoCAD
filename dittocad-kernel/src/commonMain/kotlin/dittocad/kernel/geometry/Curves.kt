@@ -36,8 +36,12 @@ sealed interface Curve {
     /** Parameters within one period from zero where the height along [axis] has a local extreme. */
     fun extremes(axis: Vec3): List<Double>
 
-    /** Those of them strictly between [from] and [to]: a curve that works for each stretch it is asked about looks only there. */
-    fun extremes(axis: Vec3, from: Double, to: Double): List<Double> = extremes(axis).filter { it > from && it < to }
+    /**
+     * Those of them strictly between [from] and [to], moved by whole periods onto that stretch: a curve that works for
+     * each stretch it is asked about looks only there.
+     */
+    fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
+        extremes(axis).map { t -> period?.let { wrapped(t, from, it) } ?: t }.filter { it > from && it < to }.sorted()
 
     /** Whether this curve and [other] are the same point set, within [tolerance]. */
     fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean

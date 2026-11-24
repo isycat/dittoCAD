@@ -79,11 +79,11 @@ class EvaluationScratchJvmTest {
         const val BYTES_EACH = 400L
 
         /**
-         * The most each search for a nearest point may leave behind; 47,828 measured. Counted for each search, not for each
-         * of its evaluations: a search that asks fewer leaves more behind for each, and leaves less. It was 59,320, at
-         * 1,133 for each of its 52 evaluations (1,565 and 3,246 before that), when a point off a surface of high degree
-         * was sought from a dozen starts and not from one.
+         * The most each search for a nearest point may leave behind; 3,755 measured. Counted for each search, not for each
+         * of its evaluations: a search that asks fewer leaves more behind for each, and leaves less. It was 4,402 while
+         * each search made its own state and a pair for where it settled, 5,972 while the functions and row sums kept at a
+         * parameter asked twice running were copied anew each time, and 47,828 when this bound was first set.
          */
-        const val BYTES_EACH_SEARCH = 52_000L
+        const val BYTES_EACH_SEARCH = 4_400L
     }
 }

@@ -409,9 +409,26 @@ object Rounds {
             }
         }.zipWithNext().first { (before, after) -> before.size == after.size }.first
         val whole = chain.all { member ->
-            if (seen.ballOf(member) != null) ballAmong(seen, member, chain) else roundIn(seen, member, chain) != null
+            if (seen.ballOf(member) !=
+                null
+            ) {
+                ballAmong(seen, member, chain)
+            } else {
+                roundIn(seen, member, chain) != null || cutIn(seen, member, chain)
+            }
         }
         return if (whole) chain else setOf(face)
+    }
+
+    /**
+     * Whether [face], a piece of [chain], is one a later face cut along its side ([CutRuns]): it runs smoothly into one
+     * face outside the chain alone, along a rail, its other edges ends on the chain or the cut.
+     */
+    private fun cutIn(seen: Seen, face: Face, chain: Set<Face>): Boolean {
+        val rails = face.edges.flatMap { edge ->
+            seen.neighbours[edge].orEmpty().filter { it !== face && it !in chain && fitted(seen, face, it, edge) }
+        }
+        return rails.isNotEmpty() && rails.distinct().size == 1 && (seen.sweptOf(face)?.radius ?: radiusOf(face.surface)) != null
     }
 
     /**
@@ -582,7 +599,7 @@ object Rounds {
 
     /** Those of [rounds] named [faces], each as the rounds of its whole chain; a face that is no fillet is refused. */
     private fun chainsOf(rounds: List<Round>, faces: Set<FaceName>): List<List<Round>> {
-        val notRounds = faces.filter { name -> rounds.none { it.face == name } }
+        val notRounds = faces.filter { name -> rounds.none { it.face == name || name in it.chain } }
         if (notRounds.isNotEmpty()) {
             fail(
                 FailureKind.INVALID_INPUT,
@@ -590,12 +607,15 @@ object Rounds {
                 faces = notRounds,
             )
         }
-        return rounds.filter { it.face in faces }.map { it.chain }.distinct().map { chain -> rounds.filter { it.face in chain } }
+        return rounds.filter { it.face in faces || faces.any(it.chain::contains) }.map { it.chain }.distinct()
+            .map { chain -> rounds.filter { it.face in chain } }
     }
 
     private fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance): Body {
         val rails = rounds.flatMap { it.rails }.toSet()
         val closing = rounds.flatMap { it.chain }.toSet()
+        // A run of the chain a later face cut along its side comes off first, the face it rounds carried on flat.
+        CutRuns.of(body, rounds, closing, tolerance)?.let { cut -> outcomeOf { closedAfter(cut, tolerance) }.orNull()?.let { return it } }
         // A hole or pocket opening in a fillet would close to a point with it: the fillet's wedge is filled instead, the hole cut through it.
         val opened = body.faces.any { face ->
             face.name in closing && BallAnew.sphereOf(face) == null && face.loops.any { loop -> loop.coedges.none { it.edge in rails } }
@@ -611,6 +631,13 @@ object Rounds {
         }
         val wedged = { if (ended) null else outcomeOf { Wedges.removed(body, rounds, tolerance) }.orNull() }
         return closed.orNull() ?: wedged() ?: closed.orFail()
+    }
+
+    /** What [cut] leaves of the chain closed as any fillet's faces are, along the rails its fillets have on what the cut left. */
+    private fun closedAfter(cut: CutRuns.Cut, tolerance: Tolerance): Body {
+        if (cut.closing.isEmpty()) return cut.body
+        val rails = withSwept(cut.body, tolerance).filter { it.face in cut.closing }.flatMapTo(HashSet()) { it.rails }
+        return Resurfacing(cut.body, Unrounding(cut.closing, rails), tolerance).result()
     }
 
     /**
