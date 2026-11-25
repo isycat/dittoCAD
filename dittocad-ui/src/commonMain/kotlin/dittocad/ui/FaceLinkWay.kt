@@ -216,7 +216,7 @@ internal fun Session.settingOffset(link: SnapLink, distance: String) {
         plain -> "-${distance.trim()}"
         else -> "-($distance)"
     }
-    changeDocument(document.copy(snapLinks = document.snapLinks.map { if (it == link) link.copy(offset = written) else it }))
+    changeDocument(document.withOffset(link, written))
 }
 
 private const val UNMOVED = "0 mm"

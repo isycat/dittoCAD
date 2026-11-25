@@ -15,16 +15,16 @@ import dittocad.model.document.PartId
 import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.cornerAt
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.facingWay
 import dittocad.model.evaluation.levelFor
+import dittocad.model.evaluation.linkedPlace
 import dittocad.model.evaluation.pickedGeometry
 import dittocad.model.evaluation.plainStanding
-
-/** One link part a way ties what it makes with: the attribute it holds, by its handle [names], tied [to] a place. */
-internal class Tie(val names: List<String>, val to: Anchor)
+import dittocad.model.evaluation.ties
 
 /**
  * The places picked, as construction ways read them (ConstructionInputs), each named as a link names it: a vertex by
@@ -122,19 +122,19 @@ internal fun located(at: Anchor): List<Tie> = listOf(Tie(HandleNames.LOCATION, a
 /**
  * Construction [datum], placed by [way] from what is picked, as it is made tied to the picks: a plain plane, line or
  * point standing where [datum] does by its own location and rotation, at the level a new one is made at, with the link
- * parts [Way.ties] gives. Null where the way ties nothing, or [datum] is placed otherwise than by numbers read off the
- * picks (linked to volumes already, as [LinkedConstruction] places it).
+ * parts [Way.ties] gives, or for one that finds its own place on the model, the parts that find it there ([ties]). Null
+ * where neither ties it, or where it is not placed now.
  */
 internal fun Session.tiedMade(way: Way, datum: Datum): Pair<ConstructionFeature, (FeatureId) -> TiedPlace>? {
-    val ties = way.ties?.invoke(this) ?: return null
-    val geometry = pickedGeometry(datum) ?: return null
+    val geometry = pickedGeometry(datum) ?: linkedPlace(datum, evaluation.bodies, evaluation.parameters.inScope) ?: return null
+    val ties = way.ties?.invoke(this) ?: datum.ties(active, geometry, evaluation.bodies) ?: return null
     val level = part.levelFor(ConstructionFeature(datum), view.editing, evaluation)
     val standing = plainStanding(geometry, evaluation.frames[level] ?: Transform.IDENTITY)
     return ConstructionFeature(standing.datum) to { feature ->
         TiedPlace(
             standing.location,
             standing.rotation,
-            ties.map { SnapLink(SnappedHandle(active, HandleOwner.Feature(feature), it.names), it.to) },
+            ties.map { SnapLink(SnappedHandle(active, HandleOwner.Feature(feature), it.names), it.to, it.offset) },
         )
     }
 }

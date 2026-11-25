@@ -96,6 +96,8 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
     Row(Modifier.fillMaxWidth().testTag(SNAP_LINK_ROW), verticalAlignment = Alignment.CenterVertically) {
         Caption(link.holds, Modifier)
         Text(session.describe(link), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        // Tied anew by a click on the model, as where it was tied is gone or another place is wanted (CON-04).
+        PanelButton(Icons.Outlined.Link, RELINK_TITLE, enabled = session.handlesHeldBy(link) != null) { session.linkAgain(link) }
         UnlinkButton { session.unlinkSnap(link) }
     }
     // A part that cannot hold says so here, with why; it holds again once what it is tied to is back.
@@ -118,7 +120,7 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
 }
 
 /** What a link part holds, in words before what it is tied to: its location, its facing, its aim, or what was snapped. */
-private val SnapLink.holds: String get() = when {
+internal val SnapLink.holds: String get() = when {
     handle.names == listOf(HandleNames.FACING) -> "Facing"
     handle.names == listOf(HandleNames.AIMING) -> "Aimed at"
     handle.names.all { it in HandleNames.LOCATION } -> "Located at"
@@ -195,3 +197,6 @@ private fun LinkName(session: Session, link: Link, modifier: Modifier) {
         is Link.Plane -> Text("The plane ${named(link.plane)}", style = MaterialTheme.typography.bodyMedium, modifier = modifier)
     }
 }
+
+/** [link]'s place, in the part's own words. */
+fun Session.describe(link: SnapLink): String = describe(link.to)

@@ -40,14 +40,12 @@ class HoldToolsTest {
 
     private fun pick(count: Int) = sample.view.select(Selection.Vertices(corners.take(count).map { VertexKey("F1", it, emptySet()) }))
 
-    private fun added(): Datum = (sample.part.features.last().definition as ConstructionFeature).datum
-
     @Test
     fun theOneWayTheSelectionAllowsRunsAtOnceAndSaysWhichItChose() {
         val bottom = corners.filter { it.position.z == 0.0 }.take(3)
         sample.view.select(Selection.Vertices(bottom.map { VertexKey("F1", it, emptySet()) }))
         workspace.runCommand(Commands.ADD_PLANE)
-        assertIs<Datum.Through>(added())
+        sample.assertMadeTied()
         assertEquals("Plane from 3 points", sample.view.announced?.name)
         assertNull(workspace.holdMenus.open, "no menu: there was one way")
         pick(2)

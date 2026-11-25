@@ -23,6 +23,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.Material
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SnapLink
 import dittocad.numbers.Message
 
 /** Why a body is or is not a target of an operation. */
@@ -298,6 +299,17 @@ class Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches, joins,
             links, acted,
+        )
+    }
+
+    /** This evaluation with each link it held that [written] reads as another, a link to another part, held as written. */
+    internal fun heldAsWritten(written: Map<SnapLink, SnapLink>): Evaluation = if (written.isEmpty()) {
+        this
+    } else {
+        Evaluation(
+            order, bodies, parameters, outcomes, tools, problems, elementBodies, sketches, scripts, featureBodies, datums,
+            scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches, joins,
+            LinksSolved(links.features, links.held.mapTo(HashSet()) { written[it] ?: it }, links.elements, links.parameters), acted,
         )
     }
 

@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.code.units.Dimension
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
@@ -9,6 +10,8 @@ import dittocad.model.document.Direction
 import dittocad.model.document.SketchPlane
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** A plain plane, line or point, [datum], standing at its own [location] turned by its own [rotation], as written. */
 class PlainStanding(val datum: Datum, val location: List<String>, val rotation: List<String>)
@@ -38,8 +41,8 @@ fun plainStanding(geometry: DatumGeometry, scope: Transform): PlainStanding {
 
 /**
  * Where [datum], placed by plain lengths as a way places what it reads off picks, stands in the coordinates it is written
- * in: a point; a line along an axis or frozen along a way; a plane of the model's or through three points. Null for one
- * placed otherwise, as by a length typed or a link.
+ * in: a point; a line along an axis or frozen along a way; a plane of the model's, through three points, or at an angle
+ * a number gives about a line. Null for one placed otherwise, as by a length typed or a link.
  */
 fun pickedGeometry(datum: Datum): DatumGeometry? = when (datum) {
     is Datum.Point -> plainPoint(datum.origin)?.let(DatumGeometry::Point)
@@ -58,7 +61,21 @@ fun pickedGeometry(datum: Datum): DatumGeometry? = when (datum) {
         lineOf(at, axis, datum.runs)
     }
     is Datum.FixedLine -> lineOf(datum.point.vec(), datum.direction.vec(), datum.runs)
+    is Datum.AtAngle -> evaluateExpression(datum.angle.trim(), emptyMap()).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }
+        ?.let { angle -> atAngleFrame(datum, angle.value) }
+        ?.let { if (datum.line) DatumGeometry.Line(it.origin, it.y) else DatumGeometry.Plane(it) }
     else -> null
+}
+
+/**
+ * The plane [datum] makes: through its line, turned by [angle] from the plane its [Datum.AtAngle.from] lies in; its y
+ * axis the way a line at that angle, square to the line, runs.
+ */
+internal fun atAngleFrame(datum: Datum.AtAngle, angle: Double): Frame {
+    val (point, along, from) = listOf(datum.point, datum.direction, datum.from).map { it.vec() }
+    val x = along.normalized()
+    val zero = (from - x * (from dot x)).normalized()
+    return Frame(point, x, zero * cos(angle) + (x cross zero) * sin(angle))
 }
 
 private fun List<Double>.vec() = Vec3(this[0], this[1], this[2])

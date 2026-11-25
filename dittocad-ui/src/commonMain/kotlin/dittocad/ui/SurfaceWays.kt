@@ -99,15 +99,27 @@ internal object SurfaceWays {
 }
 
 /**
- * The arrow that sets how far [feature], a plane on a face or fixed where a plane lay, stands out from it: from the
- * plane it is offset from, along its normal, as long as the offset; none for any other feature.
+ * The handle that sets what [feature] is made around: for construction facing a place turned about a line, the ring that
+ * sets that angle; for a plane held out from a face by its link, or fixed where a plane lay, the arrow that sets how far,
+ * from the plane it is offset from, along its normal, as long as the offset; none for any other feature.
  */
-internal fun Session.offsetHandlesOf(feature: FeatureId): List<Handle> {
-    val datum = (part.featureOrNull(feature)?.definition as? ConstructionFeature)?.datum ?: return emptyList()
-    val (field, offset) = datum.leading()?.takeIf { it.first == SizeField.DISTANCE } ?: return emptyList()
-    val frame = (evaluation.datums[feature] as? DatumGeometry.Plane)?.frame ?: return emptyList()
-    val term = numberTermOf(Target.Size(field), offset, evaluation.parameters.inScope, 1.0, Dimension.LENGTH) ?: return emptyList()
+internal fun Session.offsetHandlesOf(feature: FeatureId): List<Handle> =
+    listOfNotNull(PlaneAtAngle.ringOf(this, feature) ?: offsetArrowOf(feature))
+
+/** The arrow that sets how far [feature], a plane, stands out from the place it is offset from; null where it is not one. */
+private fun Session.offsetArrowOf(feature: FeatureId): Handle? {
+    val frame = (evaluation.datums[feature] as? DatumGeometry.Plane)?.frame ?: return null
+    val term = leadingDistanceOf(feature)?.let {
+        numberTermOf(Target.Size(SizeField.DISTANCE), it, evaluation.parameters.inScope, 1.0, Dimension.LENGTH)
+    } ?: return null
     val normal = frame.z.normalized()
     val from = frame.origin - normal * term.value
-    return listOf(Handle(HandleName.DISTANCE, from, normal, term.value, Moves.Numbers(listOf(term)), free = true))
+    return Handle(HandleName.DISTANCE, from, normal, term.value, Moves.Numbers(listOf(term)), free = true)
+}
+
+/** The distance [feature], construction, is made around: written in it, or the offset of the link part holding it out. */
+private fun Session.leadingDistanceOf(feature: FeatureId): String? {
+    val datum = (part.featureOrNull(feature)?.definition as? ConstructionFeature)?.datum ?: return null
+    return datum.leading()?.takeIf { it.first == SizeField.DISTANCE }?.second
+        ?: document.leadingLink(active, feature)?.takeIf { it.leadingField == SizeField.DISTANCE }?.offset
 }

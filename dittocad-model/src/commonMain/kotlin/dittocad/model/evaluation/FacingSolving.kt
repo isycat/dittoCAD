@@ -30,9 +30,15 @@ internal fun Feature.rotationSolved(link: SnapLink, reached: RunSoFar, writes: N
     return rotatedBy(turned, reached, writes)
 }
 
-/** Whether this link holds a thing's rotation, which is solved before its location, which the rotation carries. */
-internal val SnapLink.holdsRotation: Boolean get() = handle.names == listOf(HandleNames.FACING) ||
-    handle.names == listOf(HandleNames.AIMING)
+/**
+ * When this link is solved among a thing's: one holding it facing first, as its location runs along the axes that turns;
+ * its location next; one aiming it last, which turns it about its own Z where it then stands.
+ */
+internal val SnapLink.solvingRank: Int get() = when (handle.names) {
+    listOf(HandleNames.FACING) -> 0
+    listOf(HandleNames.AIMING) -> 2
+    else -> 1
+}
 
 /**
  * The way [this] link holds a thing facing: its place's way, turned about the line of an [Anchor.Turned] by the angle its
@@ -68,7 +74,9 @@ private fun Feature.aiming(place: Vec3, reached: RunSoFar): Transform? {
     val origin = whole.point(Locating.vectorOf(origin, Dimension.LENGTH, reached.parameters))
     val towards = (place - origin).let { it - z * (it dot z) }
     if (towards.length <= PARALLEL) return null
-    return Transform.rotation(z, atan2((x cross towards) dot z, x dot towards))
+    val angle = atan2((x cross towards) dot z, x dot towards)
+    // Aimed already, as near as its written origin and angles allow, it stays: turned again it would chase their rounding.
+    return if (abs(angle) <= AIMED) Transform.IDENTITY else Transform.rotation(z, angle)
 }
 
 /**
@@ -95,3 +103,7 @@ private fun angleOf(written: String, parameters: Map<String, Quantity> = emptyMa
 // How far apart, as the sine of the angle between them, two ways may lean and still be one: the window's measure; and two angles, in radians, that are one.
 private const val PARALLEL = 1e-9
 private const val SAME = 1e-9
+
+// How far, in radians, its own X may miss the place it is aimed at and be aimed: a micrometre's miss a hundred
+// millimetres off, above what its angles written to a ten-thousandth of a degree and its origin to the micrometre leave.
+private const val AIMED = 1e-5

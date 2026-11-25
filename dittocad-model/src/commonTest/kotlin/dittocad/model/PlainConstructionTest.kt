@@ -4,9 +4,11 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Part
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.pickedGeometry
 import dittocad.model.evaluation.plainStanding
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +50,18 @@ class PlainConstructionTest {
         val ray = assertIs<DatumGeometry.Line>(madeBack(DatumGeometry.Line(Vec3.ZERO, -Vec3.Z, ray = true)))
         assertEquals(true, ray.ray, "a ray stays a ray")
         assertNear(-Vec3.Z, ray.direction, "running the way it ran")
+    }
+
+    @Test
+    fun aPlaneAtAnAngleIsReadWhereItEvaluates() {
+        val datum = Datum.AtAngle(listOf(1.0, 2.0, 3.0), listOf(0.0, 0.0, 1.0), listOf(1.0, 0.0, 0.0), "30 deg")
+        val (part, id) = Part().adding("made", ConstructionFeature(datum))
+        val evaluated = assertIs<DatumGeometry.Plane>(Evaluator().evaluate(part).datums[id]).frame
+        val read = assertIs<DatumGeometry.Plane>(pickedGeometry(datum)).frame
+        assertNear(evaluated.origin, read.origin, "its origin")
+        assertNear(evaluated.x, read.x, "its x axis")
+        assertNear(evaluated.z, read.z, "its normal")
+        assertEquals(null, pickedGeometry(datum.copy(angle = "tilt")), "an angle a parameter gives is not a picked number")
     }
 
     @Test

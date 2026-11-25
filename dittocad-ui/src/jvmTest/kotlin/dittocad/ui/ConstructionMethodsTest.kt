@@ -35,7 +35,9 @@ class ConstructionMethodsTest {
 
     private fun datum(): Datum = (sample.part.features.last().definition as ConstructionFeature).datum
 
-    private fun typed(value: String) = sample.update(made()) { it.copy(definition = withLeadingValue(it.definition, value)) }
+    private fun typed(value: String) = sample.leadingSizeOf(made())?.let { field ->
+        sample.dragTo(made(), listOf(Change(Target.Size(field), value)))
+    }
 
     private fun plane() = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[made()], "${sample.evaluation.outcomes[made()]}").frame
 
@@ -53,7 +55,8 @@ class ConstructionMethodsTest {
         val top = plate.faces.first { it.name.value == "F1.top" }
         view.select(Selection.Faces(listOf(FaceKey("F1", top))))
         workspace.runWay(way(Commands.PLANE_ON_FACE))
-        assertIs<Datum.OnFace>(datum())
+        assertIs<Datum.Plane>(datum(), "a plain plane, held on the face by its links")
+        assertEquals(SurfaceWays.ON_FACE, sample.document.leadingLink(sample.active, made())?.offset, "its offset out on its link")
         assertEquals(Opening(made(), SizeField.DISTANCE), view.opening?.copy(onModel = null), "its offset open to type")
         typed("5 mm")
         assertEquals(25.0, plane().origin.z, 1e-9, "5 mm out from the top")
@@ -79,7 +82,11 @@ class ConstructionMethodsTest {
         workspace.runWay(way(HoldTools.LINE_NORMAL_TO_LINE))
         val made = line()
         assertEquals(0.0, (made.direction.normalized() cross Vec3.X).length, 1e-9, "towards the point, square to Z")
-        assertEquals(5.0, made.origin.z, 1e-9, "from the line, at the point's height")
+        assertEquals(5.0, made.origin.z, WRITTEN, "from the line, at the point's height")
+        assertIs<Datum.Line>(datum(), "a plain line tied to the line and the point")
+        sample.update(point) { it.copy(definition = ConstructionFeature(Datum.Point(listOf("0 mm", "10 mm", "8 mm")))) }
+        assertEquals(0.0, (line().direction.normalized() cross Vec3.Y).length, 1e-6, "it follows the point round the line")
+        assertEquals(8.0, line().origin.z, WRITTEN, "and up it")
     }
 
     @Test
@@ -92,8 +99,8 @@ class ConstructionMethodsTest {
         val before = line().direction.normalized()
         assertEquals(0.0, before dot Vec3.Z, 1e-9, "square to the line")
         typed("90 deg")
-        assertEquals(0.0, line().direction.normalized() dot before, 1e-9, "turned a quarter about it")
-        assertNotNull(PlaneAtAngle.ringOf(datum() as Datum.AtAngle, sample.evaluation.parameters.inScope), "and a ring to drag")
+        assertEquals(0.0, line().direction.normalized() dot before, 1e-6, "turned a quarter about it")
+        assertNotNull(PlaneAtAngle.ringOf(sample, made()), "and a ring to drag")
     }
 
     @Test
@@ -145,5 +152,10 @@ class ConstructionMethodsTest {
         view.select(Selection.Edges(listOf(EdgeKey("F1", rim, plate.faces.filter { rim in it.edges }.map { it.name }.toSet()))))
         workspace.runWay(way(HoldTools.PLANE_OF_CIRCLE))
         assertEquals(1.0, abs(plane().z.normalized() dot (rim.curve as Circle).frame.z.normalized()), 1e-9)
+    }
+
+    private companion object {
+        // Locations a link solves are written as typed, to a tenth of a micrometre.
+        const val WRITTEN = 1e-4
     }
 }

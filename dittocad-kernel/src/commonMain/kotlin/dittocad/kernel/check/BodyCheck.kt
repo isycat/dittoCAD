@@ -70,6 +70,10 @@ object CheckWork {
     /** How many shells have been asked which way they face, a ray cast through the solid from one of their faces. */
     var shells: Long = 0L
         internal set
+
+    /** How many edges have been sought through a face of their own shell whose box theirs meets, to see that none passes through it. */
+    var pierced: Long = 0L
+        internal set
 }
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
@@ -361,7 +365,7 @@ object BodyCheck {
                 if (crossings) {
                     body.faces.filterNot { it in kept.faces }.mapNotNull {
                         it.loopsApart(tolerance) { loopsApart(it, tolerance, kept.before) }
-                    } + crossedEdges(body, tolerance, tasks, kept)
+                    } + crossedEdges(body, tolerance, tasks, kept) + piercedFaces(body, tolerance, kept)
                 } else {
                     emptyList()
                 }
@@ -460,6 +464,26 @@ object BodyCheck {
             )
         },
     )
+
+    /**
+     * An edge passing through a face of its own shell ([Piercings]): the shell passes through itself, though no face's
+     * boundary crosses another. Of a solid made from others, only the faces it did not keep as they were are asked, with
+     * the faces their edges run beside.
+     */
+    private fun piercedFaces(body: Body, tolerance: Tolerance, kept: Kept): List<Finding> {
+        val fresh = kept.faces.takeIf { it.isNotEmpty() }?.let { keptFaces -> body.faces.filterNot { it in keptFaces }.toSet() }
+        return listOfNotNull(
+            Piercings(tolerance).of(body, fresh, kept.before)?.let { met ->
+                Finding(
+                    "an edge passes through a face of its own shell: ${met.beside.joinToString(" and ") {
+                        it.name.value
+                    }} pass through ${met.face.name.value}",
+                    met.at,
+                    listOf(met.face.name) + met.beside.map { it.name },
+                )
+            },
+        )
+    }
 
     /**
      * The loops of a face lie apart: each wholly to one side of what the others bound, a hole within its outline and

@@ -245,7 +245,7 @@ val Feature.faceLinks: List<FaceLink>
  * features' sketches lie on as [evaluation] found them.
  */
 fun Part.orderOf(element: ElementId?, evaluation: Evaluation): ScopeOrder =
-    scopeOrder(this, element) { evaluation.faceMakers[it.id].orEmpty() }
+    scopeOrder(this, element, alsoNeeds = { evaluation.faceMakers[it.id].orEmpty() })
 
 /**
  * The order the steps of scope [element] of [part] go in, and its features caught in a dependency cycle. Dependencies
@@ -258,12 +258,17 @@ fun Part.orderOf(element: ElementId?, evaluation: Evaluation): ScopeOrder =
  * a linked face reads it as the features made before it leave it: it comes after each of them that could change the
  * face's body, by adding to, cutting, intersecting, moving or blending it, unless that one builds on it.
  */
-internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) -> List<FeatureId>): ScopeOrder {
+internal fun scopeOrder(
+    part: Part,
+    element: ElementId?,
+    alsoNeeds: (Feature) -> List<FeatureId>,
+    readsShape: (Feature) -> List<FaceLink> = { emptyList() },
+): ScopeOrder {
     // Of construction geometry a plane on a face takes a place, where the features before it leave the face, and a
     // cutting plane, which splits the volumes there when it does.
     val active = part.features.filter { !it.suppressed && it.takesAPlace }
     val byId = active.associateBy { it.id }
-    val featureNeeds = featureNeeds(part, active, alsoNeeds, element)
+    val featureNeeds = featureNeeds(part, active, Reading(alsoNeeds, readsShape), element)
     val needs = featureNeeds.explicit
     val children = part.elements.filter { it.parent == element }.map { it.id }.sorted()
     val childOf = children.flatMap { child -> part.within(child).map { it to child } }.toMap()
@@ -454,14 +459,17 @@ private fun placers(active: List<Feature>): (Feature) -> List<FeatureId> {
  * blend or hollow, less any that build on it. So a blend, shell or draft picked on the model as it stands applies to
  * what was picked on (owner reports 367, 374); only a lower priority, the user's own say, puts it before one of them.
  */
-private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature) -> List<FeatureId>, level: ElementId?): FeatureNeeds {
+private fun featureNeeds(part: Part, active: List<Feature>, reading: Reading, level: ElementId?): FeatureNeeds {
+    val (alsoNeeds, readsShape) = reading
     val ids = active.map { it.id }.toSet()
     val placing = placers(active)
     val base = active.associate { feature ->
         feature.id to (feature.dependencies() + alsoNeeds(feature) + placing(feature)).filter { it in ids && it != feature.id }
             .toSet()
     }
-    val linked = active.filter { it.faceRead != null || it.definition.facesRead.isNotEmpty() || it.definition.bodiesRead.isNotEmpty() }
+    val linked = active.filter {
+        it.faceRead != null || it.definition.facesRead.isNotEmpty() || it.definition.bodiesRead.isNotEmpty() || readsShape(it).isNotEmpty()
+    }
     if (linked.isEmpty()) return FeatureNeeds(base, emptyMap(), emptyList())
     val neededBy = base.entries.flatMap { (id, needed) -> needed.map { it to id } }.groupBy({ it.first }, { it.second })
     val made = active.withIndex().associate { (index, feature) -> feature.id to index }
@@ -478,7 +486,8 @@ private fun featureNeeds(part: Part, active: List<Feature>, alsoNeeds: (Feature)
     val gates = HashMap<FeatureId, Earlier>()
     val explicit = base + linked.mapNotNull { feature ->
         val creators = listOfNotNull(feature.faceRead?.body?.creator) + feature.definition.facesRead.flatMap(::featuresIn) +
-            feature.definition.bodiesRead.map { it.creator }
+            feature.definition.bodiesRead.map { it.creator } +
+            readsShape(feature).flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }
         val bodyScopes = creators.mapNotNull { byId[it]?.element }
         val reaching = (bodyScopes + bodyScopes.flatMap(part::ancestors)).toSet<ElementId?>() + null
         val buildsOnIt = reachable(listOf(feature.id)) { neededBy[it].orEmpty() }
@@ -662,3 +671,9 @@ private class Heap<T>(private val comparator: Comparator<T>) {
         items[b] = held
     }
 }
+
+/**
+ * What a feature reads besides its own definition: the features [alsoNeeds] before it, and the faces whose whole shape
+ * the links holding it read ([Anchor.shapesRead]), which it reads as the features made before it leave them.
+ */
+private data class Reading(val alsoNeeds: (Feature) -> List<FeatureId>, val readsShape: (Feature) -> List<FaceLink>)

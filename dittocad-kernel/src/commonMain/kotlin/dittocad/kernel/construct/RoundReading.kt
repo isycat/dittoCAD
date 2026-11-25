@@ -100,6 +100,37 @@ internal object RoundReading {
          */
         fun sweptOf(face: Face): Swept? = read.remembered(face) { readAmongNeighbours(face) }
 
+        // Each face read as a fillet among a chain, with the pieces of its own surface among it in the chain's order:
+        // its rails are found piece by piece, and its sides told from its first rail. The rest of the chain counts
+        // only by what it holds.
+        private val rounds = HashMap<Triple<Face, Int, List<Face>>, Round?>()
+
+        // Whether a face runs on into the chain of one beside it across their edge, whichever face's chain is followed.
+        private val meeting = HashMap<Triple<Face, Edge, Face>, Meets>()
+
+        fun meets(member: Face, other: Face, edge: Edge, ask: () -> Meets): Meets = meeting.getOrPut(Triple(member, edge, other), ask)
+
+        // Each chain asked among, numbered by what it holds, and the last asked, with its names and each surface's
+        // pieces in its order: a chain's faces are each asked among the same chain in turn.
+        private val chainNumbers = HashMap<Set<Face>, Int>()
+        private var lastChain: Pair<Set<Face>, Among>? = null
+
+        private class Among(val number: Int, val names: Set<FaceName>, val pieces: Map<Pair<Surface, Boolean>, List<Face>>)
+
+        private fun among(chain: Set<Face>): Among = lastChain?.takeIf { it.first === chain }?.second
+            ?: Among(
+                chainNumbers.getOrPut(chain) { chainNumbers.size },
+                chain.names(),
+                chain.groupBy { it.surface to it.forward },
+            ).also { lastChain = chain to it }
+
+        /** [face] read as a fillet of the faces [chain] it runs on into, by [read], once for each chain it is asked among. */
+        fun roundIn(face: Face, chain: Set<Face>, read: () -> Round?): Round? {
+            val among = among(chain)
+            val pieces = among.pieces[face.surface to face.forward].orEmpty()
+            return rounds.remembered(Triple(face, among.number, pieces), read)?.let { Round(it.face, it.sides, it.arc, it.rails, among.names) }
+        }
+
         /**
          * [face] as a fillet along a curved edge, worked out once for the face among the same faces across its edges,
          * at the same tolerance, whichever body holds them: each step of a move looks at the body it moves from anew.
@@ -247,8 +278,10 @@ internal object RoundReading {
     }
 
     /** [face] as a fillet of the faces [chain] it runs on into: rails on the faces outside it alone. */
-    private fun roundIn(seen: Seen, face: Face, chain: Set<Face>): Round? =
+    private fun roundIn(seen: Seen, face: Face, chain: Set<Face>): Round? = seen.roundIn(face, chain) {
+        RoundWork.roundsIn++
         seen.sweptOf(face)?.let { sweptIn(seen, face, it, chain) } ?: turnedIn(seen, face, chain)
+    }
 
     /** [face], a cylinder or a torus, as a fillet of the faces [chain] it runs on into. */
     private fun turnedIn(seen: Seen, face: Face, chain: Set<Face>): Round? {
@@ -382,35 +415,13 @@ internal object RoundReading {
      * alone where they are not one fillet.
      */
     private fun chainOf(seen: Seen, face: Face): Set<Face> {
-        val neighbours = seen.neighbours
         val radiusOf = { other: Face -> seen.sweptOf(other)?.radius ?: radiusOf(other.surface) }
         val radius = radiusOf(face) ?: return setOf(face)
         val sameRadius = { other: Face ->
             (radiusOf(other) ?: seen.ballOf(other)?.radius)?.let { seen.alike(face, radius, other, it) } ==
                 true
         }
-        val chain = generateSequence(setOf(face)) { found ->
-            found + found.flatMap { member ->
-                member.edges.flatMap { edge ->
-                    // Fillets meet each other smoothly at a ball, or at a mitre where an edge between them stays sharp:
-                    // a hole of their radius crossing one is no fillet, and no part of them.
-                    neighbours[edge].orEmpty().filter {
-                        it !in found && sameRadius(it) && when {
-                            // One along a curved edge runs on across its ends, or in a mitre along an edge that is
-                            // no rail of either, as the one over a round meets the next where the faces under them
-                            // cross: a fillet it runs out on along its side is one it rounds.
-                            seen.sweptOf(member) != null || seen.sweptOf(it) != null -> sweptMeets(seen, member, it, edge, found)
-                            // Two pieces of one fillet a file parted along a line of it, each running into one side.
-                            piecesOf(seen, member, it, edge) -> true
-                            // Two that touch along a rail of either, as an inside round running out on an outside one,
-                            // round different edges.
-                            listOf(member, it).any { either -> runsAlong(seen, either.surface, edge) } -> false
-                            else -> smooth(member, it, edge) || (seen.ballOf(it) == null && roundIn(seen, it, found + it) != null)
-                        }
-                    }
-                }
-            }
-        }.zipWithNext().first { (before, after) -> before.size == after.size }.first
+        val chain = grown(seen, face, sameRadius)
         val whole = chain.all { member ->
             if (seen.ballOf(member) !=
                 null
@@ -421,6 +432,60 @@ internal object RoundReading {
             }
         }
         return if (whole) chain else setOf(face)
+    }
+
+    /**
+     * The faces [face] runs on into, itself among them, round by round: each round every face of the radius beside a
+     * member ([alike]) joins that runs on into it ([meets]). That is asked once of each member, but where it runs on only
+     * if it is a fillet among the chain so far, which is asked again each round as the chain grows. The faces join in
+     * the order every member's edges are asked.
+     */
+    private fun grown(seen: Seen, face: Face, alike: (Face) -> Boolean): Set<Face> {
+        val beside = HashMap<Face, List<Pair<Face, Meets>>>()
+        var found: Set<Face> = linkedSetOf(face)
+        while (true) {
+            val next = LinkedHashSet(found)
+            for (member in found) {
+                val runOn = beside.getOrPut(member) {
+                    member.edges.flatMap { edge ->
+                        seen.neighbours[edge].orEmpty().filter { it !== member && alike(it) }
+                            .map { it to seen.meets(member, it, edge) { meets(seen, member, it, edge) } }
+                            .filter { it.second != Meets.NO }
+                    }
+                }
+                runOn.filter { (other, way) -> other !in found && (way == Meets.YES || roundIn(seen, other, found + other) != null) }
+                    .forEach { next += it.first }
+            }
+            if (next.size == found.size) return found
+            found = next
+        }
+    }
+
+    /** Whether a face runs on into a fillet's chain across an edge of one of its members ([meets]). */
+    private enum class Meets { YES, NO, IF_ROUND }
+
+    /**
+     * Whether [other], across [edge] from [member] of a fillet's chain and of its radius, runs on into it whatever the
+     * chain is, never, or only where it is a fillet among the chain with it ([Meets.IF_ROUND]): fillets meet each other
+     * smoothly at a ball, or at a mitre where an edge between them stays sharp; a hole of their radius crossing one is
+     * no fillet, and no part of them.
+     */
+    private fun meets(seen: Seen, member: Face, other: Face, edge: Edge): Meets = when {
+        // One along a curved edge runs on across its ends, or in a mitre along an edge that is no rail of either, as
+        // the one over a round meets the next where the faces under them cross: a fillet it runs out on along its side
+        // is one it rounds.
+        seen.sweptOf(member) != null || seen.sweptOf(other) != null -> when {
+            listOf(member, other).all { endOf(seen, it, edge) } || endsOnBall(seen, member, other, edge) -> Meets.YES
+            !fitted(seen, member, other, edge) && listOf(member, other).none { railOf(seen, it, edge) } -> Meets.IF_ROUND
+            else -> Meets.NO
+        }
+        // Two pieces of one fillet a file parted along a line of it, each running into one side.
+        piecesOf(seen, member, other, edge) -> Meets.YES
+        // Two that touch along a rail of either, as an inside round running out on an outside one, round different edges.
+        listOf(member, other).any { either -> runsAlong(seen, either.surface, edge) } -> Meets.NO
+        smooth(member, other, edge) -> Meets.YES
+        seen.ballOf(other) == null -> Meets.IF_ROUND
+        else -> Meets.NO
     }
 
     /**
@@ -447,17 +512,6 @@ internal object RoundReading {
     private fun endsOnBall(seen: Seen, a: Face, b: Face, edge: Edge): Boolean {
         val (balls, others) = listOf(a, b).partition { seen.ballOf(it) != null }
         return balls.isNotEmpty() && others.all { endOf(seen, it, edge) } && fitted(seen, a, b, edge)
-    }
-
-    /** Whether [member] of the chain [found] and [other], one of them along a curved edge, run on into each other across [edge]. */
-    private fun sweptMeets(seen: Seen, member: Face, other: Face, edge: Edge, found: Set<Face>): Boolean {
-        val both = listOf(member, other)
-        val mitre = {
-            !fitted(seen, member, other, edge) && both.none { railOf(seen, it, edge) } &&
-                roundIn(seen, other, found + other) != null
-        }
-        // A ball a round ends on meets it smoothly across that end.
-        return both.all { endOf(seen, it, edge) } || mitre() || endsOnBall(seen, member, other, edge)
     }
 
     /** Whether [a] and [b] are pieces of one cylinder or torus that meet smoothly across [edge], a line or circle of it along its rails. */

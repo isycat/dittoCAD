@@ -75,6 +75,11 @@ internal fun Session.dragged(document: Document, feature: FeatureId?, changes: L
             is Target.Grow -> centred(document, Mover.Volume(checkNotNull(feature))).updatingPart(active) { next ->
                 next.updating(feature) { it.copy(scale = step.expression) }
             }
+            // The offset of the link part a construction is made around is its value, as an angle or a distance.
+            is Target.Size -> feature?.takeIf { part.featureOrNull(it)?.definition?.let(::leadingSize) == null }
+                ?.let { document.leadingLink(active, it) }?.takeIf { target.field == it.leadingField }
+                ?.let { document.withOffset(it, step.expression) }
+                ?: document.updatingPart(active) { next -> withChange(next, feature, target, step.expression) }
             else -> document.updatingPart(active) { next -> withChange(next, feature, target, step.expression) }
         }
     }

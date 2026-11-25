@@ -1,5 +1,6 @@
 package dittocad.model.evaluation
 
+import dittocad.code.units.Quantity
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -19,6 +20,40 @@ import kotlin.math.abs
  */
 internal fun lineOnAxis(datum: Datum.OnAxis, linkable: Map<BodyId, Body>): DatumGeometry.Line? =
     datum.link.faces(linkable).firstNotNullOfOrNull(::axisOf)?.let { running(it.origin, it.direction, datum.runs) }
+
+/**
+ * Where construction geometry that finds its own place on the model lies among [linkable], with [parameters] in scope: a
+ * plane on a face, on the face its link finds, moved by its origin in the face's axes; a line on a round face's axis,
+ * along it; a point between places or at a centroid; a line or plane through places, apart by more than [linear]. A
+ * problem, as [FeatureFailure], while what it lies on is not there; null for construction placed by its own numbers.
+ */
+internal fun placedOnLink(datum: Datum, linkable: Map<BodyId, Body>, parameters: Map<String, Quantity>, linear: Double): DatumGeometry? =
+    when (datum) {
+        is Datum.OnAxis -> lineOnAxis(datum, linkable) ?: throw FeatureFailure(noAxis(datum))
+        is Datum.Between -> pointBetween(datum, linkable, alongOf(datum, parameters))
+        is Datum.Centroid -> pointAtCentroid(datum, linkable)
+        is Datum.Through -> throughPlaces(datum, linkable, linear)
+        is Datum.OnFace -> {
+            val frame = planeOf(datum.link, linkable) ?: throw FeatureFailure(
+                Problem(
+                    "the face ${datum.link.made} of ${datum.link.body} it lies on is not there now, or is not flat",
+                    remedy = "bring the face back, or unlink the plane to keep it where it last lay",
+                ),
+            )
+            val (x, y, z) = datum.origin.zip(ORIGIN_AXES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
+            DatumGeometry.Plane(frame.copy(origin = frame.toWorld(Vec3(x, y, z))))
+        }
+        else -> null
+    }
+
+/**
+ * Where [datum] lies among [bodies] as [placedOnLink] finds it, null while what it lies on is not there or it is placed
+ * by its own numbers: a construction way's place, read before it is made.
+ */
+fun linkedPlace(datum: Datum, bodies: Map<BodyId, Body>, parameters: Map<String, Quantity>): DatumGeometry? =
+    runCatching { placedOnLink(datum, bodies, parameters, Tolerance.DEFAULT.linear) }
+        .onFailure { if (it !is FeatureFailure) throw it }
+        .getOrNull()
 
 /** Why the line [datum] runs along no axis: the round face its link finds is not there, or not round. */
 internal fun noAxis(datum: Datum.OnAxis): Problem = Problem(
@@ -80,3 +115,6 @@ internal fun notInPlane(): Problem = Problem(
     "the line it turns about is not there now, or does not lie in the sketch's plane",
     remedy = "turn it about a line in the sketch's plane, or about one of the sketch's own lines",
 )
+
+// The axes an origin's coordinates are named by in what is said of them.
+private val ORIGIN_AXES = listOf("x", "y", "z")

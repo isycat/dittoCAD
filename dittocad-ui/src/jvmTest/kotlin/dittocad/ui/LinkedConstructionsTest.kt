@@ -10,9 +10,11 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Document
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.makerOf
 import dittocad.viewport.EdgeKey
@@ -54,6 +56,12 @@ class LinkedConstructionsTest {
 
     private fun Session.made(): Pair<FeatureId, Datum> = part.features.last().let { it.id to (it.definition as ConstructionFeature).datum }
 
+    /** [feature], made as [datum], is plain construction tied to what was picked by links, not placed by numbers. */
+    private fun Session.assertTied(feature: FeatureId, datum: Datum) {
+        assertTrue(datum is Datum.Plane || datum is Datum.Line || datum is Datum.Point, "plain construction: $datum")
+        assertTrue(document.snapLinksOf(active, HandleOwner.Feature(feature)).isNotEmpty(), "tied to what was picked")
+    }
+
     @Test
     fun aPointAtARoundFacesCentreFollowsItAndStandsAfterIt() {
         val session = session()
@@ -62,7 +70,7 @@ class LinkedConstructionsTest {
         session.view.select(side)
         assertTrue(Workspace(session).runCommand(Commands.POINT_AT_CENTRE))
         val (point, datum) = session.made()
-        assertTrue(datum is Datum.Between || datum is Datum.Centroid, "linked to the face, not fixed by numbers: $datum")
+        session.assertTied(point, datum)
         assertEquals(0.0, session.pointAt(point).distanceTo(Vec3(20.0, 15.0, 25.0)), 1e-6)
         val names = session.names()
         val name = session.part.feature(point).name
@@ -79,7 +87,7 @@ class LinkedConstructionsTest {
         session.view.select(Selection.Vertices(listOf(VertexKey("F1", corner, emptySet()))))
         assertTrue(Workspace(session).runCommand(Commands.POINT_AT_CORNER))
         val (point, datum) = session.made()
-        assertIs<Datum.Between>(datum, "linked to the corner")
+        session.assertTied(point, datum)
         val names = session.names()
         assertTrue(names.indexOf(session.part.feature(point).name) > names.indexOf("block"), "after the block: $names")
         session.update(FeatureId("F1")) {
@@ -116,7 +124,7 @@ class LinkedConstructionsTest {
         )
         assertTrue(Workspace(session).runCommand(HoldTools.POINT_WHERE_PLANES_MEET))
         val (point, datum) = session.made()
-        assertIs<Datum.Between>(datum, "linked to the three faces")
+        session.assertTied(point, datum)
         session.after(point, "block")
         session.widen()
         assertEquals(0.0, session.pointAt(point).distanceTo(Vec3(50.0, 30.0, 0.0)), 1e-6, "it follows the corner")
@@ -134,7 +142,7 @@ class LinkedConstructionsTest {
         )
         assertTrue(Workspace(session).runCommand(Commands.LINE_WHERE_PLANES_MEET))
         val (line, datum) = session.made()
-        assertIs<Datum.Through>(datum, "linked to the edge the faces share")
+        session.assertTied(line, datum)
         session.after(line, "block")
         session.widen()
         val at = assertIs<DatumGeometry.Line>(session.evaluation.datums[line]).origin
@@ -154,13 +162,13 @@ class LinkedConstructionsTest {
         )
         assertTrue(Workspace(session).runCommand(HoldTools.PLANE_THROUGH_LINES))
         val (plane, datum) = session.made()
-        assertIs<Datum.Through>(datum, "linked to the two edges")
+        session.assertTied(plane, datum)
         session.after(plane, "block")
         val before = assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame
         session.widen()
         val now = assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame
         assertEquals(50.0, now.origin.x, 1e-6, "it follows the side")
-        assertEquals(0.0, (now.z - before.z).length, 1e-9, "facing as it did")
+        assertEquals(0.0, (now.z - before.z).length, 1e-6, "facing as it did")
     }
 
     @Test
@@ -172,10 +180,10 @@ class LinkedConstructionsTest {
         session.view.select(Selection.Edges(listOf(EdgeKey(session.scene.faces.first { makerOf(it) == boss }.body, rim, emptySet()))))
         assertTrue(Workspace(session).runCommand(HoldTools.PLANE_OF_CIRCLE))
         val (plane, datum) = session.made()
-        assertIs<Datum.Through>(datum, "linked to the circle")
+        session.assertTied(plane, datum)
         session.after(plane, "boss")
         val frame = { assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame }
-        assertEquals(1.0, frame().z dot (rim.curve as Circle).frame.z, 1e-9, "facing as the circle does")
+        assertEquals(1.0, frame().z dot (rim.curve as Circle).frame.z, 1e-6, "facing as the circle does")
         session.update(boss) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "15 mm")) }
         assertEquals(35.0, frame().origin.z, 1e-6, "it follows the boss's top")
     }

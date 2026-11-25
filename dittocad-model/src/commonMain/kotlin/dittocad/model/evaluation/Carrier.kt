@@ -109,7 +109,10 @@ private fun squareAbout(from: Carrier, line: Carrier): Carrier? {
     return if (square.length <= PARALLEL) null else Carrier.Through(line.at, square.normalized())
 }
 
-/** A place on the faces of volumes as a link reads it: [Anchor.point] alone, with the way its face or edge runs where it has one. */
+/**
+ * A place on the faces of volumes, or on a principal plane, as a link reads it: [Anchor.point] alone, with the way its
+ * face, edge or plane runs where it has one.
+ */
 private fun faceCarrier(anchor: Anchor, bodies: Map<BodyId, Body>): Carrier? {
     val at = anchor.point(bodies) ?: return null
     return when (anchor) {
@@ -125,6 +128,7 @@ private fun faceCarrier(anchor: Anchor, bodies: Map<BodyId, Body>): Carrier? {
         }
         is Anchor.Centre -> edgesOf(anchor.faces, bodies).mapNotNull { it.curve as? Circle }.minByOrNull { (it.frame.origin - at).length }
             ?.let { Carrier.Through(at, it.frame.z.normalized()) }
+        is Anchor.OnPlane -> Carrier.Flat(at, frameOn(anchor.plane, at).z.normalized())
         else -> null
     } ?: Carrier.Point(at)
 }

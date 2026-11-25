@@ -12,5 +12,5 @@ internal fun reshown(kept: Session.PartResult, part: Part, colours: Int): Sessio
                 painting.sceneBody(id, body, kept.meshes.byBody.getValue(body).first)
             },
         )
-    return Session.PartResult(part, kept.shared, kept.evaluation, scene, colours, kept.meshes, painting, kept.making)
+    return Session.PartResult(part, kept.shared, kept.evaluation, scene, colours, kept.meshes, painting, kept.making, links = kept.links)
 }

@@ -5,6 +5,7 @@ import dittocad.model.document.DraftFeature
 import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
@@ -25,7 +26,7 @@ internal class Orders(private val did: Did = Did()) {
     private class Kept(
         val elements: List<Element>,
         val active: List<Feature>,
-        val also: List<List<FeatureId>>,
+        val also: List<Pair<List<FeatureId>, List<FaceLink>>>,
         val order: ScopeOrder,
         val flips: Map<OrderStep, List<OrderStep>>,
     )
@@ -43,16 +44,21 @@ internal class Orders(private val did: Did = Did()) {
         asked.mapNotNull { scope -> kept[scope]?.let { scope to it.order } }.toMap().also { asked.clear() }
 
     /** The order scope [element] of [part] goes in, as [scopeOrder] gives it. */
-    fun of(part: Part, element: ElementId?, alsoNeeds: (Feature) -> List<FeatureId>): ScopeOrder {
+    fun of(
+        part: Part,
+        element: ElementId?,
+        alsoNeeds: (Feature) -> List<FeatureId>,
+        readsShape: (Feature) -> List<FaceLink> = { emptyList() },
+    ): ScopeOrder {
         asked += element
         val active = part.features.filter { !it.suppressed && it.takesAPlace }
-        val also = active.map(alsoNeeds)
+        val also = active.map { alsoNeeds(it) to readsShape(it) }
         kept[element]?.takeIf { it.elements == part.elements && it.also == also && alike(it.active, active) }?.let { return it.order }
         did.ordersWorked++
         kept.keys.retainAll { it == null || it in part.elementsById }
-        return scopeOrder(part, element, alsoNeeds).also {
+        return scopeOrder(part, element, alsoNeeds, readsShape).also {
             kept[element] =
-                Kept(part.elements, active, also, it, scopeFlips(part, element, alsoNeeds, it))
+                Kept(part.elements, active, also, it, scopeFlips(part, element, alsoNeeds, it, readsShape))
         }
     }
 

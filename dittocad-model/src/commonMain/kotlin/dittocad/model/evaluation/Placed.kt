@@ -3,6 +3,7 @@ package dittocad.model.evaluation
 import dittocad.kernel.math.Aabb
 import dittocad.model.document.BodyId
 import dittocad.model.document.ElementId
+import dittocad.model.document.FaceLink
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
@@ -20,13 +21,14 @@ internal fun scopeFlips(
     element: ElementId?,
     alsoNeeds: (Feature) -> List<FeatureId>,
     order: ScopeOrder,
+    readsShape: (Feature) -> List<FaceLink> = { emptyList() },
 ): Map<OrderStep, List<OrderStep>> {
     val plain = part.copy(
         features = part.features.map { if (it.element == element && it.priority != 0) it.copy(priority = 0) else it },
         elements = part.elements.map { if (it.parent == element && it.priority != 0) it.copy(priority = 0) else it },
     )
     if (plain == part) return emptyMap()
-    val unset = scopeOrder(plain, element, alsoNeeds).steps.withIndex().associate { it.value to it.index }
+    val unset = scopeOrder(plain, element, alsoNeeds, readsShape).steps.withIndex().associate { it.value to it.index }
     val steps = order.steps.filter { it in unset }
     val rank = steps.map { unset.getValue(it) }
     return inversions(rank).flatMap { (a, b) -> listOf(a to b, b to a) }.groupBy({ it.first }, { it.second })

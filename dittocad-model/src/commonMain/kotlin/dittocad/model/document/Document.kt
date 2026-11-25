@@ -1244,8 +1244,9 @@ data class Document(
         // of the element it stands in, so it goes where that element goes. Version 138 an element acting with its volume
         // as a cut, an add or an intersection of the volumes it meets; a new volume of its own where it does not say.
         // Version 139 a chamfer's two distances, the second blank where it equals the first; a file before it has every
-        // chamfer's equal.
-        const val VERSION = 139
+        // chamfer's equal. Version 140 a construction plane, line or point that found its own place on the model a plain
+        // one held there by links; one in a file before it is read so once it is evaluated.
+        const val VERSION = 140
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

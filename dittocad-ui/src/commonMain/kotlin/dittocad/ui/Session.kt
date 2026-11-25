@@ -48,6 +48,7 @@ import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
+import dittocad.model.evaluation.linksAcross
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
@@ -877,25 +878,8 @@ class Session(
         }
     }
 
-    /** What [read] finds with [result] as the evaluation, in a snapshot of its own: nothing of it is shown. */
-    private fun <T> withResult(result: Evaluated, read: () -> T): T {
-        val trial = Snapshot.takeMutableSnapshot()
-        try {
-            return trial.enter {
-                evaluated = result
-                read()
-            }
-        } finally {
-            trial.dispose()
-        }
-    }
-
     // The newest edit whose solid is shown, by its revision: an earlier one's, coming later, is never shown over it.
     private var solidShown = 0
-
-    /** [this] result with each part's sketches as [shown] has them: a solid of an earlier step under the newest sketch. */
-    private fun Evaluated.sketchedAs(shown: Evaluated): Evaluated =
-        withParts(parts.mapValues { (id, result) -> shown.parts[id]?.let { result.withSketchesOf(it) } ?: result })
 
     /**
      * Each part of [next] as a step of a drag in its open sketch [sketch] shows it at once: the sketch solved anew, on
@@ -1049,18 +1033,16 @@ class Session(
      */
     private fun madeAsFeaturesMake(next: Document, previous: Evaluated?, dragging: Boolean, writes: Notation): Map<PartId, PartResult> {
         val shownAsMade = next.parts.filterNot { next.isMirrorImage(it.id) }.mapTo(HashSet()) { next.sourceOf(it.id) }
-        return next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }.associate { (index, part) ->
-            // A part renamed, moved to another assembly or coloured anew as parts before it come and go is made as it was:
-            // it is shown again from what it made, never evaluated or meshed again.
-            // Looked up by the id's text, and compared as the very part first: each of a large file's parts was boxed
-            // to look up and copied to compare, at each step of a drag.
+        val made = LinkedHashMap<PartId, PartResult>()
+        next.inLinkOrder(next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }).forEach { (index, part) ->
+            val across = next.linksAcross(part.id) { made[it]?.evaluation }
+            // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
             val before = previous?.resultOf(part.id)
-            val kept = before?.takeIf {
-                !it.reflected && it.shared == next.parametersAbove(part.id) && (dragging || it.atRest) &&
-                    (it.part === part || it.part.copy(name = part.name, assembly = part.assembly) == part)
-            }?.let { if ((it.part === part || it.part == part) && it.colours == index) it else reshown(it, part, index) }
-            part.id to (kept ?: evaluatePart(next, part, index, dragging, writes, before).also { partsEvaluated++ })
+            val kept = before?.takeIf { it.standsFor(next, part, dragging, across) }
+                ?.let { if ((it.part === part || it.part == part) && it.colours == index) it else reshown(it, part, index) }
+            made[part.id] = kept ?: evaluatePart(next, part, index, dragging, writes, before, across = across).also { partsEvaluated++ }
         }
+        return made
     }
 
     /**
@@ -1091,9 +1073,11 @@ class Session(
         writes: Notation,
         previous: PartResult? = null,
         reflected: Boolean = false,
+        across: Map<SnapLink, SnapLink> = emptyMap(),
     ): PartResult {
         val making = TimeSource.Monotonic.markNow()
-        val evaluated = checkNotNull(evaluator.evaluateAsMade(document, part.id, dragging, writes = writes)).reflectedWhere(reflected)
+        val evaluated = checkNotNull(evaluator.evaluateAsMade(document, part.id, dragging, writes = writes, across = across))
+            .reflectedWhere(reflected)
         val made = making.elapsedNow()
         val meshed = previous?.meshes?.byBody.orEmpty()
         // A mesh a step of a drag patched is shown for no volume once the drag is over.
@@ -1145,6 +1129,7 @@ class Session(
             painting,
             made,
             reflected,
+            document.linksReadBy(part.id, across),
         )
     }
 
@@ -1187,6 +1172,8 @@ class Session(
         internal val making: Duration = Duration.ZERO,
         /** Whether this is [part]'s mirror image, made for a part that is one. */
         internal val reflected: Boolean = false,
+        /** The links that hold what [part] holds, as it was made with them: one changed makes it anew. */
+        internal val links: List<SnapLink> = emptyList(),
     ) {
         /** Whether all of it holds: no problem, and no feature failed. Found once a result. */
         internal val holds: Boolean by lazy {
@@ -1324,11 +1311,38 @@ private fun measurePicked(parts: Collection<Session.PartResult>, picked: List<Pa
 private fun keepSources(bodies: Collection<Body>, kept: Map<Body, BodyMesh>, sources: MutableMap<Body, BodyMesh>) =
     bodies.forEach { body -> body.motion?.source?.let { source -> kept[source]?.let { sources.getOrPut(source) { it } } } }
 
+/** [this] result with each part's sketches as [shown] has them: a solid of an earlier step under the newest sketch. */
+private fun Evaluated.sketchedAs(shown: Evaluated): Evaluated =
+    withParts(parts.mapValues { (id, result) -> shown.parts[id]?.let { result.withSketchesOf(it) } ?: result })
+
+/** What [read] finds with [result] as the evaluation, in a snapshot of its own: nothing of it is shown. */
+private fun <T> Session.withResult(result: Evaluated, read: () -> T): T {
+    val trial = Snapshot.takeMutableSnapshot()
+    try {
+        return trial.enter {
+            evaluated = result
+            read()
+        }
+    } finally {
+        trial.dispose()
+    }
+}
+
+/**
+ * Whether this result stands for [part] of [next] as made: a part renamed, moved to another assembly or coloured anew as
+ * parts before it come and go is made as it was, shown again from what it made, never evaluated or meshed again. Compared
+ * as the very part first: each of a large file's parts was copied to compare at each step of a drag. Its links, those to
+ * other parts as [across] reads them, are as they were.
+ */
+private fun Session.PartResult.standsFor(next: Document, part: Part, dragging: Boolean, across: Map<SnapLink, SnapLink>): Boolean =
+    !reflected && shared == next.parametersAbove(part.id) && (dragging || atRest) && links == next.linksReadBy(part.id, across) &&
+        (this.part === part || this.part.copy(name = part.name, assembly = part.assembly) == part)
+
 /** [this] result with the sketches of [sketched] over its own, standing for the part it was made of. */
 private fun Session.PartResult.withSketchesOf(sketched: Session.PartResult) = withSketchesOf(sketched.evaluation)
 
 private fun Session.PartResult.withSketchesOf(sketched: Evaluation) =
-    Session.PartResult(part, shared, evaluation.withSketchesOf(sketched), scene, colours, meshes, painting, making, reflected)
+    Session.PartResult(part, shared, evaluation.withSketchesOf(sketched), scene, colours, meshes, painting, making, reflected, links)
 
 /**
  * [body]'s mesh where it is another body moved rigidly ([Body.motion]), as an element moved or a file's solid placed

@@ -97,6 +97,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchDirection
 import dittocad.model.document.SketchFeature
+import dittocad.model.document.SnapLink
 import dittocad.model.document.SweepFeature
 import dittocad.model.document.TargetMode
 import dittocad.model.document.TargetScope
@@ -108,10 +109,8 @@ import dittocad.model.document.withLinksMade
 import dittocad.numbers.Message
 import dittocad.numbers.Notation
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sign
-import kotlin.math.sin
 import dittocad.code.units.Unit as MeasureUnit
 
 /**
@@ -284,7 +283,8 @@ class Evaluator(
      * Evaluates [document]'s part [part] as [evaluate] does, but as its source's features make it, before any reflection
      * that makes it a mirror image: what a mirror image is reflected from. The links made by snapping within the part
      * are solved as the evaluation reaches what they hold where the model can ([Evaluation.solved]), each number written
-     * by [writes], as the window writes the numbers a drag sets.
+     * by [writes], as the window writes the numbers a drag sets; those holding it to another part as [across] reads them
+     * ([linksAcross]).
      */
     fun evaluateAsMade(
         document: Document,
@@ -292,6 +292,7 @@ class Evaluator(
         passing: Boolean = false,
         superseded: () -> Boolean = { false },
         writes: Notation = Notation.DEFAULT,
+        across: Map<SnapLink, SnapLink> = emptyMap(),
     ): Evaluation? {
         val kept = document.parts.mapTo(HashSet()) { it.id }
         parts.keys.filterNot { it in kept }.forEach { gone ->
@@ -303,11 +304,13 @@ class Evaluator(
             }
         }
         val made = document.sourceOf(part)
-        val solving = Solving.of(document, made, writes)
+        // Links to other parts read their places as [across] fixes them in this part, and are held as they are written.
+        val reading = if (across.isEmpty()) document else document.copy(snapLinks = document.snapLinks.map { across[it] ?: it })
+        val solving = Solving.of(reading, made, writes)
         return placedSolved(document.part(made), solving) { part, placing ->
             partRuns++
-            evaluate(part, document.parametersAbove(made), document.linkReads(made), passing, placing, superseded)
-        }
+            evaluate(part, document.parametersAbove(made), reading.linkReads(made), passing, placing, superseded)
+        }?.heldAsWritten(across.entries.associate { (written, fixed) -> fixed to written })
     }
 }
 
@@ -932,7 +935,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
      */
     private fun Ledger.scope(element: ElementId?, run: Run, outside: Outside = Outside.NONE) {
         // Sketches make no bodies; they are solved before any feature applies.
-        val ordered = orders.of(run.part, element, run::faceMakersOf)
+        val ordered = orders.of(run.part, element, run::faceMakersOf) { run.solver.shapesReadOf(it.id) }
         val steps = ordered.steps
         ordered.cyclic.forEach { id ->
             val problem = ordered.loopProblem(run.part, id, run::faceMakersOf)
@@ -1284,7 +1287,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is MirrorFeature -> mirror(definition)
             is PlaneCutFeature -> planeCut(definition)
             is ConstructionFeature ->
-                construction(feature, placedOnLink(definition.datum, linkable, parameters), run, bodies)
+                construction(feature, placedOnLink(definition.datum, linkable, parameters, tolerance.linear), run, bodies)
             is ImportedFeature -> if (definition.fromFile) imported(definition, feature.id, moved(definition)) else shaped(definition)
         }
 
@@ -2083,27 +2086,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val onFace = onLink ?: at?.carried(part.feature(feature.id), feature, run.placements.of(part.standsIn(feature)), run.parameters)
         if (definition.cutting == null) return Computed(emptyMap(), emptyList(), FeatureOutcome.Done(), datum = onFace)
         return cuttingPlane(feature, onFace ?: at, bodies, tolerance, part).placed(onFace)
-    }
-
-    /**
-     * Where construction geometry linked to a face lies: a plane on a face, on the face its link finds among [linkable],
-     * moved by its origin in the face's axes; a line on a round face's axis, along it. A problem while the face is not
-     * there; null for any other construction geometry.
-     */
-    private fun placedOnLink(datum: Datum, linkable: Map<BodyId, Body>, parameters: Map<String, Quantity>): DatumGeometry? {
-        if (datum is Datum.OnAxis) return lineOnAxis(datum, linkable) ?: throw FeatureFailure(noAxis(datum))
-        if (datum is Datum.Between) return pointBetween(datum, linkable, alongOf(datum, parameters))
-        if (datum is Datum.Centroid) return pointAtCentroid(datum, linkable)
-        if (datum is Datum.Through) return throughPlaces(datum, linkable, tolerance.linear)
-        val onFace = datum as? Datum.OnFace ?: return null
-        val frame = planeOf(onFace.link, linkable) ?: throw FeatureFailure(
-            Problem(
-                "the face ${onFace.link.made} of ${onFace.link.body} it lies on is not there now, or is not flat",
-                remedy = "bring the face back, or unlink the plane to keep it where it last lay",
-            ),
-        )
-        val (x, y, z) = onFace.origin.zip(AXIS_NAMES) { expression, axis -> measuredLength(expression, "origin $axis", parameters) }
-        return DatumGeometry.Plane(frame.copy(origin = frame.toWorld(Vec3(x, y, z))))
     }
 
     /**
@@ -2978,7 +2960,7 @@ private fun unnamedLevel(
     features.map { listOf(it.name) + namesOf(it) } + elements.map { it.name }
 
 /** The length [expression] gives with [parameters]; a problem, as [FeatureFailure], where it gives none. */
-private fun measuredLength(expression: String, what: String, parameters: Map<String, Quantity>): Double =
+internal fun measuredLength(expression: String, what: String, parameters: Map<String, Quantity>): Double =
     measured(expression, what, Dimension.LENGTH, parameters)
 
 /** The [dimension] [expression] gives with [parameters], in the model's units; a problem where it gives none. */
@@ -3177,21 +3159,10 @@ private class Sweeps(private val tolerance: Tolerance) {
 
 /** The plane or, as a line, the line [datum] makes, at its angle. */
 private fun atAngleGeometry(datum: Datum.AtAngle, parameters: Map<String, Quantity>): DatumGeometry =
-    atAngle(datum, measured(datum.angle, "angle", Dimension.ANGLE, parameters)).let {
+    atAngleFrame(datum, measured(datum.angle, "angle", Dimension.ANGLE, parameters)).let {
         if (datum.line) DatumGeometry.Line(it.origin, it.y) else DatumGeometry.Plane(it)
     }
 
 /** The share of the way along [datum] stands, where it is typed; null where it stands midway. */
-private fun alongOf(datum: Datum.Between, parameters: Map<String, Quantity>): Double? =
+internal fun alongOf(datum: Datum.Between, parameters: Map<String, Quantity>): Double? =
     datum.along?.let { measured(it, "along", Dimension.NONE, parameters) }
-
-/**
- * The plane [datum] makes: through its line, turned by [angle] from the plane its [Datum.AtAngle.from] lies in; its y
- * axis the way a line at that angle, square to the line, runs.
- */
-private fun atAngle(datum: Datum.AtAngle, angle: Double): Frame {
-    val (point, along, from) = listOf(datum.point, datum.direction, datum.from).map { (x, y, z) -> Vec3(x, y, z) }
-    val x = along.normalized()
-    val zero = (from - x * (from dot x)).normalized()
-    return Frame(point, x, zero * cos(angle) + (x cross zero) * sin(angle))
-}

@@ -2,7 +2,9 @@ package dittocad.ui
 
 import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
+import dittocad.model.document.SnapLink
 import dittocad.model.evaluation.frozenOf
 import dittocad.model.evaluation.relinking
 
@@ -32,4 +34,33 @@ internal fun Session.frozenSelection(): Boolean = when (val selection = view.sel
     is Selection.Feature -> isFrozen(selection.id)
     is Selection.Element -> canRelink(selection.id)
     else -> false
+}
+
+/**
+ * The handles of what [link] holds that Link again waits with for a click on the model (CON-04): those it names, else
+ * all that drag what it holds; null where nothing of it drags, as in another part than the one being edited.
+ */
+internal fun Session.handlesHeldBy(link: SnapLink): List<Handle>? = handlesOf(this, link.handle.part, link.handle.of).let { all ->
+    all.filter { it.name in link.handle.names }.ifEmpty { all }.ifEmpty { null }
+}
+
+/**
+ * Link again by a new pick (CON-04; Model: links): what [link] holds waits for a click on the model, which ties the
+ * link part there instead of where it was tied, its offset kept; the link then brings what it holds there. The
+ * heads-up names the part.
+ */
+fun Session.linkAgain(link: SnapLink) {
+    val handles = handlesHeldBy(link) ?: return
+    view.reaching = Reaching((link.handle.of as? HandleOwner.Feature)?.feature, handles.first(), handles, again = link)
+}
+
+/** What the heads-up asks while [link] waits to be linked again: a click, naming the part and what it holds. */
+internal fun Session.linkAgainPrompt(link: SnapLink): String {
+    val holder = (link.handle.of as? HandleOwner.Feature)?.feature?.let(::nameOf) ?: "it"
+    return when (link.holds) {
+        "Located at" -> "Click where $holder is to be located"
+        "Facing" -> "Click what $holder is to face"
+        "Aimed at" -> "Click what $holder is to aim at"
+        else -> "Click where to snap $holder"
+    }
 }

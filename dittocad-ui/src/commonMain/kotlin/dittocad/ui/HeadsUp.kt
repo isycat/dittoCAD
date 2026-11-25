@@ -90,6 +90,8 @@ fun HeadsUp(session: Session, modifier: Modifier, told: (Notice) -> Unit = {}) {
         view.tool?.waitingFor == Waiting.AXIS -> Readout(PICK_AXIS_LINE, null, modifier)
         view.tool?.waitingFor == Waiting.PIVOT -> Readout(PICK_PIVOT_POINT, null, modifier)
         view.tool?.pointing == true -> Readout(if (view.tool?.from == null) PICK_FROM else PICK_TO, null, modifier)
+        // Linked again, what waits is named, wherever the pointer is.
+        reaching?.again != null -> Readout(session.linkAgainPrompt(checkNotNull(reaching.again)), null, modifier)
         reaching != null -> reaching.toward?.takeIf { it.reachable }?.let { reach ->
             // The origin's three arrows together say where all three coordinates would go.
             val text = if (reaching.together.size > 1) {

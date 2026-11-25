@@ -221,7 +221,11 @@ class Mcp(private val preferences: Preferences, private val host: McpHost?, priv
             // Each read from the feature as it is now, so each sets what the one before left.
             val definition = checkNotNull(session.part.featureOrNull(id)).definition
             val input =
-                (definition.values(session, id) ?: command.values(session).map { it.input }).firstOrNull { it.name == declared.input.name }
+                (
+                    definition.values(session, id)?.plus(listOfNotNull(session.leadingLinkInput(id)))
+                        ?: command.values(session).map { it.input }
+                    )
+                    .firstOrNull { it.name == declared.input.name }
                     ?: error("${declared.input.about} applies only when ${declared.applies}")
             val written = checked(input, value, parameters)
             when (input) {

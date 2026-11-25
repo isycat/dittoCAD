@@ -14,6 +14,7 @@ import dittocad.model.document.FaceLink
 import dittocad.model.document.FixedPlane
 import dittocad.model.document.PLANE_PLACES
 import dittocad.model.document.PartId
+import dittocad.model.evaluation.Tie
 
 /**
  * One way a tool can be done (docs/ux-standards.md §3): its command [id], named by [marked], its label with the letter
@@ -164,6 +165,7 @@ object HoldTools {
                 ConstructionWays::planeMidway,
             ).also { it.ties = ConstructionTies::planeMidway }.taking(Takes(planes = 2)),
             Way(PLANE_AT_ANGLE, "Plane at &angle about line", PLANE_BASE, "Pick a line or a straight edge", PlaneAtAngle::of).also {
+                it.ties = PlaneAtAngle::ties
                 it.says = PlaneAtAngle::says
                 it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
             }.taking(Takes(lines = 1)),
@@ -200,6 +202,7 @@ object HoldTools {
                 .taking(Takes(planes = 1, points = 1)),
             Way(LINE_NORMAL_TO_LINE, "Line normal to l&ine at point", LINE_BASE, "Pick a line and a point", PlaneAtAngle::lineNormal)
                 .also {
+                    it.ties = PlaneAtAngle::lineNormalTies
                     it.says = PlaneAtAngle::says
                     it.makes = Samples.atAngle(PlaneAtAngle.LINE_START, line = true)
                 }.taking(Takes(lines = 1, points = 1)),

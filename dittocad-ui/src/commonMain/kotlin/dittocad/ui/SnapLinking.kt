@@ -70,6 +70,18 @@ fun Session.offerLink(feature: FeatureId?, handles: List<Handle>, target: SnapTa
     if (linking == SnapLinking.ALWAYS) linking(link) else linkOffer = link
 }
 
+/**
+ * Ties [link] to the place [target] names instead of its own, as an edit, keeping what it holds and its
+ * offset (CON-04, Link again; Model: links): its place gone, it holds again. Nothing changes where the place cannot be
+ * named so it lasts, or the link would chase what it moves.
+ */
+internal fun Session.tiedAgain(link: SnapLink, target: SnapTarget) {
+    val anchor = anchorOf(target, { part, body -> wouldCycle(link.handle, part, setOf(body.creator)) }) { part, anchor ->
+        wouldCycle(link.handle, part, anchor.reads() - owned(link.handle))
+    } ?: return
+    changeDocument(document.copy(snapLinks = document.snapLinks.map { if (it == link) link.copy(to = anchor) else it }))
+}
+
 /** Makes [link] part of the last edit; one it replaces, of the same numbers, is said in the heads-up as let go. */
 private fun Session.linking(link: SnapLink) {
     val next = document.linkingSnap(link)
@@ -132,28 +144,36 @@ internal fun Session.linksFollowed(): Document? {
 }
 
 /**
- * [next] without the links made by snapping it overrides: those of whose numbers it writes any otherwise than it is now.
- * Whatever sets a number a link holds, a drag, a typed value, a parameter or a script, lets the link go, and the number
- * stays as it was set; the heads-up says so.
+ * [next] without the link parts it overrides: those of whose numbers it writes any otherwise than it is now. Whatever
+ * sets a number a link holds, a drag, a typed value, a parameter or a script, lets go of the part of the link that holds
+ * it, and the number stays as it was set; the rest of the link holds on (CON-04: an edit breaks only the parts it must).
+ * The heads-up says what was let go.
  */
 internal fun Session.releasing(next: Document): Document {
-    val kept = next.snapLinks.filter { link -> link !in document.snapLinks || holds(link, next) }
-    if (kept.size == next.snapLinks.size) return next
-    // A link let go is said in the heads-up, with a way to keep it (owner, 2026-11-18).
+    val kept = next.snapLinks.mapNotNull { link -> if (link in document.snapLinks) heldPartOf(link, next) else link }
+    if (kept == next.snapLinks) return next
+    // A link let go, whole or in part, is said in the heads-up, with a way to keep it (owner, 2026-11-18).
     view.letGo = (view.letGo + next.snapLinks.filter { it !in kept }).distinct()
     return next.copy(snapLinks = kept)
 }
 
-// Whether [next] leaves the numbers [link] holds as they are: each written as a follow writes it, which leaves the
-// document as it is, leaves [next] as it is too.
-private fun Session.holds(link: SnapLink, next: Document): Boolean {
+// [link] as far as [next] leaves the numbers it holds as they are: each written as a follow writes it, which leaves the
+// document as it is, leaves [next] as it is too. Whole where it leaves them all, without the handles whose numbers it
+// writes otherwise, or null where it writes all of them otherwise.
+private fun Session.heldPartOf(link: SnapLink, next: Document): SnapLink? {
     val feature = (link.handle.of as? HandleOwner.Feature)?.feature
-    return handlesOf(this, link.handle.part, link.handle.of).filter { it.name in link.handle.names }
-        .flatMap { it.drag(it.length) { length -> Units.shown.length(length) }.orEmpty() }
-        .all { change ->
+    val moved = handlesOf(this, link.handle.part, link.handle.of).filter { it.name in link.handle.names }.filterNot { handle ->
+        handle.drag(handle.length) { length -> Units.shown.length(length) }.orEmpty().all { change ->
             val now = listOf(change)
             dragged(document, feature, now) != document || dragged(next, feature, now) == next
         }
+    }.mapTo(HashSet()) { it.name }
+    val held = link.handle.names.filterNot { it in moved }
+    return when {
+        moved.isEmpty() -> link
+        held.isEmpty() -> null
+        else -> link.copy(handle = link.handle.copy(names = held))
+    }
 }
 
 internal fun Session.following(document: Document, link: SnapLink): Document? {
@@ -338,9 +358,6 @@ private fun pointOnFace(part: PartId, bodies: Map<BodyId, Body>, target: SnapTar
     }
     .minByOrNull { (_, face) -> abs(face.surface.signedDistance(target.point)) }
     ?.let { (id, face) -> facePointAt(part, id, face, target.point, bodies) }
-
-/** [link]'s place, in the part's own words. */
-fun Session.describe(link: SnapLink): String = describe(link.to)
 
 // How near, in millimetres, a place on the model is to where it is drawn: a curve's or a curved face's drawing lies
 // within twice the mesh's chord tolerance of it.

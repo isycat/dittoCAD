@@ -7,6 +7,8 @@ import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.DocumentFormat
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.FaceKey
 import kotlin.math.abs
@@ -44,7 +46,10 @@ class RoundAxesTest {
     fun aRoundFacePickedGivesTheLineOnItsAxisLinkedToIt() {
         view.select(Selection.Faces(listOf(hole)))
         workspace.runCommand(Commands.ADD_LINE)
-        assertIs<Datum.OnAxis>((made().definition as ConstructionFeature).datum)
+        made().let { feature ->
+            assertIs<Datum.Line>((feature.definition as ConstructionFeature).datum)
+            assertTrue(sample.document.snapLinksOf(sample.active, HandleOwner.Feature(feature.id)).isNotEmpty(), "linked to it")
+        }
         assertEquals("Line from cylinder", view.announced?.name)
         assertOnAxis(line())
     }
@@ -59,19 +64,17 @@ class RoundAxesTest {
     }
 
     @Test
-    fun unlinkedItStaysWhereTheAxisLayAndLinksAgain() {
+    fun unlinkedItStaysWhereTheAxisLay() {
         view.select(Selection.Faces(listOf(hole)))
         workspace.runCommand(Commands.ADD_LINE)
         val id = made().id
         val linked = line()
         sample.unlink(id)
-        val fixed = assertIs<Datum.FixedLine>((sample.part.feature(id).definition as ConstructionFeature).datum)
+        // Its link parts cut, it is the plain line it was, standing where the axis lay; Link again by a new pick is CON-04.
+        assertIs<Datum.Line>((sample.part.feature(id).definition as ConstructionFeature).datum)
+        assertTrue(sample.document.snapLinksOf(sample.active, HandleOwner.Feature(id)).isEmpty(), "no link part left")
         val now = sample.evaluation.datums[id] as DatumGeometry.Line
         assertEquals(0.0, now.origin.distanceTo(linked.origin) + now.direction.distanceTo(linked.direction), 1e-9)
-        assertEquals(Vec3(fixed.direction[0], fixed.direction[1], fixed.direction[2]), linked.direction)
-        sample.relink(id)
-        assertIs<Datum.OnAxis>((sample.part.feature(id).definition as ConstructionFeature).datum)
-        assertOnAxis(sample.evaluation.datums[id] as DatumGeometry.Line)
     }
 
     @Test

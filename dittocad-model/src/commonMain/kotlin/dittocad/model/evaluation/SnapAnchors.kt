@@ -33,6 +33,19 @@ fun Anchor.reads(): Set<FeatureId> =
     whole().faces.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet() + constructionRead + sketchesRead
 
 /**
+ * The faces [this] anchor reads the whole shape of, as the features made before what it holds leave them: a centroid's,
+ * which every cut or addition to a face moves, where a corner or a point on a face lies where surfaces alone put it.
+ */
+val Anchor.shapesRead: List<FaceLink> get() = when (this) {
+    is Anchor.Centroid -> of
+    is Anchor.Between -> ends.flatMap { it.shapesRead }
+    is Anchor.Meeting -> places.flatMap { it.shapesRead }
+    is Anchor.Square -> places.flatMap { it.shapesRead }
+    is Anchor.Turned -> from.shapesRead + about.shapesRead
+    else -> emptyList()
+}
+
+/**
  * [this] place named by whole faces where their surfaces alone find it: a corner, a round's centre and a point on a face
  * lie where surfaces meet or pass, and a cut that splits a face leaves its surface as it was, so such a place reads no
  * cut that split a face it lies on. A cut that makes the place has a face of its own among those it is named by. A point

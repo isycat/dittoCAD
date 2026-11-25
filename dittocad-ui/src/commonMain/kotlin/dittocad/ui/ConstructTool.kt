@@ -135,7 +135,8 @@ fun Session.applyConstruct() {
     // Waiting for its picks, there is nothing to make yet: Enter says what it waits for, never nothing (report 658).
     val made = tool.made ?: return view.announce(tool.needs)
     val way = checkNotNull(tool.way)
-    val datum = (part.featureOrNull(made)?.definition as? ConstructionFeature)?.datum
+    // Said as the picks place it, what it is measured from included, though it is made plain and tied to them.
+    val datum = way.datum(this) ?: (part.featureOrNull(made)?.definition as? ConstructionFeature)?.datum
     toolEdit.apply()
     view.construct = null
     made(made)

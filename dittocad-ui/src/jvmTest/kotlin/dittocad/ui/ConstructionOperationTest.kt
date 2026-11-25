@@ -3,9 +3,13 @@ package dittocad.ui
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
+import dittocad.model.document.Anchor
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.HandleNames
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.EdgeKey
 import dittocad.viewport.VertexKey
@@ -106,24 +110,49 @@ class ConstructionOperationTest {
         view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
         workspace.runCommand(Commands.ADD_PLANE)
         val made = sample.part.features.last()
-        assertIs<Datum.AtAngle>(lastDatum(), "one line picked: Plane at angle about line, at once")
+        assertIs<Datum.Plane>(lastDatum(), "one line picked: Plane at angle about line, at once, a plain plane")
+        val links = sample.document.snapLinksOf(sample.active, HandleOwner.Feature(made.id))
+        val facing = links.single { it.handle.names == listOf(HandleNames.FACING) }
+        assertIs<Anchor.Turned>(facing.to, "facing the face turned about the edge")
+        assertEquals(PlaneAtAngle.START, facing.offset, "by the angle its link holds")
+        assertEquals(1, links.count { it.handle.names == HandleNames.LOCATION }, "located on the edge")
+        assertEquals(1, links.count { it.handle.names == listOf(HandleNames.AIMING) }, "its x axis along the edge")
         assertEquals(Opening(made.id, SizeField.ANGLE), view.opening?.copy(onModel = null), "its angle open to type at once")
         assertTrue(view.announced?.name.orEmpty().startsWith("Plane at angle about line, from the face"), "${view.announced}")
         val plane = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[made.id]).frame
         val (a, b) = edge.startVertex.position to edge.endVertex.position
-        listOf(a, b).forEach { assertEquals(0.0, (it - plane.origin) dot plane.z.normalized(), 1e-9, "the plane holds the edge") }
-        // Typed, as the field takes it: 30 degrees from the face, out of the volume.
-        sample.update(made.id) { it.copy(definition = withLeadingValue(it.definition, "30 deg")) }
-        val turned = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[made.id]).frame
+        listOf(a, b).forEach { assertEquals(0.0, (it - plane.origin) dot plane.z.normalized(), WRITTEN, "the plane holds the edge") }
         val faces30 = plate.faces.filter { it.name in faces && it.surface is Plane }
-        assertTrue(
-            faces30.any { abs(abs(it.normalAt((a + b) / 2.0) dot turned.z.normalized()) - cos(PI / 6)) < 1e-9 },
-            "30 degrees from a face the edge bounds",
-        )
+        fun fromFace(degrees: Double) = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[made.id]).frame.z.normalized().let { z ->
+            faces30.any { abs(abs(it.normalAt((a + b) / 2.0) dot z) - cos(degrees * PI / 180)) < 1e-6 }
+        }
+        assertTrue(fromFace(45.0), "45 degrees from a face the edge bounds")
+        // Typed, as the field takes it: 30 degrees from the face, out of the volume, written on its link.
+        sample.dragTo(made.id, listOf(Change(Target.Size(SizeField.ANGLE), "30 deg")))
+        assertEquals("30 deg", sample.document.leadingLink(sample.active, made.id)?.offset)
+        assertTrue(fromFace(30.0), "30 degrees from a face the edge bounds")
         // And dragged: a ring about the edge sets its angle.
-        val ring = assertNotNull(PlaneAtAngle.ringOf(lastDatum() as Datum.AtAngle, sample.evaluation.parameters.inScope))
+        val ring = assertNotNull(PlaneAtAngle.ringOf(sample, made.id))
         assertTrue(ring.ring && ring.drags)
         assertEquals(0.0, (ring.direction cross (b - a).normalized()).length, 1e-9, "about the edge")
+    }
+
+    @Test
+    fun aPlaneAtAnAngleAboutAnEdgeFollowsTheEdgeAsTheVolumeChanges() {
+        // The plate's top edge at its far end from the block, which stays where it is as the plate thickens.
+        val edge = plate.edges.first { edge ->
+            edge.curve is Line &&
+                listOf(edge.startVertex, edge.endVertex).all { abs(it.position.z - 20.0) < 1e-9 && abs(it.position.x) < 1e-9 }
+        }
+        val faces = plate.faces.filter { face -> edge in face.edges }.map { it.name }.toSet()
+        view.select(Selection.Edges(listOf(EdgeKey("F1", edge, faces))))
+        workspace.runCommand(Commands.ADD_PLANE)
+        val made = sample.part.features.last().id
+        val before = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[made]).frame
+        sample.change(sample.part.withParameter("thickness", "25 mm"))
+        val after = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[made], "${sample.evaluation.outcomes[made]}").frame
+        assertEquals(25.0, after.origin.z, WRITTEN, "on the edge where it went")
+        assertEquals(0.0, (after.z.normalized() cross before.z.normalized()).length, 1e-6, "at the same angle")
     }
 
     @Test
@@ -131,14 +160,19 @@ class ConstructionOperationTest {
         sample.add("line", ConstructionFeature(Datum.Line()))
         view.select(Selection.Feature(sample.part.features.last().id))
         workspace.runCommand(Commands.ADD_PLANE)
-        val datum = assertIs<Datum.AtAngle>(lastDatum())
-        assertEquals("XZ plane", datum.reference, "a Z line's angle is from the XZ plane")
+        assertIs<Datum.Plane>(lastDatum())
+        assertTrue(view.announced?.name.orEmpty().endsWith("from XZ plane"), "a Z line's angle is from the XZ plane: ${view.announced}")
         val plane = assertIs<DatumGeometry.Plane>(sample.evaluation.datums[sample.part.features.last().id]).frame
-        assertEquals(cos(PI / 4), abs(plane.z.normalized() dot Vec3.Y), 1e-9, "45 degrees from it")
+        assertEquals(cos(PI / 4), abs(plane.z.normalized() dot Vec3.Y), 1e-6, "45 degrees from it")
     }
 
     private fun square(indices: List<Int>): Boolean {
         val (a, b, c) = indices.map { corners[it].position }
         return ((b - a) cross (c - a)).length > 1e-6
+    }
+
+    private companion object {
+        // Locations a link solves are written as typed, to a tenth of a micrometre.
+        const val WRITTEN = 1e-4
     }
 }

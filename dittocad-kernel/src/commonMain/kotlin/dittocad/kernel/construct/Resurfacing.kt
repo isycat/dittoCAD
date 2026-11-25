@@ -255,6 +255,8 @@ internal class Resurfacing(
     private val followed = Followed()
 
     /** Corners on the curves two of their faces touch along ([TouchingCorners]). */
+    private val meetings by lazy { SurfaceMeetings(body, facesOf, tolerance, going) }
+
     private val touching = TouchingCorners(move, tolerance, surfaces, ::stays, facesOf, edgesAt)
 
     /** Corners of four faces whose offsets do not meet at one point: they split in two ([CornerSplits]). */
@@ -463,7 +465,7 @@ internal class Resurfacing(
      */
     private fun partingChange(): Change? {
         val moved = CornerParts.Finder.Moved(surfaces::getValue, ::stays, { vertices.getValue(it).position }) { on, near ->
-            outcomeOf { meetingOf(on, near) }.orNull()
+            outcomeOf { meetings.meetingOf(on, near) }.orNull()
         }
         return columnBanding(body, CornerBands.Finder(facesOf, facesAt, edgesAt, moved, tolerance), tolerance, CLOSES) { banded = it }
             ?: columnParting(body, CornerParts.Finder(facesOf, facesAt, edgesAt, moved, tolerance), tolerance, MEETS_ANEW) { ended = it }
@@ -669,30 +671,7 @@ internal class Resurfacing(
      */
     private fun meetingOf(faces: List<Face>, edge: Edge): Pair<Vec3, Vec3> {
         val moved = (vertices.getValue(edge.startVertex).position + vertices.getValue(edge.endVertex).position) / 2.0
-        return touching.flipMeeting(faces, edge.midpoint, moved, ::meetingOf)
-    }
-
-    private fun meetingOf(on: List<Surface>, near: Vec3): Vec3 {
-        val meets = { at: Vec3 -> on.all { abs(it.signedDistance(at)) <= tolerance.linear } }
-        // Two of them may touch along a line, as a flat face along a cone, which the third crosses at the cone's point:
-        // steps towards where all three meet stall beside that line, so the point is taken on it.
-        val found = settled(on, near).takeIf(meets) ?: onTouching(on, near)?.takeIf(meets)
-            ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, "the faces round a corner do not meet at one point", listOf(near))
-        return within(whereTouchingLinesCross(on, found)?.takeIf(meets) ?: found, near)
-    }
-
-    /**
-     * Where the edges two pairs of [on] touch along cross, nearest [near]: three faces that all touch there, as two
-     * rounds running out on one flat face where their rims cross, lie within the resolution of each other a long way
-     * round that point, and only the lines they touch along say where it is. Null where fewer than two pairs touch
-     * along an edge of the body.
-     */
-    private fun whereTouchingLinesCross(on: List<Surface>, near: Vec3): Vec3? {
-        val gradients = on.map { it.gradient(near).normalized() }
-        val lines = on.indices.flatMap { i -> (i + 1 until on.size).map { i to it } }
-            .filter { (i, j) -> (gradients[i] cross gradients[j]).length <= NEAR_TOUCHING }
-            .mapNotNull { (i, j) -> edgeBetween(on[i], on[j], near) }
-        return lines.takeIf { it.size >= 2 }?.let { crossingOf(it[0], it[1], near, tolerance) }
+        return touching.flipMeeting(faces, edge.midpoint, moved, meetings::meetingOf)
     }
 
     /** Gauss–Newton steps from [start] towards where [moved] all meet ([meetingSteps]). */
@@ -737,7 +716,7 @@ internal class Resurfacing(
      */
     private fun meeting(vertex: Vertex): Vec3 {
         val faces = facesAt.getValue(vertex)
-        val found = within(
+        val found = meetings.within(
             touching.corner(vertex, faces) ?: alongKept(vertex) ?: seams.corner(vertex) ?: meeting(faces, vertex.position, reachAt(vertex)),
             vertex.position,
         )
@@ -789,14 +768,6 @@ internal class Resurfacing(
     }
 
     /**
-     * [found], where faces that met [near] now meet, if it can be told to lie on them as nearly as the tolerance asks.
-     * Faces a hair off parallel meet so far off that the numbers there are spaced wider than the tolerance: no corner
-     * is known to lie there, and none is made.
-     */
-    private fun within(found: Vec3, near: Vec3): Vec3 =
-        if (found.length.ulp > tolerance.linear) fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(near)) else found
-
-    /**
      * Where [three] faces of a corner that splits now meet, found from the corner they share, and whether the corner's
      * [fourth] face, moved, keeps that point, judged by its whole surface; null where they do not meet.
      */
@@ -813,7 +784,7 @@ internal class Resurfacing(
         val reach = { levelReach(corner.position, three.maxOf { abs(move.distanceOf(it)) }, body.bounds.size.length) }
         val found = touching.corner(corner, three) ?: touching.onStayingEdge(corner, three)?.takeIf(on)
             ?: (if (level) touching.onStayingMeeting(corner, three, reach()) else null)
-            ?: outcomeOf { meeting(three, near) }.orNull() ?: onTouching(moved, near)?.takeIf(on) ?: return null
+            ?: outcomeOf { meeting(three, near) }.orNull() ?: meetings.onTouching(moved, near)?.takeIf(on) ?: return null
         val outside = surfaces.getValue(fourth).signedDistance(found) * if (move.forwardOf(fourth)) 1.0 else -1.0
         return found to (outside <= tolerance.linear)
     }
@@ -873,70 +844,13 @@ internal class Resurfacing(
         // Past the border of a B-spline its slope is carried on along the face beside it: the steps may stop anywhere
         // out there, on every surface and off the face, and the line the two touch on is then all that places the corner.
         val off = moved.any { it.beyond(stepped) > tolerance.linear }
-        val found = touchingMeeting(normals, moved, stepped, carried, smoothToo = false)
+        val found = meetings.touchingMeeting(normals, moved, stepped, carried, smoothToo = false)
             // A try only: where the line they touch on cannot be found, the corner stays where the steps settled.
-            ?: tried { touchingMeeting(normals, moved, stepped, carried, smoothToo = true) }
+            ?: tried { meetings.touchingMeeting(normals, moved, stepped, carried, smoothToo = true) }
                 ?.takeIf { (off || it.distanceTo(stepped) <= NUDGE) && settled(it) }
             ?: stepped
         return found.takeIf(settled) ?: fail(FailureKind.UNSUPPORTED_GEOMETRY, UNMET, listOf(p))
     }
-
-    /**
-     * The corner where two of the [moved] surfaces, which crossed before the move ([normals] apart), now touch near
-     * [near]: steps towards it slow to a crawl along the line they touch on, so it is taken on that line itself, where
-     * the first other surface crosses it. [start] is where the corner would lie had its faces only been carried along
-     * their normals. With [smoothToo], two that met smoothly before and still touch count as well. Null where no two
-     * of them touch so.
-     */
-    private fun touchingMeeting(normals: List<Vec3>, moved: List<Surface>, near: Vec3, start: Vec3, smoothToo: Boolean): Vec3? {
-        val gradients = moved.map { it.gradient(near) }
-        // Two that met smoothly before may stand here too: where a face between them and a third closed up, the corner
-        // starts beside the line they touch on, and the steps towards it have stopped short of the surfaces.
-        val apart = (near - start).length > tolerance.linear && moved.any { abs(it.signedDistance(near)) > tolerance.linear }
-        val pair = moved.indices.flatMap { i -> (i + 1 until moved.size).map { i to it } }.firstOrNull { (i, j) ->
-            val crossed = (normals[i] cross normals[j]).length > SMOOTH
-            (crossed || apart || smoothToo) && (gradients[i] cross gradients[j]).length <= NEAR_TOUCHING
-        }
-        val other = moved.indices.firstOrNull { it != pair?.first && it != pair?.second }?.let(moved::get)
-        return if (pair == null || other == null) {
-            null
-        } else {
-            touchingLine(moved[pair.first], moved[pair.second], near)?.let { crossingOn(it, other, near, MEETING_STEPS) }
-        }
-    }
-
-    /** Where the third of [moved] crosses the curve along which the other two touch, nearest [near]; null where no two touch. */
-    private fun onTouching(moved: List<Surface>, near: Vec3): Vec3? = moved.indices.firstNotNullOfOrNull { third ->
-        val (a, b) = moved.filterIndexed { index, _ -> index != third }
-        val other = moved[third]
-        tried { touchingLine(a, b, near) }?.let { crossingOn(it, other, near, MEETING_STEPS) }
-    }
-
-    /**
-     * The curve [first] and [second] touch along nearest [near], if they touch. Two faces that both stay touch along
-     * the edge the body has between them, and nothing is searched for it: a search for where a round touches the face
-     * it runs out on took nine tenths of a pull on a file's plate.
-     */
-    private fun touchingLine(first: Surface, second: Surface, near: Vec3): Curve? {
-        edgeBetween(first, second, near)?.let { return it }
-        // A pipe a fillet rolled along a curved edge is no more found by a search than a file's B-spline is: each point of
-        // it is found from its spine, a traced curve, and a search over the body for where it touches another is long.
-        if (listOf(first, second).any { it.splineBase != null || it is Pipe }) return null
-        val reach = body.bounds.size.length
-        val region = Aabb(near - Vec3(reach, reach, reach), near + Vec3(reach, reach, reach))
-        return touchingCurves(first, second, tolerance, region, going).minByOrNull { it.point(it.parameter(near)).distanceTo(near) }
-    }
-
-    /**
-     * The curve of the edge nearest [near] between two faces that stay on [first] and [second]; none where either has
-     * moved. For a B-spline a file brings it is the only line there is: the surface ends where its face does, and past
-     * that rim its slope is carried on, along the face beside it, so the two lie on each other all the way out and
-     * touch along no one line a search of the surfaces could settle on.
-     */
-    private fun edgeBetween(first: Surface, second: Surface, near: Vec3): Curve? = body.edges
-        .filter { edge -> facesOf.getValue(edge).map { it.surface }.let { on -> on.any { it === first } && on.any { it === second } } }
-        .minByOrNull { it.curve.point(it.curve.parameter(near)).distanceTo(near) }
-        ?.curve
 
     /** [edge] moved: on its faces' offsets, between its moved vertices, running the way it ran. */
     private fun moved(edge: Edge): Edge {
@@ -1128,7 +1042,7 @@ internal class Resurfacing(
 
         const val CLOSES = "an offset that closes faces up or turns them inside out is not built yet"
 
-        const val UNMET = "the offsets of the faces round a corner do not meet at one point"
+        const val UNMET = UNMET_CORNER
 
         /** How a face is refused that would move away from another piece of its own surface it meets at a corner alone. */
         const val PARTED = "at a corner alone: a face moved away from one it meets so is not built yet"

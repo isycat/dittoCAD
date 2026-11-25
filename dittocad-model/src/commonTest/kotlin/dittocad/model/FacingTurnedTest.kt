@@ -39,11 +39,11 @@ class FacingTurnedTest {
     private val part = made.first
     private val tilted: FeatureId = made.second
 
-    private fun tied(part: Part): Document = Document.of(part)
+    private fun tied(part: Part, from: Anchor = Anchor.Construction(part.id, flat)): Document = Document.of(part)
         .linkingSnap(
             SnapLink(
                 SnappedHandle(part.id, HandleOwner.Feature(tilted), listOf(HandleNames.FACING)),
-                Anchor.Turned(part.id, Anchor.Construction(part.id, flat), Anchor.Construction(part.id, hinge)),
+                Anchor.Turned(part.id, from, Anchor.Construction(part.id, hinge)),
                 "tilt",
             ),
         )
@@ -69,8 +69,26 @@ class FacingTurnedTest {
         assertSameWay(turned(Vec3.X, 30.0), normalOf(tied(part)), "the flat plane's normal turned 30 degrees about the hinge")
 
     @Test
+    fun aPrincipalPlaneTurnedAboutTheLineFacesItsNormalTurned() = assertSameWay(
+        turned(Vec3.X, 30.0),
+        normalOf(tied(part, Anchor.OnPlane(part.id, SketchPlane.XY, listOf(0.0, 0.0, 0.0)))),
+        "the XY plane's normal turned 30 degrees about the hinge",
+    )
+
+    @Test
     fun itFollowsTheAngleAsTheParameterChanges() =
         assertSameWay(turned(Vec3.X, 55.0), normalOf(tied(part.withParameter("tilt", "55 deg"))), "turned 55 degrees now")
+
+    @Test
+    fun itFollowsTheAngleAsTheLinkChangesInOneEvaluator() {
+        val evaluator = Evaluator()
+        evaluator.evaluate(tied(part), part.id)
+        val retyped = tied(part).let {
+            it.copy(snapLinks = it.snapLinks.map { link -> if (link.offset.isBlank()) link else link.copy(offset = "55 deg") })
+        }
+        val frame = assertIs<DatumGeometry.Plane>(evaluator.evaluate(retyped, part.id).datums[tilted]).frame
+        assertSameWay(turned(Vec3.X, 55.0), frame.z.normalized(), "turned 55 degrees as the link says now")
+    }
 
     @Test
     fun itFollowsTheLineAsItTurns() {

@@ -14,6 +14,7 @@ import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceLink
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
@@ -252,6 +253,9 @@ internal class LinkSolver(
         stale += making
     }
 
+    /** The faces whose whole shape the links holding [feature] read ([Anchor.shapesRead]). */
+    fun shapesReadOf(feature: FeatureId): List<FaceLink> = solving.links[feature].orEmpty().flatMap { it.to.shapesRead }.distinct()
+
     /** Whether any of [links] reaches a body made by what is to be made anew: solved once that is. */
     private fun reachesRemade(links: List<SnapLink>): Boolean =
         stale.isNotEmpty() && links.any { link -> link.to.faces.any { it.body in stale } }
@@ -423,7 +427,7 @@ internal class RunSoFar(
  */
 internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: Notation): Met = parametersSetBy(
     this,
-    links.sortedBy { !it.holdsRotation }.fold(Met(this, emptyList())) { met, link ->
+    links.sortedBy { it.solvingRank }.fold(Met(this, emptyList())) { met, link ->
         (
             met.feature.sizeSolved(link, reached, writes) ?: met.feature.faceMoveSolved(link, reached, writes)
                 ?: met.feature.rotationSolved(link, reached, writes)

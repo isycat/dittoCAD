@@ -58,7 +58,7 @@ class InferredToolsTest {
         assertEquals(before + 1, sample.part.features.size, "a tap runs it")
         assertEquals("Line from 2 points", view.announced?.name, "and says which way it took")
         assertNull(workspace.holdMenus.open, "no menu")
-        assertIs<Datum.Through>(made(), "the line through the two corners, linked to them")
+        sample.assertMadeTied("the line through the two corners, linked to them")
     }
 
     @Test
@@ -75,7 +75,7 @@ class InferredToolsTest {
         assertEquals("Line from 2 points", tool.shown?.title, "the picks it opened on show their way")
         assertEquals(before + 1, sample.part.features.size, "shown, not yet made")
         sample.applyTool()
-        assertIs<Datum.Through>(made())
+        sample.assertMadeTied()
     }
 
     @Test
@@ -221,7 +221,7 @@ class InferredToolsTest {
         view.constructClicked(Pick.OnEdge(rim))
         assertEquals(true, sample.openTool()?.applies)
         sample.applyTool()
-        assertIs<Datum.OnAxis>(made())
+        sample.assertMadeTied()
         assertEquals("Line from circle", view.announced?.name)
     }
 
@@ -233,7 +233,7 @@ class InferredToolsTest {
         view.constructClicked(Pick.OnVertex(corner(1)))
         assertEquals("Line from 2 points", construct().shown?.title, "two points: the line between them")
         sample.applyTool()
-        assertIs<Datum.Through>(made())
+        sample.assertMadeTied()
         assertEquals("Line from 2 points", view.announced?.name)
     }
 
@@ -244,7 +244,7 @@ class InferredToolsTest {
         view.constructClicked(Pick.OnEdge(rim))
         assertEquals("Line from circle", construct().shown?.title)
         sample.applyTool()
-        assertIs<Datum.OnAxis>(made())
+        sample.assertMadeTied()
     }
 
     @Test
@@ -277,7 +277,7 @@ class InferredToolsTest {
         window.performKeyInput { pressKey(Key.Enter) }
         waitForIdle()
         assertNull(sample.openTool(), "Enter makes it")
-        assertIs<Datum.OnAxis>(made())
+        sample.assertMadeTied()
     }
 
     @Test

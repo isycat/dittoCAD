@@ -70,7 +70,7 @@ internal fun Session.made(id: FeatureId) {
     making = JustMade(listOf(id), from, document)
     // Evaluated already, it may have failed as made.
     if (!evaluating && refusedMaking()) return
-    val field = leadingSize(part.feature(id).definition) ?: return
+    val field = leadingSizeOf(id) ?: return
     view.opening = Opening(id, field)
     made = document
 }
@@ -119,6 +119,10 @@ internal class JustMade(
 
 /** Whether [next] is the document with only the value [feature] is made around changed: that value typed, nothing else. */
 internal fun Session.valuesOnly(feature: FeatureId, next: Document): Boolean {
+    document.leadingLink(active, feature)?.let { link ->
+        val typed = next.snapLinks.firstOrNull { it.handle == link.handle && it.to == link.to } ?: return false
+        return document.withOffset(link, typed.offset) == next
+    }
     val changed = next.parts.firstOrNull { it.id == active }?.features?.firstOrNull { it.id == feature } ?: return false
     val value = leadingValue(changed.definition) ?: return false
     return document.updatingPart(active) { part ->

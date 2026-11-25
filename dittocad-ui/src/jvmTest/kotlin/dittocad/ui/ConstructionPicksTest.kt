@@ -18,8 +18,10 @@ import dittocad.model.document.Extent
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.viewport.EdgeKey
@@ -45,6 +47,12 @@ class ConstructionPicksTest {
 
     private fun offered() = workspace.selectionActions().map { it.id }
 
+    /** [datum], made as [id], is plain construction held by links to what was picked. */
+    private fun assertTied(id: FeatureId, datum: Datum, what: String) {
+        assertTrue(datum is Datum.Plane || datum is Datum.Line || datum is Datum.Point, "$what: plain construction, $datum")
+        assertTrue(sample.document.snapLinksOf(sample.active, HandleOwner.Feature(id)).isNotEmpty(), what)
+    }
+
     private fun added(): Pair<FeatureId, Datum> {
         val feature = sample.part.features.last()
         assertEquals(Selection.Feature(feature.id), sample.view.selection, "the new one is selected")
@@ -56,8 +64,8 @@ class ConstructionPicksTest {
         sample.view.select(sample.scene.faces.first { it.body == "F1" && it.face.name.value.startsWith("F1.top") })
         assertTrue(workspace.runCommand(Commands.PLANE_ON_FACE))
         val (id, datum) = added()
-        val plane = assertIs<Datum.OnFace>(datum)
-        assertEquals("F1.top", plane.link.made, "linked to the top, following it")
+        assertTied(id, datum, "linked to the top, following it")
+        assertTrue(sample.document.snapLinks.any { link -> link.to.faces.any { it.made == "F1.top" } }, "to the top")
         assertEquals(20.0, (sample.evaluation.datums[id] as DatumGeometry.Plane).frame.origin.z, 1e-9)
     }
 
@@ -86,7 +94,7 @@ class ConstructionPicksTest {
         assertTrue(Commands.PLANE_THROUGH_POINTS in offered())
         assertTrue(workspace.runCommand(Commands.PLANE_THROUGH_POINTS))
         val (plane, through) = added()
-        assertEquals(3, assertIs<Datum.Through>(through, "linked to the corners").places.size)
+        assertTied(plane, through, "linked to the corners")
         assertEquals(0.0, (sample.evaluation.datums[plane] as DatumGeometry.Plane).frame.origin.z, 1e-9)
         assertFalse(Commands.PLANE_ON_FACE in offered(), "a plane is not a face")
         // Three points on one line fix no plane.
@@ -108,7 +116,7 @@ class ConstructionPicksTest {
         assertFalse(Commands.POINT_AT_CENTROID in offered(), "two corners have a midpoint, not a centroid")
         assertTrue(workspace.runCommand(Commands.POINT_AT_MIDPOINT))
         val (id, point) = added()
-        assertIs<Datum.Between>(point, "linked to the two corners (report 532)")
+        assertTied(id, point, "linked to the two corners (report 532)")
         assertEquals(0.0, (sample.evaluation.datums[id] as DatumGeometry.Point).at.distanceTo((a.position + b.position) / 2.0), 1e-4)
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", a, emptySet()))))
         assertFalse(Commands.POINT_AT_MIDPOINT in offered(), "one corner is the point itself")
@@ -129,7 +137,7 @@ class ConstructionPicksTest {
         sample.view.select(Selection.Edges(listOf(EdgeKey("F1", upright, emptySet()))))
         assertTrue(workspace.runCommand(Commands.POINT_AT_MIDPOINT))
         val (middle, datum) = added()
-        assertIs<Datum.Between>(datum, "linked to the edge")
+        assertTied(middle, datum, "linked to the edge")
         val height = high.z - low.z
         sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
         val point = { id: FeatureId -> assertIs<DatumGeometry.Point>(sample.evaluation.datums[id], "${sample.evaluation.outcomes[id]}").at }
@@ -146,11 +154,11 @@ class ConstructionPicksTest {
         sample.view.select(Selection.Vertices(three.map { VertexKey("F1", it, emptySet()) }))
         assertTrue(workspace.runCommand(Commands.POINT_AT_CENTROID))
         val (id, datum) = added()
-        assertEquals(3, assertIs<Datum.Between>(datum, "linked to the three corners").ends.size)
+        assertTied(id, datum, "linked to the three corners")
         val height = high.z - low.z
         sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
         val at = assertIs<DatumGeometry.Point>(sample.evaluation.datums[id], "${sample.evaluation.outcomes[id]}").at
-        assertEquals(low.z + 2 * height / 3, at.z, 1e-6, "the top corner rose, so the centroid rose a third as far")
+        assertEquals(low.z + 2 * height / 3, at.z, WRITTEN, "the top corner rose, so the centroid rose a third as far")
     }
 
     private fun topAndBottom() = sample.scene.faces.filter { it.body == "F1" && it.face.name.value in setOf("F1.top", "F1.bottom") }
@@ -164,15 +172,15 @@ class ConstructionPicksTest {
         sample.view.select(Selection.Faces(faces))
         assertTrue(workspace.runCommand(Commands.POINT_AT_CENTROID))
         val (id, datum) = added()
-        assertEquals(2, assertIs<Datum.Centroid>(datum, "linked to the two faces").faces.size)
+        assertTied(id, datum, "linked to the two faces")
         val height = high.z - low.z
-        assertEquals(low.z + height / 2, assertIs<DatumGeometry.Point>(sample.evaluation.datums[id]).at.z, 1e-6, "midway up")
+        assertEquals(low.z + height / 2, assertIs<DatumGeometry.Point>(sample.evaluation.datums[id]).at.z, WRITTEN, "midway up")
         sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
         val at = assertIs<DatumGeometry.Point>(sample.evaluation.datums[id], "${sample.evaluation.outcomes[id]}").at
         assertEquals(
             0.0,
             at.distanceTo(assertNotNull(centroidOf(topAndBottom()))),
-            1e-6,
+            WRITTEN,
             "at the centroid of the top and bottom as they are now",
         )
         assertTrue(at.z > low.z + height, "the top rose, and the centroid with it: ${at.z}")
@@ -203,7 +211,7 @@ class ConstructionPicksTest {
         sample.view.select(Selection.Edges(listOf(EdgeKey("F1", alongX, emptySet()))))
         assertTrue(workspace.runCommand(Commands.LINE_ALONG_EDGE))
         val (id, datum) = added()
-        assertEquals(2, assertIs<Datum.Through>(datum, "linked to the edge's ends").places.size)
+        assertTied(id, datum, "linked to the edge's ends")
         val placed = sample.evaluation.datums[id] as DatumGeometry.Line
         assertEquals(0.0, placed.origin.distanceTo(alongX.startVertex.position), 1e-9, "through its start")
         assertEquals(1.0, abs(placed.direction dot Vec3.X), 1e-9, "along X")
@@ -229,7 +237,7 @@ class ConstructionPicksTest {
         sample.view.select(Selection.Vertices(top.map { VertexKey("F1", it, emptySet()) }))
         assertTrue(workspace.runCommand(Commands.PLANE_THROUGH_POINTS))
         val (plane, datum) = added()
-        assertTrue(assertIs<Datum.Through>(datum, "linked to the corners").planar)
+        assertTied(plane, datum, "linked to the corners")
         val height = high.z - low.z
         sample.update(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = "${height * 2} mm")) }
         val line = assertIs<DatumGeometry.Line>(sample.evaluation.datums[ray], "${sample.evaluation.outcomes[ray]}")
@@ -284,5 +292,10 @@ class ConstructionPicksTest {
         assertFalse(handles.single { it.name == HandleName.DISTANCE }.drags, "its distance no longer moves its end")
         val sizes = drivenSizes(pinned, sample.evaluation.parameters.inScope, sample.view.camera).map { it.label }
         assertFalse(SizeField.DISTANCE.label in sizes, "nor shows as its size: $sizes")
+    }
+
+    private companion object {
+        // Locations a link solves are written to a tenth of a micrometre.
+        const val WRITTEN = 1e-4
     }
 }

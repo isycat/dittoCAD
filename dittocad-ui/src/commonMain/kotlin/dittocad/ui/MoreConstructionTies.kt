@@ -2,6 +2,7 @@ package dittocad.ui
 
 import dittocad.model.document.Anchor
 import dittocad.model.document.HandleNames
+import dittocad.model.evaluation.Tie
 
 /**
  * The link parts of the construction ways [ConstructionTies] leaves (CON-03; Model: links, one link mechanism): lines

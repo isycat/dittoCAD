@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.FeatureId
+import dittocad.model.document.SnapLink
 import dittocad.viewport.Camera
 import dittocad.viewport.FaceKey
 import dittocad.viewport.Picking
@@ -23,7 +24,13 @@ import kotlin.math.abs
  * [toward] is where it would go from where the pointer is now, at [pointer]. After a click on the move handle's origin
  * point, its three arrows wait [together]: the origin goes to the point clicked, in all three axes at once.
  */
-class Reaching(val feature: FeatureId?, val handle: Handle, val together: List<Handle> = listOf(handle)) {
+class Reaching(
+    val feature: FeatureId?,
+    val handle: Handle,
+    val together: List<Handle> = listOf(handle),
+    /** The link part to tie where the click picks instead of where it is tied, Link again (CON-04); null for none. */
+    val again: SnapLink? = null,
+) {
     var toward: Reach? by mutableStateOf(null)
     var pointer: Offset? by mutableStateOf(null)
     var planes: Boolean by mutableStateOf(false)
@@ -203,9 +210,15 @@ fun stepReaching(reaching: Reaching, reach: Reach): List<Change>? = reach.takeIf
 
 /**
  * Brings [waiting]'s size to [reach], as one edit, and stops waiting; then offers to link it there. One it cannot
- * reach waits on.
+ * reach waits on. One waiting to be linked again ([Reaching.again]) is tied there instead.
  */
 fun Session.bringTo(waiting: Reaching, reach: Reach) {
+    // Linked again, the link part is tied where the click picks, and the link brings what it holds there.
+    waiting.again?.let { again ->
+        view.reaching = null
+        tiedAgain(again, SnapTarget(reach.point, reach.on, reach.plane))
+        return
+    }
     stepReaching(waiting, reach)?.let {
         dragTo(waiting.feature, it)
         view.reaching = null
