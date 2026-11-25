@@ -9,7 +9,10 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
+import dittocad.kernel.topology.EdgeChains
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
 import dittocad.model.document.EdgeReference
@@ -45,6 +48,20 @@ class BlendsAsFeaturesTest {
     private val sides = (0..3).map { FaceReference("F1.side$it") }
     private val topEdges = sides.map { EdgeReference(it, top) }
     private val upright = sides.indices.map { EdgeReference(sides[it], sides[(it + 1) % sides.size]) }
+
+    /**
+     * [part] with a fillet of [size] of the edges round the top's loop on what [part] made: picked over its rounds,
+     * edges of theirs among them, it is built on them and laid over them, one after the other.
+     */
+    private fun laidOver(part: Part, size: String): Part {
+        val body = bodyOf(part)
+        val names = { edge: Edge -> body.faces.filter { edge in it.edges }.map { it.name.value }.sorted() }
+        val start = body.edges.first { names(it) == listOf("F1.side0", "F1.top") }
+        val face = body.faces.first { FaceName("F1.top") in it.origins && start in it.edges }
+        val chain = listOf(start) + (EdgeChains.chainOf(body.faces, start, face) - start)
+        val edges = chain.map { edge -> names(edge).let { EdgeReference(FaceReference(it[0]), FaceReference(it[1])) } }
+        return part.adding("round", BlendFeature(edges, size)).first
+    }
 
     /** [part]'s one volume, as made. */
     private fun bodyOf(part: Part, evaluator: Evaluator = Evaluator()): Body {
@@ -150,9 +167,7 @@ class BlendsAsFeaturesTest {
 
     @Test
     fun aFilletLaidOverAnotherIsAFeatureAfterIt() {
-        val rounded = Part().adding("block", block).first
-            .adding("corners", BlendFeature(upright, "5 mm")).first
-            .adding("round", BlendFeature(topEdges, "2 mm")).first
+        val rounded = laidOver(Part().adding("block", block).first.adding("corners", BlendFeature(upright, "5 mm")).first, "2 mm")
         val read = readBack(rounded)
         val evaluator = Evaluator()
         val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id, evaluator))
@@ -164,9 +179,7 @@ class BlendsAsFeaturesTest {
 
     @Test
     fun findingASolidsBlendsStopsAtItsWork() {
-        val rounded = Part().adding("block", block).first
-            .adding("corners", BlendFeature(upright, "5 mm")).first
-            .adding("round", BlendFeature(topEdges, "2 mm")).first
+        val rounded = laidOver(Part().adding("block", block).first.adding("corners", BlendFeature(upright, "5 mm")).first, "2 mm")
         val read = readBack(rounded)
         val solid = read.features.single().id
         val before = blendFacesWorked

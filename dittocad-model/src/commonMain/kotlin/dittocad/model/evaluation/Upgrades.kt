@@ -197,11 +197,17 @@ private class Loops(private val part: Part, private val evaluation: Evaluation) 
         }?.let { along -> EdgeChain(blend.edges, FaceReference(along.name.value)) }
     }
 
-    /** The body [feature] blends as the features before it left it: null where it blends none, or more than one. */
+    /**
+     * The body [feature] blends as the features before it left it, before any fillet it was made together with ([joins]):
+     * null where it blends none, or more than one.
+     */
     private fun before(feature: Feature): Body? {
         val id = evaluation.featureBodies[feature.id]?.keys?.singleOrNull() ?: return null
         val at = evaluation.order.indexOf(feature.id).takeIf { it > 0 } ?: return null
-        return evaluation.order.subList(0, at).asReversed().firstNotNullOfOrNull { evaluation.featureBodies[it]?.get(id) }
+        val own = "${feature.id.value}["
+        return evaluation.order.subList(0, at).asReversed().firstNotNullOfOrNull { step ->
+            evaluation.featureBodies[step]?.get(id)?.takeIf { body -> body.faces.none { it.name.value.startsWith(own) } }
+        }
     }
 
     /** Whether a feature made after the one numbered [number] made [face], or split it. */

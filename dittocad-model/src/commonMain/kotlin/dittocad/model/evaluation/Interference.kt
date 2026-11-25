@@ -62,7 +62,8 @@ object Interference {
     /**
      * [document]'s parts placed as [placements] says, their bodies as [bodiesOf] gives them, and the pairs of them whose
      * boxes meet: the only pairs that may clash, each to be asked on its own ([Candidates.clashOf]), so a search of many
-     * parts can be stopped or let other work go first between any two pairs.
+     * parts can be stopped or let other work go first between any two pairs. Where [before] found them, each part made
+     * as [madeOf] says, only the parts made anew or moved since are held against the others ([PartBoxes]).
      */
     fun candidates(
         document: Document,
@@ -71,19 +72,17 @@ object Interference {
         meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
         threshold: Real = Real.ZERO,
         meshTolerance: Double = 0.0,
+        madeOf: (PartId) -> Any = bodiesOf,
+        before: PartBoxes? = null,
     ): Candidates {
-        val own = document.parts.associate { part -> part.id to bodiesOf(part.id).toList() }
-        val ids = document.parts.map { it.id }.filter { own.getValue(it).isNotEmpty() }
-        // Each part's box first, its bodies' own boxes (found once a body) carried where it stands: two parts whose boxes
-        // do not meet are not looked into at all, and a part moved costs no body moved until a pair of it is asked.
-        val boxes = ids.associateWith { id ->
-            val at = placements[id] ?: Transform.IDENTITY
-            own.getValue(id).map { body -> placedBox(body.bounds, at) }.reduce(Aabb::union)
+        val boxes = PartBoxes.of(document, madeOf, bodiesOf, placements, before)
+        // Only the parts of a pair are ever asked of: a part moved costs no body moved until a pair of it is asked.
+        val paired = HashSet<PartId>()
+        boxes.pairs.forEach { (a, b) ->
+            paired += a
+            paired += b
         }
-        val pairs = ids.flatMapIndexed { index, a ->
-            ids.drop(index + 1).filter { b -> boxes.getValue(a).overlaps(boxes.getValue(b)) }.map { a to it }
-        }
-        return Candidates(own, placements, pairs, meshOf, threshold, meshTolerance)
+        return Candidates(paired.associateWith { bodiesOf(it).toList() }, placements, boxes, meshOf, threshold, meshTolerance)
     }
 
     /** [box] carried by [at]: the box round its eight corners moved, as large as the box it was or larger. */
@@ -103,11 +102,15 @@ object Interference {
     class Candidates internal constructor(
         private val own: Map<PartId, List<Body>>,
         private val placements: Map<PartId, Transform>,
-        val pairs: List<Pair<PartId, PartId>>,
+        /** The parts' boxes, which the next search starts from ([PartBoxes.of]). */
+        val boxes: PartBoxes,
         private val meshOf: (PartId, Body) -> BodyMesh? = { _, _ -> null },
         private val threshold: Real = Real.ZERO,
         meshTolerance: Double = 0.0,
     ) {
+        /** The pairs of parts whose boxes meet. */
+        val pairs: List<Pair<PartId, PartId>> get() = boxes.pairs
+
         // How near one mesh must come to the other for the two to be intersected exactly: within what the two meshes may
         // each be off their solids, whatever the threshold, so an overlap thinner than the threshold is still found and
         // counted, never passed over unsaid.

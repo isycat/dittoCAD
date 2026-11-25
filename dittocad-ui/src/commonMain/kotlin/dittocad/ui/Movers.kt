@@ -27,7 +27,7 @@ import kotlin.math.abs
 internal fun Session.placeOf(mover: Mover, document: Document = this.document): Transform {
     val values = evaluation.parameters.inScope
     return when (mover) {
-        is Mover.Part -> (view.frame ?: Joining.placementOf(document, seenAs)).inverse() after Joining.placementOf(document, mover.part)
+        is Mover.Part -> partsSeenFrom(document).inverse() after Joining.placementOf(document, mover.part)
         is Mover.Face -> facePlaceOf(mover, document)
         is Mover.Element, is Mover.Volume -> view.placesKept.of(document, active, values).place(mover) {
             val part = document.partsById[active] ?: return@place Transform.IDENTITY
@@ -36,6 +36,12 @@ internal fun Session.placeOf(mover: Mover, document: Document = this.document): 
         }
     }
 }
+
+/**
+ * Where the view sees the parts from in [document]: where it was put, looked at whole; else where the part opened stands.
+ * A part's place in the view's coordinates is found through it and written back through it, the same both ways.
+ */
+private fun Session.partsSeenFrom(document: Document): Transform = view.frame ?: Joining.placementOf(document, seenAs)
 
 /**
  * Where each element and volume stands, and how each feature's own place carries what it makes, as found for one
@@ -138,10 +144,10 @@ internal fun Session.moving(document: Document, movers: List<Mover>, motion: Tra
     val at = centred(was, mover)
     val now = placeOf(mover, at)
     when (mover) {
-        is Mover.Part -> {
-            val active = Joining.placementOf(at, seenAs)
-            Joining.placing(at, mapOf(mover.part to (active after motion after now)))
-        }
+        // Back from the view's coordinates through the frame [now] was found in: the part the view was opened on, moved,
+        // moves the view's frame only where no frame holds it (Support Wabeco, 2026-11-25: taken through its own new
+        // place, each step moved it again by all it had moved, and turned it, until its place broke down).
+        is Mover.Part -> Joining.placing(at, mapOf(mover.part to (partsSeenFrom(at) after motion after now)))
         // A face carried whole: its location; a turn of it is its rotation, set by the ring that turns it.
         is Mover.Face -> faceMoved(at, mover, motion.point(now.point(originOf(mover))) - now.point(originOf(mover)))
         is Mover.Element, is Mover.Volume -> standing(at, mover, motion after now)

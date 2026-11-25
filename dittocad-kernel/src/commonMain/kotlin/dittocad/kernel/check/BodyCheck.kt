@@ -13,6 +13,7 @@ import dittocad.kernel.geometry.closings
 import dittocad.kernel.geometry.isSearched
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -29,6 +30,7 @@ import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.outwardSample
 import dittocad.kernel.topology.parameterArea
 import dittocad.kernel.topology.parameterPolyline
+import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.windings
 import dittocad.numbers.Message
 import kotlin.math.abs
@@ -104,9 +106,45 @@ object BodyCheck {
 
     /**
      * What is wrong with [result], made from [operands], that they did not already have, at [tolerance]: what a bench or
-     * a caller that made the result asks, as the operation itself did ([newFindings]).
+     * a caller that made the result asks, as the operation itself did ([newFindings]), and whether it measures as a
+     * closed solid ([movedVolume]).
      */
-    fun findingsSince(result: Body, operands: List<Body>, tolerance: Tolerance): List<Finding> = newFindings(result, operands, tolerance)
+    fun findingsSince(result: Body, operands: List<Body>, tolerance: Tolerance): List<Finding> =
+        newFindings(result, operands, tolerance) + listOfNotNull(movedVolume(result, operands, tolerance))
+
+    /**
+     * What [result] finds measured as it stands and moved, where its volume changes with it and that of no operand did: a
+     * closed solid's volume is the same wherever it stands. Moved by [d], the volume changes by `d · Σ ∫ n dA / 3`, the
+     * faces' outward areas summed, which a closed solid's cancel to nothing: one that is left changes it where a face
+     * leaves a gap, in its shape or as it is measured. Each edge may leave a gap as wide as the solid's fit or the model's
+     * resolution, and the measure is good to [MEASURED] of what it sums. Measuring is what the bench and the checks of
+     * an edit that ask this then do: the check of each step of an operation does not ask it.
+     */
+    private fun movedVolume(result: Body, operands: List<Body>, tolerance: Tolerance): Finding? {
+        val (change, shift) = unclosed(result, tolerance) ?: return null
+        if (operands.any { unclosed(it, tolerance) != null }) return null
+        return Finding(
+            Message.say("the solid's volume changes by {} when it is moved {}", Message.Size.Volume(change), Message.Size.Length(shift)),
+            result.bounds.let { (it.min + it.max) * HALF },
+        )
+    }
+
+    /** How much [body]'s volume changes moved by its box's diagonal, and how far that is, where more than its gaps allow. */
+    private fun unclosed(body: Body, tolerance: Tolerance): Pair<Double, Double>? {
+        if (body.isEmpty) return null
+        val d = body.bounds.let { it.max - it.min }
+        val shift = d.length
+        if (shift == 0.0) return null
+        val here = body.properties
+        val change = MassProperties.of(body.transformed(Transform.translation(d))).volume - here.volume
+        val edges = body.edges.sumOf { edge ->
+            (0 until EDGE_PIECES).sumOf { i -> edge.curve.point(edge.at(i)).distanceTo(edge.curve.point(edge.at(i + 1))) }
+        }
+        val allowed = shift * maxOf(body.fit, tolerance.linear) * edges / 3 + MEASURED * (abs(here.volume) + shift * here.area)
+        return if (abs(change) > allowed) change to shift else null
+    }
+
+    private fun Edge.at(i: Int) = start + (end - start) * i / EDGE_PIECES
 
     /**
      * What is wrong with [result], an operation's, that its [operands] did not already have: a file's edge whose vertex
@@ -738,6 +776,12 @@ object BodyCheck {
     }
 
     private const val HALF = 0.5
+
+    /** How near the measure's volume comes, as a share of what it sums: the volume and the area times how far it was moved. */
+    private const val MEASURED = 1e-8
+
+    /** The pieces each edge's length is taken over to bound the gaps its solid's faces may leave along it. */
+    private const val EDGE_PIECES = 8
     private const val SAMPLED_POINTS = 4
 
     /** How many tolerances into a shell a point is taken where its faces' own points all lie on another's. */

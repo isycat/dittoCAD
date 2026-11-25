@@ -33,17 +33,17 @@ fun Part.withLinksMade(): Part = if (features.none { it.link != null }) {
 }
 
 /**
- * The part after feature [id], [before] as it was, was edited: where it is made as one with others, the edit made on all
+ * The features of the part after feature [id], [before] as it was, was edited: where it is made as one with others, the edit made on all
  * of them. An edit of a copy is made on its source, and every copy made as the source then is, each still acting on the
  * volumes it acts on.
  */
-internal fun Part.keepingLinked(id: FeatureId, before: Feature?): Part {
-    val edited = featureOrNull(id) ?: return this
+internal fun Part.keepingLinked(id: FeatureId, before: Feature?): List<Feature> {
+    val edited = featureOrNull(id) ?: return features
     val group = linkedWith(edited)
-    if (group.size == 1) return this
+    if (group.size == 1) return features
     val source = group.first()
     val changed = before != null && actingAs(edited.definition, before.definition) != before.definition
     val made = if (edited.id != source.id && changed) actingAs(edited.definition, source.definition) else source.definition
     val ids = group.map { it.id }.toSet()
-    return copy(features = features.map { if (it.id in ids) it.copy(definition = actingAs(made, it.definition)) else it })
+    return features.map { if (it.id in ids) it.copy(definition = actingAs(made, it.definition)) else it }
 }

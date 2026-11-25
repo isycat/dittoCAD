@@ -110,10 +110,10 @@ internal class Fronts {
      * it depends on, the sketches it sweeps and the plane it runs up to. A part of its key, so a rename of one of them
      * computes it again and what it says names that one as the user now calls it.
      */
-    fun namesOf(features: Map<FeatureId, Feature>, feature: Feature): List<String?> = read.of(feature.id, feature.definition) {
+    fun namesOf(part: Part, feature: Feature): List<String?> = read.of(feature.id, feature.definition) {
         val upTo = ((feature.definition as? ExtrudeFeature)?.extent as? Extent.UpTo)?.plane
         (feature.dependencies() + feature.definition.sketchesRead + listOfNotNull(upTo)).sorted()
-    }.map { features[it]?.name }
+    }.map { part.featureOrNull(it)?.name }
 
     // Each sketch's meetings of curved pieces, kept for the next finding of its regions, by the sketch.
     private val regionMemories = HashMap<FeatureId, RegionMemory>()

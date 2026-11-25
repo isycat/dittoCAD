@@ -12,10 +12,12 @@ import dittocad.ui.Tab
 import dittocad.ui.Workspace
 import dittocad.ui.chamferPickedEdge
 import dittocad.ui.update
+import dittocad.ui.workingBehind
 import dittocad.viewport.FaceKey
 import kotlinx.coroutines.delay
 import java.awt.Component
 import java.awt.Frame
+import java.awt.Toolkit
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import kotlin.math.cos
@@ -68,6 +70,16 @@ private const val LATE_MILLIS = 8.0
 
 /** The share of the frames the "1% low" is slower than. */
 private const val LOW_SHARE = 0.99
+
+/** Turns started by a drag, the pointer's rest and press before each, how far it is dragged a pixel a millisecond, the move mid-drag compared, and how long after the last move each waits. */
+private const val ORBIT_STARTS = 6
+private const val REST_MILLIS = 400L
+private const val PRESS_MILLIS = 30L
+private const val DRAG_PIXELS = 60
+private const val MID_PIXEL = 40
+private const val SETTLE_AFTER_MILLIS = 400L
+private const val GIVE_UP_NANOS = 3_000_000_000L
+private const val DEFAULT_REFRESH = 60L
 
 /**
  * `--orbit-check <seconds> <file>`: measures the pace of the window's frames while the app does what a user does, each
@@ -128,6 +140,12 @@ internal suspend fun orbitCheck(
     // The model where it was before zooming, so the pointer sweeps over it, not past it.
     session.view.camera = beforeZooming
     pointerChecks(workspace, session, target, limit, turn)
+    session.view.select(Selection.Empty)
+    orbitStarts(session, target, "with the work behind the window as it is")
+    // Again once nothing works behind the window, so what a start costs is told apart from what that work takes.
+    val settling = System.nanoTime()
+    while (session.workingBehind() && System.nanoTime() - settling < OPEN_NANOS) delay(SETTLE_AFTER_MILLIS)
+    orbitStarts(session, target, "with nothing at work behind the window")
     watch?.close()
 }
 
@@ -218,6 +236,64 @@ private suspend fun pointerChecks(workspace: Workspace, session: Session, target
     mouse(MouseEvent.MOUSE_PRESSED, middle, held, left)
     val drags = paced("turning by dragging", limit) { mouse(MouseEvent.MOUSE_DRAGGED, dragged(it), held, none) }
     mouse(MouseEvent.MOUSE_RELEASED, dragged(drags), 0, left)
+}
+
+/**
+ * Turns started by a drag as a hand starts them, through the window's own event queue and so its pointer pace: the
+ * pointer rests, is pressed, and moves a pixel a millisecond, as a 1000 Hz mouse reports. For each start it prints how
+ * long, and how many of the screen's refreshes, from the move that left the dead zone to the window frame that turned
+ * the view and to the first frame presented after it; and the same for a move in the middle of the drag, which is what
+ * a start should cost.
+ */
+private suspend fun orbitStarts(session: Session, target: Component, how: String) {
+    val queue = Toolkit.getDefaultToolkit().systemEventQueue
+    val held = InputEvent.BUTTON1_DOWN_MASK
+    fun post(id: Int, x: Int, y: Int, modifiers: Int, button: Int) =
+        queue.postEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, x, y, 1, false, button))
+    val (x0, y0) = target.width / 2 to target.height / 2
+    val refresh = refreshPeriod.takeIf { it > 0 } ?: (NANOS_IN_SECOND / DEFAULT_REFRESH)
+    repeat(ORBIT_STARTS) { start ->
+        post(MouseEvent.MOUSE_MOVED, x0, y0, 0, MouseEvent.NOBUTTON)
+        delay(REST_MILLIS)
+        post(MouseEvent.MOUSE_PRESSED, x0, y0, held, MouseEvent.BUTTON1)
+        delay(PRESS_MILLIS)
+        val posted = LongArray(DRAG_PIXELS + 1)
+        val mover = Thread {
+            for (pixel in 1..DRAG_PIXELS) {
+                posted[pixel] = System.nanoTime()
+                post(MouseEvent.MOUSE_DRAGGED, x0 + pixel, y0, held, MouseEvent.NOBUTTON)
+                Thread.sleep(1)
+            }
+        }.apply { start() }
+        // The window frame each camera came in, polled each frame: the first to differ, and the one after the middle move.
+        var camera = session.view.camera
+        val turned = ArrayList<Pair<Long, Int>>()
+        while (mover.isAlive || turned.isEmpty()) {
+            withFrameNanos { }
+            val now = System.nanoTime()
+            if (session.view.camera != camera) {
+                camera = session.view.camera
+                turned += now to ((1..DRAG_PIXELS).lastOrNull { posted[it] in 1..now } ?: 0)
+            }
+            if (now - posted[1] > GIVE_UP_NANOS && posted[1] > 0) break
+        }
+        mover.join()
+        post(MouseEvent.MOUSE_RELEASED, x0 + DRAG_PIXELS, y0, 0, MouseEvent.BUTTON1)
+        delay(SETTLE_AFTER_MILLIS)
+        val times = surfaceNow().times
+        fun said(pixel: Int): String {
+            val from = posted[pixel]
+            val frame = turned.firstOrNull { it.second >= pixel }?.first ?: return "never turned"
+            val shown = times?.firstBegunSince(frame)
+            val ms = { nanos: Long -> "%.1f ms (%.1f refreshes)".format(nanos / NANOS_IN_MILLI, nanos.toDouble() / refresh) }
+            return "turned ${ms(frame - from)}, presented ${shown?.let { ms(it - from) } ?: "not seen"}"
+        }
+        val first = turned.firstOrNull()?.second ?: 0
+        println(
+            "orbit check, orbit start ${start + 1} $how: the view first turned with pixel $first moved; from the move that left the " +
+                "dead zone (pixel $first): ${said(first)}; from pixel $MID_PIXEL, mid-drag: ${said(MID_PIXEL)}",
+        )
+    }
 }
 
 /** Window frames for [nanos] nanoseconds, [each] run in every one, their pace printed under [name]; how many there were. */

@@ -44,6 +44,7 @@ import dittocad.kernel.geometry.ruled
 import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.concurrent.Volatile
@@ -300,6 +301,23 @@ internal class ParameterRim(
     class Drawn(val edge: Edge, val t: Double, val point: Vec3, val at: Vec2)
 
     /**
+     * This rim on [surface], this one's surface moved by [transform], which keeps lengths: drawn on the same parameters
+     * along the edges [edges] gives for its own, through its points moved. Nothing is searched for. Null where two of its
+     * edges run on one curve, whose pieces are not told apart.
+     */
+    fun moved(surface: Surface, edges: Map<Edge, Edge>, transform: Transform): ParameterRim? {
+        val own = drawn.map { it.edge }.distinct()
+        val curves = own.associate { it.curve to edges.getValue(it).curve }
+        if (curves.size < own.size) return null
+        return ParameterRim(
+            surface,
+            pieces.map { Piece(curves.getValue(it.curve), it.from, it.to, it.start, it.end, it.closing) },
+            drawn.map { Drawn(edges.getValue(it.edge), it.t, transform.point(it.point), it.at) },
+            held,
+        )
+    }
+
+    /**
      * How far each edge strays from the surface, along its normal: gauged at the points the edge is drawn through, then
      * sought on between the two either side of the furthest ([furthestOff]). Past the surface's border that is from its slope there carried on, as
      * a curve across the face is followed: an edge a file draws past the border is not off the surface by how far past.
@@ -392,9 +410,17 @@ internal class ParameterRim(
      */
     private fun turnsTo(x: Double, u: Double, period: Double): Int = ceil((x - u) / period).toInt()
 
-    /** The v where [piece] crosses the line of constant [u]: at its nearer end where its curve's own ends are not either side of the line. */
+    /**
+     * The v where [piece] crosses the line of constant [u]: at its nearer end where its curve's own ends are not either
+     * side of the line. Each point of the piece is searched for from where the piece is drawn at its share of the way
+     * along, as the rim's own points are from the one before ([parametersFrom]).
+     */
     private fun crossing(piece: Piece, u: Double): Double {
-        val near = { t: Double -> surface.parameters(piece.curve.point(t)).let { Vec2(unwrapped(it.x, piece.start.x), it.y) } }
+        val span = piece.to - piece.from
+        val drawn = { t: Double -> if (span == 0.0) piece.start else piece.start + (piece.end - piece.start) * ((t - piece.from) / span) }
+        val near = { t: Double ->
+            surface.parametersFrom(piece.curve.point(t), onPatch(drawn(t))).let { Vec2(unwrapped(it.x, piece.start.x), it.y) }
+        }
         val (atFrom, atTo) = near(piece.from).x - u to near(piece.to).x - u
         val t = when {
             atFrom * atTo < 0.0 -> monotoneRoot({ t -> near(t).x - u }, piece.from, piece.to, atFrom, atTo)
@@ -405,6 +431,13 @@ internal class ParameterRim(
     }
 
     private fun unwrapped(u: Double, near: Double): Double = surface.periodU?.let { wrapped(u, near - it / 2.0, it) } ?: u
+
+    /** [uv] with its u taken round to the turn of the surface's patch, where the surface repeats. */
+    private fun onPatch(uv: Vec2): Vec2 {
+        val period = surface.periodU ?: return uv
+        val start = surface.splineBase?.spanU?.start ?: return uv
+        return Vec2(wrapped(uv.x, start, period), uv.y)
+    }
 
     /** Points of the face's interior, the best separated from its boundary along their line of constant u first. */
     fun interior(): List<Vec3> {

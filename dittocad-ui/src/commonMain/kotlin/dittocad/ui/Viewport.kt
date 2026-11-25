@@ -836,7 +836,7 @@ private class ViewportGestures(private val session: Session, private val picture
             val camera = session.view.camera
             val depth = grabbed ?: run {
                 val aim = picture().aim
-                (lookedAt(session, aim, start)?.let(camera::depthOf)?.takeIf { it > 0 } ?: camera.distance).also { grabbed = it }
+                (session.viewPointAt(aim, start)?.let(camera::depthOf)?.takeIf { it > 0 } ?: camera.distance).also { grabbed = it }
             }
             camera.panned(by.x.toDouble(), by.y.toDouble(), height, depth)
         }
@@ -1141,7 +1141,7 @@ private class ViewportGestures(private val session: Session, private val picture
         // 3DxWare turns a cap tilted in an app it has no profile for into wheel notches too: the cap moves the view already.
         if (actions.flying()) return
         // Towards what is under the pointer, as far as it truly is: the same view zooms the same however it came there.
-        val under = lookedAt(session, picture().aim, at)
+        val under = session.viewPointAt(picture().aim, at)
         val factor = exp(wheel.toDouble() * ZOOM_RATE)
         val aim = picture().aim
         val zoomed = session.view.camera.zoomed(factor, at.x.toDouble(), at.y.toDouble(), width, height, under)

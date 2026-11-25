@@ -34,7 +34,7 @@ private fun Session.ringsOf(open: MoveTool): List<Handle> {
         return listOf(ringOf(HandleName.TURN_ABOUT_LINE, Line(centre, line.direction), Target.Spin(open.movers, line), ALONG_ITS_NORMAL))
     }
     return AXIS_DIRECTIONS.mapIndexed { axis, own ->
-        val about = Line(at, place.direction(own).normalized())
+        val about = Line(at, place.direction(own).takeIf { it.length > 0.0 }?.normalized() ?: own)
         ringOf(HandleName.TURN[axis], about, Target.Spin(open.movers, about), axis)
     }
 }

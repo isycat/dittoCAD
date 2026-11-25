@@ -72,8 +72,10 @@ internal fun placedAhead(
             ?: PlacedAhead(result.scene, at, result.scene.bodies.map(place), result.scene.bodies.size)
     // What the window frames the parts by, and picks their volumes by, found here, off its thread: each volume's box
     // side by side, as a placed copy of a file's solid measures each of its edges anew.
-    inParallel(parts.values.flatMap { result -> result.scene.bodies.map { it.body } }) { it.bounds }
-    parts.values.forEach { it.bounds }
+    // Only the parts made anew since [before]: the others' boxes were found when they were.
+    val fresh = parts.entries.filter { (part, result) -> before?.get(part)?.scene !== result.scene }.map { it.value }
+    inParallel(fresh.flatMap { result -> result.scene.bodies.map { it.body } }) { it.bounds }
+    fresh.forEach { it.bounds }
     val all = HashMap<PartId, PlacedAhead>(order.size * 2)
     for (part in order) {
         if (part == seenAs) continue

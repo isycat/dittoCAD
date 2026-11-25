@@ -17,6 +17,7 @@ import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.renamed
 import dittocad.kernel.topology.transformed
 import dittocad.kernel.topology.withLoops
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.test.Test
@@ -99,5 +100,39 @@ class InteriorPointsOnceTest {
         val (placed, placing) = worked { solid.transformed(turn).faces.single().interiorPoints() }
         assertEquals(points.map(turn::point), placed, "the placed face's points")
         assertEquals(0L, placing, "work for the placed face")
+    }
+
+    /**
+     * Where the rim crosses a line of the surface's parameters is found along each piece of it, from where the piece is
+     * drawn there, as the rim's own points were: no point of it asks a search of the whole surface.
+     */
+    @Test
+    fun aRimCrossingSearchesItsPiecesPointsFromWhereTheyAreDrawn() {
+        val face = square()
+        val rim = face.rim
+        val before = hills.searches
+        val crossings = rim.crossings(0.5).sorted()
+        assertEquals(2, crossings.size, "crossings: $crossings")
+        assertTrue(abs(crossings[0] - LOW) < 1e-5 && abs(crossings[1] - HIGH) < 1e-5, "crossings: $crossings")
+        assertEquals(0L, hills.searches - before, "whole searches of the surface")
+    }
+
+    /**
+     * A face placed by a motion that keeps lengths lies on its surface placed, whose parameters are the face's own: its
+     * rim is the face's drawn through its points placed, and its edges stray off it as far. Neither is searched again.
+     */
+    @Test
+    fun aPlacedFaceTakesItsRimAndStraysFromTheFacesOwn() {
+        val face = square()
+        val turn = Transform.rotation(Vec3.Z, 0.7, Vec3(1.0, 2.0, 0.0)) after Transform.translation(Vec3(5.0, -3.0, 2.0))
+        val strays = face.strays
+        val crossings = face.rim.crossings(0.5)
+        val placed = Body(listOf(face)).transformed(turn).faces.single()
+        val (placedStrays, placing) = worked { placed.rim to placed.strays.values.sorted() }
+        assertEquals(strays.values.sorted(), placedStrays.second, "how far the placed face's edges stray")
+        assertEquals(0L, placing, "work for the placed face's rim and strays")
+        val placedCrossings = placed.rim.crossings(0.5)
+        assertEquals(crossings.size, placedCrossings.size, "crossings: $placedCrossings")
+        assertTrue(crossings.zip(placedCrossings).all { (a, b) -> abs(a - b) < 1e-9 }, "crossings: $crossings, placed: $placedCrossings")
     }
 }

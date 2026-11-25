@@ -224,15 +224,25 @@ private class Solid {
         }
     }
 
-    /** A square's fill, and a strip round its edge as solid as its colour. */
+    /**
+     * A square's fill, and a strip round its edge as solid as its colour, side by side on its plane: the fill only within
+     * the strip, never under it, where the two at one depth showed each other by turns as the view turned.
+     */
     private fun square(square: GizmoPart.Square, colour: Vec4f) {
         val (a, b, c, d) = square.corners
-        quad(a, b, c, d, colour)
         val centre = (a + b + c + d) * QUARTER
+        val inner = square.corners.map { it + (centre - it).normalized() * square.edge }
+        val (innerA, innerB, innerC, innerD) = inner
+        quad(innerA, innerB, innerC, innerD, colour)
         square.corners.indices.forEach { index ->
-            val (p, q) = square.corners[index] to square.corners[(index + 1) % square.corners.size]
-            val (pIn, qIn) = listOf(p, q).map { it + (centre - it).normalized() * square.edge }
-            quad(p, q, qIn, pIn, Vec4f(colour.x, colour.y, colour.z, colour.w.coerceAtLeast(EDGE_ALPHA)))
+            val next = (index + 1) % square.corners.size
+            quad(
+                square.corners[index],
+                square.corners[next],
+                inner[next],
+                inner[index],
+                Vec4f(colour.x, colour.y, colour.z, colour.w.coerceAtLeast(EDGE_ALPHA)),
+            )
         }
     }
 

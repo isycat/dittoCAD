@@ -20,6 +20,7 @@ import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Surface
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.geometry.curveSurfaceContact
+import dittocad.kernel.geometry.splineBase
 import dittocad.kernel.geometry.wrapped
 import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.BoxTree
@@ -324,18 +325,21 @@ fun Face.withLoops(loops: List<Loop>): Face = Face(surface, forward, loops, name
  * them ([withLoops]): its extent, its rim on its surface, how far its edges stray off it, and whether it is a fillet
  * along a curved edge or the ball where fillets meet.
  */
-internal class FaceWork(face: Face, found: () -> List<Vec3> = { interiorOf(face) }) {
+internal class FaceWork(face: Face, moved: Moved? = null) {
+    /** What a face moved rigidly takes from the face it was moved from, moved: its rim, its edges' strays, its points inside. */
+    class Moved(val rim: () -> ParameterRim, val strays: () -> Map<Edge, Double>, val interior: () -> List<Vec3>)
+
     val extent: Aabb by cached { extentOf(face) }
 
-    val rim: ParameterRim by cached { ParameterRim.of(face) }
+    val rim: ParameterRim by cached { moved?.rim?.invoke() ?: ParameterRim.of(face) }
 
     val tiles: List<Face> by cached { tilesOf(face) }
 
     val roundTheTube: Boolean by cached { goesRoundTheTube(face) }
 
-    val strays: Map<Edge, Double> by cached { straysOf(face) }
+    val strays: Map<Edge, Double> by cached { moved?.strays?.invoke() ?: straysOf(face) }
 
-    val interior: List<Vec3> by cached(found)
+    val interior: List<Vec3> by cached { moved?.interior?.invoke() ?: interiorOf(face) }
 
     val swept: Swept? by cached {
         RoundWork.sweeps++
@@ -400,12 +404,24 @@ class Face internal constructor(
     }
 
     /**
-     * Finds its interior points as [face]'s, each taken where [by] takes it: this face is [face] renamed, or moved by a
-     * motion that keeps lengths, so its points inside are [face]'s so taken ([Body.renamed], [Body.transformed]). A
-     * file's solid placed in its part is read, renamed and placed, and finding its blends asked the points of each.
+     * Takes what is worked out of [face] as [transform] moves it: this face is [face] moved by a motion that keeps
+     * lengths and turns nothing inside out, on its surface moved, bounded by its edges moved ([edges]). Its surface's
+     * parameters are [face]'s, so its rim is [face]'s drawn through the points moved, its edges stray off it as far, and
+     * its points inside are [face]'s moved ([Body.transformed]). A file's solid placed in its part is read and placed,
+     * and finding its blends asked the rim and points of each.
      */
-    internal fun interiorFrom(face: Face, by: (Vec3) -> Vec3) {
-        given = FaceWork(this) { face.interior.map(by) }
+    internal fun movedFrom(face: Face, transform: Transform, edges: Map<Edge, Edge>) {
+        given = FaceWork(
+            this,
+            FaceWork.Moved(
+                rim = {
+                    val carried = if (face.surface.splineBase != null) face.rim.moved(surface, edges, transform) else null
+                    carried ?: ParameterRim.of(this)
+                },
+                strays = { face.strays.mapKeys { (edge, _) -> edges.getValue(edge) } },
+                interior = { face.interior.map(transform::point) },
+            ),
+        )
     }
 
     /** A box holding the face whole ([extentOf]), worked out once: a pipe's asks where its points lie along the spine. */

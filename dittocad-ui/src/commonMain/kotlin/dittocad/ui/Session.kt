@@ -123,6 +123,9 @@ class Session(
     /** How many times a part was evaluated anew, its result not kept: the work an edit costs, counted (owner, performance). */
     internal var partsEvaluated = 0
 
+    /** How many pairs of parts searches for clashes asked the kernel about, each search's once it ends: work, counted. */
+    internal var clashPairsAsked = 0
+
     /** How many steps of drags in an open sketch were solved on the UI thread, ahead of the engine. */
     internal var sketchSteps = 0
         private set
@@ -955,6 +958,7 @@ class Session(
             asked.toShow(clashing)?.let { clashing = it }
             if (asked.done) {
                 clashSearch = null
+                clashPairsAsked += asked.asked
                 println(
                     "clash search: ${asked.pairs} pairs of parts, ${asked.exact} pairs of bodies intersected exactly, " +
                         "${asked.apart} apart by their meshes, ${clashing?.clashes?.size ?: 0} clashes, " +

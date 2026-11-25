@@ -49,7 +49,8 @@ internal fun Session.locationHandlesOf(movers: List<Mover>): List<Handle> {
     val place = placeOf(first)
     val at = place.point(originOf(first))
     return AXIS_DIRECTIONS.mapIndexed { axis, own ->
-        val direction = place.direction(own).normalized()
+        // A place squashed flat along an axis, as a part placed with no axis there, keeps the arrow along its own axis.
+        val direction = place.direction(own).takeIf { it.length > 0.0 }?.normalized() ?: own
         val term = Term(Target.Along(movers, direction), at dot direction, 1.0)
         Handle(HandleName.LOCATION[axis], at, direction, at dot direction, Moves.Numbers(listOf(term)), free = true, gizmoAxis = axis)
     }

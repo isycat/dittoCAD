@@ -26,6 +26,18 @@ import dittocad.model.document.TargetMode
 internal class Chain(val steps: List<Feature>, val part: Part, val waits: Boolean = false, val kept: Boolean = false) {
     /** This chain, [kept] as the last evaluation not passing made it or not. */
     fun keeping(kept: Boolean) = Chain(steps, part, waits, kept)
+
+    /**
+     * Whether this chain is the one [steps] of [whole] make, that [waits] or not: its steps the very same, every feature
+     * it holds besides, a sketch they read, the very one [whole] has, and the part's own values and links as [whole]'s.
+     */
+    fun standsFor(whole: Part, steps: List<Feature>, waits: Boolean): Boolean =
+        this.waits == waits && this.steps.size == steps.size && this.steps.indices.all { this.steps[it] === steps[it] } &&
+            part.features.all { whole.featureOrNull(it.id) === it } && sameOwn(whole)
+
+    // The part's own values, what it is linked to and whether it is reflected: all a chain carries of the part but its steps.
+    private fun sameOwn(whole: Part) = part.id == whole.id && part.parameters == whole.parameters && part.link == whole.link &&
+        part.from == whole.from && part.reflected == whole.reflected
 }
 
 /**
@@ -34,17 +46,37 @@ internal class Chain(val steps: List<Feature>, val part: Part, val waits: Boolea
  * what is kept.
  */
 internal class Since {
-    private var features = emptyMap<FeatureId, Feature>()
-    private var elements = emptyMap<ElementId, Element>()
+    // The part as last found, looked up feature by feature: no map of its features made again for each evaluation.
+    private var last: Part? = null
     private var values = emptyMap<String, String>()
 
     /** The makers of the volumes each step met as it was last made ([makersMet]). */
     var met = emptyMap<FeatureId, Set<FeatureId>>()
         private set
 
+    /** The chains last found, by their first step: one whose steps are the very same is not made again ([Ahead.chainsOf]). */
+    var chains = emptyMap<FeatureId, Chain>()
+
     /** Keeps [met], the makers of the volumes each step met as an evaluation just made it. */
     fun made(met: Map<FeatureId, Set<FeatureId>>) {
         this.met = met
+    }
+
+    /**
+     * Whether [part], its parameters' values [now], changed at most one of its features since it was last found, and
+     * nothing else: then at most one chain changed, which is made in order as soon, and no chain need be found. Kept as
+     * found when so. Each feature is compared by place, none looked up.
+     */
+    fun oneChanged(part: Part, now: Map<String, String>): Boolean {
+        val was = last ?: return false
+        if (values != now || was.elements != part.elements || was.features.size != part.features.size) return false
+        var changed = 0
+        for (place in part.features.indices) {
+            if (was.features[place] !== part.features[place] && was.features[place] != part.features[place]) changed++
+            if (changed > 1) return false
+        }
+        last = part
+        return true
     }
 
     /**
@@ -54,13 +86,18 @@ internal class Since {
      */
     fun edited(part: Part, now: Map<String, String>, chains: List<Chain>, namesRead: (Feature) -> Set<String>): List<Chain>? {
         val read = { feature: Feature -> (feature.definition as? SketchFeature)?.let { namesIn(it.sketch) } ?: namesRead(feature) }
+        // What each feature reads is asked only where a value changed: an edit of one feature leaves every value as it was.
+        val valuesChanged = values != now
+        val was = last
         val changed = { chain: Part ->
-            chain.features.any { feature -> features[feature.id] != feature || read(feature).any { values[it] != now[it] } } ||
-                chain.elements.any { elements[it.id] != it }
+            chain.features.any { feature ->
+                val before = was?.featureOrNull(feature.id)
+                (before !== feature && before != feature) || (valuesChanged && read(feature).any { values[it] != now[it] })
+            } ||
+                chain.elements.any { was?.elementsById?.get(it.id) != it }
         }
         val edited = chains.map { it.keeping(!changed(it.part)) }.takeIf { all -> all.count { !it.kept } > 1 }
-        features = part.features.associateBy { it.id }
-        elements = part.elements.associateBy { it.id }
+        last = part
         values = now
         return edited
     }
@@ -87,6 +124,7 @@ internal object Ahead {
         makers: (Feature) -> List<FeatureId>,
         reaching: Set<ElementId>,
         met: (FeatureId) -> Set<FeatureId>?,
+        before: Map<FeatureId, Chain> = emptyMap(),
     ): List<Chain>? {
         val live = part.features.filterNot { it.suppressed }
         if (part.elements.isNotEmpty()) return elementsOf(part, live, reaching)
@@ -100,7 +138,12 @@ internal object Ahead {
         }
         return steps.indices.groupBy(chain::rootOf).values.takeIf {
             it.size > 1
-        }?.map { members -> members.map(steps::get).let { held -> together(part, held, waits = waits(held, met)) } }
+        }?.map { members ->
+            members.map(steps::get).let { held ->
+                val waits = waits(held, met)
+                before[held.first().id]?.takeIf { it.standsFor(part, held, waits) } ?: together(part, held, waits = waits)
+            }
+        }
     }
 
     /**
@@ -144,7 +187,7 @@ internal object Ahead {
 
     /** What [this] reads of the part's other steps: what it names, the makers of the faces it uses, the volumes it names, its source. */
     private fun Feature.reads(makers: (Feature) -> List<FeatureId>): List<FeatureId> =
-        (dependencies() + makers(this) + volumesNamed() + sourceRead()).toList()
+        makers(this).let { faces -> if (faces.isEmpty()) readsApart else readsApart + faces }
 
     /** Whether [feature] may change volumes other steps make: all but a script making a volume of its own and a sketch. */
     private fun changesVolumes(feature: Feature): Boolean = when (val definition = feature.definition) {
@@ -250,22 +293,19 @@ internal object Ahead {
             val sketch = reading.removeFirst()
             if (sketches.add(sketch)) (part.featureOrNull(sketch)?.definition as? SketchFeature)?.sketch?.parent?.let(reading::add)
         }
+        // Its steps and the sketches they read, in the part's order: found among them, never among all the part's features.
+        val held = (steps + sketches.mapNotNull(part::featureOrNull)).distinctBy { it.id }.sortedBy { part.featurePlaces[it.id] }
         val own = steps.mapTo(HashSet()) { it.id }
-        val placed = { feature: Feature ->
-            feature.definition is ConstructionFeature && !feature.takesAPlace &&
-                feature.element.let { it == null || it in elements }
-        }
-        val held = part.features.filter { it.id in own || it.id in sketches || placed(it) }
         val chain = part.copy(features = held, elements = part.elements.filter { it.id in elements })
         return Chain(held.filter { it.id in own }, chain, waits)
     }
 
     /** The features that made the volumes [this] names outside what [Feature.dependencies] reads: one repeated whole, those kept out. */
-    private fun Feature.volumesNamed(): List<FeatureId> =
+    fun Feature.volumesNamed(): List<FeatureId> =
         (listOfNotNull(definition.repeatedBody) + definition.bodiesRead + scope?.exclude.orEmpty()).map { it.creator }
 
     /** The feature a linked copy is made as, kept in its chain so the copy is made as its source and stands where it does. */
-    private fun Feature.sourceRead(): List<FeatureId> = listOfNotNull(link?.source)
+    fun Feature.sourceRead(): List<FeatureId> = listOfNotNull(link?.source)
 
     /**
      * Whether what [feature] makes can be made in a part cut down to its chain: it reads the volumes there one by one or

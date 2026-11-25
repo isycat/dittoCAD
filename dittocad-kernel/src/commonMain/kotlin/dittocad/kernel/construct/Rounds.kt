@@ -300,20 +300,6 @@ object Rounds {
             }
     }
 
-    /** Those of [rounds] named [faces], each as the rounds of its whole chain; a face that is no fillet is refused. */
-    private fun chainsOf(rounds: List<Round>, faces: Set<FaceName>): List<List<Round>> {
-        val notRounds = faces.filter { name -> rounds.none { it.face == name || name in it.chain } }
-        if (notRounds.isNotEmpty()) {
-            fail(
-                FailureKind.INVALID_INPUT,
-                "only a fillet comes off this way: ${notRounds.joinToString { it.value }} rounds no edge between two faces",
-                faces = notRounds,
-            )
-        }
-        return rounds.filter { it.face in faces || faces.any(it.chain::contains) }.map { it.chain }.distinct()
-            .map { chain -> rounds.filter { it.face in chain } }
-    }
-
     private fun removed(body: Body, rounds: List<Round>, tolerance: Tolerance): Body {
         val rails = rounds.flatMap { it.rails }.toSet()
         val closing = rounds.flatMap { it.chain }.toSet()
@@ -888,6 +874,31 @@ internal class Swept(
         /** How far apart two radii may be, as a share of either, for their arcs to be sections of one ball: as nearly as a file writes an arc as a spline. */
         private const val RADII = 1e-5
     }
+}
+
+/**
+ * Those of [rounds] named [faces], each as the rounds of its whole chain; a face that is no fillet is refused. A chain
+ * is read from each of its fillets, and two fillets of one chain may read it apart: where radii a file writes a
+ * hair apart in turn are alike two by two but not end to end, one reads a chain the other reads longer. Chains that
+ * share a fillet are one chain, so a chain asked for again is that very chain, and taking one off never asks for
+ * the same chains again: a fillet asked for with two such readings was asked for again and again, never ending.
+ */
+internal fun chainsOf(rounds: List<Round>, faces: Set<FaceName>): List<List<Round>> {
+    val notRounds = faces.filter { name -> rounds.none { it.face == name || name in it.chain } }
+    if (notRounds.isNotEmpty()) {
+        fail(
+            FailureKind.INVALID_INPUT,
+            "only a fillet comes off this way: ${notRounds.joinToString { it.value }} rounds no edge between two faces",
+            faces = notRounds,
+        )
+    }
+    val joined = rounds.map { it.chain + it.face }.fold(emptyList<Set<FaceName>>()) { chains, chain ->
+        val (meeting, apart) = chains.partition { joinedChain -> chain.any(joinedChain::contains) }
+        apart + listOf(meeting.fold(chain, Set<FaceName>::plus))
+    }
+    return joined.filter { chain -> faces.any(chain::contains) }
+        .sortedBy { chain -> rounds.indexOfFirst { it.face in chain } }
+        .map { chain -> rounds.filter { it.face in chain } }
 }
 
 /**

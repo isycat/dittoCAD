@@ -46,6 +46,13 @@ class PresentTimes(private val capacity: Int = CAPACITY) {
         return Pace.of(at, asked, period, dropped = count > capacity && at.size == kept, making = making)
     }
 
+    /** When the first frame begun at or after [start] reached the surface, by System.nanoTime; null where none has yet. */
+    @Synchronized
+    fun firstBegunSince(start: Long): Long? {
+        val kept = minOf(count, capacity.toLong()).toInt()
+        return (count - kept until count).map { (it % capacity).toInt() }.filter { begun[it] >= start }.minOfOrNull { presented[it] }
+    }
+
     private companion object {
         /** Ten seconds at a 240 Hz screen, with room. */
         const val CAPACITY = 4096

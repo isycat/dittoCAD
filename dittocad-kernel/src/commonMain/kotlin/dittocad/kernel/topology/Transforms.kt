@@ -25,7 +25,7 @@ fun Body.transformed(transform: Transform): Body {
                 Loop(if (transform.reflects) coedges.reversed().map { Coedge(it.edge, !it.forward) } else coedges)
             }
             Face(moving { face.surface.transformed(transform) }, face.forward, loops, face.name, face.origins).also { moved ->
-                if (transform.isRigid) moved.interiorFrom(face, transform::point)
+                if (transform.isRigid) moved.movedFrom(face, transform, movedEdges)
             }
         },
         if (transform.isRigid) Motion(motion?.source ?: this, transform after (motion?.transform ?: Transform.IDENTITY)) else null,
@@ -70,8 +70,7 @@ private fun <T> moving(move: () -> T): Lazy<T> = lazy(LazyThreadSafetyMode.PUBLI
 /** The body with every face renamed by [rename], as when a feature takes ownership of a body another made. */
 fun Body.renamed(rename: (FaceName) -> FaceName): Body = Body(
     faces.map { face ->
-        Face(face.surface, face.forward, face.loops, rename(face.name), face.origins.map(rename).toSet())
-            .also { it.interiorFrom(face) { p -> p } }
+        Face(face.surface, face.forward, face.loops, rename(face.name), face.origins.map(rename).toSet()).also { it.shareWork(face) }
     },
     motion ?: Motion(this, Transform.IDENTITY),
 )

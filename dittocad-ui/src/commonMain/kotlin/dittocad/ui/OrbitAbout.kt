@@ -5,6 +5,7 @@ import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import dittocad.viewport.Ray
+import dittocad.viewport.depthOf
 import dittocad.viewport.lookingAt
 import kotlin.math.abs
 
@@ -41,8 +42,8 @@ private fun pointedAt(aim: Aim, at: Offset): Vec3? {
 
 /**
  * What the view shows under pixel [at]: where its ray first meets a volume, else where it meets the world's ground (the
- * plane the grid lies on), the model drawn from where [session]'s view stands; null over neither. Pans, zooms and the
- * view's own centre go by it, so the view behaves the same wherever it is, however it came there.
+ * plane the grid lies on), the model drawn from where [session]'s view stands; null over neither. The view's centre
+ * falls back to it only with no volume shown ([viewCentre]); pans and zooms go by [viewPointAt].
  */
 internal fun lookedAt(session: Session, aim: Aim, at: Offset): Vec3? {
     val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
@@ -62,14 +63,41 @@ internal fun groundAlong(frame: Transform, ray: Ray): Vec3? {
  * there, not a point a pan, a zoom or a turn left behind. Over nothing at all it is left as it is.
  */
 internal fun Session.lookingAtMiddle(aim: Aim) {
-    val middle = Offset(aim.size.first / 2f, aim.size.second / 2f)
-    lookedAt(this, aim, middle)?.let { view.camera = view.camera.lookingAt(it) }
+    viewCentre(aim)?.let { view.camera = view.camera.lookingAt(it) }
 }
 
 /** [aim]'s camera looking at what is at the middle of its view ([lookingAtMiddle]); as it is over nothing at all. */
-internal fun Session.middleLookedAt(aim: Aim): Camera {
+internal fun Session.middleLookedAt(aim: Aim): Camera = viewCentre(aim)?.let { aim.camera.lookingAt(it) } ?: aim.camera
+
+/**
+ * What the middle of the view looks at, which it turns about: a volume there; else the point along its line of sight
+ * nearest the middle of the volumes shown; else, with none shown, the ground. Geometry always comes before the grid
+ * (owner, 2026-11-25): with the model drawn, the far ground behind the middle never sets the view's centre.
+ */
+internal fun Session.viewCentre(aim: Aim): Vec3? {
     val middle = Offset(aim.size.first / 2f, aim.size.second / 2f)
-    return lookedAt(this, aim, middle)?.let { aim.camera.lookingAt(it) } ?: aim.camera
+    return pointedAt(aim, middle) ?: nearestShownAlong(aim, middle) ?: lookedAt(this, aim, middle)
+}
+
+/**
+ * Where a pan grabs and a wheel zooms towards with the pointer at [at]: the volume under it; else its ray at the depth of
+ * the view's centre ([viewCentre]), never the far ground under it while the model is drawn; null with nothing at all.
+ */
+internal fun Session.viewPointAt(aim: Aim, at: Offset): Vec3? {
+    pointedAt(aim, at)?.let { return it }
+    val depth = viewCentre(aim)?.let(aim.camera::depthOf) ?: return null
+    val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+    val from = aim.camera.depthOf(ray.origin)
+    val along = aim.camera.depthOf(ray.origin + ray.direction) - from
+    return ray.origin + ray.direction * ((depth - from) / along)
+}
+
+/** The point on the ray through [at] nearest the middle of the volumes [aim] shows; null where none are shown. */
+private fun nearestShownAlong(aim: Aim, at: Offset): Vec3? {
+    val middle = aim.scene.bodies.map { it.body.bounds }.reduceOrNull { a, b -> a.union(b) }?.center ?: return null
+    val ray = aim.camera.ray(at.x.toDouble(), at.y.toDouble(), aim.size.first, aim.size.second)
+    val along = ((middle - ray.origin) dot ray.direction) / (ray.direction dot ray.direction)
+    return ray.origin + ray.direction * along.coerceAtLeast(ray.from)
 }
 
 // How near level a line of sight may run and still meet the ground.

@@ -75,10 +75,10 @@ class UpgradesTest {
         val loop = upgraded.features[1].definition as BlendFeature
         assertEquals(listOf(EdgeChain(sharp, top)), loop.chains, "the loop is the chain")
         assertEquals(emptyList(), loop.edges)
-        // Built in that order: the round, then the loop picked on what it left.
-        val rounded = Part().with("block", block, 0).with("corner", BlendFeature(listOf(upright), "5 mm"), 1)
-        val built = rounded.with("loop", BlendFeature(emptyList(), "2 mm", chains = listOf(EdgeChain(loopOn(rounded), top))), 2)
-        assertMadeAlike(only(Evaluator().evaluate(built)), only(Evaluator().evaluate(upgraded)))
+        // Picked on the sharp corner, the loop is built on no face of the round: the two are made together where they meet.
+        val together = Part().with("block", block, 0).with("corner", BlendFeature(listOf(upright), "5 mm"), 1)
+            .with("loop", BlendFeature(emptyList(), "2 mm", chains = listOf(EdgeChain(sharp, top))), 2)
+        assertMadeAlike(only(Evaluator().evaluate(together)), only(Evaluator().evaluate(upgraded)))
     }
 
     @Test

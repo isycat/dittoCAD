@@ -564,12 +564,53 @@ private class Feet(private val surface: Surface) {
 
     fun of(p: Vec3): Vec2 {
         if (surface.splineBase == null) return surface.parameters(p)
-        return surface.parametersBeside(p, kept.minByOrNull { it.first.distanceTo(p) }?.second).also { uv ->
-            if (kept.size == FEET_KEPT) kept.removeFirst()
-            kept.addLast(p to uv)
-        }
+        // The foot as found is kept, as a search starts from: one carried past a side lies off the patch.
+        val found = surface.parametersBeside(p, kept.minByOrNull { it.first.distanceTo(p) }?.second)
+        if (kept.size == FEET_KEPT) kept.removeFirst()
+        kept.addLast(p to found)
+        return surface.carriedPastItsSide(p, found)
     }
 }
+
+/**
+ * The foot of [p], found at [uv], carried on past the side of the surface's patch it is held on, as the patch's
+ * polynomials carry on, to the point whose surface stands square to [p]. A file's patch may stop short of the edge that
+ * bounds its face, its edge running a few micrometres past the patch's side and back (MiniSB's cowling against its
+ * coupler: up to 13 µm about a thread's flank). Held on the side, the foot ran along it while the strip out to the edge
+ * ([stripAt]) and the rate across ([footRate]) took it for one square to the edge, and the overlap's volume changed by
+ * 0.4% as it was moved. Carried past, the region runs out to where the edge stands square above it, as a foot inside
+ * the patch does. A foot the steps do not settle, as about a side the patch closes to a point, stays where it was held.
+ */
+private fun Surface.carriedPastItsSide(p: Vec3, uv: Vec2): Vec2 {
+    val patch = splineBase ?: return uv
+    val heldU = patch.periodU == null && (uv.x == patch.breaksU.first() || uv.x == patch.breaksU.last())
+    val heldV = patch.periodV == null && (uv.y == patch.breaksV.first() || uv.y == patch.breaksV.last())
+    var at = uv
+    var steps = if (heldU || heldV) SIDE_STEPS else 0
+    while (steps > 0) {
+        val (su, sv) = derivatives(at)
+        val gap = p - point(at)
+        val a = su dot su
+        val b = su dot sv
+        val d = sv dot sv
+        val x = gap dot su
+        val y = gap dot sv
+        val det = a * d - b * b
+        if (abs(x) <= ON_SURFACE * sqrt(a) && abs(y) <= ON_SURFACE * sqrt(d)) {
+            steps = -1
+        } else if (det > 0.0) {
+            at = Vec2(at.x + (x * d - b * y) / det, at.y + (a * y - b * x) / det)
+            steps--
+        } else {
+            steps = 0
+        }
+    }
+    // Settled square to the point, or held where it was.
+    return if (steps < 0) at else uv
+}
+
+/** How many steps a held foot is carried past its side in at most ([carriedPastItsSide]): a few micrometres take two or three. */
+private const val SIDE_STEPS = 8
 
 /** How many points' parameters along an edge a point's search may start from ([Feet]): those of a rule's points either side of it. */
 private const val FEET_KEPT = 32

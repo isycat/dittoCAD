@@ -2,14 +2,19 @@ package dittocad.kernel
 
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
+import dittocad.kernel.construct.Profile
+import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.MeshWork
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -71,7 +76,53 @@ class KeptFaceMeshesTest {
         assertTrue(divided.all { (count, _) -> count <= MOST_DIVIDED } && divided[0].first == divided[1].first, "$divided")
     }
 
+    /**
+     * The round wall of a round plate of holes moved out divides again only the edges the move made anew: the rim's box
+     * holds every hole, so each hole's edge had the rim among the edges near it, and with the rim moved every edge of the
+     * plate was divided again and each hole's points measured against the rim, at each step of the move (Wabeco's round
+     * plate, 2026-11-25). Counted in edges divided and gaps measured, the same however many holes.
+     */
+    @Test
+    fun movingARoundPlatesWallDividesOnlyTheEdgesItMadeAnewHoweverManyHoles() {
+        val work = listOf(HOLES * HOLES, 4 * HOLES * HOLES).map { holes ->
+            val side = sqrt(holes.toDouble()).toInt()
+            val plate = Solids.extrude(
+                Profile(
+                    ProfileLoop.Round(Vec2(0.0, 0.0), PLATE),
+                    (0 until holes).map {
+                        ProfileLoop.Round(
+                            Vec2(
+                                -HOLE_SPAN / 2 + (it % side) * HOLE_SPAN / side,
+                                -HOLE_SPAN / 2 + (it / side) * HOLE_SPAN / side,
+                            ),
+                            1.0,
+                        )
+                    },
+                ),
+                Frame.WORLD,
+                10.0,
+                "plate",
+            ).orThrow()
+            val wall = plate.faces.first { (it.surface as? Cylinder)?.radius == PLATE }.name
+            val before = tessellator.mesh(Shells.moveFace(plate, wall, 0.1).orThrow()).orThrow()
+            val moved = Shells.moveFace(plate, wall, 0.2).orThrow()
+            val divided = MeshWork.divided
+            val gaps = MeshWork.gaps
+            val kept = tessellator.mesh(moved, before).orThrow()
+            val work = (MeshWork.divided - divided) to (MeshWork.gaps - gaps)
+            val fresh = tessellator.mesh(moved).orThrow()
+            fresh.edges.zip(kept.edges).forEach { (a, b) -> assertEquals(a.points, b.points, "an edge is divided as from nothing") }
+            assertEquals(fresh.faces.map { it.positions }, kept.faces.map { it.positions }, "the faces are meshed as from nothing")
+            val made = moved.edges.count { edge -> before.edges.none { it.edge === edge } }
+            assertEquals(made.toLong(), work.first, "only the edges the move made anew divided, with $holes holes")
+            work
+        }
+        assertEquals(work[0], work[1], "the same work however many holes: $work")
+    }
+
     private companion object {
+        const val PLATE = 90.0
+        const val HOLE_SPAN = 100.0
         const val HOLES = 4
         const val PITCH = 8.0
         const val MOST_DIVIDED = 12

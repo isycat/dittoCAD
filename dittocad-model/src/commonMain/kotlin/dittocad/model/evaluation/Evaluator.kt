@@ -294,15 +294,7 @@ class Evaluator(
         writes: Notation = Notation.DEFAULT,
         across: Map<SnapLink, SnapLink> = emptyMap(),
     ): Evaluation? {
-        val kept = document.parts.mapTo(HashSet()) { it.id }
-        parts.keys.filterNot { it in kept }.forEach { gone ->
-            parts.remove(gone)?.let {
-                computedByGoneParts += it.did.computations
-                aheadByGoneParts += it.did.ahead
-                builtByGoneParts += it.instructionsBuilt
-                readByGoneParts += it.filesRead
-            }
-        }
+        if (document.parts !== partsLetGo) letGoOfGoneParts(document)
         val made = document.sourceOf(part)
         // Links to other parts read their places as [across] fixes them in this part, and are held as they are written.
         val reading = if (across.isEmpty()) document else document.copy(snapLinks = document.snapLinks.map { across[it] ?: it })
@@ -311,6 +303,22 @@ class Evaluator(
             partRuns++
             evaluate(part, document.parametersAbove(made), reading.linkReads(made), passing, placing, superseded)
         }?.heldAsWritten(across.entries.associate { (written, fixed) -> fixed to written })
+    }
+
+    // The parts list whose gone parts were last let go of: once a document, never once for each part evaluated in it.
+    private var partsLetGo: List<Part>? = null
+
+    /** Lets go of the evaluations of parts [document] no longer has, keeping the work they did counted. */
+    private fun letGoOfGoneParts(document: Document) {
+        partsLetGo = document.parts
+        parts.keys.filterNot { it in document.partsById }.forEach { gone ->
+            parts.remove(gone)?.let {
+                computedByGoneParts += it.did.computations
+                aheadByGoneParts += it.did.ahead
+                builtByGoneParts += it.instructionsBuilt
+                readByGoneParts += it.filesRead
+            }
+        }
     }
 }
 
@@ -400,8 +408,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         }
         val problems = scope.problems + placements.problems + datumProblems
         stepFiles.readFor(part)
-        if (!passing && tasks.sideBySide) {
-            val chains = run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut, since.met::get) }
+        if (!passing && tasks.sideBySide && !since.oneChanged(part, parameters.mapValues { it.value.key })) {
+            val chains = run(false).let { run -> Ahead.chainsOf(part, run::faceMakersOf, run.reachingOut, since.met::get, since.chains) }
+            since.chains = chains.orEmpty().associateBy { it.steps.first().id }
             since.edited(part, parameters.mapValues { it.value.key }, chains.orEmpty(), ::referencedNames)
                 ?.let { ahead(part, it, shared, links, superseded) }
         }
@@ -562,6 +571,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         /** What each element evaluated so far made, for an instance of it to stand for. */
         val made = HashMap<ElementId, Model>()
 
+        /** For each fillet row, the others it may be made together with where they meet ([meetingRows]). */
+        val meeting: Map<FeatureId, List<Feature>> by lazy { meetingRows(part) }
+
         /** Sketches solved anew where the edges their curves use lie, kept between evaluations. */
         var usedSolves: MutableMap<String, SketchSolve?> = HashMap()
 
@@ -588,17 +600,23 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             else -> null
         }
 
-        val features = part.features.associateBy { it.id }
-
         /** The elements a feature within is linked to a face outside of: they read the bodies around them. */
         val reachingOut: Set<ElementId> by lazy {
             val chain = { element: ElementId? -> element?.let { listOf(it) + part.ancestors(it) }.orEmpty() }
+            // Only a feature within an element can reach out of it: the part's own are passed over unread.
             part.features.flatMap { feature ->
-                linksRead(feature).flatMap { link -> chain(feature.element) - chain(features[link.body.creator]?.element).toSet() }
+                if (feature.element == null) {
+                    emptyList()
+                } else {
+                    linksRead(feature).flatMap { link ->
+                        chain(feature.element) -
+                            chain(part.featureOrNull(link.body.creator)?.element).toSet()
+                    }
+                }
             }.toSet()
         }
 
-        fun feature(id: FeatureId): Feature = features.getValue(id)
+        fun feature(id: FeatureId): Feature = part.feature(id)
 
         /** What solves the links made by snapping that hold features of the part, as the run reaches them. */
         val solver = LinkSolver(solving, placements, parameters, datums) { sketch, bodies ->
@@ -681,18 +699,22 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
          * face it runs up to, and what the places links made by snapping hold it to read: they apply first.
          */
         fun faceMakersOf(feature: Feature): List<FeatureId> {
-            val edgeMakers = sketchesOf(feature).flatMap(uses::facesOf).map { makerOf(FaceName(it.made)) }
+            val drawn = sketchesOf(feature)
+            val upTo = ((feature.definition as? ExtrudeFeature)?.extent as? Extent.UpToFace)?.let {
+                makerOf(FaceName(it.link.made))
+            }
+            val linked = links[feature.id].orEmpty()
+            // Asked of every feature of the part at each evaluation: one that reads no face makes no list.
+            if (drawn.isEmpty() && upTo == null && linked.isEmpty()) return emptyList()
+            val edgeMakers = drawn.flatMap(uses::facesOf).map { makerOf(FaceName(it.made)) }
 
             // The plane on a face a sketch, or the sketch it lies in, is drawn on.
             fun planeUnder(sketch: FeatureId, seen: Set<FeatureId>): FeatureId? = sketches[sketch]?.let { computed ->
                 computed.onLater ?: computed.parent?.takeIf { it !in seen }?.let { planeUnder(it, seen + sketch) }
             }
-            val upTo = ((feature.definition as? ExtrudeFeature)?.extent as? Extent.UpToFace)?.let {
-                makerOf(FaceName(it.link.made))
-            }
-            return sketchesOf(feature)
+            return drawn
                 .mapNotNull { sketch -> faceUnder(sketch)?.first?.let { makerOf(FaceName(it)) } ?: planeUnder(sketch, emptySet()) }
-                .ifEmpty { listOfNotNull(upTo) } + links[feature.id].orEmpty() + edgeMakers
+                .ifEmpty { listOfNotNull(upTo) } + linked + edgeMakers
         }
 
         /**
@@ -1136,7 +1158,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // Faces linked outside the element are read from the bodies around it, as they are now.
         val around = features.flatMap(run::linksRead).map { it.body }.filter { it in outside.bodies }.distinct().sorted()
             .map { "$it=${outside.identities[it]}" }
-        val (unnamed, named) = unnamedLevel(features, run.part.elements.filter { it.id in inside }) { fronts.namesOf(run.features, it) }
+        val (unnamed, named) = unnamedLevel(features, run.part.elements.filter { it.id in inside }) { fronts.namesOf(run.part, it) }
         val key = fronts.levelKeys.written(element, listOf("element $element", unnamed, read, swept, around, run.placements.of(element)))
         run.consulted += key
         val result = (elementResults[key] ?: lender?.elementResults?.get(key))
@@ -1174,17 +1196,22 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         // A sketch is written out as its own key writes it: as it prints, it was most of a drag step's key.
         val definition = (feature.definition as? SketchFeature)?.let { "sketch " + fronts.sketchTexts.of(feature.id, it.sketch) }
             ?: feature.definition
+        // A fillet is made with the fillet rows it meets ([joins]): their edges and sizes decide what it makes too.
+        val joined = run.meeting[feature.id].orEmpty().map { other ->
+            listOf(other.id, other.definition) + referencedNames(other).filter { it in run.parameters }.sorted()
+                .map { "$it=${run.parameters.getValue(it).key}" }
+        }
         val parts = listOf(
             feature.id, definition, feature.apart, read, sketched, feature.faceRotations, feature.faceLocations,
             run.datumKeyOf(feature),
-            repeated, around, placed, standingOf(feature),
+            repeated, around, placed, standingOf(feature), joined,
         )
         return fronts.stepKeys.written(feature.id, parts)
     }
 
     /** What [feature] makes of the volumes so far, as [given] decides it: a kept result that holds of them, or one computed. */
     private fun Ledger.found(feature: Feature, run: Run, given: String, outside: Outside): Remembered<Computed> {
-        val names = fronts.namesOf(run.features, feature)
+        val names = fronts.namesOf(run.part, feature)
         around = run.around(feature.id)
         run.checkWanted()
         val results = cache.getOrPut(given, ::ArrayList)
@@ -1429,6 +1456,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             // Acting on nothing, as while its tool is open with every pick taken out, it changes nothing: no failure.
             if (definition.isEmpty) return NOTHING_MADE
             val blending = bodies.blending(definition)
+            madeWithAnother(blending)?.let { return it }
             if (blending.isEmpty()) {
                 throw FeatureFailure(
                     Problem(
@@ -1444,11 +1472,76 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             }
             sizeAt(null)
             val results = blending.keys.associateWith { id ->
-                forkedBlend(definition, id, bodies.getValue(id), sizeAt) { body, its, by ->
-                    kernel(definition.blendOf(body, its, by, named, tolerance))
-                }
+                val body = bodies.getValue(id)
+                connected(id, body, blending.getValue(id), sizeAt(null).first)
+                    ?: forkedBlend(definition, id, body, sizeAt) { on, its, by ->
+                        kernel(definition.blendOf(on, its, by, named, tolerance))
+                    }
             }
             return Computed(results, emptyList(), FeatureOutcome.Done(modified = results.keys.toList()))
+        }
+
+        /** The other fillet rows that [feature], a fillet, is made together with where their edges meet ([joins]). */
+        private val joining: List<Feature> get() = run.meeting[feature.id].orEmpty()
+
+        /**
+         * The volumes this fillet row was already made on, together with a row met before it ([connected]), where none
+         * of its edges is left: those volumes as they stand, its faces on them named after it. Null otherwise.
+         */
+        private fun madeWithAnother(blending: Map<BodyId, List<Edge>>): Computed? {
+            if (blending.isNotEmpty() || !joinable(feature)) return null
+            val made = bodies.filterValues { body -> body.faces.any { it.name.value.startsWith("$named[") } }
+            return made.takeIf { it.isNotEmpty() }?.let { Computed(it, emptyList(), FeatureOutcome.Done(modified = it.keys.toList())) }
+        }
+
+        /**
+         * [body], [id], with this fillet row's edges [own] rounded by [radius] together with those of every other fillet row
+         * not yet made whose edges meet them at a corner, or meet those, each by its own radius: fillets that meet are
+         * made as one, whatever order their rows stand in, so a corner of three is a ball or a set-back patch. Each
+         * fillet's face is named after its row; a corner after the first of the rows. Null where no other row meets
+         * them, or where they cannot be made together: then each row is made on its own, in turn.
+         */
+        private fun connected(id: BodyId, body: Body, own: List<Edge>, radius: Double): Body? {
+            if (!joinable(feature)) return null
+            val waiting = joining.filter { other -> body.faces.none { it.name.value.startsWith("${other.id.value}[") } }
+                .mapNotNull { other ->
+                    blendedEdges(other.definition as BlendFeature, id, body).takeIf { it.isNotEmpty() }?.let {
+                        other to
+                            it
+                    }
+                }
+            val ends = { edges: List<Edge> -> edges.flatMapTo(HashSet()) { listOf(it.startVertex, it.endVertex) } }
+            val group = generateSequence(listOf(feature to own)) { found ->
+                val reached = ends(found.flatMap { it.second })
+                found +
+                    waiting.filter { (other, edges) ->
+                        found.none { it.first === other } &&
+                            edges.any { it.startVertex in reached || it.endVertex in reached }
+                    }
+            }.zipWithNext().first { (before, after) -> before.size == after.size }.first
+            if (group.size == 1) return null
+            val radii = LinkedHashMap<Edge, Double>()
+            val owner = HashMap<Edge, Feature>()
+            group.forEach { (row, edges) ->
+                val size = if (row === feature) radius else length((row.definition as BlendFeature).size, "radius")
+                edges.filter { it !in radii }.forEach {
+                    radii[it] = size
+                    owner[it] = row
+                }
+            }
+            val made = Blends.filletEach(body, radii, named, tolerance).orNull() ?: return null
+            val keys = owner.entries.associate { (edge, row) ->
+                body.faces.filter { edge in it.edges }.map { it.name.value }.sorted().joinToString("|", "$named[", "]") to row.id.value
+            }
+            val first = run.part.features.first { row -> group.any { it.first === row } }.id.value
+            return made.renamed { name ->
+                val value = name.value
+                when {
+                    !value.startsWith("$named[") -> name
+                    else -> (keys.entries.firstOrNull { value.startsWith(it.key) }?.value ?: first)
+                        .let { FaceName(it + value.removePrefix(named)) }
+                }
+            }
         }
 
         /**

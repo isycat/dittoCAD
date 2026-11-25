@@ -100,7 +100,7 @@ internal val Feature.extrudedFace: FaceLink? get() = ((definition as? ExtrudeFea
  * made and split the faces of the edges it blends, and for an extrusion linked to a face, those that made and split
  * that face and the creator of its body.
  */
-internal fun Feature.dependencies(): Set<FeatureId> = builds().flatMapTo(HashSet()) { it.second } - id
+internal fun Feature.dependencies(): Set<FeatureId> = dependsOn
 
 /**
  * Whether [feature] of this part, needing [other] before it, builds on it in fact, as [evaluation] made them: it reads
@@ -115,8 +115,14 @@ fun Part.buildsOn(feature: FeatureId, other: FeatureId, evaluation: Evaluation):
     return touched(other).any(touched(feature)::contains)
 }
 
-/** What this feature reads of others, each way it reads them with the features it reads that way ([dependencies]). */
-internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = listOfNotNull(
+/**
+ * What this feature reads of others, each way it reads them with the features it reads that way ([dependencies]): worked
+ * out once a feature, as an edit leaves every feature it does not change the very same object.
+ */
+internal fun Feature.builds(): List<Pair<Builds, Collection<FeatureId>>> = built
+
+/** What [builds] says, worked out anew. */
+internal fun Feature.buildsWorkedOut(): List<Pair<Builds, Collection<FeatureId>>> = listOfNotNull(
     scope?.include?.takeIf { it.isNotEmpty() }?.let { listed -> Builds.ACTS_ON to listed.map { it.creator } },
     faceRead?.let { (if (planeOn != null) Builds.LIES_ON else Builds.EXTRUDES) to featuresIn(FaceReference(it.made)) + it.body.creator },
     definition.faceLinksRead.takeIf { it.isNotEmpty() }?.let { links ->

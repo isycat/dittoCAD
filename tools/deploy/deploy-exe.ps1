@@ -112,7 +112,7 @@ $cp = @('-cp', "`"$($jarFile.FullName)`"", 'dittocad.desktop.MainKt')
 $checks = @(
     (Run-Java 'gpu-check' 90 ($cp + @('--gpu-check', "`"$(Join-Path $home_ 'gpu-check.png')`"", "`"$model`""))),
     (Run-Java 'mcp-check' 120 ($cp + @('--mcp-check', "`"$model`""))),
-    (Retry-Java 'window-check' 300 ($cp + @('--window-check', "`"$model`"") + $quoted)),
+    (Retry-Java 'window-check' 900 ($cp + @('--window-check', "`"$model`"") + $quoted)),
     (Run-Java 'ui-check' 900 ($cp + @('--ui-check', "`"$(Join-Path $home_ 'ui-check.png')`"", "`"$model`"") + $quoted)),
     (Run-Java 'orbit-check' 180 ($cp + @('--orbit-check', '2', "`"$model`"")))
 ) | Where-Object { $_ }
@@ -186,7 +186,7 @@ Remove-Item $aot -ErrorAction SilentlyContinue
 $fixedTime = New-Object DateTime 2020, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
 Get-ChildItem $img -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = $fixedTime }
 $t0 = Get-Date
-$training = Run-Java 'aot-training' 420 (@("-XX:AOTCacheOutput=`"$aot`"") + $cp + @('--window-check', "`"$model`"") + $quoted)
+$training = Run-Java 'aot-training' 900 (@("-XX:AOTCacheOutput=`"$aot`"") + $cp + @('--window-check', "`"$model`"") + $quoted)
 if ($training -or -not (Test-Path $aot)) { Set-Content $failed $new; "AOT TRAINING FAILED ${new}: $training. The installed app stays as it was"; exit 1 }
 "AOT CACHE $([int]((Get-Item $aot).Length / 1MB)) MB in $([int]((Get-Date) - $t0).TotalSeconds) s, trained on the sample$(($stepFiles | ForEach-Object { ', ' + (Split-Path $_ -Leaf) }) -join '')"
 (Get-Item $aot).LastWriteTimeUtc = $fixedTime

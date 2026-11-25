@@ -16,6 +16,7 @@ import dittocad.model.evaluation.Clash
 import dittocad.model.evaluation.ClashAnswer
 import dittocad.model.evaluation.Evaluation
 import dittocad.model.evaluation.Interference
+import dittocad.model.evaluation.PartBoxes
 import dittocad.model.evaluation.overlapThresholdOf
 import dittocad.viewport.Rgb
 import dittocad.viewport.SceneBody
@@ -70,6 +71,7 @@ internal fun Session.searchClashes() {
     val search = clashSearch ?: return
     while (!search.done) search.step()
     clashSearch = null
+    clashPairsAsked += search.asked
     clashing = search.found()
 }
 
@@ -112,7 +114,12 @@ internal fun Session.clashesOf(part: PartId?): List<String> =
  * a later search asks only the pairs of a part that changed or moved, and the parts' boxes that do not meet are never
  * compared.
  */
-internal class Clashing private constructor(private val kept: Map<Pair<PartId, PartId>, Kept>, val uncompared: List<Uncompared>) {
+internal class Clashing private constructor(
+    private val kept: Map<Pair<PartId, PartId>, Kept>,
+    val uncompared: List<Uncompared>,
+    // The parts' boxes the pairs were found by: a later search holds only the parts made anew or moved against them.
+    private val boxes: PartBoxes,
+) {
     val clashes: List<Clash> = kept.values.mapNotNull { (it.answer as? ClashAnswer.Compared)?.clash }
 
     /** Where parts overlap no thicker than the document's overlap warning threshold: not warned of, but counted. */
@@ -189,6 +196,8 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
                 meshOf,
                 overlapThresholdOf(document),
                 meshTolerance,
+                made::getValue,
+                before?.boxes,
             )
             val answers = candidates.pairs.mapNotNull { pair ->
                 before?.kept?.get(pair)?.takeIf { it.reads(madeOf(pair), placedOf(pair), threshold) }?.let { pair to it }
@@ -346,7 +355,7 @@ internal class Clashing private constructor(private val kept: Map<Pair<PartId, P
                     else -> null
                 }
             }
-            return Clashing(pairs, uncompared)
+            return Clashing(pairs, uncompared, candidates.boxes)
         }
     }
 

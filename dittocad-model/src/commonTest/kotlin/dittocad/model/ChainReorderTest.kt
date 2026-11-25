@@ -98,9 +98,10 @@ class ChainReorderTest {
         val moved = loopPicked(part, topEdge, top, "corner")
         assertEquals(chainOf(moved).edges.size + 1, chainOf(built).edges.size, "the round adds an edge to the loop")
         assertSame(built, moved)
-        // The loop as frozen edges, as blends kept it before, misses the edge the round makes.
+        // The loop as frozen edges, as blends kept it before, misses the edge the round makes, yet the fillets meet as
+        // they do picked as a chain: built on no face of each other, they are made together.
         val frozen = part.updating(part.features.last().id) { it.copy(definition = BlendFeature(chainOf(moved).edges, "2 mm")) }
-        assertNotEquals(only(Evaluator().evaluate(built)).faces.size, only(Evaluator().evaluate(frozen)).faces.size)
+        assertEquals(only(Evaluator().evaluate(built)).properties.volume, only(Evaluator().evaluate(frozen)).properties.volume, 1e-9)
     }
 
     @Test

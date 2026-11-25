@@ -42,6 +42,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.viewport.Camera
 import dittocad.viewport.Gizmo
 import dittocad.viewport.GizmoPart
+import dittocad.viewport.Ray
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -307,8 +308,8 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
  * (a point drawn on the move handle's arrow at the sketch's origin could otherwise never be picked).
  */
 private fun handleAt(session: Session, grips: Grips, position: Offset, reach: Float): DrawnHandle? {
-    val on = grabAt(grips.drawn, position, reach) ?: return null
     val seen = grips.seen
+    val on = grabAt(grips.drawn, position, reach, seen) ?: return null
     return on.takeIf { selectedSketchPointUnder(session, seen.camera, seen.width to seen.height, position, reach) == null }
 }
 
@@ -435,7 +436,7 @@ private abstract class HandleHeld(start: HoldStart) {
         fun of(start: HoldStart, grab: Grab, now: Grips): HandleHeld? {
             if (grab.moves()) start.session.openOriginMove()
             return when (grab) {
-                is Grab.Along -> HeldAlong(start, grab, now.actions)
+                is Grab.Along -> HeldAlong(start, grab, now)
                 is Grab.Across -> HeldAcross.of(start, grab, now)
                 is Grab.Centre -> HeldCentre.of(start, grab, now)
                 is Grab.Ring -> HeldRing.of(start, grab, now)
@@ -459,12 +460,21 @@ private class Setting(private val session: Session, private val set: (List<Chang
     }
 }
 
-/** The arrow [grab] held: dragged along itself past the dead zone, or a click that picks it. */
-private class HeldAlong(begun: HoldStart, grab: Grab.Along, private val actions: HandleActions) : HandleHeld(begun) {
-    // Measured along the arrow as it was pressed, from the size it had then.
+/**
+ * The arrow [grab] held: dragged along itself past the dead zone, the point of its line taken staying under the pointer
+ * however the line runs away from the eye; or a click that picks it.
+ */
+private class HeldAlong(begun: HoldStart, grab: Grab.Along, private val now: Grips) : HandleHeld(begun) {
+    private val actions = now.actions
+
+    // Which way its arrow runs on the screen, as it was pressed.
     private val along = grab.screen
     private val pressed = grab.handle
     private val start = pressed.length
+    private val line = LineSeen(pressed.at, pressed.direction)
+
+    // Where on its line, in its own lengths, the press took it; null where the line is seen end on there.
+    private val taken = line.at(begun.down.position, now.seen)
     private val setting = Setting(session, if (pressed.locked != null) ({}) else actions.set)
 
     init {
@@ -473,10 +483,16 @@ private class HeldAlong(begun: HoldStart, grab: Grab.Along, private val actions:
 
     override fun drag(step: PointerStep) {
         val snap = snapOf(step)
-        val stepped = stepFor(1.0 / along.pixelsPerMillimetre, snap)
-        val travel = step.position - down.position
+        // Where on its line the pointer is now, from where the press took it: a pointer past where the line meets the
+        // horizon, or one along the eye's sight of it, leaves it where it was.
+        val seen = now.seen
+        val here = line.at(step.position, seen) ?: return
+        val travelled = here - (taken ?: return)
+        // In steps of about a pixel where the pointer is, however much nearer or farther from the eye than the press.
+        val perPixel = line.at(step.position + along.along, seen)?.let { abs(it - here) }?.takeIf { it > 0.0 }
+            ?: (1.0 / along.pixelsPerMillimetre)
+        val stepped = stepFor(perPixel, snap)
         // The change of the number it sets snaps, not the size: back where it was pressed, the size is exactly what it was.
-        val travelled = ((travel.x * along.along.x + travel.y * along.along.y) / along.pixelsPerMillimetre).toDouble()
         val onStep = steppedLength(pressed, start + travelled, stepped)
         // A size never goes below one step; a position goes where it is dragged; neither past where what it moves stops.
         val length = pressed.within(onStep.let { if (pressed.free) it else it.coerceAtLeast(stepped) })
@@ -645,14 +661,44 @@ private fun angleStepOf(snap: Snap): Double = when (snap) {
     Snap.NONE -> FINE_ANGLE_STEP
 }
 
-/** The plane through [origin] square to [normal], as [seen]: where the pointer at a place on the screen meets it. */
+/**
+ * The plane through [origin] square to [normal], as [seen]: where the pointer at a place on the screen meets it; null
+ * where its sight runs along the plane, or meets it only behind the eye, past the plane's horizon.
+ */
 private class PlaneSeen(val origin: Vec3, val normal: Vec3, val seen: Seen) {
     fun at(pointer: Offset): Vec3? {
         val ray = seen.camera.ray(pointer.x.toDouble(), pointer.y.toDouble(), seen.width, seen.height)
         val towards = ray.direction dot normal
-        return if (abs(towards) < GRAZING) null else ray.origin + ray.direction * (((origin - ray.origin) dot normal) / towards)
+        if (abs(towards) < GRAZING) return null
+        val away = ((origin - ray.origin) dot normal) / towards
+        return if (ahead(ray, away)) ray.origin + ray.direction * away else null
     }
 }
+
+/**
+ * The line through [origin] along [direction], as a view sees it: how far along it, in [direction]'s own lengths, the
+ * point of it nearest the sight through a place on the screen is; null where the sight runs along the line, or comes
+ * nearest it only behind the eye, past where the line meets the horizon.
+ */
+private class LineSeen(val origin: Vec3, val direction: Vec3) {
+    private val unit = direction.length
+
+    fun at(pointer: Offset, seen: Seen): Double? {
+        if (unit == 0.0) return null
+        val way = direction / unit
+        val ray = seen.camera.ray(pointer.x.toDouble(), pointer.y.toDouble(), seen.width, seen.height)
+        val across = ray.direction dot way
+        val apart = 1.0 - across * across
+        if (apart < GRAZING) return null
+        val from = ray.origin - origin
+        val (onRay, onLine) = ray.direction dot from to (way dot from)
+        if (!ahead(ray, (across * onLine - onRay) / apart)) return null
+        return (onLine - across * onRay) / apart / unit
+    }
+}
+
+/** Whether a point [away] along [ray] is one the view sees: ahead of the eye, as everything is in a parallel view. */
+private fun ahead(ray: Ray, away: Double): Boolean = away.isFinite() && (ray.from.isInfinite() || away > 0.0)
 
 /** The key of what [drag] holds: its arrow's name, or for two arrows held together, their square's. */
 internal fun keyOf(drag: LiveDrag): String {
@@ -708,7 +754,7 @@ internal class DrawnHandle(
  * handle's lie together, the face's, the shorter, is taken, and a square only where no arrow is as near; on the move
  * handle's origin point, that point.
  */
-private fun grabAt(handles: List<DrawnHandle>, point: Offset, reach: Float): DrawnHandle? = handles
+private fun grabAt(handles: List<DrawnHandle>, point: Offset, reach: Float, seen: Seen): DrawnHandle? = handles
     .map { handle ->
         val behind = when (val grab = handle.grab) {
             is Grab.Across -> reach / 2
@@ -720,7 +766,16 @@ private fun grabAt(handles: List<DrawnHandle>, point: Offset, reach: Float): Dra
         Triple(handle, handle.distanceTo(point), behind)
     }
     .filter { (_, distance) -> distance <= reach }
-    .minByOrNull { (_, distance, behind) -> distance + behind }?.first
+    // Of two squares the pointer is on both of, the one nearer the eye there, the one drawn over the other.
+    .minWithOrNull(compareBy({ (_, distance, behind) -> distance + behind }, { (handle) -> awayAt(handle, point, seen) }))?.first
+
+/** How far from the eye the sight through [point] meets [handle]'s square; nothing for any other part of a handle. */
+private fun awayAt(handle: DrawnHandle, point: Offset, seen: Seen): Double {
+    val grab = handle.grab as? Grab.Across ?: return 0.0
+    val plane = PlaneSeen(grab.first.at, (grab.first.direction cross grab.second.direction).normalized(), seen)
+    return plane.at(point)?.let { seen.camera.ray(point.x.toDouble(), point.y.toDouble(), seen.width, seen.height).origin.distanceTo(it) }
+        ?: Double.MAX_VALUE
+}
 
 /** The pointer's nearness to a face handle: the handle shows fully within [full] pixels of it, and is gone by [gone]. */
 private class Nearness(val full: Float, val gone: Float) {

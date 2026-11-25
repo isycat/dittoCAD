@@ -1,0 +1,141 @@
+package dittocad.ui
+
+import dittocad.kernel.boolean.Booleans
+import dittocad.model.document.Document
+import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FeatureId
+import dittocad.model.document.Part
+import dittocad.model.document.PartId
+import dittocad.model.document.PartPlace
+import dittocad.model.document.ProfileDefinition
+import java.lang.management.ManagementFactory
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Change isolation (README principles): an edit of one thing costs what it would if the rest of the document did not
+ * exist. The same edit is made in a small document and a large one, evaluated, meshed and searched for clashes on one
+ * thread, and the work it does is counted in both: parts evaluated, bodies meshed, Booleans run,
+ * pairs of parts asked whether they clash, and the bytes all of it allocates. Counted, never timed.
+ */
+class EditIsolationWorkTest {
+    /** What one edit cost, all of it on the test's thread. */
+    private data class Work(val parts: Int, val meshed: Int, val booleans: Long, val asked: Int, val bytes: Long)
+
+    private fun block(height: String) = ExtrudeFeature(ProfileDefinition.Rectangle("20 mm", "20 mm"), height)
+
+    /**
+     * [count] parts, each a block: the first with four others placed half into it, one to each side, the rest in rows
+     * far from them, apart from each other.
+     */
+    private fun partsDocument(count: Int): Document {
+        val parts = (1..count).map { i -> Part().adding("block", block("10 mm")).first.copy(id = PartId("P$i"), name = "Part $i") }
+        val near = listOf(listOf(0.0, 0.0), listOf(10.0, 0.0), listOf(-10.0, 0.0), listOf(0.0, 10.0), listOf(0.0, -10.0))
+        val places = parts.mapIndexed { i, part ->
+            val (x, y) = near.getOrNull(i) ?: listOf(100.0 + (i % ROW) * 30.0, (i / ROW) * 30.0)
+            PartPlace(part.id, listOf(x, y, 0.0))
+        }
+        return Document(parts = parts, nextPart = count + 1, places = places)
+    }
+
+    /** One part of [count] blocks side by side, apart from each other, each a volume of its own. */
+    private fun elementsDocument(count: Int): Document = Document.of(
+        (0 until count).fold(Part()) { part, i ->
+            val at = listOf("${(i % ROW) * 30} mm", "${(i / ROW) * 30} mm", "0 mm")
+            part.adding("block ${i + 1}", block("10 mm").copy(origin = at)).first
+        },
+    )
+
+    private fun allocated(): Long {
+        val threads = ManagementFactory.getThreadMXBean() as com.sun.management.ThreadMXBean
+        return threads.getThreadAllocatedBytes(Thread.currentThread().threadId())
+    }
+
+    private fun Session.counted() = Work(partsEvaluated, bodiesMeshed, Booleans.runs, clashPairsAsked, allocated())
+
+    private operator fun Work.minus(by: Work) =
+        Work(parts - by.parts, meshed - by.meshed, booleans - by.booleans, asked - by.asked, bytes - by.bytes)
+
+    /** What each of [EDITS] edits costs on average, [edit] making the k-th edit's document from the one before. */
+    private fun perEdit(document: Document, edit: (Document, Int) -> Document): Work {
+        val session = Session(document, "isolated")
+        session.view.enterPart(null)
+        session.searchClashes()
+        val step = { k: Int ->
+            session.changeDocument(edit(session.document, k))
+            session.searchClashes()
+        }
+        repeat(WARM_UP) { step(it) }
+        val before = session.counted()
+        repeat(EDITS) { step(WARM_UP + it) }
+        val spent = session.counted() - before
+        return Work(
+            spent.parts / EDITS,
+            spent.meshed / EDITS,
+            spent.booleans / EDITS,
+            spent.asked / EDITS,
+            spent.bytes / EDITS,
+        )
+    }
+
+    private fun height(k: Int) = "${10 + k % HEIGHTS} mm"
+
+    private fun assertIsolated(what: String, few: Work, many: Work, extra: Int, ceiling: Long) {
+        val perExtra = (many.bytes - few.bytes) / extra
+        println("$what: an edit among few $few, among many $many, $perExtra bytes for each one more")
+        assertEquals(few.copy(bytes = 0), many.copy(bytes = 0), "$what: the same work counted among few and many")
+        assertTrue(perExtra < ceiling, "$what: each one more costs an edit $perExtra bytes, over $ceiling")
+    }
+
+    @Test
+    fun anEditOfOnePartAmongManyCostsWhatItDoesAmongFew() {
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(PartId("P1")) { part -> part.updating(FeatureId("F1")) { it.copy(definition = block(height(k))) } }
+        }
+        // Few counted after many as well as before: the code is compiled alike for both.
+        perEdit(partsDocument(FEW), edit)
+        val many = perEdit(partsDocument(MANY_PARTS), edit)
+        val few = perEdit(partsDocument(FEW), edit)
+        assertEquals(1, few.parts, "the edited part alone evaluated")
+        assertEquals(4, few.asked, "the edited part's four neighbours asked again, no other pair")
+        assertIsolated("parts", few, many, MANY_PARTS - FEW, BYTES_PER_PART)
+    }
+
+    @Test
+    fun anEditOfOneVolumeAmongManyInOnePartCostsWhatItDoesAmongFew() {
+        val edit = { document: Document, k: Int ->
+            document.updatingPart(document.parts.single().id) { part ->
+                part.updating(FeatureId("F1")) { it.copy(definition = (it.definition as ExtrudeFeature).copy(distance = height(k))) }
+            }
+        }
+        perEdit(elementsDocument(FEW), edit)
+        val many = perEdit(elementsDocument(MANY), edit)
+        val few = perEdit(elementsDocument(FEW), edit)
+        assertEquals(1, few.meshed, "the edited block alone meshed")
+        assertIsolated("volumes", few, many, MANY - FEW, BYTES_PER_VOLUME)
+    }
+
+    private companion object {
+        const val FEW = 40
+        const val MANY = 400
+
+        // Parts enough that what each costs stands out of what the four pairs' intersections allocate, which varies.
+        const val MANY_PARTS = 1_000
+        const val ROW = 20
+        const val WARM_UP = 6
+        const val EDITS = 12
+        const val HEIGHTS = 3
+
+        // What one part more may cost an edit of another part: a ceiling while each edit still makes maps of every
+        // part's result, place and evaluation (PERF-28). Every part's box was found again and held against every other's,
+        // every part's id gathered for each part evaluated, and every part's volumes listed to be bounded: about 10,000
+        // bytes a part.
+        const val BYTES_PER_PART = 2_000L
+
+        // What one volume more in the part may cost an edit of another: a ceiling while the part's evaluation still goes
+        // through every feature, its kept result recorded again (PERF-29). About 8,300 bytes a volume before each
+        // feature's reads were found once a feature and a chain's steps were found among its own.
+        const val BYTES_PER_VOLUME = 8_500L
+    }
+}

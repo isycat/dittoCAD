@@ -748,10 +748,12 @@ Already built, each held by its test:
   (owner, 2026-11-24); with nothing drawn, about the view's centre. What it turns about is looked for once, as the
   turn starts, never with each move (OrbitAboutTest, PointerRateWorkTest).
 - **The view has no hidden state** (2026-11-20). How the view behaves hangs only on where the eye is, which way it
-  looks, and what it actually sees, never on how it was come to. A pan moves what was grabbed with the pointer; a wheel
-  zooms towards what is under the pointer (a volume, else the ground) as fast as that is far; the view's centre, which
-  it orbits about and the view cube turns about, is what is at the middle of the view once a pan, zoom or turn is let
-  go: ViewHoweverComeToTest, FlightTest.
+  looks, and what it actually sees, never on how it was come to. The view's centre, which it orbits about and the view
+  cube turns about, is what is at the middle of the view once a pan, zoom or turn is let go: a volume there, else the
+  point on the middle's line of sight nearest the middle of the volumes shown, and the ground only with none shown.
+  Geometry always comes before the grid (owner, 2026-11-25). A pan moves what was grabbed with the pointer and a wheel
+  zooms towards what is under it as fast as that is far: a volume, else the pointer's ray at the depth of the view's
+  centre, never the far grid: ViewHoweverComeToTest, ViewCentreOverGridTest, FlightTest.
 - **The pointer's rate never adds work** (owner, 2026-11-12, 2026-11-19 and 2026-11-24). The same motion costs the same
   however often the mouse reports, from 500 to 40,000 times a second: hovering, dragging, panning, turning and the wheel
   each do their work once a frame, the frame's last position (or its wheel turns added up) winning. The exe's pointer

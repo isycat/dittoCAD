@@ -9,6 +9,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.locate
 import kotlin.math.abs
 
@@ -72,7 +73,10 @@ internal class Piercings(private val tolerance: Tolerance) {
      * the surface's signed distance changes sign between two of [SAMPLES] points along the edge, each side clear of the
      * surface by more than the tolerance, found by halving. An edge that touches the surface, as a run-out does the
      * round it runs on into, never changes side and is never sought along: a touch costs a search of its own and says
-     * nothing here. An edge passing through and back between two points is not found.
+     * nothing here. An end of the edge on a corner of the face lies on it, however far off the surface the corner
+     * stands: a file's corners lie within its fit of their faces, and an edge reaching the face's surface just short of
+     * a corner it ends on past it meets the face at the corner, as it does one on it. An edge passing through and back
+     * between two points is not found.
      */
     private fun through(edge: Edge, face: Face): Vec3? {
         val surface = face.surface
@@ -80,7 +84,14 @@ internal class Piercings(private val tolerance: Tolerance) {
         val side = { t: Double -> surface.signedDistance(at(t)) }
         val clear = tolerance.linear
         val ts = (0..SAMPLES).map { edge.start + (edge.end - edge.start) * it / SAMPLES }
-        val sides = ts.map(side)
+        val corner = { end: Vertex -> face.edges.any { it.startVertex === end || it.endVertex === end } }
+        val sides = ts.mapIndexed { i, t ->
+            when {
+                i == 0 && corner(edge.startVertex) -> 0.0
+                i == SAMPLES && corner(edge.endVertex) -> 0.0
+                else -> side(t)
+            }
+        }
         return ts.indices.drop(1).firstNotNullOfOrNull { i ->
             val (low, high) = sides[i - 1] to sides[i]
             if (abs(low) <= clear || abs(high) <= clear || (low < 0.0) == (high < 0.0)) return@firstNotNullOfOrNull null

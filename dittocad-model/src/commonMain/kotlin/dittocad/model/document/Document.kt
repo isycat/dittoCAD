@@ -3,6 +3,9 @@ package dittocad.model.document
 import dittocad.code.Frontend
 import dittocad.code.parseMaths
 import dittocad.code.readNames
+import dittocad.model.evaluation.Ahead
+import dittocad.model.evaluation.Builds
+import dittocad.model.evaluation.buildsWorkedOut
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -891,16 +894,24 @@ data class Feature(
     override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Feature =
         copy(location = location, rotation = rotation, origin = origin)
 
+    // What it reads of other features, worked out once a feature: each evaluation asks it of every feature there is.
+    internal val built: List<Pair<Builds, Collection<FeatureId>>> by lazy { buildsWorkedOut() }
+    internal val dependsOn: Set<FeatureId> by lazy { built.flatMapTo(HashSet()) { it.second } - id }
+
+    // What it reads of the part's other steps but the faces it uses: what it names, the volumes it names, its source.
+    internal val readsApart: List<FeatureId> by lazy { with(Ahead) { (dependsOn + volumesNamed() + sourceRead()).toList() } }
+
     /** Whether its volumes stand anywhere but where its own numbers make them. */
     val moved: Boolean get() = location != origin || rotation.any { !isNothing(it) } || scale.trim() != UNSCALED || mirroredIn != null
 
-    /** Parameter names where it stands reads. */
-    val namesStanding: Set<String>
-        get() = (
+    /** Parameter names where it stands reads: found once a feature. */
+    val namesStanding: Set<String> by lazy {
+        (
             (location + rotation + origin).flatMap(::namesIn) + namesIn(scale) +
                 (mirroredIn as? PlaneReference.Principal)?.origin.orEmpty().flatMap(::namesIn) +
                 faceRotations.flatMap { it.namesRead() } + faceLocations.flatMap { it.namesRead() }
             ).toSet()
+    }
 }
 
 /** No turn at all. */
@@ -964,12 +975,22 @@ data class Part(
 ) {
     // Features by id, found once a part however many are looked up: a part of a thousand features is asked per volume
     // and per face.
-    private val featuresById: Map<FeatureId, Feature> by lazy { features.asReversed().associateBy { it.id } }
+    // Each feature's place in [features] by its id, the first of an id: carried to the part an edit makes that leaves
+    // every feature's id in its place ([inPlace]), so an edit of one feature does not find every feature's place again.
+    @Transient private var placesCarried: Map<FeatureId, Int>? = null
+    internal val featurePlaces: Map<FeatureId, Int> by lazy {
+        placesCarried ?: HashMap<FeatureId, Int>(2 * features.size).also { places ->
+            for (place in features.indices.reversed()) places[features[place].id] = place
+        }
+    }
 
-    fun feature(id: FeatureId): Feature = featuresById[id] ?: throw NoSuchElementException("no feature $id")
+    fun feature(id: FeatureId): Feature = featureOrNull(id) ?: throw NoSuchElementException("no feature $id")
 
     /** The feature [id], or null where the part has none. */
-    fun featureOrNull(id: FeatureId?): Feature? = id?.let(featuresById::get)
+    fun featureOrNull(id: FeatureId?): Feature? = id?.let(featurePlaces::get)?.let(features::get)
+
+    // The part with [features] in place of its own, each id where it stood in its own: the places of its features carried.
+    private fun inPlace(features: List<Feature>): Part = copy(features = features).also { it.placesCarried = featurePlaces }
 
     /** The elements by id, found once a part as [feature] finds features; the first of an id. */
     val elementsById: Map<ElementId, Element> by lazy { elements.asReversed().associateBy { it.id } }
@@ -1009,8 +1030,14 @@ data class Part(
         return copy(elements = elements.filterNot { it.id in gone }, features = features.filterNot { it.element in gone })
     }
 
-    fun updating(id: FeatureId, change: (Feature) -> Feature): Part =
-        copy(features = features.map { if (it.id == id) change(it) else it }).keepingLinked(id, featureOrNull(id))
+    fun updating(id: FeatureId, change: (Feature) -> Feature): Part {
+        val changed = features.map { if (it.id == id) change(it) else it }
+        // A change that keeps the feature's id keeps every feature's place, and so do its linked copies kept with it.
+        val inPlace = changed.indices.all { changed[it] === features[it] || changed[it].id == features[it].id }
+        val edited = if (inPlace) inPlace(changed) else copy(features = changed)
+        val linked = edited.keepingLinked(id, featureOrNull(id))
+        return if (linked === edited.features) edited else edited.inPlace(linked)
+    }
 
     /** The part with its own parameter [name] set to [expression], added when it has none of that name. */
     fun withParameter(name: String, expression: String): Part = copy(parameters = parameters.setting(name, expression))
