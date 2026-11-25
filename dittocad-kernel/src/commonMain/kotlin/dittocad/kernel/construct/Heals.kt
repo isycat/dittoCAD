@@ -50,8 +50,8 @@ object Heals {
             }
             // A fillet off whose body is no whole solid, as one with a later fillet left standing over where it was, is
             // no delete: the later ones come off with it and go back ([relaid]).
-            val sound = { made: Body -> BodyCheck.newFindings(made, listOf(body), worked).isEmpty() }
-            val whole = unrounded?.takeIf { it.orNull()?.let(sound) == true }
+            val laidBack = lazy { unrounded?.let { relaid(body, faces, tolerance, worked) } }
+            val whole = laidBackFirst(body, faces, tolerance, laidBack) ?: unrounded?.takeIf { sound(it, body, worked) }
             val healed =
                 whole
                     ?: outcomeOf {
@@ -60,18 +60,35 @@ object Heals {
                             tried.orNull() ?: cutRun(body, faces, tolerance, worked) ?: tried.orFail()
                         }
                     }
-            // A fillet under later ones is laid bare with those laid back before it is cut off flat under them.
+            // A fillet under later ones is laid bare with those laid back before it is cut off flat under them; where
+            // they will not go back, why not is why the delete is refused, as the way taken for such a fillet.
             val refused = unrounded?.takeIf { it is Outcome.Failed } ?: healed
-            healed.orNull() ?: unrounded?.let { relaid(body, faces, tolerance, worked) } ?: refused.orFail()
+            healed.orNull() ?: laidBack.value?.orFail() ?: refused.orFail()
         }
     }
 
+    /** Whether [made] is a whole solid, finding nothing [body] did not. */
+    private fun sound(made: Outcome<Body>, body: Body, worked: Tolerance): Boolean =
+        made.orNull()?.let { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() } == true
+
+    /**
+     * [laidBack] where it is made and later fillets lie over [faces] or end on them: one that only ends on them, as a
+     * round stopped in a flat end on an earlier one, would be left stopped where nothing stops it, so it goes back as if
+     * put on without them. Null where none does, or it will not go back so.
+     */
+    private fun laidBackFirst(body: Body, faces: Set<FaceName>, tolerance: Tolerance, laidBack: Lazy<Outcome<Body>?>): Outcome<Body>? =
+        if (Rounds.withLater(body, faces, tolerance).isEmpty()) null else laidBack.value?.takeIf { it is Outcome.Done }
+
     /**
      * [body] without [faces], fillets that will not come off alone for those laid over them after: both come off and the
-     * later ones are laid back on what is left; null where there are none over them or what that makes is no whole solid.
+     * later ones are laid back on what is left, or why they cannot be; null where there are none over them or what that
+     * makes is no whole solid.
      */
-    private fun relaid(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? =
-        Rounds.removeFromUnder(body, faces, tolerance)?.orNull()?.takeIf { BodyCheck.soundSince(it, listOf(body), worked) }
+    private fun relaid(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Outcome<Body>? =
+        Rounds.removeFromUnder(body, faces, tolerance)?.takeIf { laid ->
+            laid.orNull()?.let { BodyCheck.soundSince(it, listOf(body), worked) } !=
+                false
+        }
 
     /**
      * [body] without the strip [faces], a chamfer a later face cut along its side: the run it cut comes off, the face it

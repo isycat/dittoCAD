@@ -4,8 +4,6 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
-import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.ui.Commands
@@ -38,8 +36,7 @@ internal fun UiRun.lineAlongEdge(): String {
     if (step("a tool open") { session.view.tool } != null) key(KeyEvent.VK_ENTER, '\n', "Enter, the line made")
     if (!settles("the line made") { session.part.features.size == count + 1 }) fail("$name: Line along edge made nothing")
     val line = step("the line") { session.part.features.last() }
-    val datum = (line.definition as? ConstructionFeature)?.datum
-    if (datum !is Datum.Through) fail("$name: the line is $datum, not linked to the edge's corners")
+    if (!tied(session, line.id)) fail("$name: the line is ${datumOf(session, line.id)}, not linked to the edge's corners")
     val was = along(session, box, line.id, "made")
     step("the box moved 20 mm along X") {
         session.changeDocument(

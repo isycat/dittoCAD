@@ -1,8 +1,8 @@
 package dittocad.code.kotlin
 
 import dittocad.model.document.BlendFeature
-import dittocad.model.document.BlendShape
 import dittocad.model.document.BlendFork
+import dittocad.model.document.BlendShape
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
 import dittocad.model.document.EdgeReference
@@ -48,7 +48,11 @@ class ParameterRenameTest {
         val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
         val half = FaceReference("F1.side1")
         val blend = BlendFeature(
-            listOf(edge), "t", BlendShape.CHAMFER, second = "t * 2", along = FaceReference("F1.top"),
+            listOf(edge),
+            "t",
+            BlendShape.CHAMFER,
+            second = "t * 2",
+            along = FaceReference("F1.top"),
             forks = listOf(BlendFork(half, "t", linked = false, second = "t / 2")),
         )
         val document = Document.of(part.adding("bevel", blend).first)

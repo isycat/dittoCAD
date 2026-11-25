@@ -1,0 +1,608 @@
+package dittocad.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Computer
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Usb
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.isycat.compose.components.DialogAnswer
+import com.isycat.compose.components.SlimDialog
+import com.isycat.compose.components.inFrameOfItsOwn
+import com.isycat.compose.components.outerShadow
+import java.nio.file.Path
+import java.text.NumberFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+
+/**
+ * The file picker over the whole window while it asks (docs/ux-standards.md, File pickers): the window dimmed behind a
+ * card holding, across its top, Back, Forward and Up, the location (each folder a step to click; a click past them, or
+ * Ctrl+L, types or pastes a location), a search of the folder, New folder, hidden files and Refresh; down its side, the
+ * system's places; the folder's rows, folders first, sorted by name, date or size; and at its foot, saving, the name and
+ * its type, then Cancel and the main button. It is modal: every key is its own, read from the keymap, and files dropped
+ * on it from the system's file manager are taken as a typed location is.
+ */
+@Composable
+fun FilePickerView(picker: FilePicker) {
+    val now = picker.asking ?: return
+    val keysFor = LocalKeys.current
+    val keys by rememberUpdatedState(keysFor)
+    // Escape and the keys that reach the window go to the picker alone while it shows: nothing behind it acts.
+    ClosesOnEscape(picker::back) { pressed -> picker.key(pressed, keys) || true }
+    val browser = now.browser
+    // Closing, it gives the keyboard back to the window, so its shortcuts act at once: the field that had it is gone.
+    val focusManager = LocalFocusManager.current
+    DisposableEffect(now) { onDispose { focusManager.clearFocus(force = true) } }
+    LaunchedEffect(browser, browser.folder) { browser.load() }
+    val focus = remember(now) { PickerArea.entries.associateWith { FocusRequester() } }
+    LaunchedEffect(now, now.area, now.editingLocation, browser.edits.renaming) {
+        if (browser.edits.renaming == null) runCatching { focus.getValue(now.area).requestFocus() }
+    }
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(colors.scrim.copy(alpha = SCRIM)).taps(Unit) {}
+            // Its keys come before the field that has the keyboard: a field keeps only what it types and edits with.
+            .onPreviewKeyEvent { event -> event.type == KeyEventType.KeyDown && keysOf(event)?.let { picker.key(it, keys) } == true }
+            .fileDrops(now::dropped)
+            .testTag(FILE_PICKER),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceContainer,
+            modifier = Modifier.size(minOf(maxWidth - MARGIN, WIDTH), minOf(maxHeight - MARGIN, HEIGHT)).taps(Unit) {}
+                .outerShadow(8.dp, MaterialTheme.shapes.medium),
+        ) {
+            Column {
+                TitleRow(now.request.title, picker::cancel)
+                Toolbar(picker, now, focus, keysFor)
+                HorizontalDivider(color = colors.outlineVariant)
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    Places(now, focus.getValue(PickerArea.PLACES))
+                    VerticalDivider(color = colors.outlineVariant)
+                    Rows(now, focus.getValue(PickerArea.LIST), Modifier.weight(1f).fillMaxHeight())
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+                Foot(picker, now, focus)
+            }
+        }
+        browser.choice.replacing?.let { file ->
+            SlimDialog(
+                FilePicker.REPLACE,
+                "${file.fileName} is already there",
+                "Replace it with what is being saved?",
+                listOf(
+                    DialogAnswer("Cancel", onClick = picker::back),
+                    DialogAnswer(FilePicker.REPLACE, primary = true, letterAt = 0, onClick = picker::replace),
+                ),
+                picker::back,
+                Modifier.testTag(FILE_PICKER_REPLACE),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TitleRow(title: String, cancel: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(TITLE_HEIGHT).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Folder, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(8.dp))
+        Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f), maxLines = 1)
+        PanelButton(Icons.Outlined.Close, "Cancel", onClick = cancel)
+    }
+}
+
+/** An action's name with the keys that do it now, as every tooltip says them. */
+private fun said(action: PickerAction, keysFor: (String) -> String?): String =
+    keysFor(action.id)?.let { "${action.title} ($it)" } ?: action.title
+
+@Composable
+private fun Toolbar(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerArea, FocusRequester>, keysFor: (String) -> String?) {
+    val browser = now.browser
+    Row(
+        Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        PanelButton(PickerAction.BACK.icon, said(PickerAction.BACK, keysFor), enabled = browser.history.canGoBack) {
+            picker.act(PickerAction.BACK)
+        }
+        PanelButton(PickerAction.FORWARD.icon, said(PickerAction.FORWARD, keysFor), enabled = browser.history.canGoForward) {
+            picker.act(PickerAction.FORWARD)
+        }
+        PanelButton(PickerAction.UP.icon, said(PickerAction.UP, keysFor), enabled = browser.history.canGoUp) { picker.act(PickerAction.UP) }
+        Spacer(Modifier.width(4.dp))
+        Box(Modifier.weight(1f)) {
+            if (now.editingLocation) {
+                Field(
+                    now.location,
+                    { now.location = it },
+                    Modifier.fillMaxWidth().focusRequester(focus.getValue(PickerArea.LOCATION)).testTag(FILE_PICKER_LOCATION),
+                    FieldLook(placeholder = "Folder or file"),
+                )
+            } else {
+                Steps(browser) { now.moveTo(PickerArea.LOCATION) }
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        SearchBox(
+            browser.query,
+            browser::search,
+            "Search this folder",
+            focus.getValue(PickerArea.SEARCH),
+            Modifier.width(SEARCH_WIDTH).onFocusChanged { if (it.hasFocus) now.moveTo(PickerArea.SEARCH) }.testTag(FILE_PICKER_SEARCH),
+        )
+        PanelButton(PickerAction.NEW_FOLDER.icon, said(PickerAction.NEW_FOLDER, keysFor), enabled = browser.folder != null) {
+            picker.act(PickerAction.NEW_FOLDER)
+        }
+        PanelButton(
+            if (browser.showHidden) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+            if (browser.showHidden) "Hide hidden files" else "Show hidden files",
+            selected = browser.showHidden,
+        ) { browser.showHidden = !browser.showHidden }
+        PanelButton(PickerAction.REFRESH.icon, said(PickerAction.REFRESH, keysFor)) { picker.act(PickerAction.REFRESH) }
+    }
+}
+
+/** The open folder's location as steps, each folder a step that opens it; a click past the last types the location. */
+@Composable
+private fun Steps(browser: FileBrowser, edit: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val scroll = rememberScrollState()
+    val steps = remember(browser.folder) { stepsOf(browser.folder) }
+    // A long location shows its end, the folder open.
+    LaunchedEffect(steps) {
+        inFrameOfItsOwn()
+        scroll.scrollTo(scroll.maxValue)
+    }
+    Row(
+        Modifier.fillMaxWidth().height(FIELD_HEIGHT).clip(MaterialTheme.shapes.small).background(colors.surfaceContainerHighest)
+            .clickable(onClick = edit).pointerTarget().padding(horizontal = 4.dp).testTag(FILE_PICKER_STEPS),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(Modifier.weight(1f, fill = false).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+            Step(Icons.Outlined.Computer, "This computer", browser.folder == null) { browser.history.go(null) }
+            steps.forEachIndexed { index, (path, name) ->
+                Icon(Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+                Step(null, name, index == steps.lastIndex) { browser.history.go(path) }
+            }
+        }
+        Spacer(Modifier.weight(1f, fill = true))
+    }
+}
+
+@Composable
+private fun Step(icon: ImageVector?, name: String, last: Boolean, open: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.height(
+            FIELD_HEIGHT - 6.dp,
+        ).clip(MaterialTheme.shapes.small).clickable(onClick = open).pointerTarget().padding(horizontal = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (icon != null) {
+            Icon(icon, name, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
+        } else {
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (last) colors.onSurface else colors.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Places(now: FilePicker.Asking, focus: FocusRequester) {
+    val colors = MaterialTheme.colorScheme
+    val here = now.area == PickerArea.PLACES
+    Column(
+        // As wide as its longest place, never less: a drive's name is never cut short.
+        Modifier.width(
+            IntrinsicSize.Max,
+        ).widthIn(min = PLACES_WIDTH).fillMaxHeight().background(colors.surfaceContainerLow).focusRequester(focus).focusable()
+            .verticalScroll(rememberScrollState()).padding(6.dp).testTag(FILE_PICKER_PLACES),
+    ) {
+        now.places.forEach { group ->
+            Text(
+                group.title,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(start = 6.dp, top = 6.dp, bottom = 4.dp),
+            )
+            group.places.forEach { place ->
+                val keyed = here && now.allPlaces.getOrNull(now.placeCursor) == place
+                PlaceRow(place, now.browser.folder == place.path, keyed) {
+                    now.open(place)
+                    now.moveTo(PickerArea.PLACES)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaceRow(place: FilePlace, open: Boolean, keyed: Boolean, choose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().height(ROW_HEIGHT).clip(MaterialTheme.shapes.small)
+            .background(if (open) colors.secondaryContainer else Color.Transparent)
+            .then(if (keyed) Modifier.border(1.dp, colors.primary, MaterialTheme.shapes.small) else Modifier)
+            .clickable(onClick = choose).pointerTarget().padding(horizontal = 6.dp).testTag(FILE_PICKER_PLACE + place.name),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(iconOf(place.kind), null, Modifier.size(16.dp), tint = if (open) colors.primary else colors.onSurfaceVariant)
+        Spacer(Modifier.width(8.dp))
+        Text(place.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
+    }
+}
+
+@Composable
+private fun Rows(now: FilePicker.Asking, focus: FocusRequester, modifier: Modifier) {
+    val browser = now.browser
+    val colors = MaterialTheme.colorScheme
+    val rows = browser.shown
+    val list = rememberLazyListState()
+    LaunchedEffect(browser.folder) {
+        inFrameOfItsOwn()
+        list.scrollToItem(0)
+    }
+    LaunchedEffect(browser.cursor, rows) {
+        // The row selected stays in view.
+        inFrameOfItsOwn()
+        val cursor = browser.cursor
+        val visible = list.layoutInfo.visibleItemsInfo
+        if (cursor < 0 || visible.isEmpty()) return@LaunchedEffect
+        if (cursor <= visible.first().index) {
+            list.scrollToItem(cursor)
+        } else if (cursor >= visible.last().index) {
+            list.scrollToItem(maxOf(0, cursor - visible.size + 2))
+        }
+    }
+    Column(modifier.focusRequester(focus).focusable().testTag(FILE_PICKER_LIST)) {
+        Row(Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SortHeader(browser, FileSort.NAME, "Name", Modifier.weight(1f).padding(start = 24.dp))
+            SortHeader(browser, FileSort.MODIFIED, "Modified", Modifier.width(DATE_WIDTH))
+            SortHeader(browser, FileSort.SIZE, "Size", Modifier.width(SIZE_WIDTH), end = true)
+        }
+        HorizontalDivider(color = colors.outlineVariant)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = list) {
+                itemsIndexed(rows, key = { _, row -> row.path.toString() }) { index, row ->
+                    FileRow(now, row, index)
+                }
+            }
+            val empty = when {
+                browser.loading || rows.isNotEmpty() -> null
+                browser.query.isNotBlank() -> "Nothing here is named like \u201c${browser.query.trim()}\u201d"
+                browser.entries.isEmpty() && browser.problem == null -> "This folder is empty"
+                browser.mode == PickerMode.FOLDER -> "No folders here"
+                browser.type != null -> "No ${browser.type?.name} here"
+                else -> "Only hidden files are here"
+            }
+            if (empty != null) Text(empty, Modifier.align(Alignment.Center).padding(24.dp), color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SortHeader(browser: FileBrowser, by: FileSort, title: String, modifier: Modifier, end: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    val sorted = browser.sort == by
+    Row(
+        modifier.fillMaxHeight().clickable { browser.sortBy(by) }.pointerTarget(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (end) Arrangement.End else Arrangement.Start,
+    ) {
+        Text(title, style = MaterialTheme.typography.labelSmall, color = if (sorted) colors.onSurface else colors.onSurfaceVariant)
+        if (sorted) {
+            Text(
+                if (browser.descending) " \u2193" else " \u2191",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FileRow(now: FilePicker.Asking, row: FileEntry, index: Int) {
+    val browser = now.browser
+    val colors = MaterialTheme.colorScheme
+    val selected = index == browser.cursor
+    val at by rememberUpdatedState(index)
+    // When the row was last pressed: pressed again within a double click's time, it opens.
+    var last by remember { mutableLongStateOf(0L) }
+    Row(
+        Modifier.fillMaxWidth().height(ROW_HEIGHT).padding(horizontal = 4.dp).clip(MaterialTheme.shapes.small)
+            .background(if (selected) colors.secondaryContainer else Color.Transparent)
+            .then(
+                if (selected &&
+                    now.area == PickerArea.LIST
+                ) {
+                    Modifier.border(1.dp, colors.primary, MaterialTheme.shapes.small)
+                } else {
+                    Modifier
+                },
+            )
+            .pointerPresses(row.path) { step ->
+                if (step.kind != StepKind.PRESS || !step.buttons.isPrimaryPressed) return@pointerPresses
+                if (step.uptimeMillis - last < viewConfiguration.doubleTapTimeoutMillis) {
+                    last = 0L
+                    now.activate(at)
+                } else {
+                    last = step.uptimeMillis
+                    browser.click(at)
+                    now.moveTo(PickerArea.LIST)
+                }
+            }
+            .testTag(FILE_PICKER_ROW + row.name)
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (row.folder) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
+            null,
+            Modifier.size(16.dp),
+            tint = if (row.folder) colors.primary else colors.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(8.dp))
+        if (browser.edits.renaming == row.path) {
+            val renameFocus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { renameFocus.requestFocus() }
+            Field(browser.edits.renameText, {
+                browser.edits.renameText = it
+            }, Modifier.weight(1f).focusRequester(renameFocus).testTag(FILE_PICKER_RENAME))
+        } else {
+            Text(
+                row.name,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (row.hidden) colors.onSurfaceVariant else colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            if (row.modified > 0) DATES.format(Instant.ofEpochMilli(row.modified)) else "",
+            Modifier.width(DATE_WIDTH),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+        )
+        Text(
+            if (row.folder) "" else sizeOf(row.size),
+            Modifier.width(SIZE_WIDTH),
+            style = MaterialTheme.typography.bodySmall.copy(textAlign = TextAlign.End),
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun Foot(picker: FilePicker, now: FilePicker.Asking, focus: Map<PickerArea, FocusRequester>) {
+    val browser = now.browser
+    val colors = MaterialTheme.colorScheme
+    val letters = now.mnemonics.toMap()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Its line is always there, empty or not, so the foot never moves when something is refused.
+        Text(
+            browser.problem.orEmpty(),
+            Modifier.fillMaxWidth().testTag(FILE_PICKER_PROBLEM),
+            color = WarningColour,
+            style = MaterialTheme.typography.bodySmall,
+            maxLines = 1,
+            minLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (browser.mode) {
+                PickerMode.SAVE -> {
+                    Text(
+                        underlinedMark(markedAt(FilePicker.NAME_LABEL, letters[FilePicker.NAME_LABEL])),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Field(
+                        TextFieldValue(browser.name, now.nameSelection),
+                        { typed ->
+                            browser.name = typed.text
+                            now.nameSelection = typed.selection
+                        },
+                        Modifier.weight(1f).focusRequester(focus.getValue(PickerArea.NAME))
+                            .onFocusChanged { if (it.isFocused) now.moveTo(PickerArea.NAME) }.testTag(FILE_PICKER_NAME),
+                    )
+                }
+                PickerMode.OPEN -> Text(
+                    browser.selected?.name ?: "",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                PickerMode.FOLDER -> Text(
+                    (browser.selected?.path ?: browser.folder)?.toString().orEmpty(),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (now.request.types.isNotEmpty()) TypeChoice(browser)
+            Row(
+                Modifier.focusRequester(focus.getValue(PickerArea.BUTTONS)).focusable().testTag(FILE_PICKER_BUTTONS),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val keyed = now.area == PickerArea.BUTTONS
+                val shape = MaterialTheme.shapes.extraLarge
+                val ring = { button: PickerButton ->
+                    if (keyed &&
+                        now.button == button
+                    ) {
+                        Modifier.border(2.dp, colors.primary, shape)
+                    } else {
+                        Modifier
+                    }
+                }
+                OutlinedButton(onClick = picker::cancel, modifier = ring(PickerButton.CANCEL).pointerTarget()) { Text("Cancel") }
+                Button(
+                    onClick = picker::confirm,
+                    modifier = ring(PickerButton.CONFIRM).pointerTarget().testTag(FILE_PICKER_CONFIRM),
+                ) { Text(underlinedMark(markedAt(now.request.confirm, letters[now.request.confirm]))) }
+            }
+        }
+    }
+}
+
+/** Which of the asked types shows and is saved as, or every file. */
+@Composable
+private fun TypeChoice(browser: FileBrowser) {
+    var listing by remember { mutableStateOf(false) }
+    val options: List<FileType?> = browser.request.types + listOf(null)
+    Box {
+        TextButton(onClick = { listing = true }, modifier = Modifier.pointerTarget().testTag(FILE_PICKER_TYPE)) {
+            Text(browser.type?.label ?: ALL_FILES, maxLines = 1)
+            Icon(Icons.Outlined.ExpandMore, null, Modifier.size(16.dp))
+        }
+        DropdownMenu(listing, onDismissRequest = { listing = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(option?.label ?: ALL_FILES) }, onClick = {
+                    browser.choose(option)
+                    listing = false
+                })
+            }
+        }
+    }
+}
+
+/** [folder]'s steps from its drive down: each the folder it opens and its name; none for the drives. */
+internal fun stepsOf(folder: Path?): List<Pair<Path, String>> {
+    folder ?: return emptyList()
+    val root = folder.root ?: return listOf(folder to folder.toString())
+    return listOf(root to root.toString().removeSuffix("\\").removeSuffix("/").ifEmpty { "/" }) +
+        folder.runningFold(root) { at, name -> at.resolve(name) }.drop(1).map { it to it.fileName.toString() }
+}
+
+/** A file's size as Windows Explorer gives it: whole kilobytes, rounded up, grouped as the user's language groups. */
+internal fun sizeOf(bytes: Long): String = if (bytes < 0) "" else "${NumberFormat.getIntegerInstance().format((bytes + KB - 1) / KB)} KB"
+
+private fun iconOf(kind: PlaceKind): ImageVector = when (kind) {
+    PlaceKind.HOME -> Icons.Outlined.Home
+    PlaceKind.DESKTOP -> Icons.Outlined.DesktopWindows
+    PlaceKind.DOCUMENTS -> Icons.Outlined.Description
+    PlaceKind.DOWNLOADS -> Icons.Outlined.Download
+    PlaceKind.DRIVE, PlaceKind.VOLUME -> Icons.Outlined.Storage
+    PlaceKind.REMOVABLE -> Icons.Outlined.Usb
+    PlaceKind.NETWORK -> Icons.Outlined.Lan
+}
+
+private const val KB = 1024L
+private const val SCRIM = 0.4f
+private const val ALL_FILES = "All files"
+private val DATES: DateTimeFormatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withZone(ZoneId.systemDefault())
+private val WIDTH = 980.dp
+private val HEIGHT = 640.dp
+private val MARGIN = 48.dp
+private val TITLE_HEIGHT = 34.dp
+private val TOOLBAR_HEIGHT = 44.dp
+private val FIELD_HEIGHT = 32.dp
+private val HEADER_HEIGHT = 26.dp
+private val ROW_HEIGHT = 28.dp
+private val PLACES_WIDTH = 200.dp
+private val SEARCH_WIDTH = 200.dp
+private val DATE_WIDTH = 140.dp
+private val SIZE_WIDTH = 84.dp
+
+/** Marks the file picker. */
+const val FILE_PICKER = "file-picker"
+const val FILE_PICKER_LOCATION = "file-picker-location"
+const val FILE_PICKER_STEPS = "file-picker-steps"
+const val FILE_PICKER_SEARCH = "file-picker-search"
+const val FILE_PICKER_PLACES = "file-picker-places"
+const val FILE_PICKER_PLACE = "file-picker-place-"
+const val FILE_PICKER_LIST = "file-picker-list"
+const val FILE_PICKER_ROW = "file-picker-row-"
+const val FILE_PICKER_RENAME = "file-picker-rename"
+const val FILE_PICKER_NAME = "file-picker-name"
+const val FILE_PICKER_TYPE = "file-picker-type"
+const val FILE_PICKER_BUTTONS = "file-picker-buttons"
+const val FILE_PICKER_CONFIRM = "file-picker-confirm"
+const val FILE_PICKER_PROBLEM = "file-picker-problem"
+const val FILE_PICKER_REPLACE = "file-picker-replace"

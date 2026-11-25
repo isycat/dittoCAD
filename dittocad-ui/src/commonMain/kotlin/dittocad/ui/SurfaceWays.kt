@@ -12,7 +12,9 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureId
 import dittocad.model.document.FixedPlane
+import dittocad.model.document.HandleNames
 import dittocad.model.evaluation.DatumGeometry
+import dittocad.model.evaluation.Tie
 import dittocad.model.evaluation.edgePointAt
 import dittocad.model.evaluation.linkTo
 
@@ -40,6 +42,15 @@ internal object SurfaceWays {
         if (session.view.selection.picks.faces.isNotEmpty()) return null
         val frame = session.constructionInputs().takeIf { it.only(planes = 1) }?.planes?.single() ?: return null
         return Datum.Fixed(fixedOf(frame), listOf("0 mm", "0 mm", FROM_PLANE))
+    }
+
+    /** What ties a plane offset from a construction plane: facing as it faces, located on it and out from it by [FROM_PLANE]. */
+    fun planeOffsetTies(session: Session): List<Tie>? = session.pickedPlaces().planes.singleOrNull()?.let { plane ->
+        listOf(
+            Tie(listOf(HandleNames.FACING), plane),
+            Tie(HandleNames.LOCATION.take(2), plane),
+            Tie(listOf(HandleNames.LOCATION[2]), plane, FROM_PLANE),
+        )
     }
 
     /** The plane touching the one cylinder picked along the line of it nearest the one point picked with it. */

@@ -98,7 +98,7 @@ class DocumentFolderUiTest {
     fun theDesktopWritesAFolderWholeAndTakesAwayOnlyItsOwnFilesNoLongerWritten() = runBlocking {
         val folder = Files.createTempDirectory("dittocad-folder").toFile()
         try {
-            val desktop = DesktopFiles { null }
+            val desktop = DesktopFiles()
             val root = folder.resolve(ProjectFolder.ROOT).path
             folder.resolve(".git").mkdirs()
             folder.resolve(".git/config").writeText("[core]")

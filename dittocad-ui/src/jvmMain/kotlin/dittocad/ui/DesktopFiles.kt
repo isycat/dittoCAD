@@ -1,7 +1,6 @@
 package dittocad.ui
 
-import com.isycat.compose.ui.FileTypeFilter
-import com.isycat.compose.ui.NativeFileDialogs
+import androidx.compose.runtime.Composable
 import dittocad.exchange.fileText
 import dittocad.model.document.ProjectFolder
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +14,6 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.Window
 import java.io.File
 import java.io.IOException
 import java.nio.file.ClosedWatchServiceException
@@ -26,17 +24,26 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardWatchEventKinds
 import kotlin.time.Duration.Companion.milliseconds
 
+/** [form] as a type of file the picker offers. */
+internal fun typeOf(form: FileForm) = FileType(form.kind, listOf(form.extension))
+
 /**
- * Parts' files on the desktop: opened and saved through the platform's own dialogs, modal to the window [owner] gives,
+ * Parts' files on the desktop: opened and saved through dittoCAD's own file picker, drawn in the window ([picker]),
  * each file's place its path, and every write made whole beside the file before it replaces it.
  */
-class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
+class DesktopFiles(val picker: FilePicker = FilePicker()) : PlacedFiles {
+    override val picking: Boolean get() = picker.showing
+
+    override fun pickerAction(action: PickerAction) = picker.act(action)
+
+    @Composable
+    override fun Picker() = FilePickerView(picker)
+
     override suspend fun pick(): OpenedFile? =
-        NativeFileDialogs.openFiles(owner(), "Open part", filters = listOf(OPENED)).firstOrNull()?.let { read(it.path) }
+        picker.ask(PickerRequest("Open", PickerMode.OPEN, listOf(OPENED)))?.let { read(it.toString()) }
 
     override suspend fun pickText(title: String, kind: String, extensions: List<String>): PickedText? {
-        val file =
-            NativeFileDialogs.openFiles(owner(), title, filters = listOf(FileTypeFilter(kind, extensions))).firstOrNull() ?: return null
+        val file = picker.ask(PickerRequest(title, PickerMode.OPEN, listOf(FileType(kind, extensions))))?.toFile() ?: return null
         return withContext(Dispatchers.IO) {
             try {
                 PickedText(file.name, fileText(file.readBytes()))
@@ -56,18 +63,10 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
         }
     }
 
-    override suspend fun choose(name: String, forms: List<FileForm>): String? {
-        val (first, others) = forms.first() to forms.drop(1)
-        return NativeFileDialogs.saveFile(
-            owner(),
-            "Save as",
-            fileName = "$name.${first.extension}",
-            filter = FileTypeFilter(first.kind, first.extension),
-            alsoAs = others.map { FileTypeFilter(it.kind, it.extension) },
-        )?.path
-    }
+    override suspend fun choose(name: String, forms: List<FileForm>): String? =
+        picker.ask(PickerRequest("Save as", PickerMode.SAVE, forms.map(::typeOf), fileNameOf(name)))?.toString()
 
-    override suspend fun chooseFolder(title: String): String? = NativeFileDialogs.pickFolder(owner(), title)?.path
+    override suspend fun chooseFolder(title: String): String? = picker.ask(PickerRequest(title, PickerMode.FOLDER))?.toString()
 
     override fun placeIn(folder: String, name: String, form: FileForm): String = File(folder, "$name.${form.extension}").path
 
@@ -96,12 +95,7 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
 
     override suspend fun write(bytes: ByteArray, name: String, place: String?, form: FileForm): SavedFile? {
         val file = place?.let(::File)
-            ?: NativeFileDialogs.saveFile(
-                owner(),
-                "Save as ${form.kind}",
-                fileName = "$name.${form.extension}",
-                filter = FileTypeFilter(form.kind, form.extension),
-            )
+            ?: picker.ask(PickerRequest("Save as ${form.kind}", PickerMode.SAVE, listOf(typeOf(form)), fileNameOf(name)))?.toFile()
             ?: return null
         withContext(Dispatchers.IO) {
             try {
@@ -176,6 +170,6 @@ class DesktopFiles(private val owner: () -> Window?) : PlacedFiles {
             }
         }
 
-        val OPENED = FileTypeFilter("dittoCAD parts, STEP and DXF files", FileForm.OPENED)
+        val OPENED = FileType("dittoCAD documents, STEP and DXF files", FileForm.OPENED)
     }
 }

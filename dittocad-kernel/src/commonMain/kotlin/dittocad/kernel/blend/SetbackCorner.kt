@@ -4,6 +4,7 @@ import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Circle
 import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Parabola
 import dittocad.kernel.geometry.PatchSide
@@ -21,12 +22,12 @@ import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 
 /**
- * Three fillets of varying radius at a corner of three planar faces, their balls of different radii there: a set-back
- * corner. Each fillet's cone stops at a circle of its own, square to its axis, set back past the points where its
- * contacts cross its neighbours' on the faces it shares with them, by its radius there; on each face a parabola joins
- * the two contacts that end there, running along each and bending through the point where they would cross. The six
- * curves bound a [SetbackPatch], which leaves each circle along the cone's rulings and each parabola square to it in its
- * face, so it meets every cone and face around it without a crease.
+ * Three fillets at a corner of three planar faces, their balls of different radii there, each of varying radius or of
+ * one: a set-back corner. Each fillet's cone or cylinder stops at a circle of its own, square to its axis, set back past
+ * the points where its contacts cross its neighbours' on the faces it shares with them, by its radius there; on each
+ * face a parabola joins the two contacts that end there, running along each and bending through the point where they
+ * would cross. The six curves bound a [SetbackPatch], which leaves each circle along the surface's rulings and each
+ * parabola square to it in its face, so it meets every fillet and face around it without a crease.
  */
 internal class SetbackCorner(
     private val vertex: Vertex,
@@ -42,7 +43,12 @@ internal class SetbackCorner(
 
     private fun line(blend: Ending, face: Face) = blend.contactOn(face) as? Line ?: notBuilt("a set-back corner of fillets on curved edges")
 
-    private fun cone(blend: Ending) = blend.surface as? Cone ?: notBuilt("a set-back corner of blends other than fillets of varying radius")
+    /** The fillet's axis and how its radius grows along it: a cone's slope, a cylinder's none. */
+    private fun axis(blend: Ending): Pair<Frame, Double> = when (val surface = blend.surface) {
+        is Cone -> surface.frame to surface.slope
+        is Cylinder -> surface.frame to 0.0
+        else -> notBuilt("a set-back corner of blends other than fillets on straight edges")
+    }
 
     private fun touching(face: Face) = blends.filter { it.first === face || it.second === face }
 
@@ -52,15 +58,15 @@ internal class SetbackCorner(
         return (outwardNormal(blend.second) dot (contact - edge.point(edge.parameter(contact)))) < 0.0
     }
 
-    /** Along [blend]'s cone axis, away from the corner. */
+    /** Along [blend]'s axis, away from the corner. */
     private fun away(blend: Ending): Vec3 {
-        val axis = cone(blend).frame.z
+        val axis = axis(blend).first.z
         val far = if (blend.edge.startVertex === vertex) blend.edge.endVertex.position else blend.edge.startVertex.position
         return if ((axis dot (far - vertex.position)) > 0.0) axis else -axis
     }
 
     fun joint(): Joint {
-        if (blends.map(::convex).distinct().size > 1) notBuilt("convex and concave fillets of varying radius meeting at a corner")
+        if (blends.map(::convex).distinct().size > 1) notBuilt("convex and concave fillets of different radii meeting at a corner")
         val crossings = faces.associateWith { face ->
             val (a, b) = touching(face)
             meet(line(a, face), line(b, face), tolerance)
@@ -102,14 +108,14 @@ internal class SetbackCorner(
         )
     }
 
-    /** Where a fillet stops: the plane square to its cone's axis there, and its contacts' ends on its two faces. */
+    /** Where a fillet stops: the plane square to its axis there, and its contacts' ends on its two faces. */
     private class Trim(val plane: Plane, val vertices: Map<Face, Vertex>)
 
-    /** Past both crossings of [blend]'s contacts with its neighbours', by the cone's radius at each, whichever is farther. */
+    /** Past both crossings of [blend]'s contacts with its neighbours', by the fillet's radius at each, whichever is farther. */
     private fun trimmed(blend: Ending, crossings: Map<Face, Vec3>): Trim {
-        val cone = cone(blend)
+        val frame = axis(blend).first
         val away = away(blend)
-        val axisPoint = { p: Vec3 -> cone.frame.origin + cone.frame.z * ((p - cone.frame.origin) dot cone.frame.z) }
+        val axisPoint = { p: Vec3 -> frame.origin + frame.z * ((p - frame.origin) dot frame.z) }
         val height = listOf(blend.first, blend.second).maxOf { face ->
             val crossing = crossings.getValue(face)
             ((crossing - vertex.position) dot away) + crossing.distanceTo(axisPoint(crossing))
@@ -118,7 +124,7 @@ internal class SetbackCorner(
         if (height >= (far - vertex.position) dot away) {
             fail(
                 FailureKind.INVALID_INPUT,
-                "fillets of varying radius meeting at this corner reach past the end of an edge",
+                "fillets of different radii meeting at this corner reach past the end of an edge",
                 listOf(vertex.position),
                 names,
                 remedy = "use smaller radii",
@@ -144,20 +150,20 @@ internal class SetbackCorner(
         return enter to leave
     }
 
-    /** The cone's circle at the trim, from its end on [enter] to its end on [leave], round the side nearer its edge. */
+    /** The fillet's circle at the trim, from its end on [enter] to its end on [leave], round the side nearer its edge. */
     private fun circleSide(blend: Ending, trim: Trim, enter: Face, leave: Face): Pair<Edge, PatchSide> {
-        val cone = cone(blend)
+        val (frame, slope) = axis(blend)
         val (from, to) = trim.vertices.getValue(enter) to trim.vertices.getValue(leave)
-        val centre = cone.frame.origin + cone.frame.z * ((from.position - cone.frame.origin) dot cone.frame.z)
-        val circle = Circle(Frame.fromZ(centre, cone.frame.z, from.position - centre), from.position.distanceTo(centre))
+        val centre = frame.origin + frame.z * ((from.position - frame.origin) dot frame.z)
+        val circle = Circle(Frame.fromZ(centre, frame.z, from.position - centre), from.position.distanceTo(centre))
         if (to.position.distanceTo(centre) - circle.radius > tolerance.linear) {
-            fail(FailureKind.INVALID_RESULT, "a fillet's contacts do not end on one circle of its cone", listOf(to.position), names)
+            fail(FailureKind.INVALID_RESULT, "a fillet's contacts do not end on one circle of its surface", listOf(to.position), names)
         }
         val arc = along(circle, from, to, crossing(lineOf(blend.edge), trim.plane, tolerance))
         val (start, end) = if (arc.startVertex === from) arc.start to arc.end else arc.end to arc.start
         // The patch lies towards the corner: along the rulings against the axis where the axis leads away from it.
-        val sign = if ((cone.frame.z dot away(blend)) > 0.0) -1.0 else 1.0
-        return arc to RulingSide(circle, start, end, cone.slope, sign)
+        val sign = if ((frame.z dot away(blend)) > 0.0) -1.0 else 1.0
+        return arc to RulingSide(circle, start, end, slope, sign)
     }
 
     /** The parabola on [face] from [from] to [to], through the turn at [crossing], and the patch leaving it towards the crossing. */

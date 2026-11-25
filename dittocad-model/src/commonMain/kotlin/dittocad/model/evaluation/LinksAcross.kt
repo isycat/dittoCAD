@@ -19,16 +19,21 @@ import dittocad.model.document.SnapLink
 /**
  * Each link of [document] holding something of part [part] to a place on another part that [evaluated] gives, with the
  * same link reading that place where it stands now, fixed in [part]'s own coordinates: what the evaluation of [part]
- * solves in its stead. A part's place is the one written for it. A link to a part not evaluated yet, as one whose links
+ * solves in its stead. A part's place is the one [placed] gives, the one written for it unless the joints place it. A link to a part not evaluated yet, as one whose links
  * read [part] in turn, and one whose place is not there, are left out: the window follows them.
  */
-fun Document.linksAcross(part: PartId, evaluated: (PartId) -> Evaluation?): Map<SnapLink, SnapLink> {
+fun Document.linksAcross(
+    part: PartId,
+    placed: ((PartId) -> Transform)? = null,
+    evaluated: (PartId) -> Evaluation?,
+): Map<SnapLink, SnapLink> {
     if (!linksAcrossParts) return emptyMap()
-    val holder = Joining.placementOf(this, part).inverse()
+    val placeOf = placed ?: { Joining.placementOf(this, it) }
+    val holder = placeOf(part).inverse()
     return snapLinks.filter { it.handle.part == part && it.across }
         .mapNotNull { link ->
             val there = evaluated(link.to.part) ?: return@mapNotNull null
-            val into = holder after Joining.placementOf(this, link.to.part)
+            val into = holder after placeOf(link.to.part)
             link.to.fixedIn(part, there, into)?.let { link to link.copy(to = it) }
         }.toMap()
 }
@@ -37,6 +42,17 @@ fun Document.linksAcross(part: PartId, evaluated: (PartId) -> Evaluation?): Map<
 val Document.linksAcrossParts: Boolean get() = snapLinks.any(SnapLink::across)
 
 private val SnapLink.across: Boolean get() = to.part != handle.part && handle.of != HandleOwner.Part
+
+/**
+ * Where each part stands for the links between parts to read, as [placements], the joints' placing, puts the parts it
+ * places, other parts where they are written; null where no such link reads a part those place elsewhere than written.
+ */
+fun Document.jointPlacedRead(placements: Map<PartId, Transform>): ((PartId) -> Transform)? {
+    if (!linksAcrossParts || placements.isEmpty()) return null
+    val read = snapLinks.filter { it.across }.flatMapTo(HashSet()) { listOf(it.handle.part, it.to.part) }
+    val moved = read.any { part -> placements[part]?.let { it != Joining.placementOf(this, part) } == true }
+    return if (moved) { part -> placements[part] ?: Joining.placementOf(this, part) } else null
+}
 
 /** The parts whose places the links holding something of part [part] read: those evaluated before it, where they can be. */
 fun Document.partsLinkedFrom(part: PartId): Set<PartId> =

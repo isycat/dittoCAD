@@ -1245,8 +1245,9 @@ data class Document(
         // as a cut, an add or an intersection of the volumes it meets; a new volume of its own where it does not say.
         // Version 139 a chamfer's two distances, the second blank where it equals the first; a file before it has every
         // chamfer's equal. Version 140 a construction plane, line or point that found its own place on the model a plain
-        // one held there by links; one in a file before it is read so once it is evaluated.
-        const val VERSION = 140
+        // one held there by links. Version 141 a plane or line frozen from nothing, through typed points or at a typed
+        // angle, a plain one. Neither is converted on open: files in the repository are written in the form itself.
+        const val VERSION = 141
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

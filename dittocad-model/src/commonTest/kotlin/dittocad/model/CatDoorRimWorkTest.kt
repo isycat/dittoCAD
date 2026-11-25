@@ -1,5 +1,6 @@
 package dittocad.model
 
+import dittocad.kernel.geometry.CurveContactWork
 import dittocad.kernel.geometry.TracingWork
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.BlendShape
@@ -53,6 +54,40 @@ class CatDoorRimWorkTest {
     @Test
     fun bothRimsChamferedPastHalfTheWallSearchNoCells() = assertNoCellsSearched(BlendShape.CHAMFER)
 
+    /**
+     * Both rims filleted at 2.5 mm, and the result checked: the check asks whether points lie in faces bounded by the
+     * fillets' traced edges, each along a scan of its own, as a torus's plane through its axis at the point's angle round.
+     * A traced edge is asked only where a scan's plane may cross it, not for its extremes along each scan's normal.
+     */
+    @Test
+    fun bothRimsFilletedScanTheirTracedEdgesOnlyWhereTheScansCross() {
+        val blend = part.feature(RIM).definition as BlendFeature
+        val chosen = blend.copy(size = "2.5 mm", shape = BlendShape.FILLET)
+        val features = part.features.map { if (it.id == RIM) it.copy(definition = chosen) else it }
+        val before = TracingWork.curvePoints
+        val evaluation = Evaluator().evaluate(part.copy(features = features))
+        val points = TracingWork.curvePoints - before
+        assertEquals(emptyList(), evaluation.problems.map { it.toString() })
+        assertTrue(points <= MOST_CURVE_POINTS, "both rims' fillets found $points points of traced curves")
+    }
+
+    /**
+     * Both rims chamfered at 1.6 mm: where each chamfer's cut meets a flat face is asked only along the stretches of it
+     * that may come near the face, told from boxes about its edge grown by the chamfer's distance, not at every place
+     * along it, each a foot solved for.
+     */
+    @Test
+    fun bothRimsChamferedAskTheirCutsOnlyNearTheFacesTheyMeet() {
+        val blend = part.feature(RIM).definition as BlendFeature
+        val chosen = blend.copy(size = "1.6 mm", shape = BlendShape.CHAMFER)
+        val features = part.features.map { if (it.id == RIM) it.copy(definition = chosen) else it }
+        val before = CurveContactWork.distances
+        val evaluation = Evaluator().evaluate(part.copy(features = features))
+        val asked = CurveContactWork.distances - before
+        assertEquals(emptyList(), evaluation.problems.map { it.toString() })
+        assertTrue(asked <= MOST_CONTACT_DISTANCES, "both rims' chamfers asked $asked points their distances from faces they may meet")
+    }
+
     private fun assertNoCellsSearched(shape: BlendShape) {
         val blend = part.feature(RIM).definition as BlendFeature
         val chosen = blend.copy(size = "1.6 mm", shape = shape)
@@ -85,5 +120,18 @@ class CatDoorRimWorkTest {
         /** All of about 50 meetings are followed from their stops, the fillets' tubes crossing each other shallowly too. */
         const val LEAST_FOLLOWED = 50L
         const val MOST_UNFOLLOWED = 0L
+
+        /**
+         * Points of traced curves found filleting both rims at 2.5 mm: about 852 000 with each scan asking an edge's
+         * extremes along its normal over the whole branch the edge lies on, about 508 000 asking only where it may cross.
+         */
+        const val MOST_CURVE_POINTS = 600_000L
+
+        /**
+         * Points asked their distances from faces they may meet chamfering both rims at 1.6 mm: about 77 600 with each
+         * chamfer's cut asked at every place sampled along it, about 24 500 asked only where its edge's box, grown by the
+         * chamfer's distance, comes near the face.
+         */
+        const val MOST_CONTACT_DISTANCES = 30_000L
     }
 }

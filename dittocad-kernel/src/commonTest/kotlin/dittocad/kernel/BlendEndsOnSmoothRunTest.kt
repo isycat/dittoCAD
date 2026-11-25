@@ -60,22 +60,34 @@ class BlendEndsOnSmoothRunTest {
      * 37). Against the ring's volume in closed form, each of its circles taken as far round as the plane lets it.
      */
     @Test
-    fun aFilletInAnInsideCornerIsCutOffByTheFlatFaceItsRoundComesToTouch() {
+    fun aFilletInAnInsideCornerIsCutOffByTheFlatFaceItsRoundComesToTouch() = insideCorner(Vec3.ZERO)
+
+    /**
+     * The same wherever the block stands. The fillet's contact on the plate crosses the back wall's plane as far back
+     * along the edge as on past its end, each as far from the edge's end, and only the one back along the edge the plate
+     * and the back wall share lies on the plate: it ends there, not at whichever of the two a rounding puts nearer (the
+     * Reespirator's NEMA motor, its pocket floor's fillet ending where the pocket's corner round touches its side).
+     */
+    @Test
+    fun aFilletInAnInsideCornerIsCutOffWhereverItStands() = PLACES.forEach { (x, y) -> insideCorner(Vec3(x, y, 0.0)) }
+
+    private fun insideCorner(at: Vec3) {
         val corners = listOf(Vec2(WIDE + SPARE, 0.0), Vec2(WIDE + SPARE, DEEP), Vec2(0.0, DEEP), Vec2(0.0, 0.0))
         val outline = Profile(ProfileLoop.Path(Vec2(0.0, 0.0), corners.map(Segment::LineTo)))
-        val plate = Solids.extrude(outline, Frame.WORLD, THICK, "b").orThrow()
-        val post = Booleans.union(plate, block()).orThrow()
+        val placed = Frame(at, Vec3.X, Vec3.Y)
+        val plate = Solids.extrude(outline, placed, THICK, "b").orThrow()
+        val post = Booleans.union(plate, block(placed = placed)).orThrow()
         val floor = post.faces.single { face -> face.surface is Plane && face.edges.all { abs(it.midpoint.z - THICK) < 1e-9 } }
         val foot = floor.edges.filter { edge ->
             post.faces.any { edge in it.edges && it !== floor && (it.surface is Cylinder || abs(it.normalAt(edge.midpoint).x) > 0.5) } &&
-                edge.midpoint.x < WIDE + 1e-9
+                edge.midpoint.x - at.x < WIDE + 1e-9
         }
         assertEquals(2, foot.size, "the wall's foot and the round's")
         val made = Blends.fillet(post, foot, RADIUS, "f").orThrow()
-        assertEquals(emptyList(), BodyCheck.findings(made).map { it.message }, "the check")
+        assertEquals(emptyList(), BodyCheck.findings(made).map { it.message }, "the check at $at")
         val section = RADIUS * RADIUS * (1 - PI / 4)
         val flush = ring { rho -> asin(CORNER / rho) }
-        assertNear(section * (DEEP - CORNER) + flush, made.properties.volume - post.properties.volume, 1e-6, "what the fillet adds:")
+        assertNear(section * (DEEP - CORNER) + flush, made.properties.volume - post.properties.volume, 1e-6, "what the fillet adds at $at:")
         // Round the round's foot alone it runs on in front of the wall too, until the wall has cut it off: each circle of
         // the ring gains there what the back wall took from it, and the whole is a quarter of the ring.
         val alone = Blends.fillet(post, foot.filter { it.curve !is Line }, RADIUS, "f").orThrow()
@@ -105,7 +117,7 @@ class BlendEndsOnSmoothRunTest {
     }
 
     /** A block [high] tall whose far upright corner is rounded [CORNER]: its wall at x = [WIDE] runs smoothly into the round. */
-    private fun block(high: Double = HIGH): Body {
+    private fun block(high: Double = HIGH, placed: Frame = Frame.WORLD): Body {
         val centre = Vec2(WIDE - CORNER, DEEP - CORNER)
         val outline = ProfileLoop.Path(
             Vec2(0.0, 0.0),
@@ -117,7 +129,7 @@ class BlendEndsOnSmoothRunTest {
                 Segment.LineTo(Vec2(0.0, 0.0)),
             ),
         )
-        return Solids.extrude(Profile(outline), Frame.WORLD, high, "p").orThrow()
+        return Solids.extrude(Profile(outline), placed, high, "p").orThrow()
     }
 
     private companion object {
@@ -133,6 +145,18 @@ class BlendEndsOnSmoothRunTest {
         const val SPARE = 20.0
         const val THICK = 5.0
         const val STEPS = 20000
+
+        // Where the block is stood for the second test: the motor's pocket corner, and spots whose roundings fall either way.
+        val PLACES = listOf(
+            -17.57 to -26.7,
+            -23.57 to -19.07,
+            0.1 to 0.2,
+            -3.3 to 7.7,
+            12.34 to -5.67,
+            0.7 to 0.3,
+            -0.3 to -0.7,
+            101.1 to 33.3,
+        )
 
         // Measured 3,578: the curve where the fillet's pipe meets the round passes through the point where they touch.
         const val CAP_POINTS = 6000L

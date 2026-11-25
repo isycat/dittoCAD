@@ -60,6 +60,11 @@ fun pickedGeometry(datum: Datum): DatumGeometry? = when (datum) {
         }
         lineOf(at, axis, datum.runs)
     }
+    is Datum.Fixed -> plainPoint(datum.origin)?.let { off ->
+        val (at, x, normal) = listOf(datum.plane.origin, datum.plane.x, datum.plane.normal).map { it.vec() }
+        val frame = Frame(at, x.normalized(), (normal cross x).normalized())
+        DatumGeometry.Plane(frame.copy(origin = frame.toWorld(off)))
+    }
     is Datum.FixedLine -> lineOf(datum.point.vec(), datum.direction.vec(), datum.runs)
     is Datum.AtAngle -> evaluateExpression(datum.angle.trim(), emptyMap()).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }
         ?.let { angle -> atAngleFrame(datum, angle.value) }

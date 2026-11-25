@@ -69,7 +69,7 @@ class ConstructionMethodsTest {
     fun aConstructionPlanePickedAndPMakesAPlaneOffsetFromIt() {
         view.select(Selection.Feature(add(Datum.Plane())))
         workspace.runCommand(Commands.ADD_PLANE)
-        assertIs<Datum.Fixed>(datum())
+        assertIs<Datum.Plane>(datum(), "a plain plane, its offset on its link")
         assertEquals(Opening(made(), SizeField.DISTANCE), view.opening?.copy(onModel = null))
         assertEquals(0.0, abs(plane().origin.z), 1e-9, "0 mm from it to start, as every size starts (owner, 2026-11-20)")
     }
@@ -145,6 +145,7 @@ class ConstructionMethodsTest {
         view.select(Selection.Mixed(listOf(FaceKey("F1", wall)), emptyList(), listOf(vertex), emptyList()))
         workspace.runWay(way(HoldTools.PLANE_TANGENT))
         val tangent = plane()
+        assertIs<Datum.Plane>((sample.part.feature(made()).definition as ConstructionFeature).datum, "made a plain plane")
         val axis = cylinder.frame.z.normalized()
         assertEquals(0.0, tangent.z.normalized() dot axis, 1e-9, "along the axis")
         assertEquals(cylinder.radius, abs((tangent.origin - cylinder.frame.origin) dot tangent.z.normalized()), 1e-9, "touching it")

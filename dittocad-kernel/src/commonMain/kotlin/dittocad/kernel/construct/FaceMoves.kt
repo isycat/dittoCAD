@@ -91,13 +91,53 @@ internal object FaceMoves {
         )
     }
 
+    /**
+     * [resized], [round] of [body] made [radius] for a move, where it is a whole solid with no more ways through it than
+     * [body] had. A round on a shallow corner grows by many times as much as it is moved, and its chain with it, so a
+     * small move can take it through a wall: whether that opens a hole through the solid or leaves the round passing
+     * through the wall's other side, the move is refused, saying the radius it took the fillets to. A move adds and cuts
+     * no face, and a wall holed is no move (decisions.md 20).
+     */
+    private fun grown(body: Body, round: Round, radius: Double, resized: Outcome<Body>): Body {
+        val failure = (resized as? Outcome.Failed)?.failure
+        val why = when {
+            failure == null -> resized.orFail().takeIf {
+                throughs(it) > throughs(body)
+            }?.let { Message.of("it opens a hole through the solid") }
+                ?: return resized.orFail()
+            failure.kind == FailureKind.INVALID_RESULT -> failure.said
+            else -> throw FailureException(failure)
+        }
+        fail(
+            failure?.kind ?: FailureKind.INVALID_INPUT,
+            Message.say(
+                "moved so, the fillet and the fillets it runs on into go from {} to {}, too large for the solid there: ",
+                Message.Size.Length(round.radius),
+                Message.Size.Length(radius),
+            ) + why,
+            failure?.at.orEmpty(),
+            listOf(round.face),
+            Message.of("move it less"),
+        )
+    }
+
+    /**
+     * How many ways through [body] there are, as through a ring or a cup holed: its shells less half the Euler count
+     * of its vertices, edges and faces, each face counted once for itself and less once for each loop past its first.
+     */
+    private fun throughs(body: Body): Int {
+        val euler = body.vertices.size - body.edges.size + body.faces.sumOf { 2 - it.loops.size }
+        return body.shells.size - euler / 2
+    }
+
     private fun movedSo(move: Move, ready: Ready): Body = with(move) {
         movable(body, face)
         // A fillet moved is the fillet whose middle lies where the move takes its middle.
         // A pipe read with no arc has no sweep to say how far its middle lies from its edges: it is moved as a face.
         Rounds.roundOf(body, face, tolerance.over(body))?.takeUnless { it.arc.sweep.isNaN() }?.let { round ->
-            if (round.radiusMovedBy(distance) <= tolerance.linear) closes(round, distance)
-            return Rounds.resize(body, face, round.radiusMovedBy(distance), tolerance).orFail()
+            val radius = round.radiusMovedBy(distance)
+            if (radius <= tolerance.linear) closes(round, distance)
+            return grown(body, round, radius, Rounds.resize(body, face, radius, tolerance))
         }
         // A chamfer moved is the chamfer cut again that much smaller or larger, through whatever crosses it
         // ([ChamferMoves]). Where it has closed, or left nothing of a side, it goes no further by any way.

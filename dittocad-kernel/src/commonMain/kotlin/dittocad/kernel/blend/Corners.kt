@@ -34,6 +34,7 @@ import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Message
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sqrt
@@ -439,8 +440,13 @@ internal class Corners(
         return Plane(Frame.fromZ(meeting, a.towards(vertex) - b.towards(vertex)))
     }
 
+    /** Three fillets of one radius end on a ball, of different radii on a set-back corner; three chamfers at an apex. */
     private fun corner(vertex: Vertex, blended: List<Sweep>, faces: List<Face>): Joint = when (val section = blended.first().section) {
-        is Section.Round -> ball(vertex, blended, faces, section.radius)
+        is Section.Round -> if (blended.all { it.section == section }) {
+            ball(vertex, blended, faces, section.radius)
+        } else {
+            SetbackCorner(vertex, blended.map(Sweep::ending), faces, ::cornerName, tolerance).joint()
+        }
         is Section.Flat -> apex(vertex, blended, faces)
     }
 
@@ -613,7 +619,7 @@ internal class Corners(
             }?.let { (a, b) ->
                 SmoothRun(vertex, a, b, between, ::cornerName, tolerance, fit).joint()
                     ?: runAcross(vertex, a, b, between)
-                    ?: TouchingMitre(vertex, a, b, between, tolerance).joint()
+                    ?: mitred(vertex, a, b, between)
             }
             blended.size == CORNER_FACES && blended.map(::endingOf).all(Ending::flat) ->
                 ChamferApex(vertex, blended.map(::endingOf), faces, tolerance).joint()
@@ -734,12 +740,39 @@ internal class Corners(
         )
     }
 
+    /**
+     * The two fillets mitred where they touch ([TouchingMitre]); where that cannot be, and they would have rolled on
+     * across a face past the end of the edge between their other faces but for a crease where one of those runs into
+     * it, the crease is why: a file's faces that meet at a turn a ball cannot roll across are never taken as smooth.
+     */
+    private fun mitred(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? =
+        when (val made = outcomeOf { TouchingMitre(vertex, a, b, between, tolerance).joint() }) {
+            is Outcome.Done -> made.value
+            is Outcome.Failed -> {
+                val crease = acrossFrom(vertex, a, b, between)?.crease() ?: throw FailureException(made.failure)
+                fail(
+                    FailureKind.INVALID_INPUT,
+                    Message.say(
+                        "the fillets would roll across the tip of ${crease.into.name.value}, but ${crease.from.name.value} " +
+                            "meets it at a crease of {} there, which no fillet can roll across",
+                        Message.Size.Angle(crease.turn),
+                    ),
+                    listOf(crease.at),
+                    listOf(crease.from.name, crease.into.name),
+                )
+            }
+        }
+
     /** Two fillets rolled on across a face past the end of the edge between their other faces; null where none lies there. */
-    private fun runAcross(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? {
+    private fun runAcross(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): Joint? =
+        acrossFrom(vertex, a, b, between)?.joint()
+
+    /** The fillets' run across a face past the end of the edge between their other faces; null where that edge ends on nothing. */
+    private fun acrossFrom(vertex: Vertex, a: Ending, b: Ending, between: (Face, Face) -> Edge): RunAcross? {
         val shared = listOf(a.first, a.second).single { it === b.first || it === b.second }
         val g = between(listOf(a.first, a.second).single { it !== shared }, listOf(b.first, b.second).single { it !== shared })
         val far = if (g.startVertex === vertex) g.endVertex else g.startVertex
-        return turnsAt(far).takeIf { it.isNotEmpty() }?.let { RunAcross(a, b, g, it, ::cornerName, tolerance, fit).joint() }
+        return turnsAt(far).takeIf { it.isNotEmpty() }?.let { RunAcross(a, b, g, it, ::cornerName, tolerance, fit) }
     }
 
     /** The blend along [edge], whatever its kind, as its end at a corner sees it. */

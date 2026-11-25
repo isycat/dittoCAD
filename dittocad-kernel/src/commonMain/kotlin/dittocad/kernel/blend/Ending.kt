@@ -121,15 +121,16 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
     val near = vertex.position
     // Where the face it runs on into does not cut it off, the blend runs out along the edge it runs on into, if it can,
     // else stops square to its edge.
-    val onward = smooth?.let { face ->
-        when (val past = outcomeOf { onwardPast(vertex, ending, face, z, tolerance) }) {
-            is Outcome.Done -> past.value
+    val other = smooth?.let { if (it === ending.first) ending.second else ending.first }
+    val past = smooth?.let {
+        when (val found = outcomeOf { onwardPast(vertex, ending, checkNotNull(other), z, between(other, z)) }) {
+            is Outcome.Done -> found.value
             is Outcome.Failed -> return faded(vertex, turns, edgesAt(turns), faces)
                 ?: stoppedEnd(vertex, ending, z, between(ending.first, z), between(ending.second, z))
-                ?: throw FailureException(past.failure)
+                ?: throw FailureException(found.failure)
         }
     }
-    val (across, ends) = endsOn(z, vertex, ending, smooth?.let { it to between(it, z) }, onward)
+    val (across, ends) = endsOn(z, vertex, ending, smooth?.let { it to between(it, z) }, past)
     overCrease(vertex, ending, turns, z, ends)?.let { return it }
     val cap = along(
         across ?: capCurve(ending, z.surface, ends.getValue(ending.first).position to ends.getValue(ending.second).position, tolerance),
@@ -174,14 +175,14 @@ private fun requireNarrowerThanRound(vertex: Vertex, ending: Ending, z: Face, to
 /**
  * A ruled blend's cut by [z] along its rulings, and where each of [ending]'s contacts ends on [z]: on that cut; on the
  * edge along which the face of [smooth] runs on into [z]; else where it crosses [z]'s surface, past [vertex] the way
- * [onward] where given.
+ * [onward] gives where given, and then on the edge it gives with it, where it gives one.
  */
 private fun Corners.endsOn(
     z: Face,
     vertex: Vertex,
     ending: Ending,
     smooth: Pair<Face, Edge>?,
-    onward: Vec3?,
+    onward: Pair<Vec3, Edge?>?,
 ): Pair<SectionAcross?, Map<Face, Vertex>> {
     val across = (ending.surface as? Ruled)?.let { SectionAcross(it, z.surface, it.first.parameter(vertex.position), 0.0, 1.0) }
     return across to listOf(ending.first, ending.second).associateWith { face ->
@@ -190,7 +191,8 @@ private fun Corners.endsOn(
                 ?: smooth?.takeIf { it.first === face }?.let { (it, edge) ->
                     meetingNear(ending.contactOn(it), edge.curve, vertex.position, tolerance)
                 }
-                ?: crossingNear(ending.contactOn(face), z.surface, vertex.position, ending.size, tolerance, onward),
+                ?: crossingNear(ending.contactOn(face), z.surface, vertex.position, ending.size, tolerance, onward?.first)
+                    .also { end -> onward?.second?.let { requireOn(it, end, fit.linear) } },
         )
     }
 }
@@ -402,18 +404,20 @@ private fun smoothInto(z: Face, vertex: Vertex, ending: Ending, tolerance: Toler
     }
 
 /**
- * The way on past the edge's end at [vertex], where [z], which the edge runs on smoothly along, cuts the blend off: a
- * round's whole cylinder crosses the other contact as far back along the edge as on past it. A [z] that does not turn in
- * across that way, or a blend in an inside corner, is cut off by nothing, which is not built.
+ * The way the blend's contact on [other], its face that does not run on into [z], goes from [vertex] to where [z],
+ * which the edge runs on smoothly along, cuts the blend off, with the edge it must end on there, if any: a round's whole
+ * cylinder crosses that contact as far back along the edge as on past it, each as far from [vertex]. One that takes
+ * from the body is cut on past the edge's end. One that adds, in an inside corner, ends where the contact reaches
+ * [back], the edge [other] and [z] share, back along the edge: the crossing as far past the end lies off its face. A [z]
+ * that does not turn in across that way, or one standing short of the blend, cuts off nothing, which is not built.
  */
-private fun onwardPast(vertex: Vertex, ending: Ending, smooth: Face, z: Face, tolerance: Tolerance): Vec3? {
+private fun Corners.onwardPast(vertex: Vertex, ending: Ending, other: Face, z: Face, back: Edge): Pair<Vec3, Edge?> {
     val last = vertex === ending.edge.endVertex
     val onward = ending.edge.curve.derivative(if (last) ending.edge.end else ending.edge.start) * if (last) 1.0 else -1.0
     // A blend that takes from the body lies under its faces; one that adds to it, in an inside corner, stands over them.
     val nearest = ending.surface.point(ending.surface.parameters(vertex.position))
     val takes = ((nearest - vertex.position) dot ending.first.normalAt(vertex.position)) < 0.0
     // One that adds is cut where it stands past the third face's surface and its contact on its other face comes to cross it.
-    val other = if (smooth === ending.first) ending.second else ending.first
     val cut = if (takes) {
         beyond(z, vertex.position + onward.normalized() * ending.size, tolerance)
     } else {
@@ -428,7 +432,19 @@ private fun onwardPast(vertex: Vertex, ending: Ending, smooth: Face, z: Face, to
             remedy = "blend the edges it runs on into as well: the whole tangent chain",
         )
     }
-    return onward.takeIf { takes }
+    return if (takes) onward to null else outward(back, vertex) * -1.0 to back
+}
+
+/** Fails unless [point], where a blend's contact ends on its own face, lies on [edge], that face's edge with the one cutting it off. */
+private fun requireOn(edge: Edge, point: Vec3, near: Double) {
+    if (edge.curve.point(edge.parameterOf(point)).distanceTo(point) > near) {
+        fail(
+            FailureKind.INVALID_INPUT,
+            "a blend's contact does not reach the face at its corner",
+            listOf(point),
+            remedy = "use a smaller radius",
+        )
+    }
 }
 
 /**

@@ -264,8 +264,7 @@ private class Lifting(
         val off = steps.take(written?.first ?: 0).map { it.first }
         val unwritable = steps.drop(off.size).map { (blend, _) -> blend to "taken off, the solid left is one a STEP file cannot hold" }
         val over = untried.filter { it !in off }.takeIf { it.isNotEmpty() }?.let { blends ->
-            "${blends.size} of its ${if (blends.size == 1) "blend stays" else "blends stay"} as the file has them, not tried: " +
-                "finding a solid's blends stops after the work of $budget faces (${blends.joinToString(" and ") { told(it) }})"
+            untriedNote(blends.map(::told), budget)
         }
         val stays = (failed.filterKeys { it !in off } + unwritable).map { (blend, why) -> "${told(blend)} stays as the file has it: $why" }
         val left = unread + stays + listOfNotNull(over)
@@ -480,4 +479,15 @@ class BlendFinding(opened: Document) {
         val parts = if (changed == null) document.parts else document.parts.map { if (it.id == partId) changed else it }
         return BlendsFound(if (changed == null) document else document.copy(parts = parts), told)
     }
+}
+
+/** The most blends a note names; a solid of hundreds would otherwise fill the screen with one notice. */
+private const val NOTE_NAMES = 3
+
+/** Why [blends], said one by one, stay as the file has them: finding a solid's blends stopped after [budget] faces' work. */
+internal fun untriedNote(blends: List<String>, budget: Long): String {
+    val named = blends.take(NOTE_NAMES).joinToString(" and ")
+    val more = blends.size - NOTE_NAMES
+    return "${blends.size} of its ${if (blends.size == 1) "blend stays" else "blends stay"} as the file has them, not tried: " +
+        "finding a solid's blends stops after the work of $budget faces ($named${if (more > 0) " and $more more" else ""})"
 }

@@ -186,7 +186,10 @@ class Workspace(
 
     /** Bug reports filed from inside the app, where the platform keeps them. */
     val reporting: BugReporting? = bugReports?.let { BugReporting(it, preferences) }
-    private val documentFiles = documentFiles
+    internal val documentFiles = documentFiles
+
+    /** Whether the file picker is open, asking for a file or a folder: its keys act, and nothing else in the window does. */
+    val picking: Boolean get() = documentFiles?.picking == true
     val commands: List<Command>
         get() {
             val own = materials.commands

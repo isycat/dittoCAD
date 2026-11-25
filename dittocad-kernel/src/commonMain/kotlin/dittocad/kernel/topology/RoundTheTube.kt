@@ -89,7 +89,7 @@ internal fun tubeTilesOf(face: Face, parted: (Edge) -> List<Edge>): List<Face> {
     return listOf(above + rims(true) to -PI / 2, below + rims(false) to PI / 2).flatMap { (boundary, seam) ->
         val tile = torus.copy(seam = seam)
         RegionTracer(tile, face.forward, Tolerance.DEFAULT).trace(boundary, emptyList()).map { loops ->
-            Face(tile, face.forward, loops, face.name, face.origins)
+            Face(tile, face.forward, loops, face.name, face.origins).also { it.isTile = true }
         }
     }
 }

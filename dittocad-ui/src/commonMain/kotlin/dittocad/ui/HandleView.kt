@@ -270,11 +270,12 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
             // A drag let go is no click: a press straight after it, where the handle it moved now stands, takes the
             // handle again, never pairing with it as a double click (report 576).
             lastClick[0] = held.letGo?.let { LetGo(step.position, it, held.key).takeIf { !held.moved } }
-            session.view.overHandle = grips.now?.let { grabAt(it.drawn, step.position, reach) }?.key
+            session.view.overHandle = grips.now?.let { handleAt(session, it, step.position, reach) }?.key
             return@pointerSteps
         }
         val now = grips.now
-        val on = now?.let { grabAt(it.drawn, step.position, reach) }
+        // Only a handle shown now: those composed last stand until the next frame replaces them, however late it comes.
+        val on = now?.let { handleAt(session, it, step.position, reach) }?.takeIf { stillShown(session, it.grab) }
         when (step.kind) {
             StepKind.MOVE, StepKind.ENTER -> {
                 session.view.overHandle = on?.key
@@ -298,6 +299,33 @@ fun Modifier.handleGrips(session: Session, grips: HandleGrips): Modifier {
             else -> Unit
         }
     }
+}
+
+/**
+ * The handle at [position], within [reach], unless a point of a selected sketch is there too: the point is the smaller
+ * target and the one a click there is for (CON-03), so it is lit and picked, and the rest of the handle still grabs it
+ * (a point drawn on the move handle's arrow at the sketch's origin could otherwise never be picked).
+ */
+private fun handleAt(session: Session, grips: Grips, position: Offset, reach: Float): DrawnHandle? {
+    val on = grabAt(grips.drawn, position, reach) ?: return null
+    val seen = grips.seen
+    return on.takeIf { selectedSketchPointUnder(session, seen.camera, seen.width to seen.height, position, reach) == null }
+}
+
+/**
+ * Whether the handle [key] is shown as [session] stands now, not only as the last frame drew it: what is picked may have
+ * changed since, the handles with it (Support Wabeco, 2026-11-25: a press where a face's handle had stood, nothing picked
+ * any more, was taken by the handle while the window's frames came late). Asked only where the pointer is on a handle.
+ */
+private fun stillShown(session: Session, grab: Grab): Boolean {
+    val shown = handlesShown(session)?.second?.mapTo(HashSet()) { it.key } ?: return false
+    val held = when (grab) {
+        is Grab.Along -> listOf(grab.handle)
+        is Grab.Across -> listOf(grab.first, grab.second)
+        is Grab.Centre -> grab.arrows
+        is Grab.Ring -> listOf(grab.handle)
+    }
+    return held.all { it.key in shown }
 }
 
 /** Whether this takes hold of the move handle: one of its arrows, its squares, its origin point. */

@@ -28,6 +28,7 @@ import dittocad.ui.ModelSurface
 import dittocad.ui.Selection
 import dittocad.ui.Session
 import dittocad.ui.Tab
+import dittocad.ui.ViewportTrace
 import dittocad.ui.Workspace
 import dittocad.ui.caught
 import dittocad.ui.pointerWork
@@ -38,7 +39,6 @@ import java.awt.EventQueue
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.io.File
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -125,8 +125,11 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     // The pace the app puts on the pointer's events, as the exe does.
     val pace = PointerPace.install()
     val surface = surfaceDrawing({ awtWindow }, java.awt.Color(DittoColorScheme.background.toArgb()))
-    val kept = Files.createTempDirectory("dittocad-window-check")
-    val workspace = checkWorkspace(kept, surface) { awtWindow }
+    // Its own folder for the run: gone when it ends however it ends, and the folders of runs killed earlier with it.
+    val run = RunFolder("dittocad-window-check")
+    val kept = run.path
+    val desktopFiles = DesktopFiles()
+    val workspace = checkWorkspace(kept, surface, desktopFiles) { awtWindow }
     // As the app opens with no file named: the warm-up's model evaluated on the engine's thread while the window opens.
     val warm = InterfaceWarmUp(workspace.evaluations.warming)
     var layer: SkiaLayer? = null
@@ -143,23 +146,24 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
     val failed = java.util.concurrent.atomic.AtomicBoolean(false)
     val relaunched = java.util.concurrent.atomic.AtomicReference<java.nio.file.Path?>(null)
     thread(name = "window check", isDaemon = true) {
-        val code = try {
+        val outcome = runCatching {
             val shown = waitFor("the window", SHOW_LIMIT_SECONDS) { layer }
-            if (edits.isNotEmpty()) windowEdits(workspace, edits, checkNotNull(awtWindow))
+            if (edits.isNotEmpty()) windowEdits(workspace, desktopFiles, edits, checkNotNull(awtWindow))
             files.forEach { file ->
                 WindowRun(workspace, shown, File(file), surface, { awtWindow }, pace).check()
                 faults.peek()?.let { stop("${File(file).name}: something failed as it opened and was used: $it") }
             }
             if (edits.isEmpty()) recovered(workspace, kept, failing, relaunched)
-            0
-        } catch (failed: WindowCheckFailed) {
-            System.err.println("Window check failed: ${failed.message}")
-            1
         }
-        awtWindow?.let { window -> EventQueue.invokeLater { window.dispose() } }
-        // Its throwaway folder goes with it, passed or failed: halting runs no shutdown hook that would.
-        kept.toFile().deleteRecursively()
-        Runtime.getRuntime().halt(code)
+        outcome.exceptionOrNull()?.let { failed ->
+            System.err.println("Window check failed: ${(failed as? WindowCheckFailed)?.message ?: failed}")
+            if (failed !is WindowCheckFailed) failed.printStackTrace()
+        }
+        // The window closed first, so nothing it writes as it closes (its preferences) comes after its folder goes; then
+        // the folder, passed or failed: halting runs no shutdown hook that would.
+        closeAndWait(awtWindow)
+        run.close()
+        Runtime.getRuntime().halt(if (outcome.isSuccess) 0 else 1)
     }
     application(exitProcessOnExit = false) {
         // A tool window: no button on the taskbar, never focused, far off every screen, and the app's icon wherever
@@ -178,7 +182,7 @@ fun windowCheck(files: List<String>, edits: List<String> = emptyList()): Nothing
         }
     }
     System.err.println("Window check failed: the window closed before the check ended")
-    kept.toFile().deleteRecursively()
+    run.close()
     Runtime.getRuntime().halt(1)
     error("unreachable")
 }
@@ -222,7 +226,7 @@ private fun recovered(
     val titles = workspace.documents.map { it.title }
     EventQueue.invokeAndWait { failing.value = true }
     val manifest = waitFor("the documents written after a failure in the window's composition", SHOW_LIMIT_SECONDS) { relaunched.get() }
-    val reopened = Workspace(null, FilePreferences(kept.resolve("reopened.properties")), DesktopFiles { null }, EvaluateNow, null, null)
+    val reopened = Workspace(null, FilePreferences(kept.resolve("reopened.properties")), DesktopFiles(), EvaluateNow, null, null)
     EventQueue.invokeAndWait { Recovery.restore(reopened, manifest, EvaluateNow) }
     val again = reopened.documents.map { it.title }
     if (again != titles) stop("after a failure in the window's composition the documents reopened as $again, not $titles")
@@ -230,10 +234,10 @@ private fun recovered(
 }
 
 /** The check's workspace, its preferences and bug reports kept in this run's own folder [kept], as the app keeps them. */
-private fun checkWorkspace(kept: Path, surface: ModelDrawing, window: () -> java.awt.Window?) = Workspace(
+private fun checkWorkspace(kept: Path, surface: ModelDrawing, files: DesktopFiles, window: () -> java.awt.Window?) = Workspace(
     null,
     FilePreferences(kept.resolve("preferences.properties")),
-    DesktopFiles { null },
+    files,
     EngineThread(),
     null,
     surface,
@@ -241,7 +245,7 @@ private fun checkWorkspace(kept: Path, surface: ModelDrawing, window: () -> java
 )
 
 /** Makes each of [edits] in [window], as [WINDOW_EDITS] names them, in place of the check's own steps. */
-private fun windowEdits(workspace: Workspace, edits: List<String>, window: java.awt.Window) {
+private fun windowEdits(workspace: Workspace, files: DesktopFiles, edits: List<String>, window: java.awt.Window) {
     edits.firstOrNull { it !in WINDOW_EDITS }?.let { stop("unknown --ui-edit $it") }
     val target = waitFor("the component the window hears keys on", SHOW_LIMIT_SECONDS) { keyTarget(window) }
     val onWindow = { action: () -> Unit -> EventQueue.invokeAndWait(action) }
@@ -258,11 +262,26 @@ private fun windowEdits(workspace: Workspace, edits: List<String>, window: java.
             FILLET_ENTER -> filletEnter(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
             MENU_ESCAPE -> menuEscape(workspace, window, onWindow, waitUntil) { stop("$edit: $it") }
             BUG_REPORT -> bugReport(workspace, target, onWindow, waitUntil) { stop("$edit: $it") }
+            FILE_PICKERS -> {
+                val steps = WindowSteps(onWindow, waitUntil) { stop("$edit: $it") }
+                filePickers(PickerWindow(workspace, files.picker, target, { pictureOf(window) }, steps))
+            }
         }
     }
 }
 
 private class WindowCheckFailed(message: String) : Exception(message)
+
+/** Closes [window] on the window's thread and waits for it, up to [CLOSE_LIMIT_SECONDS] where that thread is held. */
+private fun closeAndWait(window: java.awt.Window?) {
+    window ?: return
+    val closed = CountDownLatch(1)
+    EventQueue.invokeLater {
+        runCatching { window.dispose() }
+        closed.countDown()
+    }
+    closed.await(CLOSE_LIMIT_SECONDS, TimeUnit.SECONDS)
+}
 
 private fun stop(message: String): Nothing = throw WindowCheckFailed(message)
 
@@ -414,6 +433,7 @@ private class WindowRun(
         } ?: stop("$name: a handle under every place tried to turn the view from, near $at")
         val before = presented()
         val camera = onWindowThread { session.view.camera }
+        val workBefore = onWindowThread { session.pointerWork() }.orEmpty()
         // The press and its first moves past the touch slop come together, as a hand's do: waited on one by one, a busy
         // window took longer over them than the hold time, the press counted as held still, and the list of what is
         // under it took the rest of the drag (Support Wabeco, 2026-11-25, with tests running beside it).
@@ -432,7 +452,12 @@ private class WindowRun(
         answers("the end of the orbit on $name")
         if (onWindowThread { session.view.camera } == camera) {
             val (selection, held) = onWindowThread { session.view.selection to (session.view.through != null) } ?: (null to null)
-            stop("$name: a drag from $from did not turn the view (selection $selection, held-still list open: $held)")
+            val work = onWindowThread { session.pointerWork() }.orEmpty().mapValues { (kind, count) -> count - (workBefore[kind] ?: 0L) }
+            stop(
+                "$name: a drag from $from did not turn the view (selection $selection, held-still list open: $held); " +
+                    "the drag's work: $work; the viewport's last steps: ${onWindowThread { ViewportTrace.last() }}; " +
+                    "what stands at $from, topmost last: ${onWindowThread { whatIsAt(window(), from) }}",
+            )
         }
         waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS, ::presenting) { presented().takeIf { it > before } }
     }
@@ -515,4 +540,36 @@ private class WindowRun(
 }
 
 // The system property naming the folder the window check saves its pictures in.
-private const val PICTURES_PROPERTY = "dittocad.windowCheck.pictures"
+private const val CLOSE_LIMIT_SECONDS = 10L
+internal const val PICTURES_PROPERTY = "dittocad.windowCheck.pictures"
+
+/**
+ * What the interface shows at [at], in the window's own units: every piece whose bounds hold it, outermost first, each
+ * by its tag, words or description where it has one; what a drag there that reached nothing landed on.
+ */
+@OptIn(androidx.compose.runtime.tooling.ComposeToolingApi::class)
+private fun whatIsAt(window: java.awt.Window?, at: Pair<Int, Int>): String {
+    val compose = window as? androidx.compose.ui.awt.ComposeWindow ?: return "no Compose window"
+    val scale = compose.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
+    val point = androidx.compose.ui.geometry.Offset((at.first * scale).toFloat(), (at.second * scale).toFloat())
+    val found = mutableListOf<String>()
+    fun visit(node: androidx.compose.ui.semantics.SemanticsNode, depth: Int) {
+        if (!node.boundsInWindow.contains(point)) return
+        val config = node.config
+        val tag = config.getOrNullOf(androidx.compose.ui.semantics.SemanticsProperties.TestTag)
+        val text = config.getOrNullOf(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString(" ")?.take(WORDS_SHOWN)
+        val said = config.getOrNullOf(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.joinToString(" ")
+        val name = listOfNotNull(tag, text, said).joinToString(" / ").ifEmpty { "#${node.id}" }
+        found += "$depth:$name ${node.boundsInWindow}"
+        node.children.forEach { visit(it, depth + 1) }
+    }
+    compose.semanticsOwners.forEach { owner -> visit(owner.unmergedRootSemanticsNode, 0) }
+    return found.takeLast(SHOWN_AT_POINT).joinToString(" | ").ifEmpty { "nothing" }
+}
+
+private fun <T> androidx.compose.ui.semantics.SemanticsConfiguration.getOrNullOf(
+    key: androidx.compose.ui.semantics.SemanticsPropertyKey<T>,
+): T? = if (contains(key)) get(key) else null
+
+private const val WORDS_SHOWN = 60
+private const val SHOWN_AT_POINT = 12

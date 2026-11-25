@@ -16,10 +16,12 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.isycat.compose.ui.wheelNotches
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -39,7 +41,7 @@ enum class StepKind {
     EXIT,
     HELD_STILL,
 
-    /** The press under way first moved past the touch slop: once a press, as it happens, before the move is merged. */
+    /** The press under way first moved past its [PointerSteps.dragSlop]: once a press, as it happens, before the move is merged. */
     DRAGGED,
 }
 
@@ -69,6 +71,7 @@ class PointerStep internal constructor(
     val button: PointerButton? get() = last.button
     val keyboardModifiers: PointerKeyboardModifiers get() = last.keyboardModifiers
     val pressed: Boolean get() = last.changes.first().pressed
+    val type: PointerType get() = last.changes.first().type
 
     /** Takes a press, release, coming in or going out for this handler alone; a merged step's events are taken already. */
     fun consume() {
@@ -93,11 +96,22 @@ class PointerSteps internal constructor(private val scope: PointerInputScope) : 
     val size: IntSize get() = scope.size
     val viewConfiguration: ViewConfiguration get() = scope.viewConfiguration
 
+    /**
+     * How far a press of a pointer of [type] goes before it is a drag, not a click: a mouse's or a pen's few pixels, as
+     * a desktop's own drag threshold, never a touch screen's slop, which held back every turn of the view by a
+     * fingertip's width; a finger keeps its touch slop.
+     */
+    fun dragSlop(type: PointerType): Float =
+        if (type == PointerType.Touch) viewConfiguration.touchSlop else minOf(viewConfiguration.touchSlop, DRAG_SLOP.toPx())
+
     /** Takes every move and the release of the press under way from everything else, until it is let go. */
     fun claim() {
         claimed = true
     }
 }
+
+/** A mouse's or a pen's drag threshold, as a desktop's own: a few pixels. */
+internal val DRAG_SLOP = 3.dp
 
 /** A tap here, a press let go without dragging, as [tapped]; a press elsewhere goes on as it would. */
 fun Modifier.taps(key: Any?, tapped: () -> Unit): Modifier = pointerInput(key) { detectTapGestures { tapped() } }
@@ -227,7 +241,8 @@ private class StepReader(
     /** Hands a press first moved past the touch slop on at once, once a press. */
     private fun draggedPast(event: PointerEvent) {
         if (!pressed || dragged) return
-        if ((event.changes.first().position - pressedWhere).getDistance() <= steps.viewConfiguration.touchSlop) return
+        val change = event.changes.first()
+        if ((change.position - pressedWhere).getDistance() <= steps.dragSlop(change.type)) return
         dragged = true
         perFrame?.flush()
         steps.handle(merged.now(StepKind.DRAGGED, event))

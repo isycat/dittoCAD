@@ -16,7 +16,7 @@ internal const val PIECE_BEND = 0.1
 internal const val ARC_PER_CHORD = 1.05
 
 /** The gradient of the surface's signed distance at [p]: the unit normal at the nearest point. */
-internal fun Surface.gradient(p: Vec3): Vec3 = if (this is BSplineSurface) distanceGradient(p) else normal(parameters(p))
+internal fun Surface.gradient(p: Vec3): Vec3 = if (this is BSplineSurface) distanceGradient(p) else normalNear(p) ?: normal(parameters(p))
 
 /**
  * How the surface bends within [reach] of [p]: as [curvatureBound] says, but past a B-spline's side by more than

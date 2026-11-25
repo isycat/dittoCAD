@@ -126,7 +126,7 @@ fun main(args: Array<String>) {
     val preferences = FilePreferences(kept.resolve("preferences.properties"))
     val engine = EngineThread()
     val drawing = if (launch.gpuReadback) gpuDrawing() else surfaceDrawing({ frame }, java.awt.Color(DittoColorScheme.background.toArgb()))
-    val workspace = desktopWorkspace(preferences, DesktopFiles { frame }, engine, drawing, reportsIn(kept, drawing) { frame })
+    val workspace = desktopWorkspace(preferences, DesktopFiles(), engine, drawing, reportsIn(kept, drawing) { frame })
     workspace.opened = OpenTimes(kept.resolve("open-times"))::record
     launch.recover?.let { Recovery.restore(workspace, Path.of(it), engine) }
     val recovery = Recovery(kept.resolve("recovery"))
@@ -251,7 +251,7 @@ private fun writeSnapshots(snapshot: Launch.Snapshot, files: List<String>) {
 fun openedWorkspace(files: List<String>): Workspace {
     // The model is drawn by the GPU as each frame of the picture is, on the calling thread.
     val model = ReadbackImage()
-    val workspace = Workspace(documentFiles = DesktopFiles { null }, modelDrawing = { canvas, frame, _ -> model.draw(canvas, frame) })
+    val workspace = Workspace(documentFiles = DesktopFiles(), modelDrawing = { canvas, frame, _ -> model.draw(canvas, frame) })
     val parts = checkNotNull(workspace.files) { "The desktop opens files" }
     runBlocking { files.forEach { parts.perform(FileRequest.OpenAt(File(it).absolutePath)) } }
     parts.failure?.let { error(it) }

@@ -112,10 +112,12 @@ object HoldTools {
     const val PLANE_AT_ANGLE = "create.plane-at-angle"
     const val PLANE_OFFSET = "create.plane-offset"
     const val PLANE_TANGENT = "create.plane-tangent"
+    const val PLANE_SQUARE_TO_CURVE = "create.plane-square-to-curve"
     const val LINE_NORMAL = "create.line-normal"
     const val LINE_NORMAL_TO_LINE = "create.line-normal-to-line"
     const val LINE_PARALLEL = "create.line-parallel"
     const val LINE_MIDWAY = "create.line-midway"
+    const val LINE_TANGENT_TO_CURVE = "create.line-tangent-to-curve"
     const val PLANE_OF_CIRCLE = "create.plane-of-circle"
     const val POINT_ALONG = "create.point-along"
     const val POINT_WHERE_LINE_MEETS_PLANE = "create.point-where-line-meets-plane"
@@ -170,10 +172,20 @@ object HoldTools {
                 it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
             }.taking(Takes(lines = 1)),
             Way(PLANE_OFFSET, "Plane &offset from plane", PLANE_BASE, "Pick a construction plane", SurfaceWays::planeOffset)
-                .also { it.makes = Samples.OFFSET }
+                .also {
+                    it.ties = SurfaceWays::planeOffsetTies
+                    it.makes = Samples.OFFSET
+                }
                 .taking(Takes(planes = 1)),
             Way(PLANE_TANGENT, "Plane &tangent to cylinder at point", PLANE_BASE, "Pick a cylinder and a point", SurfaceWays::planeTangent)
                 .taking(Takes(round = 1, points = 1)),
+            Way(
+                PLANE_SQUARE_TO_CURVE,
+                "Plane square to c&urve at point",
+                PLANE_BASE,
+                "Pick a curved edge and a point",
+                CurveWays::planeSquareToCurve,
+            ).also { it.ties = CurveWays::planeSquareToCurveTies }.taking(Takes(round = 1, points = 1)),
             Way(
                 PLANE_OF_CIRCLE,
                 "Plane of &circle",
@@ -212,6 +224,13 @@ object HoldTools {
             Way(LINE_MIDWAY, "Line mi&dway between 2 lines", LINE_BASE, "Pick 2 parallel lines", SurfaceWays::lineMidway)
                 .also { it.ties = MoreConstructionTies::lineMidway }
                 .taking(Takes(lines = 2)),
+            Way(
+                LINE_TANGENT_TO_CURVE,
+                "Line tangent to c&urve at point",
+                LINE_BASE,
+                "Pick a curved edge and a point",
+                CurveWays::lineTangentToCurve,
+            ).also { it.ties = CurveWays::lineTangentToCurveTies }.taking(Takes(round = 1, points = 1)),
         ),
         HoldKind.INFERRED,
         "line",

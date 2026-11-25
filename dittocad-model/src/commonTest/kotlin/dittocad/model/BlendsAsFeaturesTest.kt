@@ -22,6 +22,7 @@ import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.blendFacesWorked
 import dittocad.model.evaluation.removing
+import dittocad.model.evaluation.untriedNote
 import dittocad.model.evaluation.withBlendsAsFeatures
 import dittocad.model.exchange.StepDocuments
 import kotlin.math.abs
@@ -291,5 +292,18 @@ class BlendsAsFeaturesTest {
         // How far the middle control point of a fitted ball corner is moved off the ball: its middle then lies about half a
         // micrometre off, past the file's own fit and within what files fit ball corners to.
         const val FITTED_BULGE = 0.002
+    }
+
+    @Test
+    fun aNoteOfManyBlendsLeftOnASolidNamesFewAndCountsTheRest() {
+        val many = (1..83).map { "the fillet face$it" }
+        val note = untriedNote(many, 5)
+        assertTrue(note.length < 300, "${note.length} characters: $note")
+        assertTrue("83 of its blends stay" in note && "and 80 more" in note, note)
+        assertTrue("the fillet face1 and the fillet face2 and the fillet face3" in note, note)
+        assertEquals(
+            "1 of its blend stays as the file has them, not tried: finding a solid's blends stops after the work of 5 faces (the fillet face1)",
+            untriedNote(many.take(1), 5),
+        )
     }
 }

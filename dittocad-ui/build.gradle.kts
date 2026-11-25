@@ -66,6 +66,10 @@ kotlin {
             implementation(libs.compose.icons)
             implementation(libs.kotlinx.serialization.json)
         }
+        jvmMain.dependencies {
+            // The file picker's places on Windows: its known folders and how each drive is attached.
+            implementation(libs.jna.platform)
+        }
         jvmTest.dependencies {
             implementation(kotlin("test"))
             // The GPU's drawing of the model, as the desktop app gives the viewport.

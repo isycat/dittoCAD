@@ -287,7 +287,7 @@ class Keymap(private val preferences: Preferences = RunPreferences()) {
             Commands.viewCommand(StandardView.TOP) to "Num 7",
             Commands.viewCommand(StandardView.BOTTOM) to "Ctrl+Num 7",
             Commands.viewCommand(StandardView.ISOMETRIC) to "Num 0",
-        ) + SelectionGroups.KEYS
+        ) + SelectionGroups.KEYS + FilePickerCommands.DEFAULTS
     }
 }
 
@@ -316,6 +316,7 @@ fun Keymap.reset(command: String) {
 fun defaultScopesOf(command: String): Set<KeyScope> = when (command) {
     in SketchCommands.IN_SKETCH -> setOf(KeyScope.SKETCH)
     in IN_MOVE_TOOL -> setOf(KeyScope.MOVE_TOOL)
+    in FilePickerCommands.IDS -> setOf(KeyScope.FILE_PICKER)
     MoveCommands.MOVE -> setOf(KeyScope.MOVABLE_PICKED)
     Commands.PEEK -> setOf(KeyScope.MOVE_TOOL)
     MoveCommands.ROTATE, MoveCommands.SCALE -> setOf(KeyScope.ROTATABLE_PICKED)

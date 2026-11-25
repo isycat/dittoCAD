@@ -13,6 +13,7 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import kotlin.math.abs
+import kotlin.math.asin
 
 /**
  * Two fillets of one radius sharing a flat face `s` at a corner, whose other faces `x` and `y` meet there in an edge `g`
@@ -57,6 +58,23 @@ internal class RunAcross(
         return w.takeIf { rolled && smooth }
     }
 
+    /** [from], one of the fillets' faces, meeting [into] past `g`'s end at [at] with a crease, a turn of [turn]. */
+    class Crease(val from: Face, val into: Face, val at: Vec3, val turn: Double)
+
+    /**
+     * Where `x` or `y` runs on into the one face past `g`'s end with a crease: a turn larger than a smooth one, as a ball
+     * rolls across, and no larger than [CREASE], as a file's two faces that were meant to meet smoothly turn where the
+     * system that wrote it fitted them; null where neither does. The larger turn where both do.
+     */
+    fun crease(): Crease? {
+        val w = beyond.map(Turn::face).distinct().takeIf { it.size == FACES_BEYOND }?.singleOrNull { it !== x && it !== y } ?: return null
+        val at = far.position
+        return listOf(x, y).map { it to turnBetween(it.normalAt(at), w.normalAt(at)) }
+            .filter { (_, turn) -> turn > SMOOTH && turn <= CREASE }
+            .maxByOrNull { it.second }
+            ?.let { (from, turn) -> Crease(from, w, at, turn) }
+    }
+
     /** The joint, or null where no such face lies past `g`'s end or the ball's contact does not cross onto it. */
     fun joint(): Joint? {
         val w = across() ?: return null
@@ -95,5 +113,11 @@ internal class RunAcross(
 
     private companion object {
         const val FACES_BEYOND = 3
+
+        /** The largest turn between two faces read as a crease where they were meant to run on smoothly: about half a degree. */
+        const val CREASE = 1e-2
+
+        /** The angle between two unit normals, [p] and [q]: exact however small, as an arc cosine is not. */
+        fun turnBetween(p: Vec3, q: Vec3): Double = 2.0 * asin(((p - q).length / 2.0).coerceAtMost(1.0))
     }
 }

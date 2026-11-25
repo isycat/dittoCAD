@@ -74,6 +74,13 @@ object CheckWork {
     /** How many edges have been sought through a face of their own shell whose box theirs meets, to see that none passes through it. */
     var pierced: Long = 0L
         internal set
+
+    /**
+     * How many pairs of an edge and a face whose boxes meet have been weighed for one passing through the other, before
+     * either is asked whether it is new ([Piercings]).
+     */
+    var piercingPairs: Long = 0L
+        internal set
 }
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
@@ -153,17 +160,35 @@ object BodyCheck {
         if (found.isEmpty()) return found
         val check = { body: Body -> findings(body, Tasks.ONE_BY_ONE, crossings = !onItsWay) { tolerance } }
         val near = tolerance.linear * INHERITED_REACH
-        val before = Inherited(operands.flatMap(check), near)
+        // What the operands' edges and faces alone find is a part of what a whole check of them finds: what it excuses,
+        // the whole check excuses too, and the whole check is made only for a finding left unexcused by everything else.
+        val alone = Inherited(operands.flatMap { ownFindings(it, tolerance) }, near)
+        val whole = lazy { Inherited(operands.flatMap(check), near) }
         val loose = operands.flatMap { it.looseness.entries }
         val held = heldAt(loosened, operands, tolerance)
         return found.filterNot { finding ->
             val at = finding.at ?: return@filterNot false
-            val inherited = before.near(finding, at).any { old ->
-                old.at!!.distanceTo(at) <= near && finding.said.lengths().zip(old.said.lengths()).all { (now, was) -> now <= was + near }
+            val inherited = { before: Inherited ->
+                before.near(finding, at).any { old ->
+                    val sizes = finding.said.lengths().zip(old.said.lengths())
+                    old.at!!.distanceTo(at) <= near && sizes.all { (now, was) -> now <= was + near }
+                }
             }
-            inherited || looselyKnown(finding, at, result, loose, tolerance) || heldLoosely(finding, at, result, loosened.keys, held) ||
-                alongAnOperand(finding, at, result, operands, tolerance) || looseAsBefore(finding, at, result, carried, tolerance)
+            inherited(alone) || looselyKnown(finding, at, result, loose, tolerance) ||
+                heldLoosely(finding, at, result, loosened.keys, held) || alongAnOperand(finding, at, result, operands, tolerance) ||
+                looseAsBefore(finding, at, result, carried, tolerance) || inherited(whole.value)
         }
+    }
+
+    /**
+     * What a whole check of [body] finds of its loops, its edges' uses and ends and each face alone ([Face.alone]):
+     * each face's own check is found once whichever solids hold it, so a solid made from a checked one costs only its
+     * edges' uses again. Its faces' edges crossing, its shell passing through itself and the way it faces are not asked.
+     */
+    private fun ownFindings(body: Body, tolerance: Tolerance): List<Finding> {
+        val alone = body.faces.map { it.alone }
+        return closedLoops(body) + edgeUses(body, tolerance) + alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
+            alone.mapNotNull { it.crossing } + alone.mapNotNull { noArea(it.face, it.area, tolerance) }
     }
 
     /**

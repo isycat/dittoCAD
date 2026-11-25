@@ -86,12 +86,16 @@ class ChordSide internal constructor(
     override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
         if (from < to) extremesOver(axis, from..to).filter { it > from && it < to } else super.extremes(axis, from, to)
 
-    /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters of [range]. */
-    private fun extremesOver(axis: Vec3, range: ClosedFloatingPointRange<Double>): List<Double> {
-        val rate = { t: Double -> derivative(t) dot axis }
-        val knots = List(EXTREME_SAMPLES + 1) { range.start + (range.endInclusive - range.start) * it / EXTREME_SAMPLES }
-        return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
+    /** Those along each of [axes], as an edge's box asks: the tangent at each place sampled measured once for all. */
+    override fun extremes(axes: List<Vec3>, from: Double, to: Double): List<Double> = if (from < to) {
+        sampledExtremes(axes, from..to, EXTREME_SAMPLES, ::derivative).flatMap { along -> along.filter { it > from && it < to } }
+    } else {
+        super.extremes(axes, from, to)
     }
+
+    /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters of [range]. */
+    private fun extremesOver(axis: Vec3, range: ClosedFloatingPointRange<Double>): List<Double> =
+        sampledExtremes(listOf(axis), range, EXTREME_SAMPLES, ::derivative).single()
 
     /** How far its parameter runs over a whole turn where it closes, else over its stretch: what its chords are counted against. */
     internal val reach: Double get() = period ?: (over.endInclusive - over.start)

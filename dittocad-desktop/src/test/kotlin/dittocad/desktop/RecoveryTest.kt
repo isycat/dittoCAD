@@ -33,7 +33,7 @@ class RecoveryTest {
     private val folder = Files.createTempDirectory("dittocad-recovery-test")
 
     private fun workspace(session: Session? = null) =
-        Workspace(session, FilePreferences(folder.resolve("preferences.properties")), DesktopFiles { null }, EvaluateNow, null, null)
+        Workspace(session, FilePreferences(folder.resolve("preferences.properties")), DesktopFiles(), EvaluateNow, null, null)
 
     /** The test's folder goes with it, passed or failed. */
     @AfterTest

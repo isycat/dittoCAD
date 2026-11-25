@@ -4,6 +4,7 @@ import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.BooleanKind
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.check.BodyCheck
+import dittocad.kernel.check.CheckWork
 import dittocad.kernel.construct.Shells
 import dittocad.kernel.construct.Solids
 import dittocad.kernel.diagnostics.Outcome
@@ -20,6 +21,7 @@ import dittocad.kernel.topology.Loop
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -105,6 +107,18 @@ class InheritedDefectTest {
     fun aFilletFarFromTheFilesEdgeIsMade() {
         val radius = 1.0
         assertVolume(Blends.fillet(box, listOf(blended), radius, "fillet"), -(1 - PI / 4) * radius * radius * SIDE, "the fillet")
+    }
+
+    /**
+     * What the fillet's result carries over of the file's edges is told the box's own by the box's edges and faces
+     * alone: its uses of edges, its edges' ends and how far its edges lie off its faces. The box is not checked whole
+     * for it, its shell's facing and its edges' crossings and passes asked anew of every face.
+     */
+    @Test
+    fun aFilletFarFromTheFilesEdgeChecksOnlyTheResultWhole() {
+        val before = CheckWork.solids
+        assertIs<Outcome.Done<Body>>(Blends.fillet(box, listOf(blended), 1.0, "fillet"))
+        assertEquals(1L, CheckWork.solids - before, "solids checked whole")
     }
 
     @Test

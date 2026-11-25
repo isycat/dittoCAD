@@ -145,7 +145,7 @@ foreach ($e in $runs | Where-Object { $_.Edits.Count -gt 0 }) {
 }
 # Edits made in the real window, off every screen and never focused (WindowEdits.kt): each in a process of its own,
 # on probation until it has passed on this PC, as the edits above are.
-$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report')
+$windowEdits = @('fillet-enter', 'menu-escape', 'bug-report', 'file-pickers')
 foreach ($w in $windowEdits) {
     $failure = Run-Java "window-edit-$w" 300 ($cp + @('--window-check', '--ui-edit', $w))
     $log = Join-Path $home_ "window-edit-$w.log"

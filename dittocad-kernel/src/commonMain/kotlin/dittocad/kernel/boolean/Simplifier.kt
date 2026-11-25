@@ -255,7 +255,11 @@ internal class Simplifier(
         val coedges = loop.coedges
         val at = loop.junctionAt(vertex) ?: return loop
         val first = coedges[at]
-        val use = Coedge(edge, travel(first) dot edge.curve.derivative(edge.parameterOf(first.startVertex.position)) > 0.0)
+        // Read at the middle of the first use: its start may be a point the curve passes twice, where a branch two
+        // surfaces touch along crosses itself, and the joined edge's direction there is either passage's.
+        val middle = (first.edge.start + first.edge.end) / 2
+        val along = first.edge.curve.derivative(middle) * (if (first.forward) 1.0 else -1.0)
+        val use = Coedge(edge, along dot edge.curve.derivative(edge.parameterOf(first.edge.curve.point(middle))) > 0.0)
         return Loop(listOf(use) + (2 until coedges.size).map { coedges[(at + it) % coedges.size] })
     }
 
@@ -305,10 +309,6 @@ internal class Simplifier(
         val behind = if (first.forward) t <= meet else t >= meet
         return if (curve.period == null && behind && curve.point(own).distanceTo(end) <= tolerance.linear) own else t
     }
-
-    /** The direction [use] sets out in from its start. */
-    private fun travel(use: Coedge) =
-        if (use.forward) use.edge.curve.derivative(use.edge.start) else -use.edge.curve.derivative(use.edge.end)
 
     private fun positiveTurn(angle: Double, period: Double): Double {
         val turn = wrapped(angle, 0.0, period)

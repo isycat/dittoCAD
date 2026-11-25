@@ -18,8 +18,8 @@ import kotlin.test.Test
 
 /**
  * A fillet that stops in a flat end across its section, one of its faces a round wall: the end is joined to the corner
- * along the wall's own section, an arc, not a straight line across it. And fillets of both kinds picked together where
- * neither can be carried on round the other. A boss of radius 10 on a plate has a slit cut
+ * along the wall's own section, an arc, not a straight line across it. And fillets of both kinds picked together, the
+ * concave carried on round the convex. A boss of radius 10 on a plate has a slit cut
  * down into it from its top, the slit's floor above the plate. The edges along the floor's foot are filleted first;
  * each upright edge of the slit, between its flat wall and the boss's round one, then ends where the floor's fillet
  * leaves the wall, and its own fillet stops there square to it. The fillet was refused as one that "produced an
@@ -72,19 +72,21 @@ class StoppedEndOnARoundWallTest {
 
     /**
      * The foot and the uprights picked together, on the slit 6 wide: a convex fillet carried on round the foot's would
-     * end where the foot's end runs on smoothly into the floor's rim, and a concave one carried round the uprights' runs
-     * off the floor at its corner, so neither order of [dittocad.kernel.blend.InTurn] carries the second kind round the
-     * first. The uprights are then filleted as the foot's fillets leave them, and the body is the one made in two steps.
-     * It was refused: "a convex and a concave blend on curved edges or of varying radius meeting at a corner".
+     * end where the foot's end runs on smoothly into the floor's rim, so [dittocad.kernel.blend.InTurn] rounds the
+     * uprights first and carries the foot's concave fillet on round theirs, as one who rounds the uprights and then
+     * picks the foot would. Where that fillet's contact on the floor meets the floor's rim it crosses the rim's circle
+     * as far back along the floor's edge as on past its end, and ends on the floor, back along the edge. It was taken
+     * past the end, off the floor, and refused, and the uprights were filleted as the foot's fillets leave them; before
+     * that it was refused: "a convex and a concave blend on curved edges or of varying radius meeting at a corner".
      */
     @Test
-    fun filletsOfBothKindsThatCannotBeCarriedRoundEachOtherAreMadeAsInTwoSteps() {
+    fun filletsOfBothKindsPickedTogetherAreMadeAsTheUprightsFirst() {
         val width = 6.0
         val slit = slitBoss(width)
-        val foot = footOf(slit, width)
-        val footed = checkedProperties(Blends.fillet(slit, foot, SIZE, "foot").orThrow()).volume
-        val together = checkedProperties(Blends.fillet(slit, foot + uprightsOf(slit, width), SIZE, "both").orThrow()).volume
-        assertNear(footed - takenByUprights(width), together, what = "the slit's foot and uprights filleted together:")
+        val together = checkedProperties(Blends.fillet(slit, footOf(slit, width) + uprightsOf(slit, width), SIZE, "both").orThrow()).volume
+        val uprights = Blends.fillet(slit, uprightsOf(slit, width), SIZE, "upright").orThrow()
+        val then = checkedProperties(Blends.fillet(uprights, footOf(uprights, width), SIZE, "foot", chain = true).orThrow()).volume
+        assertNear(then, together, what = "the slit's foot and uprights filleted together:")
     }
 
     private companion object {

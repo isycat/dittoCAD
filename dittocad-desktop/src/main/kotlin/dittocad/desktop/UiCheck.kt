@@ -221,7 +221,7 @@ internal class UiRun(
 ) {
     val name = File(file).name
     val workspace = Workspace(
-        documentFiles = DesktopFiles { null },
+        documentFiles = DesktopFiles(),
         evaluations = if (behind) EngineThread() else EvaluateNow,
         modelDrawing = drawing,
         slicerLauncher = DesktopSlicers(),

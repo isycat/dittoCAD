@@ -128,7 +128,8 @@ internal object RoundReading {
         fun roundIn(face: Face, chain: Set<Face>, read: () -> Round?): Round? {
             val among = among(chain)
             val pieces = among.pieces[face.surface to face.forward].orEmpty()
-            return rounds.remembered(Triple(face, among.number, pieces), read)?.let { Round(it.face, it.sides, it.arc, it.rails, among.names) }
+            return rounds.remembered(Triple(face, among.number, pieces), read)
+                ?.let { Round(it.face, it.sides, it.arc, it.rails, among.names) }
         }
 
         /**
@@ -291,8 +292,14 @@ internal object RoundReading {
         val (near, far) = sidesOf(face, railed) ?: seen.takeIf { it.swept }?.let { outerOf(face, railed) } ?: return null
         val sides = near.map { it.second.name }.toSet() to far.map { it.second.name }.toSet()
         val supports = sides.first + sides.second
-        // A face across the edge from both rails' faces is a hole or a pin's own wall between two rounds, not a round.
-        val across = face.edges.filter { edge -> neighbours[edge]?.none { it !== face && (it.name in supports || it in chain) } ?: true }
+        // A face across the edge from both rails' faces is a hole or a pin's own wall between two rounds, not a round. An
+        // edge along where a rail runs is none: a later face cut the rail there, as the flat end of a later round that
+        // stops on this one does.
+        val railAt = listOf(near.first(), far.first()).map { sectionOf(face, it.first) }
+        val onRail = { edge: Edge -> runsAlong(seen, face.surface, edge) && railAt.any { sectionOf(face, edge).distanceTo(it) <= SIDE } }
+        val across = face.edges.filter { edge ->
+            !onRail(edge) && neighbours[edge]?.none { it !== face && (it.name in supports || it in chain) } ?: true
+        }
         val sweep = acos((sectionOf(face, near.first().first) dot sectionOf(face, far.first().first)).coerceIn(-1.0, 1.0))
         // An outside edge's round faces away from the axis its arc turns about: its own surface's normal, unturned.
         return Round(face.name, sides, Arc(radius, sweep, face.forward), railed.map { it.first }.toSet(), chain.names()).takeIf {

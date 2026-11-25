@@ -21,7 +21,7 @@ internal const val MENU_ESCAPE = "menu-escape"
 internal const val BUG_REPORT = "bug-report"
 
 /** The edits `--window-check --ui-edit <name>` makes in the real window, in place of the window check's own steps. */
-internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT)
+internal val WINDOW_EDITS = setOf(FILLET_ENTER, MENU_ESCAPE, BUG_REPORT, FILE_PICKERS)
 
 /**
  * The component of [window] the interface hears keys on, as the system hands them over where the window has the

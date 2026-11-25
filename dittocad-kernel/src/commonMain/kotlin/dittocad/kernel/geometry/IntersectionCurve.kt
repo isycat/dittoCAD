@@ -249,11 +249,17 @@ class IntersectionCurve internal constructor(
     override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
         if (trace.closed) super.extremes(axis, from, to) else extremesWithin(axis, from, to).filter { it > from && it < to }
 
-    /** The extremes along each axis over each stretch asked for yet: an edge on the curve asks along the same few axes, over its own span. */
-    private var extremesKnown: Map<Triple<Vec3, Double, Double>, List<Double>> = emptyMap()
+    /**
+     * The extremes along an axis over a stretch, each in a slot by both: an edge on the curve asks along the same few axes,
+     * over its own span, again and again; a face's scans ask along an axis of their own each, once, and push out none of
+     * those for good.
+     */
+    private val extremesKnown = arrayOfNulls<Pair<Triple<Vec3, Double, Double>, List<Double>>>(1 shl EXTREMES_SLOT_BITS)
 
     private fun extremesWithin(axis: Vec3, from: Double, to: Double): List<Double> = Triple(axis, from, to).let { asked ->
-        extremesKnown[asked] ?: extremesAlong(axis, from, to).also { extremesKnown += asked to it }
+        val slot = slotFor(asked.hashCode(), EXTREMES_SLOT_BITS)
+        extremesKnown[slot]?.takeIf { it.first == asked }?.second
+            ?: extremesAlong(axis, from, to).also { extremesKnown[slot] = asked to it }
     }
 
     private fun extremesAlong(axis: Vec3, from: Double, to: Double): List<Double> {
@@ -266,6 +272,39 @@ class IntersectionCurve internal constructor(
             val share = (high.first - low.first) / piece.length
             rootsOfRate(low, high, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate)
         }
+    }
+
+    /**
+     * The places strictly between [from] and [to] that split the curve into stretches each crossing a plane, of
+     * [normal] and signed distance [offset], at most once: the extremes along [normal] of the pieces the plane may pass,
+     * and those pieces' ends. A piece lies within [errorBound] of its chord, so one whose chord keeps further than that to
+     * one side of the plane has no point on it, and no extreme of it matters: the stretch it lies in keeps to that side.
+     */
+    internal fun stopsAcross(normal: Vec3, offset: (Vec3) -> Double, from: Double, to: Double): List<Double> {
+        if (from >= to) return emptyList()
+        val reach = errorBound * (abs(normal.x) + abs(normal.y) + abs(normal.z))
+        val along = listOf(first, second).filterIsInstance<Plane>().minOfOrNull { (it.frame.z cross normal).length / normal.length } ?: 1.0
+        val rate = { t: Double -> derivative(t).normalized() dot normal }
+        val shifts = trace.period?.let { period -> floor(from / period).let { turns -> listOf(turns * period, (turns + 1) * period) } }
+            ?: listOf(0.0)
+        val stops = shifts.flatMap { shift ->
+            trace.pieces.filter { it.to + shift > from && it.from + shift < to }.flatMap { piece ->
+                val (before, after) = offset(piece.start.point) to offset(piece.end.point)
+                if (min(before, after) > reach || max(before, after) < -reach) return@flatMap emptyList()
+                val low = maxOf(piece.from + shift, from)
+                val high = minOf(piece.to + shift, to)
+                val lowRate = if (low > piece.from + shift) rate(low) else piece.start.tangent dot normal
+                val highRate = if (high < piece.to + shift) rate(high) else piece.end.tangent dot normal
+                val share = (high - low) / piece.length
+                val turns = if (along == 0.0) {
+                    emptyList()
+                } else {
+                    rootsOfRate(low to lowRate, high to highRate, piece.bend * along * share, piece.length * share * ARC_PER_CHORD, rate)
+                }
+                listOf(low) + turns + high
+            }
+        }
+        return stops.filter { it > from && it < to }.distinct().sorted()
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
@@ -290,6 +329,7 @@ class IntersectionCurve internal constructor(
         /** How many points' parameters are kept: a point's distance and normal, and the point stepped to after it. */
         const val FEET = 2
         const val FOUND_SLOT_BITS = 6
+        const val EXTREMES_SLOT_BITS = 5
 
         /** What a piece's slot of [starts] holds where its start has no parameters. */
         val NO_START = Any()
@@ -582,7 +622,7 @@ internal class Trace private constructor(internal val numbers: TraceNumbers) {
     fun pieceAt(at: Double): TracePiece = numbers.pieceIndexAt(at).let { TracePiece(numbers, it, numbers.next(it)) }
 
     /** The chords' boxes, so the pieces near a point are found without reading every one. */
-    private val chords: BoxTree by lazy {
+    internal val chords: BoxTree by lazy {
         BoxTree(List(numbers.pieceCount) { Aabb.of(listOf(numbers.point(it), numbers.point(numbers.next(it)))) })
     }
 
@@ -626,6 +666,10 @@ internal object TraceWork {
     /** How many times a point has been measured against a chord. */
     var chordsRead: Long = 0L
 }
+
+/** The distance from [p] to the nearest chord: the trace's own points lie no further than its error bound off their chords. */
+internal fun Trace.chordsDistance(p: Vec3): Double =
+    chords.nearest(p) { pieces[it].chordDistance(p) }?.let { pieces[it].chordDistance(p) } ?: Double.POSITIVE_INFINITY
 
 /** The sagitta of an arc of [curvature] over a chord of [length]. */
 internal fun sagitta(curvature: Double, length: Double): Double {

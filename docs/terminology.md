@@ -274,6 +274,12 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   it, or leaves it **Automatic**, the method what is picked places. Never "way", "variant", "mode", "type" in a label.
 - **heads-up question**: a question asked in the heads-up place, each answer with its underlined letter. Never
   "dialog", "popup", "prompt".
+- **file picker**: where dittoCAD asks for a file or a folder, drawn in its own window; one for opening, saving,
+  exporting, importing and choosing a folder. Never "dialog", "file browser", "explorer", "chooser" in a label.
+- **location**: where a file or folder is on the computer (`D:\parts\lid.step`), as the file picker's location
+  shows it and takes it typed or pasted. Never "path", which is what a sweep follows, nor "address".
+- **places**: the side of the file picker: home and its usual folders, the drives, network drives and volumes.
+- **Choose folder**: the file picker's main button when it asks for a folder. Never "Select folder", "Pick folder".
 - **shortcut**: the keys that run a command, changed on the **Shortcuts** page of the settings. Never "keybinding",
   "hotkey", "key binding" in a label (those words still find the page by search).
 - **quicklist**: one word; a list of commands the user puts together, opened by its own shortcut as the palette with

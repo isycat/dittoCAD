@@ -41,6 +41,16 @@ fun Datum.ties(part: PartId, geometry: DatumGeometry, bodies: Map<BodyId, Body>)
     }
     is Datum.Centroid -> listOf(Tie(HandleNames.LOCATION, Anchor.Centroid(part, faces)))
     is Datum.Through -> throughTies(part, this)
+    else -> frozenTies(this)
+}
+
+/**
+ * A plane or a line made in numbers from nothing stands as a plain one, held by nothing; null for one written with a
+ * parameter, and for one read from a face or a plane.
+ */
+private fun frozenTies(datum: Datum): List<Tie>? = when (datum) {
+    is Datum.FixedLine -> emptyList<Tie>().takeIf { datum.from == null }
+    is Datum.Fixed -> emptyList<Tie>().takeIf { datum.plane.from == null && datum.origin.all { plainLength(it) != null } }
     else -> null
 }
 

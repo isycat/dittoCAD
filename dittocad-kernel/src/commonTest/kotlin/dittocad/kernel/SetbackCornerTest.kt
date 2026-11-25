@@ -3,12 +3,15 @@ package dittocad.kernel
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.geometry.SetbackPatch
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.topology.Body
+import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.transformed
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -92,5 +95,80 @@ class SetbackCornerTest {
         val coarse = abs(meshVolume(result) / volume - 1)
         val fine = abs(meshVolume(result, Tessellator(chordTolerance = 0.001)) / volume - 1)
         assertTrue(coarse < 2e-3 && fine < coarse / 4, "mesh volume off by $coarse, then $fine")
+    }
+
+    /** [three]'s fillets, of [radii] in turn, at the corner they meet at: set back, valid, smooth, unfolded, and meshed close to the exact volume. */
+    private fun assertSetBack(body: Body, three: List<Edge>, radii: List<Double>) {
+        val result = Blends.filletEach(body, three.zip(radii).toMap(), "f").orThrow()
+        val volume = checkedProperties(result).volume
+        val patch = result.faces.single { it.surface is SetbackPatch }
+        assertSmooth(result, patch)
+        assertUnfolded(patch.surface as SetbackPatch)
+        val coarse = abs(meshVolume(result) / volume - 1)
+        val fine = abs(meshVolume(result, Tessellator(chordTolerance = 0.001)) / volume - 1)
+        assertTrue(coarse < 2e-3 && fine < coarse / 4, "$radii: mesh volume off by $coarse, then $fine")
+        assertEquals(body.faces.size + 4, result.faces.size, "$radii: the faces, three fillets and the corner")
+    }
+
+    /**
+     * Three of a box's edges at a corner filleted with different radii, each its own throughout: the balls differ where
+     * they meet, so the corner is set back, for any mix of radii, two alike or all three different.
+     */
+    @Test
+    fun threeFilletsOfDifferentRadiiAtACornerMeetInASetBackPatch() {
+        val body = block()
+        val three = edge(body, "box.top", "box.side0") + edge(body, "box.top", "box.side1") + edge(body, "box.side0", "box.side1")
+        for (radii in listOf(
+            listOf(2.0, 3.0, 4.0),
+            listOf(4.0, 2.0, 3.0),
+            listOf(3.0, 4.0, 2.0),
+            listOf(2.0, 2.0, 3.0),
+            listOf(1.0, 3.0, 3.0),
+        )) {
+            assertSetBack(body, three, radii)
+        }
+    }
+
+    /** The same in a pocket's corner, the three fillets concave. */
+    @Test
+    fun threeConcaveFilletsOfDifferentRadiiInAPocketsCornerMeetInASetBackPatch() {
+        val pocketed = Booleans.subtract(block(), box(20.0, 12.0, 12.0, Vec3(10.0, 9.0, 10.0), "pocket")).orThrow()
+        val three = edge(pocketed, "pocket.bottom", "pocket.side0") + edge(pocketed, "pocket.bottom", "pocket.side1") +
+            edge(pocketed, "pocket.side0", "pocket.side1")
+        for (radii in listOf(listOf(1.0, 1.5, 2.0), listOf(2.0, 1.0, 1.0))) {
+            val result = Blends.filletEach(pocketed, three.zip(radii).toMap(), "f").orThrow()
+            assertTrue(checkedProperties(result).volume > checkedProperties(pocketed).volume, "concave fillets add material")
+            assertSetBack(pocketed, three, radii)
+        }
+    }
+
+    /**
+     * Every edge of a box, and of a box whose end is cut on a slant so its corners there are not square, filleted with
+     * radii taken in turn from a list: at each corner whose three radii differ the corner is set back, smooth and
+     * unfolded, and at each whose three are one it is a ball; the solid is valid and its mesh comes to its exact volume.
+     */
+    @Test
+    fun everyEdgeFilletedWithRadiiInTurnSetsBackEachCornerWhoseRadiiDiffer() {
+        val slant = box(100.0, 100.0, 200.0, Vec3(28.0, -10.0, -100.0), "cut")
+            .transformed(Transform.rotation(Vec3.Y, -0.4, Vec3(28.0, 0.0, 20.0)))
+        val slanted = Booleans.subtract(block(), slant).orThrow()
+        for (body in listOf(block(), slanted)) {
+            for (sizes in listOf(listOf(1.0, 2.0, 3.0), listOf(2.0, 1.5), listOf(1.0, 1.0, 2.0, 3.0, 1.5))) {
+                val radii = body.edges.withIndex().associate { (index, edge) -> edge to sizes[index % sizes.size] }
+                val result = Blends.filletEach(body, radii, "f").orThrow()
+                val volume = checkedProperties(result).volume
+                val corners = body.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct()
+                val mixed = corners.count { vertex ->
+                    body.edges.filter { it.startVertex === vertex || it.endVertex === vertex }.map(radii::getValue).distinct().size > 1
+                }
+                val patches = result.faces.filter { it.surface is SetbackPatch }
+                assertEquals(mixed, patches.size, "$sizes: a set-back patch at each corner whose radii differ")
+                patches.forEach { assertSmooth(result, it) }
+                patches.forEach { assertUnfolded(it.surface as SetbackPatch) }
+                val coarse = abs(meshVolume(result) / volume - 1)
+                val fine = abs(meshVolume(result, Tessellator(chordTolerance = 0.001)) / volume - 1)
+                assertTrue(coarse < 2e-3 && fine < coarse / 4, "$sizes: mesh volume off by $coarse, then $fine")
+            }
+        }
     }
 }

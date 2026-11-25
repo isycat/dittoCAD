@@ -7,6 +7,7 @@ import dittocad.kernel.construct.Profile
 import dittocad.kernel.construct.ProfileLoop
 import dittocad.kernel.construct.Segment
 import dittocad.kernel.construct.Solids
+import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Frame
@@ -67,20 +68,40 @@ class BlendRunsAcrossTest {
         assertTrue(made.edges.none { edge -> rounds.all { edge in it.edges } }, "the crease between the rounds lies under the fillet")
     }
 
+    /**
+     * The first round turned a little where it leaves the floor, as a file's two faces meant to run on smoothly meet at a
+     * crease where the system that wrote them fitted them: the ball cannot roll across onto the floor's tip, and the
+     * fillet is refused for that crease, not for whatever else was tried after.
+     */
+    @Test
+    fun aFilletIsRefusedForACreaseWhereARoundMeetsTheFloorItWouldRollAcross() {
+        val body = pocket(crease = CREASE)
+        assertEquals(emptyList(), BodyCheck.findings(body).map { it.message }, "the part")
+        val wall = wall(body)
+        val foot = wall.edges.filter { edge -> body.faces.any { it !== wall && edge in it.edges && it.surface is Cylinder } }
+        assertEquals(2, foot.size, "the wall's foot on each round")
+        val refused = Blends.fillet(body, foot, RADIUS, "f")
+        assertTrue(refused is Outcome.Failed, "refused")
+        val floor = body.faces.filter { face -> face.surface is Plane && face.edges.all { abs(it.midpoint.z) < 1e-9 } }.map { it.name }
+        assertTrue("crease" in refused.failure.message, "said for the crease: ${refused.failure.message}")
+        assertTrue(refused.failure.faces.any { it in floor }, "naming the floor $floor: ${refused.failure.faces}")
+    }
+
     private fun wall(body: Body) = body.faces.single { face ->
         face.surface is Plane && face.edges.all { abs((it.midpoint dot ACROSS) - AWAY) < 1e-9 }
     }
 
     /** The two rounded sides, each a profile swept along the line its round leaves the floor on, and the wall across their crease. */
-    private fun pocket(): Body {
+    private fun pocket(crease: Double = 0.0): Body {
+        val centre = Vec2(-FIRST * sin(crease), FIRST * cos(crease))
         val first = Profile(
             ProfileLoop.Path(
                 Vec2(FAR, -DEEP),
                 listOf(
                     Segment.LineTo(Vec2(FAR, 0.0)),
                     Segment.LineTo(Vec2(0.0, 0.0)),
-                    Segment.ArcTo(Vec2(-FIRST, FIRST), Vec2(0.0, FIRST), false),
-                    Segment.LineTo(Vec2(-FAR, FIRST)),
+                    Segment.ArcTo(centre - Vec2(FIRST, 0.0), centre, false),
+                    Segment.LineTo(Vec2(-FAR, centre.y)),
                     Segment.LineTo(Vec2(-FAR, -DEEP)),
                     Segment.LineTo(Vec2(FAR, -DEEP)),
                 ),
@@ -120,6 +141,9 @@ class BlendRunsAcrossTest {
         const val HIGH = 20.0
         const val THICK = 8.0
         const val TURN = 1.0471975511965976
+
+        // A turn where a round meets the floor, as a file's crease: a fifth of a degree.
+        const val CREASE = 3.5e-3
 
         // The wall stands across the crease, a little less than the fillet's radius from the floor's tip.
         const val AWAY = 1.5

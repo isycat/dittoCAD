@@ -170,11 +170,13 @@ class NormalFoot internal constructor(
     internal val reach: Double get() = edge.period ?: (stretch.endInclusive - stretch.start)
 
     /** Where the tangent's share along [axis] changes sign, bracketed between evenly spread parameters of the edge's reach. */
-    override fun extremes(axis: Vec3): List<Double> {
-        val rate = { t: Double -> derivative(t) dot axis }
-        val knots = List(EXTREME_SAMPLES + 1) { stretch.start + (stretch.endInclusive - stretch.start) * it / EXTREME_SAMPLES }
-        return knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
-    }
+    override fun extremes(axis: Vec3): List<Double> = sampledExtremes(listOf(axis), stretch, EXTREME_SAMPLES, ::derivative).single()
+
+    /** Those along each of [axes], as an edge's box asks: the tangent at each place sampled, a solved foot, measured once for all. */
+    override fun extremes(axes: List<Vec3>, from: Double, to: Double): List<Double> =
+        sampledExtremes(axes, stretch, EXTREME_SAMPLES, ::derivative).flatMap { along ->
+            along.map { t -> period?.let { wrapped(t, from, it) } ?: t }.filter { it > from && it < to }.sorted()
+        }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
         (
@@ -640,6 +642,26 @@ internal fun Curve.boxOver(range: ClosedFloatingPointRange<Double>): Aabb? = whe
     is ChordSide -> contact.boxOver(range)?.grown(lift)
     is IntersectionCurve -> boxOver(range)
     else -> null
+}
+
+/**
+ * For each of [axes], where the tangent's share along it changes sign, bracketed between [samples] + 1 evenly spread
+ * parameters of [range]: the tangent at each of those is measured once for all the axes, and placed between two of them
+ * by [monotoneRoot] from the shares already measured there.
+ */
+internal fun sampledExtremes(
+    axes: List<Vec3>,
+    range: ClosedFloatingPointRange<Double>,
+    samples: Int,
+    tangent: (Double) -> Vec3,
+): List<List<Double>> {
+    val knots = List(samples + 1) { range.start + (range.endInclusive - range.start) * it / samples }
+    val tangents = knots.map(tangent)
+    return axes.map { axis ->
+        val rates = tangents.map { it dot axis }
+        (1..samples).filter { (rates[it - 1] <= 0.0) != (rates[it] <= 0.0) }
+            .map { monotoneRoot({ t -> tangent(t) dot axis }, knots[it - 1], knots[it], rates[it - 1], rates[it]) }
+    }
 }
 
 /** The work ruled surfaces are asked for, counted the same on every machine. */

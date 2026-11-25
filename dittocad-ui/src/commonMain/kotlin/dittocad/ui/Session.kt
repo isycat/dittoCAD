@@ -15,6 +15,7 @@ import dittocad.exchange.sheet.SheetPicture
 import dittocad.kernel.check.areaMoments
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Transform
 import dittocad.kernel.mesh.BodyMesh
 import dittocad.kernel.mesh.Tessellator
 import dittocad.kernel.mesh.movedTo
@@ -48,7 +49,6 @@ import dittocad.model.evaluation.buildsOn
 import dittocad.model.evaluation.elementMaking
 import dittocad.model.evaluation.followingInstances
 import dittocad.model.evaluation.isMirrorImage
-import dittocad.model.evaluation.linksAcross
 import dittocad.model.evaluation.makerOf
 import dittocad.model.evaluation.solvedAs
 import dittocad.model.evaluation.sourceOf
@@ -1008,17 +1008,15 @@ class Session(
         val reading = TimeSource.Monotonic.markNow()
         evaluator.readAhead(next)
         val read = reading.elapsedNow()
-        val made = madeAsFeaturesMake(next, previous, dragging, shown)
         val mirrored = mirrorImages(next, previous, dragging, shown)
-        val parts = next.parts.mapNotNull { part -> (mirrored[part.id] ?: made[next.sourceOf(part.id)])?.let { part.id to it } }.toMap()
+        val (made, parts, placing) = next.madeAndPlaced(mirrored, unevaluated.evaluation, previous?.placing, shown) { placed, first ->
+            madeAsFeaturesMake(next, previous, dragging, shown, placed, first)
+        }
         val drawingsMade = next.drawings.filter { it.id in drawn }.associate { drawing ->
             val drawn = drawings.evaluate(drawing, parts[drawing.part]?.evaluation, Units.onModelOf(shown))
             val partName = next.parts.firstOrNull { it.id == drawing.part }?.name ?: drawing.part.value
             drawing.id to MadeDrawing(drawn, SheetLayout.picture(drawn, partName))
         }
-        // The parts placed here, with the evaluation, off the interface thread, and only where what the joints read changed.
-        val evaluationOf = { id: PartId -> parts[id]?.evaluation ?: unevaluated.evaluation }
-        val placing = JointPlacing.of(next, evaluationOf, previous?.placing, shown)
         val making = made.values.fold(read) { sum, part -> sum + part.making }
         return Evaluated(parts, start.elapsedNow(), drawingsMade, making, placing)
     }
@@ -1031,18 +1029,26 @@ class Session(
      * once however many instances stand for it; a part made reflected is made as its features make it only where a part
      * shows it so.
      */
-    private fun madeAsFeaturesMake(next: Document, previous: Evaluated?, dragging: Boolean, writes: Notation): Map<PartId, PartResult> {
+    private fun madeAsFeaturesMake(
+        next: Document,
+        previous: Evaluated?,
+        dragging: Boolean,
+        writes: Notation,
+        placed: ((PartId) -> Transform)? = null,
+        first: Map<PartId, PartResult> = emptyMap(),
+    ): Map<PartId, PartResult> {
         val shownAsMade = next.parts.filterNot { next.isMirrorImage(it.id) }.mapTo(HashSet()) { next.sourceOf(it.id) }
-        val made = LinkedHashMap<PartId, PartResult>()
-        next.inLinkOrder(next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }).forEach { (index, part) ->
-            val across = next.linksAcross(part.id) { made[it]?.evaluation }
+        return next.madeInLinkOrder(next.parts.withIndex().filter { it.value.link == null && it.value.id in shownAsMade }, placed) {
+                (index, part),
+                across,
+                made,
+            ->
             // Looked up by the id's text: each of a large file's parts was boxed to look up at each step of a drag.
-            val before = previous?.resultOf(part.id)
+            val before = made[part.id] ?: first[part.id] ?: previous?.resultOf(part.id)
             val kept = before?.takeIf { it.standsFor(next, part, dragging, across) }
                 ?.let { if ((it.part === part || it.part == part) && it.colours == index) it else reshown(it, part, index) }
-            made[part.id] = kept ?: evaluatePart(next, part, index, dragging, writes, before, across = across).also { partsEvaluated++ }
+            kept ?: evaluatePart(next, part, index, dragging, writes, before, across = across).also { partsEvaluated++ }
         }
-        return made
     }
 
     /**

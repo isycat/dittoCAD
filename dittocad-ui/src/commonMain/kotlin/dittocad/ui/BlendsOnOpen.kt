@@ -20,7 +20,7 @@ internal fun Session.blendsAsFeatures(told: (String) -> Unit) {
     val finding = BlendFinding(document)
     if (finding.done) return
     val said = mutableListOf<String>()
-    val ended = { if (said.isNotEmpty()) told(said.joinToString("; ")) }
+    val ended = { if (said.isNotEmpty()) told(blendNote(said)) }
 
     // One solid behind after another while the document is as the last one left it.
     fun findOn(read: Document) {
@@ -33,4 +33,13 @@ internal fun Session.blendsAsFeatures(told: (String) -> Unit) {
     }
     // Once the opening is taken in: a solid's fillets found before would supersede its evaluation.
     whenOpened { findOn(document) }
+}
+
+/** The most solids' notes one notice carries; a file of many solids would otherwise cover the viewport with it. */
+private const val NOTE_SOLIDS = 3
+
+/** [said], each solid's note, as one notice: the first few in full and a count of the rest. */
+internal fun blendNote(said: List<String>): String {
+    val rest = said.size - NOTE_SOLIDS
+    return said.take(NOTE_SOLIDS).joinToString("; ") + if (rest > 0) "; and $rest more left as the file has them" else ""
 }

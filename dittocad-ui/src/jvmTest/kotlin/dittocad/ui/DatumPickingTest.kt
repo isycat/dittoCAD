@@ -23,6 +23,7 @@ import dittocad.model.document.Datum
 import dittocad.model.document.Direction
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.point
@@ -153,10 +154,10 @@ class DatumPickingTest {
         sample.applyTool()
         waitForIdle()
         val line = sample.part.features.last()
-        assertEquals(Datum.Line(origin = listOf("0 mm", "0 mm", "20 mm")), (line.definition as ConstructionFeature).datum)
+        val through = assertIs<Datum.Line>((line.definition as ConstructionFeature).datum, "a plain line")
+        assertEquals(DatumGeometry.Line(Vec3(0.0, 0.0, 20.0), Vec3.Z), sample.evaluation.datums[line.id], "through the corner")
         // A ray is a line whose Runs is one way (owner report 608).
-        val ray = Datum.Line(origin = listOf("0 mm", "0 mm", "20 mm"), runs = Direction.ALONG)
-        sample.update(line.id) { it.copy(definition = ConstructionFeature(ray)) }
+        sample.update(line.id) { it.copy(definition = ConstructionFeature(through.copy(runs = Direction.ALONG))) }
         assertEquals(DatumGeometry.Line(Vec3(0.0, 0.0, 20.0), Vec3.Z, ray = true), sample.evaluation.datums[line.id])
         // A corner picked: a point there.
         sample.view.select(Selection.Vertices(listOf(VertexKey("F1", corner, emptySet()))))
@@ -166,8 +167,9 @@ class DatumPickingTest {
         onNode(hasContentDescription("Point at vertex", substring = true) and hasAnyAncestor(hasTestTag(ACTION_BAR))).performClick()
         waitForIdle()
         // Linked to the faces meeting at the corner, so it follows the corner as edits move it (owner, 2026-11-20).
-        val point = assertIs<Datum.Between>((sample.part.features.last().definition as ConstructionFeature).datum)
-        val anchor = assertIs<Anchor.Corner>(point.ends.single())
+        val point = sample.part.features.last()
+        assertIs<Datum.Point>((point.definition as ConstructionFeature).datum, "a plain point")
+        val anchor = assertIs<Anchor.Corner>(sample.document.snapLinks.single { it.handle.of == HandleOwner.Feature(point.id) }.to)
         assertEquals(listOf(0.0, 0.0, 20.0), anchor.near)
         assertTrue(checkNotNull(anchor.point(sample.evaluation.bodies)).distanceTo(Vec3(0.0, 0.0, 20.0)) < 1e-9, "found at the corner")
         assertEquals(Selection.Feature(sample.part.features.last().id), sample.view.selection, "the new point is selected")

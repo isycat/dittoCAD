@@ -231,6 +231,46 @@ class RuledRailWorkTest {
         assertTrue(asked <= SIDE_FACE_FEET * STEPS, "$STEPS points' parameters on the side's face solved the cuts $asked times")
     }
 
+    /**
+     * A flat face standing across the rim at one side meets the cut along the upright only there: the cut is asked its
+     * distance from the face only where its edge, grown by the chamfer's distance, comes near the face.
+     */
+    @Test
+    fun aCutMeetingAFlatFaceAtOneSideIsSolvedOnlyNearIt() {
+        val across = Plane(Frame(Vec3(RADIUS - DISTANCE / 2, 0.0, 0.0), Vec3.Y, Vec3.Z))
+        var met: CurveContact? = null
+        val asked = feet { met = curveSurfaceContact(onUpright, 0.0, 2 * PI, across, Tolerance.DEFAULT) }
+        assertEquals(2, met?.parameters?.size, "the cut crosses the face twice")
+        assertTrue(asked <= FLAT_FEET, "a flat face across the cut solved it $asked times")
+    }
+
+    /** A cut's box measures the tangent at each place it is sampled at once for all three axes: each is a solved foot. */
+    @Test
+    fun aCutsBoxMeasuresEachTangentOnceForAllAxes() {
+        val axes = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+        val single = axes.map { axis -> rates { onTop.extremes(axis, 0.1, 6.0) } }
+        var all: List<Double> = emptyList()
+        val together = rates { all = onTop.extremes(axes, 0.1, 6.0) }
+        assertEquals(axes.flatMap { onTop.extremes(it, 0.1, 6.0) }, all)
+        assertTrue(together <= single.sum() - 2 * BOX_TANGENTS, "three axes together took $together tangents, alone ${single.sum()}")
+    }
+
+    /** As [aCutsBoxMeasuresEachTangentOnceForAllAxes], along a cutter's side standing on the cut. */
+    @Test
+    fun aCuttersSideBoxMeasuresEachTangentOnceForAllAxes() {
+        val axes = listOf(Vec3.X, Vec3.Y, Vec3.Z)
+        val single = axes.map { axis -> rates { side.extremes(axis, 0.1, 6.0) } }
+        var all: List<Double> = emptyList()
+        val together = rates { all = side.extremes(axes, 0.1, 6.0) }
+        assertEquals(axes.flatMap { side.extremes(it, 0.1, 6.0) }, all)
+        assertTrue(together <= single.sum() - 2 * BOX_TANGENTS, "three axes together took $together tangents, alone ${single.sum()}")
+    }
+
+    private fun rates(work: () -> Unit): Long = RuledWork.rates.let { before ->
+        work()
+        RuledWork.rates - before
+    }
+
     private companion object {
         const val RADIUS = 6.0
         const val DISTANCE = 1.5
@@ -275,5 +315,11 @@ class RuledRailWorkTest {
 
         /** 320 measured for 40 points; 626 before, each start found the far curve's nearest by its own search. */
         const val SIDE_FACE_FEET = 10L
+
+        /** Feet solved where a flat face meets the cut at one side: 74 asking at every place sampled, 39 near the face only. */
+        const val FLAT_FEET = 45L
+
+        /** Places a curve's tangent is sampled at for its extremes. */
+        const val BOX_TANGENTS = 128L
     }
 }

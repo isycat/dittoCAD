@@ -21,14 +21,17 @@ own, `Model: <name>`, and `tools/check-model-rules.sh` refuses the push without 
   and no element for a dependency.
 - **Model: hierarchy.** The hierarchy of elements is not a timeline or a history. Its order follows dependencies and
   priority, never the order things were done.
-- **Model: non-destructive.** Everything stays editable. A file from an older format opens and builds as it did, each
-  retired kind migrated into what it is now.
+- **Model: non-destructive.** Everything stays editable.
+- **Older files.** Until the app is launched, files of older formats need not open. When the format changes, rewrite
+  the files in the repository (samples, test files, fixtures) into the current form instead of adding code that
+  converts older files on open.
 - **Model: closed kinds.** The stored kinds and the element kinds are a closed set (`ElementKindsTest`,
   `ObjectModelTest`). Adding, removing or renaming one needs the owner's explicit approval first.
 - **Model: plain words.** Docs, comments, tests and commit messages state plain rules. No chat messages or quotes are
   put in git.
 
-These rules apply to every change, by people and agents alike. The manifesto
+These rules apply to every change, by people and agents alike. The principles
+(in [README.md](README.md)) are the short rules every change follows; read them first. The manifesto
 ([docs/dittoCAD-MANIFESTO.md](docs/dittoCAD-MANIFESTO.md)) defines what dittoCAD is; the plan
 ([docs/implementation-plan.md](docs/implementation-plan.md)) records what is proven, what is an experiment and what is
 still an assumption. Review each change against both before committing.
@@ -70,11 +73,24 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
 - No incumbent geometry kernel underneath. A library joins only after its licence is recorded in
   [docs/assets-review.md](docs/assets-review.md).
 
+## Change isolation
+
+- Work done for an edit or a check is limited to what the dependency graph says changed. Nothing walks every element,
+  part, body or pair of a document for an edit, and no cache is keyed on a whole document, part or list: results are
+  kept per element, composite, combination and pair of parts, keyed on exactly what each reads, and an edit invalidates
+  only what reads what it changed.
+- Work-count tests hold it: the same edit made in a small and a large document does the same work in both
+  (evaluations, Booleans, meshes, pairs looked at, bytes allocated), counted, never timed.
+
 ## Tests
 
 - Every claim in the plan's Proven column has a test that executes it; a claim without one moves to Experimental.
 - Tests run the real code path and check results (volumes, names, orders, pixels), not implementation details.
 - No regression is acceptable: before a commit, re-run everything the change can affect.
+- **A failing test is never dismissed.** Never as "not mine", "pre-existing" or "needs a GPU". Pull dev head and run it
+  again; then fix it, or report it to the coordinator with its cause.
+- Tests that draw need a GPU adapter. Where there is none, as in a cloud container, install the software one first
+  (`apt-get install -y mesa-vulkan-drivers`) so they run instead of being skipped.
 - Every check is headless or off-screen: no windows, no mouse or keyboard driving.
 - **The pointer's rate never adds work.** A mouse reporting 40,000 times a second costs what one reporting 500 does.
   In the exe every pointer move and wheel turn passes the pointer pace (`PointerPace`, installed once for every window
@@ -131,6 +147,12 @@ browser. Every word a user reads follows [docs/terminology.md](docs/terminology.
   `git submodule update` before `git add -A`, or the old pointer is staged back.
 - Merge work branches into `dev`, and push `dev` and work branches, without asking once their commits pass: fetch
   first, fast-forward only, never force. `main` changes only when the owner asks.
+- Once a branch's work is on `dev` (merged, cherry-picked or squashed), the thread that made it deletes that branch on
+  GitHub and locally, and its worktree. Probe, experiment, check and backup branches are never pushed: they stay
+  local and are deleted when the thread ends. A branch that is not worth landing is dropped with a line in
+  `docs/branch-triage.md`.
+- `dev2` is a protected backup of `dev`, kept for reference only. It is never deleted, never pushed to, never merged
+  into, and never checked out for work.
 
 ## Reports
 

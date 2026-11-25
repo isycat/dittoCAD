@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -116,6 +117,16 @@ interface DocumentFiles {
 
     /** The file at the web address [url], to open as a part's file; fails with why where it cannot be fetched. */
     suspend fun fetch(url: String): OpenedFile = throw FileFailure("dittoCAD here cannot open files from web addresses")
+
+    /** Whether the platform's file picker, drawn in the window, is open now. */
+    val picking: Boolean get() = false
+
+    /** Does [action] in the open file picker; nothing where none is open. */
+    fun pickerAction(action: PickerAction) = Unit
+
+    /** The file picker over the window while it asks; nothing where the platform asks in its own way, as a browser does. */
+    @Composable
+    fun Picker() = Unit
 }
 
 /** Files the platform can find again by their place, as the desktop's are: recent files, and saving where a part came from. */

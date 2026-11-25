@@ -11,6 +11,7 @@ import dittocad.model.evaluation.DatumGeometry
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -94,6 +95,19 @@ class ConstructionTiesTest {
         val now = geometry(line) as DatumGeometry.Line
         assertTrue(abs(abs(now.direction.normalized() dot Vec3.X) - 1) <= NEAR, "along the turned line: ${now.direction}")
         assertTrue(((Vec3(30.0, 20.0, 40.0) - now.origin) cross now.direction).length <= NEAR, "through the moved point")
+    }
+
+    @Test
+    fun aPlaneOffsetFromAConstructionPlaneFollowsItAtItsOffset() {
+        val plane = made(HoldTools.PLANE_OFFSET, high)
+        val made = session.part.feature(plane).definition as ConstructionFeature
+        assertTrue(made.datum is Datum.Plane, "a plain plane: ${made.datum}")
+        val out = assertNotNull(session.document.leadingLink(session.active, plane), "its offset on the link")
+        session.changeDocument(session.document.withOffset(out, "15 mm"))
+        moving(high, Datum.Plane(SketchPlane.XZ, listOf("0 mm", "20 mm", "0 mm")))
+        val frame = (geometry(plane) as DatumGeometry.Plane).frame
+        assertTrue(abs(abs(frame.z.normalized() dot Vec3.Y) - 1) <= NEAR, "facing as the turned plane: ${frame.z}")
+        assertEquals(15.0, abs(frame.origin.y - 20.0), NEAR, "15 mm out from it: ${frame.origin}")
     }
 
     @Test

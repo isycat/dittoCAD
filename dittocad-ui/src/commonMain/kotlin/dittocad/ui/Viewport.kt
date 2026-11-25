@@ -604,6 +604,7 @@ private class ViewportGestures(private val session: Session, private val picture
      * so the pointer's event rate costs nothing.
      */
     fun on(scope: PointerSteps, step: PointerStep) {
+        ViewportTrace.saw(step.kind, step.consumed, held != null, dragging)
         configuration = scope.viewConfiguration
         lastAt = step.uptimeMillis
         val at = step.position
@@ -624,7 +625,7 @@ private class ViewportGestures(private val session: Session, private val picture
                 pressed(buttonOf(step), at)
             }
             // Coming onto the model from over a panel is a move onto it; one a handle took is over the handle.
-            StepKind.MOVE, StepKind.ENTER -> moved(at, scope.viewConfiguration.touchSlop, scope.size.height, step.consumed)
+            StepKind.MOVE, StepKind.ENTER -> moved(at, scope.dragSlop(step.type), scope.size.height, step.consumed)
             StepKind.RELEASE -> held?.takeIf { step.button == null || it == step.button }?.let { button ->
                 released(button, at, step.keyboardModifiers.addsToSelection, step.uptimeMillis, scope.viewConfiguration)
             }
@@ -689,11 +690,17 @@ private class ViewportGestures(private val session: Session, private val picture
 
     /**
      * The pointer moved to [at], once a frame at most: where it is, what it is over and what it drags follow it, a drag
-     * moving by all the pointer went since the frame before.
+     * moving by all the pointer went since the frame before. A turn of the view starts from nothing where the pointer
+     * left the [slop] about where it was pressed, however far past it the frame's moves took it: the way within the
+     * slop never turns it.
      */
     private fun moved(at: Offset, slop: Float, height: Int, onHandle: Boolean) {
         val button = held
-        if (button != null && !dragging && (at - start).getDistance() > slop) dragging = true
+        val away = (at - start).getDistance()
+        if (button != null && !dragging && away > slop) {
+            dragging = true
+            if (button == PointerButton.Primary) last = start + (at - start) * (slop / away)
+        }
         session.view.pointer = at
         when {
             // Over a handle, the model under it is not what the pointer is on.
@@ -1652,3 +1659,31 @@ private fun nearestOnEdge(edge: dittocad.kernel.topology.Edge, ray: dittocad.vie
     val t = if (across < 1e-12) 0.0 else (b * (w dot ray.direction) - (w dot u)) / across
     return start + u * t.coerceIn(0.0, length)
 }
+
+/**
+ * The last steps of the pointer the viewport was handed, with what it held as each came: what a check that drove a drag
+ * says when the drag did nothing, so the next look starts from what the viewport saw. Kept in fixed slots, nothing made.
+ */
+object ViewportTrace {
+    private val kinds = IntArray(TRACE_STEPS)
+    private val flags = IntArray(TRACE_STEPS)
+    private var next = 0
+
+    internal fun saw(kind: StepKind, consumed: Boolean, holding: Boolean, dragging: Boolean) {
+        kinds[next % TRACE_STEPS] = kind.ordinal
+        flags[next % TRACE_STEPS] = (if (consumed) TAKEN else 0) or (if (holding) HOLDING else 0) or (if (dragging) DRAGGING else 0)
+        next++
+    }
+
+    /** The steps handed last, oldest first, each with what was taken (c), held (h) or dragged (d) as it came. */
+    fun last(): String = (maxOf(0, next - TRACE_STEPS) until next).joinToString(" ") { at ->
+        val flag = flags[at % TRACE_STEPS]
+        StepKind.entries[kinds[at % TRACE_STEPS]].name + listOf("c" to TAKEN, "h" to HOLDING, "d" to DRAGGING)
+            .filter { (_, bit) -> flag and bit != 0 }.joinToString("") { it.first }.let { if (it.isEmpty()) "" else "/$it" }
+    }
+}
+
+private const val TRACE_STEPS = 24
+private const val TAKEN = 1
+private const val HOLDING = 2
+private const val DRAGGING = 4

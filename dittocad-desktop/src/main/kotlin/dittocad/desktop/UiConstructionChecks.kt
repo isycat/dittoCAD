@@ -5,10 +5,11 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
-import dittocad.model.document.Datum
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.ui.Commands
 import dittocad.ui.Selection
@@ -33,26 +34,14 @@ internal fun UiRun.constructionFollows(): String {
         val top = bodyOf(session, box).faces.single { it.name == FaceName("$maker.$TOP") }
         Selection.Faces(listOf(FaceKey(box.value, top)))
     }
-    if (datumOf(
-            session,
-            plane,
-        ) !is Datum.OnFace
-    ) {
-        fail("$name: Plane on face made ${datumOf(session, plane)}, not a plane linked to the top")
-    }
+    if (!tied(session, plane)) fail("$name: Plane on face made ${datumOf(session, plane)}, not a plane linked to the top")
     val point = made(session, Commands.POINT_AT_MIDPOINT, "Point at midpoint") {
         val faces = setOf(FaceName("$maker.$TOP"), FaceName("$maker.$SIDE"))
         val (a, b) = faces.toList()
         val edge = Blends.edgesBetween(bodyOf(session, box), a, b).singleOrNull() ?: fail("$name: no single edge between the top and $SIDE")
         Selection.Edges(listOf(EdgeKey(box.value, edge, faces)))
     }
-    if (datumOf(
-            session,
-            point,
-        ) !is Datum.Between
-    ) {
-        fail("$name: Point at midpoint made ${datumOf(session, point)}, not a point linked to the edge")
-    }
+    if (!tied(session, point)) fail("$name: Point at midpoint made ${datumOf(session, point)}, not a point linked to the edge")
     followed(session, box, plane, point, "made")
     step("the box made 10 mm taller and 20 mm longer") {
         session.changeDocument(
@@ -82,8 +71,12 @@ private fun UiRun.made(session: Session, command: String, what: String, pick: ()
     return step("the $what") { session.part.features.last().id }
 }
 
-private fun UiRun.datumOf(session: Session, feature: FeatureId) =
+internal fun UiRun.datumOf(session: Session, feature: FeatureId) =
     step("the datum") { (session.part.feature(feature).definition as? ConstructionFeature)?.datum }
+
+/** Whether a link holds [feature], construction tied to what it was made from. */
+internal fun UiRun.tied(session: Session, feature: FeatureId): Boolean =
+    step("the links") { session.document.snapLinksOf(session.active, HandleOwner.Feature(feature)).isNotEmpty() }
 
 /** Fails unless [plane] lies in [box]'s top and [point] is at the middle of the top edge on [SIDE], as they stand [stage]. */
 private fun UiRun.followed(session: Session, box: BodyId, plane: FeatureId, point: FeatureId, stage: String) {

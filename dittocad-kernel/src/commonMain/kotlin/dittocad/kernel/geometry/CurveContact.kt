@@ -2,6 +2,7 @@ package dittocad.kernel.geometry
 
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.math.Aabb
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import kotlin.math.PI
@@ -206,7 +207,7 @@ private fun certifiedRoots(
     return met.joined().flatMap { run ->
         when (run) {
             is Met.Root -> listOf(run.t)
-            is Met.Near -> stretchOf(run, breaks, point, distance, tolerance) ?: contactOf(run, distance, slope)
+            is Met.Near -> stretchOf(run, breaks, point, distance, tolerance) ?: contactOf(run, breaks, distance, slope)
         }
     }.fold(emptyList()) { kept, root -> if (kept.isNotEmpty() && root - kept.last() <= 0.0) kept else kept + root }
 }
@@ -264,13 +265,19 @@ private fun stretchOf(
  * The contact a [run] of spans near the surface stands for, one where the curve comes onto the surface and leaves it
  * at places within [TOUCH_REACH] tolerances of each other. Where the curve turns towards the surface and away again
  * along it, it touches, at the turn: where its slope to the surface is nought. Where it does not turn, it crosses where
- * its distance changes sign, or comes nearest at the end of the run nearer the surface.
+ * its distance changes sign, or comes nearest at the end of the run nearer the surface. A run from the curve's own end,
+ * first or last of [breaks], meets the surface at that end, where it lies within the tolerance: a curve on a round that
+ * ends where the round runs smoothly into a plane touches the plane there, its distance from it growing as the square of
+ * the way along, and a sign that rounding gives that distance placed the touch a tenth of a micron along the curve, a
+ * vertex of its own beside the corner.
  */
-private fun contactOf(run: Met.Near, distance: (Double) -> Double, slope: (Double) -> Double): List<Double> {
+private fun contactOf(run: Met.Near, breaks: List<Double>, distance: (Double) -> Double, slope: (Double) -> Double): List<Double> {
     val (from, to) = run.from to run.to
     val (g0, g1) = distance(from) to distance(to)
     return listOf(
         when {
+            from == breaks.first() && abs(g0) <= abs(g1) -> from
+            to == breaks.last() && abs(g1) <= abs(g0) -> to
             (slope(from) > 0.0) != (slope(to) > 0.0) -> monotoneRoot(slope, from, to)
             (g0 <= 0.0) != (g1 <= 0.0) -> monotoneRoot(distance, from, to)
             abs(g0) <= abs(g1) -> from
@@ -457,7 +464,10 @@ private fun squareCircleCylinderRoots(circle: Circle, cylinder: Cylinder, tolera
  */
 private fun numericRoots(curve: Curve, start: Double, end: Double, surface: Surface, tolerance: Tolerance): List<Double> {
     val along = AlongSurface(surface, tolerance)
-    val distance = { t: Double -> along.signedDistance(curve.point(t)) }
+    val distance = { t: Double ->
+        CurveContactWork.distances += 1
+        along.signedDistance(curve.point(t))
+    }
     val rate = { t: Double -> surface.gradient(curve.point(t)) dot curve.derivative(t) }
     if (curve !is BSplineCurve && (end - start) / TWO_PI * ROOT_SAMPLES_PER_TURN > ROOT_SAMPLES_MOST) {
         fail(
@@ -636,7 +646,7 @@ private fun rootsBetween(
  * all along. Past its border a surface with one is no surface, and a root of its slope carried on out there is none.
  */
 private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, tolerance: Tolerance): List<Int> {
-    val speed = curve.speedLimit() ?: return knots.indices.toList().dropLast(1)
+    val speed = curve.speedLimit() ?: return boxedNearSpans(curve, knots, surface, tolerance) ?: knots.indices.toList().dropLast(1)
     // The first knot after the one at a place that the curve may have reached the surface by, from how clear of it that one lies.
     val reached = { at: Int ->
         val clear = (surface.clearance(curve.point(knots[at])) - tolerance.linear) / speed
@@ -646,6 +656,54 @@ private fun nearSpans(curve: Curve, knots: List<Double>, surface: Surface, toler
         max(next - 1, at + 1).takeIf { it < knots.lastIndex }?.let { it to reached(it) }
     }
         .filter { (at, next) -> next == at + 1 }.map { it.first }.toList()
+}
+
+/**
+ * The spans between consecutive [knots] along a curve with no speed of its own that [surface] may come within the
+ * tolerance of, where the curve tells a box it keeps within over a stretch ([boxOver]), as a chamfer's cut does from its
+ * edge's: a stretch whose box keeps clear of the surface is passed over whole, else halved, down to single spans. Each
+ * point of a cut asked for is a foot solved for, and along a rim most of them lie far from the flat face it is asked about.
+ * Null where the curve tells no box, or the surface no clearance.
+ */
+private fun boxedNearSpans(curve: Curve, knots: List<Double>, surface: Surface, tolerance: Tolerance): List<Int>? {
+    if (knots.size < 2 || !surface.clears) return null
+    val near = ArrayList<Int>()
+    fun visit(from: Int, to: Int) {
+        val box = curve.boxOver(knots[from]..knots[to])
+        if (box == null) {
+            for (span in from until to) near.add(span)
+            return
+        }
+        if (surface.clearOf(box) > tolerance.linear) return
+        if (to - from == 1) {
+            near.add(from)
+            return
+        }
+        val middle = (from + to) / 2
+        visit(from, middle)
+        visit(middle, to)
+    }
+    visit(0, knots.lastIndex)
+    return near
+}
+
+/** Whether [Surface.clearance] tells how clear of this surface a point lies, so [clearOf] a box. */
+private val Surface.clears: Boolean get() = this is Plane || this is Cylinder || this is Sphere || this is Torus
+
+/**
+ * A distance within which no point of [this] surface lies of any point of [box]: a plane's, the box's corners' least
+ * distance from it on the side its middle lies, nought where the plane passes through it; another's, its clearance from the
+ * box's middle less half the box's diagonal.
+ */
+private fun Surface.clearOf(box: Aabb): Double {
+    val middle = (box.min + box.max) * 0.5
+    val half = (box.max - box.min) * 0.5
+    if (this is Plane) {
+        val normal = frame.z
+        val reach = abs(normal.x) * half.x + abs(normal.y) * half.y + abs(normal.z) * half.z
+        return max(abs(signedDistance(middle)) - reach, 0.0)
+    }
+    return max(clearance(middle) - half.length, 0.0)
 }
 
 /**
@@ -659,7 +717,31 @@ private fun Surface.clearance(p: Vec3): Double = when (this) {
     // Each of its points lies the distance from one of its base's.
     is OffsetSurface -> maxOf(base.clearance(p) - abs(distance), 0.0)
     is Ruled -> clearance(p)
+    // Each of its points lies the radius from a point of its spine, which lies no nearer [p] than the spine's least distance.
+    is Pipe -> if (varies) 0.0 else spine.distanceFloor(p)?.let { maxOf(it - radius, 0.0) } ?: 0.0
     else -> 0.0
+}
+
+/**
+ * A distance within which no point of [this] curve, the whole of it, lies of [p]: a line's and a circle's distance, a
+ * traced curve's from its chords, and an ellipse's from its height off the ellipse's plane and a gap in the plane. The
+ * ellipse lies in the ring between its two radii; and a point in the plane lies on the ellipse scaled by some s about its
+ * centre, which holds the disc of the minor radius: the ellipse grown by (s − 1) times that radius lies within the
+ * scaled one, and shrunk by (1 − s) times it holds it, so the point lies at least |s − 1| times the minor radius off it.
+ * Null for any other curve.
+ */
+private fun Curve.distanceFloor(p: Vec3): Double? = when (this) {
+    is Line -> (p - origin).let { offset -> (offset - direction * ((offset dot direction) / (direction dot direction))).length }
+    is Circle -> frame.toLocal(p).let { local -> hypot(local.z, hypot(local.x, local.y) - radius) }
+    is Ellipse -> frame.toLocal(p).let { local ->
+        val out = hypot(local.x, local.y)
+        val least = min(major, minor)
+        val scale = hypot(local.x / major, local.y / minor)
+        hypot(local.z, maxOf(out - max(major, minor), least - out, abs(scale - 1.0) * least))
+    }
+    // Each point of a traced curve lies within its error bound of one of its chords.
+    is IntersectionCurve -> trace.chordsDistance(p) - trace.errorBound
+    else -> null
 }
 
 /** The furthest the curve's point moves to a unit of its parameter, where one number says it. */
@@ -690,6 +772,12 @@ private fun touchNear(rate: (Double) -> Double, found: Double, from: Double, to:
 
 private const val FIRST_BRACKET = 1e-9
 private const val BRACKET_GROWTH = 8.0
+
+/** The work searches along curves for where they meet surfaces take, counted the same on every machine. */
+object CurveContactWork {
+    /** How many times a curve's point was asked its distance from a surface in a search along it. */
+    var distances: Long = 0L
+}
 
 /** The span roots are sought over, and the [extremes] of the distance found within it. */
 private class Span(val start: Double, val end: Double, val extremes: Set<Double>)

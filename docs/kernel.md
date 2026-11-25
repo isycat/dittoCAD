@@ -264,9 +264,10 @@ with a Boolean:
   where the two faces' offsets meet.
 - Every face the blend touches is rebuilt with the blend's contact curve in place of the edge.
 - At each vertex a `Joint` says where each edge and contact now ends and what closes the corner: a mitre where two
-  blends meet, a sphere's patch where three fillets of one radius meet (`BallCorner`), a set-back patch where sizes
-  differ (`SetbackCorner`), the point three chamfers' surfaces share where they meet on curved faces or edges, each two
-  meeting in a ridge from where their contacts cross up to it (`ChamferApex`), a shared section where a blend runs on
+  blends meet, a sphere's patch where three fillets of one radius meet (`BallCorner`), a set-back patch where three
+  fillets on straight edges between planes differ in radius there, each of one radius or varying (`SetbackCorner`,
+  made where one blend gives its edges radii of their own, `Blends.filletEach`), the point three chamfers' surfaces
+  share where they meet on curved faces or edges, each two meeting in a ridge from where their contacts cross up to it (`ChamferApex`), a shared section where a blend runs on
   smoothly into the next (`SmoothRun`), a cut by the
   third face where a blend ends. Where that third face runs on smoothly from one of the blend's two, as a corner's round
   from a wall, the blend runs on past its edge's end until the round has cut it off (`Ending.cutEnd`); in an inside
@@ -531,6 +532,10 @@ this evaluation cheap and safe:
 - **Immutable bodies** let the evaluator keep each feature's result and reuse it while nothing it depends on has
   changed. An edit re-runs only the features downstream of it. The evaluator counts features computed, files read and
   orders worked out, and its tests check those counts for an edit, not the time it took.
+- **Change isolation.** The work an edit or a check does is limited to what the dependency graph says changed: an
+  element, composite, combination or pair of parts whose inputs are unchanged keeps its result, and nothing walks
+  the rest of the document to find that out. Editing one element linked to four in a document of 100,000 costs what
+  it would if the rest did not exist.
 - **Names** let a feature refer to a face made by another feature and still find it after an edit upstream.
 - **Outcomes** let a failed feature report what went wrong without stopping the evaluation of features that do not
   depend on it.

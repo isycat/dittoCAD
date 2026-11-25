@@ -70,6 +70,9 @@ class KeyHandlersTest {
         "ui/SettingsSearch.kt" to 1,
         // A field's focusing click: any key ends it; the key itself is left to the field, never taken.
         "ui/FocusClick.kt" to 1,
+        // The file picker: its keys come before the field in it that has the keyboard, read from the keymap; a field keeps
+        // only the keys it types and edits with.
+        "ui/FilePickerView.kt" to 1,
         // The desktop window hands its keys to the app's dispatcher.
         "desktop/Main.kt" to 3,
     )

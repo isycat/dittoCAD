@@ -23,8 +23,7 @@ private fun Session.upgradedOnOpen(): Document? = document.upgradeFrom?.let { fr
             part to emptyList()
         } else {
             val evaluation = resultOf(part.id).evaluation
-            val (linked, links) = Upgrades.linkingConstraints(Upgrades.of(part, evaluation, from), evaluation, from)
-            Upgrades.tyingConstruction(linked, evaluation, from).let { (tied, ties) -> tied to links + ties }
+            Upgrades.linkingConstraints(Upgrades.of(part, evaluation, from), evaluation, from)
         }
     }
     document.copy(upgradeFrom = null, parts = upgraded.map { it.first }, snapLinks = document.snapLinks + upgraded.flatMap { it.second })

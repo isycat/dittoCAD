@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** What the user should know about a tab: what happened, and whether it went wrong, which alone takes the error colour. */
@@ -58,7 +59,8 @@ class Notices {
 @Composable
 fun NoticeBanner(workspace: Workspace, tab: Tab, modifier: Modifier = Modifier) {
     val notice = workspace.notices.of(tab) ?: return
-    FloatingSurface(modifier.widthIn(max = NOTICE_WIDTH).testTag(NOTICE)) {
+    // It only tells: a press or drag on it, but for its close button, is the model's under it.
+    SeeThroughSurface(modifier.widthIn(max = NOTICE_WIDTH).testTag(NOTICE)) {
         NoticeLine(notice.text, notice.failed, emptyList(), Modifier.padding(start = 12.dp, end = 4.dp)) { workspace.notices.dismiss(tab) }
     }
 }
@@ -108,6 +110,9 @@ fun NoticeLine(
             text,
             style = MaterialTheme.typography.bodyMedium,
             color = if (failed) colors.error else colors.onSurface,
+            // Compact whatever it says: a notice of a file's every blend once stood 1100 pixels tall over the model.
+            maxLines = NOTICE_LINES,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp, vertical = 6.dp),
         )
         actions.forEach { action -> NoticeLink(action) }
@@ -136,6 +141,9 @@ private fun NoticeLink(action: NoticeAction) {
 const val NOTICE = "notice"
 
 private val NOTICE_WIDTH = 560.dp
+
+/** The most lines a notice's words take: what is longer ends in an ellipsis, so a notice stays compact. */
+internal const val NOTICE_LINES = 2
 private val NOTICE_HEIGHT = 36.dp
 private val NOTICE_ICON = 18.dp
 private const val DISABLED_ALPHA = 0.5f

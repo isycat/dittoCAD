@@ -14,6 +14,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.SnappedHandle
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.cornerAt
+import dittocad.model.evaluation.facePointAt
 import dittocad.model.evaluation.point
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,6 +55,28 @@ class LinkAgainTest {
         assertTrue((markerAt() - far).length <= WRITTEN, "brought there: ${markerAt()}")
         session.changeDocument(session.document.updatingPart(session.active) { it.withParameter("thickness", "26 mm") })
         assertTrue((markerAt() - Vec3(40.0, 30.0, 26.0)).length <= WRITTEN, "and follows it: ${markerAt()}")
+    }
+
+    @Test
+    fun aFacingIsLinkedAgainToTheFaceClicked() {
+        val (withPlane, plane) = made.first.adding("flat", ConstructionFeature(Datum.Plane()))
+        session.change(withPlane)
+        val top = session.evaluation.bodies.getValue(plate).faces.first { it.normalAt(Vec3(20.0, 15.0, 20.0)).z > 0.99 }
+        val facing = SnapLink(
+            SnappedHandle(session.active, HandleOwner.Feature(plane), listOf(HandleNames.FACING)),
+            assertNotNull(facePointAt(session.active, plate, top, Vec3(20.0, 15.0, 20.0), session.evaluation.bodies)),
+        )
+        session.changeDocument(session.document.copy(snapLinks = listOf(facing)))
+        session.linkAgain(facing)
+        assertEquals("Click what flat is to face", session.linkAgainPrompt(facing), "the heads-up names what waits")
+        val side = Vec3(40.0, 15.0, 10.0)
+        session.bringTo(
+            assertNotNull(session.view.reaching, "it waits for a click"),
+            Reach(side, Offset.Zero, 0.0, Snapped.FACE, free = true),
+        )
+        assertEquals(facing.handle, session.document.snapLinks.single().handle, "the same part, holding the same")
+        val normal = assertIs<DatumGeometry.Plane>(session.evaluation.datums[plane]).frame.z.normalized()
+        assertEquals(1.0, kotlin.math.abs(normal.x), 1e-6, "facing the side clicked: $normal")
     }
 
     private companion object {

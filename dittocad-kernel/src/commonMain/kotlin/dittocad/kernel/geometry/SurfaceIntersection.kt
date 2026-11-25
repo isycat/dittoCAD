@@ -36,7 +36,9 @@ sealed interface SurfaceIntersection {
 private val NO_CURVES = SurfaceIntersection.Curves(emptyList())
 
 /** The one curve along which two surfaces touch without crossing. */
-private fun touchingAlong(curve: Curve) = SurfaceIntersection.Curves(listOf(curve), touching = listOf(curve))
+private fun touchingAlong(curve: Curve) = touchingAlong(listOf(curve))
+
+private fun touchingAlong(curves: List<Curve>) = SurfaceIntersection.Curves(curves, touching = curves)
 
 /**
  * The intersection of two surfaces: in closed form where one exists, otherwise as traced branches, found within
@@ -159,10 +161,15 @@ private fun worked(asked: Meet, going: () -> Boolean, wanted: Wanted?): SurfaceI
         a is Sphere && b is Cylinder -> cylinderSphere(b, a, tolerance)
         a is Cylinder && b is Sphere -> cylinderSphere(a, b, tolerance)
         a is Pipe && b is Pipe && apart(a, b, tolerance) -> NO_CURVES
-        else -> pipeTouching(a, b, tolerance, region) ?: aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance)
+        else -> pipeTouching(a, b, tolerance, region) ?: aboutOneAxis(a, b, tolerance)
             ?: traced(a, b, tolerance, region, going, past, wanted)
     }
 }
+
+/** Where two surfaces of revolution about one axis, or two cones with one apex, meet, in closed form; null for any other pair. */
+private fun aboutOneAxis(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? =
+    aboutATorusAxis(a, b, tolerance) ?: aboutAConesAxis(a, b, tolerance) ?: aboutASphereCentre(a, b, tolerance)
+        ?: fromOneApex(a, b, tolerance)
 
 /**
  * Whether two pipes about one spine keep apart: one's balls the other's grown or shrunk by one size all along, as a
@@ -714,6 +721,101 @@ private fun torusTorus(a: Torus, b: Torus, tolerance: Tolerance): SurfaceInterse
             SurfaceIntersection.Curves(crossings.filter { a.major + it.x > tolerance.linear }.map(circle))
         }
     }
+}
+
+/** Where a sphere meets a torus or a cone whose axis runs through its centre, in closed form; null for any other pair. */
+private fun aboutASphereCentre(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? = when {
+    a is Torus && b is Sphere -> aboutASphereCentre(b, a, tolerance)
+    a is Cone && b is Sphere -> aboutASphereCentre(b, a, tolerance)
+    a is Sphere && b is Torus && throughCentre(b.frame, a, tolerance) -> sphereTorus(a, b, tolerance)
+    a is Sphere && b is Cone && throughCentre(b.frame, a, tolerance) -> sphereCone(a, b, tolerance)
+    else -> null
+}
+
+private fun throughCentre(axis: Frame, sphere: Sphere, tolerance: Tolerance): Boolean =
+    ((sphere.frame.origin - axis.origin) cross axis.z).length <= tolerance.linear
+
+/**
+ * A sphere and a torus about an axis through its centre meet in circles round it: in a plane through the axis the
+ * sphere is a circle about a point of the axis and the tube a circle beside it, which cross at up to two points or touch
+ * at one, as a ball seated in a ring's hole does all round.
+ */
+private fun sphereTorus(sphere: Sphere, torus: Torus, tolerance: Tolerance): SurfaceIntersection {
+    // In the plane through the axis: across from the axis, and up it from the torus's middle.
+    val centre = Vec2(0.0, (sphere.frame.origin - torus.frame.origin) dot torus.frame.z)
+    val between = Vec2(torus.major, 0.0) - centre
+    val apart = between.length
+    val circle = { at: Vec2 -> Circle(Frame(torus.frame.origin + torus.frame.z * at.y, torus.frame.x, torus.frame.y), at.x) }
+    val outside = apart - (sphere.radius + torus.minor)
+    val inside = abs(sphere.radius - torus.minor) - apart
+    return when {
+        outside > tolerance.linear || inside > tolerance.linear -> NO_CURVES
+        outside >= -tolerance.linear -> touchingAlong(circle(centre + between * (sphere.radius / apart)))
+        inside >= -tolerance.linear ->
+            touchingAlong(circle(centre + between * ((if (sphere.radius > torus.minor) sphere.radius else -sphere.radius) / apart)))
+        else -> {
+            val along = (apart * apart + sphere.radius * sphere.radius - torus.minor * torus.minor) / (2 * apart)
+            val across = sqrt(sphere.radius * sphere.radius - along * along)
+            val (ahead, aside) = between * (1 / apart) to Vec2(-between.y, between.x) * (1 / apart)
+            val crossings = listOf(ahead * along + aside * across, ahead * along - aside * across).map { centre + it }
+            SurfaceIntersection.Curves(crossings.filter { it.x > tolerance.linear }.map(circle))
+        }
+    }
+}
+
+/**
+ * A sphere and a cone about an axis through its centre meet in circles round it, where the cone's radius at a height
+ * and the sphere's agree: `(r + s·h)² + (h − c)² = R²`, r and s the cone's radius and slope, c the centre's height on
+ * the cone's axis and R the sphere's radius. A double root is a circle the two touch along. A root where the cone is no
+ * wider than a point is its apex on the sphere, which no curve passes through.
+ */
+private fun sphereCone(sphere: Sphere, cone: Cone, tolerance: Tolerance): SurfaceIntersection {
+    val c = (sphere.frame.origin - cone.frame.origin) dot cone.frame.z
+    val (r, s) = cone.radius to cone.slope
+    val steep = 1 + s * s
+    val half = r * s - c
+    val discriminant = half * half - steep * (r * r + c * c - sphere.radius * sphere.radius)
+    // How far the cone's sides pass from the sphere's centre, past the sphere's radius, and the height they pass nearest it.
+    val gap = abs(s * c + r) / sqrt(steep) - sphere.radius
+    val nearest = -half / steep
+    return when {
+        gap > tolerance.linear -> NO_CURVES
+        gap >= -tolerance.linear -> touchingAlong(listOfNotNull(circleOf(cone, nearest, tolerance)))
+        else -> sqrt(maxOf(discriminant, 0.0)).let { root ->
+            SurfaceIntersection.Curves(listOf(nearest - root / steep, nearest + root / steep).mapNotNull { circleOf(cone, it, tolerance) })
+        }
+    }
+}
+
+/**
+ * Two cones about different axes with one apex meet only in lines through it, each a line of both: a direction whose
+ * angle to each axis is that cone's half angle, or its complement to a half turn for the cone's other nappe. In the
+ * frame of the two axes a and b and their normal, such a direction d has `d·a = p` and `d·b = q`, which fix its part in
+ * the axes' plane; what is left of its length lies along the normal, either way, and where nothing is left the two touch
+ * along the one line. Null for any other pair.
+ */
+private fun fromOneApex(a: Surface, b: Surface, tolerance: Tolerance): SurfaceIntersection? {
+    if (a !is Cone || b !is Cone || sharesAxis(a.frame, b.frame, tolerance)) return null
+    val apex = a.closings().singleOrNull()?.point ?: return null
+    if (b.closings().singleOrNull()?.point?.let { it.distanceTo(apex) <= tolerance.linear } != true) return null
+    val (x, y) = a.frame.z to b.frame.z
+    val cosine = x dot y
+    val normal = (x cross y).normalized()
+    val square = 1.0 - cosine * cosine
+    val half = { cone: Cone -> 1.0 / sqrt(1.0 + cone.slope * cone.slope) }
+    val lines = listOf(1.0, -1.0).map { side ->
+        val (p, q) = half(a) to side * half(b)
+        val inPlane = x * ((p - q * cosine) / square) + y * ((q - p * cosine) / square)
+        inPlane to 1.0 - (inPlane dot inPlane)
+    }
+    // How far each pair of lines lies from meeting, as an angle: the part along the normal they would share.
+    val touching = lines.filter { (_, left) ->
+        abs(left) <= tolerance.angular * tolerance.angular
+    }.map { Line(apex, it.first.normalized()) }
+    val crossing = lines.filter { (_, left) -> left > tolerance.angular * tolerance.angular }.flatMap { (inPlane, left) ->
+        listOf(1.0, -1.0).map { Line(apex, (inPlane + normal * (it * sqrt(left))).normalized()) }
+    }
+    return SurfaceIntersection.Curves(touching + crossing, touching = touching)
 }
 
 /** Whether two surfaces of revolution turn about one axis, either way along it. */

@@ -57,6 +57,26 @@ class ChangedFacesCheckedTest {
         assertEquals(0L, turned, "the shell faces out as it did")
     }
 
+    /**
+     * Whether an edge of the result passes through a face of it is asked only of pairs that hold a face the fillet made
+     * or trimmed, or an edge beside one, and only those are boxed against each other: the pockets' walls and floors,
+     * kept as they were, are never paired with each other again. A whole check of the same result pairs them all.
+     */
+    @Test
+    fun aFilletOnOneEdgeSeeksPiercingsOnlyNearWhatItChanged() {
+        val plate = pocketed()
+        BodyCheck.findings(plate, Tolerance.DEFAULT)
+        val edge = Blends.edgesBetween(plate, FaceName("plate.side0"), FaceName("plate.side1"))
+        val before = CheckWork.piercingPairs
+        val rounded = Blends.fillet(plate, edge, 2.0, "round").orThrow()
+        val near = CheckWork.piercingPairs - before
+        val copy = Body(rounded.faces.map { Face(it.surface, it.forward, it.loops, it.name) })
+        val start = CheckWork.piercingPairs
+        assertTrue(BodyCheck.findings(copy, Tolerance.DEFAULT).isEmpty(), "the rounded plate is sound")
+        val whole = CheckWork.piercingPairs - start
+        assertTrue(near * 2 <= whole, "edge and face pairs weighed for the fillet: $near, by a whole check: $whole")
+    }
+
     @Test
     fun whatAnOperationBreaksOnAFaceItChangedIsStillFound() {
         val plate = pocketed()

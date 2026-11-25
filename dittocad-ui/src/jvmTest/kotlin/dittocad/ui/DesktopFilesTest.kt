@@ -12,7 +12,7 @@ class DesktopFilesTest {
     fun aPartIsWrittenWholeWhereItWasSavedAndReadBackByItsPlace() = runBlocking {
         val folder = Files.createTempDirectory("dittocad-files")
         try {
-            val files = DesktopFiles { null }
+            val files = DesktopFiles()
             val place = folder.resolve("bracket.$PART_EXTENSION").toString()
             val saved = checkNotNull(files.write("{ }\n".encodeToByteArray(), "ignored", place))
             assertEquals("bracket", saved.name)

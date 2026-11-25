@@ -979,8 +979,16 @@ internal class Resurfacing(
         // corner do: once little is left of their radius the two lie close together, and the steps towards a middle
         // point may end on the other one. An open edge's curve is the one through both its corners; the middle only
         // chooses between several of those, and places a closed edge, which has no two corners.
+        // Where the two touch along the edge, as a round under a plane it meets smoothly, the steps cannot tell which way to
+        // go and stop off both offsets, between the two curves an offset round's crossing of the plane gives: such a middle
+        // places nothing, and the closed edge's curve is the one through its corner.
+        val placed = listOf(first, second).all { abs(it.signedDistance(middle)) <= tolerance.linear }
         val reaches = { curve: Curve, byEnds: Set<Curve> ->
-            if (edge.isClosed) miss(curve, byEnds) <= tolerance.linear * ENDS else passes(curve, edge, start, end)
+            when {
+                !edge.isClosed -> passes(curve, edge, start, end)
+                placed -> miss(curve, byEnds) <= tolerance.linear * ENDS
+                else -> miss(curve, byEnds + curve) <= tolerance.linear * ENDS
+            }
         }
         val searching = Searching(region, tolerance, going, followed.on(first, second, listOf(a, b).all(::stays)))
         val (curves, byEnds) = meetingIn(edge, first to second, Triple(start, end, middle), searching) { reaches(it, emptySet()) }

@@ -324,7 +324,7 @@ fun Face.withLoops(loops: List<Loop>): Face = Face(surface, forward, loops, name
  * them ([withLoops]): its extent, its rim on its surface, how far its edges stray off it, and whether it is a fillet
  * along a curved edge or the ball where fillets meet.
  */
-internal class FaceWork(face: Face) {
+internal class FaceWork(face: Face, found: () -> List<Vec3> = { interiorOf(face) }) {
     val extent: Aabb by cached { extentOf(face) }
 
     val rim: ParameterRim by cached { ParameterRim.of(face) }
@@ -334,6 +334,8 @@ internal class FaceWork(face: Face) {
     val roundTheTube: Boolean by cached { goesRoundTheTube(face) }
 
     val strays: Map<Edge, Double> by cached { straysOf(face) }
+
+    val interior: List<Vec3> by cached(found)
 
     val swept: Swept? by cached {
         RoundWork.sweeps++
@@ -397,6 +399,15 @@ class Face internal constructor(
         given = face.work
     }
 
+    /**
+     * Finds its interior points as [face]'s, each taken where [by] takes it: this face is [face] renamed, or moved by a
+     * motion that keeps lengths, so its points inside are [face]'s so taken ([Body.renamed], [Body.transformed]). A
+     * file's solid placed in its part is read, renamed and placed, and finding its blends asked the points of each.
+     */
+    internal fun interiorFrom(face: Face, by: (Vec3) -> Vec3) {
+        given = FaceWork(this) { face.interior.map(by) }
+    }
+
     /** A box holding the face whole ([extentOf]), worked out once: a pipe's asks where its points lie along the spine. */
     internal val extent: Aabb get() = work.extent
 
@@ -404,13 +415,24 @@ class Face internal constructor(
      * Whether the face is worked out of its tiles ([tilesOf]): it is whole ([isWhole]), or goes round its torus's tube
      * and so lies in no one span of the torus's parameters ([goesRoundTheTube]).
      */
-    val tiled: Boolean get() = isWhole || work.roundTheTube
+    val tiled: Boolean get() = isWhole || (!isTile && work.roundTheTube)
+
+    /**
+     * Whether this face is a tile of another ([tilesOf]): it lies in one span of its surface's parameters by how it was
+     * parted, and is never tiled again. A face whose edge strays off its torus may read as going round the tube however
+     * it is parted, and its tiles were tiled again until the stack ran out.
+     */
+    @Volatile
+    internal var isTile: Boolean = false
 
     /** The pieces a face is worked out in ([tilesOf]); the face itself, where it is not [tiled]. */
     val tiles: List<Face> get() = work.tiles
 
     /** The boundary in the surface's parameters, by which a face on a surface no plane scans is located. */
     internal val rim: ParameterRim get() = work.rim
+
+    /** Points of its interior ([interiorPoints]), found once whichever faces share its work. */
+    internal val interior: List<Vec3> get() = work.interior
 
     /** How far each edge strays from the surface ([straysOf]). */
     internal val strays: Map<Edge, Double> get() = work.strays

@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ControlCamera
 import androidx.compose.material.icons.outlined.Draw
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.OpenWith
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -13,6 +14,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * as an entry: its name, its icon, and when it is on; the entries go from the most particular to everywhere, last.
  */
 enum class KeyScope(val title: String, val icon: ImageVector, val isOn: (Workspace) -> Boolean, val ofPicks: Boolean = false) {
+    FILE_PICKER("In the file picker", Icons.Outlined.FolderOpen, { it.picking }),
     MOVE_TOOL("In a tool", Icons.Outlined.OpenWith, { it.front?.toolOpen == true }),
     SKETCH("In a sketch", Icons.Outlined.Draw, { it.front?.view?.sketch?.feature != null }),
     MOVABLE_PICKED("With something to move picked", Icons.Outlined.ControlCamera, { it.front?.movesPicked() == true }, ofPicks = true),
@@ -43,9 +45,9 @@ fun Keymap.scopesOf(command: String): Set<KeyScope> = scoped[command] ?: default
  * particular scope, as a sketch's own over one everywhere.
  */
 fun Keymap.commandFor(keys: String, on: Set<KeyScope> = setOf(KeyScope.ALL)): String? = bound.entries
-    .filter { it.value == keys && scopesOf(it.key).any(on::contains) }
+    .filter { binds(it.value, keys) && scopesOf(it.key).any(on::contains) }
     .minByOrNull { binding -> scopesOf(binding.key).filter(on::contains).minOf { it.ordinal } }?.key
 
 /** The command other than [command] bound to [keys] in any of [scopes]: what binding them to [command] there takes them from. */
 fun Keymap.holderOf(keys: String, scopes: Set<KeyScope>, command: String): String? =
-    bound.entries.firstOrNull { it.value == keys && it.key != command && scopesOf(it.key).any(scopes::contains) }?.key
+    bound.entries.firstOrNull { binds(it.value, keys) && it.key != command && scopesOf(it.key).any(scopes::contains) }?.key

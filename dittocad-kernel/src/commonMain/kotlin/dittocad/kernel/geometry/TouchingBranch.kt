@@ -382,13 +382,44 @@ class TouchingBranch internal constructor(
         return extremesAlong(axis).also { extremesFound[slot] = axis to it }
     }
 
-    private fun extremesAlong(axis: Vec3): List<Double> {
-        val rate = { t: Double -> derivative(t).normalized() dot axis }
-        val inCaps = listOfNotNull(0.0 to start.length, end?.let { start.length + tailLength to total }).flatMap { (from, to) ->
-            val knots = List(CAP_SAMPLES + 1) { from + (to - from) * it / CAP_SAMPLES }
-            knots.zipWithNext().filter { (a, b) -> (rate(a) <= 0.0) != (rate(b) <= 0.0) }.map { (a, b) -> monotoneRoot(rate, a, b) }
+    private fun extremesAlong(axis: Vec3): List<Double> = capExtremes(axis, 0.0, total) + tail.extremes(axis).map { start.length + it }
+
+    /**
+     * Only the stretch from [from] to [to] is asked: of the caps, the spans between their evenly spread parameters that
+     * reach into it, and of the tail its own stretch. A face is scanned along a plane of its own at each point it is asked
+     * of, as a torus is at each angle round, and the extremes of a rim's edge along each scan's axis over the whole branch,
+     * of which the edge is a short stretch, were most of a check of the rim's blend.
+     */
+    override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> {
+        if (from <= 0.0 && to >= total) return super.extremes(axis, from, to)
+        val inTail = (from - start.length).coerceIn(0.0, tailLength) to (to - start.length).coerceIn(0.0, tailLength)
+        val tailOnes = if (inTail.first <
+            inTail.second
+        ) {
+            tail.extremes(axis, inTail.first, inTail.second).map { start.length + it }
+        } else {
+            emptyList()
         }
-        return inCaps + tail.extremes(axis).map { start.length + it }
+        return (capExtremes(axis, from, to) + tailOnes).filter { it > from && it < to }.sorted()
+    }
+
+    /** As [IntersectionCurve.stopsAcross] says, from [from] to [to]: the caps' extremes along [normal] there and the tail's stops. */
+    internal fun stopsAcross(normal: Vec3, offset: (Vec3) -> Double, from: Double, to: Double): List<Double> {
+        val inTail = (from - start.length).coerceIn(0.0, tailLength) to (to - start.length).coerceIn(0.0, tailLength)
+        val tailOnes = tail.stopsAcross(normal, offset, inTail.first, inTail.second).map { start.length + it }
+        // The tail's ends split it from the caps, whose extremes stand for their own stretches.
+        val joins = listOfNotNull(start.length, end?.let { start.length + tailLength })
+        return (capExtremes(normal, from, to) + joins + tailOnes).filter { it > from && it < to }.distinct().sorted()
+    }
+
+    /** Where the tangent's share along [axis] changes sign on the caps, between their evenly spread parameters, those reaching from [from] to [to]. */
+    private fun capExtremes(axis: Vec3, from: Double, to: Double): List<Double> {
+        val rate = { t: Double -> derivative(t).normalized() dot axis }
+        return listOfNotNull(0.0 to start.length, end?.let { start.length + tailLength to total }).flatMap { (low, high) ->
+            val knots = List(CAP_SAMPLES + 1) { low + (high - low) * it / CAP_SAMPLES }
+            knots.zipWithNext().filter { (a, b) -> b >= from && a <= to && (rate(a) <= 0.0) != (rate(b) <= 0.0) }
+                .map { (a, b) -> monotoneRoot(rate, a, b) }
+        }
     }
 
     /**

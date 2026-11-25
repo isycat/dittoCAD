@@ -328,8 +328,8 @@ menu when they are.
 
 | Tool | Ways |
 |---|---|
-| Plane | Plane on face (linked to the face, its offset out from it, 0 mm to start, open to type at once and dragged by an arrow); Plane offset from plane (a construction plane, 0 mm to start, typed or dragged the same); Plane tangent to cylinder at point (along the line of it nearest the point); Plane of circle (the plane a circle or arc edge lies in); Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614) |
-| Line | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (pointing from the first to the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); Line normal to plane at point (a construction plane or flat face); Line normal to line at point (a straight edge or construction line: off the line, from it to the point; on it, its angle about the line open to type at once and dragged by a ring, from the face the edge bounds or the model's plane that holds the line; owner, 2026-11-18); Line parallel through point; Line midway between 2 lines (parallel) |
+| Plane | Plane on face (linked to the face, its offset out from it, 0 mm to start, open to type at once and dragged by an arrow); Plane offset from plane (a construction plane, 0 mm to start, typed or dragged the same); Plane tangent to cylinder at point (along the line of it nearest the point); Plane square to curve at point (a curved edge and a point, facing along the curve where it passes nearest the point, following both); Plane of circle (the plane a circle or arc edge lies in); Plane from 3 points; Plane through line and point; Plane through 2 lines (in one plane, meeting or parallel); Plane normal to line at point; Plane parallel through point (parallel to a flat face or plane); Plane midway between 2 planes (parallel flat faces or planes); Plane at angle about line (a straight edge or construction line; its angle, 45° to start, open to type at once and dragged by a ring about the line; from a flat face the edge bounds, positive out of the volume, or for a construction line from the model's plane that holds it, said at the heads-up place; owner report 614) |
+| Line | Line along edge (any straight edge, in any direction); Line through point (along Z); Line from 2 points (pointing from the first to the second); Line where 2 planes meet (construction planes or flat faces, along any direction: slanted, fixed by numbers); Line from cylinder (its axis, linked; also from cone or hole); Line from circle (the axis of the round face a circle or arc edge bounds, linked); Line normal to plane at point (a construction plane or flat face); Line tangent to curve at point (a curved edge and a point, along the curve where it passes nearest the point, through that place on it, following the curve); Line normal to line at point (a straight edge or construction line: off the line, from it to the point; on it, its angle about the line open to type at once and dragged by a ring, from the face the edge bounds or the model's plane that holds the line; owner, 2026-11-18); Line parallel through point; Line midway between 2 lines (parallel) |
 | Rectangle (sketch) | Rectangle from 2 corners; Centre rectangle (a construction diagonal's middle held on the centre); Polygon (regular, by its centre and a corner on a construction circle, sides held equal; its radius typed, and its sides after a comma, "20, 8"; 6 sides until another count is typed) |
 | Circle (sketch) | Circle by centre and radius; Circle from 2 points (across it); Circle from 3 points (on it) |
 | Arc (sketch) | Arc by centre; Arc from 3 points (its ends, then a point it passes through) |
@@ -918,7 +918,11 @@ close button where nothing else puts it away. Never full-size buttons, never che
 again" is one more link. A tab's notice floats over its content (`NoticeBanner`); an offer about the whole app that waits
 for an answer is a bar across the window under the title bar (`NoticeBar`), its height only while it stands, on the
 window's chrome with a hairline under it. Every bar of that kind is a `NoticeBar` (the file types offer is one);
-FileTypesOfferTest checks the bar stays one line high.
+FileTypesOfferTest checks the bar stays one line high. A notice only tells, so the pointer passes through it but for its
+own links and close button (`SeeThroughSurface`): a press or drag on its words is the view's under it. Its words take
+at most two lines (`NOTICE_LINES`); what it says is written short enough to read whole, and a list names a few and counts
+the rest. NoticePassThroughTest checks both (Support Wabeco, 2026-11-25: a notice of every blend in a file stood over the
+model and took the drag that should have turned it).
 
 **A label is never cut short** (owner, 2026-11-19). A menu row's title stays on one line, whole, and a menu is as wide as its
 widest row with its keys (`MenuRow`, MenuRowTest). No label of a row, in the settings, an inspector, a tool or a popup,
@@ -1145,7 +1149,9 @@ own axis, and a sweep waits for the path clicked next, which every profile then 
 **A selected sketch's points are picked as vertices are** (CON-03). While a sketch is selected and not open, its points
 are drawn as small dots over the model; a click within a vertex's reach of one picks that point in place of the region
 it is in, Ctrl or Shift adding or taking out another, the last taken out leaving the sketch selected. Construction ways
-take them as they take any point, and what they make is tied to the sketch's points. Held by SketchPointPicksTest.
+take them as they take any point, and what they make is tied to the sketch's points. A point drawn on a handle (the
+sketch's own move handle at its origin) is lit and picked there, not the handle, whose rest still grabs it. Held by
+SketchPointPicksTest.
 
 **Every action takes the whole selection** (owner, 2026-11-19). An action that acts on one thing picked acts on several
 picked together, however they were picked: rows of the elements panel, volumes or faces on the model, parts of the
@@ -1292,6 +1298,59 @@ what it acts on, never at the bottom of the part because it came last:
 A feature that acts on whatever its volume meets when it applies, as a cut with no listed targets, is made where it
 was asked for. Model `ScopedPlacementTest` (one element's block, blocks of two elements, a block three elements deep,
 a block a cut outside its element has changed), app `ScopedFeaturesTest` (fillet, chamfer and shell by the commands).
+
+## 16. File pickers
+
+Every file or folder dittoCAD asks for (Open, Save, Save as, Export, Import, a theme, a folder to export into or save a
+document folder in) is asked by one picker, `FilePicker`, drawn in dittoCAD's own window over everything else, never
+the system's dialog: the same layout, keys and behaviour each time. `NoSystemFileDialogsTest` fails any module that
+uses a system file dialog (AWT's, Swing's, Windows' or a native library's). The browser's app is apart: a page cannot
+read the disk, and its file input is the only way a browser hands it a file.
+
+- **Layout.** The window dimmed behind an opaque card: the title and a close button; then Back, Forward and Up, the
+  **location** (each folder a step to click; a click past the steps turns it into a field to type or paste a location
+  into), the folder's search, New folder, hidden files and Refresh; down the side the system's **places**; the folder's
+  rows, folders first, sortable by name, date and size; and at the foot a line kept for what is refused, then, saving,
+  the name and the type, then Cancel and the main button (Open, Save or Choose folder). The foot never moves.
+- **Places**, read from the system as the picker opens: home, desktop, documents and downloads where they are there
+  (Windows' own known folders, OneDrive's included), then the drives: on Windows each drive letter, its name beside it,
+  mapped network drives under Network; on macOS the computer and each volume in /Volumes, shares under Network; on
+  Linux the file system and the drives mounted under /media, /run/media and /mnt, network mounts and gvfs shares under
+  Network (FilePlacesTest).
+- **Locations typed, pasted or dropped do one thing.** A folder opens. A file is chosen to open where its type is asked
+  for, or opens its folder with a warning where it is not; saving, its folder opens with its name to save as; choosing a
+  folder, its folder opens. A location that is nothing says so in the foot's line. Quotes a copied location carries and a
+  `file:` address are taken; `~` is home. A file or folder dropped on the picker from the system's file manager is taken
+  as its typed location; while the picker is open nothing else in the window takes a drop (FileBrowserTest).
+- **Modes.** Opening shows folders and files of the asked type, or every file by the type list's All files. Saving adds
+  the type's extension to a name with none of the asked types', changes it with the type chosen, opens a folder whose
+  name is typed, and asks before it replaces a file (Replace, R or Enter; Cancel, Escape). Choosing a folder lists folders
+  alone and chooses the one selected, or the one open where none is. Export filters by its format.
+- **Keys** are commands (`PickerAction`), rebound on the Shortcuts page, acting only in the picker (scope "In the file
+  picker"), and starting as each system's own dialogs have them: on Windows Backspace or Alt+Up up a folder, Alt+Left
+  and Alt+Right back and forward, Ctrl+L or Alt+D the location, F5 Refresh, Ctrl+Shift+N New folder; Linux the same
+  but Alt+D; on macOS Cmd+Up, Cmd+[ and Cmd+], Cmd+Shift+G, Cmd+R and Cmd+Shift+N. Everywhere F2 renames the row
+  selected, Up, Down, Page Up, Page Down, Home and End select rows (or places, in the side), and Tab or F6 (Shift
+  for back) move between the side, the location, the search, the list, the name and the buttons. A command's keys may
+  be several, written apart by a comma and a space. Enter and Escape are the keys bound to Apply and Cancel, as every
+  dialog's are: Enter opens the row or place the keyboard is on, takes a typed location, saves the name, or presses
+  the button it is on; Escape stops a rename, then the typed location, then empties the search, then cancels. The main
+  button's and the name's underlined letters, with Alt (Cmd on macOS), press and reach them: Alt+O Open, Alt+S Save,
+  Alt+C Choose folder, Alt+N the name. A text field keeps the keys it types and edits with (Backspace, Ctrl+Backspace,
+  Delete, Home, End, the arrows across), Backspace going up only from the list, the side or an empty search. A letter
+  typed in the list searches the folder, the first found selected so Enter takes it (FilePickerKeysTest).
+- **Search first.** Opening, the search has the keyboard as the picker opens; saving, the name does. Reaching the
+  name (as it opens, or Alt+N) selects it without its extension, as Windows' save dialog does, so what is typed replaces
+  the name and keeps the type; Ctrl+L selects the whole location, so what is typed or pasted replaces it.
+- **Closing gives the keyboard back.** However the picker closes, the window's shortcuts act at once: Ctrl+O right after
+  Escape opens the picker again.
+- **Checked in the real window.** `--window-check --ui-edit file-pickers` saves, saves over (the replace question),
+  exports with a folder dropped, chooses a folder and opens, all by keys, in the off-screen window, and saves each
+  picker's picture.
+- **It is modal.** While it shows, every key and every drop is its own; nothing behind it runs.
+- **What cannot be read says why.** A folder that cannot be read says so in the foot's line, and why; on macOS a
+  refusal to read the desktop, documents or downloads says where to allow it (System Settings, Privacy & Security,
+  Files and Folders). There is no Delete: the picker chooses files, it does not manage them.
 
 ## What is still to build
 

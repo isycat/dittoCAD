@@ -73,7 +73,13 @@ internal object ScanWork {
  */
 internal fun Edge.crossings(scan: Scan): List<Double> {
     ScanWork.count()
-    val parameters = listOf(start) + extremes(scan.normal) + end
+    // A traced curve says where the scan's plane may cross it: the extremes along its normal of the whole edge are not needed.
+    val turns = when (val traced = curve) {
+        is IntersectionCurve -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+        is TouchingBranch -> traced.stopsAcross(scan.normal, scan::offset, start, end)
+        else -> extremes(scan.normal)
+    }
+    val parameters = listOf(start) + turns + end
     val offsets = parameters.mapIndexed { index, t ->
         scan.offset(
             when (index) {
@@ -244,11 +250,8 @@ private fun Face.heldPole(): Closing? {
     return surface.ends().singleOrNull { turns != 0 && it.highest == (turns > 0) }
 }
 
-/**
- * Points of the face's interior, the best separated from its boundary first: the middle of each chord a scan cuts
- * across the face, then its thirds, so a face whose middles all lie on one line still has points off it.
- */
-fun Face.interiorPoints(): List<Vec3> {
+/** The points [Face.interiorPoints] gives, found anew. */
+internal fun interiorOf(face: Face): List<Vec3> = with(face) {
     if (tiled) return tiles.flatMap { it.interiorPoints() }
     (surface as? SetbackPatch)?.let { return it.interior() }
     if (surface.splineBase != null) return rim.interior()

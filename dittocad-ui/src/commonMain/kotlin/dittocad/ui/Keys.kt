@@ -5,6 +5,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
@@ -80,6 +81,7 @@ fun keysOf(event: KeyEvent): String? = keyName(event.key)?.let { name ->
         if (event.isCtrlPressed) append("Ctrl+")
         if (event.isShiftPressed) append("Shift+")
         if (event.isAltPressed) append("Alt+")
+        if (event.isMetaPressed) append("Cmd+")
         append(name)
     }
 }

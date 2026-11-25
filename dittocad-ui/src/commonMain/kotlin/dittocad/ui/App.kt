@@ -183,8 +183,9 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
                 .onKeyEvent { handleKey(workspace, it) }
             val sideButtons = Modifier.stepOnSideButtons(workspace).confirmOnPressOff(typingPlace, home)
                 .keyboardStaysHome(workspace, home)
-            // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab.
-            val drops = workspace.files?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
+            // Files dropped anywhere on the window, the start page and the title bar too, open each in a tab; the open file
+            // picker takes them instead.
+            val drops = workspace.files?.takeIf { !workspace.picking }?.let { files -> Modifier.fileDrops(files::openDropped) } ?: Modifier
             Surface(
                 Modifier.fillMaxSize().testTag(APP_ROOT).then(keys).then(sideButtons).then(drops).followsDrags(drag),
                 color = MaterialTheme.colorScheme.background,
@@ -210,6 +211,8 @@ private fun WindowContent(workspace: Workspace, window: TitleBarWindow?, icon: P
                     workspace.stepOpenings.asking?.let { StepOpeningDialog(it) }
                     workspace.closing?.let { tab -> ClosingDialog(workspace, tab) }
                     if (workspace.quitting) QuittingDialog(workspace, quit)
+                    // Over everything else: what is asked of the files waits on it.
+                    workspace.FilePickerShown()
                 }
             }
         }

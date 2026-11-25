@@ -50,7 +50,7 @@ internal fun tilesOf(face: Face): List<Face> {
     val ring = { curve: BSplineCurve -> Vertex(curve.point(curve.from)).let { Edge(curve, curve.from, curve.to, it, it) } }
     val circle = { round: Circle -> Vertex(round.point(0.0)).let { at -> Edge(round, 0.0, TWO_PI, at, at) } }
     val loop = { edge: Edge, along: Boolean -> Loop(listOf(Coedge(edge, along))) }
-    val tile = { surface: Surface, loops: List<Loop> -> Face(surface, forward, loops, face.name, face.origins) }
+    val tile = { surface: Surface, loops: List<Loop> -> Face(surface, forward, loops, face.name, face.origins).also { it.isTile = true } }
     return when (val surface = face.surface) {
         is Sphere -> {
             val frame = surface.frame

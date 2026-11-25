@@ -93,6 +93,22 @@ object Blends {
     }
 
     /**
+     * Fillets of the edges [radii] names, each of its own radius, made together: where fillets of different radii meet at
+     * a corner of three planar faces their balls there differ and the corner is set back ([SetbackCorner]). Of one radius
+     * throughout, it is [fillet].
+     */
+    fun filletEach(body: Body, radii: Map<Edge, Double>, name: String, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> {
+        val sizes = radii.values.distinct()
+        if (sizes.size == 1) return fillet(body, radii.keys.toList(), sizes.single(), name, tolerance)
+        return outcomeOf {
+            if (sizes.any { it <= 0.0 }) {
+                fail(FailureKind.INVALID_INPUT, "a fillet of no radius removes nothing", remedy = "use positive radii")
+            }
+            BlendBuild(body, radii.keys.toList(), { Section.Round(radii.getValue(it)) }, name, tolerance).result()
+        }
+    }
+
+    /**
      * Those of [edges] whose two faces run smoothly into each other along them, each with those faces: an edge a round
      * leaves where it meets the face it rounds into, drawn as a line though there is no corner there.
      */
@@ -145,7 +161,7 @@ object Blends {
                 remedy = "use positive radii",
             )
         }
-        BlendBuild(body, edges, Section.Round(from, to), name, tolerance).result()
+        BlendBuild(body, edges, { Section.Round(from, to) }, name, tolerance).result()
     }
 
     /**
@@ -161,7 +177,7 @@ object Blends {
      */
     private fun blended(body: Body, edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Body {
         if ((section as? Section.Flat)?.even == false) return unevenlyCut(body, edges, section, name, tolerance)
-        val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }
+        val swept = outcomeOf { BlendBuild(body, edges, { section }, name, tolerance).result() }
         val built = when (swept) {
             is Outcome.Done -> swept.value
             is Outcome.Failed -> body.rolledOff(edges, section, swept.failure.at, name, tolerance)
@@ -249,7 +265,7 @@ object Blends {
         val hops = hopsOf(edges, round.radius, reached, name, tolerance).ifEmpty { return null }
         return outcomeOf {
             val under = underHop(this@rolledOff, edges, hops, round.radius, tolerance)
-            BlendBuild(under.body, under.edges, section, name, tolerance, listOf(under.step)).result()
+            BlendBuild(under.body, under.edges, { section }, name, tolerance, listOf(under.step)).result()
         }.orNull()
     }
 
@@ -283,7 +299,8 @@ object Blends {
 private class BlendBuild(
     private val body: Body,
     edges: List<Edge>,
-    private val section: Section,
+    /** The section each edge is blended to: blends of different sizes meeting at a corner are made together. */
+    sectionOf: (Edge) -> Section,
     private val name: String,
     private val tolerance: Tolerance,
     /** The steps the blend covers where its ball rolls off a face ([OverStep]). */
@@ -293,30 +310,39 @@ private class BlendBuild(
     private val chosen = edges.distinct().ifEmpty {
         fail(FailureKind.INVALID_INPUT, "no edge to blend", remedy = "select at least one edge")
     }
+    private val sections: Map<Edge, Section> = chosen.associateWith(sectionOf)
+
+    /** The largest of the sections: what a message about the blend's size names. */
+    private val section: Section = sections.values.maxBy { it.size }
+
+    /** Whether every edge is blended to one section, so a size that fits can be named for all of them. */
+    private val uniform = sections.values.distinct().size == 1
     private val varyingRims: Map<Edge, VaryingRim> = chosen.filter {
-        (section as? Section.Round)?.varies == true && it.curve is Circle && Rim.fits(it, usersOf(it), tolerance)
+        (sections.getValue(it) as? Section.Round)?.varies == true && it.curve is Circle && Rim.fits(it, usersOf(it), tolerance)
     }.associateWith(::varyingRim)
     private val varying: Map<Edge, VaryingSweep> = chosen.filter {
-        (section as? Section.Round)?.varies == true && it !in varyingRims
+        (sections.getValue(it) as? Section.Round)?.varies == true && it !in varyingRims
     }.associateWith(::varyingSweep)
-    private val pinned = chosen.filter { it !in varying && Pinned.of(it, usersOf(it), section, tolerance) != null }.toSet()
+    private val pinned = chosen.filter { it !in varying && Pinned.of(it, usersOf(it), sections.getValue(it), tolerance) != null }.toSet()
     private val curved = chosen.filter {
         it !in varying && it !in pinned && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it)
     }
-    private val bands: Map<Edge, ChamferBand> = curved.filter { section is Section.Flat }
-        .associateWith { ChamferBand(it, usersOf(it), section.size, name) }
+    private val bands: Map<Edge, ChamferBand> = curved.filter { sections.getValue(it) is Section.Flat }
+        .associateWith { ChamferBand(it, usersOf(it), sections.getValue(it).size, name) }
     private val openBands = bands.filterKeys { !it.isClosed }
 
     /** Closed edges whose ball rolls over a ring narrower than it onto the face past the ring ([OverStrip]). */
     private val overStrips: Map<Edge, OverStrip> = curved.filter { it !in bands }.mapNotNull { edge ->
-        val rolled = { moved: List<Pair<Face, Coedge>> -> outcomeOf { RollingBall(edge, moved, section, name, tolerance) }.orNull() }
+        val rolled = { moved: List<Pair<Face, Coedge>> ->
+            outcomeOf { RollingBall(edge, moved, sections.getValue(edge), name, tolerance) }.orNull()
+        }
         OverStrip.of(edge, usersOf(edge), uses, tolerance, rolled)?.let { edge to it }
     }.toMap()
     private val buried: Set<Face> = overStrips.values.mapTo(HashSet()) { it.strip } + steps.map { it.face }
     private val pastStrips: Map<Edge, Edge> = overStrips.entries.associate { (edge, over) -> over.past to edge }
     private val balls: Map<Edge, RollingBall> = curved.filter {
         it !in bands
-    }.associateWith { RollingBall(it, overStrips[it]?.uses ?: usersOf(it), section, name, tolerance) }
+    }.associateWith { RollingBall(it, overStrips[it]?.uses ?: usersOf(it), sections.getValue(it), name, tolerance) }
     private val openBalls = balls.filterKeys { !it.isClosed }
     private val rims: Map<Edge, Rim> = chosen.filter {
         (it.curve is Circle || it in pinned) && it !in curved && it !in varying && it !in varyingRims
@@ -460,7 +486,7 @@ private class BlendBuild(
         val forward = users.single { it.second.forward }.first
         val backward = users.single { !it.second.forward }.first
         if (edge.curve !is Line || forward.surface !is Plane || backward.surface !is Plane) curvedNotBuilt(edge, users)
-        return Sweep(edge, forward, backward, section, tolerance)
+        return Sweep(edge, forward, backward, sections.getValue(edge), tolerance)
     }
 
     private fun varyingSweep(edge: Edge): VaryingSweep {
@@ -473,7 +499,7 @@ private class BlendBuild(
                 users.map { it.first.name },
             )
         }
-        val round = section as Section.Round
+        val round = sections.getValue(edge) as Section.Round
         return VaryingSweep(
             edge,
             users.single {
@@ -496,7 +522,7 @@ private class BlendBuild(
                 remedy = "use one radius round a closed edge",
             )
         }
-        val round = section as Section.Round
+        val round = sections.getValue(edge) as Section.Round
         return VaryingRim(edge, usersOf(edge), round.radius, round.endRadius)
     }
 
@@ -511,7 +537,7 @@ private class BlendBuild(
                 users.map { it.first.name },
             )
         }
-        return Rim(edge, users, section, name, tolerance)
+        return Rim(edge, users, sections.getValue(edge), name, tolerance)
     }
 
     private fun curvedNotBuilt(edge: Edge, users: List<Pair<Face, Coedge>>): Nothing = fail(
@@ -608,8 +634,8 @@ private class BlendBuild(
             ),
             crowded.map { it.first.midpoint } + crowdedRims.map { it.edge.midpoint },
             fix =
-            fitting(largest.min())?.let { Message.say("use a ${section.noun} under {}", it) }
-                ?: Message.of("use a smaller ${section.noun}"),
+            fitting(largest.min())?.takeIf { uniform }?.let { Message.say("use a ${section.noun} under {}", it) }
+                ?: Message.of(if (uniform) "use a smaller ${section.noun}" else "use smaller sizes"),
         )
     }
 

@@ -123,8 +123,10 @@ private fun faceCarrier(anchor: Anchor, bodies: Map<BodyId, Body>): Carrier? {
                 else -> null
             }
         }
+        // Along the edge where the place is on it, a curved one's tangent there: what stands square to it faces so (CON-05).
         is Anchor.OnEdge -> edgesOf(anchor.faces, bodies).minByOrNull { it.distanceTo(at) }?.let { edge ->
-            (edge.curve as? Line)?.let { Carrier.Through(at, it.direction.normalized()) }
+            edge.curve.derivative(edge.start + (edge.end - edge.start) * anchor.along).takeIf { it.length > 0.0 }
+                ?.let { Carrier.Through(at, it.normalized()) }
         }
         is Anchor.Centre -> edgesOf(anchor.faces, bodies).mapNotNull { it.curve as? Circle }.minByOrNull { (it.frame.origin - at).length }
             ?.let { Carrier.Through(at, it.frame.z.normalized()) }

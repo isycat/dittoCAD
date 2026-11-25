@@ -13,19 +13,16 @@ import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BlendFeature
-import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.DraftFeature
 import dittocad.model.document.EdgeChain
 import dittocad.model.document.FaceMoveFeature
 import dittocad.model.document.FaceReference
 import dittocad.model.document.FaceRotation
 import dittocad.model.document.Feature
-import dittocad.model.document.HandleOwner
 import dittocad.model.document.Part
 import dittocad.model.document.RotationAxis
 import dittocad.model.document.ShellFeature
 import dittocad.model.document.SnapLink
-import dittocad.model.document.SnappedHandle
 import dittocad.model.document.UNSCALED
 import dittocad.model.document.UNTURNED
 import dittocad.model.document.standsIn
@@ -53,14 +50,6 @@ object Upgrades {
         if (from < CONSTRAINTS_LINKED) ConstraintsLinked(part, evaluation, from).linked() else part to emptyList()
 
     /**
-     * [part], written by format version [from], with each construction plane, line or point that found its own place
-     * written as a plain one standing where [evaluation] placed it, held there by the link parts that find that place
-     * ([ties]), and those links: the model building as it did.
-     */
-    fun tyingConstruction(part: Part, evaluation: Evaluation, from: Int): Pair<Part, List<SnapLink>> =
-        if (from < CONSTRUCTION_TIED) constructionTied(part, evaluation) else part to emptyList()
-
-    /**
      * Whether a part written by format version [from] has its file's blends to make Fillets and Chamfers
      * ([withBlendsAsFeatures]): before 135 its fillets, before 136 its chamfers too.
      */
@@ -78,32 +67,6 @@ object Upgrades {
 
     // Before 137 a plane or line frozen in numbers was read in the part's coordinates.
     private const val FROZEN_IN_ELEMENTS = 137
-
-    // Before 140 a plane on a face, a line on an axis, a point between places or at a centroid and a line or plane
-    // through places each found its own place.
-    private const val CONSTRUCTION_TIED = 140
-}
-
-/**
- * [part] with each construction feature that finds its own place, where links can find it ([ties]), a plain plane, line
- * or point standing where [evaluation] placed it, in the coordinates of the element it stands in; and the links.
- */
-private fun constructionTied(part: Part, evaluation: Evaluation): Pair<Part, List<SnapLink>> {
-    val tied = part.features.mapNotNull { feature ->
-        val definition = feature.definition as? ConstructionFeature ?: return@mapNotNull null
-        val geometry = evaluation.datums[feature.id] ?: return@mapNotNull null
-        val ties = definition.datum.ties(part.id, geometry, evaluation.bodies) ?: return@mapNotNull null
-        val standing = plainStanding(geometry, evaluation.frames[part.standsIn(feature)] ?: Transform.IDENTITY)
-        val plain = feature.copy(
-            definition = definition.copy(datum = standing.datum),
-            location = standing.location,
-            rotation = standing.rotation,
-        )
-        plain to ties.map { SnapLink(SnappedHandle(part.id, HandleOwner.Feature(feature.id), it.names), it.to, it.offset) }
-    }
-    if (tied.isEmpty()) return part to emptyList()
-    val byId = tied.associate { it.first.id to it.first }
-    return part.copy(features = part.features.map { byId[it.id] ?: it }) to tied.flatMap { it.second }
 }
 
 /**

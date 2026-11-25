@@ -528,10 +528,16 @@ private class BooleanOperation(
      * tolerance of each other all over: the two sides of a sliver of the operand thinner than the tolerance, which holds
      * no material at it, so that neither is a face of the result. Where a round's fill runs into a wall within the
      * tolerance of it, a hole's rim on the wall cuts its cylinder and its wall side alike into such a pair: both were
-     * kept, and three faces met at the rim.
+     * kept, and three faces met at the rim. The two sides of a sliver cover one another; two tiles of one surface bounded
+     * by the same edges, as the halves of a whole torus between its two seam circles are, cover each other nowhere and are
+     * no sliver.
      */
     private fun slivers(pieces: List<Face>): Set<Face> = pieces.filter { it.edges.isNotEmpty() }.groupBy { it.edges.toSet() }.values
-        .filter { it.size == 2 && within(it[0], it[1]) && within(it[1], it[0]) }.flatten().toSet()
+        .filter { it.size == 2 && within(it[0], it[1]) && within(it[1], it[0]) && covers(it[0], it[1]) }.flatten().toSet()
+
+    /** Whether a point inside [one] lies on [other], not outside it. */
+    private fun covers(one: Face, other: Face): Boolean =
+        one.interiorPoints().firstOrNull()?.let { other.locate(it, tolerance) != Containment.OUTSIDE } ?: true
 
     /** Whether each point sampled of [one], along its edges and inside it, lies within the tolerance of [other]'s surface. */
     private fun within(one: Face, other: Face): Boolean =

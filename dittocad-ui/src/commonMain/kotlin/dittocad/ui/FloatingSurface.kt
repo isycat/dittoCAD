@@ -1,9 +1,14 @@
 package dittocad.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
@@ -17,6 +22,17 @@ import com.isycat.compose.components.outerShadow
 @Composable
 fun FloatingSurface(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.medium, content: @Composable () -> Unit) =
     Surface(shape = shape, color = floatingColour(), modifier = modifier.outerShadow(FLOATING_SHADOW, shape), content = content)
+
+/**
+ * A [FloatingSurface] the pointer passes through but for what in it takes the pointer itself, as its buttons do: what
+ * only tells, as a notice, never takes a press or a drag meant for the model under it (Support Wabeco, 2026-11-25: a
+ * notice over the middle of the view took the drag that should have turned it).
+ */
+@Composable
+fun SeeThroughSurface(modifier: Modifier = Modifier, shape: Shape = MaterialTheme.shapes.medium, content: @Composable () -> Unit) =
+    Box(modifier.outerShadow(FLOATING_SHADOW, shape).background(floatingColour(), shape).clip(shape)) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { content() }
+    }
 
 /** The colour of [FloatingSurface], for what draws its own. */
 @Composable

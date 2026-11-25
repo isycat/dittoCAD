@@ -1049,10 +1049,10 @@ private fun Face.along(curve: Curve, a: Double, b: Double, areaAlone: Boolean, a
         curve is TubeSeam -> settled(a, b, Check(agreed()), f = f)
         curve is IntersectionCurve && inRuns(curve) -> curve.runs(a, b).fold(Integrals.ZERO) { sum, run ->
             sum + spans(run, curve).zipWithNext().fold(Integrals.ZERO) { inRun, (from, to) ->
-                inRun + settled(from, to, Check(agreed(), rules = listOf(FOUR_POINT, EIGHT_POINT, SIXTEEN_POINT))) { at(run.at(it)) }
+                inRun + settled(from, to, Check(agreed(), rules = listOf(KRONROD_7, KRONROD_15))) { at(run.at(it)) }
             }
         }
-        curve is IntersectionCurve -> settled(a, b, Check(agreed(), rules = listOf(FOUR_POINT, EIGHT_POINT)), f = f)
+        curve is IntersectionCurve -> settled(a, b, Check(agreed(), rules = listOf(KRONROD_7)), f = f)
         else -> gauss(a, b, SIXTEEN_POINT, f)
     }
 }
@@ -1090,16 +1090,45 @@ private fun Face.inRuns(curve: Curve): Boolean = curve is IntersectionCurve &&
 private fun Face.spans(run: Run, curve: IntersectionCurve): List<Double> {
     val patches = listOf(curve.first, curve.second, surface).filterIsInstance<BSplineSurface>()
         .fold(emptyList<BSplineSurface>()) { met, patch -> if (met.any { it === patch }) met else met + patch }
-    return (listOf(run.marks.first()) + patches.flatMap { pieceChanges(run, it) }.sorted() + run.marks.last()).distinct()
+    val changes = patches.flatMap { patch ->
+        run.knots.map { patch.parameters(it.point) }.let { feet -> pieceChanges(run, patch, feet) + sideChanges(run, patch, feet) }
+    }
+    return (listOf(run.marks.first()) + changes.sorted() + run.marks.last()).distinct()
 }
+
+/**
+ * The marks at which [run]'s foot on [patch] comes onto a side of the patch or leaves it, where the run passes a
+ * little beyond the side: a file's patch may stop a micrometre or two short of a curve traced across it (MiniSB's
+ * cowling against its coupler: 1.7 µm). Held on the side, the foot's way bends where it leaves, and no rule converges
+ * across that bend: the cowling's overlap with the coupler came out 5 parts in a million apart by three rules. Each
+ * mark is found between the two knots of the run whose feet lie one on the side and the other off it, by halving.
+ */
+private fun sideChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): List<Double> {
+    val onSide = { uv: Vec2 ->
+        (patch.periodU == null && (uv.x == patch.breaksU.first() || uv.x == patch.breaksU.last())) ||
+            uv.y == patch.breaksV.first() || uv.y == patch.breaksV.last()
+    }
+    val held = feet.map(onSide)
+    return run.marks.indices.zipWithNext().filter { (from, to) -> held[from] != held[to] }.map { (from, to) ->
+        var low = run.marks[from]
+        var high = run.marks[to]
+        repeat(SIDE_HALVINGS) {
+            val middle = (low + high) / 2
+            if (onSide(patch.parameters(run.at(middle).point)) == held[from]) low = middle else high = middle
+        }
+        (low + high) / 2
+    }
+}
+
+/** Halvings that find where a run's foot leaves a patch's side: to a part in 2^40 of the run between two knots. */
+private const val SIDE_HALVINGS = 40
 
 /**
  * The marks at which [run] passes from one piece of [patch] to the next, each found between the two knots of the run
  * whose points lie either side of the line between the pieces. A run along such a line, its points on it as nearly as
  * [ON_BREAK] of the patch's span, passes none there.
  */
-private fun pieceChanges(run: Run, patch: BSplineSurface): List<Double> {
-    val feet = run.knots.map { patch.parameters(it.point) }
+private fun pieceChanges(run: Run, patch: BSplineSurface, feet: List<Vec2>): List<Double> {
     val ways = listOf(
         Way(patch.breaksU, patch.periodU) { it.x },
         Way(patch.breaksV, null) { it.y },
@@ -1137,60 +1166,102 @@ private fun Face.agreed(): Integrals {
 }
 
 /**
- * The integral of [f] from [a] to [b] by the first rule of [check] that gives the same as the rule before it, as nearly
- * as the check asks: two rules only agree where they have converged, and no nearer than their own sums are rounded,
- * which are far larger than the face where the surface's parameters are counted from far off. Where none does, as
- * across a place where [f] is not smooth or along a piece that winds far round its surface, each half is integrated
- * so, to [halvings] deep, and there the finest rule stands.
+ * The integral of [f] from [a] to [b] by the first nested pair of [check] whose two rules agree, as nearly as the check
+ * asks: two rules only agree where they have converged, and no nearer than their own sums are rounded, which are far
+ * larger than the face where the surface's parameters are counted from far off. A pair's Kronrod rule reads every node
+ * of its Gauss rule and adds its own between them, so the check costs no point twice. Where none agrees, as across a
+ * place where [f] is not smooth or along a piece that winds far round its surface, each half is integrated so, to
+ * [halvings] deep, and there the finest Kronrod rule stands.
  */
-private fun settled(a: Double, b: Double, check: Check, halvings: Int = HALVINGS, f: Integrand): Integrals = if (halvings == 0) {
-    gauss(a, b, check.rules.last(), f)
-} else {
-    agreeing(check, check.rules.drop(1), gauss(a, b, check.rules.first(), f)) { sized(a, b, it, f) }
-        ?: ((a + b) / 2).let { settled(a, it, check, halvings - 1, f) + settled(it, b, check, halvings - 1, f) }
-}
-
-/**
- * The sum by the first of [rules] that agrees with the rule before it, which gave [coarser], or null where none does.
- * [by] gives a rule's sum and the sizes of what it summed.
- */
-private tailrec fun agreeing(
-    check: Check,
-    rules: List<List<Pair<Double, Double>>>,
-    coarser: Integrals,
-    by: (List<Pair<Double, Double>>) -> Pair<Integrals, Integrals>,
-): Integrals? {
-    val rule = rules.firstOrNull() ?: return null
-    val (fine, sizes) = by(rule)
-    return if (coarser.within(fine, check.agreed + sizes * check.share)) fine else agreeing(check, rules.drop(1), fine, by)
-}
-
-/**
- * How an integral is checked: by [rules], each of twice the points of the one before, of which two in turn must come
- * within [agreed] of each other, or within the [share] of the sizes of what the finer one summed.
- */
-private class Check(
-    val agreed: Integrals,
-    val share: Double = AGREED,
-    val rules: List<List<Pair<Double, Double>>> = listOf(EIGHT_POINT, SIXTEEN_POINT),
-)
-
-/** The integral of [f] from [a] to [b] by [rule], and the same of the sizes of what [f] gives: how large the sums were. */
-private fun sized(a: Double, b: Double, rule: List<Pair<Double, Double>>, f: Integrand): Pair<Integrals, Integrals> {
-    val half = (b - a) * 0.5
-    val mid = (a + b) * 0.5
-    val sum = Adding()
-    val sizes = Adding()
-    val above = AtPoint()
-    val below = AtPoint()
-    for (node in rule.indices) {
-        val (x, w) = rule[node]
-        f.into(mid + half * x, above)
-        f.into(mid - half * x, below)
-        sum.add(above, below, w)
-        sizes.addSizes(above, below, w)
+private fun settled(a: Double, b: Double, check: Check, halvings: Int = HALVINGS, f: Integrand): Integrals {
+    val scratch = nestedScratch.get()
+    val sums = scratch.take()
+    val settled = try {
+        if (halvings == 0) {
+            sums.of(a, b, check.rules.last(), f).fine
+        } else {
+            check.rules.firstOrNull { sums.of(a, b, it, f).agree(check) }?.let { sums.fine }
+        }
+    } finally {
+        scratch.give()
     }
-    return sum.times(half) to sizes.times(abs(half))
+    return settled ?: ((a + b) / 2).let { settled(a, it, check, halvings - 1, f) + settled(it, b, check, halvings - 1, f) }
+}
+
+/**
+ * The [NestedSums] a thread sums pieces in, one to each depth: an integrand asked at a point of a piece may settle
+ * pieces of its own, as the sum across a patch at each point along an edge does, and each runs within the one asking.
+ */
+private class NestedScratch {
+    private val made = ArrayList<NestedSums>()
+    private var depth = 0
+
+    fun take(): NestedSums = (made.getOrNull(depth) ?: NestedSums().also { made += it }).also { depth++ }
+
+    fun give() {
+        depth--
+    }
+}
+
+private val nestedScratch = perThread { NestedScratch() }
+
+/**
+ * How an integral is checked: by nested pairs of [rules], finer one after another, the Gauss and Kronrod rule of each
+ * coming within [agreed] of each other, or within the [share] of the sizes of what the Kronrod rule summed.
+ */
+private class Check(val agreed: Integrals, val share: Double = AGREED, val rules: List<Nested> = listOf(KRONROD_15))
+
+/**
+ * A Gauss rule and the Kronrod rule that extends it, positive half, the centre first: the Kronrod rule's [nodes] and
+ * [kronrod] weights, and the Gauss rule's [gauss] weights at the same nodes, nothing at the nodes the Kronrod rule adds.
+ */
+private class Nested(val nodes: DoubleArray, val kronrod: DoubleArray, val gauss: DoubleArray)
+
+/**
+ * What one nested pair sums over a piece: the Kronrod rule's sum ([fine]), the Gauss rule's from the same
+ * points, and the sizes of what the Kronrod rule summed ([NestedScratch]).
+ */
+private class NestedSums {
+    private val fineSum = Adding()
+    private val coarseSum = Adding()
+    private val sizeSum = Adding()
+    private val above = AtPoint()
+    private val below = AtPoint()
+    private var half = 0.0
+
+    val fine: Integrals get() = fineSum.times(half)
+
+    /** Sums [f] from [a] to [b] by both rules of [rule]. */
+    fun of(a: Double, b: Double, rule: Nested, f: Integrand): NestedSums {
+        half = (b - a) / 2
+        val mid = (a + b) / 2
+        fineSum.clear()
+        coarseSum.clear()
+        sizeSum.clear()
+        f.into(mid, above)
+        fineSum.add(above, rule.kronrod[0])
+        coarseSum.add(above, rule.gauss[0])
+        sizeSum.addSizes(above, rule.kronrod[0])
+        for (node in 1 until rule.nodes.size) {
+            val x = rule.nodes[node]
+            f.into(mid + half * x, above)
+            f.into(mid - half * x, below)
+            fineSum.add(above, below, rule.kronrod[node])
+            if (rule.gauss[node] != 0.0) coarseSum.add(above, below, rule.gauss[node])
+            sizeSum.addSizes(above, below, rule.kronrod[node])
+        }
+        MeasureWork.points += 2L * rule.nodes.size - 1
+        return this
+    }
+
+    /** Whether the two rules agree as nearly as [check] asks. */
+    fun agree(check: Check): Boolean = coarseSum.times(half).within(fine, check.agreed + sizeSum.times(abs(half)) * check.share)
+}
+
+/** What working out mass properties has done since the kernel was loaded: what a test counts that work by. */
+internal object MeasureWork {
+    /** The points an integrand was asked at by a rule, across and along alike. */
+    var points: Long = 0L
 }
 
 private const val OFFSET_EDGE_FIT = 10 * LOOSEST_FIT
@@ -1202,8 +1273,9 @@ private const val APEX_REACH = 1e-6
 private const val AGREED = 1e-12
 
 /**
- * Two rules this near, one of twice the other's points, leave the finer within [AGREED] where what they sum has every
- * derivative, as within one piece of a patch: there the finer is out by about the square of what the coarser is.
+ * A Gauss rule and its Kronrod rule this near leave the Kronrod rule within about a ten-thousandth of that where what
+ * they sum has every derivative, as within one piece of a patch: the 15-point Kronrod rule converges with the degree it
+ * sums exactly, 22, the 7-point Gauss rule with 13, so the one is out by about the 23/14th power of what the other is.
  */
 private const val HALF_AGREED = 1e-6
 
@@ -1258,6 +1330,7 @@ private fun nodeSum(
         f.into(mid - half * x, below)
         sum.add(above, below, w)
     }
+    MeasureWork.points += 2L * rule.size
     return sum
 }
 
@@ -1352,6 +1425,28 @@ private class Adding {
         mz += (abs(above.mz) + abs(below.mz)) * w
     }
 
+    /** Adds [point] weighed by [w]: the sum + point * w. */
+    fun add(point: AtPoint, w: Double) {
+        volume += point.volume * w
+        area += point.area * w
+        mx += point.mx * w
+        my += point.my * w
+        mz += point.mz * w
+        sx += point.sx * w
+        sy += point.sy * w
+        sz += point.sz * w
+        sweep += point.sweep * w
+    }
+
+    /** Adds the sizes of [point] weighed by [w]. */
+    fun addSizes(point: AtPoint, w: Double) {
+        volume += abs(point.volume) * w
+        area += abs(point.area) * w
+        mx += abs(point.mx) * w
+        my += abs(point.my) * w
+        mz += abs(point.mz) * w
+    }
+
     /** Sets the sum to nothing, as one made anew. */
     fun clear() {
         volume = 0.0
@@ -1439,6 +1534,47 @@ private val SIXTEEN_POINT = listOf(
 
 /** The rules by how many points each takes: one of n points is exact for polynomials of degree 2n - 1. */
 private val EXACT_RULES = listOf(2 to TWO_POINT, 4 to FOUR_POINT, 6 to SIX_POINT, 8 to EIGHT_POINT, 16 to SIXTEEN_POINT)
+
+/** The 3-point Gauss rule within the 7-point Kronrod rule: the Kronrod rule sums polynomials up to degree 11 exactly. */
+private val KRONROD_7 = Nested(
+    doubleArrayOf(0.0, 0.4342437493468026, 0.7745966692414834, 0.9604912687080203),
+    doubleArrayOf(0.4509165386584741, 0.4013974147759622, 0.2684880898683334, 0.1046562260264673),
+    doubleArrayOf(0.8888888888888889, 0.0, 0.5555555555555556, 0.0),
+)
+
+/** The 7-point Gauss rule within the 15-point Kronrod rule: the Kronrod rule sums polynomials up to degree 22 exactly. */
+private val KRONROD_15 = Nested(
+    doubleArrayOf(
+        0.0,
+        0.2077849550078985,
+        0.4058451513773972,
+        0.5860872354676911,
+        0.7415311855993945,
+        0.8648644233597691,
+        0.9491079123427585,
+        0.9914553711208126,
+    ),
+    doubleArrayOf(
+        0.2094821410847278,
+        0.2044329400752989,
+        0.1903505780647854,
+        0.1690047266392679,
+        0.1406532597155259,
+        0.1047900103222502,
+        0.0630920926299786,
+        0.0229353220105292,
+    ),
+    doubleArrayOf(
+        0.4179591836734694,
+        0.0,
+        0.3818300505051189,
+        0.0,
+        0.2797053914892767,
+        0.0,
+        0.1294849661688697,
+        0.0,
+    ),
+)
 
 /** The check across a piece of a patch with weights: by what the rules summed alone, which is no smaller than the piece adds. */
 private val ACROSS = Check(Integrals.ZERO, HALF_AGREED)

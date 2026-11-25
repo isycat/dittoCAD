@@ -38,11 +38,11 @@ internal class Piercings(private val tolerance: Tolerance) {
         val across = body.facesOf
         val faces = body.faces.filterNot { it.surface.isSearched }
         val edges = across.keys.toList()
-        return overlapping(edges, faces, tolerance.linear, Edge::bounds, Face::bounds).asSequence()
+        return pairs(edges, faces, across, fresh).asSequence()
+            .onEach { CheckWork.piercingPairs++ }
             .filter { (edge, face) ->
                 val beside = across.getValue(edge)
                 face !in beside && beside.all { shellOf[it] == shellOf[face] } &&
-                    (fresh == null || face in fresh || beside.any { it in fresh }) &&
                     !misses(face.surface, edge.bounds, face.bounds, tolerance.linear)
             }
             .firstNotNullOfOrNull { (edge, face) ->
@@ -50,6 +50,21 @@ internal class Piercings(private val tolerance: Tolerance) {
                 outcomeOf { through(edge, face) }.orNull()?.let { Piercing(it, edge, face, across.getValue(edge)) }
                     ?.takeUnless { before.any { solid -> passedThroughIn(solid, it) } }
             }
+    }
+
+    /**
+     * The pairs of [edges] and [faces] whose boxes meet, in the order testing every pair gives, of those holding a face
+     * of [fresh] or an edge beside one ([across]), or all where none is given: the edges beside a fresh face are boxed
+     * against every face, and every edge against the fresh faces, so only the boxes near what is fresh are swept.
+     */
+    private fun pairs(edges: List<Edge>, faces: List<Face>, across: Map<Edge, List<Face>>, fresh: Set<Face>?): List<Pair<Edge, Face>> {
+        if (fresh == null) return overlapping(edges, faces, tolerance.linear, Edge::bounds, Face::bounds)
+        val edgeAt = edges.withIndex().associate { (index, edge) -> edge to index }
+        val faceAt = faces.withIndex().associate { (index, face) -> face to index }
+        val besideFresh = edges.filter { edge -> across.getValue(edge).any { it in fresh } }
+        val near = overlapping(besideFresh, faces, tolerance.linear, Edge::bounds, Face::bounds) +
+            overlapping(edges, faces.filter { it in fresh }, tolerance.linear, Edge::bounds, Face::bounds)
+        return near.distinct().sortedWith(compareBy({ edgeAt.getValue(it.first) }, { faceAt.getValue(it.second) }))
     }
 
     /**
