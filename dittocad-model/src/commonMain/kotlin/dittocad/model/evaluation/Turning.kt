@@ -164,7 +164,7 @@ internal class Turning(
             ?: refuse(Problem("the construction plane it reflects in is not there", remedy = "reflect in a plane the part has"))
         is PlaneReference.Face -> (plane.link.faces(bodies).firstOrNull()?.surface as? Plane)?.frame
             ?: refuse(Problem("the face it reflects in is not there now, or is not flat", remedy = "bring the face back, or pick another"))
-        is PlaneReference.Fixed -> plane.plane.frame()
+        is PlaneReference.Fixed -> plane.plane.frame().transformed(place)
     }
 
     /** [moving] grown [scale] times about [pivot]; as they are where it is one. */

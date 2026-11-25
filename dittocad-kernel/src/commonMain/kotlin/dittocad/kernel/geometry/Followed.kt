@@ -1,0 +1,409 @@
+package dittocad.kernel.geometry
+
+import dittocad.kernel.diagnostics.tried
+import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec2
+import dittocad.kernel.math.Vec3
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.max
+import kotlin.math.sqrt
+
+/**
+ * What the curves where two faces' surfaces meet are followed from, instead of searched for over the box the faces
+ * share ([followedBranches]): the [stops], the points of both surfaces where either face's boundary meets the other's
+ * surface, known before any curve is, and each face's [sides].
+ */
+internal class Follow(val stops: List<Vec3>, private val sides: List<FaceSide>) {
+    /** The side of the face on [surface], the very surface. */
+    fun sideOf(surface: Surface): FaceSide? = sides.firstOrNull { it.surface === surface }
+}
+
+/**
+ * A face as the meeting of its surface with another sees it: its [surface], the box [low] to [high] of the parameters
+ * of all its points, its [extent] in space, and whether it [holds] a point, inside it or on its boundary. Where the face
+ * wraps all round a period of its surface, the box is one whole period, and its [seams] are the lines of parameters
+ * where the box's ends meet: a loop round the surface crosses one.
+ */
+internal class FaceSide(
+    val surface: Surface,
+    val low: Vec2,
+    val high: Vec2,
+    val extent: Aabb,
+    val seams: List<Pair<Vec2, Vec2>>,
+    val holds: (Vec3) -> Boolean,
+)
+
+/**
+ * Where [a] and [b] meet within [region], wanted only on the two faces [follow] gives: every curve piece inside both
+ * faces that is not a closed loop starts and ends at a stop, where a face's boundary meets the other surface, so each
+ * branch is followed from the stops it passes, and no cell of the region is searched.
+ *
+ * Where the surfaces cross at a stop, its branch is followed both ways ([Marcher]). Where they touch there, the
+ * branches leaving the touching point are ([touchingBranches]). A loop inside both faces passing no stop is ruled out
+ * piece by piece over the parameters of one face, the one whose surface's distance is dearer to reach: a closed loop
+ * lying in a patch of one surface, the patch in one piece with no hole, has a point where the gradient of the other
+ * surface's distance along the patch vanishes, where the other surface's normal is parallel to the patch's. A patch
+ * that holds no point of its face, that lies all within a touching point's caps, that keeps too far from the other
+ * surface for its bend and the other's to close the gap (second order), or whose normals keep apart from the other
+ * surface's over it, holds no such loop. Any other patch is halved across its longer side; a loop in the halved patch
+ * but in neither half crosses the line between the halves, where it is found by the other surface's distance along
+ * that line and followed from there. Seams of a face wrapping round its surface are searched first.
+ *
+ * Null where that does not settle it: a stop off both surfaces' meeting, a touching point it cannot follow, surfaces
+ * crossing too shallowly to follow, a point a surface closes to, or patches halved past [MOST_PATCHES]. The region is
+ * then searched as before ([tracedBranches]).
+ */
+internal fun followedBranches(a: Surface, b: Surface, region: Aabb, follow: Follow): SurfaceIntersection.Curves? {
+    val (first, second) = (follow.sideOf(a) ?: return null) to (follow.sideOf(b) ?: return null)
+    val meeting = Meeting(a, b)
+    if (closedOn(meeting, region).isNotEmpty()) return null
+    return tried { Following(meeting, region, first, second, follow.stops).curves() }.also {
+        if (it == null) TracingWork.unfollowed++ else TracingWork.followedMeetings++
+    }
+}
+
+private class Following(
+    private val meeting: Meeting,
+    private val region: Aabb,
+    private val first: FaceSide,
+    private val second: FaceSide,
+    private val stops: List<Vec3>,
+) {
+    private val size = region.size.length
+    private val fine = size * FINEST
+    private val branches = Branches(meeting, region, emptyList())
+    private var touches: List<Touch> = emptyList()
+    private var along: List<TouchingBranch> = emptyList()
+    private var patches = 0
+
+    /** The points of each surface asked for at each pair of parameters: a patch's rim is mostly its neighbours'. */
+    private val points = HashMap<Pair<Surface, Vec2>, Vec3>()
+
+    private fun pointOf(surface: Surface, uv: Vec2): Vec3 = points.getOrPut(surface to uv) { surface.point(uv) }
+
+    fun curves(): SurfaceIntersection.Curves? {
+        val sines = stops.associateWith(meeting::crossingSine)
+        touches = touchesAt(sines)
+        // A touching point no curve leaves, where the surfaces only touch, holds no loop round it either: none is ruled out about it yet.
+        if (touches.any { it.directions.isEmpty() }) return null
+        along = if (touches.isEmpty()) emptyList() else touchingBranches(meeting, touches, region)
+        val settled = !osculating() && stops.none { sines.getValue(it) < SHALLOW && !onTouchingBranch(it) } &&
+            stops.all(::followedFrom) && noLoopsLeft()
+        return if (settled) SurfaceIntersection.Curves(along + branches.followed, touches.map(Touch::point)) else null
+    }
+
+    /**
+     * The points where the surfaces touch at a stop, each once, the shallowest stops first: the branches leaving them
+     * are found first, and a stop beside one is on one of them. Two stops beside one touching point settle on it alike.
+     */
+    private fun touchesAt(sines: Map<Vec3, Double>): List<Touch> =
+        stops.filter { sines.getValue(it) < CROSSING_SINE }.sortedBy(sines::getValue).fold(emptyList()) { touches, stop ->
+            val touch = if (touches.any {
+                    it.point.distanceTo(stop) <= fine
+                }
+            ) {
+                null
+            } else {
+                tried { touchesAmong(meeting, listOf(stop)).singleOrNull() }
+            }
+            if (touch == null || touches.any { it.point.distanceTo(touch.point) <= fine }) touches else touches + touch
+        }
+
+    /**
+     * Whether a touching point's caps reach hardly any way, where the surfaces all but osculate: they part as slowly
+     * along its branches as where they cross shallowly, and the region is searched as before.
+     */
+    private fun osculating(): Boolean = along.any { branch ->
+        listOfNotNull(branch.start, branch.end).any { it.length < size * STOP_REACH }
+    }
+
+    /** Whether [point] lies by a touching point or on a branch leaving one. */
+    private fun onTouchingBranch(point: Vec3): Boolean = along.any { it.nearTouch(point) || it.passesWithin(point, size * STOP_REACH) }
+
+    /**
+     * Whether the branch through [stop] is known or followed from it. A stop where the surfaces cross shallowly, off
+     * any touching point, lies on a curve they all but share: telling that no loop lies beside it asks patches as
+     * narrow as the angle, so it is never followed here.
+     */
+    private fun followedFrom(stop: Vec3): Boolean {
+        if (touches.any { it.point.distanceTo(stop) <= fine } || onTouchingBranch(stop) ||
+            branches.passes(Found.Seed(stop, fine))
+        ) {
+            return true
+        }
+        val seed = meeting.nearest(stop)?.takeIf { it.distanceTo(stop) <= size * STOP_REACH }
+        return seed != null && branches.take(Found.Seed(seed, fine))
+    }
+
+    /**
+     * Whether every loop inside both faces that passes no stop is ruled out, or found and followed, over the patches of
+     * one face's parameters met with the other's surface ([Patch]): false where that is not settled.
+     */
+    private fun noLoopsLeft(): Boolean {
+        // The surface whose distance is the cheaper to ask is the one met; the other is halved into patches.
+        val (side, against) = if (cost(first.surface) >= cost(second.surface)) first to second else second to first
+        val root = Patch(side, against, side.low, side.high)
+        val pending = ArrayDeque<Patch>()
+        if (side.seams.all { (from, to) -> seededAlong(root, from, to) }) pending += root else return false
+        while (pending.isNotEmpty()) {
+            val patch = pending.removeLast()
+            if (patch.holdsNoLoop()) continue
+            val halves = if (patch.radius <= finest(patch) || patches >= MOST_PATCHES) null else halve(patch)
+            pending += halves ?: return false
+        }
+        return true
+    }
+
+    /**
+     * How small [patch] may be halved to: about a touching point the curve's caps may reach less far than [fine], and
+     * patches there are halved on till inside one; beside one, along the branches leaving it, the surfaces cross at an
+     * angle that grows with the distance from it.
+     */
+    private fun finest(patch: Patch): Double = along.flatMap { listOfNotNull(it.start, it.end) }
+        .minOfOrNull { (it.touch.point.distanceTo(patch.centre) + it.length) * CAP_SHARE }?.coerceAtMost(fine) ?: fine
+
+    /**
+     * [patch] in two halves across its longer side, the line between them searched for the other surface: each point
+     * of the curve on it inside both faces is followed. Null where a point there cannot be settled on.
+     */
+    private fun halve(patch: Patch): List<Patch>? {
+        val (low, high) = patch.low to patch.high
+        val middle = (low + high) * HALF
+        val acrossU = pointOf(patch.surface, Vec2(low.x, middle.y)).distanceTo(pointOf(patch.surface, Vec2(high.x, middle.y)))
+        val acrossV = pointOf(patch.surface, Vec2(middle.x, low.y)).distanceTo(pointOf(patch.surface, Vec2(middle.x, high.y)))
+        val (halves, line) = if (acrossU >= acrossV) {
+            listOf(low to Vec2(middle.x, high.y), Vec2(middle.x, low.y) to high) to (Vec2(middle.x, low.y) to Vec2(middle.x, high.y))
+        } else {
+            listOf(low to Vec2(high.x, middle.y), Vec2(low.x, middle.y) to high) to (Vec2(low.x, middle.y) to Vec2(high.x, middle.y))
+        }
+        if (!seededAlong(patch, line.first, line.second)) return null
+        patches += 2
+        TracingWork.patches += 2
+        return halves.map { (from, to) -> Patch(patch.side, patch.against, from, to) }
+    }
+
+    /**
+     * Searches the line of [patch]'s parameters from [from] to [to] for points of the other surface. A piece of it
+     * holds none where the other's distance at its middle is more than its slope there and its bend can bring to
+     * nothing within the piece ([Meets]); it holds one at most where the slope keeps its sign all along, and then one
+     * only where the distance has two signs at its ends; any other piece is halved, down to [fine]. The curve through
+     * each point found is followed where it lies inside both faces and no branch followed already passes it. False
+     * where a point of the curve is not settled on.
+     */
+    private fun seededAlong(patch: Patch, from: Vec2, to: Vec2): Boolean {
+        val pending = ArrayDeque<Pair<Vec2, Vec2>>()
+        pending += from to to
+        var last: Vec3? = null
+        while (pending.isNotEmpty()) {
+            val piece = LinePiece(patch, pending.removeLast())
+            TracingWork.linePieces++
+            val near = last?.distanceTo(piece.centre)
+            val seeded = when (piece.holds) {
+                Holds.NONE -> true
+                Holds.SPLIT -> {
+                    pending += piece.middle to piece.high
+                    pending += piece.low to piece.middle
+                    true
+                }
+                Holds.ONE ->
+                    (near != null && near <= piece.radius) ||
+                        seededFrom(piece.centre, patch, piece.radius).also { last = piece.centre }
+                Holds.AT_MOST_FINE -> (near != null && near <= 2 * fine).also { last = piece.centre } ||
+                    seededFrom(piece.centre, patch, piece.radius)
+            }
+            if (!seeded) return false
+        }
+        return true
+    }
+
+    /** What a piece of a line of parameters holds of the other surface. */
+    private enum class Holds { NONE, ONE, SPLIT, AT_MOST_FINE }
+
+    /** A piece [ends] of a line of [patch]'s parameters, its points, middle and reach. */
+    private inner class LinePiece(private val patch: Patch, ends: Pair<Vec2, Vec2>) {
+        val low = ends.first
+        val high = ends.second
+        val middle = (low + high) * HALF
+        private val start = pointOf(patch.surface, low)
+        private val end = pointOf(patch.surface, high)
+        val centre = pointOf(patch.surface, middle)
+        val radius = boundedReach(patch.surface, centre, maxOf(centre.distanceTo(start), centre.distanceTo(end)))
+        val holds: Holds = holding()
+
+        private fun holding(): Holds {
+            val outside = along.any { it.nearTouch(centre, radius) } ||
+                outside(patch.side.extent, centre) > radius || outside(patch.against.extent, centre) > radius
+            val meets = if (outside) null else Meets(patch.against.surface, centre, radius)
+            // How sharply the line itself turns within the piece, from how far its middle stands off its chord, with the surface's bend.
+            val turn =
+                2 * SAGITTA * ((start + end) * HALF).distanceTo(centre) / maxOf((end - start).length.let { it * it }, Double.MIN_VALUE) +
+                    patch.surface.curvatureBound(centre, radius)
+            val slope = if (meets == null || !meets.smooth) 0.0 else abs(meets.gradient dot (end - start).normalized())
+            val bend = (meets?.bend ?: 0.0) + turn
+            return when {
+                meets == null || meets.clearOf(slope, bend) -> Holds.NONE
+                // The distance rises one way along all the piece: it crosses nothing where both ends lie on one side.
+                meets.smooth && slope > bend * radius && end != start ->
+                    if (patch.against.surface.signedDistance(start) * patch.against.surface.signedDistance(end) <=
+                        0.0
+                    ) {
+                        Holds.ONE
+                    } else {
+                        Holds.NONE
+                    }
+                radius > fine -> Holds.SPLIT
+                else -> Holds.AT_MOST_FINE
+            }
+        }
+    }
+
+    /**
+     * Follows the curve through the point nearest [near], a point of a line of [patch] within [reach] of a point of the
+     * other surface, where it lies inside both faces and no branch followed already passes it: on a branch leaving a
+     * touching point that point is the branch's. False where no point near enough is settled on.
+     */
+    private fun seededFrom(near: Vec3, patch: Patch, reach: Double): Boolean {
+        val point = meeting.nearest(near) ?: return false
+        val seed = Found.Seed(point, fine)
+        val known = branches.passes(seed) || along.any { it.passesWithin(point, fine) || it.nearTouch(point) }
+        if (known || !(patch.side.holds(point) && patch.against.holds(point))) return true
+        if (point.distanceTo(near) > maxOf(size * STOP_REACH, FAR * reach)) return false
+        return branches.take(seed)
+    }
+
+    /**
+     * The other surface's distance about a point [centre] of a patch or line of [radius]: its value and slope there, and how
+     * sharply it may bend within the ball, where the distance is [smooth] there, each ball's point nearest one point of
+     * the surface, which bends within reach no more than half as sharply as that far off.
+     */
+    private class Meets(surface: Surface, val centre: Vec3, val radius: Double) {
+        val distance = surface.signedDistance(centre)
+        val far = abs(distance) > radius
+        private val curvature = if (far) 0.0 else surface.curvatureBound(centre, 2 * (abs(distance) + radius))
+        val smooth = !far && curvature * (abs(distance) + radius) <= SMOOTH
+        val bend = if (smooth) curvature / (1.0 - curvature * (abs(distance) + radius)) else Double.POSITIVE_INFINITY
+        val gradient: Vec3 = if (smooth) surface.gradient(centre) else Vec3.ZERO
+
+        /** Whether the distance cannot come to nothing within the ball, rising from its middle by [slope] and bending by [bend] at most. */
+        fun clearOf(slope: Double, bend: Double): Boolean =
+            far || (smooth && abs(distance) > slope * radius + bend * radius * radius * HALF)
+    }
+
+    /**
+     * A patch of [side]'s surface over its parameters [low] to [high], met with the surface of [against]: its middle
+     * point and unit normal there, and how far from the middle its points reach ([radius]).
+     */
+    private inner class Patch(val side: FaceSide, val against: FaceSide, val low: Vec2, val high: Vec2) {
+        val surface: Surface get() = side.surface
+        val centre: Vec3
+        val normal: Vec3
+        val radius: Double
+        private val bend: Double
+
+        init {
+            val middle = (low + high) * HALF
+            centre = pointOf(side.surface, middle)
+            normal = side.surface.normal(middle)
+            val rim = listOf(
+                Vec2(low.x, low.y),
+                Vec2(high.x, low.y),
+                Vec2(low.x, high.y),
+                Vec2(high.x, high.y),
+                Vec2(middle.x, low.y),
+                Vec2(middle.x, high.y),
+                Vec2(low.x, middle.y),
+                Vec2(high.x, middle.y),
+            )
+            val reach = rim.maxOf { pointOf(side.surface, it).distanceTo(centre) }
+            bend = side.surface.curvatureBound(centre, reach)
+            radius = boundedReach(side.surface, centre, reach, bend)
+        }
+
+        /**
+         * Whether the patch holds no loop of the curve: it holds no point of its face or none of the other's box, it lies
+         * all within a touching point's caps, the other's distance comes to nothing nowhere on it, or it has no point
+         * where that distance stands still along the surface, the other's slope there square to it, which a loop round a
+         * piece of the patch has where the distance is greatest or least within it.
+         */
+        fun holdsNoLoop(): Boolean = outside(side.extent, centre) > radius || outside(against.extent, centre) > radius ||
+            along.any { it.nearTouch(centre, radius) } || Meets(against.surface, centre, radius).let(::clearOf)
+
+        private fun clearOf(meets: Meets): Boolean {
+            if (meets.far) return true
+            if (!meets.smooth || bend * radius > TRUSTED) return false
+            // Along the surface, the other's distance rises from the middle by its slope there, the part of its gradient along the
+            // patch, and bends by the two surfaces' bends: the patch's own lifts it off its tangent plane by bend times radius squared.
+            val along = meets.gradient - normal * (meets.gradient dot normal)
+            val turn = meets.bend + bend * ARC
+            if (meets.clearOf(along.length, turn)) return true
+            // Where the distance stands still the gradient is square to the surface: it turns by the distance's bend,
+            // and the normal by the surface's.
+            val apart = acos(abs(meets.gradient dot normal).coerceAtMost(1.0))
+            return apart > turn * radius
+        }
+    }
+
+    /** How much asking a surface's distance costs, roughly: the cheaper of a pair is met, the dearer halved. */
+    private fun cost(surface: Surface): Int = when (surface) {
+        is Plane -> 0
+        is Sphere, is Cylinder, is Cone -> 1
+        is Torus -> 2
+        is Pipe -> if (surface.spine is IntersectionCurve) DEAREST else DEAR
+        is Ruled -> DEAR
+        else -> DEAREST
+    }
+
+    private companion object {
+        /** The share of the region a piece of a patch or a line is finest searched to. */
+        const val FINEST = 1e-6
+
+        /** The most patches one meeting is halved into before it is searched as before. */
+        const val MOST_PATCHES = 4096
+
+        /** The least sine of the angle the surfaces cross at, at a stop, for its branch to be followed from it alone. */
+        const val CROSSING_SINE = 1e-3
+
+        /** The least sine of the angle the surfaces cross at, at a stop, for the curves to be followed. */
+        const val SHALLOW = 0.05
+
+        /** How far from a stop, as a share of the region, the curve's point nearest it may lie. */
+        const val STOP_REACH = 1e-4
+        const val HALF = 0.5
+
+        /** The most a patch may bend over its reach for its reach to be taken from its rim. */
+        const val TRUSTED = 0.5
+
+        /** How many times its rim's reach a patch that bends more than [TRUSTED] is taken to reach. */
+        const val FAR = 2.0
+
+        /** The most the other's bend times how far its distance is asked may be, for each point to be nearest one of its points. */
+        const val SMOOTH = 0.5
+
+        /** How much longer than its chord a path along a patch that bends no more than [TRUSTED] over its reach may be. */
+        const val ARC = 1.1
+
+        /** How much asking the distance of a surface searched for, a pipe round a traced curve or a spline, costs. */
+        const val DEAREST = 8
+
+        /** How much asking the distance of a pipe round a known curve or a ruled surface costs. */
+        const val DEAR = 4
+
+        /** A chord's sagitta s over length l: the arc turns by about 8 s / l squared. */
+        const val SAGITTA = 8
+
+        /** How small, as a share of its distance from a touching point and the point's cap, a patch beside it is halved to at least. */
+        const val CAP_SHARE = 0.01
+
+        fun boundedReach(surface: Surface, centre: Vec3, reach: Double, bend: Double = surface.curvatureBound(centre, reach)): Double =
+            if (bend * reach <= TRUSTED) reach * (1.0 + bend * reach) else reach * FAR
+
+        fun outside(box: Aabb, p: Vec3): Double {
+            val x = max(max(box.min.x - p.x, 0.0), p.x - box.max.x)
+            val y = max(max(box.min.y - p.y, 0.0), p.y - box.max.y)
+            val z = max(max(box.min.z - p.z, 0.0), p.z - box.max.z)
+            return sqrt(x * x + y * y + z * z)
+        }
+    }
+}

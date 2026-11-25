@@ -1128,7 +1128,7 @@ internal class SectionCut private constructor(
             val wedge = when {
                 concave && !flat && !rim -> null
                 section is Section.Round -> rolled(edge, first, second, section, tolerance)
-                else -> bevelled(edge, first, second, section.size, tolerance)
+                else -> bevelled(edge, first, second, section as Section.Flat, tolerance)
             }
             return if (concave) wedge?.let { Wedge(edge, first, second, it.contacts, it.size, it.centre, concave = true) } else wedge
         }
@@ -1169,7 +1169,7 @@ internal class SectionCut private constructor(
          * faces are planes or cylinders the edge runs along, so the section is the same all along; round a circle, a plane
          * and a cylinder square to it, so it is the same all round.
          */
-        private fun bevelled(edge: Edge, first: Face, second: Face, distance: Double, tolerance: Tolerance): Wedge? {
+        private fun bevelled(edge: Edge, first: Face, second: Face, section: Section.Flat, tolerance: Tolerance): Wedge? {
             val curve = edge.curve
             val constant = when (curve) {
                 is Line -> listOf(first, second).all { face ->
@@ -1179,9 +1179,12 @@ internal class SectionCut private constructor(
                 is Circle -> Rim.fits(edge, listOf(first to Coedge(edge, true), second to Coedge(edge, false)), tolerance)
                 else -> false
             }
-            if (!constant) return VaryingSection.bevelled(edge, first, second, distance, CUT)?.let { varyingWedge(edge, first, second, it) }
-            val feet = foot(edge, first, first, distance) to foot(edge, second, first, distance)
-            return Wedge(edge, first, second, feet, distance, null)
+            if (!constant) {
+                return section.takeIf { it.even }?.let { VaryingSection.bevelled(edge, first, second, it.distance, CUT) }
+                    ?.let { varyingWedge(edge, first, second, it) }
+            }
+            val feet = foot(edge, first, first, section.on(first, second)) to foot(edge, second, first, section.on(second, first))
+            return Wedge(edge, first, second, feet, section.size, null)
         }
     }
 }

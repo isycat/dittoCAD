@@ -28,10 +28,92 @@ class BlendsOnImportTest {
     private val rounded = Part().adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "30 mm"), "20 mm")).first
         .adding("round", BlendFeature((0..3).map { EdgeReference(FaceReference("F1.side$it"), FaceReference("F1.top")) }, "3 mm")).first
 
-    private fun opened(): Session {
+    /** Evaluations where work behind the engine runs at once, as there were a thread beside it: a test's. */
+    private val behindNow = object : Evaluations by EvaluateNow {
+        override val hasBesides: Boolean get() = true
+    }
+
+    private fun read(solids: Int = 1): Document {
         val body = Evaluator().evaluate(rounded).bodies.values.single()
-        val step = StepExport.write("block", listOf(StepSolid("block", body)), "")
-        return Session(StepDocuments.read(step, "block.step", asDocument = false).document, "block")
+        val step = StepExport.write("block", (1..solids).map { StepSolid(if (solids == 1) "block" else "block $it", body) }, "")
+        return StepDocuments.read(step, "block.step", asDocument = false).document
+    }
+
+    private fun opened(): Session = Session(read(), "block", evaluations = behindNow)
+
+    /**
+     * Evaluations that keep what is asked behind the engine for the test to run ([behind]), and count what is asked
+     * aside, where the view places what it draws and the window measures what is picked.
+     */
+    private class Held : Evaluations by EvaluateNow {
+        val behind = ArrayDeque<() -> Unit>()
+        var aside = 0
+
+        override val hasBesides: Boolean get() = true
+
+        override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
+            aside++
+            done(work())
+        }
+
+        override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) {
+            behind.addLast { done(work()) }
+        }
+    }
+
+    private fun fillets(session: Session): Int = session.document.parts.sumOf { part ->
+        part.features.count { it.definition is BlendFeature }
+    }
+
+    @Test
+    fun findingAFilesFilletsNeverHoldsUpWhatTheWindowAsksAside() {
+        val held = Held()
+        val session = Session(read(), "block", evaluations = held)
+        val asked = held.aside
+        session.blendsAsFeatures {}
+        assertEquals(asked, held.aside, "nothing asked aside: placing and picking never wait behind the search")
+        assertEquals(1, session.part.features.size, "the file opens as read, the search not yet run")
+        assertEquals(1, held.behind.size, "the search waits behind the engine")
+        held.behind.removeFirst()()
+        assertEquals(listOf("block", "Fillet"), session.part.features.map { it.name })
+    }
+
+    @Test
+    fun aFileOfManySolidsHasItsFilletsFoundOneSolidAtATime() {
+        val held = Held()
+        val session = Session(read(solids = 3), "block", evaluations = held)
+        session.blendsAsFeatures {}
+        var steps = 0
+        while (held.behind.isNotEmpty()) {
+            assertEquals(1, held.behind.size, "one solid asked about at a time")
+            held.behind.removeFirst()()
+            steps++
+        }
+        assertEquals(3, steps)
+        assertEquals(3, fillets(session), "each solid's fillets a Fillet")
+        assertFalse(session.dirty, "nothing to save")
+        assertFalse(session.canUndo, "nothing to undo")
+    }
+
+    @Test
+    fun theSearchStopsOnceTheUserChangesTheDocument() {
+        val held = Held()
+        val session = Session(read(solids = 3), "block", evaluations = held)
+        session.blendsAsFeatures {}
+        held.behind.removeFirst()()
+        session.change(session.part.copy(name = "renamed"))
+        val changed = session.document
+        held.behind.removeFirst()()
+        assertTrue(held.behind.isEmpty(), "nothing more asked after the change")
+        assertTrue(session.document === changed, "left as the user changed it")
+        assertEquals(1, fillets(session), "the later solids' fillets not looked for")
+    }
+
+    @Test
+    fun whereNothingRunsBesideTheEngineAFileOpensWithoutTheSearch() {
+        val session = Session(read(), "block")
+        session.blendsAsFeatures {}
+        assertEquals(1, session.part.features.size, "the opening never waits for it")
     }
 
     @Test
@@ -51,7 +133,9 @@ class BlendsOnImportTest {
         val read = opened().document
         lateinit var late: Session
         val changing = object : Evaluations by EvaluateNow {
-            override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) {
+            override val hasBesides: Boolean get() = true
+
+            override fun <T : Any> runBehind(work: () -> T, done: (T) -> Unit) {
                 val found = work()
                 late.change(late.part.copy(name = "renamed"))
                 done(found)
@@ -66,7 +150,7 @@ class BlendsOnImportTest {
     @Test
     fun aDocumentSavedBeforeOpensWithItsFileFilletsAsFillets() {
         val text = DocumentFormat.encode(opened().document).replace("\"version\": ${Document.VERSION}", "\"version\": 134")
-        val session = Session(DocumentFormat.decode(text), "old")
+        val session = Session(DocumentFormat.decode(text), "old", evaluations = behindNow)
         assertEquals(listOf("block", "Fillet"), session.part.features.map { it.name })
         assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
         assertFalse(session.dirty, "nothing to save")
@@ -82,7 +166,7 @@ class BlendsOnImportTest {
         val step = StepExport.write("block", listOf(StepSolid("block", body)), "")
         val read = StepDocuments.read(step, "block.step", asDocument = false).document
         val text = DocumentFormat.encode(read).replace("\"version\": ${Document.VERSION}", "\"version\": 135")
-        val session = Session(DocumentFormat.decode(text), "old")
+        val session = Session(DocumentFormat.decode(text), "old", evaluations = behindNow)
         assertEquals(listOf("block", "Chamfer"), session.part.features.map { it.name })
         assertTrue(session.evaluation.problems.isEmpty(), "${session.evaluation.problems}")
         assertFalse(session.dirty, "nothing to save")

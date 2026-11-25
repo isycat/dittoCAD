@@ -1,13 +1,16 @@
 package dittocad.model
 
+import dittocad.exchange.step.Colour
 import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
+import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
 import dittocad.model.document.Document
 import dittocad.model.document.DocumentFormat
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
+import dittocad.model.document.Material
 import dittocad.model.document.Operation
 import dittocad.model.document.Part
 import dittocad.model.document.PathReference
@@ -90,6 +93,19 @@ class SweepTest {
         val (backwards, again) = swept(disc(3.0), path, curves.reversed())
         assertNear(pipe, volumeOf(evaluate(backwards), again), "listed backwards")
         assertEquals(part, DocumentFormat.decode(DocumentFormat.encode(Document.of(part))).parts.single(), "reads back as written")
+    }
+
+    @Test
+    fun aCircleSweptIsOneFaceAlongEachLegThatAnswersToTheNameOfEitherHalf() {
+        val (path, curves) = elbow()
+        val (part, sweep) = swept(disc(3.0), path, curves)
+        val body = evaluate(part).bodies.getValue(BodyId(sweep.value))
+        assertEquals(5, body.faces.size, "a face round each leg and the two ends: ${body.faces.map { it.name }}")
+        // A file saved when the circle was two halves names the second half: its colour goes on the bend's one face.
+        val red = Material(Colour(200, 30, 40))
+        val painted = part.updating(sweep) { it.copy(faceMaterials = mapOf("${sweep.value}.side1.leg1" to red)) }
+        val faces = Evaluator().evaluate(painted).materials.getValue(BodyId(sweep.value)).faces
+        assertEquals(mapOf(FaceName("${sweep.value}.side0.leg1") to red), faces)
     }
 
     /**

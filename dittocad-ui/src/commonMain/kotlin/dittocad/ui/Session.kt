@@ -716,14 +716,6 @@ class Session(
         this.place = place
     }
 
-    /**
-     * The name of what is locked that [proposed], changing the parts [changed], would change: a locked element keeps all
-     * it holds and where it stands (owner report 487), a locked volume itself and its sketches, and a locked part all it
-     * holds and where it stands (owner, 2026-11-20). Null where it changes nothing locked.
-     */
-    private fun lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): LockedThing? =
-        changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) } ?: document.lockedPartChanged(proposed)
-
     private fun edit(proposed: Document, refreshing: Boolean = false) {
         // What changes nothing is no edit, and nothing to undo; nor is what a drag taken back would still change.
         if (proposed == document || dragDropped) return
@@ -733,7 +725,7 @@ class Session(
         val changed = changedParts(document, proposed)
         // A locked element keeps all it holds and where it stands until it is unlocked (owner report 487).
         // Refused, it is offered to unlock at the heads-up place, as a locked parameter is: one question for every lock.
-        lockedBy(changed, proposed)?.let { locked ->
+        document.lockedBy(changed, proposed)?.let { locked ->
             view.unlockOffer = Unlocking.OfThing(locked)
             return
         }
@@ -1379,3 +1371,11 @@ private fun partsSolvedIn(next: Document, result: Evaluated): Document {
     }
     return if (parts.indices.all { parts[it] === next.parts[it] }) next else next.copy(parts = parts)
 }
+
+/**
+ * The name of what is locked that [proposed], changing the parts [changed] of this document, would change: a locked
+ * element keeps all it holds and where it stands (owner report 487), a locked volume itself and its sketches, and a
+ * locked part all it holds and where it stands (owner, 2026-11-20). Null where it changes nothing locked.
+ */
+private fun Document.lockedBy(changed: List<Pair<Part, Part>>, proposed: Document): LockedThing? =
+    changed.firstNotNullOfOrNull { (was, next) -> was.lockedChanged(next) } ?: lockedPartChanged(proposed)

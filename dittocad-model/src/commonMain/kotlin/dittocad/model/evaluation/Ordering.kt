@@ -51,8 +51,7 @@ private val Feature.effect: Effect
     get() = if (definition.repeatedBody != null) {
         Effect.COPIES
     } else {
-        when (definition.operation) {
-            Operation.NewBody -> Effect.CREATES
+        when (val operation = definition.operation) {
             null -> when (definition) {
                 is FaceMoveFeature, is FaceConstraintFeature, is FaceDeleteFeature -> Effect.ADDS
                 is BlendFeature -> Effect.BLENDS
@@ -61,10 +60,17 @@ private val Feature.effect: Effect
                 is ShellFeature -> Effect.SHELLS
                 else -> Effect.CREATES
             }
-            is Operation.Add -> Effect.ADDS
-            is Operation.Intersect -> Effect.INTERSECTS
-            is Operation.Cut -> Effect.REMOVES
+            else -> operation.effect
         }
+    }
+
+/** Where what acts with a volume so goes, a feature or a composite element: made, added to, intersected, then cut. */
+private val Operation.effect: Effect
+    get() = when (this) {
+        Operation.NewBody -> Effect.CREATES
+        is Operation.Add -> Effect.ADDS
+        is Operation.Intersect -> Effect.INTERSECTS
+        is Operation.Cut -> Effect.REMOVES
     }
 
 /** The bodies a cut, add or intersection chooses among; null for features that only make bodies. */
@@ -286,15 +292,8 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
         }
         node to (within.flatMap { needs.getValue(it.id) }.mapNotNull(nodeOf) + linked).toSet() - node
     }
-    val elementPriority = part.elements.associate { it.id to it.priority }
-    // Each step's place where nothing else decides, worked out once a step: its priority, elements before features, then
-    // a feature's effect, then the id.
-    val keys = stepNeeds.keys.associateWith { step ->
-        when (step) {
-            is OrderStep.Include -> Precedence(elementPriority[step.element] ?: 0, -1, element = step.element)
-            is OrderStep.Apply -> byId.getValue(step.feature).let { Precedence(it.priority, it.effect.ordinal, feature = it.id) }
-        }
-    }
+    // Each step's place where nothing else decides, worked out once a step.
+    val keys = stepNeeds.keys.associateWith { step -> precedenceOf(step, part, byId) }
     val precedence = compareBy<OrderStep> { keys.getValue(it) }
     val gates = StepGates(featureNeeds, nodeOf)
     val order = kahn(stepNeeds, precedence, gates)
@@ -307,6 +306,18 @@ internal fun scopeOrder(part: Part, element: ElementId?, alsoNeeds: (Feature) ->
         gates.needs(stepNeeds),
         stepNeeds.values.sumOf { it.size },
     )
+}
+
+/**
+ * Where [step] goes among those dependencies leave free: its priority, then an element that makes volumes of its own
+ * before features, and one that acts with its volume where a feature acting so would, by its effect; then the id.
+ */
+private fun precedenceOf(step: OrderStep, part: Part, byId: Map<FeatureId, Feature>): Precedence = when (step) {
+    is OrderStep.Include -> part.element(step.element).let { element ->
+        val effect = if (element.operation == Operation.NewBody) -1 else element.operation.effect.ordinal
+        Precedence(element.priority, effect, element = step.element)
+    }
+    is OrderStep.Apply -> byId.getValue(step.feature).let { Precedence(it.priority, it.effect.ordinal, feature = it.id) }
 }
 
 /** Where a step goes among those dependencies leave free: by [priority], then [effect], elements first, then by id. */

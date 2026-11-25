@@ -2,6 +2,7 @@ package dittocad.model.evaluation
 
 import dittocad.kernel.diagnostics.Outcome
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.BodyId
@@ -26,6 +27,7 @@ import dittocad.model.document.SketchCurve
 import dittocad.model.document.SketchDefinition
 import dittocad.model.document.SketchFeature
 import dittocad.model.document.SweepFeature
+import dittocad.model.document.standsIn
 
 /**
  * What [feature] reads from other geometry and follows: the sketch an extrusion or a revolve sweeps, the face an
@@ -78,7 +80,11 @@ internal fun planeRead(link: Link, evaluation: Evaluation): Frame? = when (link)
     is Link.Sketch -> null
 }
 
-/** [frame] frozen as numbers, read through [from]. */
+/** Where the element [feature] stands in stands in [evaluation]: what takes its own coordinates to the part's. */
+internal fun Evaluation.placeOf(part: Part, feature: FeatureId): Transform =
+    frames[part.standsIn(part.feature(feature))] ?: Transform.IDENTITY
+
+/** [frame] frozen as numbers, read through [from], in the coordinates of the element it stands in. */
 internal fun fixedPlane(frame: Frame, from: Link?): FixedPlane = FixedPlane(
     listOf(frame.origin.x, frame.origin.y, frame.origin.z),
     listOf(frame.x.x, frame.x.y, frame.x.z),

@@ -386,7 +386,11 @@ fun Workspace.tapTool(tool: HoldTool) {
 fun Workspace.runWay(way: Way): Datum? {
     val session = front ?: return null
     val datum = if (places(way)) way.datum(session) else null
-    if (datum != null) session.add(way.base, ConstructionFeature(datum)) else HoldTools.toolOf(way)?.let { session.openConstruct(it, way) }
+    if (datum != null) {
+        session.add(way.base, session.constructionMade(datum))
+    } else {
+        HoldTools.toolOf(way)?.let { session.openConstruct(it, way) }
+    }
     return datum
 }
 

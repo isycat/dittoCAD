@@ -92,5 +92,5 @@ private fun PlaneReference.frameAmong(
     is PlaneReference.Principal -> frameOn(plane, Locating.vectorOf(origin, Dimension.LENGTH, parameters)).transformed(place)
     is PlaneReference.Construction -> (datums[feature] as? DatumGeometry.Plane)?.frame
     is PlaneReference.Face -> (link.faces(bodies).firstOrNull()?.surface as? Plane)?.frame
-    is PlaneReference.Fixed -> plane.frame()
+    is PlaneReference.Fixed -> plane.frame().transformed(place)
 }

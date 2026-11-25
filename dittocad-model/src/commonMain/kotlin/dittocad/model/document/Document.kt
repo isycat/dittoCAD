@@ -91,7 +91,9 @@ value class ElementId(val value: String) : Comparable<ElementId> {
  * 2026-11-16); otherwise each stays a volume of its own, as an imported file's solids and an assembly's do. An element
  * with a [link] is an instance of another: it holds nothing of its own, and stands for all its source holds, placed
  * again. Where [locked] (owner report 487), nothing in it, however deep, nor where it stands, can be changed until it
- * is unlocked ([Part.lockedChanged]).
+ * is unlocked ([Part.lockedChanged]). Its [operation] is what it does with the one volume all it makes adds up to, as a
+ * volume's is (owner, 2026-11-25): a new volume of its own, as it always was where it does not say, or a cut, an add or
+ * an intersection of the volumes it meets in what holds it, targets inferred and overridable. Format 138.
  */
 @Serializable
 data class Element(
@@ -105,6 +107,7 @@ data class Element(
     val joined: Boolean = true,
     val link: ElementLink? = null,
     val locked: Boolean = false,
+    val operation: Operation = Operation.NewBody,
 ) : Located {
     override fun located(location: List<String>, rotation: List<String>, origin: List<String>): Element =
         copy(location = location, rotation = rotation, origin = origin)
@@ -252,8 +255,8 @@ sealed interface Link {
 }
 
 /**
- * A plane frozen as numbers in millimetres: through [origin], with x axis [x] and normal [normal]; [from] is the link it
- * was read through, when it was one.
+ * A plane frozen as numbers in millimetres: through [origin], with x axis [x] and normal [normal], in the coordinates of
+ * the element it stands in, so it goes where that element goes; [from] is the link it was read through, when it was one.
  */
 @Serializable
 data class FixedPlane(val origin: List<Double>, val x: List<Double>, val normal: List<Double>, val from: Link? = null)
@@ -451,7 +454,7 @@ sealed interface Datum {
 
     /**
      * A line fixed where a round face's axis it was linked to lay: through [point] along the unit [direction], in
-     * millimetres, running as [runs] says; [from] is the face it was linked to, to link again.
+     * millimetres in its element's coordinates, running as [runs] says; [from] is the face it was linked to, to link again.
      */
     @Serializable
     @SerialName("fixed-line")
@@ -465,7 +468,8 @@ sealed interface Datum {
     }
 
     /**
-     * The plane through a line fixed where it lay, through [point] along the unit [direction] in millimetres, turned by
+     * The plane through a line fixed where it lay, through [point] along the unit [direction] in millimetres in its
+     * element's coordinates, turned by
      * [angle] about it from the plane through it along the unit [from], square to [direction]: at 0 it holds [from], and
      * a positive angle turns it towards [direction] crossed with [from]. [reference] names the plane [from] lies in. As a
      * [line], the line through [point] square to [direction], along [from] at 0 and turned so about it: a line normal to
@@ -1236,8 +1240,12 @@ data class Document(
         // that many times its colour, 1 where it does not say. Version 131 a sweep's path either a sketch's curves or the
         // part's edges, said by its kind; one before it was a sketch's curves. Version 133 a volume and a part lockable,
         // as an element is; unlocked where it does not say. Version 134 no blend with a switch for the edges its own run on
-        // into smoothly: each such edge named.
-        const val VERSION = 136
+        // into smoothly: each such edge named. Version 137 a plane or line frozen in numbers written in the coordinates
+        // of the element it stands in, so it goes where that element goes. Version 138 an element acting with its volume
+        // as a cut, an add or an intersection of the volumes it meets; a new volume of its own where it does not say.
+        // Version 139 a chamfer's two distances, the second blank where it equals the first; a file before it has every
+        // chamfer's equal.
+        const val VERSION = 139
 
         /** The overlap warning threshold a document has until it is set: every overlap is warned of. */
         const val NO_THRESHOLD = "0 mm"

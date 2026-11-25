@@ -13,10 +13,11 @@ import dittocad.model.document.SketchFeature
  * made where they all are: in the innermost element that holds every one of them, or the part. Each member is carried
  * out of the elements between, keeping where it stands and its order, as [dissolving] carries what an element held, and
  * then into the new element at the origin of what holds it. Nothing is redefined: every link, reference and dependency
- * names what it named before, by id. A sketch drawn in a member sketch goes with it.
+ * names what it named before, by id. A sketch drawn in a member sketch goes with it, and so does a sketch nothing but
+ * the members uses: each feature that reads it and each sketch drawn in it is one of them.
  */
 fun Part.grouping(members: Members, name: String): Pair<Part, ElementId> {
-    val top = topOf(members)
+    val top = topOf(members.copy(features = members.features + sketchesUsedOnlyBy(members.features)))
     require(!top.isEmpty) { "nothing to group" }
     val holders = top.elements.map { element(it).parent } + top.features.map { feature(it).element }
     // Each holder and what holds it, out to the part, which is null.
@@ -65,6 +66,25 @@ fun Part.ungrouping(members: Members): Pair<Part, Members> {
         features = lifting.toSet() + top.elements.flatMap { id -> features.filter { it.element == id }.map { it.id } },
     )
     return top.elements.fold(lifted) { part, id -> part.dissolving(id) } to out
+}
+
+/**
+ * The sketches outside [members] that only they use, however many steps away: every feature that reads one, and every
+ * sketch drawn in one, is a member or one of these, in the sketch's own element.
+ */
+private fun Part.sketchesUsedOnlyBy(members: Set<FeatureId>): Set<FeatureId> {
+    val users = features.flatMap { user ->
+        user.definition.sketchesRead.map { it to user.id } +
+            listOfNotNull((user.definition as? SketchFeature)?.sketch?.parent?.let { it to user.id })
+    }.groupBy({ it.first }, { it.second })
+    val sketches = features.filter { it.definition is SketchFeature }.map { it.id }
+    return generateSequence(members) { going ->
+        going + sketches.filter { sketch ->
+            sketch !in going && users[sketch].orEmpty().let { by ->
+                by.isNotEmpty() && by.all { it in going && feature(it).element == feature(sketch).element }
+            }
+        }
+    }.zipWithNext().first { (before, after) -> before == after }.first - members
 }
 
 /** [members] without those inside a member element, which go with it; ids the part does not have are left out. */

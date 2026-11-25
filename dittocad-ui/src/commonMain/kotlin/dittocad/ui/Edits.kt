@@ -59,13 +59,7 @@ import dittocad.viewport.FaceKey
  */
 fun Session.setActsOn(feature: FeatureId, body: BodyId, on: Boolean) = update(feature) { current ->
     val scope = current.definition.targets ?: return@update current
-    val set = when {
-        on && body in scope.exclude -> scope.copy(exclude = scope.exclude - body)
-        on -> scope.copy(include = scope.include + body)
-        body in scope.include -> scope.copy(include = scope.include - body)
-        else -> scope.copy(exclude = scope.exclude + body)
-    }
-    current.copy(definition = current.definition.withTargets(set))
+    current.copy(definition = current.definition.withTargets(scope.switched(body, on)))
 }
 
 /** [document] with what [changes] set, of [feature] or of no feature, as [dragTo] sets them. */

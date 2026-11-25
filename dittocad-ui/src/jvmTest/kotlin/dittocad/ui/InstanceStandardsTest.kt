@@ -1,8 +1,13 @@
 package dittocad.ui
 
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import dittocad.model.document.Operation
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -95,5 +100,28 @@ class InstanceStandardsTest {
         assertEquals("Turn Combine children off for ${boss.name}", session.undoSteps.first())
         assertTrue(workspace.runCommand(Commands.UNDO))
         assertNotNull(session.part.element(boss.id).takeIf { it.joined }, "one undo")
+    }
+
+    /** A composite element's one volume adds, cuts or intersects as a volume's does, set by the same Type (owner, 2026-11-25). */
+    @Test
+    fun anElementsTypeMakesItAddCutOrIntersectAndIsOneNamedUndoStep() = uiTest {
+        val workspace = workspace()
+        val session = checkNotNull(workspace.front)
+        val boss = session.part.elements.single()
+        assertEquals(2, session.evaluation.bodies.size, "the plate and the boss, each its own")
+        session.view.select(Selection.Element(boss.id))
+        setContent { App(workspace) }
+        waitForIdle()
+        onNode(
+            hasContentDescription(Makes.ADD.label) and hasClickAction() and
+                hasAnyAncestor(hasTestTag("$ELEMENT_MAKES_TAG:${boss.id.value}")),
+        ).performClick()
+        waitForIdle()
+        assertEquals(Operation.Add(), session.part.element(boss.id).operation)
+        assertEquals("Make ${boss.name} an add", session.undoSteps.first())
+        assertEquals(1, session.evaluation.bodies.size, "the boss added to the plate it stands on")
+        onNodeWithTag("$ACTS_ON:F1").assertExists()
+        assertTrue(workspace.runCommand(Commands.UNDO))
+        assertEquals(Operation.NewBody, session.part.element(boss.id).operation, "one undo")
     }
 }

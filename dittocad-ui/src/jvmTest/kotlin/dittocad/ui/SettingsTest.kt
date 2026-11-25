@@ -19,14 +19,14 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalTestApi::class)
 class SettingsTest {
     @Test
-    fun settingsHaveARailOfSectionsGeneralFirstThenKeybindings() = uiTest {
+    fun settingsHaveARailOfSectionsGeneralFirstThenShortcuts() = uiTest {
         val workspace = Workspace(Session(SampleModel.document(), SampleModel.TITLE))
         workspace.openSettings()
         setContent { App(workspace) }
         onNodeWithTag(ORTHO_LOCK).assertExists()
         onNodeWithTag(OFFER_VALUES).assertExists()
         onAllNodesWithTag(KEY_ROW).assertCountEquals(0)
-        onNodeWithText("Keybindings").performClick()
+        onNodeWithText("Shortcuts").performClick()
         assertTrue(onAllNodesWithTag(KEY_ROW).fetchSemanticsNodes().isNotEmpty(), "every command's keys")
         onNodeWithTag(ORTHO_LOCK).assertDoesNotExist()
         onNodeWithText("General").performClick()

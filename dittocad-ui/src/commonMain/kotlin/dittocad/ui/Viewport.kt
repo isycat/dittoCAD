@@ -1510,7 +1510,10 @@ private fun faceMoveOf(
 private fun originHandles(session: Session, feature: FeatureId): List<Handle> {
     val found = session.part.featureOrNull(feature) ?: return emptyList()
     val values = session.evaluation.parameters.inScope
-    val scope = session.evaluation.frameOf(found.element)
+    // Its origin is written in its own coordinates, carried by its own location and rotation from where its scope stands.
+    val scope = session.evaluation.frameOf(found.element).let { place ->
+        session.ownMotionOf(feature)?.takeIf { it.growth == 1.0 }?.let { it.carry after place } ?: place
+    }
     // A plane's arrow stands where the plane is drawn, about the model's middle, wherever its origin is.
     val plane = session.evaluation.datums[feature] as? DatumGeometry.Plane ?: return originHandlesOf(found, values, scope)
     val centre = DatumReach.of(session).centreOf(plane)

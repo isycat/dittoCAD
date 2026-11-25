@@ -473,6 +473,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             spaceSketchesOf(part, scope.inScope, end.bodies),
             end.joins,
             run.solver.heldAmong(end.bodies, end.outcomes, part),
+            end.acted,
         )
     }
 
@@ -784,8 +785,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 is Datum.OnFace, is Datum.OnAxis, is Datum.Between, is Datum.Centroid, is Datum.Through ->
                     error("what lies on a face is placed among the features")
             }
-            // Placed by its own numbers where its scope stands; a plane or line frozen where it was stays there.
-            (if (datum.fixed) geometry else geometry.movedBy(placements.of(part.standsIn(feature)))) to
+            // Placed by its numbers, frozen ones too, then its own place, where its scope stands: it goes where its element goes.
+            geometry.movedBy(feature.constructionPlace(placements.of(part.standsIn(feature)), parameters)) to
                 null
         }.getOrElse { null to problemOf(it) }
     }.toMap()
@@ -866,7 +867,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 val offset = offsetOf(sketch, parameters)
                 // One on a principal plane lies where its scope stands; one in a sketch, on a plane or a face follows it.
                 val plane =
-                    placedPlane(id, sketch, parent, on, offset, later)
+                    placedPlane(id, sketch, parent, lying, offset)
                         ?: planeOf(sketch, parameters)?.transformed(scope)
                 val solve = solveSketch(sketch, parameters, memory = fronts.regionsOf(id), parts = fronts.partSolvesOf(id))
                 SketchComputed(
@@ -886,16 +887,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     /**
      * Where sketch [id] lies when that is known without the bodies: moved by [offset] in its [parent]'s plane, its frozen
-     * plane or its construction plane [on]. Null for one on a principal plane, on a face, or in a parent on a face.
+     * plane where its scope stands, or the construction plane it is [lying] on. Null for one on a principal plane, on a
+     * face, or in a parent on a face.
      */
-    private fun placedPlane(
-        id: FeatureId,
-        sketch: SketchDefinition,
-        parent: SketchComputed?,
-        on: DatumGeometry?,
-        offset: Vec3,
-        later: Boolean = false,
-    ): Frame? {
+    private fun placedPlane(id: FeatureId, sketch: SketchDefinition, parent: SketchComputed?, lying: Lying, offset: Vec3): Frame? {
+        val (on, scope, later) = lying
         val moved = { frame: Frame -> frame.copy(origin = frame.toWorld(offset)) }
         val plane = (on as? DatumGeometry.Plane)?.frame
         val problem = when {
@@ -916,7 +912,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         problem?.let { throw SketchSetupFailure(it) }
         return when {
             sketch.parent != null -> parent?.plane?.let(moved)
-            sketch.fixed != null -> moved(sketch.fixed.frame())
+            sketch.fixed != null -> moved(sketch.fixed.frame().transformed(scope))
             sketch.faceLink != null || sketch.face != null -> null
             else -> plane?.let(moved)
         }
@@ -951,8 +947,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     val made = run.solver.includedAmong(run.part.element(step.element), run.part, waiting::settle to { bodies }) {
                         elementResult(step.element, run, outsideFor(step.element, run, outside))
                     } ?: return@forEach
-                    include(step.element, made)
-                    left(step, made.leads, { made.bodies.keys }) { ++states }
+                    with(compositeActs) { taking(step, made, run) }
                 }
                 is OrderStep.Apply -> {
                     // A feature a link holds to a place made before it is applied as the link puts it, or left out.
@@ -1061,6 +1056,56 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             passed.clear()
         }
     }
+
+    /** Composite elements acting with their volumes on the volumes around them, as volumes do (owner, 2026-11-25). */
+    private inner class CompositeActs {
+        /**
+         * What element [step] [made] taken into this scope: its volumes, or where it acts with its volume, what that
+         * does to the volumes there.
+         */
+        fun Ledger.taking(step: OrderStep.Include, made: Model, run: Run) {
+            val operation = run.part.element(step.element).operation
+            if (operation == Operation.NewBody || made.bodies.isEmpty() || !acting(step, made, operation, run)) {
+                include(step.element, made)
+                left(step, made.leads, { made.bodies.keys }) { ++states }
+            }
+        }
+
+        /**
+         * Composite element [step] acting with the one volume all it [made] adds up to, by [operation], on the volumes of this
+         * scope its targets pick, as a feature acts with its own (owner, 2026-11-25): its result taken from the cache when
+         * what it made is as it was and what it saw of the volumes holds. False where it adds to none, so its volumes stay
+         * volumes of their own, as a feature's volume that adds to none is.
+         */
+        private fun Ledger.acting(step: OrderStep.Include, made: Model, operation: Operation, run: Run): Boolean {
+            val element = step.element
+            val given = "acts $element|$operation|" + made.bodies.keys.sorted().joinToString(",") { "$it=${made.identities[it]}" }
+            run.checkWanted()
+            val results = cache.getOrPut(given, ::ArrayList)
+            val result = known(results, tolerance.linear) { did.resultsChecked++ } ?: watching(tolerance.linear).let { watched ->
+                did.computations++
+                val computed = runCatching {
+                    val tool = made.bodies.keys.sorted().map(made.bodies::getValue)
+                        .reduce { sum, next -> kernel(Booleans.union(sum, next, tolerance)) }
+                    Targeting(watched, FeatureId(element.value), run.part, tolerance).operate(operation, tool)
+                }.getOrElse { thrown ->
+                    val problem = problemOf(thrown)
+                    val said = Message.of("the composite element \"${run.part.element(element).name}\" could not act with its volume: ")
+                    Computed(emptyMap(), emptyList(), FeatureOutcome.Failed(problem.copy(said = said + problem.said)))
+                }
+                Remembered("$given|${watched.seen.joinToString()}", watched.seen.toList(), computed).also(results::add)
+            }
+            run.consulted += result.key
+            used += result.key
+            val done = result.made.outcome as? FeatureOutcome.Done
+            if (done != null && done.created.isNotEmpty()) return false
+            actedWith(element, made, result.made, "${result.key.hashCode()}")
+            left(step, result.leads, { result.made.bodies.keys + result.made.removed + made.bodies.keys }) { ++states }
+            return true
+        }
+    }
+
+    private val compositeActs = CompositeActs()
 
     /** What element [child] sees around it: nothing, unless a feature within it is linked to a face of a body made outside it. */
     private fun Ledger.outsideFor(child: ElementId, run: Run, outside: Outside): Outside =
@@ -1178,6 +1223,9 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private val outside: Map<BodyId, Body> = emptyMap(),
     ) : Measures {
         private val turning get() = Turning(run.part, run.datums, place, this)
+
+        // The targets its volume acts on, found as any volume's are, a composite element's too.
+        private val targeting by lazy { Targeting(bodies, feature.id, run.part, tolerance) }
 
         // What it names its faces and edges after: a linked copy, as one Clone for each interaction makes, by the
         // feature it copies, so what follows finds them as it found them before the copy was made (owner, 2026-11-18).
@@ -1376,7 +1424,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         private fun blend(definition: BlendFeature): Computed {
             // Acting on nothing, as while its tool is open with every pick taken out, it changes nothing: no failure.
             if (definition.isEmpty) return NOTHING_MADE
-            val size = length(definition.size, definition.shape.sizeWord)
             val blending = bodies.blending(definition)
             if (blending.isEmpty()) {
                 throw FeatureFailure(
@@ -1386,7 +1433,12 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     ),
                 )
             }
-            val sizeAt = { at: FaceReference? -> if (at == null) size else length(definition.sizeAt(at), definition.shape.sizeWord) }
+            val word = definition.shape.sizeWord
+            val sizeAt = { at: FaceReference? ->
+                val first = length(definition.sizeAt(at), word)
+                BlendSizes(first, if (definition.shape == BlendShape.CHAMFER) length(definition.secondAt(at), word) else first)
+            }
+            sizeAt(null)
             val results = blending.keys.associateWith { id ->
                 forkedBlend(definition, id, bodies.getValue(id), sizeAt) { body, its, by ->
                     kernel(definition.blendOf(body, its, by, named, tolerance))
@@ -1474,8 +1526,8 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     },
                 )
             }
-            // Where a plane or face it was linked to lay when the link was cut.
-            is PlaneReference.Fixed -> plane.plane.frame()
+            // Where a plane or face it was linked to lay when the link was cut, in its element's coordinates.
+            is PlaneReference.Fixed -> plane.plane.frame().transformed(place)
         }
 
         /** [first] and [second] added together. */
@@ -1523,16 +1575,11 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             val frame = frameIn(definition.plane, "cuts with")
             val away = if (definition.flipped) -frame.z else frame.z
             val tool = kernel(HalfSpace.beyond(frame.origin, away, bodies.values, named, tolerance))
-            return cut(tool, resolve(tool, definition.operation.targets, Acting.CUTTING))
+            return operate(definition.operation, tool)
         }
 
         /** [operation] applied with [tool] as the feature's volume to the targets its scope picks. */
-        private fun operate(operation: Operation, tool: Body): Computed = when (operation) {
-            Operation.NewBody -> error("a new body acts on no targets")
-            is Operation.Cut -> cut(tool, resolve(tool, operation.targets, Acting.CUTTING))
-            is Operation.Add -> add(tool, resolve(tool, operation.targets, Acting.ADDING).resolution)
-            is Operation.Intersect -> intersect(tool, resolve(tool, operation.targets, Acting.INTERSECTING))
-        }
+        private fun operate(operation: Operation, tool: Body): Computed = targeting.operate(operation, tool)
 
         /** The solid the extrusion sweeps: its instruction, built as a script's would be, or the regions of its sketch. */
         private fun sweep(definition: ExtrudeFeature): Body = when (val read = definition.instruction(named)) {
@@ -1609,7 +1656,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                     ),
                 )
                 ) to Names.quoted(run.part, "the construction plane", extent.plane)
-            is Extent.UpToFixed -> extent.plane.frame() to "the plane it was fixed at"
+            is Extent.UpToFixed -> extent.plane.frame().transformed(place) to "the plane it was fixed at"
             is Extent.UpToFace -> {
                 val faces = extent.link.faces(linkable)
                 val what = "the face ${Names.onLink(run.part, extent.link)}"
@@ -1821,104 +1868,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         override fun number(expression: String, what: String): Double = measured(expression, what, Dimension.NONE, parameters)
 
         override fun refuse(problem: Problem): Nothing = throw FeatureFailure(problem)
-
-        /**
-         * The targets [scope] picks for [tool], and for each body found overlapping it what deciding so already made: what
-         * the body shares with the tool, or for a cut what the tool leaves of it, so no body is worked through twice.
-         */
-        private inner class Resolved(val resolution: TargetResolution, val made: Map<BodyId, Body>)
-
-        private fun resolve(tool: Body, scope: TargetScope, acting: Acting): Resolved {
-            val missing = scope.include.filterNot { it in bodies }
-            if (missing.isNotEmpty()) throw FeatureFailure(notThere(run.part, missing))
-            val candidates = bodies.named.sorted().filter { it.creator != feature.id }
-            val toolFaces = tool.faces.flatMapTo(HashSet()) { it.origins }
-            val decided = candidates.map { decide(it, tool, scope, acting, toolFaces) }
-            if (scope.mode == TargetMode.INFERRED) bodies.apartFrom(tool.bounds, decided.map { it.first })
-            return Resolved(
-                TargetResolution(decided.map { it.first }.filter { it.reason.recorded }),
-                decided.mapNotNull { (decision, made) -> made?.let { decision.body to it } }.toMap(),
-            )
-        }
-
-        /**
-         * Whether body [id] is a target of [tool] under [scope], and what deciding so made of it: what it shares with the
-         * tool, or for a cut what the tool leaves of it. A cut has taken from a body when it leaves faces of the tool's
-         * on it, and what it took is the body's volume less what is left.
-         */
-        private fun decide(
-            id: BodyId,
-            tool: Body,
-            scope: TargetScope,
-            acting: Acting,
-            toolFaces: Set<FaceName>,
-        ): Pair<TargetDecision, Body?> = when {
-            id in scope.exclude -> TargetDecision(id, TargetReason.EXCLUDED) to null
-            scope.mode == TargetMode.LISTED ->
-                TargetDecision(id, if (id in scope.include) TargetReason.LISTED else TargetReason.NOT_LISTED) to null
-            id in scope.include -> TargetDecision(id, TargetReason.FORCED_IN) to null
-            bodies.clearOf(id, tool.bounds) -> TargetDecision(id, TargetReason.APART) to null
-            acting == Acting.CUTTING -> {
-                val body = bodies.getValue(id)
-                val left = kernel(Booleans.subtract(body, tool, tolerance))
-                val took = left.isEmpty || left.faces.any { face -> face.origins.any(toolFaces::contains) }
-                val volume = if (took) body.properties.volume - (if (left.isEmpty) 0.0 else left.properties.volume) else 0.0
-                TargetDecision(id, if (volume > MIN_OVERLAP) TargetReason.OVERLAPS else TargetReason.TOUCHES_ONLY, volume) to left
-            }
-            else -> {
-                val body = bodies.getValue(id)
-                val shared = kernel(Booleans.intersect(body, tool, tolerance))
-                val volume = if (shared.isEmpty) 0.0 else MassProperties.of(shared).volume
-                val reason = when {
-                    volume > MIN_OVERLAP -> TargetReason.OVERLAPS
-                    acting == Acting.ADDING && sharesFace(body, tool) -> TargetReason.SHARES_FACE
-                    else -> TargetReason.TOUCHES_ONLY
-                }
-                TargetDecision(id, reason, volume) to shared
-            }
-        }
-
-        /** Whether two solids that share no volume share a face: their union is then one shell fewer. */
-        private fun sharesFace(body: Body, tool: Body): Boolean =
-            kernel(Booleans.union(body, tool, tolerance)).shells.size < body.shells.size + tool.shells.size
-
-        private fun cut(tool: Body, targets: Resolved): Computed =
-            eachTarget(tool, targets.resolution) { targets.made[it] ?: kernel(Booleans.subtract(bodies.getValue(it), tool, tolerance)) }
-
-        /** Each target keeps what it shares with [tool], found already when the target was decided by its overlap. */
-        private fun intersect(tool: Body, targets: Resolved): Computed = eachTarget(tool, targets.resolution) {
-            targets.made[it] ?: kernel(Booleans.intersect(bodies.getValue(it), tool, tolerance))
-        }
-
-        /** Every target replaced by what [result] makes of it; a target left empty shows nothing there, and is still kept. */
-        private fun eachTarget(tool: Body, targets: TargetResolution, result: (BodyId) -> Body): Computed {
-            val results = targets.targets.associateWith(result)
-            val changed = results.filterValues { !it.isEmpty }
-            val removed = results.keys.filterNot { it in changed }
-            return Computed(
-                changed,
-                removed,
-                FeatureOutcome.Done(modified = changed.keys.toList(), removed = removed, targets = targets),
-                tool,
-            )
-        }
-
-        /** [tool] added to [targets], merged into the first; meeting none, it is a volume of its own, as a new body is. */
-        private fun add(tool: Body, targets: TargetResolution): Computed {
-            val chosen = targets.targets
-            if (chosen.isEmpty()) {
-                val id = BodyId.of(feature.id)
-                return Computed(mapOf(id to tool), emptyList(), FeatureOutcome.Done(created = listOf(id), targets = targets), tool)
-            }
-            val merged = chosen.fold(tool) { added, target -> kernel(Booleans.union(bodies.getValue(target), added, tolerance)) }
-            val (keeper, absorbed) = chosen.first() to chosen.drop(1)
-            return Computed(
-                mapOf(keeper to merged),
-                absorbed,
-                FeatureOutcome.Done(modified = listOf(keeper), removed = absorbed, targets = targets),
-                tool,
-            )
-        }
     }
 
     /**
@@ -2167,8 +2116,6 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
 
     private companion object {
         val AXIS_NAMES = listOf("x", "y", "z")
-
-        const val MIN_OVERLAP = 1e-9
 
         /** How many evaluations back a result is kept for: as many undos compute nothing anew. */
         const val RUNS_KEPT = 8
@@ -2440,9 +2387,6 @@ private fun emptyModel(problems: List<Problem>) = Model(
     emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), emptyMap(), true,
 )
 
-/** What a feature does with its volume to the bodies it acts on, which decides how each is found to be one. */
-private enum class Acting { CUTTING, ADDING, INTERSECTING }
-
 /** The bodies around a scope, with their cache identities: what the links of the features within it may read. */
 private class Outside(val bodies: Map<BodyId, Body>, val identities: Map<BodyId, String>) {
     companion object {
@@ -2475,7 +2419,7 @@ private fun nothingOf(extrusion: ExtrudeFeature, bodies: Map<BodyId, Body>, part
     outlineOf(extrusion.profile, "an extrusion sweeps", bodies, part)?.let(NOTHING_MADE::sweeping) ?: NOTHING_MADE
 
 /** What one feature does to the model, kept in the cache. */
-private class Computed(
+internal class Computed(
     val bodies: Map<BodyId, Body>,
     val removed: List<BodyId>,
     val outcome: FeatureOutcome,
@@ -2633,6 +2577,8 @@ private data class Model(
     val leads: Leads = Leads(),
     /** By composite element, the volumes its Combine children made of several, each with those it took in ([Evaluation.joins]). */
     val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
+    /** By composite element that acted with its volume, what it did ([Evaluation.acted]). */
+    val acted: Map<ElementId, FeatureOutcome> = emptyMap(),
 )
 
 /**
@@ -2659,6 +2605,7 @@ private class Ledger(private val lineage: Lineage) {
     val givens = HashMap<FeatureId, String>()
     val met = HashMap<FeatureId, Set<FeatureId>>()
     val joins = LinkedHashMap<ElementId, Map<BodyId, Set<BodyId>>>()
+    val acted = LinkedHashMap<ElementId, FeatureOutcome>()
 
     /** Whether every step so far applied in its place in the order. */
     var inOrder = true
@@ -2760,6 +2707,7 @@ private class Ledger(private val lineage: Lineage) {
         colours.putAll(made.colours)
         givens.putAll(made.givens)
         joins.putAll(made.joins)
+        acted.putAll(made.acted)
         inOrder = inOrder && made.inOrder
     }
 
@@ -2785,7 +2733,30 @@ private class Ledger(private val lineage: Lineage) {
         givens.toMap(),
         inOrder,
         joins = joins.toMap(),
+        acted = acted.toMap(),
     )
+}
+
+/**
+ * What [element] made on its own, taken in as the volume it acted with, by the cache key [key] its action came from:
+ * all it made inside it kept, as [include] keeps it, but for its volumes, which are no volumes of this scope; and
+ * the volumes it [did] change or empty changed so.
+ */
+private fun Ledger.actedWith(element: ElementId, made: Model, did: Computed, key: String) {
+    include(element, made.copy(bodies = emptyMap(), identities = emptyMap(), colours = emptyMap()))
+    elementBodies[element] = made.bodies
+    did.removed.forEach {
+        bodies.remove(it)?.let(reach::remove)
+        identities.remove(it)
+        colours.remove(it)
+    }
+    did.bodies.forEach { (id, body) ->
+        bodies.put(id, body)?.let(reach::remove)
+        reach.add(body)
+        identities[id] = "$key:$id"
+    }
+    (did.outcome as? FeatureOutcome.Failed)?.problem?.let { problems += it }
+    acted[element] = did.outcome
 }
 
 /**
@@ -2903,8 +2874,8 @@ private fun forkedBlend(
     definition: BlendFeature,
     id: BodyId,
     body: Body,
-    sizeAt: (FaceReference?) -> Double,
-    blend: (Body, List<Edge>, Double) -> Body,
+    sizeAt: (FaceReference?) -> BlendSizes,
+    blend: (Body, List<Edge>, BlendSizes) -> Body,
 ): Body {
     val own = definition.forks.filter { !it.linked }.mapNotNull { fork -> body.shellAt(fork.at)?.let { fork to it } }
         .distinctBy { it.second }
@@ -2920,11 +2891,18 @@ private fun forkedBlend(
 }
 
 /** [body] with [edges] rounded or bevelled as this blend does, [size] wide, its faces named after [name]. */
-private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: Double, name: String, tolerance: Tolerance): Outcome<Body> =
+private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: BlendSizes, name: String, tolerance: Tolerance): Outcome<Body> =
     when (shape) {
-        BlendShape.FILLET -> Blends.fillet(body, edges, size, name, tolerance, tangentFromOldFile)
-        BlendShape.CHAMFER -> Blends.chamfer(body, edges, size, name, tolerance, tangentFromOldFile)
+        BlendShape.FILLET -> Blends.fillet(body, edges, size.first, name, tolerance, tangentFromOldFile)
+        BlendShape.CHAMFER -> Blends.chamfer(
+            body, edges, size.first, name, tolerance, tangentFromOldFile,
+            second = size.second,
+            along = along?.let { named -> body.faces.map { it.name }.filter { baseOf(it) == named }.toSet() }.orEmpty(),
+        )
     }
+
+/** What a blend is sized by: its radius or first distance, and a chamfer's second distance (the first for a fillet). */
+private data class BlendSizes(val first: Double, val second: Double)
 
 private val BlendShape.sizeWord: String get() = if (this == BlendShape.FILLET) "radius" else "distance"
 

@@ -1,8 +1,13 @@
 package dittocad.code.kotlin
 
+import dittocad.model.document.BlendFeature
+import dittocad.model.document.BlendShape
+import dittocad.model.document.BlendFork
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.Document
+import dittocad.model.document.EdgeReference
 import dittocad.model.document.ExtrudeFeature
+import dittocad.model.document.FaceReference
 import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.Operation
 import dittocad.model.document.ParameterRenaming
@@ -37,6 +42,21 @@ class ParameterRenameTest {
         .adding("block", CodeFeature("val t2 = t * 2\nvolume(\"t\", box(t, t2, 1.mm)) // t stays in a comment\n")).first
 
     private fun evaluated(document: Document) = Evaluator(scripts = scripts).evaluate(document, document.parts.single().id)
+
+    @Test
+    fun aChamfersSecondDistanceFollowsTheNewNameOfTheParameterItReads() {
+        val edge = EdgeReference(FaceReference("F1.side0"), FaceReference("F1.top"))
+        val half = FaceReference("F1.side1")
+        val blend = BlendFeature(
+            listOf(edge), "t", BlendShape.CHAMFER, second = "t * 2", along = FaceReference("F1.top"),
+            forks = listOf(BlendFork(half, "t", linked = false, second = "t / 2")),
+        )
+        val document = Document.of(part.adding("bevel", blend).first)
+        val renamed = assertIs<ParameterRenaming.Renamed>(document.renamingParameter(part.id, "t", "lip", scripts)).document
+        val now = renamed.parts.single().features.last().definition as BlendFeature
+        assertEquals(listOf("lip", "lip * 2"), listOf(now.size, now.second))
+        assertEquals(listOf("lip", "lip / 2"), now.forks.single().let { listOf(it.size, it.second) })
+    }
 
     @Test
     fun everyExpressionAndScriptThatReadsAPartsParameterFollowsItsNewName() {

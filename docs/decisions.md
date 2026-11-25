@@ -20,11 +20,12 @@ feature type: those are listed last as recommendations and wait for the owner.
 | 8 | STEP: a part of several separate pieces | It is written as one product holding one solid a piece, under the part's name. It is never refused and never split into several products. | The part is one thing to its owner, and STEP allows several solids in one product. | Export only; nothing stored. |
 | 9 | Opening: keeping the import check | The result of checking an imported solid, and the accuracy it was found to fit, are kept in the document beside that solid, with a hash of its geometry and the checker's version. They are read only where both match; otherwise the solid is checked again. A document without them opens to the same model. | Opening must not repeat seconds of work whose answer cannot have changed. It is a kept answer, never a definition (Model: non-destructive). | The kept answer can be dropped from any file with no loss. |
 | 10 | Opening: edges 1 to 10 µm off their faces | A point found beside the last one is trusted where it lies within the solid's own accuracy as the file gives it; the whole-surface search runs only past that. A test over the bench files shows both give the same point, and counts the searches saved. | The fixed 1 µm limit sent a file's ordinary looseness to the slowest search, which then found the same point every time. The file's own accuracy is a measurement, not a guess. | The limit is one rule. |
-| 11 | Cuts and bosses made by Convert | They follow the volume when it is moved or turned: each is linked to the volume it was converted from by the ordinary link, as one modelled by hand on that volume would be. Unlinking one makes it stay. | Before Convert the hole moved with the part. Convert must not change what a move does. The rule that a separate cutter stays put is for cutters a person made apart. No new kind, one link mechanism (Model: links). | Unlinking, cut by cut. |
+| 11 | Cuts and bosses made by Convert | Owner decision, replacing the earlier one: a solid Convert makes again as several features is one composite element, named as the solid was, Combine children on, holding the base, every step, boss and cut and their sketches. Moving or turning it moves and turns all of it, and it is picked as one solid. A solid made again as one feature gets no composite. No link and no new kind. With it (owner, format 137): planes and lines frozen in numbers are kept in the coordinates of the element they stand in, as every other place is, so they go where it goes; and Combine takes in a sketch when everything that uses it is combined, leaving one used elsewhere where it is, linked. | A composite acts as one volume in every respect, so the pieces of one solid go together as they did before Convert (Model: things, composite elements; Model: closed kinds). | Ungroup (Ctrl+Shift+G) leaves the features standing where they are. |
 | 12 | Bottle neck bead (faces 28, 29, 30, 35, 37, 38: knife edges) | These count as faces that do not move yet, not as sound refusals. A face that meets its neighbour in a knife edge is to move as any other: the neighbour runs on along its own surface and the edge is found again where they meet. Until built, the refusal says a knife edge is the cause and lights it. It is worked after the faces that fail for commoner causes. | A file's geometry is never invalid, and a refusal is never counted as a pass. Six faces of one file do not go before whole classes. | A matter of order only. |
 | 13 | Clash search: answers that differ in the last digits | Allowed, all three: a nested rule for volumes and areas, one seed distance that does not depend on search order, and starting a nearest search from the parent patch's foot. Each lands alone, with every clash and refusal the same as before, volumes equal to 11 digits or more, and a test that repeated runs and any number of threads give identical answers. | A clash search of most of a minute is a failure. No decision changes, only digits far below any tolerance. The order-free seed removes a dependence on search order, which is a gain in itself. | Each is its own commit. |
 | 14 | Ctrl+Z in a feature open for editing | It takes back one change at a time, each redoable. With no change left since the feature was opened, the next one closes it, as Escape does. | A person who drew ten lines in an open sketch wants the last one back, not all ten. With nothing left it agrees with every other tool, where Ctrl+Z cancels. | Key handling only. |
 | 15 | Enter with several separate rows selected | It opens their settings together: the inspector shows what all of them have, each once, differing values as Mixed, with the first value box taking the keys. A change sets it on all of them in one undo step. Where they share nothing to type, focus goes to the inspector and nothing else happens. It never opens one of them alone and never answers with a message. | Enter edits what is picked, and every action works on several things by the one path the inspector already has. Opening one of several would be a guess. | Key handling only. |
+| 16 | In-app Git: project file | A project directory has a root dittoCAD file, `project.dittocad` (default) or `<project name>.dittocad`, both supported, with a header that makes the app treat it as a project and not as a normal file. The in-app Git plugin is compact, good-looking and intuitive, ships internally, and is on only when a Git project directory is open instead of a file. | Owner's own instruction 2026-11-25 (with report 515's folder layout). The header is one stored field: a format change, approved by her. No element kind or feature type is added. | Not stored before it lands; after, a format row in format-versions.md. |
 
 Notes on what is not decided by the above:
 
@@ -42,8 +43,33 @@ built on them until then.
 
 | Question | Recommendation | Reason |
 |---|---|---|
-| Gears | A gear is a shape of a solid, beside the sphere: one row, one inspector for spur, helical, herringbone, internal and rack. The 16 kinds stay. | One thing a person points at and edits. The other ways need four rows a gear, or show a gear as code. |
+| Gears | Decided by the owner, below: a Gear is a complex element. | |
 | Loft | A sweep may take two or more profiles, and is called Loft where it does. No new kind. | A loft and a sweep are the same thing in the hierarchy: a swept volume. |
-| Hole | A Hole tool that makes an ordinary extrusion cut or revolve cut. No new kind now. A hole kind is asked for later, only if drawings need thread and standard callouts. | Works today with what exists, and loses nothing a later kind could not take over. |
+| Hole | Decided by the owner, below: a Hole is a complex element. | |
 | Dissolve | Dissolving a face is deleting a face, on any volume, shown as one row. Edges and corners are a cut or an extension. No new kind unless those prove unable to hold it. | Both are already visible elements. |
-| Construction | No new element kind. Each missing way of making a plane, line or point is a form of the existing construction element, and stores what it reads as ordinary links. | Construction is already one of the 16, and a way of making a thing is not a thing. |
+| Construction | Decided by the owner, below: links are links, and construction is linked by default as everything is. | |
+
+### Decided by the owner, 2026-11-25
+
+- **Complex elements.** A Hole, a Gear and the like are complex elements: higher-level extensions of a composite
+  element. A complex element may store its type and its sizes. The plain composite element stays simple and gains
+  nothing for it. One drops to a plain composite instantly.
+- **Hole and Gear** are the first complex elements. This replaces the recommendations above of a hole as a tool
+  and a gear as a shape of a solid.
+- **A composite element applies as a cut, an intersection or an add**, always, as a single volume does. That it could
+  not is a defect.
+- **A chamfer stores two distances.** An angle is not stored: it is a way of typing and reading the two distances, and
+  the interface takes either interchangeably.
+
+- **Convert to composite element** is the command that drops a complex element to a plain composite. Dissolve
+  keeps its one meaning.
+- **A Gear and a Hole each show as one unit of its type** in the hierarchy, with its own sizes, metadata, inspector
+  and tool; its components stay primitive elements inside the composite it extends.
+- **Links are links.** A link is an optional thing that ties elements together. An element has links or has none:
+  there is no linked or unlinked kind of element and no stored variant that stands for one. This overturns the
+  recommendation above of construction methods as forms of the construction kind.
+- **Construction is not special.** It is linked by default to what it was made from, as everything else is, whatever
+  was picked, another part's geometry included.
+
+Designs: [design/complex-elements.md](design/complex-elements.md) (tasks COMP-01 to COMP-11 in
+[backlog.md](backlog.md)) and [design/construction-links.md](design/construction-links.md) (tasks CON-01 to CON-05).

@@ -38,7 +38,8 @@ object Upgrades {
         val turned = if (from < LINES_IN_ELEMENTS) Lines(part, evaluation).upgraded() else part
         val looped = if (from < CHAINS) Loops(turned, evaluation).upgraded() else turned
         val named = if (from < TANGENTS_NAMED) TangentsNamed(looped, evaluation).upgraded() else looped
-        return if (from < AFTER_COMPOSITES) afterComposites(named, evaluation) else named
+        val composed = if (from < AFTER_COMPOSITES) afterComposites(named, evaluation) else named
+        return if (from < FROZEN_IN_ELEMENTS) frozenInElements(composed, evaluation) else composed
     }
 
     /**
@@ -63,7 +64,21 @@ object Upgrades {
     private const val CHAINS = 119
     private const val TANGENTS_NAMED = 134
     private const val BLENDS_AS_FEATURES = 136
+
+    // Before 137 a plane or line frozen in numbers was read in the part's coordinates.
+    private const val FROZEN_IN_ELEMENTS = 137
 }
+
+/**
+ * [part] with every plane and line frozen in numbers, written where the part's coordinates were, written in the
+ * coordinates of the element it stands in, as [evaluation] places that element: each stays where it was.
+ */
+private fun frozenInElements(part: Part, evaluation: Evaluation): Part = part.copy(
+    features = part.features.map { feature ->
+        val place = evaluation.frames[part.standsIn(feature)] ?: Transform.IDENTITY
+        if (place == Transform.IDENTITY) feature else feature.copy(definition = feature.definition.frozenCarried(place.inverse()))
+    },
+)
 
 /**
  * Blends saved with the switch that took every edge their own run on into smoothly (format 134 ended it, owner

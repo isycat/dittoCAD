@@ -1,6 +1,7 @@
 package dittocad.model.evaluation
 
 import dittocad.kernel.math.Frame
+import dittocad.kernel.math.Transform
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureDefinition
@@ -107,27 +108,33 @@ fun Part.reparentingSketch(sketch: FeatureId, parent: FeatureId?, evaluation: Ev
     val moving = featureOrNull(sketch)
     val drawn = moving?.let(::sketchIn)
     val frame = evaluation.sketches[sketch]?.frame
-    val placed = if (drawn == null || frame == null) null else placedIn(drawn, frame, sketch, parent, evaluation)
     val element = parent?.let { feature(it).element } ?: moving?.element
+    val loose = drawn?.copy(face = null, faceLink = null, on = null, fixed = null)
+    val placed = when {
+        loose == null || frame == null -> null
+        // On its own it lies on its plane fixed there, in the coordinates of the element it stands in.
+        parent == null -> loose.copy(
+            parent = null,
+            fixed = fixedPlane(frame.transformed((evaluation.frames[element] ?: Transform.IDENTITY).inverse()), null),
+            origin = ZERO_ORIGIN,
+        )
+        else -> placedIn(loose, frame, sketch, parent, evaluation)
+    }
     return placed?.let { updating(sketch) { it.copy(definition = SketchFeature(placed), element = element) } }
 }
 
-/** [drawn], lying at [frame], placed in sketch [parent], or out on its own, where it lies; null where it cannot be. */
+/** [loose], lying at [frame], placed in sketch [parent] where it lies; null where it cannot be. */
 private fun Part.placedIn(
-    drawn: SketchDefinition,
+    loose: SketchDefinition,
     frame: Frame,
     sketch: FeatureId,
-    parent: FeatureId?,
+    parent: FeatureId,
     evaluation: Evaluation,
-): SketchDefinition? {
-    val loose = drawn.copy(face = null, faceLink = null, on = null, fixed = null)
-    return when {
-        parent == null -> loose.copy(parent = null, fixed = fixedPlane(frame, null), origin = ZERO_ORIGIN)
-        parent == sketch || sketch in ancestorsOf(parent) -> null
-        else -> evaluation.sketches[parent]?.frame?.takeIf { sameAxes(frame, it) }?.let { into ->
-            val at = into.toLocal(frame.origin)
-            loose.copy(parent = parent, origin = listOf(at.x, at.y, at.z).map(::millimetres))
-        }
+): SketchDefinition? = when {
+    parent == sketch || sketch in ancestorsOf(parent) -> null
+    else -> evaluation.sketches[parent]?.frame?.takeIf { sameAxes(frame, it) }?.let { into ->
+        val at = into.toLocal(frame.origin)
+        loose.copy(parent = parent, origin = listOf(at.x, at.y, at.z).map(::millimetres))
     }
 }
 

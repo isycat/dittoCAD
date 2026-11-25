@@ -14,7 +14,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The brief: every command findable in the Ctrl+Space palette and in Keybindings, by its own name or by what the trade calls it, and every default key a letter of the command's own name, so it matches the label's language.
+ * The brief: every command findable in the Ctrl+Space palette and in Shortcuts, by its own name or by what the trade calls it, and every default key a letter of the command's own name, so it matches the label's language.
  */
 @OptIn(ExperimentalTestApi::class)
 class CommandWordsTest {
@@ -72,7 +72,7 @@ class CommandWordsTest {
         assertEquals(emptyList(), wrong)
     }
 
-    /** Two rows of one name in one menu are told apart by what each acts on, in the palette and in Keybindings. */
+    /** Two rows of one name in one menu are told apart by what each acts on, in the palette and in Shortcuts. */
     @Test
     fun noTwoCommandsOfOneMenuShareAName() {
         val shared = commands.groupBy { it.category to it.listed() }.filterValues { it.size > 1 }.keys

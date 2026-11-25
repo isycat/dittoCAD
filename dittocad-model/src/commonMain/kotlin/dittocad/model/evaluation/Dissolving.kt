@@ -1,5 +1,7 @@
 package dittocad.model.evaluation
 
+import dittocad.code.units.Dimension
+import dittocad.kernel.math.Transform
 import dittocad.model.document.BlendFeature
 import dittocad.model.document.CodeFeature
 import dittocad.model.document.ConstructionFeature
@@ -41,10 +43,13 @@ fun Part.dissolving(element: ElementId): Part {
 
 /**
  * The definition moved by [by], three lengths: every point it places itself by, its origin, a plane's or a line's
- * point, a sketch's place on a principal plane. What it reads from other geometry, a face, a sketch, a plane, follows
- * that geometry as it is, so it moves with it already.
+ * point, a sketch's place on a principal plane, a plane or line frozen in numbers. What it reads from other geometry, a
+ * face, a sketch, a plane, follows that geometry as it is, so it moves with it already.
  */
-internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition = when (this) {
+internal fun FeatureDefinition.movedBy(by: List<String>): FeatureDefinition =
+    placedBy(by).frozenCarried(Transform.translation(Locating.vectorOf(by, Dimension.LENGTH, emptyMap())))
+
+private fun FeatureDefinition.placedBy(by: List<String>): FeatureDefinition = when (this) {
     is ExtrudeFeature -> if (profile is ProfileDefinition.Rectangle || profile is ProfileDefinition.Circle) {
         copy(origin = plus(origin, by))
     } else {
@@ -78,7 +83,7 @@ private fun Datum.movedBy(by: List<String>): Datum = when (this) {
     is Datum.Line -> copy(origin = plus(origin, by))
     is Datum.Point -> copy(origin = plus(origin, by))
     is Datum.ThroughPoints -> copy(points = points.map { plus(it, by) })
-    // On a face, it follows the face; fixed, it stays where the face it was linked to lay.
+    // On a face, it follows the face; fixed, it is carried as frozen numbers are.
     is Datum.OnFace, is Datum.Fixed, is Datum.OnAxis, is Datum.FixedLine, is Datum.AtAngle, is Datum.Between, is Datum.Centroid,
     is Datum.Through,
     -> this

@@ -50,8 +50,10 @@ object Blends {
         name: String,
         tolerance: Tolerance = Tolerance.DEFAULT,
         chain: Boolean = false,
+        second: Double = distance,
+        along: Set<FaceName> = emptySet(),
     ): Outcome<Body> = outcomeOf {
-        if (distance <= 0.0) {
+        if (distance <= 0.0 || second <= 0.0) {
             fail(
                 FailureKind.INVALID_INPUT,
                 "a chamfer of no distance removes nothing",
@@ -62,7 +64,7 @@ object Blends {
         smoothOf(body, picked, tolerance).firstOrNull()?.let { (edge, faces) ->
             smoothRefused(edge, faces, "chamfer")
         }
-        blended(body, picked, Section.Flat(distance), name, tolerance)
+        blended(body, picked, Section.Flat(distance, second, along), name, tolerance)
     }
 
     fun fillet(
@@ -158,6 +160,7 @@ object Blends {
      * as that.
      */
     private fun blended(body: Body, edges: List<Edge>, section: Section, name: String, tolerance: Tolerance): Body {
+        if ((section as? Section.Flat)?.even == false) return unevenlyCut(body, edges, section, name, tolerance)
         val swept = outcomeOf { BlendBuild(body, edges, section, name, tolerance).result() }
         val built = when (swept) {
             is Outcome.Done -> swept.value
@@ -184,6 +187,29 @@ object Blends {
                     refused
                 },
             )
+    }
+
+    /**
+     * A chamfer of two distances: only the cut makes it, as it cuts a chamfer the sweep cannot build; refused, saying
+     * so, where it does not apply to these edges.
+     */
+    private fun unevenlyCut(body: Body, edges: List<Edge>, section: Section.Flat, name: String, tolerance: Tolerance): Body {
+        val made = SectionCut.of(body, edges, section, name, tolerance)?.let { outcomeOf(it::result) }
+            ?: fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a chamfer of two distances is not built yet on these edges",
+                edges.take(1).map { it.midpoint },
+                remedy = "use one distance, equal on both faces",
+            )
+        return when (made) {
+            is Outcome.Done -> made.value.takeUnless { it.isEmpty } ?: fail(
+                FailureKind.INVALID_INPUT,
+                "the distances leave nothing of the volume",
+                edges.take(1).map { it.midpoint },
+                remedy = "use smaller distances",
+            )
+            is Outcome.Failed -> throw FailureException(made.failure)
+        }
     }
 
     /**

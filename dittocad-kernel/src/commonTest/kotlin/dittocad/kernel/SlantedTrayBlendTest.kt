@@ -140,7 +140,7 @@ class SlantedTrayBlendTest {
     fun aSlightSlopeBlendsNearlyAsALevelFloorDoes() {
         val added = { degrees: Double, flat: Boolean ->
             val tray = tray(degrees * PI / 180)
-            val blend = if (flat) Blends::chamfer else Blends::fillet
+            val blend = if (flat) { b: Body, e: List<Edge>, d: Double, n: String, t: Tolerance, c: Boolean -> Blends.chamfer(b, e, d, n, t, c) } else Blends::fillet
             checkedProperties(blend(tray, picked(tray), 2.0, "e", Tolerance.DEFAULT, true).orThrow()).volume -
                 checkedProperties(tray).volume
         }

@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.transformed
 import dittocad.model.document.BodyId
+import dittocad.model.document.Element
 import dittocad.model.document.ElementId
 import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
@@ -276,6 +277,11 @@ class Evaluation(
     val joins: Map<ElementId, Map<BodyId, Set<BodyId>>> = emptyMap(),
     /** The links made by snapping the evaluation solved as it went, and what it changed to hold them. */
     val links: LinksSolved = LinksSolved.NONE,
+    /**
+     * By composite element that acts with its volume as a cut, an add or an intersection, what it did: the volumes it
+     * changed and its targets, told as a feature's are ([Element.operation]).
+     */
+    val acted: Map<ElementId, FeatureOutcome> = emptyMap(),
 ) {
     /**
      * Each feature a link made by snapping holds that the evaluation solved, as it was applied: its numbers written as
@@ -291,7 +297,7 @@ class Evaluation(
         Evaluation(
             order, bodies, parameters, outcomes, tools, problems + more, elementBodies, sketches, scripts, featureBodies, datums,
             scriptHandles, derived, frames, reads, materials, givenColours, faceMakers, placed, orders, inOrder, spaceSketches, joins,
-            links,
+            links, acted,
         )
     }
 
@@ -314,7 +320,7 @@ class Evaluation(
             order, bodies.moved(), parameters, outcomes, tools.mapValues { it.value.transformed(transform) }, problems,
             elementBodies.mapValues { it.value.moved() }, movedSketches, scripts, featureBodies.mapValues { it.value.moved() },
             datums.mapValues { it.value.transformedBy(transform) }, scriptHandles, derived, frames, reads, materials, givenColours,
-            faceMakers, placed, orders, inOrder, movedInSpace, joins, links,
+            faceMakers, placed, orders, inOrder, movedInSpace, joins, links, acted,
         )
     }
 
@@ -328,6 +334,7 @@ class Evaluation(
         spaceSketches = spaceSketches + sketched.spaceSketches,
         joins = joins,
         links = links,
+        acted = acted,
     )
 
     /**

@@ -1,7 +1,7 @@
 package dittocad.ui
 
 /**
- * The other names a command is found by in the palette and in Keybindings, as the trade calls it,
+ * The other names a command is found by in the palette and in Shortcuts, as the trade calls it,
  * where its own title says it another way: "push pull" finds Move face, "horizontal" finds Level, "array" finds
  * Pattern (the brief: every command findable). A query typed whole within one finds it, below titles that match.
  */
@@ -57,7 +57,7 @@ private val WORDS: Map<String, List<String>> = mapOf(
     "edit.paste-as-copy" to listOf("Paste special", "Paste independent", "Paste unlinked"),
     "document.export" to listOf("STEP", "STL", "Save as STEP", "3MF"),
     "document.open" to listOf("Import STEP", "Load"),
-    "app.settings" to listOf("Preferences", "Options", "Keybindings", "Shortcuts", "Hotkeys"),
+    "app.settings" to listOf("Preferences", "Options", "Shortcuts", "Keybindings", "Hotkeys"),
     "app.report-bug" to listOf("Feedback", "Issue", "Problem"),
     // The view and the selection.
     "view.frame-all" to listOf("Zoom to fit", "Fit all", "Zoom all", "Zoom extents"),
@@ -107,7 +107,7 @@ private val WORDS: Map<String, List<String>> = mapOf(
 )
 
 /**
- * [title] as the palette and Keybindings list this command: with what it acts on beside it where another command of its
+ * [title] as the palette and Shortcuts list this command: with what it acts on beside it where another command of its
  * menu has the same name, so the two rows tell apart ("Cut (volumes)", "Cut (sketch)").
  */
 fun Command.listed(title: String = this.title): String = QUALIFIERS[id]?.let { "$title ($it)" } ?: title

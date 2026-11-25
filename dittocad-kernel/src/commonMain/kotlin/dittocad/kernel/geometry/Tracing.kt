@@ -102,7 +102,7 @@ private class Touched(meeting: Meeting, found: List<Found>, region: Aabb) {
  * bound at, as a cone's apex, that lie on the other within the smallest cell of [region]: no cell about such a point
  * shows the surfaces to cross, and a branch that heads for it ends at it ([Marcher]).
  */
-private fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> = meeting.drawn?.let { (formed, surface) ->
+internal fun closedOn(meeting: Meeting, region: Aabb): List<Vec3> = meeting.drawn?.let { (formed, surface) ->
     val near = region.size.length * SMALLEST_CELL
     val own = (surface as? BSplineSurface)?.bends?.closings?.filter { abs(formed.signedDistance(it)) <= near }.orEmpty()
     own + formed.pointsBentWithoutBound().filter { region.contains(it, near) && abs(surface.signedDistance(it)) <= near }
@@ -148,7 +148,7 @@ internal fun branchNear(a: Surface, b: Surface, near: Vec3, region: Aabb): Inter
 }
 
 /** The branches followed so far in one search of [region], each from the first seed found on it: they grow with the search and end with it. */
-private class Branches(private val meeting: Meeting, private val region: Aabb, private val closed: List<Vec3>) {
+internal class Branches(private val meeting: Meeting, private val region: Aabb, private val closed: List<Vec3>) {
     private val traced = ArrayList<IntersectionCurve>()
 
     val followed: List<IntersectionCurve> get() = traced
@@ -158,15 +158,16 @@ private class Branches(private val meeting: Meeting, private val region: Aabb, p
      * short of the seed, as one does a little sooner past a border than the next, is all on the new one, which stands
      * for both.
      */
-    fun take(seed: Found.Seed) {
-        if (passes(seed)) return
-        val trace = Marcher(meeting, region, closed).trace(seed.point) ?: return
+    fun take(seed: Found.Seed): Boolean {
+        if (passes(seed)) return true
+        val trace = Marcher(meeting, region, closed).trace(seed.point) ?: return false
         val made = IntersectionCurve(meeting.first, meeting.second, trace, meeting.drawn?.second)
         traced.removeAll { old ->
             val knots = old.trace.points
             listOf(knots.first(), knots[knots.size / 2], knots.last()).all { made.trace.passes(it, made.errorBound + old.errorBound) }
         }
         traced += made
+        return true
     }
 
     /** Whether a branch followed already passes [seed], which would start nothing new. */
@@ -189,7 +190,7 @@ private class Branches(private val meeting: Meeting, private val region: Aabb, p
  * What the cover finds in a cell: that the curve crosses it, a seed on the arc that does, or a smallest cell whose
  * normals never separate.
  */
-private sealed interface Found {
+internal sealed interface Found {
     /**
      * A cell [box] small enough that both surfaces are nearly flat in it and cross: it holds the curve only as an arc
      * across it. [seeded] finds the seed of that arc where the cell was found some way that gives it more cheaply.
@@ -209,7 +210,7 @@ private sealed interface Found {
  * first surface, its second derivative there the second surface's less the first's curvature times its slope across.
  * A critical value off zero means the surfaces come close without touching there, which is not built yet.
  */
-private fun touchesAmong(meeting: Meeting, centres: List<Vec3>): List<Touch> {
+internal fun touchesAmong(meeting: Meeting, centres: List<Vec3>): List<Touch> {
     val (a, b) = meeting.first to meeting.second
     val points = centres.mapNotNull { centre ->
         (0 until TOUCH_STEPS).fold(a.point(a.parameters(centre))) { p, _ ->
@@ -267,6 +268,20 @@ object TracingWork {
 
     /** How many spans of a tube's spine were asked whether they keep clear of another tube's spine ([TubeSpacing]). */
     var spacingSpans: Long = 0L
+        internal set
+
+    /** How many patches of faces' parameters were halved in to rule out loops of where two faces meet ([followedBranches]). */
+    var patches: Long = 0L
+        internal set
+
+    /** How many pieces of lines between patches were searched for the other surface ([followedBranches]). */
+    var linePieces: Long = 0L
+        internal set
+
+    /** How many meetings of two faces were followed from their stops ([followedBranches]), and how many were searched as before after all. */
+    var followedMeetings: Long = 0L
+        internal set
+    var unfollowed: Long = 0L
         internal set
 
     /** How many points of traced curves were found by projecting onto both surfaces ([IntersectionCurve.point]), not kept from before. */

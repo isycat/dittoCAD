@@ -94,9 +94,10 @@ private fun audit(name: String, step: String, faces: List<String>): List<Deleted
 
 /**
  * What is wrong with [made], [body] less [face]: findings of the check that [body] did not already have, as a file's
- * edges off its faces, the face still there, or a volume that is no number.
+ * edges off its faces, the face still there, a face [body] did not have, or a volume that is no number.
  */
-private fun wrongWith(body: Body, face: Face, made: Body, was: Double): String? {
+private fun wrongWith(body: Body, face: Face, made: Body, volumeWas: Double): String? {
+    val was = body.faces.mapTo(HashSet()) { it.name }
     val worked = Tolerance.DEFAULT.over(body)
     // A file's own edge off its own face is measured anew where the edge is longer: the kernel tells those from new ones by where they lie.
     val findings = BodyCheck.findingsSince(made, listOf(body), worked).map { it.message }.distinct()
@@ -104,7 +105,9 @@ private fun wrongWith(body: Body, face: Face, made: Body, was: Double): String? 
     return listOfNotNull(
         findings.takeIf { it.isNotEmpty() }?.joinToString("; ", "invalid: "),
         "${face.name.value} is still there".takeIf { made.faces.any { it.name == face.name } },
-        "volume $volume, from $was".takeIf { !volume.isFinite() || volume <= 0.0 },
+        made.faces.filter { it.origins.none(was::contains) }.takeIf { it.isNotEmpty() }
+            ?.joinToString(prefix = "faces the solid did not have: ") { it.name.value },
+        "volume $volume, from $volumeWas".takeIf { !volume.isFinite() || volume <= 0.0 },
     ).takeIf { it.isNotEmpty() }?.joinToString("; ")
 }
 

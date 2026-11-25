@@ -18,6 +18,7 @@ import dittocad.model.document.ImportedFeature
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
 import dittocad.model.evaluation.Evaluator
+import dittocad.model.evaluation.blendFacesWorked
 import dittocad.model.evaluation.removing
 import dittocad.model.evaluation.withBlendsAsFeatures
 import dittocad.model.exchange.StepDocuments
@@ -156,6 +157,27 @@ class BlendsAsFeaturesTest {
         assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
         assertEquals(listOf("5 mm", "2 mm"), sizes)
         assertSameVolume(bodyOf(rounded).properties.volume, bodyOf(result.part, evaluator).properties.volume)
+    }
+
+    @Test
+    fun findingASolidsBlendsStopsAtItsWork() {
+        val rounded = Part().adding("block", block).first
+            .adding("corners", BlendFeature(upright, "5 mm")).first
+            .adding("round", BlendFeature(topEdges, "2 mm")).first
+        val read = readBack(rounded)
+        val solid = read.features.single().id
+        val before = blendFacesWorked
+        val all = assertNotNull(read.withBlendsAsFeatures(solid))
+        val everything = blendFacesWorked - before
+        assertEquals(2, all.rows.size)
+        // Work enough for one try: the latest blend comes off, every other stays on the solid, said so.
+        val start = blendFacesWorked
+        val bounded = assertNotNull(read.withBlendsAsFeatures(solid, budget = 1))
+        val worked = blendFacesWorked - start
+        assertTrue(worked in 1..<everything, "one try's work, $worked of $everything")
+        assertEquals(listOf("2 mm"), bounded.rows.map { (bounded.part.feature(it).definition as BlendFeature).size })
+        assertEquals(4, bounded.kept.size, "the corners stay on the solid")
+        assertTrue(bounded.left.any { "not tried" in it }, "${bounded.left}")
     }
 
     @Test

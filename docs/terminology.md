@@ -61,7 +61,13 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   document stores is elements, not history (owner, 2026-11-10). Never "feature" or "operation" in anything a user reads;
   "feature" is the code's name for what defines an element.
 - **composite element**: an element that holds other elements, opened and edited as one. Dissolving it puts its
-  children in its place. Never "group" or "folder".
+  children in its place. Never "group" or "folder". Its **Type** says what its one volume does, as a volume's does:
+  **New volume** (its volumes its own), **Add**, **Cut** or **Intersect**, on the volumes it meets, listed under
+  **Volumes** with a switch each (owner, 2026-11-25).
+- **complex element**: a higher-level composite element of one **complex element type**, as a Hole or a Gear, with
+  that type's sizes, inspector and tool; it holds ordinary elements its sizes keep in step (owner's terms, 2026-11-25).
+  **Convert to composite element** makes it a plain composite element. Never "managed composite", "abstracted element"
+  or "abstraction".
 - **Combine**: the command that puts what is selected into a new composite element (owner, 2026-11-20). One word,
   never "Group" or "Group into a new element"; Ungroup takes it apart.
 - **assembly**: parts and other assemblies (sub-assemblies) held together and moved as one, as another app hold them (owner, 2026-11-16). A document is an assembly (owner, report 71). A part is never inside
@@ -154,6 +160,7 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
 - **what stands of a feature**: what a feature selected whole shows in the edit context: its own faces still there, and
   the fillets' and chamfers' faces after it that lie between its faces or took one over whole. Never a face the edit
   context no longer has.
+- **chamfer**: an edge cut flat by two distances, each back along one of its two faces: **distance** and **second distance**; its **angle** is how they are typed, never stored.
 - **shell**: a volume hollowed to a wall thickness. **draft**: faces tilted by an angle.
 - **pattern**: copies placed along a line, round an axis or along a path; along a line in two **directions**, a grid.
   **Unlink** a copy to make it a feature of its own, placed where it stood.
@@ -264,6 +271,12 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   it, or leaves it **Automatic**, the method what is picked places. Never "way", "variant", "mode", "type" in a label.
 - **heads-up question**: a question asked in the heads-up place, each answer with its underlined letter. Never
   "dialog", "popup", "prompt".
+- **shortcut**: the keys that run a command, changed on the **Shortcuts** page of the settings. Never "keybinding",
+  "hotkey", "key binding" in a label (those words still find the page by search).
+- **quicklist**: one word; a list of commands the user puts together, opened by its own shortcut as the palette with
+  those commands alone, made on the **Quicklists** page of the settings. Never "quick list".
+- **quick action**: two words; a command the user keeps at the top of the command palette, set on the **Quick actions**
+  page of the settings.
 - **selection group**: a selection kept under a number, 1 to 9, to pick again. Never "selection set", "control group".
 - **bug report**: what went wrong, written from inside the app (Report a bug, F12), with a **screenshot** of the
   window, cropped to what matters. Never "ticket", "issue", "feedback", "snapshot" (a snapshot is the off-screen picture

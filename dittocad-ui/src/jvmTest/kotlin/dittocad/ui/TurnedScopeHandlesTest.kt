@@ -2,6 +2,8 @@ package dittocad.ui
 
 import dittocad.kernel.math.Vec3
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
 import dittocad.model.document.Element
 import dittocad.model.document.ExtrudeFeature
 import dittocad.model.document.FeatureDefinition
@@ -61,6 +63,16 @@ class TurnedScopeHandlesTest {
         val circle = ExtrudeFeature(ProfileDefinition.Circle("4 mm"), "20 mm", origin = listOf("1 mm", "2 mm", "3 mm"))
         val (session, post) = sessionWith(circle)
         assertHandlesOnTheVolume(session, post, SIZES)
+    }
+
+    @Test
+    fun aConstructionPointsMoveHandleStandsWhereItsOwnLocationCarriesIt() {
+        val (made, point) = Part().adding("mark", ConstructionFeature(Datum.Point(listOf("1 mm", "2 mm", "3 mm"))))
+        val part = made.updating(point) { it.copy(location = listOf("10 mm", "0 mm", "0 mm")) }
+        val session = Session(part, "carried")
+        val arrows = handlesOf(session, session.active, HandleOwner.Feature(point)).filter { it.name in HandleName.ORIGIN }
+        assertEquals(3, arrows.size)
+        arrows.forEach { arrow -> assertTrue((arrow.at - Vec3(11.0, 2.0, 3.0)).length <= ON, "${arrow.name} at ${arrow.at}") }
     }
 
     @Test

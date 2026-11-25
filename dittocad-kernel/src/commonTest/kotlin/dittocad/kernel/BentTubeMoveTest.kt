@@ -30,7 +30,7 @@ private const val RIM = 1.0
 
 /**
  * A bent tube, as a file holds a wire bent to shape (the Wabeco assembly's feed lever's rod): straights and bends of one
- * tube, cylinders and tori that run on into each other round their sections, each in halves. Any piece of it made
+ * tube, cylinders and tori that run on into each other round their sections, each one face round the tube. Any piece of it made
  * thicker or thinner is the whole tube made so: its bends stay bends of it, and do not stand apart from the straights.
  */
 class BentTubeMoveTest {
@@ -60,7 +60,7 @@ class BentTubeMoveTest {
     @Test
     fun aTubeWhoseBendIsInTwoArcsIsMadeThickerWhole() {
         val body = tube(TUBE, inTwo = true)
-        assertEquals(4, body.faces.count { it.surface is Torus }, "the bend's two arcs, each in halves")
+        assertEquals(2, body.faces.count { it.surface is Torus }, "the bend's two arcs, each one face round the tube")
         val piece = body.faces.first { it.surface is Cylinder }
         listOf(0.5, -0.5, 0.05).forEach { by ->
             val moved = Shells.moveFace(body, piece.name, by).orThrow()
@@ -76,7 +76,7 @@ class BentTubeMoveTest {
     fun anyPieceOfABentTubeMovedIsTheWholeTubeMadeThatThick() {
         val body = tube(TUBE)
         val pieces = body.faces.filter { it.surface is Cylinder || it.surface is Torus }
-        assertEquals(6, pieces.size, "two straights and a bend, each in halves")
+        assertEquals(3, pieces.size, "two straights and a bend, each one face round the tube")
         pieces.forEach { piece ->
             listOf(0.5, -0.5).forEach { by ->
                 val moved = Shells.moveFace(body, piece.name, by).orThrow()

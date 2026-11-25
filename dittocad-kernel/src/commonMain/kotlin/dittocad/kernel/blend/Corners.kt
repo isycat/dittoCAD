@@ -77,7 +77,11 @@ internal class Corners(
     fun joint(vertex: Vertex, turns: List<Turn>): Joint {
         val edges = turns.flatMap { listOf(it.arriving.edge, it.leaving.edge) }.distinct()
         val faces = turns.map(Turn::face)
-        val made = outcomeOf { curvedJoint(vertex, turns, edges, faces) ?: straightJoint(vertex, turns, edges, faces) }
+        val made = outcomeOf {
+            throughSplit(vertex, turns, edges, faces)
+                ?: curvedJoint(vertex, turns, edges, faces)
+                ?: straightJoint(vertex, turns, edges, faces)
+        }
         return when (made) {
             is Outcome.Done -> made.value
             is Outcome.Failed -> faded(vertex, turns, edges, faces) ?: throw FailureException(made.failure)
@@ -131,6 +135,13 @@ internal class Corners(
             null
         }
     }
+
+    /** Two blends running on into each other at a split in their edge where only their own two faces meet ([SplitThrough]). */
+    private fun throughSplit(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? =
+        edges.takeIf { turns.size == 2 && faces.distinct().size == 2 && it.size == 2 && it.all(::isBlended) }
+            ?.let { (a, b) -> SplitThrough(vertex, endingOf(a), endingOf(b), tolerance, fit).joint() }
+
+    private fun isBlended(edge: Edge) = edge in sweeps || edge in arcs || edge in alone
 
     /** A corner where a blend on a curved edge or face, or a straight one beside curved faces, ends; null at any other. */
     private fun curvedJoint(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? = when {

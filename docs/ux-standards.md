@@ -730,6 +730,9 @@ Already built, each held by its test:
   Location, the first and the one opened too, drawn where it goes; only the part open for editing, the frame its own
   context is drawn in, has no move handle there: JoinTest, MoveHandleTest. A turn of a face about a line is written in
   its element's own coordinates, so it goes wherever the element goes (report 653): FaceTurnsFollowTheirElementTest.
+  So is every plane and line frozen in numbers (a sketch's plane, an up-to, mirror or cutting plane, a construction plane
+  or line): FrozenInElementTest. Combine takes in each sketch only the combined use, and leaves one used elsewhere,
+  linked: GroupTest. A solid Convert makes again as several features is one composite: RemadeFromFileTest.
   Inside a composite element's own edit context its children are pieces of their own; everywhere else the one solid
   they combine into: CombinedElementTest. Outside its edit context a composite is one normal solid for every feature
   applied after it (CompositeAsOneSolidTest), and for every pick, handle, size, inspector, double click and Move: a
@@ -811,6 +814,13 @@ Already built, each held by its test:
   linked, the half's handle and size set the fillet's own; unlinked (one click, one undo step), they set the half's own,
   which starts at the fillet's. Linking it again keeps the half's size stored; with the cut gone the halves go and their
   sizes stay. Clicking a half's row picks its faces. BlendHalvesTest, BlendForkTest.
+
+- **A chamfer is typed as two distances or as a distance and an angle** (owner, 2026-11-25), either at any time, and
+  only the two distances are stored. Its inspector and tool show Distance, Second distance and Angle; the angle is the
+  one the cut makes with the face the first distance runs along, worked out from the two, and typing it sets the second
+  distance to the first times its tangent, a parameter the first reads still read. A second distance left alone is the
+  first. Both distances are drawn on the model, each along its own face, and the chamfer's handle drags both keeping
+  their share, so its angle stays. Which face takes the first distance is stored by its name. ChamferDistancesTest.
 
 - **A parameter is locked until made drivable.** Each parameter's field shows a lock, always: closed where it is
   locked, open where it is drivable, a click turning one into the other in one undo step, its tooltip saying which and
@@ -916,6 +926,12 @@ ends in "…" or runs under what stands beside it. A row's label (`FieldLabel`, 
 never wraps (owner, 2026-11-24). `LabelsWholeTest` checks every text of the settings and of the part's and document's
 inspectors, and that every value row's label keeps one line.
 
+**A rail title is whole and the rail is even.** A side rail's entry (compose-lib's `AppLayout` with
+`TabPlacement.Side`, the settings' pages) is an icon over its title, every entry the same height with room for a title of
+two lines, the title centred and kept clear of the rail's edges. A title too wide for one line wraps onto a second; it is
+never cut short. `RailLabelsTest` pins the settings' rail titles (General, Shortcuts, Quicklists, Quick actions) and checks
+none is clipped.
+
 **A value stands at its row's end** (owner, 2026-11-19). A value's box (`ValueBox`, which every typed value uses) is as
 wide as its value needs, up to `VALUE_MOST`, past which what is typed scrolls in it; it stands at the right end of its
 row, and its number is set against the box's right side, so the values of a panel line up as numbers do. A count with
@@ -950,7 +966,7 @@ elements), over its rows: a row is found by its name, listed with every row it s
 model and the folds never change. Escape empties it, and empty, puts it away. `SettingsSearchTest` and
 `ElementsSearchTest` check them.
 
-**Quick actions** (owner, 2026-11-19, as JetBrains' Actions). The user's own list of commands, quick lists among them,
+**Quick actions** (owner, 2026-11-19, as JetBrains' Actions). The user's own list of commands, quicklists among them,
 made on the Quick actions page of the settings (each moved, taken out, or added from a search). With nothing typed in
 the command palette they stand first, numbered 1 to 9 then 0, a line under them; a number pressed there runs its action,
 and only there: once something is typed, a number is typed. One that cannot run where the window is stands greyed,

@@ -287,9 +287,9 @@ class RemadeFromFileTest {
 
     /**
      * [part] made again as features, checked as making the file's solid: every face within [near] of where the file's lay,
-     * the same volume. Each face of the file is one face made again, or two halves where [halves].
+     * the same volume.
      */
-    private fun remadeExactly(part: Part, near: Double = 1e-9, halves: Boolean = false): Part {
+    private fun remadeExactly(part: Part, near: Double = 1e-9): Part {
         val read = bodyOf(part)
         val remade = when (val conversion = part.remadeAsFeatures(part.features.single().id)) {
             is FeatureConversion.Done -> conversion.part
@@ -297,7 +297,7 @@ class RemadeFromFileTest {
         }
         val made = bodyOf(remade)
         assertEquals(emptyList(), BodyCheck.findings(made))
-        assertTrue(made.faces.size <= read.faces.size * (if (halves) 2 else 1), "no face split in two")
+        assertTrue(made.faces.size <= read.faces.size, "no face split in two")
         assertTrue(TurnedSections.matched(read, made, near).values.all { it != null }, "every face lies where the file's lay")
         assertTrue(TurnedSections.matched(made, read, near).values.all { it != null }, "no face the file has not")
         assertTrue(abs(read.properties.volume - made.properties.volume) <= near * read.properties.volume, "the same volume")
@@ -398,6 +398,42 @@ class RemadeFromFileTest {
         val made = bodyOf(assertIs<FeatureConversion.Done>(moved.remadeAsFeatures(moved.features.single().id)).part)
         assertTrue(TurnedSections.matched(read, made, 1e-9).values.all { it != null }, "every face where it stood")
         assertTrue(abs(read.properties.volume - made.properties.volume) <= 1e-9 * read.properties.volume, "the same volume")
+    }
+
+    @Test
+    fun aSolidMadeAgainAsSeveralFeaturesIsOneCompositeThatMovesAndTurnsWhole() {
+        val drill = Solids.cylinder(2.0, 40.0, "D", Frame(Vec3(10.0, -20.0, 0.0), Vec3.Z, Vec3.X)).orThrow()
+        val plate = Solids.box(Vec3(40.0, 30.0, 5.0), "P").orThrow()
+        val boss = Solids.cylinder(6.0, 10.0, "B", upright(Vec3(12.0, 15.0, 5.0))).orThrow()
+        listOf(
+            Booleans.subtract(turned(tapered), drill).orThrow(),
+            Booleans.union(plate, boss).orThrow(),
+        ).forEach { solid ->
+            val file = fileOf(solid)
+            val imported = file.features.single().id
+            val remade = assertIs<FeatureConversion.Done>(file.remadeAsFeatures(imported)).part
+            val composite = remade.elements.single()
+            assertTrue(composite.joined, "Combine children on: the pieces are one volume")
+            assertEquals(file.feature(imported).name, composite.name)
+            assertEquals(emptyList(), remade.features.filter { it.element != composite.id }, "every feature made is in it")
+            // Moved and turned as a person moves the composite: the same solid as the file's, placed the same way.
+            val place = { element: dittocad.model.document.Element ->
+                element.copy(location = listOf("12 mm", "-4 mm", "30 mm"), rotation = listOf("0 deg", "20 deg", "30 deg"))
+            }
+            val (held, around) = file.addingElement("held")
+            val read = bodyOf(
+                held.updating(imported) { it.copy(element = around) }.let { p -> p.copy(elements = p.elements.map(place)) },
+            )
+            val made = bodyOf(remade.copy(elements = remade.elements.map(place)))
+            assertTrue(TurnedSections.matched(read, made, 1e-9).values.all { it != null }, "every face, cuts and bosses too, went with it")
+            assertTrue(abs(read.properties.volume - made.properties.volume) <= 1e-9 * read.properties.volume, "the same volume")
+        }
+    }
+
+    @Test
+    fun aSolidMadeAgainAsOneFeatureIsNoComposite() {
+        val remade = assertIs<FeatureConversion.Done>(turnedFile().remadeAsFeatures(turnedFile().features.single().id)).part
+        assertEquals(emptyList(), remade.elements)
     }
 
     @Test
@@ -577,8 +613,7 @@ class RemadeFromFileTest {
             ),
         )
         val wire = Solids.sweep(Profile(ProfileLoop.Round(Vec2(0.0, 0.0), 0.5)), Frame(Vec3(0.0, 0.0, 3.0), Vec3.Y, Vec3.Z), path, "W")
-        // A circle swept is two halves, as every sweep of one is; the file's are one face each.
-        val remade = remadeExactly(fileOf(wire.orThrow()), halves = true)
+        val remade = remadeExactly(fileOf(wire.orThrow()))
         val swept = remade.features.single { it.definition is SweepFeature }.definition as SweepFeature
         assertEquals(5, (swept.path as PathReference.Curves).curves.size, "three runs and two bends")
     }

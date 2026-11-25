@@ -39,7 +39,9 @@ fun Part.unlinking(feature: FeatureId, link: Link, evaluation: Evaluation): Part
     }
 
 private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Evaluation): FeatureDefinition? {
-    val fixed by lazy { planeRead(link, evaluation)?.let { fixedPlane(it, link) } }
+    // Frozen in the coordinates of the element it stands in, so it goes where that element goes.
+    val back = evaluation.placeOf(this, feature).inverse()
+    val fixed by lazy { planeRead(link, evaluation)?.let { fixedPlane(it.transformed(back), link) } }
     return when (val definition = feature(feature).definition) {
         is ExtrudeFeature -> if (link == linkOf(definition.profile, null)) {
             frozenOutline(feature, link, evaluation)?.let { definition.copy(profile = it) }
@@ -56,28 +58,28 @@ private fun Part.frozenDefinition(feature: FeatureId, link: Link, evaluation: Ev
         is SketchFeature -> fixed?.let {
             definition.copy(sketch = definition.sketch.copy(face = null, faceLink = null, on = null, fixed = it))
         }
-        is ConstructionFeature -> frozenDatum(definition, feature, evaluation) { fixed }
+        is ConstructionFeature -> frozenDatum(definition, evaluation.datums[feature]?.movedBy(back)) { fixed }
         else -> null
     }
 }
 
 // A construction plane on a face fixed where the face lay, as [fixed] gives it; a line on a round face's axis fixed where
 // the axis lay.
-private fun frozenDatum(definition: ConstructionFeature, feature: FeatureId, evaluation: Evaluation, fixed: () -> FixedPlane?) =
+private fun frozenDatum(definition: ConstructionFeature, placed: DatumGeometry?, fixed: () -> FixedPlane?) =
     when (val datum = definition.datum) {
         is Datum.OnFace -> fixed()?.let { definition.copy(datum = Datum.Fixed(it, datum.origin)) }
-        is Datum.OnAxis -> (evaluation.datums[feature] as? DatumGeometry.Line)?.let { line ->
+        is Datum.OnAxis -> (placed as? DatumGeometry.Line)?.let { line ->
             // A ray keeps its start and the way it runs, so its origin and direction are the axis's again.
             val direction = if (datum.runs == Direction.AGAINST) -line.direction else line.direction
             val point = listOf(line.origin.x, line.origin.y, line.origin.z)
             definition.copy(datum = Datum.FixedLine(point, listOf(direction.x, direction.y, direction.z), datum.runs, datum.link))
         }
         // A point between places on the model stays where it last lay.
-        is Datum.Between, is Datum.Centroid -> (evaluation.datums[feature] as? DatumGeometry.Point)?.let { point ->
+        is Datum.Between, is Datum.Centroid -> (placed as? DatumGeometry.Point)?.let { point ->
             definition.copy(datum = Datum.Point(listOf(point.at.x, point.at.y, point.at.z).map { "$it mm" }))
         }
         // A line or plane through places on the model stays where it last lay.
-        is Datum.Through -> evaluation.datums[feature]?.let(::fixedThrough)?.let { definition.copy(datum = it) }
+        is Datum.Through -> placed?.let(::fixedThrough)?.let { definition.copy(datum = it) }
         else -> null
     }
 

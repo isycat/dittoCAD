@@ -6,6 +6,8 @@ import dittocad.model.document.FeatureDefinition
 import dittocad.model.document.FeatureId
 import dittocad.model.document.Part
 import dittocad.model.document.ProfileDefinition
+import dittocad.model.document.SketchDefinition
+import dittocad.model.document.SketchFeature
 import dittocad.model.evaluation.Evaluator
 import dittocad.model.evaluation.Members
 import dittocad.model.evaluation.grouping
@@ -43,6 +45,18 @@ class GroupTest {
     private fun boxes(part: Part) = Evaluator().evaluate(part).let { evaluation ->
         assertEquals(emptyList(), evaluation.problems.map { it.message })
         evaluation.bodies.mapValues { (_, body) -> body.bounds }
+    }
+
+    @Test
+    fun aSketchOnlyTheMembersUseGoesWithThemAndOneUsedElsewhereStays() {
+        val (sketched, shared) = Part().adding("shared", SketchFeature(SketchDefinition()))
+        val (alone, own) = sketched.adding("own", SketchFeature(SketchDefinition()))
+        val (one, first) = alone.adding("first", ExtrudeFeature(ProfileDefinition.Sketched(own), "5 mm"))
+        val (two, second) = one.adding("second", ExtrudeFeature(ProfileDefinition.Sketched(shared), "5 mm"))
+        val (part, _) = two.adding("third", ExtrudeFeature(ProfileDefinition.Sketched(shared), "8 mm"))
+        val (grouped, group) = part.grouping(Members(features = setOf(first, second)), "group")
+        assertEquals(group, grouped.feature(own).element, "read by a member alone, it goes in with it")
+        assertNull(grouped.feature(shared).element, "read by one outside too, it stays where it is, linked")
     }
 
     @Test

@@ -528,7 +528,7 @@ class WindowContentTest {
         setContent { App(workspace) }
         workspace.openSettings()
         waitForIdle()
-        onNodeWithText("Keybindings").performClick()
+        onNodeWithText("Shortcuts").performClick()
         // Found as a user finds it, by its name: the list is longer than the window.
         onNode(hasSetTextAction()).performTextInput("Frame all")
         waitForIdle()

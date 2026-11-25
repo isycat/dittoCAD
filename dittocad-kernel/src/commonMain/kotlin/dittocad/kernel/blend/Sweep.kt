@@ -11,6 +11,7 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
+import dittocad.kernel.topology.FaceName
 import dittocad.kernel.topology.Vertex
 import kotlin.math.acos
 import kotlin.math.atan2
@@ -34,9 +35,26 @@ internal sealed interface Section {
         override val noun get() = "radius"
     }
 
-    data class Flat(val distance: Double) : Section {
-        override val size get() = distance
+    /**
+     * A cut [distance] back along the faces named [along] and [second] back along the other face at an edge; where an
+     * edge lies between no face named, along the one whose name sorts first. Which face takes which never follows the order they were picked.
+     */
+    data class Flat(val distance: Double, val second: Double = distance, val along: Set<FaceName> = emptySet()) : Section {
+        override val size get() = maxOf(distance, second)
         override val noun get() = "distance"
+
+        /** Whether both faces are cut back by the same distance. */
+        val even: Boolean get() = distance == second
+
+        /** How far back along [face] the cut runs, [other] being the face on the far side of the edge. */
+        fun on(face: Face, other: Face): Double = if (takesFirst(face.name, other.name)) distance else second
+
+        /** Whether [face] takes the first distance, where [other] is the face across the edge: the named one, else the one whose name sorts first. */
+        fun takesFirst(face: FaceName, other: FaceName): Boolean = when {
+            face == other || face in along -> true
+            other in along -> false
+            else -> face < other
+        }
     }
 }
 
@@ -66,7 +84,13 @@ internal class Sweep(val edge: Edge, val forward: Face, val backward: Face, val 
     /** How far each contact line lies from the edge, across its face. */
     val setback: Double = when (section) {
         is Section.Round -> section.radius / tan(wedge / 2)
-        is Section.Flat -> section.distance
+        is Section.Flat -> section.size
+    }
+
+    /** How far the contact line with [face] lies from the edge, across that face. */
+    fun setbackOn(face: Face): Double = when (section) {
+        is Section.Round -> setback
+        is Section.Flat -> section.on(face, other(face))
     }
 
     private val bisector = (intoForward + intoBackward).normalized()
@@ -86,7 +110,7 @@ internal class Sweep(val edge: Edge, val forward: Face, val backward: Face, val 
     fun into(face: Face): Vec3 = if (face === forward) intoForward else intoBackward
 
     /** Where the blend touches [face]: the edge moved across the face by the setback. */
-    fun contact(face: Face): Line = Line(start + into(face) * setback, direction)
+    fun contact(face: Face): Line = Line(start + into(face) * setbackOn(face), direction)
 
     /** Where [p], on the blend's surface, lies across its section: 0 on the contact line with [forward], 1 on the one with [backward]. */
     fun across(p: Vec3): Double = when (val shape = surface) {
@@ -112,8 +136,8 @@ internal class Sweep(val edge: Edge, val forward: Face, val backward: Face, val 
 
     /** The chamfer's plane, its natural normal outward: towards the removed edge when convex, away from the added one when not. */
     private fun chamferPlane(): Plane {
-        val onForward = start + intoForward * setback
-        val across = start + intoBackward * setback - onForward
+        val onForward = start + intoForward * setbackOn(forward)
+        val across = start + intoBackward * setbackOn(backward) - onForward
         val normal = (direction cross across).normalized()
         val towardsEdge = ((start - onForward) dot normal) > 0.0
         return Plane(Frame.fromZ(onForward, if (towardsEdge == convex) normal else -normal, direction))

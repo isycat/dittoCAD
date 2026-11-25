@@ -33,13 +33,13 @@ import com.isycat.compose.components.matchScore
 /**
  * The user's quick lists, each a name and the commands it lists, in order, as JetBrains keeps them: a list is added,
  * named, filled from a search of every command, its commands moved up and down or taken out, and taken away. Each
- * list's own command takes keys in Keybindings as any command does.
+ * list's own command takes keys in Shortcuts as any command does.
  */
 @Composable
 internal fun QuickListSettings(workspace: Workspace) = SettingsColumn {
     val lists = workspace.quickLists
     Caption(
-        "A quick list opens the palette with its commands alone, in its order. Give it keys in Keybindings, where it is " +
+        "A quicklist opens the palette with its commands alone, in its order. Give it keys in Shortcuts, where it is " +
             "listed under its name.",
         Modifier.padding(bottom = 12.dp),
     )
@@ -48,7 +48,7 @@ internal fun QuickListSettings(workspace: Workspace) = SettingsColumn {
         onClick = { lists.add(QuickLists.defaultName(lists.lists.size + 1)) },
         enabled = lists.lists.size < QuickLists.SLOTS,
         modifier = Modifier.padding(top = 8.dp).testTag(ADD_QUICK_LIST),
-    ) { Text("Add a quick list") }
+    ) { Text("Add a quicklist") }
 }
 
 /** The quick lists the settings' search finds, by their names or the commands they list, each to change in place. */

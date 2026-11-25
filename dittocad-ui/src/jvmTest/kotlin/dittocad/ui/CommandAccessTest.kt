@@ -57,7 +57,7 @@ class CommandAccessTest {
         val workspace = workspace()
         workspace.openSettings()
         setContent { App(workspace) }
-        onNodeWithText("Quick lists").performClick()
+        onNodeWithText("Quicklists").performClick()
         onNodeWithTag(ADD_QUICK_LIST).performClick()
         onNodeWithTag("$QUICK_LIST_NAME:1").performTextReplacement("Views")
         onNodeWithTag("$QUICK_LIST_ADD:1").performTextInput("Frame all")

@@ -401,15 +401,10 @@ the side does, the two pieces of that edge become one edge on the curve they sha
 where the faces round them meet, or, a strip between two sides such as a chamfer, along the edge those sides meet on
 (`Strips`, `Resurfacing`). A closing face may have its rail on one side in pieces, a face beside it having cut into it
 across that rail alone, as a pocket in a wall that breaks into the fillet above it: the wall goes on past the rail, and
-what the pocket cut of the fillet joins the pocket's rim in the wall (`Collapse`). Where none of these gives a whole
-solid, a face of four edges that runs between two faces, each end on a plane of its own (`Strip`: a fillet on a
-cylinder, a torus or a B-spline patch, as a file writes them), comes off alone: its sides go on to the edge they meet
-in (`Sharpening`), a flat face on each end's plane closes the end where the fillet beside it stays, and each new edge
-is laid where its two faces meet (`Capping`). A side whose face does not go on to meet the other, a second fillet
-having taken the rest of it, stands, and the plane touching it along a straight rail goes on in its place. It is
-refused where anything else of the solid stands between the strip and that edge, which the check of a body does not
-find: the check knows no two faces lying on each other, nor a face passing through another away from their edges.
-Faces asked together that share an edge do not go by this way yet. What comes of a delete is checked
+what the pocket cut of the fillet joins the pocket's rim in the wall (`Collapse`). A fillet is never taken off
+in pieces with faces made to close its ends or stand in for a wall: a fillet comes off whole, with its chain, the faces
+round it going on as their own surfaces; where they close no solid that way, the delete is refused
+(`DeleteInventsNoFaceTest`). What comes of a delete is checked
 against the solid it was made from: it is a whole solid or a refusal, and what a file left loose in that solid is not
 held against it. A face that cannot go alone is offered with what it is part of (`Heals.wholeOf`): a face of a strip
 with the strip it runs on into, as a piece of a chamfer with its turns round rounded corners; otherwise the faces

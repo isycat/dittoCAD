@@ -81,7 +81,7 @@ class QuickLists(private val preferences: Preferences) {
         fun commandOf(number: Int) = "view.quick-list.$number"
 
         /** What a list is called until it is named. */
-        fun defaultName(number: Int) = "Quick list $number"
+        fun defaultName(number: Int) = "Quicklist $number"
 
         /** A command for each list: it opens the palette with the list's commands alone, and is called as the list is. */
         val COMMANDS: List<Command> = (1..SLOTS).map { number ->

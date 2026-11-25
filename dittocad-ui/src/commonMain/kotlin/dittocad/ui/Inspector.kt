@@ -3,6 +3,7 @@ package dittocad.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -128,6 +129,7 @@ import dittocad.model.evaluation.DatumGeometry
 import dittocad.model.evaluation.FeatureOutcome
 import dittocad.model.evaluation.Names
 import dittocad.model.evaluation.Problem
+import dittocad.model.evaluation.TargetDecision
 import dittocad.model.evaluation.TargetReason
 import dittocad.model.evaluation.baseOf
 import dittocad.model.evaluation.cuts
@@ -566,6 +568,17 @@ private fun ElementInspector(session: Session, element: Element) {
                 session.setJoined(element.id, it)
             }, tag = "$COMBINE_CHILDREN_TAG:${element.id.value}")
         }
+        // What its one volume does, as a volume's Type says, and the volumes it acts on (owner, 2026-11-25).
+        Box(Modifier.testTag("$ELEMENT_MAKES_TAG:${element.id.value}")) {
+            Choice(ELEMENT_MAKES, Makes.entries, Makes.of(element.operation), Makes::label, Makes::icon) {
+                session.setElementMakes(element.id, it)
+            }
+        }
+        if (element.operation.targets != null) {
+            TargetRows(session, (session.evaluation.acted[element.id] as? FeatureOutcome.Done)?.targets?.decisions.orEmpty()) { body, on ->
+                session.setElementActsOn(element.id, body, on)
+            }
+        }
     }
     SnapLinksSection(session, session.active, HandleOwner.Element(element.id))
     Heading("Made of")
@@ -704,6 +717,12 @@ internal fun elementCaption(holder: String) = "Element in $holder"
 
 /** An element's switch that makes its volumes one solid, and what its tooltip says it does. */
 const val COMBINE_CHILDREN = "Combine children"
+
+/** The label of what a composite element's one volume does, as a volume's is. */
+const val ELEMENT_MAKES = "Type"
+
+/** The tag of an element's Type, before its id. */
+const val ELEMENT_MAKES_TAG = "element-makes"
 const val COMBINE_CHILDREN_TIP =
     "On: every volume inside this element joins into one solid where they touch or overlap. Off: each stays a separate volume."
 
@@ -924,14 +943,19 @@ const val ACTS_ON = "acts-on"
 @Composable
 internal fun Targets(session: Session, feature: FeatureId, targets: TargetScope?) {
     if (targets == null) return
-    val rows = session.evaluation.targetsOf(feature)?.decisions.orEmpty()
+    TargetRows(session, session.evaluation.targetsOf(feature)?.decisions.orEmpty()) { body, on -> session.setActsOn(feature, body, on) }
+}
+
+/** The volumes [rows] decided on, a volume's or a composite element's, each switched in or out by [switch]. */
+@Composable
+private fun TargetRows(session: Session, rows: List<TargetDecision>, switch: (BodyId, Boolean) -> Unit) {
     if (rows.isEmpty()) return
     Heading("Volumes")
     rows.forEach { decision ->
         SwitchField(
             bodyName(session, decision.body.value),
             decision.included,
-            { session.setActsOn(feature, decision.body, it) },
+            { switch(decision.body, it) },
             tag = "$ACTS_ON:${decision.body.value}",
             note = { Caption(whyActsOn(decision.reason), Modifier.testTag("$ACTS_ON_WHY:${decision.body.value}")) },
             dim = !decision.included,

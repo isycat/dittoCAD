@@ -12,6 +12,8 @@ import dittocad.kernel.geometry.Cone
 import dittocad.kernel.geometry.Curve
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Ellipse
+import dittocad.kernel.geometry.FaceSide
+import dittocad.kernel.geometry.Follow
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Meet
 import dittocad.kernel.geometry.Surface
@@ -33,6 +35,7 @@ import dittocad.kernel.geometry.remembered
 import dittocad.kernel.geometry.runsOnPast
 import dittocad.kernel.geometry.unshared
 import dittocad.kernel.math.Aabb
+import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.AXES
 import dittocad.kernel.topology.Body
@@ -276,7 +279,7 @@ internal class Arrangement(
             (face.surface.isSearched || other.surface.isSearched) && twins[other] !== face && !eitherSideOfAPlane(face, other) &&
                 !ownPair(face, other) && !coincident(face, other, tolerance)
         }
-        val all = traced.map { (face, other) -> Ahead(face, other, askOf(face, other)) }
+        val all = traced.map { (face, other) -> Ahead(face, other, askOf(face, other), stopsOf(face, other)) }
         // A meeting this thread keeps is the one asked here would give: it is taken as it is, never worked out again.
         val kept = all.mapNotNull { ask ->
             remembered(ask.on(ask.face.surface, ask.other.surface))?.let { (ask.face to ask.other) to Result.success(it) }
@@ -286,7 +289,10 @@ internal class Arrangement(
         val found = sharedOut(asks) { ask, own ->
             val (a, b) = own.surfaceOf(ask.face) to own.surfaceOf(ask.other)
             val asked = ask.on(a, b)
-            val wanted = asked.within?.let { Wanted(it, own.cells.holdsNone(own.faceOf(ask.face), own.faceOf(ask.other))) }
+            val (face, other) = own.faceOf(ask.face) to own.faceOf(ask.other)
+            val wanted = asked.within?.let {
+                Wanted(it, own.cells.holdsNone(face, other), ask.stops?.let { stops -> followOf(face, other, stops) })
+            }
             val meeting = if (own.copies) intersectAside(asked, going, wanted) else intersect(asked, wanted, going)
             Met(a, b, meeting)
         }
@@ -300,7 +306,7 @@ internal class Arrangement(
     private class Met(val a: Surface, val b: Surface, val meeting: SurfaceIntersection)
 
     /** A pair of faces whose surfaces are met ahead, as [asked] of their own surfaces. */
-    private class Ahead(val face: Face, val other: Face, val asked: Meet) {
+    private class Ahead(val face: Face, val other: Face, val asked: Meet, val stops: List<Vec3>?) {
         /** The meeting asked of surfaces [a] and [b], the faces' own or copies of them. */
         fun on(a: Surface, b: Surface) = asked.copy(a = a, b = b)
     }
@@ -569,8 +575,79 @@ internal class Arrangement(
         return if (coincident(face, other, tolerance)) {
             SurfaceIntersection.Coincident
         } else {
-            intersect(asked, asked.within?.let { Wanted(it, cells.holdsNone(face, other)) }, going)
+            val follow = asked.within?.let { stopsOf(face, other) }?.let { followOf(face, other, it) }
+            intersect(asked, asked.within?.let { Wanted(it, cells.holdsNone(face, other), follow) }, going)
         }
+    }
+
+    /**
+     * Where the curves where [face] and [other] meet stop, known before any curve is ([stopCandidates]): the vertices of
+     * either face, crossings of edges included, within the box both reach and on both surfaces as nearly as a curve
+     * stops at them. Null where the curves are not followed from them ([Follow]): where a point a surface closes to lies
+     * there, as a cone's apex, which a curve through it stops at with no vertex to say so, or where an edge of either face
+     * lies along the other's surface, as a blend's edge along the face it rests on, where the surfaces touch all along.
+     */
+    private fun stopsOf(face: Face, other: Face): List<Vec3>? {
+        val shared = face.extent.intersection(other.extent)
+        val closing = (face.surface.closings() + other.surface.closings()).any { shared.contains(it.point, tolerance.linear) }
+        if (closing || liesAlong(face, other) || liesAlong(other, face)) return null
+        return (vertexSet(face) + vertexSet(other)).distinct().filter { vertex ->
+            val reach = reachOf(vertex) * PASSED_BY
+            shared.contains(vertex.position, reach) && listOf(face, other).all { abs(it.surface.signedDistance(vertex.position)) <= reach }
+        }.map { it.position }
+    }
+
+    /** Whether an edge of [face] lies along [other]'s surface: its points between its ends all as near it as the edge strays. */
+    private fun liesAlong(face: Face, other: Face): Boolean = face.edges.any { edge ->
+        edge.bounds.overlaps(other.extent, reachAlong(edge)) && (1 until ALONG_SAMPLES).all { k ->
+            val t = edge.start + (edge.end - edge.start) * k / ALONG_SAMPLES
+            abs(other.surface.signedDistance(edge.curve.point(t))) <= reachAlong(edge)
+        }
+    }
+
+    /** What the meeting of [face] and [other] is followed from ([Follow]), or null where either face is not seen whole over its surface's parameters. */
+    private fun followOf(face: Face, other: Face, stops: List<Vec3>): Follow? {
+        val sides = listOf(face, other).map { sideOf(it) ?: return null }
+        return Follow(stops, sides)
+    }
+
+    /**
+     * [face] as its surface's parameters hold it ([FaceSide]): the box of its boundary's parameters, which holds the
+     * parameters of every point of a face in one piece of the surface, grown by as much as the samples of an edge leave
+     * between them; where the boundary goes all round a period, the whole period from where it was first met.
+     */
+    private fun sideOf(face: Face): FaceSide? {
+        val surface = face.surface
+        val runs = face.edges.map { edge ->
+            (0..SIDE_SAMPLES).map { k -> surface.parameters(edge.curve.point(edge.start + (edge.end - edge.start) * k / SIDE_SAMPLES)) }
+        }
+        val us = spanOf(runs.map { run -> run.map { it.x } }, surface.periodU) ?: return null
+        val vs = spanOf(runs.map { run -> run.map { it.y } }, surface.periodV) ?: return null
+        val (low, high) = Vec2(us.first.start, vs.first.start) to Vec2(us.first.endInclusive, vs.first.endInclusive)
+        val seams = listOfNotNull(
+            (Vec2(low.x, low.y) to Vec2(low.x, high.y)).takeIf { us.second },
+            (Vec2(low.x, low.y) to Vec2(high.x, low.y)).takeIf { vs.second },
+        )
+        return FaceSide(surface, low, high, face.extent, seams) { face.locate(it, tolerance) != Containment.OUTSIDE }
+    }
+
+    /**
+     * The span of one parameter that [runs] of it, each along an edge, keep within, grown by the widest step between two
+     * samples of a run, and whether it is a whole [period] the runs go all round. On a surface that repeats, the values
+     * are taken round from the end of the widest gap between them.
+     */
+    private fun spanOf(runs: List<List<Double>>, period: Double?): Pair<ClosedFloatingPointRange<Double>, Boolean>? {
+        val values = runs.flatten().filter { it.isFinite() }
+        if (values.size != runs.sumOf { it.size }) return null
+        val apart = { x: Double, y: Double -> if (period == null) abs(x - y) else abs(x - y).mod(period).let { minOf(it, period - it) } }
+        val step = runs.maxOf { run -> run.zipWithNext(apart).maxOrNull() ?: 0.0 }
+        if (period == null) return (values.min() - step)..(values.max() + step) to false
+        val sorted = values.map { it.mod(period) }.sorted()
+        val gaps = sorted.zipWithNext { x, y -> y - x } + (sorted.first() + period - sorted.last())
+        val widest = gaps.indices.maxBy { gaps[it] }
+        val start = sorted[(widest + 1) % sorted.size]
+        val width = period - gaps[widest] + 2 * step
+        return if (width >= period * WRAPPED) start..(start + period) to true else (start - step)..(start - step + width) to false
     }
 
     /**
@@ -998,3 +1075,12 @@ private fun pointBox(vertex: Vertex): Aabb = Aabb(vertex.position, vertex.positi
 
 /** How many points along each edge of a face are asked how far past its surface's border they lie. */
 private const val REACH_SAMPLES = 8
+
+/** How many samples of an edge are asked whether it lies along a surface ([Arrangement]'s stops). */
+private const val ALONG_SAMPLES = 4
+
+/** How many samples of each edge give the parameters a face's boundary runs over. */
+private const val SIDE_SAMPLES = 16
+
+/** The share of a period a face's parameters span from which it is taken to go all round it. */
+private const val WRAPPED = 0.95

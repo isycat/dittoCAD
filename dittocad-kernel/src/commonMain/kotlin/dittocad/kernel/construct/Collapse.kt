@@ -3,6 +3,7 @@ package dittocad.kernel.construct
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -30,9 +31,15 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
     // Pieces of one closing face a file parted along a line of it close as the one face they are.
     private val joined: Pair<Body, Set<Face>> = joinedPieces(given, shutting)
 
-    private val body: Body = joined.first
+    // A face that stays touching a closing round at a corner alone meets it there along an edge of no length.
+    private val parted: Parted = partedAtTouches(joined.first, joined.second)
 
-    private val closing: Set<Face> = joined.second
+    private val body: Body = parted.body
+
+    /** The edges of no length [partedAtTouches] put where a face that stays touched a closing round at a corner. */
+    private val touches: Set<Edge> = parted.made
+
+    private val closing: Set<Face> = parted.closing
 
     private val facesOf: Map<Edge, List<Face>> =
         body.faces.flatMap { face -> face.loops.flatMap { loop -> loop.coedges.map { it.edge to face } } }
@@ -131,6 +138,9 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
         return if (start === edge.startVertex && end === edge.endVertex) edge else Edge(edge.curve, edge.start, edge.end, start, end)
     }
 
+    /** Whether [edge] is a rail of [face]: one [railOf] or [isRail] says is, or an edge of no length where a face touched it. */
+    private fun alongRail(face: Face, edge: Edge): Boolean = edge in touches || (railOf?.invoke(face, edge) ?: isRail(face, edge))
+
     /** Whether [face], closing up, runs smoothly along [edge] into a face that stays. */
     private fun isRail(face: Face, edge: Edge): Boolean {
         val other = facesOf.getValue(edge).firstOrNull { it !== face } ?: return false
@@ -142,8 +152,7 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
         val coedges = face.loops.flatMap { it.coedges }
         // With one rail alone the face closes to a point on it, and the rail with it: a fillet's corner piece between a
         // face that stays and fillets that close.
-        val along = coedges.filter { coedge -> railOf?.invoke(face, coedge.edge) ?: isRail(face, coedge.edge) }
-            .let { rails -> if (rails.size == 1) emptyList() else rails }
+        val along = coedges.filter { coedge -> alongRail(face, coedge.edge) }.let { rails -> if (rails.size == 1) emptyList() else rails }
         if (closeDouble(face, along)) return
         val sides = if (along.isEmpty()) null else sides(face, along) ?: refuse(face, along.size)
         val cut = sides?.cuts.orEmpty().values.flatten().toSet()
@@ -391,3 +400,94 @@ private fun joinedPieces(body: Body, closing: Set<Face>): Pair<Body, Set<Face>> 
     val faces = body.faces.filter { it !== a && it !== b } + one
     return joinedPieces(Body(faces, null), closing - setOf(a, b) + one)
 }
+
+/**
+ * [body] with each corner where a face that stays touches a closing cylinder of [closing] at that corner alone, running
+ * smoothly into it there, parted in two, with an edge of no length along the cylinder's axis between the two on both
+ * faces: as the side between two fillets that are one face, a rib exactly as wide as both, comes to a point at the
+ * rib's end. The faces round the corner from the cylinder to the face that touches it go to one, the rest to the
+ * other, so that the side, once put back over the rib, ends across it there. The body, and the edges made.
+ */
+private fun partedAtTouches(body: Body, closing: Set<Face>): Parted {
+    val touch = touchIn(body, closing) ?: return Parted(body, closing, emptySet())
+    val corner = touch.into.endVertex
+    val (one, other) = Vertex(corner.position) to Vertex(corner.position)
+    val moved = body.edges.filter { it.startVertex === corner || it.endVertex === corner }.associateWith { edge ->
+        val to = if (edge in touch.first) one else other
+        Edge(
+            edge.curve,
+            edge.start,
+            edge.end,
+            if (edge.startVertex ===
+                corner
+            ) {
+                to
+            } else {
+                edge.startVertex
+            },
+            if (edge.endVertex === corner) to else edge.endVertex,
+        )
+    }
+    val nothing = Edge(Line(corner.position, (touch.round.surface as Cylinder).frame.z), 0.0, 0.0, one, other)
+    val faces = body.faces.map { face ->
+        face.withLoops(
+            face.loops.map { loop ->
+                Loop(
+                    loop.coedges.flatMap { use ->
+                        val made = Coedge(moved[use.edge] ?: use.edge, use.forward)
+                        when {
+                            face === touch.round && use === touch.into -> listOf(made, Coedge(nothing, true))
+                            face === touch.side && made.endVertex === other -> listOf(made, Coedge(nothing, false))
+                            else -> listOf(made)
+                        }
+                    },
+                )
+            },
+        )
+    }
+    // Both faces take the edge once, the touching face round the other way: else the corner is not parted.
+    if (faces.sumOf { face -> face.loops.sumOf { loop -> loop.coedges.count { it.edge === nothing } } } !=
+        2
+    ) {
+        return Parted(body, closing, emptySet())
+    }
+    val now = body.faces.zip(faces).toMap()
+    val rest = partedAtTouches(Body(faces, null), closing.mapTo(HashSet()) { now.getValue(it) })
+    return Parted(rest.body, rest.closing, rest.made + nothing)
+}
+
+/** The first corner of [body] where a face that stays touches a closing cylinder of [closing] alone, smoothly. */
+private fun touchIn(body: Body, closing: Set<Face>): Touch? {
+    val facesAt = facesAtVertices(body)
+    val facesOf = facesOfEdges(body)
+    return closing.asSequence().filter { it.surface is Cylinder && it.loops.size == 1 }.flatMap { round ->
+        round.loops.single().coedges.asSequence().mapNotNull { into ->
+            val corner = into.endVertex
+            val atCorner = { edge: Edge -> edge.startVertex === corner || edge.endVertex === corner }
+            facesAt.getValue(corner).firstOrNull { side ->
+                side !in closing && side.edges.none { it in round.edges && atCorner(it) } && side.edges.any { it in round.edges } &&
+                    side.normalAt(corner.position).distanceTo(round.normalAt(corner.position)) <= TOUCH
+            }?.let { side -> aroundTo(facesOf, round, into.edge, corner, side)?.let { Touch(round, side, into, it) } }
+        }
+    }.firstOrNull()
+}
+
+/** A body with corners parted ([partedAtTouches]): its faces [closing], and the edges of no length [made]. */
+private class Parted(val body: Body, val closing: Set<Face>, val made: Set<Edge>)
+
+/** A closing [round] whose loop runs [into] a corner, touched there by [side] alone; the edges at the corner [first] from [into] round to [side]. */
+private class Touch(val round: Face, val side: Face, val into: Coedge, val first: Set<Edge>)
+
+/** The edges at [corner] from [edge], an edge of [round], round past each face to [side]; null where that way comes back to [round] first. */
+private fun aroundTo(facesOf: Map<Edge, List<Face>>, round: Face, edge: Edge, corner: Vertex, side: Face): Set<Edge>? {
+    val passed = generateSequence(edge to round) { (along, face) ->
+        val next =
+            facesOf.getValue(along).singleOrNull { it !== face }?.takeIf { it !== round && it !== side } ?: return@generateSequence null
+        next.edges.singleOrNull { it !== along && (it.startVertex === corner || it.endVertex === corner) }?.let { it to next }
+    }.take(facesOf.size).toList()
+    val (last, at) = passed.last()
+    return passed.mapTo(HashSet()) { it.first }.takeIf { facesOf.getValue(last).any { it === side && it !== at } }
+}
+
+/** How far apart the normals of a face and a round it touches at a corner may lie. */
+private const val TOUCH = 1e-4

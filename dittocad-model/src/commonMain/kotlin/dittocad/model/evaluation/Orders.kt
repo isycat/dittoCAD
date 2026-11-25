@@ -83,7 +83,7 @@ private fun FeatureDefinition.unsized(): FeatureDefinition = when (this) {
         distance = "",
         origin = emptyList(),
     )
-    is BlendFeature -> copy(size = "", forks = forks.map { it.copy(size = "") })
+    is BlendFeature -> copy(size = "", second = "", forks = forks.map { it.copy(size = "", second = "") })
     is FaceMoveFeature -> copy(distance = "", rotations = rotations.map { it.copy(angle = "") })
     is ShellFeature -> copy(thickness = "")
     is DraftFeature -> copy(angle = "", origin = emptyList())

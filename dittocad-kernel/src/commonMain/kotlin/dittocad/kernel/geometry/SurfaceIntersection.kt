@@ -132,8 +132,9 @@ internal data class Meet(
 /**
  * Where the curves of a meeting are wanted: on two faces, [key] as values, and nowhere a cell that [holdsNone] says
  * holds no point of the face on the surface it is seen from, which a trace's search of the region then leaves out.
+ * Where [follow] is given, the curves are followed from the faces' stops instead of searched for ([followedBranches]).
  */
-internal class Wanted(val key: Any, val holdsNone: (Cell) -> Boolean)
+internal class Wanted(val key: Any, val holdsNone: (Cell) -> Boolean, val follow: Follow? = null)
 
 /**
  * A cell of a search seen from one [surface]: its [centre] and [radius], the surface's signed [distance] from the centre
@@ -262,7 +263,10 @@ private fun traced(
     region == null -> SurfaceIntersection.Unsupported("a curve with no closed form is traced only within the region where it is wanted")
     a.coincidesWith(b, tolerance, region.center) -> SurfaceIntersection.Coincident
     else -> intersectionOrGap {
-        tracedBySmoothPieces(a, b, tolerance, region) { one, other, within -> tracedBranches(one, other, within, going, past, wanted) }
+        wanted?.follow?.takeIf { smoothPieces(a).size == 1 && smoothPieces(b).size == 1 }?.let { followedBranches(a, b, region, it) }
+            ?: tracedBySmoothPieces(a, b, tolerance, region) { one, other, within ->
+                tracedBranches(one, other, within, going, past, wanted)
+            }
     }
 }
 

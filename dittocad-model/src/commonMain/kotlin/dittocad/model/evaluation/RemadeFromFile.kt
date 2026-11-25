@@ -277,9 +277,26 @@ private fun Part.remadeAs(original: Feature, solid: Body, made: List<MadeAgain>,
             FeatureConversion.Refused("made again, its volume differs from the file's")
         else -> FeatureConversion.Done {
             part.renamingFaces(feature, names.entries.associate { (read, new) -> read.value to checkNotNull(new).value })
+                .heldAsOne(original, added, before = this)
         }
     }
 }
+
+/**
+ * This part with [original], made again as [added] and itself, held in one composite element named as it was, Combine
+ * children on, so it moves, turns and is picked as the one solid it was (Model: things, composite elements; no new
+ * kind). The base is then named as the composite's base. Each sketch goes in with what it draws. One feature made
+ * again needs nothing to hold it together and is left as it is.
+ */
+private fun Part.heldAsOne(original: Feature, added: List<FeatureId>, before: Part): Part {
+    if (added.isEmpty()) return this
+    val made = features.map { it.id }.filter { before.featureOrNull(it) == null }.toSet() + original.id
+    val (grouped, _) = grouping(Members(features = made), original.name)
+    return grouped.updating(original.id) { it.copy(name = "${original.name} $BASE") }
+}
+
+/** What the first feature of a solid made again as several is called after the solid's name. */
+private const val BASE = "base"
 
 /** This feature standing where [other] stands: at its location and rotation, grown and reflected as it is. */
 internal fun Feature.standingAs(other: Feature) =
@@ -292,15 +309,15 @@ private const val WHOLE_SLACK = 1e-9
 internal const val VOLUME_SHARE = 1e-9
 
 /**
- * The one volume [feature], with [with] acting on it, makes standing where its own numbers put it, in [part]'s scope, or
- * null.
+ * The one volume [feature], with [with] acting on it, makes standing where its own numbers put it, in the coordinates of
+ * the element it stands in, or null.
  */
 internal fun Evaluator.ownBodyOf(feature: Feature, part: Part, with: List<Feature> = emptyList()): Body? {
     val alone = (listOf(feature) + with).map {
-        it.copy(location = AT_ORIGIN, rotation = UNTURNED, origin = AT_ORIGIN, scale = UNSCALED, mirroredIn = null)
+        it.copy(location = AT_ORIGIN, rotation = UNTURNED, origin = AT_ORIGIN, scale = UNSCALED, mirroredIn = null, element = null)
     }
     val read = alone.flatMap { it.definition.sketchesRead }.toSet()
-    val sketches = part.features.filter { it.definition is SketchFeature && it.id in read }
+    val sketches = part.features.filter { it.definition is SketchFeature && it.id in read }.map { it.copy(element = null) }
     val evaluation = evaluate(part.copy(features = sketches + alone))
     return evaluation.bodies.values.singleOrNull()
 }

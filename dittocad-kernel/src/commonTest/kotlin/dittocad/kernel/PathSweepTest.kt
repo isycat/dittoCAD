@@ -102,13 +102,15 @@ class PathSweepTest {
         val out = (400.0 + radius * radius / 4) / 20.0 * sin(quarter / 2) / (quarter / 2)
         val bend = Vec3(20.0, 0.0, 30.0) + Vec3(-1.0, 0.0, 1.0) * (out / sqrt(2.0))
         val centroid = (Vec3(0.0, 0.0, 15.0) * 30.0 + bend * (20.0 * quarter) + Vec3(35.0, 0.0, 50.0) * 30.0) / length
-        assertSolid(pipe, section * length, 2 * PI * radius * length + 2 * section, faces = 8, centroid = centroid)
+        assertSolid(pipe, section * length, 2 * PI * radius * length + 2 * section, faces = 5, centroid = centroid)
         // The oracle's own figures, worked the same way.
         assertNear(2584.7244290365306, checkedProperties(pipe).volume, what = "oracle volume")
         assertNear(1779.6982871223033, checkedProperties(pipe).area, what = "oracle area")
         assertNear(Vec3(13.958930123810118, 0.0, 36.04106987618987), checkedProperties(pipe).centroid, what = "oracle centroid")
-        assertEquals(2, pipe.faces.count { it.surface is Torus })
-        assertEquals(4, pipe.faces.count { it.surface is Cylinder })
+        // The circle's two halves are one face along each leg, answering to both halves' names.
+        assertEquals(1, pipe.faces.count { it.surface is Torus })
+        assertEquals(2, pipe.faces.count { it.surface is Cylinder })
+        assertEquals(pipe.faceNamed(FaceName("s.side0.leg1")), pipe.faceNamed(FaceName("s.side1.leg1")))
         assertNotNull(pipe.faceNamed(FaceName("s.side0.leg1")))
         assertNotNull(pipe.faceNamed(FaceName("s.start")))
         assertMeshAgrees(pipe)
@@ -135,7 +137,7 @@ class PathSweepTest {
             tube,
             area * (10.0 + (20.0 - middle) * quarter + 5.0),
             outline * (10.0 + (20.0 - outlineMiddle) * quarter + 5.0) + 2 * area,
-            faces = 20,
+            faces = 17,
         )
         assertTrue(tube.faces.any { it.surface is Torus } && tube.faces.any { it.surface is Plane })
         assertMeshAgrees(tube)
@@ -216,12 +218,12 @@ class PathSweepTest {
         )
         val travel = 20.0 + 2 * PI * 4.5
         val ring = swept(disc, track)
-        assertSolid(ring, PI * travel, 2 * PI * travel, faces = 8)
+        assertSolid(ring, PI * travel, 2 * PI * travel, faces = 4)
         assertMeshAgrees(ring)
         // A whole circle alone is two legs of half a turn: a torus.
         val circle = SweepPath(Vec3.ZERO, listOf(PathPiece.ArcTo(Vec3.ZERO, Vec3(5.0, 0.0, 0.0), Vec3.Y)))
         val torus = swept(disc, circle)
-        assertSolid(torus, PI * 2 * PI * 4.5, 2 * PI * 2 * PI * 4.5, faces = 4)
+        assertSolid(torus, PI * 2 * PI * 4.5, 2 * PI * 2 * PI * 4.5, faces = 2)
         assertTrue(torus.faces.all { it.surface is Torus })
     }
 
@@ -273,8 +275,8 @@ class PathSweepTest {
         // A bar of radius 2, up 10, then 8 on at 45° to that: its centre runs the path's own length.
         val away = Vec3(1.0, 0.0, 1.0) * (8.0 / sqrt(2.0))
         val solid = swept(Profile.circle(2.0), lines(Vec3.ZERO, Vec3(0.0, 0.0, 10.0), Vec3(0.0, 0.0, 10.0) + away))
-        assertSolid(solid, PI * 4.0 * 18.0, 2 * PI * 2.0 * 18.0 + 2 * PI * 4.0, faces = 6)
-        assertEquals(2, solid.edges.count { it.curve is Ellipse }, "the mitre's two half ellipses")
+        assertSolid(solid, PI * 4.0 * 18.0, 2 * PI * 2.0 * 18.0 + 2 * PI * 4.0, faces = 4)
+        assertEquals(1, solid.edges.count { it.curve is Ellipse }, "the mitre's ellipse")
         assertMeshAgrees(solid)
         // Cut square across its second leg half way along: 4 of it beyond, the rest behind.
         val halves = Splits.byPlane(solid, Vec3(0.0, 0.0, 10.0) + away * 0.5, away, "cut").orThrow()
@@ -336,7 +338,7 @@ class PathSweepTest {
         // tighter than the disc: π r² L, and 2 π r L with the two ends.
         val length = 20.0 + 5.0 * quarter + 20.0
         val pipe = swept(Profile.circle(5.0), bent(5.0))
-        assertSolid(pipe, PI * 25.0 * length, 2 * PI * 5.0 * length + 2 * PI * 25.0, faces = 8)
+        assertSolid(pipe, PI * 25.0 * length, 2 * PI * 5.0 * length + 2 * PI * 25.0, faces = 6)
         assertNear(3758.4429286578784, checkedProperties(pipe).volume, what = "oracle volume")
         assertNear(1660.4568041426407, checkedProperties(pipe).area, what = "oracle area")
         assertNear(Vec3(6.436662063480004, 0.0, 18.563337936519996), checkedProperties(pipe).centroid, what = "oracle centroid")
@@ -351,7 +353,7 @@ class PathSweepTest {
             ),
         )
         val turned = swept(Profile.circle(5.0), sideways)
-        assertSolid(turned, PI * 25.0 * length, 2 * PI * 5.0 * length + 2 * PI * 25.0, faces = 11)
+        assertSolid(turned, PI * 25.0 * length, 2 * PI * 5.0 * length + 2 * PI * 25.0, faces = 7)
         assertMeshAgrees(turned)
     }
 

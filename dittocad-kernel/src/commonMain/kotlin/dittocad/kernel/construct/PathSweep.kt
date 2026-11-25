@@ -1,17 +1,22 @@
 package dittocad.kernel.construct
 
 import dittocad.kernel.blend.closedLoop
+import dittocad.kernel.boolean.withSplitEdgesJoined
 import dittocad.kernel.diagnostics.FailureKind
 import dittocad.kernel.diagnostics.fail
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
+import dittocad.kernel.geometry.Torus
 import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Loop
 import dittocad.kernel.topology.Vertex
+import dittocad.kernel.topology.chained
 
 /** The roles of the faces a sweep makes; a face is named `<prefix>.<role>`. */
 object SweepRoles {
@@ -19,7 +24,10 @@ object SweepRoles {
     const val START = "start"
     const val END = "end"
 
-    /** The side swept by piece [piece] of loop [loop] along leg [leg] of the path; a circle is two pieces. */
+    /**
+     * The side swept by piece [piece] of loop [loop] along leg [leg] of the path. A circle is two pieces, whose sides
+     * along a leg are one face round it answering to both names.
+     */
     fun side(loop: Int, piece: Int, leg: Int) = along(ExtrusionRoles.side(loop, piece), leg)
 
     internal fun along(side: String, leg: Int) = "$side.leg$leg"
@@ -50,13 +58,60 @@ internal class PathSweep(
     fun build(profile: Profile): Body {
         val loops = profile.loops.mapIndexed { index, loop -> piecesOf(loop, index) }
         if (course.closed) requireReturned(loops.flatten())
-        val sides = legs.indices.flatMap { leg -> loops.flatten().mapNotNull { side(it, leg) } }
+        val circles = profile.loops.map { it is ProfileLoop.Round }
+        val sides = legs.indices.flatMap { leg ->
+            loops.zip(circles).flatMap { (pieces, circle) ->
+                pieces.mapNotNull { side(it, leg) }.let { faces ->
+                    if (circle && faces.size > 1 &&
+                        oneRound(faces)
+                    ) {
+                        listOf(joined(faces))
+                    } else {
+                        faces
+                    }
+                }
+            }
+        }
         val caps = if (course.closed) {
             emptyList()
         } else {
             listOf(cap(loops, 0, !course.ahead, SweepRoles.START), cap(loops, legs.size, course.ahead, SweepRoles.END))
         }
-        return Body(sides + caps)
+        // A circle's arcs where it bounds one face round a leg are the circle.
+        return Body(sides + caps).let { if (circles.any { it }) it.withSplitEdgesJoined(tolerance) else it }
+    }
+
+    /**
+     * Whether [faces] lie on one round surface the whole circle sweeps: a cylinder, or a ring clear of its axis, not one
+     * its tube reaches, which closes to a point there. A circle carried aslant sweeps a patch for each half.
+     */
+    private fun oneRound(faces: List<Face>): Boolean = faces.all { face ->
+        when (val surface = face.surface) {
+            is Cylinder -> true
+            is Torus -> surface.major > surface.minor + tolerance.linear
+            else -> false
+        }
+    }
+
+    /**
+     * The faces the arcs of a circle sweep along one leg, as one: the face round the leg the circle at each end of it
+     * bounds, as a revolve's ring is. It answers to each arc's name.
+     */
+    private fun joined(faces: List<Face>): Face {
+        val uses = faces.flatMap { face -> face.loops.flatMap(Loop::coedges) }
+        val count = uses.groupingBy { it.edge }.eachCount()
+        val first = faces.first()
+        return Face(
+            first.surface,
+            first.forward,
+            chained(
+                uses.filter {
+                    count.getValue(it.edge) == 1
+                },
+            ),
+            first.name,
+            faces.flatMapTo(HashSet()) { it.origins },
+        )
     }
 
     private fun piecesOf(loop: ProfileLoop, index: Int): List<ProfilePiece> {

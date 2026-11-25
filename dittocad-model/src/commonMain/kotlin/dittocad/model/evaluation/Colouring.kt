@@ -28,7 +28,7 @@ internal class Colouring(val shown: Map<BodyId, BodyMaterials>, val given: Map<B
 
         /**
          * The materials [part]'s features chose for [bodies], the user's alone: a feature's material for the volumes it
-         * made, and a face's material for the face of that name wherever it is.
+         * made, and a face's material for the face of that name, or answering to it, wherever it is.
          */
         private fun repainted(part: Part, bodies: Map<BodyId, Body>): Map<BodyId, BodyMaterials> {
             val chosen = part.features.filter { it.material != null || it.faceMaterials.isNotEmpty() }
@@ -39,7 +39,10 @@ internal class Colouring(val shown: Map<BodyId, BodyMaterials>, val given: Map<B
                 val faces = if (byFace.isEmpty()) {
                     emptyMap()
                 } else {
-                    body.faces.mapNotNull { face -> byFace[face.name]?.let { face.name to it } }.toMap()
+                    // By its name, else by a name it answers to, as a face made of two halves does to the second's.
+                    body.faces.mapNotNull { face ->
+                        (byFace[face.name] ?: face.origins.firstNotNullOfOrNull { byFace[it] })?.let { face.name to it }
+                    }.toMap()
                 }
                 BodyMaterials(byFeature[id.creator], faces).takeIf { it.isNotEmpty() }?.let { id to it }
             }.toMap()

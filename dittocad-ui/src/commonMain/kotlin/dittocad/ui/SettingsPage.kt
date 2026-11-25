@@ -79,14 +79,14 @@ private class Conflict(val command: String, val keys: String, val holder: String
 /** The settings' pages, each a tab on the rail at the settings' left. */
 enum class SettingsSection(val title: String, val icon: ImageVector) {
     GENERAL("General", Icons.Outlined.Tune),
-    KEYBINDINGS("Keybindings", Icons.Outlined.Keyboard),
-    QUICK_LISTS("Quick lists", Icons.AutoMirrored.Outlined.PlaylistPlay),
+    KEYBINDINGS("Shortcuts", Icons.Outlined.Keyboard),
+    QUICK_LISTS("Quicklists", Icons.AutoMirrored.Outlined.PlaylistPlay),
     QUICK_ACTIONS(dittocad.ui.QUICK_ACTIONS, Icons.Outlined.Bolt),
 }
 
 /**
  * The settings, in a tab of their own, a page for each major section down a rail at their left: General, how views and
- * code volumes work and the panels' places, which can be put back; and Keybindings, every command and the keys that
+ * code volumes work and the panels' places, which can be put back; and Shortcuts, every command and the keys that
  * run it, changed by pressing new ones, with a clash with another command's keys shown as it is made.
  */
 @Composable
@@ -131,7 +131,7 @@ fun SettingsPage(workspace: Workspace, modifier: Modifier = Modifier) {
     }
 }
 
-/** Every setting [query] finds, on whatever page it is: the general ones, then the commands' keys, then the quick lists. */
+/** Every setting [query] finds, on whatever page it is: the general ones, then the commands' keys, then the quicklists. */
 @Composable
 private fun SettingsFound(workspace: Workspace, query: String) = SettingsColumn {
     GeneralGroups(workspace)

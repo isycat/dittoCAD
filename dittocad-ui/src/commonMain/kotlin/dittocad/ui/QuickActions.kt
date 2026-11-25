@@ -55,7 +55,7 @@ internal fun QuickActionsContent(workspace: Workspace) {
     val actions = workspace.quickActions
     Caption(
         "Quick actions stand at the top of the command palette while nothing is typed in it, the first ten numbered: " +
-            "a number pressed there runs its action. A quick list can be one.",
+            "a number pressed there runs its action. A quicklist can be one.",
         Modifier.padding(bottom = 12.dp),
     )
     EditedCommands(workspace, actions.commands, QUICK_ACTIONS, QUICK_ACTION_ADD, actions::move, actions::take, actions::add)

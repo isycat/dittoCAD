@@ -16,6 +16,9 @@ import kotlinx.serialization.Serializable
  * picks a loop: blended as the chain is on the volume the features before the blend leave, so a feature put before it,
  * as a corner round, adds the edges it makes to the chain, as picking the chain then would have (report 642, format 119).
  * Each of [forks] is one half of it a cut divided (format 129): linked, it takes [size]; unlinked, a size of its own.
+ * A chamfer stores two distances, never an angle: [size] back along the face [along] and [second] back along the other
+ * face at each edge, [second] equal to [size] where it is blank; where [along] names no face of an edge, the face whose
+ * name sorts first takes [size] (format 139). A fillet has a radius alone.
  */
 @Serializable
 @SerialName("blend")
@@ -29,14 +32,22 @@ data class BlendFeature(
     val on: List<BodyId> = emptyList(),
     val chains: List<EdgeChain> = emptyList(),
     val forks: List<BlendFork> = emptyList(),
+    val second: String = "",
+    val along: FaceReference? = null,
 ) : FeatureDefinition {
+
+    /** Its second distance on the half [at] bounds, where it is a chamfer's: the one on the other face, [size] where it names none. */
+    fun secondAt(at: FaceReference?): String = (forks.firstOrNull { it.at == at && !it.linked }?.second ?: second).ifBlank { sizeAt(at) }
+
+    /** Whether it names a second distance of its own: its two distances are two expressions, equal or not. */
+    val hasSecond: Boolean get() = second.isNotBlank()
 
     /** Its size on the half of it [at] bounds: that half's own, where it is unlinked, else its own [size]. */
     fun sizeAt(at: FaceReference?): String = forks.firstOrNull { it.at == at && !it.linked }?.size ?: size
 
     /** It with the half [at] bounds given [size] of its own, unlinked; any other half is left as it was. */
-    fun unlinking(at: FaceReference, size: String = sizeAt(at)): BlendFeature =
-        copy(forks = forks.filter { it.at != at } + BlendFork(at, size, linked = false))
+    fun unlinking(at: FaceReference, size: String = sizeAt(at), second: String = this.second): BlendFeature =
+        copy(forks = forks.filter { it.at != at } + BlendFork(at, size, linked = false, second = second))
 
     /** It with the half [at] bounds linked again to its own size: the size that half had is kept, not lost. */
     fun relinking(at: FaceReference): BlendFeature = copy(forks = forks.map { if (it.at == at) it.copy(linked = true) else it })
@@ -51,7 +62,8 @@ data class BlendFeature(
 
     override val heldTo: List<BodyId>? get() = on.takeIf { it.isNotEmpty() }
 
-    override fun namesRead(scripts: Frontend?): Set<String> = namesIn(size) + forks.flatMap { namesIn(it.size) }
+    override fun namesRead(scripts: Frontend?): Set<String> =
+        namesIn(size) + namesIn(second) + forks.flatMap { namesIn(it.size) + namesIn(it.second) }
 
     // A chain without the face it keeps to is no chain: its edges are kept, each alone.
     override fun without(reference: FeatureReference): BlendFeature? = when (reference) {
@@ -61,7 +73,12 @@ data class BlendFeature(
         )
         is FeatureReference.Face -> {
             val (kept, broken) = chains.partition { it.along != reference.face }
-            copy(faces = faces - reference.face, edges = (edges + broken.flatMap { it.edges }).distinct(), chains = kept)
+            copy(
+                faces = faces - reference.face,
+                edges = (edges + broken.flatMap { it.edges }).distinct(),
+                chains = kept,
+                along = along.takeUnless { it == reference.face },
+            )
         }
         is FeatureReference.Body -> copy(bodies = bodies - reference.body)
     }.takeUnless { it.isEmpty }
@@ -75,6 +92,7 @@ data class BlendFeature(
         edges = edges.map { it.repointed(from, to) },
         faces = faces.map { it.repointed(from, to) },
         forks = forks.map { it.copy(at = it.at.repointed(from, to)) },
+        along = along?.repointed(from, to),
         chains = chains.map { chain -> EdgeChain(chain.edges.map { it.repointed(from, to) }, chain.along.repointed(from, to)) },
     )
 
@@ -98,4 +116,4 @@ data class EdgeChain(val edges: List<EdgeReference>, val along: FaceReference)
  * is lost. Where no such piece is there, as when the cut is gone, it does nothing and stays, holding its size.
  */
 @Serializable
-data class BlendFork(val at: FaceReference, val size: String, val linked: Boolean = true)
+data class BlendFork(val at: FaceReference, val size: String, val linked: Boolean = true, val second: String = "")

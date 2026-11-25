@@ -52,8 +52,7 @@ object Heals {
                 unrounded?.takeIf { it is Outcome.Done }
                     ?: outcomeOf { filled(body, faces, worked) ?: closed(body, faces, tolerance, worked) }
             // A fillet under later ones is laid bare with those laid back before it is cut off flat under them.
-            healed.orNull() ?: unrounded?.let { relaid(body, faces, tolerance, worked) } ?: capped(body, faces, tolerance, worked)
-                ?: (unrounded ?: healed).orFail()
+            healed.orNull() ?: unrounded?.let { relaid(body, faces, tolerance, worked) } ?: (unrounded ?: healed).orFail()
         }
     }
 
@@ -63,23 +62,6 @@ object Heals {
      */
     private fun relaid(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? =
         Rounds.removeFromUnder(body, faces, tolerance)?.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
-
-    /**
-     * [body] without [faces], each a strip taken off with its ends closed flat ([Capping]), one after another; null
-     * where one of them is no strip or leaves no whole solid, or two of them share an edge.
-     */
-    private fun capped(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? {
-        // Two that share an end would each close it with a face of its own, back to back.
-        val edges = body.faces.filter { it.name in faces }.flatMap { it.edges }
-        if (edges.size != edges.distinct().size) return null
-        return faces.sorted().fold(body as Body?) { left, name ->
-            left?.let { from ->
-                val strip = from.faces.firstOrNull { it.name == name }?.let { Strip.of(it, worked) }
-                val made = strip?.let { outcomeOf { Capping(from, it, tolerance).result() }.orNull() }
-                made?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
-            }
-        }
-    }
 
     /** How a delete the kernel could not work out for a fault of its own is refused. */
     const val FAULT = "the delete could not be worked out, the kernel having stopped on a fault of its own"

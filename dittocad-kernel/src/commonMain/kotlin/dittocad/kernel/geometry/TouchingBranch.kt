@@ -236,9 +236,9 @@ internal class Cap(val touch: Touch, direction: Vec3, val length: Double) {
 class TouchingBranch internal constructor(
     val first: Surface,
     val second: Surface,
-    private val start: Cap,
+    internal val start: Cap,
     private val tail: IntersectionCurve,
-    private val end: Cap?,
+    internal val end: Cap?,
 ) : Curve {
     private val tailLength = tail.trace.lengths.last()
     private val total = start.length + tailLength + (end?.length ?: 0.0)

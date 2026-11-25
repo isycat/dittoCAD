@@ -3,9 +3,13 @@ package dittocad.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dittocad.kernel.math.Transform
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.ElementId
 import dittocad.model.document.FeatureId
+import dittocad.model.evaluation.inCoordinatesOf
+import dittocad.model.evaluation.levelFor
 
 /**
  * A construction tool open as an operation (report 607): what is picked is its inputs, each click on the model added to
@@ -72,10 +76,18 @@ internal fun Session.constructPicked() {
             toolEdit.restart()
             tool.made = null
         }
-        made == null -> tool.made = add(checkNotNull(tool.shown).base, ConstructionFeature(datum), select = false)
-        else -> update(made) { it.copy(definition = ConstructionFeature(datum)) }
+        made == null -> tool.made = add(checkNotNull(tool.shown).base, constructionMade(datum), select = false)
+        else -> update(made) { it.copy(definition = ConstructionFeature(keptIn(it.element, datum))) }
     }
 }
+
+/** Construction geometry [datum], picked where the part's coordinates are, as made at the level a new one is made at. */
+internal fun Session.constructionMade(datum: Datum): ConstructionFeature =
+    ConstructionFeature(keptIn(part.levelFor(ConstructionFeature(datum), view.editing, evaluation), datum))
+
+/** [datum], picked where the part's coordinates are, in the coordinates of [level], as its numbers are kept there. */
+private fun Session.keptIn(level: ElementId?, datum: Datum): Datum =
+    inCoordinatesOf(datum, evaluation.frames[level] ?: Transform.IDENTITY) { Units.written.length(it) }
 
 /** The first of [tool]'s ways that places something from what is picked, and what it places; asked cheaply first where it can. */
 private fun Session.inferred(tool: HoldTool): Pair<Way, Datum>? =
