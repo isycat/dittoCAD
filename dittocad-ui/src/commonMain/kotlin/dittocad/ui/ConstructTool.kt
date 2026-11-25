@@ -4,10 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dittocad.kernel.math.Transform
+import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
 import dittocad.model.document.ElementId
+import dittocad.model.document.Feature
 import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.UNTURNED
 import dittocad.model.evaluation.inCoordinatesOf
 import dittocad.model.evaluation.levelFor
 
@@ -76,10 +80,30 @@ internal fun Session.constructPicked() {
             toolEdit.restart()
             tool.made = null
         }
-        made == null -> tool.made = add(checkNotNull(tool.shown).base, constructionMade(datum), select = false)
-        else -> update(made) { it.copy(definition = ConstructionFeature(keptIn(it.element, datum))) }
+        else -> shownMade(tool, checkNotNull(tool.shown), datum)
     }
 }
+
+/** [datum], placed by [way] from the picks, shown by the open operation: made, or what it shows changed; tied where the way ties it. */
+private fun Session.shownMade(tool: ConstructTool, way: Way, datum: Datum) {
+    val made = tool.made
+    val tied = tiedMade(way, datum)
+    when {
+        made == null -> tool.made = tied?.let { (definition, place) -> add(way.base, definition, select = false, tied = place) }
+            ?: add(way.base, constructionMade(datum), select = false)
+        tied != null -> changeDocument(
+            document.updatingPart(active) { it.updating(made) { feature -> feature.copy(definition = tied.first) } }
+                .tying(active, made, tied.second(made)),
+        )
+        else -> changeDocument(
+            document.updatingPart(active) { it.updating(made) { feature -> feature.untied(keptIn(feature.element, datum)) } }
+                .let { it.copy(snapLinks = it.snapLinks.filterNot { link -> link.handle.of == HandleOwner.Feature(made) }) },
+        )
+    }
+}
+
+/** This construction placed by [datum]'s numbers alone, standing at its own zero, unturned. */
+private fun Feature.untied(datum: Datum) = copy(definition = ConstructionFeature(datum), location = AT_ORIGIN, rotation = UNTURNED)
 
 /** Construction geometry [datum], picked where the part's coordinates are, as made at the level a new one is made at. */
 internal fun Session.constructionMade(datum: Datum): ConstructionFeature =

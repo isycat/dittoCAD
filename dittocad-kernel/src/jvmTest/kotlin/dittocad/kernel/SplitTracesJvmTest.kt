@@ -125,6 +125,25 @@ class SplitTracesJvmTest {
         assertEquals(1, volumes.distinct().size, "the volume and area of each run: $volumes")
     }
 
+    /**
+     * Edges crossing searched faces, worked out ahead side by side as the Boolean is made: a slot through a thread's
+     * flanks, whose sides' edges cross each turn. The first piece reads the cells the Boolean keeps, which were not yet
+     * made then (Support Wabeco's clash search, 2026-11-25: a NullPointerException, and the window stopped answering).
+     */
+    @Test
+    fun edgesCrossingSearchedFacesAreWorkedOutSideBySide() {
+        val slot = box(2.0, 0.4, 11.0, Vec3(3.3, -0.2, 0.0))
+        val alone = onAFreshThread { Booleans.subtract(threadRidge(), slot).orThrow() }
+        val split = OnThreads(3)
+        val shared = try {
+            onAFreshThread { split.sharingTraces { Booleans.subtract(threadRidge(), slot).orThrow() } }
+        } finally {
+            split.close()
+        }
+        assertEquals(alone.faces.map { it.name }, shared.faces.map { it.name })
+        assertEquals(MassProperties.of(alone).volume.toRawBits(), MassProperties.of(shared).volume.toRawBits())
+    }
+
     private companion object {
         const val RUNS = 8
     }

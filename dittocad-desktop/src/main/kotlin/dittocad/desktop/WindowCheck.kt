@@ -93,6 +93,9 @@ private const val ORBIT_STEPS = 12
 private const val ORBIT_X = 8
 private const val ORBIT_Y = 3
 
+// The orbit's steps sent with its press, at once: 34 pixels, past the touch slop at any scale the window is shown at.
+private const val ORBIT_SLOP_STEPS = 4
+
 /** How many times the window changes size in the resizing step, in bursts of [RESIZE_BURST] with no pause within one. */
 private const val RESIZES = 600
 private const val RESIZE_BURST = 4
@@ -411,19 +414,25 @@ private class WindowRun(
         } ?: stop("$name: a handle under every place tried to turn the view from, near $at")
         val before = presented()
         val camera = onWindowThread { session.view.camera }
-        mouse(MouseEvent.MOUSE_PRESSED, from, InputEvent.BUTTON1_DOWN_MASK)
+        // The press and its first moves past the touch slop come together, as a hand's do: waited on one by one, a busy
+        // window took longer over them than the hold time, the press counted as held still, and the list of what is
+        // under it took the rest of the drag (Support Wabeco, 2026-11-25, with tests running beside it).
+        mouse(MouseEvent.MOUSE_PRESSED, from, InputEvent.BUTTON1_DOWN_MASK, pause = false)
         repeat(ORBIT_STEPS) { step ->
+            val past = step + 1 >= ORBIT_SLOP_STEPS
             mouse(
                 MouseEvent.MOUSE_DRAGGED,
                 from.first + ORBIT_X * (step + 1) to from.second + ORBIT_Y * (step + 1),
                 InputEvent.BUTTON1_DOWN_MASK,
+                pause = past,
             )
-            answers("orbit step ${step + 1} on $name")
+            if (past) answers("orbit step ${step + 1} on $name")
         }
         mouse(MouseEvent.MOUSE_RELEASED, from.first + ORBIT_X * ORBIT_STEPS to from.second + ORBIT_Y * ORBIT_STEPS, 0)
         answers("the end of the orbit on $name")
         if (onWindowThread { session.view.camera } == camera) {
-            stop("$name: a drag from $from did not turn the view (selection ${onWindowThread { session.view.selection }})")
+            val (selection, held) = onWindowThread { session.view.selection to (session.view.through != null) } ?: (null to null)
+            stop("$name: a drag from $from did not turn the view (selection $selection, held-still list open: $held)")
         }
         waitFor("$name's orbit to present new frames", SHOW_LIMIT_SECONDS, ::presenting) { presented().takeIf { it > before } }
     }
@@ -495,13 +504,13 @@ private class WindowRun(
     }
 
     /** A mouse event posted inside the app, at [at] in the window's own units, to the component Compose listens on. */
-    private fun mouse(id: Int, at: Pair<Int, Int>, modifiers: Int) {
+    private fun mouse(id: Int, at: Pair<Int, Int>, modifiers: Int, pause: Boolean = true) {
         EventQueue.invokeLater {
             val target = layer.canvas
             val button = if (id == MouseEvent.MOUSE_MOVED || id == MouseEvent.MOUSE_DRAGGED) MouseEvent.NOBUTTON else MouseEvent.BUTTON1
             target.dispatchEvent(MouseEvent(target, id, System.currentTimeMillis(), modifiers, at.first, at.second, 1, false, button))
         }
-        Thread.sleep(PAUSE_MILLIS)
+        if (pause) Thread.sleep(PAUSE_MILLIS)
     }
 }
 

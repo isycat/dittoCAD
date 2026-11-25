@@ -16,3 +16,14 @@ internal fun Feature.constructionPlace(place: Transform, parameters: Map<String,
             remedy = "reflect it in a principal or fixed plane, or give it a scale above nothing",
         ),
     )
+
+/**
+ * [this], where construction [written] stands as written, carried to where [solved], the same with the links holding it
+ * met as the run reached it, stands, its scope standing at [place]; null where they leave it as written.
+ */
+internal fun DatumGeometry.carried(written: Feature, solved: Feature, place: Transform, parameters: Map<String, Quantity>): DatumGeometry? =
+    if (written == solved) {
+        null
+    } else {
+        movedBy(solved.constructionPlace(place, parameters) after written.constructionPlace(place, parameters).inverse())
+    }

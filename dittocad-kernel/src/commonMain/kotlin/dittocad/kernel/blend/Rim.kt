@@ -24,20 +24,41 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 
-/** A blended circle where a plane square to a cylinder's axis meets it: a fillet sweeps a torus round the axis, a chamfer a cone. */
+/**
+ * A blended circle where a plane square to a cylinder's axis meets it: a fillet sweeps a torus round the axis, a chamfer a
+ * cone. Or a fillet of a cylinder's own radius along the edge where a slanted plane or a cone meets the cylinder: its ball
+ * is [Pinned] on the axis and touches the [plane] face at its [apex] alone, as on a square top.
+ */
 internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: Section, name: String, tolerance: Tolerance) {
-    private val circle = edge.curve as Circle
-    private val onPlaneUse = uses.single { it.first.surface is Plane }
+    private val pinned = Pinned.of(edge, uses, section, tolerance)
+    private val onPlaneUse = uses.single { it.first.surface !is Cylinder }
     private val onWallUse = uses.single { it.first.surface is Cylinder }
     val plane: Face = onPlaneUse.first
     val wall: Face = onWallUse.first
-    private val centre = circle.frame.origin
-    private val axis = circle.frame.z
-    private val point = circle.point(edge.start)
-    private val radial = (point - centre).normalized()
+    private val frame = pinned?.frame ?: (edge.curve as Circle).frame
+    private val axis = frame.z
+    private val point = edge.curve.point(edge.start)
+
+    /** The point on the axis level with the edge on a square top; a setback along the axis from a pinned ball's centre. */
+    private val centre = pinned?.level ?: frame.origin
+    private val radial = (point - centre).let { it - axis * (it dot axis) }.normalized()
+
+    /** Where the edge starts round the axis, as an angle of the circles' frame, and how far round it runs from there. */
+    private val angles: Pair<Double, Double> by lazy {
+        if (pinned == null) return@lazy edge.start to edge.end - edge.start
+        val round = Circle(Frame(centre, frame.x, frame.y), 1.0)
+        val (from, to) = listOf(edge.startVertex, edge.endVertex).map { round.parameter(it.position) }
+        from to wrapped(to - from, 0.0, 2 * PI)
+    }
+    private val start: Double get() = angles.first
+    private val span: Double get() = angles.second
+
+    /** The arc the edge runs round the axis, level with [centre]: the edge itself on a square top. */
+    private fun roundAxis(): Edge =
+        Edge(Circle(Frame(centre, frame.x, frame.y), radius), start, start + span, edge.startVertex, edge.endVertex)
 
     init {
-        if (!fits(edge, uses, tolerance)) {
+        if (pinned == null && !fits(edge, uses, tolerance)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "blends on circular edges where a plane meets a cylinder at a slant are not built yet: they sweep a pipe round an ellipse",
@@ -47,9 +68,9 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
         }
     }
 
-    private fun travel(use: Coedge): Vec3 = circle.derivative(edge.start).normalized() * (if (use.forward) 1.0 else -1.0)
+    private fun travel(use: Coedge): Vec3 = edge.curve.derivative(edge.start).normalized() * (if (use.forward) 1.0 else -1.0)
 
-    private val intoPlane = outwardNormal(plane) cross travel(onPlaneUse.second)
+    private val intoPlane = plane.normalAt(point) cross travel(onPlaneUse.second)
     private val intoWall = wall.normalAt(point) cross travel(onWallUse.second)
 
     /** Whether the plane's face lies outside the circle (1) or inside it (-1). */
@@ -60,7 +81,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
 
     val convex: Boolean = (intoPlane dot wall.normalAt(point)) < 0.0
 
-    val radius = circle.radius
+    val radius = pinned?.radius ?: (edge.curve as Circle).radius
 
     /**
      * Whether the blend is wider than the circle's radius on the circle's inside, as a top blended by more than the
@@ -85,7 +106,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      * The point on the axis where a blend that [closesToApex] touches the plane: one vertex, shared by both its ends.
      * Round a whole circle the plane's face closes to it and is gone, the blend a dome or a cone over the wall.
      */
-    val apex: Vertex? = Vertex(centre).takeIf { closesToApex }
+    val apex: Vertex? = Vertex(pinned?.apex ?: centre).takeIf { closesToApex }
 
     /**
      * The blend's surface: for a fillet the torus its ball's centre circle sweeps, its seam opposite the blend, or the
@@ -93,16 +114,16 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      */
     val surface: Surface = when (section) {
         is Section.Round -> if (closesToApex) {
-            ballAbout(centre + axis * (up * setback), edge, setback)
+            ballAbout(centre + axis * (up * setback), pinned?.let { roundAxis() } ?: edge, setback)
         } else {
             Torus(
-                Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y),
+                Frame(centre + axis * (up * setback), frame.x, frame.y),
                 radius + outward * setback,
                 setback,
                 atan2(-up, -outward) - PI,
             )
         }
-        is Section.Flat -> Cone(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback, -outward / up)
+        is Section.Flat -> Cone(Frame(centre, frame.x, frame.y), radius + outward * setback, -outward / up)
     }
 
     /** Whether the blend face's outward normal is its surface's natural one: away from a convex fillet's tube or the removed edge. */
@@ -112,9 +133,9 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     }
 
     /** Where the blend touches the plane and the wall, and the path of a fillet's ball between them. */
-    val planeCircle = Circle(Frame(centre, circle.frame.x, circle.frame.y), radius + outward * setback)
-    val wallCircle = Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius)
-    private val ballCircle = Circle(Frame(centre + axis * (up * setback), circle.frame.x, circle.frame.y), radius + outward * setback)
+    val planeCircle = Circle(Frame(centre, frame.x, frame.y), radius + outward * setback)
+    val wallCircle = Circle(Frame(centre + axis * (up * setback), frame.x, frame.y), radius)
+    private val ballCircle = Circle(Frame(centre + axis * (up * setback), frame.x, frame.y), radius + outward * setback)
 
     /** The circle its ball's centre runs on, with the wall's side of it: outwards (+1) or inwards (-1). */
     val path: PlanarPath get() = PlanarPath.Round(ballCircle, -outward)
@@ -129,9 +150,12 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
     fun sectionAt(onPlane: Vertex, onWall: Vertex, near: Vec3): Edge = when (section) {
         is Section.Flat -> segment(onPlane, onWall)
         is Section.Round -> {
-            // An apex lies on the axis, at no angle round it: the wall's contact gives the angle there.
-            val angle = circle.parameter((if (closesToApex) onWall else onPlane).position)
-            along(Circle(Frame.fromZ(ballCircle.point(angle), circle.derivative(angle)), setback), onPlane, onWall, near)
+            // An apex lies on the axis, at no angle round it: the wall's contact gives the angle there. A pinned ball's
+            // section runs from its centre's foot on the slanted face to the wall, square to neither.
+            val angle = wallCircle.parameter((if (closesToApex) onWall else onPlane).position)
+            val ball = ballCircle.point(angle)
+            val square = if (pinned == null) wallCircle.derivative(angle) else (onPlane.position - ball) cross (onWall.position - ball)
+            along(Circle(Frame.fromZ(ball, square), setback), onPlane, onWall, near)
         }
     }
 
@@ -185,7 +209,7 @@ internal class Rim(val edge: Edge, uses: List<Pair<Face, Coedge>>, val section: 
      * edges that meet the arc's ends there only touch its span.
      */
     private fun overArc(other: Edge): Boolean = edge.isClosed ||
-        other.samples(SAMPLES).any { wrapped(circle.parameter(it) - edge.start, 0.0, 2 * PI) in INSIDE..edge.end - edge.start - INSIDE }
+        other.samples(SAMPLES).any { wrapped(wallCircle.parameter(it) - start, 0.0, 2 * PI) in INSIDE..span - INSIDE }
 
     /** The nearest and farthest distances of [other], in the plane, from the circle's centre. */
     private fun distances(other: Edge): Pair<Double, Double> = when (val curve = other.curve) {

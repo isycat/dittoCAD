@@ -162,7 +162,7 @@ internal fun Session.following(document: Document, link: SnapLink): Document? {
     if (link.parallel) return parallelFollowed(document, link)
     val all = handlesOf(this, link.handle.part, link.handle.of)
     val handles = link.handle.names.mapNotNull { name -> all.firstOrNull { it.name == name } }
-    val point = link.to.point(resultOf(link.to.part).evaluation.bodies)?.let { place ->
+    val point = placeNow(link)?.let { place ->
         // A point held other than the origin stands where it does from it, in what moves' own axes as they are turned now.
         val (x, y, z) = link.handle.from.takeIf { it.size == AXES } ?: return@let place
         moverOf(link.handle)?.let { place - placeOf(it, document).direction(Vec3(x, y, z)) } ?: place
@@ -180,6 +180,9 @@ internal fun Session.following(document: Document, link: SnapLink): Document? {
     }?.takeIf { null !in it }?.flatMap { it.orEmpty() }
     return changes?.let { dragged(document, (link.handle.of as? HandleOwner.Feature)?.feature, it) }
 }
+
+/** Where [link]'s place is in its part's evaluation shown now; null while what it names is not there. */
+private fun Session.placeNow(link: SnapLink): Vec3? = resultOf(link.to.part).evaluation.let { link.to.point(it.bodies, it.datums) }
 
 /** Whether the engine solved [link] as it went: in its part's evaluation, or where it placed the parts. */
 private fun Session.heldByEngine(link: SnapLink): Boolean =
@@ -337,24 +340,7 @@ private fun pointOnFace(part: PartId, bodies: Map<BodyId, Body>, target: SnapTar
     ?.let { (id, face) -> facePointAt(part, id, face, target.point, bodies) }
 
 /** [link]'s place, in the part's own words. */
-fun Session.describe(link: SnapLink): String {
-    fun bodyOf(body: BodyId) = part.featureOrNull(body.creator)?.let { bodyName(this, body.value) } ?: "a volume not there now"
-    return when (val to = link.to) {
-        // Named by the sides they lie between, as a person says them: "the edge between the top and front faces of block".
-        is Anchor.Corner -> sidesOf(to.faces).takeIf {
-            it.size > 1
-        }?.let { "the vertex at the ${spoken(it)} of ${bodyOf(to.faces.first().body)}" }
-            ?: "a vertex of ${bodyOf(to.faces.first().body)}"
-        is Anchor.OnEdge -> sidesOf(to.faces).takeIf { it.size == 2 }
-            ?.let { "the edge between the ${spoken(it)} faces of ${bodyOf(to.faces.first().body)}" }
-            ?: "an edge of ${bodyOf(to.faces.first().body)}"
-        is Anchor.Centre -> sidesOf(to.faces).takeIf { it.size == 2 }
-            ?.let { "the centre of the round between the ${spoken(it)} faces of ${bodyOf(to.faces.first().body)}" }
-            ?: "the centre of a round edge of ${bodyOf(to.faces.first().body)}"
-        is Anchor.OnFace -> describe(to.face)
-        is Anchor.OnPlane -> "the ${to.plane.name} plane"
-    }
-}
+fun Session.describe(link: SnapLink): String = describe(link.to)
 
 // How near, in millimetres, a place on the model is to where it is drawn: a curve's or a curved face's drawing lies
 // within twice the mesh's chord tolerance of it.

@@ -61,7 +61,12 @@ class UnevenChamferTest {
             val rise = HOLE / tan(point / 2 * PI / 180)
             val made = Blends.chamfer(drilled, floor, HOLE, "c", second = rise, along = setOf(FaceName("hole.bottom"))).orThrow()
             val added = 2.0 / 3 * PI * HOLE * HOLE * rise
-            assertNear(checkedProperties(drilled).volume + added, checkedProperties(made).volume, relative = 1e-7, what = "a $point degree point")
+            assertNear(
+                checkedProperties(drilled).volume + added,
+                checkedProperties(made).volume,
+                relative = 1e-7,
+                what = "a $point degree point",
+            )
         }
     }
 

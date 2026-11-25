@@ -5,7 +5,9 @@ import dittocad.exchange.step.StepSolid
 import dittocad.kernel.check.facesMeasured
 import dittocad.kernel.geometry.BSplineSurface
 import dittocad.kernel.geometry.Cylinder
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Torus
+import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Face
 import dittocad.model.document.BlendFeature
@@ -211,6 +213,55 @@ class BlendsAsFeaturesTest {
         assertSameVolume(bodyOf(made).properties.volume, bodyOf(result.part, evaluator).properties.volume)
     }
 
+    private fun cornersOf(face: Face): List<Vec3> =
+        face.edges.flatMap { listOf(it.startVertex, it.endVertex) }.distinct().map { it.position }
+
+    /**
+     * The ball corner [face] of [sphere] as a file may fit it: a rational B-spline over the face's own three arcs, its
+     * middle [bulge] off the ball, its arcs on it.
+     */
+    private fun fittedOf(sphere: Sphere, face: Face, bulge: Double): BSplineSurface {
+        val c = sphere.frame.origin
+        val (a, b, pole) = cornersOf(face).map { (it - c).normalized() }
+        val across = listOf(a, a + b, b)
+        val up = listOf(1.0 to 0.0, 1.0 to 1.0, 0.0 to 1.0)
+        val net = across.map { h ->
+            up.map { (out, rise) -> c + (h * out + pole * rise) * sphere.radius }
+        }.mapIndexed { i, row -> row.mapIndexed { j, p -> if (i == 1 && j == 1) p + (p - c).normalized() * bulge else p } }
+        val weights = listOf(1.0, sqrt(0.5), 1.0).let { w -> w.map { wi -> w.map { wj -> wi * wj } } }
+        val knots = listOf(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)
+        return BSplineSurface(2, 2, knots, knots, net, weights)
+    }
+
+    /**
+     * A file fits a patch to each ball where three fillets meet, off the ball inside its arcs by more than the file's
+     * fit: the corners are the fillet's own, and the solid comes off sharp with one Fillet on it.
+     */
+    @Test
+    fun aFilesBallCornersFittedOffTheBallAreTheFilletsOwn() {
+        val rounded = Part().adding("block", block).first.adding("round", BlendFeature(topEdges + upright, "3 mm")).first
+        val body = bodyOf(rounded)
+        assertEquals(4, body.faces.count { it.surface is Sphere }, "ball corners")
+        val fitted = Body(
+            body.faces.map { face ->
+                val sphere = face.surface as? Sphere ?: return@map face
+                val patch = fittedOf(sphere, face, FITTED_BULGE)
+                val middle = cornersOf(face).reduce { p, q -> p + q } / 3.0
+                val off = patch.signedDistance(sphere.frame.origin + (middle - sphere.frame.origin).normalized() * sphere.radius)
+                assertTrue(abs(off) in 5e-5..0.005, "the patch's middle lies $off off the ball")
+                val outward = patch.normal(patch.parameters(middle)) dot (middle - sphere.frame.origin)
+                Face(patch, face.forward == (outward > 0.0), face.loops, face.name)
+            },
+        )
+        val step = StepExport.write("block", listOf(StepSolid("block", fitted)), "")
+        val read = StepDocuments.read(step, "block.step", asDocument = false).document.parts.single()
+        assertEquals(4, bodyOf(read).faces.count { it.surface is BSplineSurface }, "fitted corners as read")
+        val result = assertNotNull(read.withBlendsAsFeatures(read.features.single().id))
+        assertTrue(result.kept.isEmpty(), "kept ${result.kept}")
+        assertEquals(listOf("3 mm"), result.rows.map { (result.part.feature(it).definition as BlendFeature).size })
+        assertSameVolume(40.0 * 30.0 * 20.0, bodyOf(result.part.removing(result.rows.toSet())).properties.volume)
+    }
+
     @Test
     fun aSolidWithoutFilletsIsLeftAsItIs() {
         val read = readBack(Part().adding("block", block).first)
@@ -234,5 +285,11 @@ class BlendsAsFeaturesTest {
         val round = bodyOf(read).faces.first { it.surface is Cylinder }.name.value
         val held = read.adding("delete", FaceDeleteFeature(listOf(FaceReference(round)))).first
         assertNull(held.withBlendsAsFeatures(solid.id))
+    }
+
+    private companion object {
+        // How far the middle control point of a fitted ball corner is moved off the ball: its middle then lies about half a
+        // micrometre off, past the file's own fit and within what files fit ball corners to.
+        const val FITTED_BULGE = 0.002
     }
 }

@@ -5,6 +5,7 @@ import dittocad.model.document.Axis
 import dittocad.model.document.BodyId
 import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Datum
+import dittocad.model.document.HandleOwner
 import dittocad.model.document.SketchPlane
 import dittocad.model.evaluation.DatumGeometry
 import dittocad.viewport.FaceKey
@@ -86,11 +87,12 @@ class ConstructionWithPicksTest {
         val plane = across()
         view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)))
         workspace.runCommand(Commands.ADD_LINE)
-        val line = (sample.part.features.last().definition as ConstructionFeature).datum
-        assertIs<Datum.Line>(line)
-        assertEquals(Axis.X, line.axis)
+        // A plain line tied where the two meet (CON-03): it runs along X, as the face and the plane meet.
+        assertIs<Datum.Line>((sample.part.features.last().definition as ConstructionFeature).datum)
+        assertEquals(2, sample.document.snapLinks.count { it.handle.of == HandleOwner.Feature(sample.part.features.last().id) })
         assertEquals("Line where 2 planes meet", sample.view.announced?.name)
         val made = sample.evaluation.datums[sample.part.features.last().id] as DatumGeometry.Line
+        assertEquals(1.0, abs(made.direction.normalized().x), 1e-9, "along X")
         assertEquals(0.0, abs(made.origin.y - 7.0) + abs(made.origin.z - height), 1e-4)
     }
 
@@ -102,7 +104,8 @@ class ConstructionWithPicksTest {
         val plane = sample.part.features.last().id
         view.select(Selection.Mixed(listOf(top), emptyList(), emptyList(), listOf(plane)))
         workspace.runCommand(Commands.ADD_LINE)
-        assertIs<Datum.FixedLine>((sample.part.features.last().definition as ConstructionFeature).datum)
+        // A plain line, turned to run where they meet and tied there (CON-03).
+        assertIs<Datum.Line>((sample.part.features.last().definition as ConstructionFeature).datum)
         val made = sample.evaluation.datums[sample.part.features.last().id] as DatumGeometry.Line
         val slanted = (sample.evaluation.datums[plane] as DatumGeometry.Plane).frame
         assertEquals(0.0, made.direction dot slanted.z.normalized(), 1e-9, "in the slanted plane")

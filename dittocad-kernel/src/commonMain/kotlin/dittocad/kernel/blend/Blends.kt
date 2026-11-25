@@ -299,7 +299,10 @@ private class BlendBuild(
     private val varying: Map<Edge, VaryingSweep> = chosen.filter {
         (section as? Section.Round)?.varies == true && it !in varyingRims
     }.associateWith(::varyingSweep)
-    private val curved = chosen.filter { it !in varying && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it) }
+    private val pinned = chosen.filter { it !in varying && Pinned.of(it, usersOf(it), section, tolerance) != null }.toSet()
+    private val curved = chosen.filter {
+        it !in varying && it !in pinned && !Rim.fits(it, usersOf(it), tolerance) && !straightBetweenPlanes(it)
+    }
     private val bands: Map<Edge, ChamferBand> = curved.filter { section is Section.Flat }
         .associateWith { ChamferBand(it, usersOf(it), section.size, name) }
     private val openBands = bands.filterKeys { !it.isClosed }
@@ -316,7 +319,7 @@ private class BlendBuild(
     }.associateWith { RollingBall(it, overStrips[it]?.uses ?: usersOf(it), section, name, tolerance) }
     private val openBalls = balls.filterKeys { !it.isClosed }
     private val rims: Map<Edge, Rim> = chosen.filter {
-        it.curve is Circle && it !in curved && it !in varying && it !in varyingRims
+        (it.curve is Circle || it in pinned) && it !in curved && it !in varying && it !in varyingRims
     }.associateWith(::rim)
     private val arcs = rims.filterKeys { !it.isClosed }
     private val sweeps: Map<Edge, Sweep> = chosen.filterNot { it in rims || it in curved || it in varying || it in varyingRims }
@@ -500,7 +503,7 @@ private class BlendBuild(
     private fun rim(edge: Edge): Rim {
         val users = usersOf(edge)
         val surfaces = users.map { it.first.surface }
-        if (surfaces.count { it is Plane } != 1 || surfaces.count { it is Cylinder } != 1) {
+        if (edge !in pinned && (surfaces.count { it is Plane } != 1 || surfaces.count { it is Cylinder } != 1)) {
             fail(
                 FailureKind.UNSUPPORTED_GEOMETRY,
                 "blends on edges between two curved faces are not built yet: they sweep a pipe along the curve",

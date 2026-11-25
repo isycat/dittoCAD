@@ -50,7 +50,12 @@ object Heals {
             }
             val healed =
                 unrounded?.takeIf { it is Outcome.Done }
-                    ?: outcomeOf { filled(body, faces, worked) ?: closed(body, faces, tolerance, worked) }
+                    ?: outcomeOf {
+                        // A chamfer cut along its side closes only once the run the cut left comes off.
+                        filled(body, faces, worked) ?: outcomeOf { closed(body, faces, tolerance, worked) }.let { tried ->
+                            tried.orNull() ?: cutRun(body, faces, tolerance, worked) ?: tried.orFail()
+                        }
+                    }
             // A fillet under later ones is laid bare with those laid back before it is cut off flat under them.
             healed.orNull() ?: unrounded?.let { relaid(body, faces, tolerance, worked) } ?: (unrounded ?: healed).orFail()
         }
@@ -62,6 +67,28 @@ object Heals {
      */
     private fun relaid(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? =
         Rounds.removeFromUnder(body, faces, tolerance)?.orNull()?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
+
+    /**
+     * [body] without the strip [faces], a chamfer a later face cut along its side: the run it cut comes off, the face it
+     * still has a side on carried on flat across where it stood ([CutRuns]), and the rest closes as any strip does. Null
+     * where it has no such run or what is left does not close to a whole solid.
+     */
+    private fun cutRun(body: Body, faces: Set<FaceName>, tolerance: Tolerance, worked: Tolerance): Body? {
+        val first = body.faces.first { it.name in faces }
+        if (Strips.chainOf(body, first).mapTo(HashSet()) { it.name } != faces) return null
+        val cut = CutRuns.ofStrip(body, faces, tolerance) ?: return null
+        // What is left of the strip closes along its sides; the ends the cut left close with it, as the strip's ends do.
+        val beside = cut.body.facesOf
+        val rails = cut.body.faces.filter { it.name in faces && it.name in cut.closing }.flatMapTo(HashSet()) { piece ->
+            piece.edges.filter { edge -> beside.getValue(edge).any { it.name !in cut.closing } }
+        }
+        val made = if (cut.closing.isEmpty()) {
+            cut.body
+        } else {
+            outcomeOf { Resurfacing(cut.body, Unrounding(cut.closing, rails), tolerance).result() }.orNull()
+        }
+        return made?.takeIf { BodyCheck.newFindings(it, listOf(body), worked).isEmpty() }
+    }
 
     /** How a delete the kernel could not work out for a fault of its own is refused. */
     const val FAULT = "the delete could not be worked out, the kernel having stopped on a fault of its own"

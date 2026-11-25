@@ -85,6 +85,61 @@ sealed interface Anchor {
     data class OnPlane(override val part: PartId, val plane: SketchPlane, val at: List<Double>) : Anchor {
         override val faces: List<FaceLink> get() = emptyList()
     }
+
+    /**
+     * Construction [feature] of part [part] where it stands: a point at itself, a plane or a line at its origin; facing,
+     * a plane's normal or a line's way. It follows the construction as that moves and turns.
+     */
+    @Serializable
+    @SerialName("construction")
+    data class Construction(override val part: PartId, val feature: FeatureId) : Anchor {
+        override val faces: List<FaceLink> get() = emptyList()
+    }
+
+    /**
+     * The point [share] of the way from the first of [ends] to the second, midway by default; facing, the way from the
+     * first to the second.
+     */
+    @Serializable
+    @SerialName("between")
+    data class Between(override val part: PartId, val ends: List<Anchor>, val share: Double = HALF) : Anchor {
+        override val faces: List<FaceLink> get() = ends.flatMap { it.faces }.distinct()
+    }
+
+    /** The centroid of [of] taken together, by area: faces, each found in every piece later features split it into. */
+    @Serializable
+    @SerialName("centroid")
+    data class Centroid(override val part: PartId, val of: List<FaceLink>) : Anchor {
+        override val faces: List<FaceLink> get() = of.distinct()
+    }
+
+    /**
+     * Where the lines and planes [places] name meet: two lines, a line and a plane, or three planes, at a point; facing,
+     * the way two planes meet along.
+     */
+    @Serializable
+    @SerialName("meeting")
+    data class Meeting(override val part: PartId, val places: List<Anchor>) : Anchor {
+        override val faces: List<FaceLink> get() = places.flatMap { it.faces }.distinct()
+    }
+
+    /** Facing, the way square to the ways of the first two of [places]; the point of the first. */
+    @Serializable
+    @SerialName("square")
+    data class Square(override val part: PartId, val places: List<Anchor>) : Anchor {
+        override val faces: List<FaceLink> get() = places.flatMap { it.faces }.distinct()
+    }
+}
+
+private const val HALF = 0.5
+
+/** The construction features [this] place is named by, itself or the places it is made from. */
+val Anchor.constructionRead: Set<FeatureId> get() = when (this) {
+    is Anchor.Construction -> setOf(feature)
+    is Anchor.Between -> ends.flatMapTo(HashSet()) { it.constructionRead }
+    is Anchor.Meeting -> places.flatMapTo(HashSet()) { it.constructionRead }
+    is Anchor.Square -> places.flatMapTo(HashSet()) { it.constructionRead }
+    else -> emptySet()
 }
 
 /** This place found by [to] wherever it was found by [from]: the faces a corner or an edge lies on, or the face it is on. */
@@ -93,7 +148,11 @@ fun Anchor.relinked(from: FaceLink, to: FaceLink): Anchor = when (this) {
     is Anchor.OnEdge -> copy(faces = faces.map { it.relinked(from, to) })
     is Anchor.Centre -> copy(faces = faces.map { it.relinked(from, to) })
     is Anchor.OnFace -> copy(face = face.relinked(from, to))
-    is Anchor.OnPlane -> this
+    is Anchor.OnPlane, is Anchor.Construction -> this
+    is Anchor.Between -> copy(ends = ends.map { it.relinked(from, to) })
+    is Anchor.Centroid -> copy(of = of.map { it.relinked(from, to) })
+    is Anchor.Meeting -> copy(places = places.map { it.relinked(from, to) })
+    is Anchor.Square -> copy(places = places.map { it.relinked(from, to) })
 }
 
 /** The document with [link] made: one already made for any of the same numbers, an arrow of its handle, is replaced. */
@@ -124,8 +183,11 @@ object HandleNames {
     /** A circle's side, which its radius moves out from its axis. */
     const val RADIUS = "Radius"
 
-    /** A face's rotation, as a parallel link drives it: the way the face faces. */
+    /** A face's rotation, or a thing's own Z, as a parallel link drives it: the way the face or the thing faces. */
     const val FACING = "Facing"
+
+    /** A thing's rotation about its own Z, as an aiming link drives it: the way its own X points. */
+    const val AIMING = "Aiming"
 
     /** The arrows that move a thing, by its own axis each runs along: each sets its location along it. */
     val LOCATION = listOf("Location x", "Location y", "Location z")

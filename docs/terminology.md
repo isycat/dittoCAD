@@ -127,6 +127,9 @@ These are not things in dittoCAD and no word for them is used anywhere a person 
   Drivable, dragging changes the parameter. Its field shows a closed lock or an open one, which a click
   turns into the other; a locked size's arrow still shows, and letting it go offers **Unlock**. Never "fixed", "frozen", "driven" or "held" for it.
 - **link**: a lasting connection that keeps one thing following another (a sketch on a face, a face snapped to a face).
+  A link is made of **parts**, each one dependency (a location on a corner, facing a face), each unlinked alone. A part
+  whose target is gone is **not holding**, said under its row with why; it holds again when the target is back. Never
+  "broken" or "invalid" for it.
 - **half** (of a fillet or chamfer): where a cut divides a volume a fillet or chamfer rounds, its row forks: one row
   per half under it, named after it (Fillet.1, Fillet.2), linked to its size until unlinked by the link button at the
   row's end. The fillet itself is never split or rewritten; a half's own size is kept on it, through relinking and

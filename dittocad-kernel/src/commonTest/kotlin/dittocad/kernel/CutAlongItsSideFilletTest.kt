@@ -17,6 +17,7 @@ import dittocad.kernel.topology.Edge
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -25,7 +26,7 @@ import kotlin.test.assertTrue
  * corner walls go, and the fillet there keeps its floor edge alone (the door stop's radius 8 pocket fillet). Deleting the
  * fillet deletes the fillet, as Delete with heal does anywhere: the floor carries on flat out to the front, the side walls
  * run down to it and on to the front, and nothing stands where the cut-away walls stood. It is the block with a pocket
- * whose floor was never rounded, open to the front, cut by the same plane.
+ * whose floor was never rounded, open to the front, cut by the same plane. A chamfer there comes off the same way.
  */
 class CutAlongItsSideFilletTest {
     private val block = box(BLOCK_WIDE, BLOCK_BACK - BLOCK_FRONT, BLOCK_TALL, Vec3(-BLOCK_WIDE / 2, BLOCK_FRONT, 0.0), "block")
@@ -57,7 +58,12 @@ class CutAlongItsSideFilletTest {
         ).orThrow()
     }
 
-    private fun rounded(): Body {
+    private fun rounded(): Body = treated { body, edges -> Blends.fillet(body, edges, ROUND, "round", chain = true) }
+
+    private fun chamfered(): Body = treated { body, edges -> Blends.chamfer(body, edges, ROUND, "round", chain = true) }
+
+    /** The pocketed block with its floor's edges [treat]ed, then cut by the slope. */
+    private fun treated(treat: (Body, List<Edge>) -> dittocad.kernel.diagnostics.Outcome<Body>): Body {
         val pocketed = Booleans.subtract(block, pocket(POCKET_FRONT, rounded = true)).orThrow()
         val floor = pocketed.faces.single { face ->
             (face.surface as? Plane)?.let {
@@ -66,8 +72,7 @@ class CutAlongItsSideFilletTest {
             } ==
                 true
         }
-        val filleted = Blends.fillet(pocketed, floor.edges, ROUND, "round", chain = true).orThrow()
-        return Booleans.subtract(filleted, above).orThrow()
+        return Booleans.subtract(treat(pocketed, floor.edges).orThrow(), above).orThrow()
     }
 
     @Test
@@ -99,6 +104,21 @@ class CutAlongItsSideFilletTest {
         // The pocket never rounded at its floor, its sides carried on straight out through the block's front.
         val open = Booleans.subtract(Booleans.subtract(block, pocket(BLOCK_FRONT * 2, rounded = false)).orThrow(), above).orThrow()
         assertNear(open.properties.volume, deleted.properties.volume, 1e-9, "beside the pocket never rounded, open to the front:")
+    }
+
+    @Test
+    fun deletingAChamferCutTheSameWayLeavesTheFloorFlatOutToTheFront() {
+        val body = chamfered()
+        val chamfer = body.faces.first { it.name.value.startsWith("round") && it.surface is Plane }.name
+        // Delete on one face of a chamfer takes the chamfer, round its corners.
+        val all = body.faces.map { it.name }.filter { it.value.startsWith("round") }.toSet()
+        val whole = assertNotNull(Heals.wholeOf(body, setOf(chamfer)), "the chamfer it is a piece of")
+        assertEquals(all, whole, "the whole chamfer")
+        val deleted = Heals.deleteFaces(body, whole).orThrow()
+        assertEquals(emptyList(), BodyCheck.findings(deleted).map { it.message }, "the check")
+        assertEquals(emptyList(), deleted.faces.map { it.name.value }.filter { it.startsWith("round") }, "the chamfer's faces left")
+        val open = Booleans.subtract(Booleans.subtract(block, pocket(BLOCK_FRONT * 2, rounded = false)).orThrow(), above).orThrow()
+        assertNear(open.properties.volume, deleted.properties.volume, 1e-9, "beside the pocket never chamfered, open to the front:")
     }
 
     private companion object {

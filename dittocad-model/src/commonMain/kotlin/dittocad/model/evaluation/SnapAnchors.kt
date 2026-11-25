@@ -7,7 +7,6 @@ import dittocad.kernel.math.Frame
 import dittocad.kernel.math.Vec2
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
-import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
 import dittocad.model.document.Anchor
@@ -21,6 +20,7 @@ import dittocad.model.document.FeatureId
 import dittocad.model.document.HandleOwner
 import dittocad.model.document.PartId
 import dittocad.model.document.SketchPlane
+import dittocad.model.document.constructionRead
 import dittocad.model.document.locationHolderOf
 import kotlin.math.abs
 
@@ -28,7 +28,8 @@ import kotlin.math.abs
  * The features [this] anchor reads: each that made a face it is named by, each that split one where the place depends on
  * the split ([whole]), and the creators of their bodies.
  */
-fun Anchor.reads(): Set<FeatureId> = whole().faces.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet()
+fun Anchor.reads(): Set<FeatureId> =
+    whole().faces.flatMap { featuresIn(FaceReference(it.made)) + it.body.creator }.toSet() + constructionRead
 
 /**
  * [this] place named by whole faces where their surfaces alone find it: a corner, a round's centre and a point on a face
@@ -41,7 +42,10 @@ fun Anchor.whole(): Anchor = when (this) {
     is Anchor.Corner -> faces.wholeOrNull()?.let { copy(faces = it) } ?: this
     is Anchor.Centre -> faces.wholeOrNull()?.let { copy(faces = it) } ?: this
     is Anchor.OnFace -> copy(face = face.whole())
-    is Anchor.OnEdge, is Anchor.OnPlane -> this
+    is Anchor.OnEdge, is Anchor.OnPlane, is Anchor.Construction, is Anchor.Centroid -> this
+    is Anchor.Between -> copy(ends = ends.map { it.whole() })
+    is Anchor.Meeting -> copy(places = places.map { it.whole() })
+    is Anchor.Square -> copy(places = places.map { it.whole() })
 }
 
 /** The document with each place a link made by snapping, or construction geometry, reaches named as [whole] names it. */
@@ -97,8 +101,10 @@ fun Document.linkReads(part: PartId): Map<FeatureId, Set<FeatureId>> {
     }.groupBy({ it.first }, { it.second }).mapValues { (_, all) -> all.flatten().toSet() }
 }
 
-/** Where [this] anchor is among [bodies] now; null while what it names is not there. */
-fun Anchor.point(bodies: Map<BodyId, Body>): Vec3? = when (this) {
+/**
+ * Where [this] anchor is among [bodies] and construction geometry [datums] now; null while what it names is not there.
+ */
+fun Anchor.point(bodies: Map<BodyId, Body>, datums: Map<FeatureId, DatumGeometry> = emptyMap()): Vec3? = when (this) {
     is Anchor.Corner -> cornersOf(faces, bodies).minByOrNull { (it - near.vec()).length } ?: planesMeet(faces, bodies)
     is Anchor.OnEdge -> edgesOf(faces, bodies).minByOrNull {
         it.distanceTo(near.vec())
@@ -106,6 +112,7 @@ fun Anchor.point(bodies: Map<BodyId, Body>): Vec3? = when (this) {
     is Anchor.Centre -> edgesOf(faces, bodies).mapNotNull { (it.curve as? Circle)?.frame?.origin }.minByOrNull { (it - near.vec()).length }
     is Anchor.OnFace -> face.faces(bodies).firstOrNull()?.surface?.point(Vec2(at[0], at[1]))
     is Anchor.OnPlane -> at.vec()
+    is Anchor.Construction, is Anchor.Between, is Anchor.Centroid, is Anchor.Meeting, is Anchor.Square -> carrier(bodies, datums)?.at
 }
 
 /**
@@ -188,12 +195,6 @@ private fun cornersOf(face: Face): Set<Vec3> = face.edges.flatMap { listOf(it.st
 private fun cornersOf(links: List<FaceLink>, bodies: Map<BodyId, Body>): List<Vec3> = links.map { link ->
     link.faces(bodies).flatMap { cornersOf(it) }.toSet()
 }.reduceOrNull { shared, next -> shared intersect next }.orEmpty().toList()
-
-/** The edges the faces [links] find part, each between a face of one and a face of the other. */
-private fun edgesOf(links: List<FaceLink>, bodies: Map<BodyId, Body>): List<Edge> {
-    val (first, second) = links.map { link -> link.faces(bodies).flatMap(Face::edges).toSet() }
-    return (first intersect second).toList()
-}
 
 // A corner is where two faces meet at least, as a circle's one vertex is; an edge parts two faces.
 private const val MEETING = 2

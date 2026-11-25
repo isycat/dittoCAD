@@ -136,6 +136,12 @@ internal class Arrangement(
         overlapping(edges.edges, faces.faces.filter { it !in shared }, tolerance.linear, Edge::bounds, Face::extent)
 
     /**
+     * The cells of space this thread tells hold no point of a face ([FaceCells]). Made before anything worked out ahead
+     * ([contacts], [ahead]) as the arrangement is made, whose first piece reads them.
+     */
+    private val cells by lazy { FaceCells(tolerance, ::reachAlong) }
+
+    /**
      * Where each edge crosses the searched faces its box meets, worked out ahead as [ahead] is: the parameters along
      * the edge, taken as [crossings] comes to the pair. A cowling's thread edges crossing its coupler's thread faces
      * took a seventh of their clash.
@@ -247,9 +253,6 @@ internal class Arrangement(
 
     /** How many pairs of faces, one of each solid, have boxes that meet: the pairs looked at. */
     val pairs: Int get() = met.size
-
-    /** The cells of space this thread tells hold no point of a face ([FaceCells]). */
-    private val cells by lazy { FaceCells(tolerance, ::reachAlong) }
 
     /**
      * Where [face] and [other] are asked to meet: within the box both reach, no further past their surfaces' borders than

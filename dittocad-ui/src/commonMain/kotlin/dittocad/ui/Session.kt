@@ -433,6 +433,9 @@ class Session(
     var loading: Loading? by mutableStateOf(null)
         private set
 
+    /** What waits for the document opened to be taken in, as a file's fillets found: never ahead of the opening. */
+    internal val whenOpened = AfterOpening()
+
     /**
      * Why the latest evaluation gave no result, a fault having stopped it; null once one does. The model stands as it
      * was before, and the window waits on nothing: what was being made is not kept, as any making that fails.
@@ -499,13 +502,12 @@ class Session(
         loading = null
         // An assembly, parts held by joints, opens looked at whole, every part's faces to pick, as other systems open one.
         val held = opened.joints.isNotEmpty() || opened.assemblies.isNotEmpty() || opened.places.isNotEmpty()
-        if (opened.parts.size > 1 && held) {
-            view.enterPart(null)
-        }
+        if (opened.parts.size > 1 && held) view.enterPart(null)
         view.findGroups()
         view.framedOnce()
         // A file from an older version is made as it was, as part of opening it: nothing to undo, nothing to save.
         upgradeOnOpen { opening?.told?.invoke(this, it) }
+        whenOpened.opened()
     }
 
     /**

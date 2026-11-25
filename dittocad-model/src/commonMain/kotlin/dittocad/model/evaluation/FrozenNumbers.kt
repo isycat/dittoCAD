@@ -71,7 +71,7 @@ private fun picked(datum: Datum, back: Transform, written: (Double) -> String): 
 }
 
 /** [point], where each of its three is a plain length; null where any is written otherwise, as one typed is. */
-private fun plainPoint(point: List<String>): Vec3? = point.map { expression ->
+internal fun plainPoint(point: List<String>): Vec3? = point.map { expression ->
     val quantity = (evaluateExpression(expression, emptyMap()) as? Checked.Accepted)?.value ?: return null
     quantity.value.takeIf { quantity.dimension == Dimension.LENGTH && it.isFinite() } ?: return null
 }.let { (x, y, z) -> Vec3(x, y, z) }

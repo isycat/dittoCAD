@@ -1,0 +1,89 @@
+package dittocad.ui
+
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Axis
+import dittocad.model.document.ConstructionFeature
+import dittocad.model.document.Datum
+import dittocad.model.document.FeatureId
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.SketchPlane
+import dittocad.model.evaluation.DatumGeometry
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * CON-03 (Model: links, one link mechanism): a construction way placing from construction points, lines and planes ties
+ * what it makes to them with link parts, so it follows them as they move and turn, as it does what it reads off volumes.
+ */
+class ConstructionTiesTest {
+    private var part = SampleModel.document()
+
+    private fun add(name: String, datum: Datum): FeatureId = part.adding(name, ConstructionFeature(datum)).let { (next, id) ->
+        part = next
+        id
+    }
+
+    private val pointA = add("a", Datum.Point(listOf("10 mm", "10 mm", "40 mm")))
+    private val pointB = add("b", Datum.Point(listOf("30 mm", "10 mm", "40 mm")))
+    private val high = add("high", Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "50 mm")))
+    private val higher = add("higher", Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "60 mm")))
+    private val upright = add("upright", Datum.Line(Axis.Z, listOf("10 mm", "10 mm", "0 mm")))
+    private val session = Session(part, SampleModel.TITLE)
+    private val workspace = Workspace(session)
+
+    private fun made(command: String, first: FeatureId, second: FeatureId): FeatureId {
+        session.view.select(picked(datums = listOf(first, second)))
+        workspace.runCommand(command)
+        return session.part.features.last().id
+    }
+
+    private fun moving(feature: FeatureId, datum: Datum) =
+        session.change(session.part.updating(feature) { it.copy(definition = ConstructionFeature(datum)) })
+
+    private fun tiedTo(feature: FeatureId) = session.document.snapLinks.filter { it.handle.of == HandleOwner.Feature(feature) }
+
+    private fun geometry(feature: FeatureId) = checkNotNull(session.evaluation.datums[feature]) { "nothing placed" }
+
+    private fun assertNear(expected: Vec3, actual: Vec3, what: String) =
+        assertTrue((expected - actual).length <= NEAR, "$what: expected $expected, got $actual")
+
+    @Test
+    fun aLineThroughTwoConstructionPointsFollowsThem() {
+        val line = made(HoldTools.LINE_FROM_POINTS, pointA, pointB)
+        assertEquals(2, tiedTo(line).size, "tied at its origin and its way")
+        moving(pointB, Datum.Point(listOf("10 mm", "30 mm", "40 mm")))
+        val now = geometry(line) as DatumGeometry.Line
+        assertEquals(emptyList(), session.evaluation.problems)
+        assertTrue(abs(abs(now.direction.normalized() dot Vec3.Y) - 1) <= NEAR, "it turned with the point: ${now.direction}")
+        assertTrue(((Vec3(10.0, 10.0, 40.0) - now.origin) cross now.direction).length <= NEAR, "and still runs through the first")
+    }
+
+    @Test
+    fun aPlaneSquareToAConstructionLineTurnsWithIt() {
+        val plane = made(HoldTools.PLANE_NORMAL_TO_LINE, upright, pointA)
+        moving(upright, Datum.Line(Axis.X, listOf("10 mm", "10 mm", "0 mm")))
+        val frame = (geometry(plane) as DatumGeometry.Plane).frame
+        assertTrue(abs(abs(frame.z.normalized() dot Vec3.X) - 1) <= NEAR, "square to the turned line: ${frame.z}")
+        assertEquals(0.0, (frame.origin - Vec3(10.0, 10.0, 40.0)) dot frame.z.normalized(), NEAR, "through the point")
+    }
+
+    @Test
+    fun aPointWhereAConstructionLineMeetsAPlaneFollowsThePlane() {
+        val point = made(HoldTools.POINT_WHERE_LINE_MEETS_PLANE, upright, high)
+        moving(high, Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "70 mm")))
+        assertNear(Vec3(10.0, 10.0, 70.0), (geometry(point) as DatumGeometry.Point).at, "where the line meets the raised plane")
+    }
+
+    @Test
+    fun aPlaneMidwayBetweenConstructionPlanesFollowsThem() {
+        val plane = made(HoldTools.PLANE_MIDWAY, high, higher)
+        moving(higher, Datum.Plane(SketchPlane.XY, listOf("0 mm", "0 mm", "80 mm")))
+        assertEquals(65.0, (geometry(plane) as DatumGeometry.Plane).frame.origin.z, NEAR, "midway between them as one rises")
+    }
+
+    private companion object {
+        const val NEAR = 1e-6
+    }
+}

@@ -43,6 +43,9 @@ sealed interface Curve {
     fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
         extremes(axis).map { t -> period?.let { wrapped(t, from, it) } ?: t }.filter { it > from && it < to }.sorted()
 
+    /** Those along each of [axes], all together: a curve whose tangent is dear measures each one once for all of them. */
+    fun extremes(axes: List<Vec3>, from: Double, to: Double): List<Double> = axes.flatMap { extremes(it, from, to) }
+
     /** Whether this curve and [other] are the same point set, within [tolerance]. */
     fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean
 }

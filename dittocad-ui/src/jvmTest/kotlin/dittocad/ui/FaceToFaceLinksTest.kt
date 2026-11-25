@@ -1,5 +1,6 @@
 package dittocad.ui
 
+import dittocad.kernel.check.BodyCheck
 import dittocad.kernel.check.MassProperties
 import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.Plane
@@ -115,7 +116,10 @@ class FaceToFaceLinksTest {
         session.noConstraintRows()
         assertIs<Anchor.Centre>(session.document.snapLinks.single().to)
         val axis = { (session.wall(5.0).face.surface as Cylinder).frame.origin }
-        assertEquals(40.0 to 25.0, axis().x to axis().y, "on the hole's axis")
+        assertEquals(40.0, axis().x, 1e-9, "on the hole's axis")
+        assertEquals(25.0, axis().y, 1e-9, "on the hole's axis")
+        // A solid the move made wrong, a hole of the top lying in the counterbore's mouth and its shell inside out, is no answer.
+        session.evaluation.bodies.values.forEach { assertEquals(emptyList(), BodyCheck.findings(it), "a sound solid") }
         session.update(FeatureId("F3")) {
             it.copy(definition = (it.definition as ExtrudeFeature).copy(origin = listOf("45 mm", "20 mm", "15 mm")))
         }

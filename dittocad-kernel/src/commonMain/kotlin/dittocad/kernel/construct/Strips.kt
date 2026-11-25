@@ -1,5 +1,8 @@
 package dittocad.kernel.construct
 
+import dittocad.kernel.geometry.Cone
+import dittocad.kernel.geometry.Plane
+import dittocad.kernel.geometry.Surface
 import dittocad.kernel.topology.Body
 import dittocad.kernel.topology.Coedge
 import dittocad.kernel.topology.Edge
@@ -39,8 +42,8 @@ internal object Strips {
 
     /**
      * [face] with the faces it runs on into as one strip, where it is one: across each of its ends the face there that
-     * has four edges too and one side on a face [face] has a side on, as a chamfer's turn round a corner has, and on
-     * across that face's other end. [face] alone where it is no strip or runs on into nothing.
+     * has four edges too, or more where a later face cut across one side, and one side on a face [face] has a side on,
+     * as a chamfer's turn round a corner has, and on across that face's other end. [face] alone where it is no strip or runs on into nothing.
      */
     fun chainOf(body: Body, face: Face): Set<Face> {
         val rails = railsOf(face) { false }.firstOrNull() ?: return setOf(face)
@@ -53,12 +56,29 @@ internal object Strips {
         val beside = body.facesOf
         val sidesOf = { face: Face, end: Edge -> face.edges.filterNot { it === end }.flatMap(beside::getValue).filterNot { it === face } }
         val next = beside.getValue(across).firstOrNull { it !== from }?.takeIf { it !in chain } ?: return chain
-        val uses = next.loops.singleOrNull()?.coedges?.takeIf { it.size == SIDES } ?: return chain
+        // A chamfer piece a later face cut across one side has more edges than four.
+        val uses =
+            next.loops.singleOrNull()?.coedges?.takeIf { it.size == SIDES || (it.size > SIDES && next.surface.chamfers) } ?: return chain
         val round = uses.indexOfFirst { it.edge === across }.let { at -> (uses.drop(at) + uses.take(at)).map { it.edge } }
-        val (rails, far) = listOf(round[1], round.last()) to round[2]
+        val rails = listOf(round[1], round.last())
         val shared = rails.flatMap(beside::getValue).any { it !== next && it in sidesOf(from, across) }
-        return if (shared) onward(body, next, far, chain + next) else chain
+        val far = if (shared) farEnd(next, round, beside) else null
+        return if (far != null) onward(body, next, far, chain + next) else chain
     }
+
+    /**
+     * The end of [next], its edges [round] from the one it was come to across, it runs on across: the one across from
+     * that, or of more, as a piece a later face cut across one side has, the one it meets the next piece along
+     * smoothly, as a chamfer's pieces round a rounded corner meet.
+     */
+    private fun farEnd(next: Face, round: List<Edge>, beside: Map<Edge, List<Face>>): Edge? = round.drop(2).dropLast(1).let { middle ->
+        middle.singleOrNull() ?: middle.singleOrNull { edge ->
+            beside.getValue(edge).any { it !== next && it.surface.chamfers && RoundReading.smooth(next, it, edge) }
+        }
+    }
+
+    /** Whether a chamfer's piece lies on this surface: a flat one along a straight edge, a cone round a rounded corner. */
+    private val Surface.chamfers: Boolean get() = this is Plane || this is Cone
 
     /** How long [edge] is, near enough to tell a strip's sides from its ends. */
     private fun lengthOf(edge: Edge): Double = (edge.end - edge.start) * edge.curve.derivative((edge.start + edge.end) / 2).length

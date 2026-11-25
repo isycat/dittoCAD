@@ -9,6 +9,7 @@ import dittocad.kernel.check.MassProperties
 import dittocad.kernel.check.measureOf
 import dittocad.kernel.construct.BallAnew
 import dittocad.kernel.construct.CarriedFace
+import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.RoundWork
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.construct.Swept
@@ -162,7 +163,7 @@ class Edge internal constructor(
 
     /** Tight bounds, from the edge's ends and the curve's axis extremes within its span. */
     val bounds: Aabb by cached {
-        val extremes = listOf(Vec3.X, Vec3.Y, Vec3.Z).flatMap(::extremes)
+        val extremes = curve.extremes(listOf(Vec3.X, Vec3.Y, Vec3.Z), start, end)
         Aabb.of(listOf(startVertex.position, endVertex.position) + extremes.map(curve::point))
     }
 
@@ -574,6 +575,9 @@ class Body internal constructor(val faces: List<Face>, val motion: Motion?, know
         val strays = faces.flatMap { it.strays.entries }.groupBy({ it.key }, { it.value })
         edges.associateWith { edge -> maxOf(edge.endGap, strays[edge]?.maxOrNull() ?: 0.0) }.filterValues { it > Tolerance.DEFAULT.linear }
     }
+
+    /** Its fillets as read at a tolerance, along curved edges too or not, kept for each of the last few asked ([Rounds]). */
+    internal val roundsRead = KeptAmong<List<Round>>()
 
     /** The solid's volume, surface area and centroid, integrated once however often they are asked for. */
     val properties: MassProperties by cached { MassProperties.of(this) }

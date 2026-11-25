@@ -6,9 +6,9 @@ import dittocad.exchange.step.StepSolid
 import dittocad.kernel.blend.Blends
 import dittocad.kernel.construct.Chamfers
 import dittocad.kernel.construct.Heals
-import dittocad.kernel.construct.Round
 import dittocad.kernel.construct.Rounds
 import dittocad.kernel.diagnostics.Outcome
+import dittocad.kernel.geometry.Sphere
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Body
@@ -16,6 +16,7 @@ import dittocad.kernel.topology.Containment
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.FaceName
+import dittocad.kernel.topology.Vertex
 import dittocad.kernel.topology.interiorPoints
 import dittocad.kernel.topology.locate
 import dittocad.kernel.topology.over
@@ -97,9 +98,9 @@ private class Blend(
      */
     fun liesOver(under: Blend): Boolean = sideFaces.any { it in under.faces } && faces.none { it in under.sideFaces }
 
-    /** [body] with it off, sharp where it was, [rounds] the fillets of [body] as read. */
-    fun off(body: Body, tolerance: Tolerance, rounds: () -> List<Round>): Body? = when (shape) {
-        BlendShape.FILLET -> Rounds.remove(body, faces, tolerance, rounds())
+    /** [body] with it off, sharp where it was. */
+    fun off(body: Body, tolerance: Tolerance): Body? = when (shape) {
+        BlendShape.FILLET -> Rounds.remove(body, faces, tolerance)
         BlendShape.CHAMFER -> Heals.deleteFaces(body, faces, tolerance)
     }.let { (it as? Outcome.Done)?.value }
 
@@ -120,8 +121,8 @@ private class Blend(
  * The blends of [body]: its chains of fillets, and its chamfers cut the one distance back on either side; with why
  * either could not be read, where it could not.
  */
-private fun blendsOf(body: Body, near: Double, tolerance: Tolerance, read: (Body) -> List<Round>): Pair<List<Blend>, List<String>> {
-    val rounds = tried { read(body) }
+private fun blendsOf(body: Body, near: Double, tolerance: Tolerance): Pair<List<Blend>, List<String>> {
+    val rounds = tried { Rounds.withSwept(body, tolerance) }
     val cuts = tried { Chamfers.of(body, tolerance) }
     val fillets = rounds.value.orEmpty().groupBy { it.chain + it.face }.map { (faces, chain) ->
         Blend(faces, chain.map { it.sides }, BlendShape.FILLET, chain.first().radius)
@@ -142,9 +143,9 @@ private fun blendsOf(body: Body, near: Double, tolerance: Tolerance, read: (Body
  * [body] with [blend] off, where it of its size on the edges it blended makes [body] again: every face where one lay,
  * and the same volume; else null.
  */
-private fun peeled(body: Body, blend: Blend, near: Double, tolerance: Tolerance, read: (Body) -> List<Round>): Tried<Body> = tried {
+private fun peeled(body: Body, blend: Blend, near: Double, tolerance: Tolerance): Tried<Body> = tried {
     blendFacesWorked += body.faces.size
-    val sharp = blend.off(body, tolerance) { read(body) }
+    val sharp = blend.off(body, tolerance)
     val again = sharp?.let { blend.on(it, sizeOf(blend.size, near), tolerance) }
     sharp.takeIf { again != null && sameSolid(body, again, near) }
 }
@@ -163,7 +164,8 @@ private fun sameSolid(read: Body, made: Body, near: Double): Boolean = cornersOn
  * For each face of [read], the face of [made] that lies where it does, within [near]; null for one none does. The face
  * of its own name is asked first, on its surface where one of its edges runs. Any other lies where it does on the same
  * surface and holding a point inside it, or, as a file writes a fillet as a fitted patch where one made here is a torus,
- * holding each of the points inside it a face is first asked about ([interiorPoints]).
+ * holding each of the points inside it a face is first asked about ([interiorPoints]); within [BALL_FIT] where either is
+ * a ball, as a file fits a patch to a ball corner.
  */
 private fun facesMatched(read: Body, made: Body, near: Double): Map<FaceName, FaceName?> {
     val tolerance = Tolerance(linear = near, angular = near / maxOf((read.bounds.max - read.bounds.min).length, 1.0))
@@ -182,18 +184,45 @@ private fun elsewhere(face: Face, made: Body, tolerance: Tolerance): Face? {
     val inside = face.interiorPoints().take(POINTS_ASKED).takeIf { it.isNotEmpty() } ?: return null
     val holds = { other: Face, p: Vec3 -> other.bounds.contains(p, tolerance.linear) && other.locate(p, tolerance) != Containment.OUTSIDE }
     return made.faces.firstOrNull { other ->
-        other.surface.coincidesWith(face.surface, tolerance, inside.first()) &&
+        other.bounds.contains(inside.first(), tolerance.linear) &&
+            other.surface.coincidesWith(face.surface, tolerance, inside.first()) &&
             holds(other, inside.first())
     }
-        ?: made.faces.firstOrNull { other ->
-            inside.all { p -> abs(other.surface.signedDistance(p)) <= tolerance.linear && holds(other, p) }
+        ?: inside.first().let { first ->
+            val on = { other: Face, p: Vec3 ->
+                val within = if (face.surface is Sphere || other.surface is Sphere) maxOf(BALL_FIT, tolerance.linear) else tolerance.linear
+                other.bounds.contains(p, within) && abs(other.surface.signedDistance(p)) <= within && holds(other, p)
+            }
+            // A face the other draws in pieces, as a file splits a blend along a split edge, lies on them together.
+            made.faces.firstOrNull { other -> on(other, first) }
+                ?.takeIf { inside.all { p -> made.faces.any { other -> on(other, p) } } }
         }
 }
 
-/** Whether each corner of [each] lies within [near] of an edge of [of]. */
-private fun cornersOn(each: Body, of: Body, near: Double): Boolean = each.vertices.all { corner ->
-    of.edges.any { edge -> edge.bounds.contains(corner.position, near) && edge.distanceTo(corner.position) <= near }
+/**
+ * Whether each corner of [each] lies within [near] of an edge of [of], or is one point that the other draws as an edge
+ * ([pointEdges]): one that ends such an edge of [each] or lies at both ends of one of [of].
+ */
+private fun cornersOn(each: Body, of: Body, near: Double): Boolean {
+    val drawn by lazy { pointEdges(each, of).flatMap { listOf(it.startVertex, it.endVertex) }.toSet() }
+    val drawnThere by lazy { pointEdges(of, each) }
+    return each.vertices.all { corner ->
+        of.edges.any { edge -> edge.bounds.contains(corner.position, near) && edge.distanceTo(corner.position) <= near } ||
+            corner in drawn ||
+            drawnThere.any { edge -> edge.bothEndsNear(corner) }
+    }
 }
+
+/**
+ * The edges of [each] spanning no more than [POINT_EDGE] whose two ends both lie within [POINT_EDGE] of one corner of
+ * [of]: where a ball is pinned to touch a face at one point, a file may draw that point as a short edge.
+ */
+private fun pointEdges(each: Body, of: Body): List<Edge> = each.edges
+    .filter { (it.bounds.max - it.bounds.min).length <= POINT_EDGE }
+    .filter { edge -> of.vertices.any(edge::bothEndsNear) }
+
+private fun Edge.bothEndsNear(corner: Vertex): Boolean =
+    listOf(startVertex, endVertex).all { it.position.distanceTo(corner.position) <= POINT_EDGE }
 
 /** How far [p] lies from [this] edge, within its ends. */
 private fun Edge.distanceTo(p: Vec3): Double {
@@ -222,18 +251,12 @@ private class Lifting(
     // The blends not tried, the work this solid may take spent first.
     private val untried = LinkedHashSet<Blend>()
 
-    // The fillets of the last solid read: each blend tried on one solid, as each failing to come off is, reads it once.
-    private var lastRead: Pair<Body, List<Round>>? = null
-
-    private fun roundsOf(body: Body): List<Round> =
-        lastRead?.takeIf { it.first === body }?.second ?: Rounds.withSwept(body, tolerance).also { lastRead = body to it }
-
     /**
      * The part with the solid's blends features where they can be, the faces of those left on it, and why each the
      * engine failed on, or whose sharp solid a file cannot hold, stays; null where nothing comes off and nothing failed.
      */
     fun lifted(): BlendsAsFeatures? {
-        val (found, unread) = blendsOf(solid.body, near, tolerance, ::roundsOf)
+        val (found, unread) = blendsOf(solid.body, near, tolerance)
         val blends = underFirst(found)
         val (steps, failed) = peeling(solid.body, blends.asReversed(), blends.asReversed(), emptyList(), emptyMap())
         // The most that come off, in the order they came off, whose sharp solid a file holds: the rest stay on the solid.
@@ -274,7 +297,7 @@ private class Lifting(
             val on = now.lastOrNull()?.second ?: body
             val spent = worked >= budget
             if (spent && !blocked) untried += blend
-            val peeled = if (blocked || spent) null else peeled(on, blend, near, tolerance, ::roundsOf).also { worked += on.faces.size }
+            val peeled = if (blocked || spent) null else peeled(on, blend, near, tolerance).also { worked += on.faces.size }
             peeled?.value?.let { now + (blend to it) to failing } ?: (now to (peeled?.failed?.let { failing + (blend to it) } ?: failing))
         }
         if (now.isEmpty()) return steps to failing
@@ -383,6 +406,13 @@ private fun freeName(base: String, taken: Collection<String>): String =
     generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in taken }
 
 private const val MOST_PLACES = 9
+
+// How long a file's edge may be and still draw one point a blend touches a face at: a pinned ball's touch, as a file
+// approximates it, spreads over a few hundredths of a millimetre.
+private const val POINT_EDGE = 0.05
+
+// How far a file's fitted patch may lie from a ball a blend's corner is made of: files fit ball corners to a few micrometres.
+private const val BALL_FIT = 0.005
 private const val TEN = 10.0
 
 // How many points inside a face are asked to lie on another written another way: the middles and thirds of its chords.

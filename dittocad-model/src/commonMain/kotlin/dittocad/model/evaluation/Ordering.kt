@@ -80,11 +80,11 @@ internal val Feature.scope: TargetScope? get() = definition.targets
 internal val Feature.cutting: Cutting? get() = (definition as? ConstructionFeature)?.cutting
 
 /**
- * Whether the feature takes a place in the order: a sketch is solved and construction geometry placed before any
- * feature applies, but for a plane on a face and a cutting plane.
+ * Whether the feature takes a place in the order: a sketch is solved before any feature applies. Construction geometry
+ * takes one as everything else does, where links may hold it once what they reach is made (Model: links).
  */
 internal val Feature.takesAPlace: Boolean
-    get() = definition !is SketchFeature && (definition !is ConstructionFeature || planeOn != null || cutting != null)
+    get() = definition !is SketchFeature
 
 /** The face a construction plane lies on or a construction line lies along the axis of, where it is linked to one. */
 internal val Feature.planeOn: FaceLink? get() = (definition as? ConstructionFeature)?.datum?.lyingOn

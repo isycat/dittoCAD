@@ -9,6 +9,7 @@ import dittocad.kernel.diagnostics.tried
 import dittocad.kernel.geometry.ConicalSpiral
 import dittocad.kernel.geometry.ContactCurve
 import dittocad.kernel.geometry.Curve
+import dittocad.kernel.geometry.Cylinder
 import dittocad.kernel.geometry.IntersectionCurve
 import dittocad.kernel.geometry.Pipe
 import dittocad.kernel.geometry.Ruled
@@ -26,6 +27,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Edge
 import dittocad.kernel.topology.Face
 import dittocad.kernel.topology.Vertex
+import dittocad.numbers.Message
 import kotlin.math.PI
 
 /**
@@ -114,6 +116,7 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
     }
     val z = faces.single { it !== ending.first && it !== ending.second }
     val smooth = smoothInto(z, vertex, ending, tolerance)
+    if (smooth != null) requireNarrowerThanRound(vertex, ending, z, tolerance)
     val between = { a: Face, b: Face -> between(turns, a, b) }
     val near = vertex.position
     // Where the face it runs on into does not cut it off, the blend runs out along the edge it runs on into, if it can,
@@ -139,6 +142,32 @@ private fun Corners.thirdFaceEnd(vertex: Vertex, ending: Ending, turns: List<Tur
         contacts = ends.mapKeys { (face, _) -> ending.edge to face },
         links = mapOf(z to listOf(cap)),
         blendEnds = mapOf(ending.edge to listOf(cap)),
+    )
+}
+
+/**
+ * A fillet that runs on smoothly into a round [z] no wider than itself, turning the way the round does, cannot end there:
+ * its ball would have to be cut by a cylinder it fits inside, and ends only by rolling over the round with it, as a
+ * fillet of the round's edge too does ([Pinned]). Said at once, with that edge to pick.
+ */
+private fun requireNarrowerThanRound(vertex: Vertex, ending: Ending, z: Face, tolerance: Tolerance) {
+    val round = z.surface as? Cylinder ?: return
+    if (ending.flat || round.radius > ending.size + tolerance.linear) return
+    // The ball fits inside the round where the blend turns the way the round does: both take from the body, or both add.
+    val off = (vertex.position - round.frame.origin).let { it - round.frame.z * (it dot round.frame.z) }
+    val convex = (z.normalAt(vertex.position) dot off) > 0.0
+    val nearest = ending.surface.point(ending.surface.parameters(vertex.position))
+    val takes = ((nearest - vertex.position) dot ending.first.normalAt(vertex.position)) < 0.0
+    if (convex != takes) return
+    fail(
+        FailureKind.INVALID_INPUT,
+        Message.say(
+            "the fillet runs on into a round of {}, no wider than the fillet, and cannot end there",
+            Message.Size.Length(round.radius),
+        ),
+        listOf(vertex.position),
+        listOf(z.name),
+        Message.of("pick the round's edge with it, or use a smaller radius"),
     )
 }
 

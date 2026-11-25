@@ -62,6 +62,14 @@ object CheckWork {
     /** How many faces have had the area their loops bound worked out in full, to see that they bound some. */
     var areas: Long = 0L
         internal set
+
+    /** How many faces have had their own check made: their edges against their surface, their boundary and its area. */
+    var faces: Long = 0L
+        internal set
+
+    /** How many shells have been asked which way they face, a ray cast through the solid from one of their faces. */
+    var shells: Long = 0L
+        internal set
 }
 
 /** Structural and geometric checks every solid must pass. An empty list means the body is a valid closed solid. */
@@ -233,15 +241,74 @@ object BodyCheck {
         worked: (Body) -> Tolerance,
     ): List<Finding> {
         if (body.isEmpty) return emptyList()
+        val kept = Kept.of(body, before)
         // A resolution worked out of the fit gauges every face's edges: handed out with the rest of each face's own check.
-        val alone = lazy { handedOut(body, tasks) }
+        val alone = lazy { handedOut(body, tasks, kept) }
         if (gaugedFirst) alone.value
         val tolerance = worked(body)
-        return body.checked(tolerance, crossings) { checked(body, alone.value, crossings, tolerance, tasks, before) }
+        // What is found where the solid was changed alone is not all a check of it finds: it is not kept as that.
+        if (kept.faces.isNotEmpty()) return checked(body, alone.value, crossings, tolerance, tasks, kept)
+        return body.checked(tolerance, crossings) { checked(body, alone.value, crossings, tolerance, tasks, kept) }
     }
 
-    /** What each face of [body] alone is, handed to [tasks] face by face. */
-    private fun handedOut(body: Body, tasks: Tasks): List<Alone> = tasks.all(body.faces.map { face -> { face.alone } })
+    /** What each face of [body] alone is, but those it [kept], handed to [tasks] face by face. */
+    private fun handedOut(body: Body, tasks: Tasks, kept: Kept): List<Alone> =
+        tasks.all(body.faces.filterNot { it in kept.faces }.map { face -> { face.alone } })
+
+    /**
+     * What a solid made from others, [before], kept of them as it was: the very [faces] of one of them, whose own check finds of the
+     * new solid what it found of that one, so nothing new; and whether each of its shells [faces the same way] as the
+     * one it came from, holding such a face. Edges used once each way tie a shell's faces to turn as one: a shell
+     * holding a face as it was, turned as it was, faces out where the shell that face came from did. A shell is asked
+     * so where the solid it came from has as many shells, as voids in it stay voids.
+     */
+    private class Kept(val before: List<Body>, val faces: Set<Face>, val facesTheSameWay: Boolean) {
+        /**
+         * The faces of [body] whose edges may cross where those of the face it came from did not: each but those kept
+         * with every face beside them kept too. Whether two edges of a face cross turns on the face and on the faces
+         * along its edges ([EdgeCrossings]); kept with them, it is as it was.
+         */
+        fun changedBeside(body: Body): List<Face> = if (faces.isEmpty()) {
+            body.faces
+        } else {
+            val across = body.facesOf
+            body.faces.filterNot { face -> face in faces && face.edges.all { edge -> across.getValue(edge).all { it in faces } } }
+        }
+
+        companion object {
+            fun of(result: Body, operands: List<Body>): Kept {
+                val nothing = Kept(operands, emptySet(), facesTheSameWay = false)
+                if (operands.isEmpty()) return nothing
+                // A face made again on the same surface, the same way round, with the same loops, is the face as it was.
+                // Faces and edges are each equal to themselves alone: a face is looked for among those of its first edge.
+                val whole = HashMap<Face, Body>()
+                val from = HashMap<Edge, MutableList<Pair<Face, Body>>>()
+                operands.forEach { operand ->
+                    operand.faces.forEach { face ->
+                        val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
+                        if (first == null) whole[face] = operand else from.getOrPut(first) { ArrayList(2) } += face to operand
+                    }
+                }
+                val source = { face: Face ->
+                    val first = face.loops.firstOrNull()?.coedges?.firstOrNull()?.edge
+                    if (first == null) {
+                        whole[face]
+                    } else {
+                        from[first]?.firstOrNull { (old, _) ->
+                            old === face || (old.surface === face.surface && old.forward == face.forward && old.loops == face.loops)
+                        }?.second
+                    }
+                }
+                val sources = HashMap<Face, Body>()
+                result.faces.forEach { face -> source(face)?.let { sources[face] = it } }
+                if (sources.isEmpty()) return nothing
+                val sameWay = result.shells.all { shell ->
+                    shell.firstNotNullOfOrNull { sources[it] }?.let { it.shells.size == result.shells.size } == true
+                }
+                return Kept(operands, sources.keys, sameWay)
+            }
+        }
+    }
 
     private fun checked(
         body: Body,
@@ -249,25 +316,27 @@ object BodyCheck {
         crossings: Boolean,
         tolerance: Tolerance,
         tasks: Tasks,
-        before: List<Body> = emptyList(),
+        kept: Kept = Kept.of(body, emptyList()),
     ): List<Finding> {
         CheckWork.solids += 1
-        return closedLoops(body) +
+        val found = closedLoops(body) +
             edgeUses(body, tolerance) +
             alone.flatMap { offEdges(it.face, it.strays, tolerance) } +
             alone.mapNotNull { it.crossing } +
             alone.mapNotNull { noArea(it.face, it.area, tolerance) } +
             (
                 if (crossings) {
-                    body.faces.mapNotNull {
-                        it.loopsApart(tolerance) { loopsApart(it, tolerance, before) }
-                    } + crossedEdges(body, tolerance, tasks, before)
+                    body.faces.filterNot { it in kept.faces }.mapNotNull {
+                        it.loopsApart(tolerance) { loopsApart(it, tolerance, kept.before) }
+                    } + crossedEdges(body, tolerance, tasks, kept)
                 } else {
                     emptyList()
                 }
                 ) +
-            euler(body) +
-            orientation(body, tolerance)
+            euler(body)
+        // A shell holding a face kept as it was faces as the one it came from did only where its faces are sound: a face
+        // whose loops lie wrong throws the ray that tells which way a shell faces, as an inside-out shell shows.
+        return found + if (kept.facesTheSameWay && found.isEmpty()) emptyList() else orientation(body, tolerance)
     }
 
     /**
@@ -276,7 +345,10 @@ object BodyCheck {
      */
     internal class Alone(val face: Face, val strays: Map<Edge, Double>, val crossing: Finding?, val area: Double?)
 
-    internal fun alone(face: Face): Alone = Alone(face, face.strays, simpleBoundary(face), boundedArea(face))
+    internal fun alone(face: Face): Alone {
+        CheckWork.faces++
+        return Alone(face, face.strays, simpleBoundary(face), boundedArea(face))
+    }
 
     private fun closedLoops(body: Body): List<Finding> = body.faces.flatMap { face ->
         face.loops.flatMap { loop ->
@@ -345,8 +417,8 @@ object BodyCheck {
      * with the face they cross on and the faces beside it along the two. The faces are asked through [tasks], side by
      * side where the platform can: a solid of many curved edges, as a file's, is most of its reading in this.
      */
-    private fun crossedEdges(body: Body, tolerance: Tolerance, tasks: Tasks, before: List<Body>): List<Finding> = listOfNotNull(
-        EdgeCrossings(tolerance).of(body, tasks = tasks.takeIf { it !== Tasks.ONE_BY_ONE }, before = before)?.let { met ->
+    private fun crossedEdges(body: Body, tolerance: Tolerance, tasks: Tasks, kept: Kept): List<Finding> = listOfNotNull(
+        EdgeCrossings(tolerance).of(body, kept.changedBeside(body), tasks.takeIf { it !== Tasks.ONE_BY_ONE }, kept.before)?.let { met ->
             val beside = met.walls.joinToString(" and ") { it.name.value }
             Finding(
                 "two edges of ${met.on.name} cross: the faces beside it there, $beside, pass through each other",
@@ -520,7 +592,10 @@ object BodyCheck {
      */
     private fun orientation(body: Body, tolerance: Tolerance): List<Finding> {
         val alone = body.shells.takeIf { it.size > 1 }?.map(::Body)
-        val shells = body.shells.mapIndexed { index, shell -> shell to (alone?.get(index) ?: body).outwardSample(shell, tolerance) }
+        val shells = body.shells.mapIndexed { index, shell ->
+            CheckWork.shells++
+            shell to (alone?.get(index) ?: body).outwardSample(shell, tolerance)
+        }
         if (shells.any { it.second == null }) return volume(body)
         return shells.mapIndexedNotNull { index, (shell, sample) ->
             val (at, outward) = checkNotNull(sample)

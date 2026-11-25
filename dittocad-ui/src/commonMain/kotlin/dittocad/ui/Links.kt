@@ -32,6 +32,7 @@ import dittocad.model.document.SnapLink
 import dittocad.model.document.snapLinksOf
 import dittocad.model.evaluation.frozenOf
 import dittocad.model.evaluation.linksOf
+import dittocad.model.evaluation.notHolding
 import dittocad.model.evaluation.relinking
 import dittocad.model.evaluation.unlinking
 
@@ -94,6 +95,15 @@ fun SnapLinkRows(session: Session, links: List<SnapLink>) = links.forEach { link
         Text(session.describe(link), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(start = 6.dp))
         UnlinkButton { session.unlinkSnap(link) }
     }
+    // A part that cannot hold says so here, with why; it holds again once what it is tied to is back.
+    session.resultOf(link.to.part).evaluation.let { link.notHolding(it.bodies, it.datums) }?.let { problem ->
+        Text(
+            "Not holding: ${problem.message}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(start = 6.dp).testTag(LINK_NOT_HOLDING),
+        )
+    }
     // A link at a distance, as a face held off another, keeps that distance, typed here.
     if (link.offset.isNotBlank()) {
         val check = expressionCheck(session.evaluation.parameters.inScope, Dimension.LENGTH)
@@ -114,6 +124,9 @@ fun SnapLinksSection(session: Session, part: PartId, owner: HandleOwner) {
 
 /** Marks each row of a link made by snapping. */
 const val SNAP_LINK_ROW = "snap-link-row"
+
+/** Marks the line under a link's row that says it cannot hold, and why. */
+const val LINK_NOT_HOLDING = "link-not-holding"
 
 /**
  * A row of an inspector, [label] before the sketch [sketch]'s name as a link that opens it, where a choice's pill stands

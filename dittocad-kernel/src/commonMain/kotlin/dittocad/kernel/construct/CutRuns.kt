@@ -2,6 +2,7 @@ package dittocad.kernel.construct
 
 import dittocad.kernel.boolean.Booleans
 import dittocad.kernel.geometry.Circle
+import dittocad.kernel.geometry.Line
 import dittocad.kernel.geometry.Plane
 import dittocad.kernel.geometry.Tolerance
 import dittocad.kernel.math.Frame
@@ -37,6 +38,22 @@ internal object CutRuns {
     fun of(body: Body, rounds: List<Round>, closing: Set<FaceName>, tolerance: Tolerance): Cut? {
         val run = Run.of(body, closing, tolerance) ?: return null
         val cutter = run.besideOf(rounds)?.let { beside -> cutterOf(run, beside, rounds.first().radius, tolerance) } ?: return null
+        return cut(body, run, cutter, closing, tolerance)
+    }
+
+    /**
+     * The cut run of the strip [closing] off [body], a chamfer with the turns it takes round corners: its pieces whose
+     * one side face is the one face every piece has for a side, the other a face that would have to be cut back, not
+     * carried on, to meet it ([carriesOn]). Null where it has no such run, or the run is not one this way takes off.
+     */
+    fun ofStrip(body: Body, closing: Set<FaceName>, tolerance: Tolerance): Cut? {
+        val run = Run.ofStrip(body, closing, tolerance) ?: return null
+        val cutter = run.besideOfStrip()?.let { beside -> cutterOf(run, beside, run.width(), tolerance) } ?: return null
+        return cut(body, run, cutter, closing, tolerance)
+    }
+
+    /** [body] with [cutter] taken off, and what is left of [closing] and of the run to close with it. */
+    private fun cut(body: Body, run: Run, cutter: Body, closing: Set<FaceName>, tolerance: Tolerance): Cut? {
         val cut = Booleans.subtract(body.withoutPointEdges(run.worked.linear), cutter, tolerance).orNull() ?: return null
         val named = named(cut, body)
         // What is left of the run, as a file's fitted fillet strays past the faces it rounded, closes with the rest.
@@ -75,7 +92,48 @@ internal object CutRuns {
             return beside.filterNotNull().takeIf { faces -> faces.size == beside.size && faces.all { it.surface is Plane } }
         }
 
+        /**
+         * The faces the strip's pieces next to the run carry on to meet [rounded], other than it: they stand beside the
+         * run, and stay. Null where one is not flat.
+         */
+        fun besideOfStrip(): List<Face>? {
+            val next = pieces.flatMap { piece -> piece.edges.flatMap { users[it].orEmpty() } }
+                .filter { it.name in closing && it !in pieces }.distinct()
+            val beside = next.flatMap { piece ->
+                sidesOf(piece, users, closing, worked).filter { (edge, face) -> carriesOn(edge, face, rounded) }
+            }
+                .map { it.second }.filter { it !== rounded }.distinct()
+            return beside.takeIf { faces -> faces.isNotEmpty() && faces.all { it.surface is Plane } }
+        }
+
+        /** How far across from its rail the widest piece of the run reaches. */
+        fun width(): Double = rails.maxOf { (piece, railed) ->
+            val line = railed.first()
+            val (from, to) = line.startVertex.position to line.endVertex.position
+            val way = (to - from).normalized()
+            piece.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
+                .maxOf { point -> ((point - from) - way * ((point - from) dot way)).length }
+        }
+
         companion object {
+            /**
+             * The run of the strip [closing] on [body]: the face every piece has for a side, flat, and the pieces whose
+             * other sides are all faces that would have to be cut back to meet it; null where there is no such face or run.
+             */
+            fun ofStrip(body: Body, closing: Set<FaceName>, tolerance: Tolerance): Run? {
+                val users = facesOfEdges(body)
+                val worked = tolerance.copy(linear = maxOf(tolerance.over(body).linear, body.fit))
+                val pieces = body.faces.filter { it.name in closing }
+                val sides = pieces.associateWith { sidesOf(it, users, closing, worked) }
+                val rounded =
+                    sides.values.map { railed -> railed.map { it.second }.toSet() }.reduceOrNull { all, next -> all intersect next }
+                        ?.singleOrNull()?.takeIf { it.surface is Plane } ?: return null
+                val rails = sides.filterValues { railed ->
+                    railed.none { (edge, face) -> face !== rounded && carriesOn(edge, face, rounded) }
+                }.mapValues { (_, railed) -> railed.filter { it.second === rounded }.map { it.first } }
+                return rails.takeIf { it.isNotEmpty() && it.size < pieces.size }?.let { Run(body, closing, users, worked, it, rounded) }
+            }
+
             /** The run of [closing] on [body]; null where it has none, or its pieces round more than one face, or one not flat. */
             fun of(body: Body, closing: Set<FaceName>, tolerance: Tolerance): Run? {
                 val users = facesOfEdges(body)
@@ -100,20 +158,53 @@ internal object CutRuns {
         return spaces.reduce { all, next -> Booleans.union(all, next, tolerance).orNull() ?: return null }
     }
 
-    /** The space [piece] of the [run] comes off by ([cutterOf]); null where it has none. */
+    /**
+     * The space [piece] of the [run] comes off by ([cutterOf]), on into each piece beside it that stays as far as its
+     * middle; null where it has none.
+     */
     private fun spaceOf(run: Run, piece: Face, beside: List<Face>, radius: Double, tolerance: Tolerance): Body? {
-        val reach = run.body.bounds.size.length * REACH
-        val railed = run.rails.getValue(piece)
         val ends = endsOf(piece, run.users, run.closing, run.pieces) ?: return null
-        val past = pastRail(piece, railed, run.rounded, radius) ?: return null
-        val halves = listOf(outward(run.rounded, railed.first().midpoint)) +
-            beside.map { wall -> outward(wall, wall.edges.first().midpoint) } + ends + past
-        val blocks = halves.mapIndexed { index, half -> half(half, run.body.bounds.center, reach, "${piece.name.value}~$index", tolerance) }
+        val over = Over(piece, run.rails.getValue(piece), ends.map { it.section }, "")
+        val own = blockOf(run, over, beside, radius, tolerance) ?: return null
+        return ends.filter { it.into != null }.foldIndexed(own as Body?) { index, space, end ->
+            val (next, middle) = end.into ?: return@foldIndexed space
+            val rails = next.edges.filter { edge -> run.users[edge].orEmpty().any { it === run.rounded } }
+            val onward = rails.takeIf { it.isNotEmpty() }?.let { railed ->
+                blockOf(run, Over(next, railed, listOf(end.section.reversed(), middle), "~on$index"), beside, radius, tolerance)
+            }
+            space?.let { onward?.let { Booleans.union(space, onward, tolerance).orNull() } }
+        }
+    }
+
+    /**
+     * The block over [run]'s rounded face, on the open side of the faces [beside] it, within the ends of [over] and past
+     * its piece's rails; null where there is none.
+     */
+    private fun blockOf(run: Run, over: Over, beside: List<Face>, radius: Double, tolerance: Tolerance): Body? {
+        val reach = run.body.bounds.size.length * REACH
+        val past = pastRail(over.piece, over.rails, run.rounded, radius) ?: return null
+        val halves = listOf(outward(run.rounded, over.rails.first().midpoint)) +
+            beside.map { wall -> outward(wall, wall.edges.first().midpoint) } + over.ends + past
+        val blocks = halves.mapIndexed { index, half ->
+            half(half, run.body.bounds.center, reach, "${over.piece.name.value}${over.named}~$index", tolerance)
+        }
         return blocks.reduce { space, next -> space?.let { next?.let { Booleans.intersect(space, next, tolerance).orNull() } } }
     }
 
+    /** A [piece] with its [rails], between [ends], cut off under a name ending [named]. */
+    private class Over(val piece: Face, val rails: List<Edge>, val ends: List<Half>, val named: String)
+
     /** A half of space: a plane through [at] and the side [normal] points to. */
-    private class Half(val at: Vec3, val normal: Vec3)
+    private class Half(val at: Vec3, val normal: Vec3) {
+        /** The other half, beyond the same plane. */
+        fun reversed(): Half = Half(at, -normal)
+    }
+
+    /**
+     * An end of a piece of a run: the [section] across it that holds the piece, and where the piece beside it there
+     * stays, that piece and the half from its [into] middle back to the section.
+     */
+    private class End(val section: Half, val into: Pair<Face, Half>?)
 
     /** The edges along which [piece] runs smoothly into a face outside [closing], each with that face: none a point. */
     private fun railsOf(piece: Face, users: Map<Edge, List<Face>>, closing: Set<FaceName>, tolerance: Tolerance): List<Pair<Edge, Face>> =
@@ -124,31 +215,66 @@ internal object CutRuns {
             }?.let { edge to it }
         }
 
+    /** The edges of [piece] along a face outside [closing], each with that face: none a point. */
+    private fun sidesOf(piece: Face, users: Map<Edge, List<Face>>, closing: Set<FaceName>, tolerance: Tolerance): List<Pair<Edge, Face>> =
+        piece.edges.filter { it.bounds.size.length > tolerance.linear }.mapNotNull { edge ->
+            users[edge].orEmpty().firstOrNull { it !== piece && it.name !in closing }?.let { edge to it }
+        }
+
+    /**
+     * Whether [face], along [edge], carries on to meet the flat face [rounded] where the strip between them goes: the
+     * line where its plane there meets [rounded]'s lies off the face, past [edge], not across the face itself, which would
+     * have to be cut back to it. A face whose plane there does not meet [rounded]'s does not.
+     */
+    private fun carriesOn(edge: Edge, face: Face, rounded: Face): Boolean {
+        val plane = rounded.surface as? Plane ?: return false
+        val at = edge.midpoint
+        val (normal, flat) = face.normalAt(at) to plane.frame.z
+        val along = normal cross flat
+        if (along.length == 0.0) return false
+        // Where the two planes meet nearest [at]: the point on both and on the plane through [at] square to their line.
+        val meet =
+            (
+                (flat cross along) * (normal dot at) + (along cross normal) * (flat dot plane.frame.origin) +
+                    (normal cross flat) * (along dot at)
+                ) /
+                (normal dot (flat cross along))
+        val use = face.loops.flatMap { it.coedges }.firstOrNull { it.edge === edge } ?: return false
+        val way = edge.curve.derivative((edge.start + edge.end) / 2) * if (use.forward) 1.0 else -1.0
+        // Into the face from [edge], as its loops run round it.
+        val into = normal cross way
+        return ((meet - at) dot into) < 0.0
+    }
+
     /** The side of [face], flat, it faces out to, through [at]. */
     private fun outward(face: Face, at: Vec3): Half = Half(at, face.normalAt(at))
 
     /**
-     * The sides of [piece]'s ends that hold it: each end a section of the fillet across it, an arc it shares with the next
+     * The sides of [piece]'s ends that hold it: each end a section of the fillet or chamfer across it, an arc or a line it shares with the next
      * piece of [closing], or where that piece is no piece of the [run], the middle of it; null where an end is none.
      */
-    private fun endsOf(piece: Face, users: Map<Edge, List<Face>>, closing: Set<FaceName>, run: Set<Face>): List<Half>? {
+    private fun endsOf(piece: Face, users: Map<Edge, List<Face>>, closing: Set<FaceName>, run: Set<Face>): List<End>? {
         val inside = piece.edges.map { it.midpoint }.reduce(Vec3::plus) / piece.edges.size.toDouble()
         val sections = piece.edges.mapNotNull { edge ->
             users[edge].orEmpty().firstOrNull { it !== piece && it.name in closing }?.let { edge to it }
         }
         if (sections.size != 2) return null
         return sections.map { (edge, next) ->
-            val circle = edge.curve as? Circle ?: return null
-            val normal = circle.frame.z.normalized().let { if (((inside - circle.frame.origin) dot it) >= 0.0) it else -it }
+            // A fillet's section is an arc square to its spine, a chamfer's a line across it.
+            val (origin, axis) = when (val curve = edge.curve) {
+                is Circle -> curve.frame.origin to curve.frame.z
+                is Line -> edge.midpoint to (curve.direction cross piece.normalAt(edge.midpoint))
+                else -> return null
+            }
+            val normal = axis.normalized().let { if (((inside - origin) dot it) >= 0.0) it else -it }
             // Where the run ends on a piece that stays, the cut goes on to the middle of that piece, across it: a cut
             // along the section it shares with the run would lie on their edge.
-            val into = if (next in run) {
-                0.0
-            } else {
-                next.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
-                    .maxOf { -((it - circle.frame.origin) dot normal) } / 2
+            val into = next.takeIf { it !in run }?.let {
+                val middle = next.edges.flatMap { listOf(it.startVertex.position, it.endVertex.position) }
+                    .maxOf { -((it - origin) dot normal) } / 2
+                next to Half(origin - normal * middle, normal)
             }
-            Half(circle.frame.origin - normal * into, normal)
+            End(Half(origin, normal), into)
         }
     }
 

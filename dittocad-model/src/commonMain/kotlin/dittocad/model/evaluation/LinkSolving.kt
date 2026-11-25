@@ -267,14 +267,14 @@ internal class LinkSolver(
             feature.meeting(links, reachedAmong(around, feature.element), solving.writes)
                 .takeIf { it.links.isNotEmpty() && it.feature == feature && it.parameters.isEmpty() }?.let { met[feature.id] = it }
         }
-        links.map { "${it.reached(around, parameters)?.first}" }
+        links.map { "${it.reached(around, parameters, datums)?.first}" }
     } + elements.flatMap { element ->
         val links = solving.elements[element.id].orEmpty()
         if (links.isNotEmpty()) {
             placeMeeting(element, links, reachedAmong(around, element.parent), solving.writes)
                 .takeIf { (now, used) -> used.isNotEmpty() && now == element }?.let { placedMet[element.id] = it }
         }
-        links.map { "${it.reached(around, parameters)?.first}" }
+        links.map { "${it.reached(around, parameters, datums)?.first}" }
     }
 
     /**
@@ -413,9 +413,10 @@ internal class RunSoFar(
  */
 internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: Notation): Met = parametersSetBy(
     this,
-    links.fold(Met(this, emptyList())) { met, link ->
+    links.sortedBy { !it.holdsRotation }.fold(Met(this, emptyList())) { met, link ->
         (
             met.feature.sizeSolved(link, reached, writes) ?: met.feature.faceMoveSolved(link, reached, writes)
+                ?: met.feature.rotationSolved(link, reached, writes)
                 ?: met.feature.locationSolved(link, reached, writes)
                 ?: met.feature.faceLocationSolved(link, reached, writes)
             )?.let { Met(it, met.links + link) } ?: met
@@ -434,7 +435,7 @@ internal fun Feature.meeting(links: List<SnapLink>, reached: RunSoFar, writes: N
 private fun Feature.sizeSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
     val extrude = (definition as? ExtrudeFeature)?.takeIf { link.holdsOneOf(this) } ?: return null
     val motion = ownMotion(reached) ?: return null
-    val (place, standingOff) = link.reached(reached.bodies, reached.parameters) ?: return null
+    val (place, standingOff) = link.reached(reached.bodies, reached.parameters, reached.datums) ?: return null
     // What its sizes move is carried by its own place and growth: the place, and how far off it, taken back to where it is made.
     val point = motion.back.point(place)
     val off = standingOff / motion.growth
@@ -555,7 +556,7 @@ private fun Feature.faceMoveSolved(link: SnapLink, reached: RunSoFar, writes: No
         link.holdsDistanceOf(this) && it.others.isEmpty() && it.rotations.isEmpty() && it.locations.isEmpty()
     } ?: return null
     val distance = reached.heldValue(move.distance) ?: return null
-    val (point, off) = link.reached(reached.bodies, reached.parameters) ?: return null
+    val (point, off) = link.reached(reached.bodies, reached.parameters, reached.datums) ?: return null
     val face = reached.bodies.filterKeys { move.body == null || it == move.body }.values
         .flatMap { it.faces.filter { face -> face.name.value == move.face.value } }.singleOrNull() ?: return null
     val plane = (face.surface as? Plane)?.frame ?: return null
@@ -578,10 +579,14 @@ private fun Feature.ownMotion(reached: RunSoFar): OwnMotion? = motionIn(reached.
 internal val Transform.onlyShifts: Boolean get() = this == Transform.translation(translation)
 
 /** Where this link's place is among [bodies], with how far it stands off it; null while any face it names is not among them. */
-internal fun SnapLink.reached(bodies: Map<BodyId, Body>, parameters: Map<String, Quantity>): Pair<Vec3, Double>? {
+internal fun SnapLink.reached(
+    bodies: Map<BodyId, Body>,
+    parameters: Map<String, Quantity>,
+    datums: Map<FeatureId, DatumGeometry> = emptyMap(),
+): Pair<Vec3, Double>? {
     if (to.faces.any { it.body !in bodies }) return null
     val off = if (offset.isBlank()) 0.0 else evaluateExpression(offset, parameters).length()
-    return to.point(bodies)?.let { point -> off?.let { point to it } }
+    return to.point(bodies, datums)?.let { point -> off?.let { point to it } }
 }
 
 /**

@@ -77,11 +77,16 @@ class Round(
 /** Each face on one side of [this] fillet with each on the other: the edges it rounds lie between such pairs. */
 internal fun Round.pairs(): List<Pair<FaceName, FaceName>> = sides.first.flatMap { a -> sides.second.map { b -> a to b } }
 
-/** The work of finding fillets, counted: how many faces were fitted as fillets along curved edges and as balls. */
+/**
+ * The work of finding fillets, counted: how many faces were fitted as fillets along curved edges and as balls, and
+ * how many times a body's fillets were read.
+ */
 object RoundWork {
     var sweeps: Long = 0L
         internal set
     var balls: Long = 0L
+        internal set
+    var readings: Long = 0L
         internal set
 }
 
@@ -114,11 +119,10 @@ object Rounds {
     /**
      * [body] with the fillets [faces] taken off, each with the whole chain it runs on into: the faces each rounded meeting
      * again, as sharp as before it was rounded, every other face as it was and keeping its name. A face that is no fillet
-     * is refused, saying which. [read], where given, is the fillets of [body] as [withSwept] reads them, read already: a
-     * caller taking several fillets off one body in turn reads it once, not once for each.
+     * is refused, saying which. A body's fillets are read once ([withSwept]), however many are taken off it in turn.
      */
-    fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT, read: List<Round>? = null): Outcome<Body> =
-        removeAmong(body, faces, tolerance) { if (read != null && it === body) read else withSwept(it, tolerance) }
+    fun remove(body: Body, faces: Set<FaceName>, tolerance: Tolerance = Tolerance.DEFAULT): Outcome<Body> =
+        removeAmong(body, faces, tolerance) { withSwept(it, tolerance) }
 
     /** [remove] among the fillets [found] on a body, read anew on what each fillet taken off leaves. */
     private fun removeAmong(body: Body, faces: Set<FaceName>, tolerance: Tolerance, found: (Body) -> List<Round>): Outcome<Body> =

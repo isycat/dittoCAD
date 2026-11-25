@@ -386,7 +386,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         val placedDatums = datumsOf(part, parameters, placements)
         val datums = placedDatums.mapNotNull { (id, placed) -> placed.first?.let { id to it } }.toMap()
         val datumProblems = placedDatums.mapNotNull { (id, placed) -> placed.second?.copy(feature = id) }
-        val sketches = sketchesOf(part, parameters, datums, placements)
+        val sketches = sketchesOf(part, parameters, datums, placements, solving.links.keys)
         val consulted = sketches.values.mapTo(HashSet()) { it.key }
         val run = { holds: Boolean ->
             Run(part, parameters, datums, sketches, placements, Asked(superseded, passing, holds, consulted), solving).also {
@@ -817,15 +817,16 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
         parameters: Map<String, Quantity>,
         datums: Map<FeatureId, DatumGeometry>,
         placements: Placements,
+        held: Set<FeatureId>,
     ): Map<FeatureId, SketchComputed> {
         val drawn = part.features.filterNot { it.suppressed }.mapNotNull { feature ->
             (feature.definition as? SketchFeature)?.sketch?.let { feature.id to it }
         }.toMap()
         val computed = LinkedHashMap<FeatureId, SketchComputed>()
-        // A plane on a face is placed among the features: a sketch on one is placed once it is.
+        // A plane on a face, or one links hold, is placed among the features: a sketch on one is placed once it is.
         val placedLater = part.features.filter {
             ((it.definition as? ConstructionFeature)?.datum) is Datum.OnFace
-        }.map { it.id }.toSet()
+        }.map { it.id }.toSet() + held
         fun compute(id: FeatureId, within: List<FeatureId>): SketchComputed = computed.getOrPut(id) {
             val sketch = drawn.getValue(id)
             // A parent missing, or one this sketch holds in turn, places it nowhere.
@@ -835,7 +836,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
                 sketch,
                 parent,
                 Lying(
-                    sketch.on?.let { datums[it] },
+                    sketch.on?.takeIf { it !in placedLater }?.let { datums[it] },
                     placements.of(part.feature(id).element),
                     sketch.on in placedLater,
                 ),
@@ -1283,7 +1284,7 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
             is MirrorFeature -> mirror(definition)
             is PlaneCutFeature -> planeCut(definition)
             is ConstructionFeature ->
-                construction(feature, placedOnLink(definition.datum, linkable, parameters), run.datums[feature.id], bodies, run.part)
+                construction(feature, placedOnLink(definition.datum, linkable, parameters), run, bodies)
             is ImportedFeature -> if (definition.fromFile) imported(definition, feature.id, moved(definition)) else shaped(definition)
         }
 
@@ -2072,11 +2073,14 @@ private class PartEvaluator(val tolerance: Tolerance, private val scripts: Front
     }
 
     /**
-     * Construction geometry that takes a place among the features: a plane on a face lies where the features before it
-     * leave the face, at [onFace], and a cutting plane splits the volumes there, where it lies: there, or [at] its place.
+     * Construction geometry in its place among the features: a plane on a face lies where the features before it leave
+     * the face, at [onLink]; one links hold where they put it, carried from where it is written, as [run] placed it; and
+     * a cutting plane splits the volumes where it lies.
      */
-    fun construction(feature: Feature, onFace: DatumGeometry?, at: DatumGeometry?, bodies: Map<BodyId, Body>, part: Part): Computed {
+    private fun construction(feature: Feature, onLink: DatumGeometry?, run: Run, bodies: Map<BodyId, Body>): Computed {
         val definition = feature.definition as ConstructionFeature
+        val (part, at) = run.part to run.datums[feature.id]
+        val onFace = onLink ?: at?.carried(part.feature(feature.id), feature, run.placements.of(part.standsIn(feature)), run.parameters)
         if (definition.cutting == null) return Computed(emptyMap(), emptyList(), FeatureOutcome.Done(), datum = onFace)
         return cuttingPlane(feature, onFace ?: at, bodies, tolerance, part).placed(onFace)
     }
@@ -2895,7 +2899,12 @@ private fun BlendFeature.blendOf(body: Body, edges: List<Edge>, size: BlendSizes
     when (shape) {
         BlendShape.FILLET -> Blends.fillet(body, edges, size.first, name, tolerance, tangentFromOldFile)
         BlendShape.CHAMFER -> Blends.chamfer(
-            body, edges, size.first, name, tolerance, tangentFromOldFile,
+            body,
+            edges,
+            size.first,
+            name,
+            tolerance,
+            tangentFromOldFile,
             second = size.second,
             along = along?.let { named -> body.faces.map { it.name }.filter { baseOf(it) == named }.toSet() }.orEmpty(),
         )

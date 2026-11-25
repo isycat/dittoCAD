@@ -32,6 +32,9 @@ class Way(
 ) {
     internal var offered: ((Session) -> Boolean)? = null
 
+    /** The link parts it ties what it makes with, to what is picked (CON-03); null where it ties nothing. */
+    internal var ties: ((Session) -> List<Tie>?)? = null
+
     /** What the heads-up place says as it places a datum, where that is more than its [title]: what it was measured from. */
     internal var says: (String, Datum) -> String = { title, _ -> title }
 
@@ -130,7 +133,7 @@ object HoldTools {
             }.taking(Takes(points = PLANE_PLACES)),
             Way(PLANE_THROUGH_LINE_AND_POINT, "Plane through &line and point", PLANE_BASE, "Pick a line and a point off it") { session ->
                 ConstructionWays.planeThroughLineAndPoint(session)?.let { fixed -> LinkedConstruction.throughEdge(session) ?: fixed }
-            }.taking(Takes(lines = 1, points = 1)),
+            }.also { it.ties = ConstructionTies::planeThroughLineAndPoint }.taking(Takes(lines = 1, points = 1)),
             Way(
                 PLANE_THROUGH_LINES,
                 "Plane through &2 lines",
@@ -138,28 +141,28 @@ object HoldTools {
                 "Pick 2 lines in one plane",
             ) { session ->
                 ConstructionWays.planeThrough2Lines(session)?.let { LinkedWays.throughTwoEdges(session, it) }
-            }.taking(Takes(lines = 2)),
+            }.also { it.ties = ConstructionTies::planeThrough2Lines }.taking(Takes(lines = 2)),
             Way(
                 PLANE_NORMAL_TO_LINE,
                 "Plane &normal to line at point",
                 PLANE_BASE,
                 "Pick a line and a point",
                 ConstructionWays::planeNormalToLine,
-            ).taking(Takes(lines = 1, points = 1)),
+            ).also { it.ties = ConstructionTies::planeNormalToLine }.taking(Takes(lines = 1, points = 1)),
             Way(
                 PLANE_PARALLEL_THROUGH_POINT,
                 "Plane parallel through &point",
                 PLANE_BASE,
                 "Pick a plane or flat face and a point",
                 ConstructionWays::planeParallelThroughPoint,
-            ).taking(Takes(planes = 1, points = 1)),
+            ).also { it.ties = ConstructionTies::planeParallelThroughPoint }.taking(Takes(planes = 1, points = 1)),
             Way(
                 PLANE_MIDWAY,
                 "Plane &midway between 2 planes",
                 PLANE_BASE,
                 "Pick 2 parallel planes or flat faces",
                 ConstructionWays::planeMidway,
-            ).taking(Takes(planes = 2)),
+            ).also { it.ties = ConstructionTies::planeMidway }.taking(Takes(planes = 2)),
             Way(PLANE_AT_ANGLE, "Plane at &angle about line", PLANE_BASE, "Pick a line or a straight edge", PlaneAtAngle::of).also {
                 it.says = PlaneAtAngle::says
                 it.makes = Samples.atAngle(PlaneAtAngle.START, line = false)
@@ -226,10 +229,10 @@ object HoldTools {
                 .taking(Takes(points = Takes.ANY), Takes(planes = Takes.ANY, round = Takes.ANY)),
             Way(POINT_WHERE_LINE_MEETS_PLANE, "Point where &line meets plane", POINT_BASE, "Pick a line and a plane") {
                 ConstructionWays.pointWhereLineMeetsPlane(it)?.let(ConstructionPicks::pointAt)
-            }.taking(Takes(lines = 1, planes = 1)),
+            }.also { it.ties = ConstructionTies::pointWhereLineMeetsPlane }.taking(Takes(lines = 1, planes = 1)),
             Way(POINT_WHERE_PLANES_MEET, "Point where &3 planes meet", POINT_BASE, "Pick 3 planes or flat faces") {
                 ConstructionWays.pointWhere3PlanesMeet(it)?.let { at -> LinkedWays.whereFacesMeet(it, at, ConstructionPicks.pointAt(at)) }
-            }.taking(Takes(planes = THREE)),
+            }.also { it.ties = ConstructionTies::pointWhere3PlanesMeet }.taking(Takes(planes = THREE)),
             Way(POINT_ALONG, "Point &along edge", POINT_BASE, "Pick an edge", SurfaceWays::pointAlong)
                 .also { it.makes = Samples.ALONG }
                 .taking(Takes(lines = 1), Takes(round = 1)),
@@ -303,10 +306,10 @@ object HoldTools {
         }.taking(Takes(points = 1)),
         Way(ids.fromPoints, "Line from &2 points", LINE_BASE, "Pick 2 points") { session ->
             ConstructionWays.lineThrough2(session)?.let { fixed -> LinkedConstruction.throughCorners(session, 2) ?: fixed }
-        }.taking(Takes(points = 2)),
+        }.also { it.ties = ConstructionTies::lineThrough2 }.taking(Takes(points = 2)),
         Way(ids.wherePlanesMeet, "Line where 2 planes &meet", LINE_BASE, "Pick 2 planes or flat faces") { session ->
             ConstructionPicks.lineWhereMeet(session)?.let { LinkedWays.whereTwoFacesMeet(session, it) }
-        }
+        }.also { it.ties = ConstructionTies::lineWherePlanesMeet }
             .taking(Takes(planes = 2)),
         Way(ids.fromCylinder, "Line from &cylinder", LINE_BASE, "Pick a cylinder, a cone or a hole") { session ->
             session.lineFromRoundFace()
@@ -387,7 +390,8 @@ fun Workspace.runWay(way: Way): Datum? {
     val session = front ?: return null
     val datum = if (places(way)) way.datum(session) else null
     if (datum != null) {
-        session.add(way.base, session.constructionMade(datum))
+        session.tiedMade(way, datum)?.let { (made, tied) -> session.add(way.base, made, tied = tied) }
+            ?: session.add(way.base, session.constructionMade(datum))
     } else {
         HoldTools.toolOf(way)?.let { session.openConstruct(it, way) }
     }

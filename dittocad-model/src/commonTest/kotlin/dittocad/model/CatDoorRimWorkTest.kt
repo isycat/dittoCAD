@@ -45,16 +45,16 @@ class CatDoorRimWorkTest {
 
         /**
          * Searching the boxes the faces share, the two fillets looked at about 322 000 cells; only where the faces are,
-         * 167 000; following the meetings from their stops, about 104 000, all in the few meetings crossing too shallowly
-         * to follow.
+         * 167 000; following the meetings from their stops, about 104 000, all in the few meetings of the two fillets'
+         * tubes crossing too shallowly to follow; finding those tubes' loops on their equators, about 15 000.
          */
-        const val MOST_CELLS = 120_000L
+        const val MOST_CELLS = 20_000L
 
         /** Patches halved ruling out loops in the followed meetings: about 2 500. */
         const val MOST_PATCHES = 3_000L
 
-        /** Of about 50 meetings, 46 are followed from their stops and 4, crossing too shallowly, searched. */
-        const val LEAST_FOLLOWED = 46L
-        const val MOST_UNFOLLOWED = 4L
+        /** All of about 50 meetings are followed from their stops, the fillets' tubes crossing each other shallowly too. */
+        const val LEAST_FOLLOWED = 50L
+        const val MOST_UNFOLLOWED = 0L
     }
 }

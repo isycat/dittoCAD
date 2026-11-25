@@ -108,7 +108,8 @@ internal class TubePair private constructor(private val first: Tube, private val
             return TubePair(first, second)
         }
 
-        private fun tube(surface: Surface): Tube? = when (surface) {
+        /** [surface] as a tube of one radius about its spine: a pipe whose ball keeps its size, a cylinder or a torus; null otherwise. */
+        fun tube(surface: Surface): Tube? = when (surface) {
             is Cylinder -> Tube(Line(surface.frame.origin, surface.frame.z), surface.radius, null)
             is Torus -> Tube(Circle(surface.frame, surface.major), surface.minor, surface.frame.z)
             is Pipe -> if (surface.varies) null else spined(surface.spine, surface.radius)

@@ -1,0 +1,84 @@
+package dittocad.model.evaluation
+
+import dittocad.code.units.Dimension
+import dittocad.kernel.math.Transform
+import dittocad.kernel.math.Vec3
+import dittocad.model.document.Anchor
+import dittocad.model.document.Feature
+import dittocad.model.document.HandleNames
+import dittocad.model.document.HandleOwner
+import dittocad.model.document.SnapLink
+import dittocad.numbers.Notation
+import kotlin.math.abs
+import kotlin.math.atan2
+
+/*
+ * A thing's rotation held by a link (Model: links), as the window's turn of it sets it: facing, its own Z turned the
+ * least way to run along the direction of the place it is held to; aiming, turned about its own Z so its own X points at
+ * the place. Its rotation is written as numbers, each axis it leaves as it was kept as written.
+ */
+
+/** This feature with its rotation as [link] holds it, where it holds it facing or aiming; null where it is not one the model solves. */
+internal fun Feature.rotationSolved(link: SnapLink, reached: RunSoFar, writes: Notation): Feature? {
+    if (link.handle.of != HandleOwner.Feature(id) || link.offset.isNotBlank()) return null
+    val turned = when (link.handle.names) {
+        listOf(HandleNames.FACING) -> link.to.direction(reached)?.let { facing(it, reached) }
+        listOf(HandleNames.AIMING) -> link.to.point(reached.bodies, reached.datums)?.let { aiming(it, reached) }
+        else -> null
+    } ?: return null
+    return rotatedBy(turned, reached, writes)
+}
+
+/** Whether this link holds a thing's rotation, which is solved before its location, which the rotation carries. */
+internal val SnapLink.holdsRotation: Boolean get() = handle.names == listOf(HandleNames.FACING) ||
+    handle.names == listOf(HandleNames.AIMING)
+
+/** The way the place [this] names faces, as the run has [reached] it ([carrier]): a plane's normal, a line's or an axis's way. */
+private fun Anchor.direction(reached: RunSoFar): Vec3? = carrier(reached.bodies, reached.datums)?.way
+
+/** Where this stands, in the model, its scope standing where [reached] places it. */
+private fun Feature.whole(reached: RunSoFar): Transform = reached.place after Locating.transformOf(this, reached.parameters)
+
+/** The least turn, in the model, that takes this feature's own Z to run along [way], either way along it. */
+private fun Feature.facing(way: Vec3, reached: RunSoFar): Transform {
+    val own = whole(reached).direction(Vec3.Z).normalized()
+    val wanted = if ((own dot way) < 0.0) -way else way
+    val across = own cross wanted
+    return if (across.length <= PARALLEL) Transform.IDENTITY else Transform.rotation(across, atan2(across.length, own dot wanted))
+}
+
+/** The turn about this feature's own Z, in the model, that points its own X at [place], seen along its Z. */
+private fun Feature.aiming(place: Vec3, reached: RunSoFar): Transform? {
+    val whole = whole(reached)
+    val z = whole.direction(Vec3.Z).normalized()
+    val x = whole.direction(Vec3.X).normalized()
+    val origin = whole.point(Locating.vectorOf(origin, Dimension.LENGTH, reached.parameters))
+    val towards = (place - origin).let { it - z * (it dot z) }
+    if (towards.length <= PARALLEL) return null
+    return Transform.rotation(z, atan2((x cross towards) dot z, x dot towards))
+}
+
+/**
+ * This feature turned by [turn], in the model, about its own origin: its rotation, written in its scope's axes, made the
+ * one that turns as its own turn does after [turn]; null where its rotation is not written as numbers. Its origin stays
+ * where it is written, so its location is solved after.
+ */
+private fun Feature.rotatedBy(turn: Transform, reached: RunSoFar, writes: Notation): Feature? {
+    if (turn == Transform.IDENTITY) return this
+    val written = rotation.map { angleOf(it) ?: return null }
+    val own = Locating.turnOf(Vec3(written[0], written[1], written[2]))
+    val scope = reached.place.let { Transform(it.row0, it.row1, it.row2, Vec3.ZERO) }
+    val angles = Locating.rotationOf(scope.inverse() after turn after scope after own)
+    val turned = listOf(angles.x, angles.y, angles.z).mapIndexed { axis, angle ->
+        if (abs(angle - written[axis]) <= SAME) rotation[axis] else writes.angle(angle)
+    }
+    return if (turned == rotation) this else copy(rotation = turned)
+}
+
+/** What [written] comes to as an angle, in radians, where it is a number alone. */
+private fun angleOf(written: String): Double? =
+    evaluateExpression(written.trim(), emptyMap()).valueOrNull()?.takeIf { it.dimension == Dimension.ANGLE }?.value
+
+// How far apart, as the sine of the angle between them, two ways may lean and still be one: the window's measure; and two angles, in radians, that are one.
+private const val PARALLEL = 1e-9
+private const val SAME = 1e-9

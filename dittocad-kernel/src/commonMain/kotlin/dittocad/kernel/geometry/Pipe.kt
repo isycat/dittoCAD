@@ -431,9 +431,31 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
     override fun extremes(axis: Vec3, from: Double, to: Double): List<Double> =
         if (from < to) extremesOver(axis, pieces(from to to)).filter { it > from && it < to } else super.extremes(axis, from, to)
 
-    private fun extremesOver(axis: Vec3, pieces: List<Triple<Double, Double, Double>>): List<Double> = pieces.flatMap { (from, to, bend) ->
-        val rate = { t: Double -> (derivative(t).normalized() dot axis).also { ContactWork.rates += 1 } }
+    /**
+     * Along every axis over one stretch the search halves the same pieces at the same parameters, and a piece's end is
+     * the next one's start: each tangent, a Newton search along a traced spine, is measured once for all of them.
+     */
+    override fun extremes(axes: List<Vec3>, from: Double, to: Double): List<Double> = if (from < to) {
+        val tangents = tangentsMeasured()
+        val pieces = pieces(from to to)
+        axes.flatMap { axis -> extremesOver(axis, pieces, tangents) }.filter { it > from && it < to }
+    } else {
+        super.extremes(axes, from, to)
+    }
+
+    private fun extremesOver(
+        axis: Vec3,
+        pieces: List<Triple<Double, Double, Double>>,
+        tangent: (Double) -> Vec3 = tangentsMeasured(),
+    ): List<Double> = pieces.flatMap { (from, to, bend) ->
+        val rate = { t: Double -> tangent(t) dot axis }
         rootsOfRate(from to rate(from), to to rate(to), bend, rate = rate)
+    }
+
+    /** The unit tangent at a parameter, measured the first time it is asked for in one search and given again after. */
+    private fun tangentsMeasured(): (Double) -> Vec3 {
+        val measured = HashMap<Double, Vec3>()
+        return { t -> measured.getOrPut(t) { derivative(t).normalized().also { ContactWork.rates += 1 } } }
     }
 
     override fun coincidesWith(other: Curve, tolerance: Tolerance): Boolean = other === this ||
@@ -546,7 +568,7 @@ class ContactCurve internal constructor(val spine: Curve, val surface: Surface) 
 
 /** The work contacts are asked for, counted the same on every machine. */
 internal object ContactWork {
-    /** How many times a contact's tangent was measured along an axis in a search for its extremes. */
+    /** How many times a contact's tangent was measured in a search for its extremes. */
     var rates: Long = 0L
 }
 

@@ -88,10 +88,10 @@ class CuttingPlaneTest {
     }
 
     @Test
-    fun aPlainPlaneSplitsNothingAndTakesNoPlaceAmongTheFeatures() {
+    fun aPlainPlaneSplitsNothingAndTakesItsPlaceAmongTheFeaturesAsAnyThingDoes() {
         val evaluation = evaluate(part(block(), plane(cutting = null)))
         assertEquals(setOf(source), evaluation.bodies.keys)
-        assertEquals(listOf(FeatureId("F1")), evaluation.order)
+        assertEquals(listOf(FeatureId("F1"), FeatureId("F2")), evaluation.order)
     }
 
     @Test

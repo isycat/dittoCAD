@@ -109,6 +109,35 @@ class BlendsOnImportTest {
         assertEquals(1, fillets(session), "the later solids' fillets not looked for")
     }
 
+    /**
+     * A solid's fillets found before the opening's evaluation comes, as one of a file of many parts quickly is while
+     * the rest are still made: the opening is still taken in when it comes. It was superseded by the fillets' edit,
+     * so the view was never framed and the file stayed "Making volumes" (Support Wabeco, 2026-11-25: the window
+     * check's drag on the model did not turn the view).
+     */
+    @Test
+    fun filletsFoundBeforeTheOpeningIsMadeStillLetItOpen() {
+        val opening = ArrayDeque<() -> Unit>()
+        val slowOpen = object : Evaluations {
+            override val hasBesides: Boolean get() = true
+
+            override fun <T : Any> run(work: () -> T, done: (Result<T>) -> Unit) {
+                opening.addLast { done(ended(work)) }
+            }
+
+            override fun <T : Any> runAside(work: () -> T, done: (T) -> Unit) = done(work())
+        }
+        val session = Session(read(), "block", evaluations = slowOpen)
+        val unframed = session.view.camera
+        session.blendsAsFeatures {}
+        while (opening.isNotEmpty()) opening.removeFirst()()
+        assertEquals(null, session.loading, "opened, not left making volumes")
+        assertTrue(session.view.camera != unframed, "the view framed on what was opened")
+        assertEquals(listOf("block", "Fillet"), session.part.features.map { it.name })
+        assertFalse(session.dirty, "nothing to save")
+        assertFalse(session.canUndo, "nothing to undo")
+    }
+
     @Test
     fun whereNothingRunsBesideTheEngineAFileOpensWithoutTheSearch() {
         val session = Session(read(), "block")

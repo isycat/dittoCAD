@@ -298,11 +298,13 @@ fun Part.deleting(feature: FeatureId): Part = removing(setOf(feature))
  * Adds a feature named after [base], numbered past those already named so, and selects it. It is made in the innermost
  * element holding everything it acts on and depends on ([levelFor], owner reports 374, 450), which is opened where it is
  * outside the one being edited. Shown by an operation still open, it is not [select]ed: what is picked is its inputs.
+ * Where [tied] is given, it stands and is tied as that says.
  */
-fun Session.add(base: String, definition: FeatureDefinition, select: Boolean = true): FeatureId {
+fun Session.add(base: String, definition: FeatureDefinition, select: Boolean = true, tied: ((FeatureId) -> TiedPlace)? = null): FeatureId {
     val level = part.levelFor(definition, view.editing, evaluation)
     val (next, id) = part.made(freeName(base, part.features.map { it.name }), definition, level)
-    change(next)
+    // Tied as it is made, by the links a construction way ties it with: one edit.
+    changeDocument(document.updatingPart(active) { next }.let { made -> tied?.let { made.tying(active, id, it(id)) } ?: made })
     if (!part.isWithin(level, view.editing)) view.enter(level)
     if (select) made(id)
     return id

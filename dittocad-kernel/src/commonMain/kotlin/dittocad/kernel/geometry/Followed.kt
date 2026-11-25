@@ -78,6 +78,15 @@ private class Following(
     private var along: List<TouchingBranch> = emptyList()
     private var patches = 0
 
+    /**
+     * Where both surfaces are tubes whose spines lie in one plane, a face whose equators every loop of the curve inside
+     * both faces crosses, with them ([equatorsWhereLoopsCross]): the cheaper to ask of the two where both have them.
+     */
+    private val equators: Pair<FaceSide, List<Pair<Vec2, Vec2>>>? by lazy {
+        listOf(first to second, second to first).sortedBy { cost(it.first.surface) }
+            .firstNotNullOfOrNull { (side, against) -> equatorsWhereLoopsCross(side, against)?.let { side to it } }
+    }
+
     /** The points of each surface asked for at each pair of parameters: a patch's rim is mostly its neighbours'. */
     private val points = HashMap<Pair<Surface, Vec2>, Vec3>()
 
@@ -89,7 +98,9 @@ private class Following(
         // A touching point no curve leaves, where the surfaces only touch, holds no loop round it either: none is ruled out about it yet.
         if (touches.any { it.directions.isEmpty() }) return null
         along = if (touches.isEmpty()) emptyList() else touchingBranches(meeting, touches, region)
-        val settled = !osculating() && stops.none { sines.getValue(it) < SHALLOW && !onTouchingBranch(it) } &&
+        // Where loops are found on equators, no patch is halved, however slowly the surfaces part.
+        val settled = (equators != null || !osculating()) &&
+            stops.none { sines.getValue(it) < SHALLOW && !onTouchingBranch(it) && equators == null } &&
             stops.all(::followedFrom) && noLoopsLeft()
         return if (settled) SurfaceIntersection.Curves(along + branches.followed, touches.map(Touch::point)) else null
     }
@@ -125,7 +136,8 @@ private class Following(
     /**
      * Whether the branch through [stop] is known or followed from it. A stop where the surfaces cross shallowly, off
      * any touching point, lies on a curve they all but share: telling that no loop lies beside it asks patches as
-     * narrow as the angle, so it is never followed here.
+     * narrow as the angle, so it is never followed here, unless both are tubes whose spines lie in one plane, whose
+     * loops are found where they cross a tube's equators ([equatorsWhereLoopsCross]).
      */
     private fun followedFrom(stop: Vec3): Boolean {
         if (touches.any { it.point.distanceTo(stop) <= fine } || onTouchingBranch(stop) ||
@@ -138,10 +150,17 @@ private class Following(
     }
 
     /**
-     * Whether every loop inside both faces that passes no stop is ruled out, or found and followed, over the patches of
-     * one face's parameters met with the other's surface ([Patch]): false where that is not settled.
+     * Whether every loop inside both faces that passes no stop is ruled out, or found and followed: on the equators of
+     * one tube where both are tubes whose spines lie in one plane, else over the patches of one face's parameters met
+     * with the other's surface ([Patch]). False where that is not settled.
      */
-    private fun noLoopsLeft(): Boolean {
+    private fun noLoopsLeft(): Boolean = equators?.let { (side, lines) ->
+        val root = Patch(side, if (side === first) second else first, side.low, side.high)
+        (side.seams + lines).all { (from, to) -> seededAlong(root, from, to) }
+    } ?: noLoopsInPatches()
+
+    /** Whether every loop inside both faces that passes no stop is ruled out, or found and followed, patch by patch. */
+    private fun noLoopsInPatches(): Boolean {
         // The surface whose distance is the cheaper to ask is the one met; the other is halved into patches.
         val (side, against) = if (cost(first.surface) >= cost(second.surface)) first to second else second to first
         val root = Patch(side, against, side.low, side.high)

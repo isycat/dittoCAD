@@ -140,6 +140,19 @@ The missing pieces, each with the file it belongs in:
 
 The work in CON-02 is cut into CON-06 to CON-09 in the backlog.
 
+Built in CON-08, first part: `Anchor.Construction` (a construction point, a plane's or line's origin; facing, its normal
+or way), `Anchor.Between` (part way between two places; facing, the way from the first to the second),
+`Anchor.Centroid`, `Anchor.Meeting` (two lines crossing, a line through a plane, three planes; two planes along their
+line) and `Anchor.Square` (facing, square to two ways). Directions now also read a straight edge's way and a round
+edge's normal. Ordering reads the construction a place names (`Anchor.reads`). Sums in `evaluation/Carrier.kt`.
+CON-03, first part: the ways placing from points, lines and planes (line from 2 points, line where 2 planes meet,
+plane through a line and a point, through 2 lines, normal to a line, parallel through a point, midway, point where a
+line meets a plane, where 3 planes meet) make a plain plane, line or point standing by its own location and rotation
+(model `evaluation/PlainStanding.kt`) and tie it to the picks, construction included, with Location and Facing parts
+(ui `ConstructionTies.kt`, `Way.ties`). Picks of volumes a linked variant already follows are left as they are. A
+plane tied by Facing alone keeps its x axis by the least turn, so no Aiming part yet. Still to do: `Anchor.Sketched`, an angle offset on Facing, older variants read as links (piece 9), links between parts
+(piece 7).
+
 ## Other programs
 
 another app all tie a construction plane to its picks for good: it is rebuilt from them, and the

@@ -57,7 +57,8 @@ class UnevenChamferTest {
 
     @Test
     fun theSecondDistanceReadsAParameter() {
-        val part = Part().withParameter("lip", "3 mm").adding("block", ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")).first
+        val block = ExtrudeFeature(ProfileDefinition.Rectangle("40 mm", "40 mm"), "20 mm")
+        val part = Part().withParameter("lip", "3 mm").adding("block", block).first
         val made = part.adding("bevel", BlendFeature(listOf(edge), "2 mm", BlendShape.CHAMFER, second = "lip", along = top)).first
         assertNear(32000.0 - 2.0 * 3.0 / 2 * 40.0, volume(made), "2 mm along the top, lip down the side")
     }

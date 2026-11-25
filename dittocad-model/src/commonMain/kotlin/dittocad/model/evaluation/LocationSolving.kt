@@ -7,6 +7,7 @@ import dittocad.kernel.math.Vec3
 import dittocad.kernel.topology.Face
 import dittocad.model.document.AT_ORIGIN
 import dittocad.model.document.BodyId
+import dittocad.model.document.ConstructionFeature
 import dittocad.model.document.Element
 import dittocad.model.document.FaceLocation
 import dittocad.model.document.FaceMoveFeature
@@ -55,7 +56,7 @@ internal fun placeMeeting(element: Element, links: List<SnapLink>, reached: RunS
 private fun Located.locationMeeting(link: SnapLink, reached: RunSoFar, holder: Transform, writes: Notation): List<String>? {
     val axes = axesHeldBy(link) ?: return null
     val written = location.map(reached::heldValue).takeIf { null !in it }?.filterNotNull() ?: return null
-    val (place, off) = link.reached(reached.bodies, reached.parameters) ?: return null
+    val (place, off) = link.reached(reached.bodies, reached.parameters, reached.datums) ?: return null
     val values = reached.parameters
     val whole = holder after Locating.transformOf(this, values)
     val from = link.handle.from
@@ -73,8 +74,11 @@ private fun Located.axesHeldBy(link: SnapLink): List<Int>? {
     val axes = link.handle.names.map(HandleNames.LOCATION::indexOf)
     val from = link.handle.from
     val named = axes.isNotEmpty() && -1 !in axes
-    return axes.takeIf { named && (from.isEmpty() || from.size == AXES) && !standsAsMade }
+    return axes.takeIf { named && (from.isEmpty() || from.size == AXES) && !handleAtMiddle }
 }
+
+/** Whether its handle stands at the middle of what it makes, which only the window measures: construction makes none, so its stands at its origin. */
+private val Located.handleAtMiddle: Boolean get() = standsAsMade && (this as? Feature)?.definition !is ConstructionFeature
 
 /**
  * The point at [at] carried along each of [directions] in turn, as the window's drag of that arrow carries it, until it
@@ -109,7 +113,7 @@ internal fun Feature.faceLocationSolved(link: SnapLink, reached: RunSoFar, write
  */
 internal fun SnapLink.faceTarget(reached: RunSoFar): Pair<List<Vec3>, Pair<Vec3, Double>>? {
     val axes = handle.names.map(HandleNames.LOCATION::indexOf).takeIf { it.isNotEmpty() && -1 !in it } ?: return null
-    val (place, off) = reached(reached.bodies, reached.parameters) ?: return null
+    val (place, off) = reached(reached.bodies, reached.parameters, reached.datums) ?: return null
     val from = handle.from.takeIf { it.size == AXES }?.let { (x, y, z) -> Vec3(x, y, z) } ?: Vec3.ZERO
     return axes.map { UNIT[it] } to (place - from to off)
 }

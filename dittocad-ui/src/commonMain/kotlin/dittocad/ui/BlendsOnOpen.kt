@@ -31,5 +31,6 @@ internal fun Session.blendsAsFeatures(told: (String) -> Unit) {
             if (finding.done) ended() else findOn(document)
         }
     }
-    findOn(document)
+    // Once the opening is taken in: a solid's fillets found before would supersede its evaluation.
+    whenOpened { findOn(document) }
 }

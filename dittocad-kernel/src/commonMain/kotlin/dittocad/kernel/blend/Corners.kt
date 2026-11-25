@@ -145,6 +145,7 @@ internal class Corners(
 
     /** A corner where a blend on a curved edge or face, or a straight one beside curved faces, ends; null at any other. */
     private fun curvedJoint(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint? = when {
+        edges.any { arcs[it]?.closesToApex == true } && faces.size == CORNER_FACES -> junction(vertex, turns, edges, faces)
         meetsAsCurved(edges) -> aloneEnd(vertex, turns, edges, faces)
         edges.any { it in arcs } -> junction(vertex, turns, edges, faces)
         else -> curvedEnd(vertex, turns, edges, faces)
@@ -491,7 +492,8 @@ internal class Corners(
     /** A blended arc reaching a corner: alone, beside another blend smoothly, or meeting one at an angle in a seam. */
     private fun junction(vertex: Vertex, turns: List<Turn>, edges: List<Edge>, faces: List<Face>): Joint {
         val names = faces.map(Face::name)
-        val blended = edges.filter { it in sweeps || it in arcs }
+        // A ball closing to an apex meets a blend on a curved face as it meets one between planes.
+        val blended = edges.filter(::isBlended)
         val arc = junctionArc(blended)
         val partner = blended.singleOrNull { it !== arc.edge } ?: return cutEnd(vertex, arc.ending, turns, faces)
         val partnerFaces = turns.filter { it.arriving.edge === partner || it.leaving.edge === partner }.map(Turn::face)
@@ -525,7 +527,7 @@ internal class Corners(
     private fun smoothJunction(vertex: Vertex, arc: Rim, partner: Edge, side: Face, edges: List<Edge>): Joint {
         if (arc.swallows) return eased(vertex, arc, partner, side, edges)
         val g = edges.single { it !== arc.edge && it !== partner }
-        val angle = (arc.edge.curve as Circle).parameter(vertex.position)
+        val angle = arc.wallCircle.parameter(vertex.position)
         val onPlane = arc.apex ?: arcs[partner]?.apex ?: Vertex(arc.planeCircle.point(angle))
         val onWall = Vertex(arc.wallCircle.point(angle))
         val section = arc.sectionAt(onPlane, onWall, vertex.position)

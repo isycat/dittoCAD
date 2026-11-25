@@ -32,7 +32,9 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
     private val joined: Pair<Body, Set<Face>> = joinedPieces(given, shutting)
 
     // A face that stays touching a closing round at a corner alone meets it there along an edge of no length.
-    private val parted: Parted = partedAtTouches(joined.first, joined.second)
+    private val parted: Parted = partedAtTouches(joined.first, joined.second) { face, edge, facesOf ->
+        railOf?.invoke(face, edge) ?: smoothInto(facesOf, joined.second, face, edge)
+    }
 
     private val body: Body = parted.body
 
@@ -76,6 +78,12 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
      */
     private val between = HashMap<Edge, Face>()
 
+    /**
+     * The ends a face that closes as a full round shares with the next full round of its run along a rib, as a file
+     * writes a rib's round in pieces: the side put back over the rib runs on across them.
+     */
+    private val crossings = HashSet<Edge>()
+
     fun result(): Body {
         if (closing.isEmpty()) return body
         closing.forEach(::close)
@@ -100,7 +108,9 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
             }.filter { it.coedges.isNotEmpty() }
             if (loops.isEmpty()) null else face.withLoops(loops)
         }
-        return Body(if (between.isEmpty()) faces else SidesBetween(faces, between, shrunk, standing).result())
+        if (between.isEmpty() && crossings.isEmpty()) return Body(faces)
+        val crossed = closing.filter { face -> face.edges.any { it in crossings } }
+        return Body(SidesBetween(faces, between, RibRun(crossings, crossed), shrunk, standing).result())
     }
 
     /** [coedges] as the loops they close into: each stretch that comes back to the corner it left is cut out as its own. */
@@ -139,21 +149,18 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
     }
 
     /** Whether [edge] is a rail of [face]: one [railOf] or [isRail] says is, or an edge of no length where a face touched it. */
-    private fun alongRail(face: Face, edge: Edge): Boolean = edge in touches || (railOf?.invoke(face, edge) ?: isRail(face, edge))
+    private fun alongRail(face: Face, edge: Edge): Boolean =
+        edge in touches || (railOf?.invoke(face, parted.was[edge] ?: edge) ?: isRail(face, edge))
 
     /** Whether [face], closing up, runs smoothly along [edge] into a face that stays. */
-    private fun isRail(face: Face, edge: Edge): Boolean {
-        val other = facesOf.getValue(edge).firstOrNull { it !== face } ?: return false
-        val at = edge.midpoint
-        return other !in closing && face.normalAt(at).distanceTo(other.normalAt(at)) <= SMOOTH
-    }
+    private fun isRail(face: Face, edge: Edge): Boolean = smoothInto(facesOf, closing, face, edge)
 
     private fun close(face: Face) {
         val coedges = face.loops.flatMap { it.coedges }
         // With one rail alone the face closes to a point on it, and the rail with it: a fillet's corner piece between a
         // face that stays and fillets that close.
         val along = coedges.filter { coedge -> alongRail(face, coedge.edge) }.let { rails -> if (rails.size == 1) emptyList() else rails }
-        if (closeDouble(face, along)) return
+        if (closeDouble(face, along) || closePiece(face)) return
         val sides = if (along.isEmpty()) null else sides(face, along) ?: refuse(face, along.size)
         val cut = sides?.cuts.orEmpty().values.flatten().toSet()
         coedges.filterNot { it in along || it in cut }.forEach { coedge ->
@@ -183,27 +190,98 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
      * them off, stays as the side's end against that face. False where the face is no such one.
      */
     private fun closeDouble(face: Face, along: List<Coedge>): Boolean {
-        val places = along.fold(emptyList<Vec3>()) { found, rail ->
-            face.normalAt(rail.edge.midpoint).let { at -> if (found.any { it.distanceTo(at) <= SIDE }) found else found + at }
+        val loop = face.loops.singleOrNull()?.coedges ?: return false
+        val (middle, reach) = middleOf(face, along) ?: return false
+        val inMiddle = { rail: Coedge ->
+            middle != null &&
+                (rail.edge in touches || face.normalAt(rail.edge.midpoint).distanceTo(middle) <= reach)
         }
-        val loop = face.loops.singleOrNull()?.coedges
-        // Only a cylinder's section is the same all along it, so that its rails' normals tell the places of its section.
-        if (places.size != DOUBLE || loop == null || face.surface !is Cylinder) return false
-        val middle = places.minBy { place -> places.maxOf { it.distanceTo(place) } }
-        val inMiddle = { rail: Coedge -> face.normalAt(rail.edge.midpoint).distanceTo(middle) <= SIDE }
-        loop.indices.filter { loop[it] !in along }.forEach { at ->
-            val before = (1 until loop.size).map { loop[(at - it + loop.size) % loop.size] }.first { it in along }
-            val after = (1 until loop.size).map { loop[(at + it) % loop.size] }.first { it in along }
-            val end = loop[at]
-            if (inMiddle(before) || inMiddle(after)) {
-                shrunk += end.edge
-                join(end.startVertex, end.endVertex)
-            } else if (facesOf.getValue(end.edge).any { it !== face && it in closing }) {
-                refuse(face, along.size)
+        val stretches = stretchesOf(loop, along)
+        // A full round with no side of its own closes only as a piece of a run that has one.
+        if (middle == null && stretches.any { !crossesOn(face, it.ends) }) return false
+        stretches.forEach { stretch ->
+            when {
+                inMiddle(stretch.before) || inMiddle(stretch.after) -> stretch.ends.forEach { end ->
+                    shrunk += end.edge
+                    join(end.startVertex, end.endVertex)
+                }
+                crossesOn(face, stretch.ends) -> crossings += stretch.ends.map { it.edge }
+                stretch.ends.any { end -> facesOf.getValue(end.edge).any { it !== face && it in closing } } -> refuse(face, along.size)
             }
         }
         along.filter(inMiddle).forEach { between[it.edge] = face }
         return true
+    }
+
+    /**
+     * The middle place of [face]'s section, where the side between its two fillets lies, with how far a rail's normal
+     * may lie from it and be there: a full round's read as nearly as a file lays its rails, a corner the side touched
+     * alone among them, and none where its side is elsewhere along its rib; null where it is not two fillets in one.
+     */
+    private fun middleOf(face: Face, along: List<Coedge>): Pair<Vec3?, Double>? {
+        val loose = grouped(along.map { face.normalAt(it.edge.midpoint) })
+        if (fullRound(loose)) return loose.singleOrNull { place -> loose.none { (it dot place) < OPPOSITE - 1.0 } } to LOOSE
+        val places = placesOf(face, along)
+        if (places.size != DOUBLE || face.surface !is Cylinder) return null
+        return places.minBy { place -> places.maxOf { it.distanceTo(place) } } to SIDE
+    }
+
+    /** The places of its section [face]'s rails [along] lie at: their normals, one for each place. */
+    private fun placesOf(face: Face, along: List<Coedge>): List<Vec3> = along.fold(emptyList()) { found, rail ->
+        face.normalAt(rail.edge.midpoint).let { at -> if (found.any { it.distanceTo(at) <= SIDE }) found else found + at }
+    }
+
+    /**
+     * Closes [face] where it is a piece of a round over a rib ([ribPieces]) with no side of its own: every edge of it
+     * but its rails runs along further pieces, and the side put back over the rib runs on across them. False where it
+     * is no such piece.
+     */
+    private fun closePiece(face: Face): Boolean {
+        val ends = face.edges.filterNot { alongRail(face, it) }
+        if (face !in ribPieces || ends.isEmpty() || !crossesOn(face, ends.map { Coedge(it, true) })) return false
+        crossings += ends
+        return true
+    }
+
+    /** Whether [ends], between two rails of [face], run all along further pieces of the round over its rib ([ribPieces]). */
+    private fun crossesOn(face: Face, ends: List<Coedge>): Boolean = ends.all { end ->
+        facesOf.getValue(end.edge).filter { it !== face }.let { across ->
+            across.isNotEmpty() &&
+                across.all { it in ribPieces }
+        }
+    }
+
+    /** The rails of [face], each an edge [alongRail]. */
+    private fun railsOf(face: Face): List<Coedge> = face.loops.flatMap { it.coedges }.filter { alongRail(face, it.edge) }
+
+    /**
+     * The closing faces that are pieces of a round over a rib exactly as wide as it: each full round with a side across
+     * the rib's top where it closes ([fullRound]), and every closing face that runs on from one across an end whose
+     * rails all run into that rib's walls, as a file writes such a round in pieces along the rib, or parted along its
+     * crest.
+     */
+    private val ribPieces: Set<Face> by lazy {
+        val seeds = closing.filter { face ->
+            val places = grouped(railsOf(face).map { face.normalAt(it.edge.midpoint) })
+            face.loops.size == 1 && places.size == DOUBLE && fullRound(places)
+        }
+        seeds.flatMapTo(HashSet()) { seed ->
+            val normals = railsOf(seed).filter { it.edge !in touches }.associateWith { seed.normalAt(it.edge.midpoint) }
+            val walls = normals.filter { (_, n) -> normals.values.any { (it dot n) < OPPOSITE - 1.0 } }.keys
+                .flatMapTo(HashSet()) { rail -> facesOf.getValue(rail.edge).filter { it !== seed } }
+            generateSequence(setOf(seed)) { found ->
+                val more = found.flatMap { piece ->
+                    piece.edges.filterNot { alongRail(piece, it) }.flatMap { edge -> facesOf.getValue(edge) }
+                }.filter { next ->
+                    next !in found && next in closing && next.loops.size == 1 &&
+                        railsOf(next).let { rails ->
+                            rails.isNotEmpty() &&
+                                rails.all { rail -> facesOf.getValue(rail.edge).any { it in walls || it in found } }
+                        }
+                }
+                (found + more).takeIf { more.isNotEmpty() }
+            }.last()
+        }
     }
 
     private fun refuse(face: Face, rails: Int): Nothing = fail(
@@ -269,7 +347,7 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
         }
     }
 
-    private companion object {
+    companion object {
         /** How far apart two unit normals may be along an edge for its faces to run smoothly into each other. */
         const val SMOOTH = 1e-4
 
@@ -292,6 +370,7 @@ internal class Collapse(given: Body, shutting: Set<Face>, private val railOf: ((
 private class SidesBetween(
     private val faces: List<Face>,
     private val between: Map<Edge, Face>,
+    private val crossed: RibRun,
     private val shrunk: Set<Edge>,
     private val standing: (Edge) -> Edge,
 ) {
@@ -300,7 +379,16 @@ private class SidesBetween(
 
     private val loops: List<Pair<Face, List<Coedge>>> = faces.flatMap { face -> face.loops.map { face to it.coedges } }
 
-    private val closed: List<List<Coedge>> = between.values.distinct().map { it.loops.single().coedges }
+    private val closed: List<List<Coedge>> = (between.values + crossed.faces).distinct().map { it.loops.single().coedges }
+
+    /** Where the side goes on from an end one full round shares with the next: that end in the other's loop, by loop and end. */
+    private val across: Map<Pair<Int, Edge>, At> = closed.flatMapIndexed { loop, uses ->
+        uses.filter { it.edge in crossed.edges }.mapNotNull { use ->
+            closed.indices.firstOrNull { it != loop && closed[it].any { other -> other.edge === use.edge } }?.let { other ->
+                (loop to use.edge) to At(other, closed[other].indexOfFirst { it.edge === use.edge }, true)
+            }
+        }
+    }.toMap()
 
     /** Where each rail given up is held: in the loop of the side's face that had it, and in the closed face's. */
     private val held: Map<Edge, Pair<At, At>> = loops.flatMapIndexed { loop, (_, uses) ->
@@ -327,6 +415,13 @@ private class SidesBetween(
                 }
                 made += face to Loop(round.map(::useAt))
             }
+        }
+        closed.indices.firstOrNull { loop -> closed[loop].indices.none { At(loop, it, true) in seen } }?.let { loop ->
+            fail(
+                FailureKind.UNSUPPORTED_GEOMETRY,
+                "a round over a rib, in pieces, closes up with no face across the rib's top to put back there",
+                listOf(closed[loop].first().edge.midpoint),
+            )
         }
         val byFirst = made.groupBy({ first(it.first) }, { it.second })
         return faces.filter { first(it) === it }.mapNotNull { face ->
@@ -368,6 +463,7 @@ private class SidesBetween(
         val edge = usesOf(after)[after.index].edge
         return when {
             after.closed && edge in shrunk -> next(after)
+            after.closed && edge in crossed.edges -> next(across.getValue(after.loop to edge))
             // From the closed face on to the face of the side that had this rail, past it; and from that face round the closed one.
             edge in between -> next(held.getValue(edge).let { if (after.closed) it.first else it.second })
             else -> after
@@ -408,8 +504,8 @@ private fun joinedPieces(body: Body, closing: Set<Face>): Pair<Body, Set<Face>> 
  * rib's end. The faces round the corner from the cylinder to the face that touches it go to one, the rest to the
  * other, so that the side, once put back over the rib, ends across it there. The body, and the edges made.
  */
-private fun partedAtTouches(body: Body, closing: Set<Face>): Parted {
-    val touch = touchIn(body, closing) ?: return Parted(body, closing, emptySet())
+private fun partedAtTouches(body: Body, closing: Set<Face>, rail: (Face, Edge, Map<Edge, List<Face>>) -> Boolean): Parted {
+    val touch = touchIn(body, closing, rail) ?: return Parted(body, closing, emptySet(), emptyMap())
     val corner = touch.into.endVertex
     val (one, other) = Vertex(corner.position) to Vertex(corner.position)
     val moved = body.edges.filter { it.startVertex === corner || it.endVertex === corner }.associateWith { edge ->
@@ -428,7 +524,7 @@ private fun partedAtTouches(body: Body, closing: Set<Face>): Parted {
             if (edge.endVertex === corner) to else edge.endVertex,
         )
     }
-    val nothing = Edge(Line(corner.position, (touch.round.surface as Cylinder).frame.z), 0.0, 0.0, one, other)
+    val nothing = Edge(Line(corner.position, touch.along), 0.0, 0.0, one, other)
     val faces = body.faces.map { face ->
         face.withLoops(
             face.loops.map { loop ->
@@ -446,37 +542,52 @@ private fun partedAtTouches(body: Body, closing: Set<Face>): Parted {
         )
     }
     // Both faces take the edge once, the touching face round the other way: else the corner is not parted.
-    if (faces.sumOf { face -> face.loops.sumOf { loop -> loop.coedges.count { it.edge === nothing } } } !=
-        2
-    ) {
-        return Parted(body, closing, emptySet())
+    if (faces.sumOf { face -> face.loops.sumOf { loop -> loop.coedges.count { it.edge === nothing } } } != 2) {
+        return Parted(body, closing, emptySet(), emptyMap())
     }
     val now = body.faces.zip(faces).toMap()
-    val rest = partedAtTouches(Body(faces, null), closing.mapTo(HashSet()) { now.getValue(it) })
-    return Parted(rest.body, rest.closing, rest.made + nothing)
+    val was = moved.entries.associate { (old, new) -> new to old }
+    val rest = partedAtTouches(Body(faces, null), closing.mapTo(HashSet()) { now.getValue(it) }) { face, edge, facesOf ->
+        rail(face, was[edge] ?: edge, facesOf)
+    }
+    return Parted(rest.body, rest.closing, rest.made + nothing, was + rest.was.mapValues { (_, old) -> was[old] ?: old })
 }
 
-/** The first corner of [body] where a face that stays touches a closing cylinder of [closing] alone, smoothly. */
-private fun touchIn(body: Body, closing: Set<Face>): Touch? {
+/**
+ * The first corner of [body] where a face that stays touches a closing face of [closing] alone, smoothly, at the crest
+ * of a full round: a face that runs along its crest elsewhere, or square to the round's two walls ([fullRound]).
+ */
+private fun touchIn(body: Body, closing: Set<Face>, rail: (Face, Edge, Map<Edge, List<Face>>) -> Boolean): Touch? {
     val facesAt = facesAtVertices(body)
     val facesOf = facesOfEdges(body)
-    return closing.asSequence().filter { it.surface is Cylinder && it.loops.size == 1 }.flatMap { round ->
+    return closing.asSequence().filter { it.loops.size == 1 }.flatMap { round ->
+        val walls = round.edges.filter { rail(round, it, facesOf) }.map { round.normalAt(it.midpoint) }
+            .fold(emptyList<Vec3>()) { found, at -> if (found.any { it.distanceTo(at) <= TOUCH }) found else found + at }
         round.loops.single().coedges.asSequence().mapNotNull { into ->
             val corner = into.endVertex
+            val crest = round.normalAt(corner.position)
+            // Touching where a wall runs into it is a wall going on, not the side across the rib's top.
+            val onCrest = { side: Face ->
+                walls.none { wall -> wall.distanceTo(crest) <= TOUCH && walls.any { (it dot wall) < OPPOSITE - 1.0 } } &&
+                    (side.edges.any { it in round.edges } || fullRound(walls + crest))
+            }
             val atCorner = { edge: Edge -> edge.startVertex === corner || edge.endVertex === corner }
             facesAt.getValue(corner).firstOrNull { side ->
-                side !in closing && side.edges.none { it in round.edges && atCorner(it) } && side.edges.any { it in round.edges } &&
-                    side.normalAt(corner.position).distanceTo(round.normalAt(corner.position)) <= TOUCH
-            }?.let { side -> aroundTo(facesOf, round, into.edge, corner, side)?.let { Touch(round, side, into, it) } }
+                side !in closing && side.edges.none { it in round.edges && atCorner(it) } &&
+                    side.normalAt(corner.position).distanceTo(crest) <= TOUCH && onCrest(side)
+            }?.let { side ->
+                val along = walls.minByOrNull { abs(it dot crest) }?.let { (crest cross it).normalized() } ?: return@mapNotNull null
+                aroundTo(facesOf, round, into.edge, corner, side)?.let { Touch(round, side, into, it, along) }
+            }
         }
     }.firstOrNull()
 }
 
-/** A body with corners parted ([partedAtTouches]): its faces [closing], and the edges of no length [made]. */
-private class Parted(val body: Body, val closing: Set<Face>, val made: Set<Edge>)
+/** A body with corners parted ([partedAtTouches]): its faces [closing], the edges of no length [made], and the edge each new one [was]. */
+private class Parted(val body: Body, val closing: Set<Face>, val made: Set<Edge>, val was: Map<Edge, Edge>)
 
 /** A closing [round] whose loop runs [into] a corner, touched there by [side] alone; the edges at the corner [first] from [into] round to [side]. */
-private class Touch(val round: Face, val side: Face, val into: Coedge, val first: Set<Edge>)
+private class Touch(val round: Face, val side: Face, val into: Coedge, val first: Set<Edge>, val along: Vec3)
 
 /** The edges at [corner] from [edge], an edge of [round], round past each face to [side]; null where that way comes back to [round] first. */
 private fun aroundTo(facesOf: Map<Edge, List<Face>>, round: Face, edge: Edge, corner: Vertex, side: Face): Set<Edge>? {
@@ -491,3 +602,44 @@ private fun aroundTo(facesOf: Map<Edge, List<Face>>, round: Face, edge: Edge, co
 
 /** How far apart the normals of a face and a round it touches at a corner may lie. */
 private const val TOUCH = 1e-4
+
+/**
+ * Whether [normals], those of a face's rails, are those of a full round over a rib exactly as wide as it: at two
+ * opposite places, on the rib's walls, and at most one more, where the side across the rib's top touches it.
+ */
+private fun fullRound(normals: List<Vec3>): Boolean {
+    val places = grouped(normals)
+    val walls = places.filter { place -> places.any { (it dot place) < OPPOSITE - 1.0 } }
+    return walls.size == 2 && places.size - walls.size <= 1
+}
+
+/** [normals], one for each place they lie at as nearly as a file lays a full round's rails. */
+private fun grouped(normals: List<Vec3>): List<Vec3> =
+    normals.fold(emptyList()) { found, at -> if (found.any { it.distanceTo(at) <= LOOSE }) found else found + at }
+
+/** The ends of a closing face between two of its rails, [before] and [after] them, as its loop runs. */
+private class EndStretch(val before: Coedge, val ends: List<Coedge>, val after: Coedge)
+
+/** Each run of [loop]'s edges that are not [along] it, with the rails either side. */
+private fun stretchesOf(loop: List<Coedge>, along: List<Coedge>): List<EndStretch> {
+    val first = loop.indexOfFirst { it in along }.takeIf { it >= 0 } ?: return emptyList()
+    val turned = loop.drop(first) + loop.take(first)
+    return (turned.indices.filter { turned[it] in along } + turned.size).zipWithNext().filter { (a, b) -> b - a > 1 }
+        .map { (a, b) -> EndStretch(turned[a], turned.subList(a + 1, b), turned[b % turned.size]) }
+}
+
+/** Whether [face], closing up, runs smoothly along [edge] into a face that stays, as [facesOf] tells them. */
+private fun smoothInto(facesOf: Map<Edge, List<Face>>, closing: Set<Face>, face: Face, edge: Edge): Boolean {
+    val other = facesOf.getValue(edge).firstOrNull { it !== face } ?: return false
+    val at = edge.midpoint
+    return other !in closing && face.normalAt(at).distanceTo(other.normalAt(at)) <= Collapse.SMOOTH
+}
+
+/** The ends [edges] full rounds of one run share, and the closed [faces] that share them. */
+private class RibRun(val edges: Set<Edge>, val faces: List<Face>)
+
+/** How near to -1 the cosine between a full round's wall normals comes. */
+private const val OPPOSITE = 1e-4
+
+/** How far apart the normals of a full round's rails at one place may lie, as nearly as a file lays them. */
+private const val LOOSE = 1e-4

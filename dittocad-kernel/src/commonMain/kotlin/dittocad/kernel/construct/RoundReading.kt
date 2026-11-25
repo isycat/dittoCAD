@@ -46,9 +46,41 @@ import kotlin.math.sqrt
 
 /** How a body's fillets are read: each face that is a round, the chain it runs on into and the faces it rounds between. */
 internal object RoundReading {
-    /** The fillets of [body], those along curved edges among them where [swept]. */
-    fun of(body: Body, tolerance: Tolerance, swept: Boolean): List<Round> =
-        Seen(facesOfEdges(body), tolerance, swept).let { seen -> body.faces.mapNotNull { roundOf(seen, it) } }
+    /**
+     * The fillets of [body], those along curved edges among them where [swept]: read once for the body at that
+     * tolerance ([Body.roundsRead]), whoever asks. Taking a file's blends off one by one, the blend tried, the delete
+     * that takes a chamfer off and the next try each asked the same solid's fillets anew.
+     */
+    fun of(body: Body, tolerance: Tolerance, swept: Boolean): List<Round> = body.roundsRead.of(tolerance to swept) {
+        RoundWork.readings++
+        Seen(facesOfEdges(body), tolerance, swept).let { seen -> overRibs(seen, body.faces.mapNotNull { roundOf(seen, it) }) }
+    }
+
+    /**
+     * [rounds] with each piece of a round over a rib exactly as wide as it read as what it rounds: a piece with no side
+     * of its own across the rib's top, read as rounding wall to wall, rounds the walls it runs into against the top
+     * that a piece of its chain with that side has ([outerOf]): both walls where it runs into both, as two fillets in
+     * one, or the one it runs into where a file parted the round along its crest.
+     */
+    private fun overRibs(seen: Seen, rounds: List<Round>): List<Round> {
+        val ribs = rounds.filter { it.sides.first.size == 2 && it.sides.second.size == 1 }.associateBy { it.chain }
+        if (ribs.isEmpty()) return rounds
+        return rounds.map { round ->
+            val rib =
+                ribs[round.chain]?.takeIf { rib ->
+                    round.sides.first.size == 1 && round.sides.first + round.sides.second == rib.sides.first
+                }
+                    ?: return@map round
+            val walls = round.rails.flatMapTo(LinkedHashSet()) { rail ->
+                seen.neighbours[rail].orEmpty().map { it.name }.filter { it in rib.sides.first }
+            }
+            when (walls.size) {
+                2 -> Round(round.face, rib.sides, rib.arc, round.rails, round.chain)
+                1 -> Round(round.face, walls to rib.sides.second, round.arc, round.rails, round.chain)
+                else -> round
+            }
+        }
+    }
 
     /** [face] of [body] as a fillet, one along a curved edge among them, or null where it is not one. */
     fun roundOf(body: Body, face: FaceName, tolerance: Tolerance): Round? =

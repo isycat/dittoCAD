@@ -404,7 +404,11 @@ across that rail alone, as a pocket in a wall that breaks into the fillet above 
 what the pocket cut of the fillet joins the pocket's rim in the wall (`Collapse`). A fillet is never taken off
 in pieces with faces made to close its ends or stand in for a wall: a fillet comes off whole, with its chain, the faces
 round it going on as their own surfaces; where they close no solid that way, the delete is refused
-(`DeleteInventsNoFaceTest`). What comes of a delete is checked
+(`DeleteInventsNoFaceTest`). A fillet or chamfer a later face cut along its side, so that some of its pieces have a
+side on one face alone, comes off by a cut: the face it still has a side on carries on flat across where those pieces
+stood, the faces beside them run down to it, and what stood only on them goes; the rest closes as before (`CutRuns`,
+`CutAlongItsSideFilletTest`). A chamfer's piece whose other side would have to be cut back, not carried on, to meet the
+first is such a piece. What comes of a delete is checked
 against the solid it was made from: it is a whole solid or a refusal, and what a file left loose in that solid is not
 held against it. A face that cannot go alone is offered with what it is part of (`Heals.wholeOf`): a face of a strip
 with the strip it runs on into, as a piece of a chamfer with its turns round rounded corners; otherwise the faces
